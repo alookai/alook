@@ -282,15 +282,7 @@ it("supports nine independent grants and scopes bot identity resolution in SQL",
   expect(await queries.getOwnedBotByHandle(db, "peer", "Helper#0001")).toBeNull()
 })
 
-it("authenticates SDK scopes, rejects expired/non-SDK codes, and blocks SDK scopes on onboarding codes", async () => {
-  expect(
-    AutomationAccessCodeCreateSchema.safeParse({
-      name: "bad-onboarding",
-      purpose: "onboarding",
-      permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
-    }).success,
-  ).toBe(false)
-
+it("authenticates SDK scopes and rejects expired or non-SDK codes", async () => {
   const { db, sqlite } = fixture()
   sqlite.exec(
     `ALTER TABLE user ADD COLUMN email TEXT NOT NULL DEFAULT 'author@example.test';
@@ -329,7 +321,23 @@ it("authenticates SDK scopes, rejects expired/non-SDK codes, and blocks SDK scop
   expect(await queries.getActiveSdkAccessCode(db, readWrite.id, "peer")).toBeNull()
   expect(await queries.expireAccessCode(db, "sdk-ro-hash")).toEqual({ id: readOnly.id, ownerId: "author" })
   expect(await queries.authenticateSdkAccessCode(db, "sdk-ro-hash")).toBeNull()
+})
 
+it("blocks SDK scopes on onboarding codes across schema create, updateAccessCode, and SQL auth", async () => {
+  expect(
+    AutomationAccessCodeCreateSchema.safeParse({
+      name: "bad-onboarding",
+      purpose: "onboarding",
+      permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
+    }).success,
+  ).toBe(false)
+
+  const { db, sqlite } = fixture()
+  sqlite.exec(
+    `ALTER TABLE user ADD COLUMN email TEXT NOT NULL DEFAULT 'author@example.test';
+     ALTER TABLE user ADD COLUMN name TEXT NOT NULL DEFAULT 'Author';
+     ALTER TABLE user ADD COLUMN discriminator TEXT NOT NULL DEFAULT '0001';`,
+  )
   const onboarding = await queries.createAccessCode(
     db,
     "author",
@@ -341,7 +349,6 @@ it("authenticates SDK scopes, rejects expired/non-SDK codes, and blocks SDK scop
       permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
     }),
   ).rejects.toBeInstanceOf(OnboardingSdkPermissionError)
-  // SQL defense-in-depth: even a row forced to onboarding+sdk.read never authenticates
   sqlite
     .prepare("INSERT INTO automation_access_permission (code_id, permission, request_limit, period) VALUES (?, 'sdk.read', 64, 'hour')")
     .run(onboarding.id)

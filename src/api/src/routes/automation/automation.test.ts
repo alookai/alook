@@ -216,24 +216,6 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     )
     expect(patchRes.status).toBe(200)
 
-    q.automation.updateAccessCode.mockRejectedValueOnce(new OnboardingSdkPermissionError())
-    const onboardingSdkPatch = await app.request(
-      "https://alook.ai/api/community/automation/access-codes/code_1",
-      {
-        method: "PATCH",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }] }),
-      },
-      env,
-    )
-    expect(onboardingSdkPatch.status).toBe(400)
-    q.automation.updateAccessCode.mockRejectedValueOnce(new Error("d1 blip"))
-    expect((await app.request(
-      "https://alook.ai/api/community/automation/access-codes/code_1",
-      { method: "PATCH", headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" }, body: JSON.stringify({ name: "X" }) },
-      env,
-    )).status).toBe(500)
-
     const delRes = await app.request(
       "https://alook.ai/api/community/automation/access-codes/code_1",
       { method: "DELETE", headers: HUMAN_HEADERS },
@@ -256,6 +238,33 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     for (const [, init] of revokeCalls) {
       expect(JSON.parse(String((init as RequestInit)?.body))).toEqual({ sessionId: "aac:code_1" })
     }
+  })
+
+  it("maps OnboardingSdkPermissionError on PATCH /access-codes/:codeId to 400 and rethrows unexpected errors", async () => {
+    const env = makeEnv()
+    q.automation.updateAccessCode.mockRejectedValueOnce(new OnboardingSdkPermissionError())
+    const onboardingSdkPatch = await app.request(
+      "https://alook.ai/api/community/automation/access-codes/code_1",
+      {
+        method: "PATCH",
+        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }] }),
+      },
+      env,
+    )
+    expect(onboardingSdkPatch.status).toBe(400)
+
+    q.automation.updateAccessCode.mockRejectedValueOnce(new Error("d1 blip"))
+    const unexpectedErr = await app.request(
+      "https://alook.ai/api/community/automation/access-codes/code_1",
+      {
+        method: "PATCH",
+        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "X" }),
+      },
+      env,
+    )
+    expect(unexpectedErr.status).toBe(500)
   })
 
   it("handles reads (machines, friends, servers, members) and discover-models", async () => {

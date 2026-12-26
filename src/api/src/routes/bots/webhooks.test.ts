@@ -343,8 +343,10 @@ describe("community bots webhook and IM trigger routes", () => {
     await expect(sdkListRes.json()).resolves.toMatchObject({
       webhooks: [{ id: "wh-tg", pairingCode: null, pairingExpiresAt: null, lastDelivery: null }],
     })
-    expect((await req.raw("GET", "/api/community/bots/bot-1/webhooks/wh-tg/im-qr", { headers: sdkHeaders, env: sdkEnv })).status).toBe(403)
-    expect((await req.raw("POST", "/api/community/bots/bot-1/webhooks", { headers: sdkHeaders, env: sdkEnv })).status).toBe(403)
+    const qrRes = await req.raw("GET", "/api/community/bots/bot-1/webhooks/wh-tg/im-qr", { headers: sdkHeaders, env: sdkEnv })
+    expect(qrRes.status).toBe(403)
+    const mutateRes = await req.raw("POST", "/api/community/bots/bot-1/webhooks", { headers: sdkHeaders, env: sdkEnv })
+    expect(mutateRes.status).toBe(403)
   })
 
   it("supports payloadFilter and coalesce on webhook create/update/clear, rejects them on IM triggers with 400, and lets /test bypass filters", async () => {

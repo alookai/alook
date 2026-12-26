@@ -61,10 +61,11 @@ function lookupSessionSingleFlight(
           userId,
           "ws-do:user-session-refresh",
         )
-        if (!active || !active.canRead) return { kind: "revoked" }
+        const expiresAtMs = active ? parseExpiryMsOrInfinity(active.expiresAt) : 0
+        if (!active || !active.canRead || expiresAtMs <= Date.now()) return { kind: "revoked" }
         return {
           kind: "ok",
-          expiresAtMs: parseExpiryMsOrInfinity(active.expiresAt),
+          expiresAtMs,
           sdkCanWrite: active.canWrite,
         }
       }

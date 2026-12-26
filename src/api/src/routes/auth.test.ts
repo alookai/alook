@@ -795,17 +795,19 @@ describe("auth, native OAuth, and ws/token routes", () => {
 
   it("enforces fail-closed SDK route boundary across registered app.routes and rejects encoding/traversal bypasses", () => {
     const isForbiddenForSdk = (m: string, p: string) =>
-      ((p.startsWith("/api/community/machines") || p.startsWith("/api/community/bots")) && m !== "GET" && m !== "HEAD")
+      ((p.startsWith("/api/community/machines")
+        || p.startsWith("/api/community/bots")
+        || p.startsWith("/api/community/servers")
+        || p.startsWith("/api/community/schedule")) && m !== "GET" && m !== "HEAD")
       || /^\/api\/community\/bots\/[^/]+\/(?:audit-log|webhooks\/[^/]+\/(?:im-qr|deliveries))/.test(p)
       || /^\/api\/community\/(?:automation|billing|analytics|diagnostics|notifications|invites)(?:\/|$)/.test(p)
       || p.startsWith("/api/community/users/me/account-deletion")
-      || p.startsWith("/api/community/servers/setup-requests")
-      || /^\/api\/community\/servers\/[^/]+\/(?:transfer-ownership|onboard|invites)(?:\/|$)/.test(p)
+      || /^\/api\/community\/servers\/[^/]+\/invites(?:\/|$)/.test(p)
       || /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+\/preview-token(?:\/|$)/.test(p)
-      || /^\/api\/community\/pages\/[^/]+\/(?:share|viewer-token)(?:\/|$)/.test(p)
+      || /^\/api\/community\/pages\/[^/]+\/(?:share|viewer-token|send)(?:\/|$)/.test(p)
       || p.endsWith("/owner-decision")
-      || ((m === "DELETE" || m === "PATCH") && /^\/api\/community\/servers\/[^/]+$/.test(p))
-      || (m !== "GET" && m !== "HEAD" && /^\/api\/community\/servers\/[^/]+\/(?:leave|members|bans|my-preferences)(?:\/|$)/.test(p))
+      || ((m === "DELETE" || m === "PATCH") && /^\/api\/community\/channels\/[^/]+$/.test(p))
+      || (m !== "GET" && m !== "HEAD" && /^\/api\/community\/channels\/[^/]+\/(?:permissions|posters|members)(?:\/|$)/.test(p))
     const seen = new Set<string>()
     for (const route of app.routes) {
       if (route.method === "ALL" || !route.path.startsWith("/api/community/")) continue
@@ -815,7 +817,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
         expect(resolveSdkRouteAccess(route.method, samplePath), `${route.method} ${route.path}`).toBeNull()
       }
     }
-    expect(seen.size).toBeGreaterThanOrEqual(40)
+    expect(seen.size).toBeGreaterThanOrEqual(55)
 
     for (const [method, path] of [
       ["POST", "/api/community/servers/s1/%74ransfer-ownership"],
@@ -850,20 +852,19 @@ describe("auth, native OAuth, and ws/token routes", () => {
       ["GET", "/api/community/bots/b1/audit-log"],
       ["GET", "/api/community/bots/b1/webhooks/w1/im-qr"],
       ["PATCH", "/api/community/servers/s1"],
-      ["DELETE", "/api/community/servers/s1"],
-      ["POST", "/api/community/servers/s1/transfer-ownership"],
       ["POST", "/api/community/servers/s1/onboard"],
       ["GET", "/api/community/servers/s1/invites"],
-      ["POST", "/api/community/servers/s1/members"],
-      ["DELETE", "/api/community/servers/s1/members/m1"],
-      ["POST", "/api/community/servers/s1/bans"],
-      ["POST", "/api/community/servers/s1/leave"],
-      ["PATCH", "/api/community/servers/s1/my-preferences"],
       ["DELETE", "/api/community/invites/tok1"],
+      ["PATCH", "/api/community/channels/c1"],
+      ["DELETE", "/api/community/channels/c1"],
+      ["POST", "/api/community/channels/c1/members"],
+      ["PUT", "/api/community/channels/c1/permissions/u2"],
+      ["POST", "/api/community/channels/c1/posters"],
       ["POST", "/api/community/channels/c1/attachments/a1/preview-token"],
       ["GET", "/api/community/pages/p1/share"],
       ["PATCH", "/api/community/pages/p1/share"],
       ["POST", "/api/community/pages/p1/viewer-token"],
+      ["POST", "/api/community/pages/p1/send"],
     ] as const) {
       expect((await app.request(`https://alook.ai${path}`, { method, headers }, testEnv)).status, `${method} ${path}`).toBe(403)
     }

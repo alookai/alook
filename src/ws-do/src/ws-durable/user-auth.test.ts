@@ -1929,12 +1929,15 @@ describe("current socket frame version admission", () => {
       ws.serializeAttachment({ ...(ws.deserializeAttachment() as Record<string, unknown>), sessionValidUntil: 0 })
     }
 
-    it("authenticates signed wst1. tickets and rejects tampered or revoked tickets", async () => {
+    it("authenticates signed wst1. tickets and rejects tampered, revoked, or malformed-expiry tickets", async () => {
       const { durable, getWebSockets, env } = createDO()
       env.ALOOK_INTERNAL_TOKEN = "ws-ticket-secret"
       const roTicket = await signSdkWsTicket({ userId: "user-42", codeId: "code_ro", canWrite: false }, "ws-ticket-secret")
-      const [roWs, badWs, revokedWs] = [createUnauthSocket("user-42"), createUnauthSocket("user-42"), createUnauthSocket("user-42")]
-      getWebSockets.mockReturnValue([roWs, badWs, revokedWs])
+      const roWs = createUnauthSocket("user-42")
+      const badWs = createUnauthSocket("user-42")
+      const revokedWs = createUnauthSocket("user-42")
+      const malformedExpWs = createUnauthSocket("user-42")
+      getWebSockets.mockReturnValue([roWs, badWs, revokedWs, malformedExpWs])
 
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_ro", false))
       await sendAuth(durable, roWs, { token: roTicket! })
@@ -1947,6 +1950,9 @@ describe("current socket frame version admission", () => {
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(null)
       await sendAuth(durable, revokedWs, { token: roTicket! })
       expect(revokedWs.close).toHaveBeenCalledWith(1008, "Unauthorized")
+      mockGetActiveSdkAccessCode.mockResolvedValueOnce({ ...sdkCode("code_ro", false), expiresAt: "not-a-date" })
+      await sendAuth(durable, malformedExpWs, { token: roTicket! })
+      expect(malformedExpWs.close).toHaveBeenCalledWith(1008, "Unauthorized")
     })
 
     it("blocks typing and agent:interrupt write frames on sdkReadOnly sockets", async () => {
@@ -1979,21 +1985,23 @@ describe("current socket frame version admission", () => {
       await expect(activeRes.json()).resolves.toEqual({ active: false })
     })
 
-    it("deduplicates 60s refresh per code across RO/RW sockets, revokes downgraded RW, and isolates /revoke-session", async () => {
+    it("deduplicates 60s refresh per code across RO/RW sockets and closes downgraded RW sockets", async () => {
       const { durable, getWebSockets, env } = createDO()
       env.ALOOK_INTERNAL_TOKEN = "ws-ticket-secret"
       const roTicket = await signSdkWsTicket({ userId: "user-42", codeId: "code_shared", canWrite: false }, "ws-ticket-secret")
       const rwTicket = await signSdkWsTicket({ userId: "user-42", codeId: "code_shared", canWrite: true }, "ws-ticket-secret")
-      const [roWs, rwWs] = [createUnauthSocket("user-42"), createUnauthSocket("user-42")]
+      const roWs = createUnauthSocket("user-42")
+      const rwWs = createUnauthSocket("user-42")
       getWebSockets.mockReturnValue([roWs, rwWs])
 
-      mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_shared", true)).mockResolvedValueOnce(sdkCode("code_shared", true))
+      mockGetActiveSdkAccessCode
+        .mockResolvedValueOnce(sdkCode("code_shared", true))
+        .mockResolvedValueOnce(sdkCode("code_shared", true))
       await sendAuth(durable, roWs, { token: roTicket! })
       await sendAuth(durable, rwWs, { token: rwTicket! })
       await flushAsyncWork()
       expect((rwWs.deserializeAttachment() as { sdkReadOnly?: boolean }).sdkReadOnly).toBeUndefined()
 
-      // Single refresh query when both RO and RW sockets share aac:code_shared and code is downgraded to RO
       expireSessionLease(roWs)
       expireSessionLease(rwWs)
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_shared", false))
@@ -2002,20 +2010,38 @@ describe("current socket frame version admission", () => {
       expect(roWs.close).not.toHaveBeenCalled()
       expect(rwWs.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
       expect(mockGetActiveSdkAccessCode).toHaveBeenCalledTimes(3)
+    })
 
-      // Solo RW socket downgraded or code deleted on 60s refresh closes 1008
+    it("revokes solo downgraded, deleted, malformed-expiry, and /revoke-session aac:* sockets", async () => {
+      const { durable, getWebSockets } = createDO()
       const soloRw = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_solo", sessionValidUntil: 0 })
+      const deletedRo = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        sessionId: "aac:code_del",
+        sdkReadOnly: true,
+        sessionValidUntil: 0,
+      })
+      const corruptWs = createAuthUserSocket("user-42", {
+        targetUserId: "user-42",
+        sessionId: "aac:code_bad",
+        sdkReadOnly: true,
+        sessionValidUntil: 0,
+      })
+      const keepWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_shared" })
+      getWebSockets.mockReturnValue([keepWs])
+
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(sdkCode("code_solo", false))
       await sendWsJson(durable, soloRw, { type: "connection.ping", nonce: "p-solo" })
       expect(soloRw.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
 
-      expireSessionLease(roWs)
       mockGetActiveSdkAccessCode.mockResolvedValueOnce(null)
-      await sendWsJson(durable, roWs, { type: "connection.ping", nonce: "p-del" })
-      expect(roWs.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
+      await sendWsJson(durable, deletedRo, { type: "connection.ping", nonce: "p-del" })
+      expect(deletedRo.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
 
-      const keepWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_shared" })
-      getWebSockets.mockReturnValue([keepWs])
+      mockGetActiveSdkAccessCode.mockResolvedValueOnce({ ...sdkCode("code_bad", false), expiresAt: "not-a-date" })
+      await sendWsJson(durable, corruptWs, { type: "connection.ping", nonce: "p-bad" })
+      expect(corruptWs.close).toHaveBeenCalledWith(1008, "Session expired or revoked")
+
       const revRes = await durable.fetch(new Request("http://internal/revoke-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2024,40 +2050,59 @@ describe("current socket frame version admission", () => {
       expect(revRes.status).toBe(200)
       expect(await revRes.json()).toEqual({ closed: 1 })
       expect(keepWs.close).toHaveBeenCalledWith(1008, "Session revoked")
-
-      // Malformed expiresAt fails closed to immediate expiry (0, never NaN)
-      const corruptWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_bad", sessionValidUntil: 0 })
-      mockGetActiveSdkAccessCode.mockResolvedValueOnce({ ...sdkCode("code_bad", false), expiresAt: "not-a-date" })
-      await sendWsJson(durable, corruptWs, { type: "connection.ping", nonce: "p-bad" })
-      expect((corruptWs.deserializeAttachment() as { sessionValidUntil?: number }).sessionValidUntil).toBe(0)
     })
 
-    it("withholds BOT_AUDIT_EVENT and BOT_PII broadcasts from aac:* SDK sockets while delivering to browser sockets", async () => {
+    it("withholds sensitive WS events, bundles, and raw /broadcast from aac:* SDK sockets", async () => {
       const { durable, getWebSockets } = createDO()
       const browserWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "sess-browser" })
       const sdkWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_ro", sdkReadOnly: true })
       getWebSockets.mockReturnValue([browserWs, sdkWs])
 
-      const auditRes = await postCommunityBroadcast(durable, "user-42", {
+      const inviteEvent = {
+        type: WS_EVENTS.INVITE_CREATE,
+        serverId: "srv-1",
+        invite: { id: "inv-1", token: "SECRET_JOIN", createdAt: "2026-12-26T00:00:00.000Z" },
+      } as const
+      const auditEvent = {
         type: WS_EVENTS.BOT_AUDIT_EVENT,
         botId: "bot-1",
         id: "evt-1",
         kind: "tool_call",
         payload: { tool: "bash", command: "ls" },
         createdAt: "2026-12-26T00:00:00.000Z",
-      })
-      expect(auditRes.status).toBe(200)
-      expect(await auditRes.json()).toEqual({ sent: 1 })
-      const piiRes = await postCommunityBroadcast(durable, "user-42", {
-        type: WS_EVENTS.BOT_PII,
-        machineId: "m-1",
-        botId: "bot-1",
-        requestId: "r-1",
-        result: { status: "complete", snapshot: { revision: 1, plugins: [] } },
-      })
-      expect(piiRes.status).toBe(200)
-      expect(await piiRes.json()).toEqual({ sent: 1 })
-      expect(browserWs.send).toHaveBeenCalledTimes(2)
+      } as const
+
+      for (const evt of [auditEvent, inviteEvent]) {
+        const res = await postCommunityBroadcast(durable, "user-42", evt)
+        expect(res.status).toBe(200)
+        expect(await res.json()).toEqual({ sent: 1 })
+      }
+      const prepared = await prepareCommunityDeliveryEvents([inviteEvent], BUSINESS_SCHEMA_VERSION)
+      if (!prepared.ok) throw new Error(prepared.reason)
+      const bundleRes = await durable.fetch(new Request("http://internal/community-broadcast-bundle", {
+        method: "POST",
+        headers: {
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: "user-42",
+        },
+        body: JSON.stringify({
+          operationId: await deriveCommunityDeliveryOperationId("op-sdk"),
+          operationDigest: prepared.prepared.digest,
+          events: prepared.prepared.envelopes,
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        }),
+      }))
+      expect(bundleRes.status).toBe(200)
+      expect(await bundleRes.json()).toMatchObject({ matched: 1, enqueued: 1 })
+
+      const rawRes = await durable.fetch(new Request("http://internal/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "user-42" },
+        body: JSON.stringify({ type: "raw:internal" }),
+      }))
+      expect(rawRes.status).toBe(200)
+      expect(await rawRes.json()).toEqual({ sent: 1 })
+      expect(browserWs.send).toHaveBeenCalledTimes(4)
       expect(sdkWs.send).not.toHaveBeenCalled()
     })
   })

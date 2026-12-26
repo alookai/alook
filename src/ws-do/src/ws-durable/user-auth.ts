@@ -73,6 +73,7 @@ const SDK_BLOCKED_WS_EVENTS = new Set<string>([
   WS_EVENTS.BOT_PII,
   WS_EVENTS.MACHINE_ACCOUNTS,
   WS_EVENTS.BOT_IM_STATUS,
+  WS_EVENTS.INVITE_CREATE,
 ])
 
 function retainBackground(context: WsDurableContext, promise: Promise<unknown>): void {
@@ -675,6 +676,7 @@ function broadcast(
     const state = ws.deserializeAttachment() as ConnectionState
     if (!state?.authenticated) continue
     if (state.type === "user") {
+      if (state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
       if (!targetUserId || state.userId !== targetUserId) {
         invalidateMismatchedUserSocket(context, ws, state, targetUserId, "broadcast")
         continue
@@ -760,6 +762,7 @@ async function deliverCommunityBundle(
   bundle: ValidCommunityBundle,
   targetUserId: string,
 ): Promise<Response> {
+  const blockSdk = bundle.prepared.events.some((event) => SDK_BLOCKED_WS_EVENTS.has(event.type))
   const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
@@ -770,6 +773,7 @@ async function deliverCommunityBundle(
       }
       continue
     }
+    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
     if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push(ws)
   }
 
@@ -885,7 +889,9 @@ async function validateToken(context: WsDurableContext, token: string) {
     const claims = await verifySdkWsTicket(token, context.env.ALOOK_INTERNAL_TOKEN)
     if (!claims) return null
     const active = await loadActiveSdkAccessCode(context, claims.codeId, claims.userId, "ws-do:user-auth-sdk")
-    if (!active || !active.canRead || (claims.canWrite && !active.canWrite)) return null
+    if (!active || !active.canRead || (claims.canWrite && !active.canWrite) || parseExpiryMsOrInfinity(active.expiresAt) <= Date.now()) {
+      return null
+    }
     return {
       userId: active.userId,
       name: active.name,

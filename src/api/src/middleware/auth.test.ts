@@ -673,7 +673,11 @@ describe("Hono community auth middleware", () => {
     const msgUrl = "https://alook.ai/api/community/channels/c1/messages"
 
     for (const badAuth of ["Bearer aac_short", `Bearer ${VALID_SDK_CODE} extra`, "Bearer AAC_uppercase", "Basic dXNlcjpwYXNz"]) {
-      const res = await app.request(msgUrl, { headers: { Authorization: badAuth, Cookie: cookieFor("tok_1"), ...VALID_CONTRACT } }, sdkEnv)
+      const res = await app.request(
+        msgUrl,
+        { headers: { Authorization: badAuth, Cookie: cookieFor("tok_1"), ...VALID_CONTRACT } },
+        sdkEnv,
+      )
       expect(res.status).toBe(401)
       expect(res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
       expect(res.headers.get("Vary")).toContain("Authorization")
