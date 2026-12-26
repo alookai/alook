@@ -70,13 +70,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       getBotMachineContext(db, target.ownerUserId, target.bot.machineId),
     ])
 
-    const includePairingCode = actor.kind === "human"
+    const isSdk = actor.kind === "human" && Boolean(actor.isSdk)
+    const includePairingCode = actor.kind === "human" && !isSdk
     return c.json(
       {
         webhooks: webhooks.map((webhook) =>
           toBotWebhookSummary(
             webhook,
-            lastDeliveryByWebhookId[webhook.id] ?? null,
+            isSdk ? null : (lastDeliveryByWebhookId[webhook.id] ?? null),
             machineContext,
             { includePairingCode },
           ),
@@ -366,7 +367,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
           ? "error"
           : "idle")
 
-    const isHuman = actor.kind === "human"
+    const isHuman = actor.kind === "human" && !actor.isSdk
     return Response.json(
       {
         triggerId: trigger.id,

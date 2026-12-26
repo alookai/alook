@@ -1,12 +1,14 @@
+import { SDK_WS_SESSION_PREFIX } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
+import { createPrimaryDb } from "./typing-fanout"
 
 export const USER_SESSION_CHECK_INTERVAL_MS = 60_000
 
 export type SessionRefreshResult = "ok" | "revoked" | "transient-error"
 
 type SessionLookupOutcome =
-  | { kind: "ok"; expiresAtMs: number }
+  | { kind: "ok"; expiresAtMs: number; sdkCanWrite?: boolean }
   | { kind: "revoked" }
   | { kind: "transient-error" }
 
@@ -16,6 +18,18 @@ export interface UserSessionRefreshHooks {
 }
 
 const sessionRefreshInFlightByCtx = new WeakMap<DurableObjectState, Map<string, Promise<SessionLookupOutcome>>>()
+
+export function loadActiveSdkAccessCode(
+  context: WsDurableContext,
+  codeId: string,
+  userId: string,
+  route: string,
+) {
+  return withD1Retry(
+    () => queries.automation.getActiveSdkAccessCode(createPrimaryDb(context.env.DB), codeId, userId),
+    { route },
+  )
+}
 
 function lookupSessionSingleFlight(
   context: WsDurableContext,
@@ -34,6 +48,20 @@ function lookupSessionSingleFlight(
   let registered = false
   const run = async (): Promise<SessionLookupOutcome> => {
     try {
+      if (sessionId.startsWith(SDK_WS_SESSION_PREFIX)) {
+        const active = await loadActiveSdkAccessCode(
+          context,
+          sessionId.slice(SDK_WS_SESSION_PREFIX.length),
+          userId,
+          "ws-do:user-session-refresh",
+        )
+        if (!active || !active.canRead) return { kind: "revoked" }
+        return {
+          kind: "ok",
+          expiresAtMs: active.expiresAt ? Date.parse(active.expiresAt) : Number.MAX_SAFE_INTEGER,
+          sdkCanWrite: active.canWrite,
+        }
+      }
       const session = await withD1Retry(
         () => queries.session.getValidSessionByIdForUser(createDb(context.env.DB), sessionId, userId),
         { route: "ws-do:user-session-refresh" },
@@ -109,11 +137,19 @@ export async function refreshSockets(
     const outcome = await lookupSessionSingleFlight(context, userId, sessionId)
     if (outcome.kind === "ok") {
       const validUntil = Math.min(Date.now() + USER_SESSION_CHECK_INTERVAL_MS, outcome.expiresAtMs)
+      const downgraded: WebSocket[] = []
       for (const ws of sockets) {
         const current = ws.deserializeAttachment() as ConnectionState
-        if (current?.type === "user" && current.authenticated && current.sessionId === sessionId) {
+        if (current?.type !== "user" || !current.authenticated || current.sessionId !== sessionId) continue
+        if (outcome.sdkCanWrite === false && !current.sdkReadOnly) {
+          downgraded.push(ws)
+        } else {
           ws.serializeAttachment({ ...current, sessionValidUntil: validUntil })
         }
+      }
+      if (downgraded.length > 0) {
+        await revokeExpiredSockets(context, downgraded, sessionId, hooks.deactivateUserSocket)
+        if (downgraded.length === sockets.length) return "revoked"
       }
       return "ok"
     }

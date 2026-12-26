@@ -1,6 +1,11 @@
-import { AutomationAccessCodeCreateSchema, AutomationAccessCodeUpdateSchema } from "@alook/shared"
+import {
+  AutomationAccessCodeCreateSchema,
+  AutomationAccessCodeUpdateSchema,
+  OnboardingSdkPermissionError,
+  SDK_WS_SESSION_PREFIX,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { Hono } from "hono"
+import { type Context, Hono } from "hono"
 import {
   requireAutomationExpiryAuth,
   requireAutomationManagementAuth,
@@ -8,7 +13,14 @@ import {
 import { validateJson } from "../../middleware/validation"
 import { hashAutomationSecret, newAutomationSecret } from "../../services/automation-crypto"
 import { getPrimaryDb } from "../../services/db"
+import { revokeUserSessionsInWsDo } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
+import { tryGetExecutionCtx } from "../route-helpers"
+
+function revokeSdkWsSockets(c: Context<AppEnv>, userId: string, codeId: string) {
+  const work = revokeUserSessionsInWsDo(c.env, userId, `${SDK_WS_SESSION_PREFIX}${codeId}`)
+  tryGetExecutionCtx(c)?.waitUntil(work)
+}
 
 export const automationAccessCodeRoutes = new Hono<AppEnv>()
   .get("/access-codes", requireAutomationManagementAuth(), async (c) => {
@@ -43,12 +55,24 @@ export const automationAccessCodeRoutes = new Hono<AppEnv>()
     async (c) => {
       const human = c.get("humanAuth")!
       const body = c.req.valid("json")
-      const accessCode = await queries.automation.updateAccessCode(
-        getPrimaryDb(c.env.DB),
-        human.userId,
-        c.req.param("codeId"),
-        body,
-      )
+      const codeId = c.req.param("codeId")
+      let accessCode: Awaited<ReturnType<typeof queries.automation.updateAccessCode>>
+      try {
+        accessCode = await queries.automation.updateAccessCode(
+          getPrimaryDb(c.env.DB),
+          human.userId,
+          codeId,
+          body,
+        )
+      } catch (error) {
+        if (error instanceof OnboardingSdkPermissionError) {
+          return c.json({ error: error.message }, 400)
+        }
+        throw error
+      }
+      if (accessCode && (body.permissions !== undefined || body.expiresIn !== undefined)) {
+        revokeSdkWsSockets(c, human.userId, codeId)
+      }
       return accessCode
         ? c.json({ accessCode }, 200)
         : c.json({ error: "Access code not found" }, 404)
@@ -56,11 +80,13 @@ export const automationAccessCodeRoutes = new Hono<AppEnv>()
   )
   .delete("/access-codes/:codeId", requireAutomationManagementAuth(), async (c) => {
     const human = c.get("humanAuth")!
+    const codeId = c.req.param("codeId")
     const deleted = await queries.automation.deleteAccessCode(
       getPrimaryDb(c.env.DB),
       human.userId,
-      c.req.param("codeId"),
+      codeId,
     )
+    if (deleted) revokeSdkWsSockets(c, human.userId, codeId)
     return deleted
       ? c.json({ deleted: true }, 200)
       : c.json({ error: "Access code not found" }, 404)
@@ -72,6 +98,7 @@ export const automationAccessCodeRoutes = new Hono<AppEnv>()
         getPrimaryDb(c.env.DB),
         expiry.secretHash,
       )
+      if (expired) revokeSdkWsSockets(c, expired.ownerId, expired.id)
       return expired
         ? c.json({ expired: true }, 200, { "Cache-Control": "no-store" })
         : c.json(

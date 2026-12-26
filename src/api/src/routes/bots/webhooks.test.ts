@@ -24,6 +24,9 @@ const q = vi.hoisted(() => ({
   session: {
     getSessionWithUserByToken: vi.fn(),
   },
+  automation: {
+    authenticateSdkAccessCode: vi.fn(),
+  },
   communityMachine: {
     findActiveAgentRunnerKeyByBearer: vi.fn(),
     getMachineByIdForUser: vi.fn(),
@@ -304,6 +307,44 @@ describe("community bots webhook and IM trigger routes", () => {
     await expect(ownerListRes.json()).resolves.toMatchObject({
       webhooks: [{ id: "wh-tg", pairingCode: "654321" }],
     })
+  })
+
+  it("masks pairingCode and lastDelivery for SDK reads and rejects im-qr and webhook mutations with 403", async () => {
+    const tgRow = makeWebhookRow({
+      id: "wh-tg",
+      provider: "telegram",
+      category: "im",
+      transport: "cloud_webhook",
+      config: {
+        ...DEFAULT_BOT_IM_CONFIG,
+        accessPolicy: "allowlist",
+        pairingCode: "654321",
+        pairingExpiresAtMs: Date.now() + 60_000,
+      },
+    })
+    q.communityBotWebhook.listBotWebhooks.mockResolvedValue({
+      webhooks: [tgRow],
+      lastDeliveryByWebhookId: { "wh-tg": { status: "delivered", createdAt: "2026-12-26T00:00:00.000Z" } },
+    })
+    const sdkEnv = makeEnv(vi.fn(async () => Response.json({ allowed: true })))
+    const sdkHeaders = { Authorization: `Bearer aac_${"c".repeat(64)}`, [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+    q.automation.authenticateSdkAccessCode.mockResolvedValueOnce({
+      codeId: "code_ro",
+      userId: "owner-1",
+      email: "owner@example.test",
+      name: "Owner",
+      discriminator: "0001",
+      expiresAt: null,
+      canRead: true,
+      canWrite: true,
+    })
+    const sdkListRes = await req.raw("GET", "/api/community/bots/bot-1/webhooks", { headers: sdkHeaders, env: sdkEnv })
+    expect(sdkListRes.status).toBe(200)
+    await expect(sdkListRes.json()).resolves.toMatchObject({
+      webhooks: [{ id: "wh-tg", pairingCode: null, pairingExpiresAt: null, lastDelivery: null }],
+    })
+    expect((await req.raw("GET", "/api/community/bots/bot-1/webhooks/wh-tg/im-qr", { headers: sdkHeaders, env: sdkEnv })).status).toBe(403)
+    expect((await req.raw("POST", "/api/community/bots/bot-1/webhooks", { headers: sdkHeaders, env: sdkEnv })).status).toBe(403)
   })
 
   it("supports payloadFilter and coalesce on webhook create/update/clear, rejects them on IM triggers with 400, and lets /test bypass filters", async () => {

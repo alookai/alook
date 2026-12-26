@@ -1,12 +1,16 @@
 import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import { queries } from "@alook/shared/db"
 import type { Context, MiddlewareHandler, Next } from "hono"
+import { hashAutomationSecret } from "../services/automation-crypto"
 import {
   resolveBotActor,
   resolveOwnedBotActor,
 } from "../services/bot-auth"
 import { getPrimaryDb } from "../services/db"
 import { runWithRequestMediaEdge } from "../services/member-dto"
+import { checkRateLimit, type ApiRateLimitEnv } from "../services/rate-limit"
 import {
+  API_SESSION_ACCOUNT_HEADER,
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
   buildClearAuthCookies,
   isCookieHumanSameOrigin,
@@ -20,7 +24,60 @@ import {
 } from "./community-contract"
 import { beginAuthTiming } from "./server-timing"
 
-const BEARER_TOKEN_RE = /^\s*Bearer\s+(\S+)/i
+const BEARER_TOKEN_RE = /^\s*Bearer\s+(\S+)\s*$/i
+const SDK_ACCESS_CODE_RE = /^aac_[a-f0-9]{64}$/
+const COMMUNITY_API_PREFIX = "/api/community/"
+const SDK_WRITE_DOMAINS = new Set([
+  "users", "channels", "messages", "servers", "friends", "invites", "schedule", "pages", "memes",
+])
+const SDK_READ_ONLY_DOMAINS = new Set(["machines", "bots", "runtimes", "channel-ref", "share-image"])
+const SDK_READ_ONLY_POST_PATHS = new Set(["messages/batch", "messages/tags/batch", "channels/participants/batch"])
+const SDK_FORBIDDEN_REL_RE = new RegExp(
+  "^(?:"
+    + "users/me/account-deletion(?:$|/)"
+    + "|servers/setup-requests(?:$|/)"
+    + "|servers/[^/]+/(?:transfer-ownership|onboard|invites)(?:$|/)"
+    + "|friends/[^/]+/owner-decision(?:$|/)"
+    + "|bots/[^/]+/webhooks/[^/]+/(?:im-qr|deliveries)(?:$|/)"
+    + "|pages/[^/]+/(?:share|viewer-token)(?:$|/)"
+    + ")",
+  "i",
+)
+
+export function resolveSdkRouteAccess(
+  method: string,
+  rawPathname: string,
+): "sdk.read" | "sdk.write" | null {
+  if (rawPathname.includes("//") || rawPathname.includes("\\") || /%(?:2f|5c|2e)/i.test(rawPathname)) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(rawPathname)
+  } catch {
+    return null
+  }
+  if (!decoded.startsWith(COMMUNITY_API_PREFIX)) return null
+  const rel = decoded.slice(COMMUNITY_API_PREFIX.length).replace(/\/+$/, "")
+  if (!rel || /(?:^|\/)\.\.?(?:\/|$)/.test(rel) || SDK_FORBIDDEN_REL_RE.test(rel)) return null
+  const domain = rel.split("/", 1)[0]!
+  const upper = method.toUpperCase()
+  if (upper === "GET" || upper === "HEAD" || (upper === "POST" && SDK_READ_ONLY_POST_PATHS.has(rel))) {
+    return SDK_WRITE_DOMAINS.has(domain) || SDK_READ_ONLY_DOMAINS.has(domain) ? "sdk.read" : null
+  }
+  if (
+    (upper === "DELETE" && /^servers\/[^/]+$/i.test(rel))
+    || (upper === "PATCH" && /^servers\/[^/]+\/(?:members\/[^/]+|my-preferences)$/i.test(rel))
+  ) {
+    return null
+  }
+  return SDK_WRITE_DOMAINS.has(domain) ? "sdk.write" : null
+}
+
+function sdkAuthErrorResponse(error: string, status: number, extraHeaders?: Record<string, string>): Response {
+  return Response.json(
+    { error },
+    { status, headers: { "Cache-Control": "private, no-store, max-age=0", Vary: "Cookie, Authorization", ...extraHeaders } },
+  )
+}
 
 function extractBearerToken(authHeader: string | null): string | null {
   if (!authHeader) return null
@@ -33,6 +90,63 @@ function isMachineKeyBearer(authHeader: string | null): boolean {
 
 function isRunnerKeyBearer(authHeader: string | null): boolean {
   return Boolean(extractBearerToken(authHeader)?.startsWith("crk_"))
+}
+
+export async function authenticateSdkBearerRequest(
+  request: Request,
+  env: ApiRateLimitEnv & { DB: D1Database },
+  requiredScope: "sdk.read" | "sdk.write" | null,
+): Promise<
+  | { ok: true; auth: ApiHumanAuthContext; codeId: string; canWrite: boolean }
+  | { ok: false; response: Response }
+> {
+  const token = extractBearerToken(request.headers.get("Authorization"))
+  if (!token || !SDK_ACCESS_CODE_RE.test(token)) {
+    return { ok: false, response: sdkAuthErrorResponse("invalid access code", 401) }
+  }
+  if (!requiredScope) {
+    return { ok: false, response: sdkAuthErrorResponse("forbidden: endpoint requires sign-in session", 403) }
+  }
+  let access: Awaited<ReturnType<typeof queries.automation.authenticateSdkAccessCode>>
+  try {
+    access = await queries.automation.authenticateSdkAccessCode(
+      getPrimaryDb(env.DB),
+      await hashAutomationSecret(token),
+    )
+  } catch {
+    return { ok: false, response: sdkAuthErrorResponse("session validation failed", 503, { "Retry-After": "1" }) }
+  }
+  if (!access) {
+    return { ok: false, response: sdkAuthErrorResponse("invalid access code", 401) }
+  }
+  const allowed = requiredScope === "sdk.read" ? access.canRead : access.canWrite
+  if (!allowed) {
+    return { ok: false, response: sdkAuthErrorResponse(`forbidden: ${requiredScope} required`, 403) }
+  }
+  const requestedAccountId = request.headers.get(API_SESSION_ACCOUNT_HEADER)?.trim()
+  if (requestedAccountId && requestedAccountId !== access.userId) {
+    return {
+      ok: false,
+      response: sdkAuthErrorResponse("Request account no longer matches session", 409, {
+        [API_SESSION_ACCOUNT_MISMATCH_HEADER]: "1",
+      }),
+    }
+  }
+  const rate = requiredScope === "sdk.read"
+    ? await checkRateLimit(env, "sdk:read", access.codeId)
+    : await checkRateLimit(env, "sdk:write", access.codeId)
+  if (!rate.allowed) {
+    return {
+      ok: false,
+      response: sdkAuthErrorResponse("SDK rate limit exceeded", 429, { "Retry-After": String(rate.retryAfterSec) }),
+    }
+  }
+  return {
+    ok: true,
+    auth: { userId: access.userId, email: access.email, user: { isBot: false } },
+    codeId: access.codeId,
+    canWrite: access.canWrite,
+  }
 }
 
 function cookieHumanAuthError(error: string, status: number): Response {
@@ -87,21 +201,28 @@ async function runNextWithVary(c: Context<AppEnv>, next: Next, endAuthTiming?: (
 
 async function authenticateHumanRequest(
   request: Request,
-  env: { DB: D1Database; BETTER_AUTH_SECRET?: string },
+  env: ApiRateLimitEnv & { DB: D1Database; BETTER_AUTH_SECRET?: string },
 ): Promise<
-  | { ok: true; auth: ApiHumanAuthContext }
+  | { ok: true; auth: ApiHumanAuthContext; isSdk: boolean }
   | { ok: false; response: Response }
 > {
-  if (request.headers.get("Authorization")?.startsWith("Bearer al_")) {
-    return {
-      ok: false,
-      response: Response.json({ error: "invalid token" }, { status: 401 }),
-    }
+  const authHeader = request.headers.get("Authorization")
+  if (authHeader?.startsWith("Bearer al_")) {
+    return { ok: false, response: sdkAuthErrorResponse("invalid token", 401) }
   }
 
   const unsupported = rejectUnknownCommunityContract(request, false)
   if (unsupported) {
     return { ok: false, response: unsupported }
+  }
+
+  if (authHeader !== null) {
+    const sdk = await authenticateSdkBearerRequest(
+      request,
+      env,
+      resolveSdkRouteAccess(request.method, new URL(request.url).pathname),
+    )
+    return sdk.ok ? { ok: true, auth: sdk.auth, isSdk: true } : sdk
   }
 
   const disableCookieCache = !isCommunityMediaReadRequest(request)
@@ -141,6 +262,7 @@ async function authenticateHumanRequest(
 
   return {
     ok: true,
+    isSdk: false,
     auth: {
       userId: session.user.id,
       email: session.user.email,
@@ -256,6 +378,9 @@ export function requireCommunityActor(
 
       const selectedBotId = request.headers.get(COMMUNITY_BOT_ACTOR_HEADER)
       if (selectedBotId !== null) {
+        if (human.isSdk) {
+          return delegatedBotForbiddenResponse()
+        }
         const resolved = await resolveOwnedBotActor(
           getPrimaryDb(c.env.DB),
           selectedBotId,
@@ -279,6 +404,7 @@ export function requireCommunityActor(
           userId: human.auth.userId,
           email: human.auth.email,
           isBot: human.auth.user.isBot,
+          ...(human.isSdk ? { isSdk: true } : {}),
         })
       }
 

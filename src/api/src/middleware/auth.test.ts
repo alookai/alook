@@ -34,12 +34,16 @@ const q = vi.hoisted(() => ({
     getBotBinding: vi.fn(),
     getBotOwnedBy: vi.fn(),
   },
+  automation: {
+    authenticateSdkAccessCode: vi.fn(),
+  },
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import {
   optionalHumanAuth,
+  requireAutomationManagementAuth,
   requireCommunityActor,
   requireCookieHumanAuth,
   requireHumanAuth,
@@ -63,8 +67,20 @@ function buildApp() {
     .basePath("/api")
     .use("/community/*", communityResponseMiddleware)
     .get("/community/human-only", requireHumanAuth(), (c) => c.json(c.get("humanAuth")!, 200))
+    .post("/community/human-only", requireHumanAuth(), (c) => c.json(c.get("humanAuth")!, 200))
     .get("/community/dual", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
     .post("/community/dual", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
+    .get("/community/channels/c1/messages", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
+    .post("/community/channels/c1/messages", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
+    .post("/community/messages/batch", requireHumanAuth(), (c) => c.json(c.get("humanAuth")!, 200))
+    .get(
+      "/community/servers/channels",
+      requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }),
+      (c) => c.json(c.get("actor")!, 200),
+    )
+    .get("/community/automation/access-codes", requireAutomationManagementAuth(), (c) =>
+      c.json(c.get("humanAuth")!, 200),
+    )
     .get(
       "/community/dual-inactive",
       requireCommunityActor({ allowInactiveBot: true }),
@@ -631,5 +647,83 @@ describe("Hono community auth middleware", () => {
     expect(invalidDegraded.status).toBe(200)
     await expect(invalidDegraded.json()).resolves.toEqual({ userId: null })
     expect(invalidDegraded.headers.getSetCookie().length).toBeGreaterThanOrEqual(4)
+  })
+
+  const VALID_SDK_CODE = `aac_${"a".repeat(64)}`
+  const sdkAccess = (overrides: { codeId?: string; canRead?: boolean; canWrite?: boolean } = {}) => ({
+    codeId: overrides.codeId ?? "code_ro",
+    userId: "user_1",
+    email: "alice@example.test",
+    name: "Alice",
+    discriminator: "0001",
+    expiresAt: null,
+    canRead: overrides.canRead ?? true,
+    canWrite: overrides.canWrite ?? false,
+  })
+  const makeSdkEnv = (rateLimitMock = vi.fn(async () => Response.json({ allowed: true }))) => ({
+    ...testEnv,
+    WS_DO_WORKER: { fetch: rateLimitMock } as unknown as Fetcher,
+  }) as ApiEnv
+
+  it("rejects malformed/trailing/non-SDK Authorization without Cookie fallback and sets no-store/Vary on SDK errors", async () => {
+    const app = buildApp()
+    const rateLimitMock = vi.fn(async () => Response.json({ allowed: true }))
+    const sdkEnv = makeSdkEnv(rateLimitMock)
+    const authHeaders = { Authorization: `Bearer ${VALID_SDK_CODE}`, ...VALID_CONTRACT }
+    const msgUrl = "https://alook.ai/api/community/channels/c1/messages"
+
+    for (const badAuth of ["Bearer aac_short", `Bearer ${VALID_SDK_CODE} extra`, "Bearer AAC_uppercase", "Basic dXNlcjpwYXNz"]) {
+      const res = await app.request(msgUrl, { headers: { Authorization: badAuth, Cookie: cookieFor("tok_1"), ...VALID_CONTRACT } }, sdkEnv)
+      expect(res.status).toBe(401)
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+      expect(res.headers.get("Vary")).toContain("Authorization")
+    }
+    expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
+
+    q.automation.authenticateSdkAccessCode.mockResolvedValueOnce(null)
+    const unknown = await app.request(msgUrl, { headers: authHeaders }, sdkEnv)
+    expect(unknown.status).toBe(401)
+    expect(unknown.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
+
+    q.automation.authenticateSdkAccessCode.mockRejectedValueOnce(makeD1Error())
+    const dbErr = await app.request(msgUrl, { headers: authHeaders }, sdkEnv)
+    expect(dbErr.status).toBe(503)
+    expect(dbErr.headers.get("Retry-After")).toBe("1")
+
+    q.automation.authenticateSdkAccessCode.mockResolvedValue(sdkAccess())
+    const mismatch = await app.request(
+      msgUrl,
+      { headers: { ...authHeaders, [API_SESSION_ACCOUNT_HEADER]: "other_user" } },
+      sdkEnv,
+    )
+    expect(mismatch.status).toBe(409)
+    expect(mismatch.headers.get(API_SESSION_ACCOUNT_MISMATCH_HEADER)).toBe("1")
+
+    rateLimitMock.mockResolvedValueOnce(Response.json({ allowed: false, retryAfterSec: 17 }))
+    const limited = await app.request(msgUrl, { headers: authHeaders }, sdkEnv)
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get("Retry-After")).toBe("17")
+  })
+
+  it("enforces sdk.read (incl. read-only batch POST), sdk.write, fail-closed unlisted routes, and blocks X-Alook-Bot-Id", async () => {
+    const app = buildApp()
+    const sdkEnv = makeSdkEnv()
+    const authHeaders = { Authorization: `Bearer ${VALID_SDK_CODE}`, ...VALID_CONTRACT }
+    const call = (method: string, path: string, extra?: Record<string, string>) =>
+      app.request(`https://alook.ai${path}`, { method, headers: { ...authHeaders, ...extra } }, sdkEnv)
+
+    q.automation.authenticateSdkAccessCode.mockResolvedValue(sdkAccess({ codeId: "code_ro", canRead: true, canWrite: false }))
+    const readOk = await call("GET", "/api/community/channels/c1/messages")
+    expect(readOk.status).toBe(200)
+    await expect(readOk.json()).resolves.toMatchObject({ kind: "human", userId: "user_1", isSdk: true })
+    expect((await call("POST", "/api/community/messages/batch")).status).toBe(200)
+    expect((await call("POST", "/api/community/channels/c1/messages")).status).toBe(403)
+
+    q.automation.authenticateSdkAccessCode.mockResolvedValue(sdkAccess({ codeId: "code_rw", canRead: true, canWrite: true }))
+    expect((await call("POST", "/api/community/channels/c1/messages")).status).toBe(200)
+    expect((await call("GET", "/api/community/human-only")).status).toBe(403)
+    expect((await call("GET", "/api/community/servers/channels", { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_owned" })).status).toBe(403)
+    expect((await call("POST", "/api/community/cookie-human", { Origin: "https://alook.ai" })).status).toBe(401)
+    expect((await call("GET", "/api/community/automation/access-codes")).status).toBe(401)
   })
 })

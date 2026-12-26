@@ -6,7 +6,15 @@ import { communityMachine } from "../community-machine-schema"
 import { communityFriendship } from "../community-schema"
 import { parseNameAndTag } from "../../lib/discriminator"
 import type { Database } from ".."
-import { automationExpiresAt, type AutomationAccessCode, type AutomationAccessCodeCreate, type AutomationAccessCodeUpdate, type AutomationPermission } from "../../automation/automation"
+import {
+  AUTOMATION_SDK_PERMISSIONS,
+  OnboardingSdkPermissionError,
+  automationExpiresAt,
+  type AutomationAccessCode,
+  type AutomationAccessCodeCreate,
+  type AutomationAccessCodeUpdate,
+  type AutomationPermission,
+} from "../../automation/automation"
 
 const publicFields = { purpose: code.purpose, id: code.id, name: code.name, createdAt: code.createdAt, expiresAt: code.expiresAt }
 
@@ -54,6 +62,9 @@ export async function createAccessCode(db: Database, ownerId: string, input: Aut
 export async function updateAccessCode(db: Database, ownerId: string, id: string, input: AutomationAccessCodeUpdate): Promise<AutomationAccessCode | null> {
   const current = await getAccessCode(db, ownerId, id)
   if (!current) return null
+  if (current.purpose === "onboarding" && input.permissions?.some((item) => item.permission.startsWith("sdk."))) {
+    throw new OnboardingSdkPermissionError()
+  }
   const owned = and(eq(code.ownerId, ownerId), eq(code.id, id))
   const fields = {
     ...(input.name === undefined ? {} : { name: input.name }),
@@ -73,12 +84,16 @@ export async function deleteAccessCode(db: Database, ownerId: string, id: string
   return rows.length > 0
 }
 
-export async function expireAccessCode(db: Database, secretHash: string, now = new Date().toISOString()): Promise<boolean> {
+export async function expireAccessCode(
+  db: Database,
+  secretHash: string,
+  now = new Date().toISOString(),
+): Promise<{ id: string; ownerId: string } | null> {
   const rows = await db.update(code).set({ expiresAt: now }).where(and(
     eq(code.secretHash, secretHash), or(isNull(code.expiresAt), gt(code.expiresAt, now)),
     exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, code.ownerId), eq(user.isBot, false), isNull(user.deletedAt)))),
-  )).returning({ id: code.id })
-  return rows.length > 0
+  )).returning({ id: code.id, ownerId: code.ownerId })
+  return rows[0] ?? null
 }
 
 export async function authenticateAccessCode(db: Database, secretHash: string, permission: AutomationPermission, now = new Date().toISOString()) {
@@ -87,6 +102,46 @@ export async function authenticateAccessCode(db: Database, secretHash: string, p
     .innerJoin(user, and(eq(user.id, code.ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
     .where(and(eq(code.secretHash, secretHash), or(isNull(code.expiresAt), gt(code.expiresAt, now))))
   return row ?? null
+}
+
+async function loadSdkAccessCode(
+  db: Database,
+  lookup: ReturnType<typeof eq> | ReturnType<typeof and>,
+  now: string,
+) {
+  const rows = await db.select({
+    codeId: code.id,
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    discriminator: user.discriminator,
+    expiresAt: code.expiresAt,
+    permission: policy.permission,
+  }).from(code)
+    .innerJoin(
+      policy,
+      and(
+        eq(policy.codeId, code.id),
+        or(eq(policy.permission, AUTOMATION_SDK_PERMISSIONS[0]), eq(policy.permission, AUTOMATION_SDK_PERMISSIONS[1])),
+      ),
+    )
+    .innerJoin(user, and(eq(user.id, code.ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
+    .where(and(lookup, or(isNull(code.expiresAt), gt(code.expiresAt, now))))
+  if (rows.length === 0) return null
+  const { permission: _permission, ...identity } = rows[0]!
+  return {
+    ...identity,
+    canRead: rows.some((row) => row.permission === "sdk.read"),
+    canWrite: rows.some((row) => row.permission === "sdk.write"),
+  }
+}
+
+export function authenticateSdkAccessCode(db: Database, secretHash: string, now = new Date().toISOString()) {
+  return loadSdkAccessCode(db, eq(code.secretHash, secretHash), now)
+}
+
+export function getActiveSdkAccessCode(db: Database, codeId: string, ownerId: string, now = new Date().toISOString()) {
+  return loadSdkAccessCode(db, and(eq(code.id, codeId), eq(code.ownerId, ownerId)), now)
 }
 
 export function listMachines(db: Database, ownerId: string) {
