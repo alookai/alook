@@ -156,8 +156,6 @@ src/
   index.ts                       # daemon exports; re-exports the driver public API
   drivers/index.ts               # daemon runtime lookup/probe facade only
   logger.ts                      # structured daemon logging
-  runtime/                       # retained published runtime state and error helpers
-  inbox/                         # retained published projection/freshness APIs
   manager/
     agentDriverHost.ts           # host resource/env/CLI preparation
     managerPolicy.ts             # pure scheduling reducer
@@ -264,9 +262,7 @@ An acknowledgement or transport receipt is not proof that the model saw work.
 
 The credential proxy applies current operation capabilities, local PII filters
 and send alignment. CLI inbox pull reads and acknowledges through the current
-server contract. Published inbox projection/freshness helpers, progressState,
-and notificationState remain available for external package consumers; they are
-not the current wake or send orchestration path.
+server contract.
 
 ## Build & run
 

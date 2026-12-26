@@ -3,13 +3,16 @@ import { homedir } from "node:os";
 import * as path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { BackendCapabilities, BackendProbe, BuiltinBackendId } from "@alook/agent-driver";
-import { detectRuntimeInstallInfo, type RuntimeInstallInfo } from "@alook/agent-driver/host";
+import {
+  detectRuntimeInstallInfo,
+  scrubAgentDriverDiagnosticText,
+  type RuntimeInstallInfo,
+} from "@alook/agent-driver/host";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import type { HostReadyRuntime, MachineUpdateRuntimeCommand } from "@alook/shared/community-cli-contract";
 import { envWithNodeDirOnPath } from "../cli/daemon-self-update.js";
 import { getDriver } from "../drivers/index.js";
 import type { Logger } from "../logger.js";
-import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { applySystemProxyEnv, detectSystemProxy, hasExplicitProxyEnv } from "./system-proxy.js";
 
 const DEFAULT_RUNTIME_UPDATE_TIMEOUT_MS = 600_000;
@@ -52,7 +55,7 @@ function appendTail(cur: Buffer, chunk: Buffer | string): Buffer {
 function formatUpdateOutputDetail(raw: string): string {
   const collapsed = stripVTControlCharacters(raw).replace(/[\x00-\x1f\x7f\s]+/g, " ").trim();
   if (!collapsed) return "";
-  const redacted = scrubRuntimeErrorDiagnosticText(
+  const redacted = scrubAgentDriverDiagnosticText(
     collapsed
       .slice(-1_000)
       .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s]+@/gi, "$1[REDACTED]@")

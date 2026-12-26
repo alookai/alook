@@ -17,7 +17,6 @@ import {
   type UnreadDeliveryContext,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
-import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { DM_SERVER, parseRef } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
@@ -30,10 +29,9 @@ import type { DiagnosticFsmTrace } from "./daemon-raw-trace.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { DaemonTelemetryController } from "./daemon-telemetry.js";
 import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
-import {
-  createBuiltinDaemonSessionFactory,
-  type CreateDaemonOptions,
-  type EmitBotAuditEventFn,
+import type {
+  CreateDaemonOptions,
+  EmitBotAuditEventFn,
 } from "./daemon-types.js";
 
 /** How often the daemon rewrites the `daemon status` snapshot file (batch E2). */
@@ -72,7 +70,7 @@ export interface DaemonManagerOptionsDeps {
   resolveAccountEnv?: ResolveAccountEnvFn;
   activeAccountIdFor?: ManagerRuntimeOpts["activeAccountIdFor"];
   onRuntimeError?: ManagerRuntimeOpts["onRuntimeError"];
-  sessionFactory?: SessionFactory;
+  sessionFactory: SessionFactory;
   prepareUnreadDelivery: (
     agentId: string,
     message: AgentMsg,
@@ -197,9 +195,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
       return opts.driverFor(agentId, runtimeConfig);
     },
-    sessionFactory: deps.sessionFactory ?? opts.sessionFactory ?? createBuiltinDaemonSessionFactory(deps.onRuntimeRawLine, (agentId, text) => {
-      log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
-    }, deps.resolveAccountEnv),
+    sessionFactory: deps.sessionFactory,
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       deps.getRouter()?.recordRuntimeSpawnFailure(runtimeId, reason);
     },

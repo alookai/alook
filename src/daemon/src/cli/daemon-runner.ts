@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createDaemonRefreshHandler } from "./daemon-refresh-handler.js";
 import { WebSocket } from "ws";
+import { scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@alook/shared";
 import { createDaemon } from "../daemon/create-daemon.js";
 import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
@@ -24,7 +25,6 @@ import { getDriver, listRuntimeIds } from "../drivers/index.js";
 import type { RuntimeInfo } from "../discovery.js";
 import { createLogger, type Logger } from "../logger.js";
 import { UnknownRuntimeError } from "../manager/agent-router.js";
-import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotating-file-sink.js";
 import {
   createDaemonSelfUpdateHandler,
@@ -119,7 +119,7 @@ export function logDaemonUp(log: Logger, proxyUrl: string, controlUrl: string): 
 
 function scrubDaemonErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return scrubRuntimeErrorDiagnosticText(raw)
+  return scrubAgentDriverDiagnosticText(raw)
     .replace(/\b(?:cmk|cmt)_[A-Za-z0-9_-]+\b/g, "[redacted-token]")
     .slice(0, DAEMON_ERROR_MESSAGE_MAX_CHARS);
 }
