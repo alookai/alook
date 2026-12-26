@@ -34,9 +34,8 @@ function walkFiles(dir, out = []) {
 }
 
 function buildJs(entries) {
-  const bunBin = process.env.ALOOK_TASK_BUN || "bun"
   execFileSync(
-    bunBin,
+    "bun",
     [
       "build",
       ...entries.map((entry) => entry.srcRel),
