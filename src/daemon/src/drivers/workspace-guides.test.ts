@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
@@ -8,6 +8,7 @@ import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/ht
 import { registerCommunityCommands } from "../cli/cli-community-commands.js";
 import { registerPageCommands } from "../cli/cli-page-commands.js";
 import { prepareCloneWorkspace } from "../clones/workspace.js";
+import { readBoundedRegularFileUtf8 } from "../util/security.js";
 import { buildCliSystemPrompt } from "./system-prompt.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
@@ -268,26 +269,36 @@ describe("syncWorkspaceGuides", () => {
     try {
       const docPath = join(dir, ALOOK_DOC_GUIDE_FILENAME);
       const legacyPath = join(dir, LEGACY_ALOOK_PAGE_GUIDE_FILENAME);
+      const oversizedBytes = "x".repeat(200_000);
       if (process.platform !== "win32") {
         symlinkSync("/dev/zero", docPath);
         symlinkSync("/dev/zero", legacyPath);
+        expect(readBoundedRegularFileUtf8(docPath, 128 * 1024)).toBeNull();
+        expect(readBoundedRegularFileUtf8(legacyPath, 128 * 1024)).toBeNull();
       } else {
-        writeFileSync(docPath, "x".repeat(200_000), "utf8");
-        writeFileSync(legacyPath, "x".repeat(200_000), "utf8");
+        writeFileSync(docPath, oversizedBytes, "utf8");
+        writeFileSync(legacyPath, oversizedBytes, "utf8");
+        expect(readBoundedRegularFileUtf8(docPath, 128 * 1024)).toBeNull();
+        expect(readBoundedRegularFileUtf8(legacyPath, 128 * 1024)).toBeNull();
       }
 
-      const start = performance.now();
       expect(syncWorkspaceGuides(dir)).toBe(true);
-      expect(performance.now() - start).toBeLessThan(100);
       expect(lstatSync(docPath).isSymbolicLink()).toBe(false);
       expect(lstatSync(docPath).isFile()).toBe(true);
       expect(readFileSync(docPath, "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
+      expect(readBoundedRegularFileUtf8(docPath, 128 * 1024)).toBe(ALOOK_DOC_GUIDE_CONTENT);
       expect(lstatSync(legacyPath).isSymbolicLink() || lstatSync(legacyPath).size > 128 * 1024).toBe(true);
+      if (process.platform === "win32") {
+        expect(readFileSync(legacyPath, "utf8")).toBe(oversizedBytes);
+      }
+      expect(readdirSync(dir).filter((name) => name.includes(".tmp."))).toEqual([]);
 
-      // Oversized regular guide is also treated as mismatch and atomically replaced
+      // Oversized regular guide is rejected by bounded read and atomically replaced
       writeFileSync(docPath, "y".repeat(200_000), "utf8");
+      expect(readBoundedRegularFileUtf8(docPath, 128 * 1024)).toBeNull();
       expect(syncWorkspaceGuides(dir)).toBe(true);
       expect(readFileSync(docPath, "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
+      expect(readdirSync(dir).filter((name) => name.includes(".tmp."))).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

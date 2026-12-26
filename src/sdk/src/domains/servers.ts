@@ -64,6 +64,18 @@ export type ServerMyPreferencesInput = {
   hideMyBots?: boolean
 }
 
+export type AlookServerMyPreferencesRecord = {
+  serverId: string
+  allowBotInPrivateWithoutOwner: boolean
+  hideMyBots: boolean
+  unattendedPrivateChannels: Array<{
+    channelId: string
+    channelName: string
+    bots: Array<{ id: string; name: string }>
+  }>
+  memberOwnedBotIds?: string[]
+}
+
 export type ServerChannelsListQuery = {
   type?: string
   parentType?: string
@@ -157,7 +169,10 @@ export function createServersDomain(t: AlookTransport) {
     ) => t.post<T>(`${server(id)}/invites`, input && Object.keys(input).length ? input : undefined, opts),
 
     getPresence: <T = CommunityPresenceRead>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/presence`, opts),
-    getMyPreferences: <T = unknown>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/my-preferences`, opts),
+    listMyPreferences: <T = { preferences: AlookServerMyPreferencesRecord[] }>(opts?: Opts) =>
+      t.get<T>(`${BASE}/my-preferences`, opts),
+    getMyPreferences: <T = AlookServerMyPreferencesRecord>(id: string, opts?: Opts) =>
+      t.get<T>(`${server(id)}/my-preferences`, opts),
     updateMyPreferences: <T = unknown>(id: string, input: ServerMyPreferencesInput, opts?: Opts) =>
       t.patch<T>(`${server(id)}/my-preferences`, input, opts),
     decideSetupRequest: <T = unknown>(requestId: string, decision: "approve" | "decline", opts?: Opts) =>

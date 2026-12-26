@@ -1252,6 +1252,24 @@
     ],
     "reason": "Extracted shared UI primitives composed directly inside BotTokenUsagePanel and BotUsageDetailDialogs."
   },
+  "src/web/src/components/community/bots/bot-visibility-panel.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-light",
+        "region": "BotVisibilityPanel mounted inside PrivacyPageShell (Light)"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-dark",
+        "region": "BotVisibilityPanel mounted inside PrivacyPageShell (Dark)"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-mobile-390",
+        "region": "BotVisibilityPanel mounted inside PrivacyPageShell on 390px mobile viewport"
+      }
+    ],
+    "reason": "The authored stories mount BotVisibilityPanel directly across light, dark, and mobile viewports; BotVisibilityView data wiring is verified separately in DOM tests."
+  },
   "src/web/src/components/community/bots/bug-report-dialog.tsx": {
     "kind": "composition",
     "examples": [
@@ -1298,9 +1316,17 @@
       {
         "story": "web-pages-community-shell--privacy-empty",
         "region": "Original privacy module in the empty bot-account state; populated panels are in Product compositions/Bots > Privacy filters"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-light",
+        "region": "PrivacyPageShell with Local Filters and Bot Visibility tabs (Light)"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-dark",
+        "region": "PrivacyPageShell with Local Filters and Bot Visibility tabs (Dark)"
       }
     ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    "reason": "The authored stories mount PrivacyPageShell and the original privacy module; live route hooks are verified separately in DOM tests."
   },
   "src/web/src/components/community/bots/model-field.tsx": {
     "kind": "composition",
@@ -4128,6 +4154,20 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/shell/rail/embedded-server-rail-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-light",
+        "region": "Embedded server rail shell hosting BotVisibilityPanel"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-dark",
+        "region": "Embedded server rail shell hosting BotVisibilityPanel (Dark)"
+      }
+    ],
+    "reason": "Shared embedded server rail shell reused directly by ForwardMessageDialog and BotVisibilityPanel."
   },
   "src/web/src/components/community/shell/rail/rail-icon.tsx": {
     "kind": "composition",

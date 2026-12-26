@@ -422,5 +422,12 @@ describe("complete authenticated route consumer selection", () => {
     expect(privacyHref("bot_1", "  ")).toBe("/c/me/privacy?bot=bot_1")
     expect(privacyHref("bot_1", "filter/a&b")).toBe("/c/me/privacy?bot=bot_1&filter=filter%2Fa%26b")
     expect(privacyHref(undefined, "f1")).toBe("/c/me/privacy?filter=f1")
+    expect(privacyHref(undefined, undefined, { tab: "visibility" })).toBe("/c/me/privacy?tab=visibility")
+    expect(privacyHref(undefined, undefined, { tab: "visibility", serverId: "srv/1" })).toBe(
+      "/c/me/privacy?tab=visibility&server=srv%2F1",
+    )
+    expect(privacyHref(undefined, undefined, { tab: "visibility", serverId: "  " })).toBe(
+      "/c/me/privacy?tab=visibility",
+    )
   })
 })

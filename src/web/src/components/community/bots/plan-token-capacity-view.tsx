@@ -253,7 +253,7 @@ function PlanCapacityNonReadyPanel({ estimates, tones }: { estimates: readonly P
                   {progressPct > 0 && <div className={cn("h-full rounded-full opacity-65", tone.dotBg)} style={{ width: `${progressPct}%` }} />}
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  Collecting data · {formatCollectingPct(est.totalQuotaDeltaPct)} / {MIN_QUOTA_DELTA_PCT}% min quota delta
+                  Collecting data · {formatCollectingPct(est.totalQuotaDeltaPct)} of {MIN_QUOTA_DELTA_PCT}% usage needed
                 </span>
               </div>
             ) : (
@@ -466,7 +466,8 @@ function PlanCapacityComparisonPanel({
               <span aria-hidden="true">·</span>
               <span>
                 {est.status === "collecting"
-                  ? `Collecting usage (${formatCollectingPct(est.totalQuotaDeltaPct)} / ${MIN_QUOTA_DELTA_PCT}%)`
+                  ? `Collecting data · ${formatCollectingPct(est.totalQuotaDeltaPct)} `
+                    + `of ${MIN_QUOTA_DELTA_PCT}% usage needed`
                   : "Pricing unavailable for the recorded models in this window"}
               </span>
             </div>
@@ -531,7 +532,9 @@ export function PlanTokenCapacityCard({
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="text-balance text-base font-semibold leading-snug tracking-tight text-foreground">Plan capacity</h2>
-          <span className="text-xs text-muted-foreground">30d avg API value per 100% quota</span>
+          <span className="text-xs text-muted-foreground">
+            Estimated API dollar value per full quota cycle (30-day avg)
+          </span>
         </div>
         <TooltipProvider delay={120}>
           <Tooltip>
@@ -539,7 +542,7 @@ export function PlanTokenCapacityCard({
               <InfoIcon aria-hidden="true" className="size-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
-              30d weighted average estimated from consecutive daily quota increases paired with daily API-equivalent spend. Account switches and quota resets are automatically skipped.
+              Estimates what a full quota cycle is worth at API prices based on your last 30 days of usage.
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>

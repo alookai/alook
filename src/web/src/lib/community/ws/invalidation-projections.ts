@@ -159,6 +159,10 @@ export function invalidateServerMyPreferences(
     queryKey: communityKeys.serverMyPreferences(serverId),
     exact: true,
   })
+  projection.invalidate("all-server-my-preferences", {
+    queryKey: communityKeys.allServerMyPreferences(),
+    exact: true,
+  })
 }
 
 export function invalidateInvites(

@@ -85,7 +85,6 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
       createElement(ServerBotPrivacyView, {
         hideMyBots: true,
         allowWithoutOwner: false,
-        unattendedChannelCount: 0,
         disabled: false,
         onToggleHideMyBots,
         onToggleAllowWithoutOwner: onToggle,

@@ -2,18 +2,92 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import MePrivacyPage from "./me-privacy-route"
+import MePrivacyPage, { PrivacyPageShell } from "./me-privacy-route"
+import { BotVisibilityPanel } from "./bot-visibility-panel"
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
   goBackMobile: vi.fn(),
   useBotPii: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
+  updateServerPrivacy: vi.fn(),
+  refetchPrefs: vi.fn(),
+  refetchServers: vi.fn(),
+  refetchBots: vi.fn(),
+  servers: [
+    { id: "srv-1", name: "Alook Studio", initial: "A", icon: null, official: true },
+    { id: "srv-2", name: "Memobase", initial: "M", icon: null, official: false },
+  ] as Array<{ id: string; name: string; initial: string; icon: string | null; official?: boolean }>,
+  serversError: false,
+  bots: [
+    { id: "bot-alli", name: "Alli", machineId: "m1" },
+    { id: "bot-moose", name: "Moose", machineId: "m1" },
+  ] as Array<{ id: string; name: string; machineId: string }>,
+  botsPending: false,
+  botsError: false,
+  prefsData: {
+    preferences: [
+      {
+        serverId: "srv-1",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+        unattendedPrivateChannels: [],
+        memberOwnedBotIds: ["bot-alli"],
+      },
+      {
+        serverId: "srv-2",
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: false,
+        unattendedPrivateChannels: [],
+        memberOwnedBotIds: [],
+      },
+    ],
+  } as { preferences: Array<{
+    serverId: string
+    hideMyBots: boolean
+    allowBotInPrivateWithoutOwner: boolean
+    unattendedPrivateChannels: []
+    memberOwnedBotIds: string[]
+  }> } | undefined,
+  prefsPending: false,
+  prefsError: false,
 }))
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
   useSearchParams: () => new URLSearchParams(""),
+}))
+
+vi.mock("@/lib/analytics-foundation", () => ({
+  trackAnalyticsEvent: mocks.trackAnalyticsEvent,
+}))
+
+vi.mock("@/hooks/community/use-servers", () => ({
+  useServers: () => ({
+    servers: mocks.servers,
+    isPending: false,
+    isError: mocks.serversError,
+    error: mocks.serversError ? new Error("servers boom") : null,
+    isFetching: false,
+    refetch: mocks.refetchServers,
+  }),
+}))
+
+vi.mock("@/hooks/community/use-server-preferences", () => ({
+  useAllServerMyPreferences: () => ({
+    data: mocks.prefsData,
+    isPending: mocks.prefsPending,
+    isError: mocks.prefsError,
+    error: mocks.prefsError ? new Error("boom") : null,
+    isFetching: false,
+    refetch: mocks.refetchPrefs,
+  }),
+  useServerPrivacyMutation: () => ({
+    updateServerPrivacy: mocks.updateServerPrivacy,
+    isServerPending: () => false,
+    pendingServerIds: new Set<string>(),
+  }),
 }))
 
 vi.mock("@/stores/community", () => ({
@@ -26,13 +100,11 @@ vi.mock("@/stores/community/ws", () => ({
 
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => ({
-    bots: [
-      { id: "bot-alli", name: "Alli", machineId: "m1" },
-      { id: "bot-moose", name: "Moose", machineId: "m1" },
-    ],
-    isPending: false,
+    bots: mocks.bots,
+    isPending: mocks.botsPending,
     profilesPending: false,
-    isError: false,
+    isError: mocks.botsError,
+    refetch: mocks.refetchBots,
   }),
 }))
 
@@ -66,7 +138,7 @@ vi.mock("./bot-pii-chat-action", () => ({
   BotPiiChatAction: () => <button type="button">Add filter with bot</button>,
   useBotPiiChatStarter: () => ({ startPrompt: vi.fn(), pending: false }),
 }))
-vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span /> }))
+vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span />, SeededBackdrop: () => <span /> }))
 
 function renderAt(href: string) {
   return (
@@ -84,6 +156,42 @@ describe("MePrivacyPage", () => {
     mocks.push.mockReset()
     mocks.goBackMobile.mockReset()
     mocks.useBotPii.mockReset()
+    mocks.trackAnalyticsEvent.mockReset()
+    mocks.updateServerPrivacy.mockReset()
+    mocks.refetchPrefs.mockReset()
+    mocks.refetchServers.mockReset()
+    mocks.refetchBots.mockReset()
+    mocks.prefsPending = false
+    mocks.prefsError = false
+    mocks.serversError = false
+    mocks.botsPending = false
+    mocks.botsError = false
+    mocks.bots = [
+      { id: "bot-alli", name: "Alli", machineId: "m1" },
+      { id: "bot-moose", name: "Moose", machineId: "m1" },
+    ]
+    mocks.servers = [
+      { id: "srv-1", name: "Alook Studio", initial: "A", icon: null, official: true },
+      { id: "srv-2", name: "Memobase", initial: "M", icon: null, official: false },
+    ]
+    mocks.prefsData = {
+      preferences: [
+        {
+          serverId: "srv-1",
+          hideMyBots: false,
+          allowBotInPrivateWithoutOwner: true,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot-alli"],
+        },
+        {
+          serverId: "srv-2",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: [],
+        },
+      ],
+    }
   })
 
   it("deep-links via ?bot=, syncs URL on dropdown switch, and honors revisiting the original ?bot= without stale override", async () => {
@@ -155,6 +263,156 @@ describe("MePrivacyPage", () => {
     view.rerender(renderAt("/c/me/privacy?bot=bot-moose&filter=nonexistent"))
     expect(screen.getByTestId("pii-plugin-custom.secret")).not.toHaveAttribute("data-highlighted")
     expect(screen.getByTestId("pii-plugin-builtin.emails")).not.toHaveAttribute("data-highlighted")
+    view.unmount()
+  })
+
+  it("switches to Bot Visibility tab, selects servers on the rail, toggles both controls, and emits PII-free analytics", async () => {
+    const user = setupUser()
+    const view = render(renderAt("/c/me/privacy"))
+
+    expect(screen.getByTestId("privacy-tab-filters")).toHaveTextContent("Local Filters")
+    expect(screen.getByTestId("privacy-tab-visibility")).toHaveTextContent("Bot Visibility")
+
+    await user.click(screen.getByTestId("privacy-tab-visibility"))
+    expect(mocks.replace).toHaveBeenLastCalledWith("/c/me/privacy?tab=visibility")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.tab_switch",
+      surface: "privacy",
+      target: "visibility",
+    })
+
+    view.rerender(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByRole("heading", { name: "Alook Studio", level: 2 })).toBeVisible()
+    expect(screen.getByText("Alli")).toBeVisible()
+    expect(screen.getByTestId("community-server-hide-my-bots-switch")).not.toBeChecked()
+    expect(screen.getByTestId("community-server-bot-privacy-switch")).toBeChecked()
+
+    // Toggle Hide my bots on srv-1
+    await user.click(screen.getByTestId("community-server-hide-my-bots-switch"))
+    expect(mocks.updateServerPrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      hideMyBots: true,
+    })
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.visibility_toggle",
+      surface: "privacy_visibility",
+      target: "hide_my_bots",
+      value: 1,
+    })
+
+    // Toggle private channel permission on srv-1
+    await user.click(screen.getByTestId("community-server-bot-privacy-switch"))
+    expect(mocks.updateServerPrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      allowBotInPrivateWithoutOwner: false,
+    })
+
+    // Switch to srv-2 via embedded server rail
+    await user.click(screen.getByTestId("privacy-visibility-rail-server-srv-2"))
+    expect(mocks.replace).toHaveBeenLastCalledWith("/c/me/privacy?tab=visibility&server=srv-2")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.visibility_server_select",
+      surface: "privacy_visibility",
+      target: "server",
+    })
+
+    view.rerender(renderAt("/c/me/privacy?tab=visibility&server=srv-2"))
+    expect(screen.getByRole("heading", { name: "Memobase", level: 2 })).toBeVisible()
+    expect(screen.getByTestId("community-server-hide-my-bots-switch")).toBeChecked()
+    expect(screen.getByTestId("community-server-bot-privacy-switch")).not.toBeChecked()
+    expect(screen.getByText(/None of your bots are in this server yet/)).toBeVisible()
+    view.unmount()
+  })
+
+  it("renders empty, server error, preference error, and bot-loading/error states cleanly in Bot Visibility", async () => {
+    const user = setupUser()
+    mocks.servers = []
+    mocks.prefsData = { preferences: [] }
+    const emptyView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByRole("heading", { name: "No servers yet", level: 2 })).toBeVisible()
+    emptyView.unmount()
+
+    // Server list error must show error frame instead of "No servers yet".
+    mocks.serversError = true
+    const serverErrView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText("Could not load your servers.")).toBeVisible()
+    expect(screen.queryByRole("heading", { name: "No servers yet" })).toBeNull()
+    serverErrView.unmount()
+    mocks.serversError = false
+
+    // Preferences error shows preferences error frame.
+    mocks.servers = [{ id: "srv-1", name: "Alook Studio", initial: "A", icon: null }]
+    mocks.prefsData = undefined
+    mocks.prefsError = true
+    const errorView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText("Could not load bot visibility settings.")).toBeVisible()
+    errorView.unmount()
+    mocks.prefsError = false
+
+    // When memberOwnedBotIds is non-empty while bots are loading or failed, never claim "None of your bots".
+    mocks.prefsData = {
+      preferences: [
+        {
+          serverId: "srv-1",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot-alli"],
+        },
+      ],
+    }
+    mocks.bots = []
+    mocks.botsPending = true
+    const loadingBotsView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByRole("status", { name: "Loading bots" })).toBeVisible()
+    expect(screen.queryByText(/None of your bots/)).toBeNull()
+    loadingBotsView.unmount()
+
+    mocks.botsPending = false
+    mocks.botsError = true
+    const botErrView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText(/1 of your bots is in this server/)).toBeVisible()
+    expect(screen.queryByText(/None of your bots/)).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(mocks.refetchBots).toHaveBeenCalledOnce()
+    botErrView.unmount()
+  })
+
+  it("falls back to the first server in BotVisibilityPanel and renders PrivacyPageShell without mobile header when requested", () => {
+    const onSelectServer = vi.fn()
+    const view = render(
+      <PrivacyPageShell
+        activeTab="visibility"
+        onTabChange={vi.fn()}
+        showMobileHeader={false}
+        filtersContent={<div>Filters</div>}
+        visibilityContent={(
+          <BotVisibilityPanel
+            servers={[
+              {
+                id: "srv-1",
+                name: "Alook Studio",
+                initial: "A",
+                hideMyBots: true,
+                allowBotInPrivateWithoutOwner: false,
+                memberOwnedBotIds: ["bot-alli"],
+              },
+            ]}
+            bots={[{ id: "bot-alli", name: "Alli" }]}
+            selectedServerId="missing-server"
+            onSelectServer={onSelectServer}
+            onToggleHideMyBots={vi.fn()}
+            onToggleAllowWithoutOwner={vi.fn()}
+          />
+        )}
+      />,
+    )
+    expect(screen.getByRole("heading", { name: "Alook Studio", level: 2 })).toBeVisible()
+    expect(screen.getByText(/Hidden in/)).toBeVisible()
+    expect(screen.getByText(/Private invites off everywhere/)).toBeVisible()
     view.unmount()
   })
 })

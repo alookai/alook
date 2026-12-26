@@ -414,7 +414,7 @@ async function assertBottomCapacityCard(canvasElement: HTMLElement, expectedCard
   // Toggle Collecting agent ON alongside ready agents -> coordinate-locked badge row
   await userEvent.click(agyBadge!)
   await expect(agyBadge!.getAttribute("aria-pressed")).toBe("true")
-  await expect(card!.textContent).toContain("Collecting usage")
+  await expect(card!.textContent).toContain("Collecting data ·")
   const switcherWithAgy = docPos(switcher!)
   await expect(Math.abs(switcherWithAgy.x - switcherBefore.x)).toBeLessThanOrEqual(0.5)
   await expect(Math.abs(switcherWithAgy.y - switcherBefore.y)).toBeLessThanOrEqual(0.5)

@@ -1,6 +1,6 @@
-import type { CommunityReadErrorSchema } from "@alook/shared/community-resources"
+import type { CommunityReadError } from "@alook/shared/community-resources"
 
-export type CommunityApiErrorPayload = ReturnType<(typeof CommunityReadErrorSchema)["parse"]>["error"]
+export type CommunityApiErrorPayload = CommunityReadError["error"]
 
 const ERROR_CODES = new Set<string>([
   "invalid_input", "invalid_reply_target", "unauthenticated", "not_found",

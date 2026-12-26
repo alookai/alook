@@ -41,7 +41,8 @@ describe("Automation form", () => {
       expect(screen.getByRole("switch", { name })).toBeChecked()
     }
     for (const name of [
-      "Create bots", "Create servers", "Invite friends to servers", "Send messages", "SDK read", "SDK write",
+      "Create bots", "Create servers", "Invite friends to servers", "Send messages",
+      "Alook SDK (read)", "Alook SDK (write)",
     ]) {
       expect(screen.getByRole("switch", { name })).not.toBeChecked()
     }
@@ -63,7 +64,8 @@ describe("Automation form", () => {
     render(<AutomationCodeForm pending={false} onCancel={() => {}} onSave={save} />)
     await user.type(screen.getByRole("textbox", { name: "Name" }), "All actions")
     for (const name of [
-      "Create bots", "Create servers", "Invite friends to servers", "Send messages", "SDK read", "SDK write",
+      "Create bots", "Create servers", "Invite friends to servers", "Send messages",
+      "Alook SDK (read)", "Alook SDK (write)",
     ]) {
       await user.click(screen.getByRole("switch", { name }))
     }
@@ -91,8 +93,8 @@ describe("Automation form", () => {
     for (const name of ["List machines", "List friends", "List servers and members"]) {
       await user.click(screen.getByRole("switch", { name }))
     }
-    await user.click(screen.getByRole("switch", { name: "SDK read" }))
-    await user.click(screen.getByRole("switch", { name: "SDK write" }))
+    await user.click(screen.getByRole("switch", { name: "Alook SDK (read)" }))
+    await user.click(screen.getByRole("switch", { name: "Alook SDK (write)" }))
     await user.click(screen.getByRole("button", { name: "Advanced" }))
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument()
     expect(screen.getByText(`Fixed ${RATE_LIMITS["sdk:read"].max}/min`)).toBeInTheDocument()
@@ -111,13 +113,13 @@ describe("Automation form", () => {
     const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
     const onboardingCode: AutomationAccessCode = { ...fixture, purpose: "onboarding" }
     render(<AutomationCodeForm code={onboardingCode} pending={false} onCancel={() => {}} onSave={save} />)
-    expect(screen.getByRole("switch", { name: "SDK read" })).toHaveAttribute("aria-disabled", "true")
-    expect(screen.getByRole("switch", { name: "SDK write" })).toHaveAttribute("aria-disabled", "true")
-    expect(screen.getAllByText("Not available on onboarding codes.")).toHaveLength(2)
-    await user.click(screen.getByRole("switch", { name: "SDK read" }))
-    await user.click(screen.getByRole("switch", { name: "SDK write" }))
-    expect(screen.getByRole("switch", { name: "SDK read" })).not.toBeChecked()
-    expect(screen.getByRole("switch", { name: "SDK write" })).not.toBeChecked()
+    expect(screen.getByRole("switch", { name: "Alook SDK (read)" })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("switch", { name: "Alook SDK (write)" })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getAllByText("Create a new access code to use Alook SDK permissions.")).toHaveLength(2)
+    await user.click(screen.getByRole("switch", { name: "Alook SDK (read)" }))
+    await user.click(screen.getByRole("switch", { name: "Alook SDK (write)" }))
+    expect(screen.getByRole("switch", { name: "Alook SDK (read)" })).not.toBeChecked()
+    expect(screen.getByRole("switch", { name: "Alook SDK (write)" })).not.toBeChecked()
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
   })
   it("saves an opt-in send permission with its own limit", async () => {
@@ -210,11 +212,11 @@ describe("Automation settings", () => {
     state.execute.mockResolvedValue(undefined)
     const user = setupUser()
     render(<AutomationSettings userId="owner" />)
-    expect(screen.getByLabelText("Read: SDK read")).toBeInTheDocument()
-    expect(screen.getByLabelText("Write: SDK write")).toBeInTheDocument()
+    expect(screen.getByLabelText("Read: Alook SDK (read)")).toBeInTheDocument()
+    expect(screen.getByLabelText("Write: Alook SDK (write)")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Edit SDK app" }))
-    expect(screen.getByRole("switch", { name: "SDK read" })).toBeChecked()
-    expect(screen.getByRole("switch", { name: "SDK write" })).toBeChecked()
+    expect(screen.getByRole("switch", { name: "Alook SDK (read)" })).toBeChecked()
+    expect(screen.getByRole("switch", { name: "Alook SDK (write)" })).toBeChecked()
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled()
     await user.type(screen.getByRole("textbox", { name: "Name" }), " v2")
     await user.click(screen.getByRole("button", { name: "Save changes" }))

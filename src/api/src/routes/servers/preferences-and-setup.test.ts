@@ -1,4 +1,9 @@
 const WORK_THREAD_HEADER = "X-Work-Thread-Id"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BOT_ACTOR_HEADER,
+  COMMUNITY_CONTRACT_HEADER,
+} from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -38,6 +43,7 @@ const q = vi.hoisted(() => ({
     getMember: vi.fn(),
     listMemberUserIds: vi.fn(),
     listOwnedBotIdsInServer: vi.fn(),
+    listServerPreferencesForUser: vi.fn(),
     setAllowBotInPrivateWithoutOwner: vi.fn(),
   },
   communityServer: {
@@ -77,6 +83,61 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       allowBotInPrivateWithoutOwner: 0,
     })
     q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
+  })
+
+  it("lists all joined servers' my-preferences in one batch for humans and rejects bots", async () => {
+    q.communityMember.listServerPreferencesForUser.mockResolvedValueOnce([
+      {
+        serverId: "srv_1",
+        allowBotInPrivateWithoutOwner: false,
+        hideMyBots: true,
+        memberOwnedBotIds: ["bot_1"],
+      },
+      {
+        serverId: "srv_2",
+        allowBotInPrivateWithoutOwner: true,
+        hideMyBots: false,
+        memberOwnedBotIds: [],
+      },
+    ])
+
+    const batchRes = await req.human("GET", "/api/community/servers/my-preferences")
+    expect(batchRes.status).toBe(200)
+    await expect(batchRes.json()).resolves.toEqual({
+      preferences: [
+        {
+          serverId: "srv_1",
+          allowBotInPrivateWithoutOwner: false,
+          hideMyBots: true,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot_1"],
+        },
+        {
+          serverId: "srv_2",
+          allowBotInPrivateWithoutOwner: true,
+          hideMyBots: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: [],
+        },
+      ],
+    })
+    expect(q.communityMember.listServerPreferencesForUser).toHaveBeenCalledWith(expect.anything(), "human_1")
+
+    const contractHeaders = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+    const unauthRes = await req.raw("GET", "/api/community/servers/my-preferences", {
+      headers: contractHeaders,
+    })
+    expect(unauthRes.status).toBe(401)
+
+    const botRes = await req.bot("GET", "/api/community/servers/my-preferences", {
+      headers: contractHeaders,
+    })
+    expect(botRes.status).toBe(401)
+
+    const delegatedRes = await req.human("GET", "/api/community/servers/my-preferences", {
+      headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" },
+    })
+    expect(delegatedRes.status).toBe(403)
   })
 
   it("reads and updates server my-preferences", async () => {

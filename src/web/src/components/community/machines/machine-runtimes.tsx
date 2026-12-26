@@ -430,7 +430,8 @@ function UnhealthyRuntimePopoverChip({
           <div className="flex flex-col gap-1">
             <PopoverTitle className="text-sm font-medium text-foreground">{label} isn&apos;t ready</PopoverTitle>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Make sure {label} is installed and signed in on {machineName || "this machine"}, then restart the connector.
+              Make sure {label} is installed and signed in on {machineName || "this machine"}, then restart{" "}
+              {machineName ? "Alook there." : "Alook."}
             </p>
           </div>
           {runtime.lastError ? (

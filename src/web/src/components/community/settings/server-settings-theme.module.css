@@ -177,6 +177,8 @@
   padding: 0 6px;
   display: flex;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
   border-radius: calc(var(--radius, 0.625rem) * 0.65);
   background-color: var(--surface-selected, var(--accent));
   color: var(--foreground);
@@ -189,8 +191,17 @@
   padding: 0 6px;
   display: flex;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
   font-size: 10px;
   color: var(--muted-foreground);
+}
+
+.previewChannelLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .previewMain {
@@ -250,10 +261,9 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: var(--split, 50%);
+  left: calc(var(--split, 50%) - 12px);
   z-index: 4;
   width: 24px;
-  transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -291,7 +301,7 @@
   }
 
   .previewPane {
-    grid-template-columns: 20px 82px minmax(0, 1fr);
+    grid-template-columns: 20px 96px minmax(0, 1fr);
   }
 
   .previewDivider {

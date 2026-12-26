@@ -58,8 +58,12 @@ const EVENT_PLACEHOLDERS: Partial<Record<BotWebhookProvider, string>> = {
 }
 
 const EVENT_HINTS: Partial<Record<BotWebhookProvider, string>> = {
-  github: "Comma or newline separated. Match exact events (workflow_run.completed) or a parent prefix (workflow_run). Leave empty to allow all.",
-  stripe: "Comma or newline separated. Match exact events (invoice.payment_failed) or a parent prefix (invoice). Leave empty to allow all.",
+  github:
+    "Enter event names separated by commas or new lines (e.g. workflow_run.completed or workflow_run). "
+    + "Leave blank to allow all events.",
+  stripe:
+    "Enter event names separated by commas or new lines (e.g. invoice.payment_failed or invoice). "
+    + "Leave blank to allow all events.",
 }
 
 const MONO_FIELD_PROPS = { autoComplete: "off", spellCheck: false } as const
@@ -364,7 +368,9 @@ export function BotWebhookFilterFields({
           disabled={disabled} className="font-mono text-xs"
         />
         <p className="text-xs leading-5 text-muted-foreground">
-          {EVENT_HINTS[provider] ?? "Comma or newline separated. Match an exact event (event.action) or a parent prefix (event). Leave empty to allow all."}
+          {EVENT_HINTS[provider]
+            ?? "Enter event names separated by commas or new lines (e.g. deploy.failed or deploy). "
+              + "Leave blank to allow all events."}
         </p>
       </div>
 
@@ -452,7 +458,8 @@ export function BotWebhookFilterFields({
           </div>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          First matching event fires immediately; duplicates within the window are skipped. Leave blank to group duplicates by event type.
+          Wakes your bot on the first alert, then skips repeats during the cooldown. Leave Group by field blank to
+          group repeats by event type.
         </p>
       </div>
     </div>

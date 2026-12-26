@@ -1079,6 +1079,7 @@ describe("createDaemon", () => {
       runtimeReport: [{ id: backendId }],
       driverFor: () => fullFakeDriver(backendId),
       sessionFactory: capturingSessionFactory(sessions),
+      providerQuotaReader: async () => null,
       workingDirectoryBase,
     });
 
@@ -2277,6 +2278,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
       runtimeReport: [{ id: backend }],
       driverFor: () => fullFakeDriver(backend),
       sessionFactory: capturingSessionFactory(sessions),
+      providerQuotaReader: async () => null,
       workingDirectoryBase,
       logger,
       ...extra,
@@ -5873,6 +5875,7 @@ describe("createDaemon — follow hydration", () => {
       ],
       driverFor: (_agentId, cfg) => fullFakeDriver(cfg?.runtime ?? "agy"),
       sessionFactory: capturingSessionFactory(sessions),
+      providerQuotaReader: async () => null,
       runtimeSelfHeal: { refreshPath, probeRuntime },
     });
 

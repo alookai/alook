@@ -4,7 +4,7 @@ export function SlugHint({ slug, invalid, changed }: SlugPreview) {
   if (invalid) {
     return (
       <p className="mt-1.5 text-xs text-destructive">
-        Add a character other than space, / or # to save this name
+        Include at least one letter or number (spaces, -, /, and # alone can&apos;t be saved).
       </p>
     )
   }

@@ -53,10 +53,12 @@ export function BotTriggerProposalDetails({
   request,
   showFeishuAppIdRow,
   showEmailAccountRow = false,
+  showSecretInputs = false,
 }: {
   request: BotTriggerRequestPayload
   showFeishuAppIdRow: boolean
   showEmailAccountRow?: boolean
+  showSecretInputs?: boolean
 }) {
   const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
 
@@ -135,11 +137,15 @@ export function BotTriggerProposalDetails({
       u.accessPolicy !== undefined && { key: "accessPolicy", label: "Access", value: u.accessPolicy === "anyone" ? "Anyone" : "Allowlist only" },
       u.requireMentionInGroups !== undefined && { key: "requireMentionInGroups", label: "Groups", value: u.requireMentionInGroups ? "@mention only" : "All messages" },
       u.requireSecret !== undefined && { key: "requireSecret", label: "Verification key", value: u.requireSecret ? "Enable" : "Disable" },
-      u.rotateCredentials && { key: "rotate", label: "Credentials", value: "Rotate URL & verification key" },
+      u.rotateCredentials && { key: "rotate", label: "Credentials", value: "Generate a new link & verification key" },
       u.updateCredentials && {
         key: "updateCreds",
         label: "Credentials",
-        value: meta.category === "email" ? "Update Google App Password" : "Update secret (owner input)",
+        value: meta.category === "email"
+          ? "Update Google App Password"
+          : showSecretInputs
+            ? "Update key (you'll enter it below)"
+            : "Update key",
       },
       u.accountEmail !== undefined && { key: "accountEmail", label: "Account", value: u.accountEmail, mono: true },
       u.outboundPolicy !== undefined && { key: "outboundPolicy", label: "Sending", value: formatEmailOutboundPolicyLabel(u.outboundPolicy) },

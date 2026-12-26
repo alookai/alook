@@ -40,7 +40,9 @@ describe("Machine capacity", () => {
     const close = vi.fn(), viewPlan = vi.fn()
     const view = render(<MachineLimitDialog open onOpenChange={close} onViewPlan={viewPlan} limit={1} planId="free" planName="Free" offers={offers} />)
     expect(view.getByText("Need more than 1 machine?")).toBeInTheDocument()
-    expect(view.getByText(/your 1 machine slot on the Free plan — offline machines count too/)).toBeInTheDocument()
+    expect(
+      view.getByText(/your 1 machine slot \(online and offline\) on the Free plan/),
+    ).toBeInTheDocument()
     expect(view.getByText("Studio")).toBeInTheDocument()
     expect(view.getByText("5 machines")).toBeInTheDocument()
     expect(view.getByText("Includes 10 bots")).toBeInTheDocument()
@@ -53,7 +55,7 @@ describe("Machine capacity", () => {
   it("explains online capacity for a reconnect instead of asking to delete records", () => {
     const view = render(<MachineLimitDialog open reconnect onOpenChange={vi.fn()} onViewPlan={vi.fn()} limit={1} planId="free" planName="Free" offers={offers} />)
     expect(view.getByText(/Your 1 online machine slot is in use on the Free plan/)).toBeInTheDocument()
-    expect(view.queryByText(/offline machines count too/i)).not.toBeInTheDocument()
+    expect(view.queryByText(/online and offline/i)).not.toBeInTheDocument()
   })
   it("dismisses without navigating on Studio and suppresses upsell on House/Founder", async () => {
     const close = vi.fn(), viewPlan = vi.fn()

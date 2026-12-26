@@ -273,4 +273,24 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     onlineEmpty.rerender(<MachineRuntimes machineId="m1" machineOnline runtimes={[]} suppressEmptyNotice onRefresh={onRefresh} />)
     expect(onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')).toBeNull()
   })
+
+  it("uses natural remote and fallback machine phrasing in unhealthy runtime popover", async () => {
+    const unhealthy = [{ id: "claude", status: "unhealthy" as const }]
+    const namedView = render(<MachineRuntimes machineId="m1" machineName="Studio Mac" runtimes={unhealthy} />)
+    fireEvent.click(namedView.getByRole("button", { name: /Claude unavailable/i }))
+    expect(
+      await namedView.findByText(
+        "Make sure Claude is installed and signed in on Studio Mac, then restart Alook there.",
+      ),
+    ).toBeInTheDocument()
+    namedView.unmount()
+
+    const unnamedView = render(<MachineRuntimes machineId="m2" runtimes={unhealthy} />)
+    fireEvent.click(unnamedView.getByRole("button", { name: /Claude unavailable/i }))
+    expect(
+      await unnamedView.findByText(
+        "Make sure Claude is installed and signed in on this machine, then restart Alook.",
+      ),
+    ).toBeInTheDocument()
+  })
 })

@@ -172,7 +172,8 @@ export function CreateChannelDialog({
                             data-testid={tid.channelBotPermissionTightenNote}
                             className="text-muted-foreground"
                           >
-                            Admin bots stay set to Can read &amp; write. Other bots inherit the new default.
+                            Bots owned by admins keep read &amp; write access. Other bots without custom channel
+                            permissions follow this new default.
                           </p>
                         </PopoverContent>
                       </Popover>

@@ -246,7 +246,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     label: "Gmail",
     category: "email",
     transport: "daemon_poll",
-    shortDescription: "Owner Gmail inbox sync, drafts, and policy-gated replies on your computer",
+    shortDescription: "Selected emails, drafts, and approval-based replies on your computer",
     defaultNamePlaceholder: "e.g. Work Gmail",
     secretMode: "none",
     secretLabel: "App Password",

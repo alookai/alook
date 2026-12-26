@@ -7,6 +7,7 @@ import { useBotMemberships } from "./use-bot-memberships"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { ApiError } from "@/lib/errors"
+import { communityKeys } from "@/lib/query-keys"
 
 const apiFetch = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
@@ -141,5 +142,29 @@ describe("owned bot memberships", () => {
       await act(async () => { refresh({ servers: [], groups: [] }); await outcome; await view.client.cancelQueries() })
       view.unmount(); view.client.clear()
     }
+  })
+
+  it("invalidates both per-server and batch bot privacy caches when a bot leaves a server", async () => {
+    apiFetch.mockImplementation((_path: string, options: RequestInit = {}) =>
+      options.method === "POST" ? Promise.resolve(undefined) : Promise.resolve(memberships))
+    const view = setup()
+    await waitFor(() => expect(view.result.current.confirmed).toBe(true))
+    const invalidateSpy = vi.spyOn(view.client, "invalidateQueries")
+
+    await act(async () => {
+      expect(await view.result.current.leave({
+        kind: "server",
+        id: "server_1",
+        ref: "studio#0042",
+        name: "studio",
+      })).toBe(true)
+    })
+
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      { queryKey: communityKeys.serverMyPreferences("server_1"), exact: true },
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      { queryKey: communityKeys.allServerMyPreferences(), exact: true },
+    )
   })
 })

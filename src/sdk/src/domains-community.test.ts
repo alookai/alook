@@ -52,6 +52,7 @@ describe("@alook/sdk community domains", () => {
       [servers.createInvite("s1", {}), "POST /servers/s1/invites"],
       [servers.createInvite("s1", { maxUses: 5 }), "POST /servers/s1/invites"],
       [servers.getPresence("s1"), "GET /servers/s1/presence"],
+      [servers.listMyPreferences(), "GET /servers/my-preferences"],
       [servers.getMyPreferences("s1"), "GET /servers/s1/my-preferences"],
       [servers.updateMyPreferences("s1", { hideMyBots: true }), "PATCH /servers/s1/my-preferences"],
       [servers.decideSetupRequest("r1", "approve"), "PATCH /servers/setup-requests/r1"],

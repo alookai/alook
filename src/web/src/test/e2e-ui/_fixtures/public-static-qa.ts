@@ -130,10 +130,13 @@ export function createQaPhaseOwner(resources: CaseResources, testInfo: TestInfo)
     return receipt
   }
   let claimed = false
-  const command = async (to: ReleaseName, action: "switch" | "release") => {
+  const command = async (to: ReleaseName, action: "switch" | "release", teardown = false) => {
     const receipt = read()
     if (action === "switch" && receipt.release === to) return
-    const deadline = Math.min(resources.deadline, Date.now() + 60_000), remaining = deadline - Date.now()
+    const deadline = teardown
+      ? Date.now() + 30_000
+      : Math.min(resources.deadline, Date.now() + 60_000)
+    const remaining = deadline - Date.now()
     if (remaining <= 0) throw new Error("Phase operation exceeded the original case-owner deadline")
     const request = { action, runId: manifest.runId, manifestDigest: manifest.digest, sequence: receipt.sequence + 1, from: receipt.release, to, caseId, deadline }
     claimed = true
@@ -148,8 +151,8 @@ export function createQaPhaseOwner(resources: CaseResources, testInfo: TestInfo)
   }
   const owner = resources.own({}, async () => {
     if (!claimed) return
-    if (read().release !== manifest.defaultRelease) await command(manifest.defaultRelease, "switch")
-    await command(manifest.defaultRelease, "release")
+    if (read().release !== manifest.defaultRelease) await command(manifest.defaultRelease, "switch", true)
+    await command(manifest.defaultRelease, "release", true)
   })
   return { switchTo: (release: ReleaseName) => command(release, "switch"), current: () => read().release, close: owner.close }
 }

@@ -71,7 +71,8 @@ describe("CreateChannelDialog bot permissions", () => {
     await user.click(helpTrigger)
     const tightenedPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
     expect(tightenedPopover).toHaveTextContent(
-      "Admin bots stay set to Can read & write. Other bots inherit the new default.",
+      "Bots owned by admins keep read & write access. "
+        + "Other bots without custom channel permissions follow this new default.",
     )
     expect(tightenedPopover).not.toHaveTextContent("No access")
     expect(tightenedPopover).not.toHaveTextContent("Hidden from bots unless granted access")
@@ -88,7 +89,8 @@ describe("CreateChannelDialog bot permissions", () => {
     await user.hover(screen.getByTestId(tid.channelBotPermissionHelp))
     const hoveredPopover = await screen.findByTestId(tid.channelBotPermissionHelpContent)
     expect(hoveredPopover).toHaveTextContent(
-      "Admin bots stay set to Can read & write. Other bots inherit the new default.",
+      "Bots owned by admins keep read & write access. "
+        + "Other bots without custom channel permissions follow this new default.",
     )
     expect(hoveredPopover).not.toHaveTextContent("Read-only")
 
@@ -197,7 +199,7 @@ describe("CreateChannelDialog bot permissions", () => {
     const notifTrigger = screen.getByTestId(tid.channelDefaultNotifSelect)
     expect(notifTrigger).toHaveTextContent("Server default")
     expect(notifTrigger).not.toHaveTextContent("Server default (Mentions)")
-    expect(screen.getByText("Inherits Only @mentions")).toBeVisible()
+    expect(screen.getByText("Follows server default (Only @mentions)")).toBeVisible()
 
     await user.click(notifTrigger)
     const inheritOpt = await screen.findByTestId(tid.channelDefaultNotifOption(CHANNEL_DEFAULT_NOTIFICATION_INHERIT))

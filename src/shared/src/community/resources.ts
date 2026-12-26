@@ -456,6 +456,7 @@ export const CommunityReadErrorSchema = z.object({ contractVersion: z.literal(CO
   code: z.enum(["invalid_input", "invalid_reply_target", "unauthenticated", "not_found", "not_allowed", "blocked", "idempotency_conflict", "rate_limited", "temporarily_unavailable"]),
   message: z.string(), retryable: z.boolean(), details: z.array(z.string()).optional(),
 }) })
+export type CommunityReadError = z.infer<typeof CommunityReadErrorSchema>
 
 const resourceReadSchemas = {
   channel: CommunityChannelReadSchema, messages: CommunityMessagesReadSchema,

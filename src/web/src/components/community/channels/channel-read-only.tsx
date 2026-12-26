@@ -6,7 +6,8 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
 export const PRIVATE_CHANNEL_LEAVE_DESCRIPTION =
-  "You'll lose access until you're added back. Any of your bots here will also be removed unless you allow unattended bots in Bot privacy."
+  "You'll lose access until someone adds you back. Your bots here will leave too unless you allow them to stay "
+  + "without you in Server Settings → Bot privacy."
 
 export function ChannelReadOnlyBanner() {
   return (

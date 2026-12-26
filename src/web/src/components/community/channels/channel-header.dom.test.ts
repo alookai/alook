@@ -484,7 +484,7 @@ describe("ChannelHeader — notification bell state and mentions copy", () => {
       {
         label: "server override",
         input: { userServerLevel: "Nothing", channelDefaultLevel: "all" as const, serverDefaultLevel: "mentions" as const },
-        expectedHint: "Server override (Nothing)",
+        expectedHint: "Server setting (Nothing)",
         expectedState: "muted",
       },
       {

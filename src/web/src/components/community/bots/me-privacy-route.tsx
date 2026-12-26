@@ -1,37 +1,146 @@
 "use client"
 
+import type { ReactNode } from "react"
+import { EyeOff, Shield } from "@/components/icons/lucide"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
-import { privacyHref } from "@/lib/community/navigation/community-route"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { privacyHref, type PrivacyTab } from "@/lib/community/navigation/community-route"
+import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { HomeMobileHeader } from "../home-mobile-header"
+import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotPiiView } from "./bot-pii-view"
+import { BotVisibilityView } from "./bot-visibility-panel"
+
+export function PrivacyPageShell({
+  activeTab,
+  onTabChange,
+  filtersContent,
+  visibilityContent,
+  onBack,
+  showMobileHeader = true,
+}: {
+  activeTab: PrivacyTab
+  onTabChange: (tab: PrivacyTab) => void
+  filtersContent: ReactNode
+  visibilityContent: ReactNode
+  onBack?: () => void
+  showMobileHeader?: boolean
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {showMobileHeader ? <HomeMobileHeader title="Privacy" onBack={onBack} /> : null}
+      <ScrollArea
+        className="@container flex min-h-0 flex-1 flex-col"
+        viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4"
+        contentClassName="flex min-h-full flex-col p-4 sm:p-8"
+      >
+        <section
+          aria-labelledby="privacy-heading"
+          data-slot="home-tab-column"
+          className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}
+        >
+          <header className="max-sm:sr-only">
+            <h1 id="privacy-heading" className="text-xl font-medium text-foreground">Privacy</h1>
+          </header>
+
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => {
+              if (value === "filters" || value === "visibility") onTabChange(value)
+            }}
+            className="flex flex-1 flex-col gap-6"
+          >
+            <TabsList aria-label="Privacy sections" className="w-fit shrink-0 scrollbar-none">
+              <TabsTrigger
+                value="filters"
+                data-testid={tid.privacyTab("filters")}
+                className="px-4"
+              >
+                <Shield aria-hidden="true" className="size-4" />
+                Local Filters
+              </TabsTrigger>
+              <TabsTrigger
+                value="visibility"
+                data-testid={tid.privacyTab("visibility")}
+                className="px-4"
+              >
+                <EyeOff aria-hidden="true" className="size-4" />
+                Bot Visibility
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="filters" className="flex flex-1 flex-col">
+              {filtersContent}
+            </TabsContent>
+            <TabsContent value="visibility" className="flex flex-1 flex-col">
+              {visibilityContent}
+            </TabsContent>
+          </Tabs>
+        </section>
+      </ScrollArea>
+    </div>
+  )
+}
 
 export default function MePrivacyPage() {
   const handlers = useUiHandlers()
   const { router, searchParams } = useCommunityModuleLocation()
+  const requestedTab = searchParams.get("tab")?.trim()
+  const activeTab: PrivacyTab = requestedTab === "visibility" ? "visibility" : "filters"
   const requestedBotId = searchParams.get("bot")?.trim() || undefined
   const requestedFilterId = searchParams.get("filter")?.trim() || undefined
+  const requestedServerId = searchParams.get("server")?.trim() || undefined
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <HomeMobileHeader title="Privacy" onBack={() => handlers.goBackMobile?.()} />
-      <BotPiiView
-        requestedBotId={requestedBotId}
-        requestedFilterId={requestedFilterId}
-        onSelectBot={(botId) => {
-          if (botId !== requestedBotId || requestedFilterId) {
-            router.replace(privacyHref(botId))
-          }
-        }}
-        onDismissFilterHighlight={(botId) => {
-          if (requestedFilterId) {
-            router.replace(privacyHref(botId ?? requestedBotId))
-          }
-        }}
-        onReconnectMachine={(machineId) => {
-          handlers.cancelPendingNavigation?.()
-          router.push(`/c/me/machines?reconnect=${encodeURIComponent(machineId)}`)
-        }}
-      />
-    </div>
+    <PrivacyPageShell
+      activeTab={activeTab}
+      onBack={() => handlers.goBackMobile?.()}
+      onTabChange={(nextTab) => {
+        if (nextTab === activeTab) return
+        trackAnalyticsEvent({
+          kind: "interaction",
+          name: "privacy.tab_switch",
+          surface: "privacy",
+          target: nextTab,
+        })
+        if (nextTab === "visibility") {
+          router.replace(privacyHref(undefined, undefined, { tab: "visibility", serverId: requestedServerId }))
+        } else {
+          router.replace(privacyHref(requestedBotId))
+        }
+      }}
+      filtersContent={(
+        <BotPiiView
+          embedded
+          requestedBotId={requestedBotId}
+          requestedFilterId={requestedFilterId}
+          onSelectBot={(botId) => {
+            if (botId !== requestedBotId || requestedFilterId) {
+              router.replace(privacyHref(botId))
+            }
+          }}
+          onDismissFilterHighlight={(botId) => {
+            if (requestedFilterId) {
+              router.replace(privacyHref(botId ?? requestedBotId))
+            }
+          }}
+          onReconnectMachine={(machineId) => {
+            handlers.cancelPendingNavigation?.()
+            router.push(`/c/me/machines?reconnect=${encodeURIComponent(machineId)}`)
+          }}
+        />
+      )}
+      visibilityContent={(
+        <BotVisibilityView
+          requestedServerId={requestedServerId}
+          onSelectServer={(serverId) => {
+            router.replace(privacyHref(undefined, undefined, { tab: "visibility", serverId }))
+          }}
+        />
+      )}
+    />
   )
 }

@@ -239,7 +239,11 @@ export function BotActivityModal({
         </div>
       ) : allChronological.length === 0 ? (
         <div className="flex h-full flex-col">
-          <EmptyState icon={Activity} label="No activity yet" description="This bot hasn&apos;t run since activity history was enabled. New runs will stream in here as they happen." />
+          <EmptyState
+            icon={Activity}
+            label="No activity yet"
+            description="Once this bot runs a task, you'll see its steps here in real time."
+          />
         </div>
       ) : chronological.length === 0 ? (
         <div className="flex h-48 flex-col items-center justify-center px-6 text-center text-sm text-muted-foreground">

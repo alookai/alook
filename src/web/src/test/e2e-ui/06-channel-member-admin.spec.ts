@@ -267,7 +267,7 @@ test.describe("channel & member admin", () => {
     await bobPage.getByTestId(tid.serverSettingsOpen).click()
     await expect(bobPage.getByTestId(tid.settingsShell)).toBeVisible()
     await expect(bobPage.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })).toBeVisible()
-    await expect(bobPage.getByText(/Does not change your bots or other members/i)).toBeVisible()
+    await expect(bobPage.getByText(/Choose which messages in .* notify you\./i)).toBeVisible()
     await bobPage.getByTestId(tid.settingsTab("bot-privacy")).click()
     await expect(bobPage.getByTestId(tid.serverBotPrivacySwitch)).toBeVisible()
     await bobPage.keyboard.press("Escape")
@@ -332,7 +332,9 @@ test.describe("channel & member admin", () => {
       await expect(page.getByRole("tab", { name: outsideBotName, exact: true })).toHaveCount(0)
 
       await page.getByRole("tab", { name: inServerBotName, exact: true }).click()
-      await expect(page.getByText(new RegExp(`Only affects when ${inServerBotName} wakes up`))).toBeVisible()
+      await expect(
+        page.getByText(new RegExp(`Choose which messages in .* wake ${inServerBotName} up\\.`)),
+      ).toBeVisible()
       const mentionsRadio = page.getByRole("radio", { name: /Only when @mentioned/i })
       await expect(mentionsRadio).not.toHaveAttribute("aria-disabled", "true", { timeout: 15_000 })
       const botPutPromise = page.waitForResponse((res) =>
@@ -355,7 +357,7 @@ test.describe("channel & member admin", () => {
       expect(removeRes.status()).toBe(204)
       await expect(page.getByRole("tab", { name: inServerBotName, exact: true })).toHaveCount(0, { timeout: 15_000 })
       await expect(page.getByRole("tab", { name: "You", exact: true })).toHaveCount(0)
-      await expect(page.getByText(/Only affects your personal alerts/i)).toBeVisible()
+      await expect(page.getByText(/Choose which messages in .* notify you\./i)).toBeVisible()
     } finally {
       await machine.close()
     }

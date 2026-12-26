@@ -402,11 +402,10 @@ importers:
         version: 4.176.0(@types/node@25.9.4)(vitest@5.1.2)
 
   src/sdk:
-    dependencies:
+    devDependencies:
       '@alook/shared':
         specifier: workspace:*
         version: link:../shared
-    devDependencies:
       '@types/node':
         specifier: ^25.9.4
         version: 25.9.4

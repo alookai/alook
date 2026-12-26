@@ -10,7 +10,7 @@ describe("SlugHint", () => {
 
   it("renders the invalid message when invalid", () => {
     const el = SlugHint({ slug: "", invalid: true, changed: false }) as PEl<string>
-    expect(el.props.children).toContain("space, / or #")
+    expect(el.props.children).toContain("spaces, -, /, and # alone can't be saved")
   })
 
   it("renders 'Will be saved as <slug>' when changed", () => {
@@ -23,6 +23,6 @@ describe("SlugHint", () => {
 
   it("invalid takes precedence over changed when both are set", () => {
     const el = SlugHint({ slug: "x", invalid: true, changed: true }) as PEl<string>
-    expect(el.props.children).toContain("space, / or #")
+    expect(el.props.children).toContain("spaces, -, /, and # alone can't be saved")
   })
 })

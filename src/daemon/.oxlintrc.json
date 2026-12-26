@@ -7,8 +7,7 @@
       "files": [
         "src/drivers/**/*.ts",
         "src/cli/proxy-server-api.ts",
-        "src/server/contract.ts",
-        "src/server/ws-control-server.ts"
+        "src/server/contract.ts"
       ],
       "rules": {
         "typescript/no-explicit-any": "off",

@@ -5,7 +5,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { projectMachineBackends, projectModelOptions, type RuntimeReasoningCatalog } from "@alook/shared";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
-import { PROXY_ROUTE_TABLE, resolveProxyAuditOperation } from "./route-policy.js";
+import {
+  matchProxyRoute,
+  PROXY_ROUTE_TABLE,
+  resolveProxyAuditOperation,
+  resolveProxyCapability,
+} from "./route-policy.js";
 import { pipeJsonResponse } from "./json-response-pipeline.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
@@ -50,6 +55,28 @@ describe("Step 1.1: Declarative PROXY_ROUTE_TABLE fail-closed invariants", () =>
       expect(allowedKinds.has(spec.locality.kind)).toBe(true);
     }
     expect(resolveProxyAuditOperation("/api/community/bots/me/nap", "POST")).toBeNull();
+  });
+
+  it("resolves method-scoped audit operations, invalid percent-encoding, and unmatched routes", () => {
+    expect(resolveProxyAuditOperation("/api/community/channels/ch_1/members", "GET")).toBe("channelMember");
+    expect(resolveProxyAuditOperation("/api/community/channels/ch_1/members/self", "DELETE")).toBeNull();
+    expect(resolveProxyAuditOperation("/api/community/messages/m_1/properties", "GET")).toBe("messagePropertyList");
+    expect(resolveProxyAuditOperation("/api/community/messages/m_1/properties", "PUT")).toBe("messagePropertySet");
+    expect(resolveProxyAuditOperation("/api/community/messages/m_1/properties", "DELETE")).toBe(
+      "messagePropertyRemove",
+    );
+    expect(resolveProxyAuditOperation("/api/community/users/me/profile", "GET")).toBeNull();
+    expect(resolveProxyAuditOperation("/api/community/users/me/profile", "PATCH")).toBe("profileBioUpdate");
+    expect(resolveProxyAuditOperation("/api/community/schedule/events", "GET")).toBe("scheduleList");
+    expect(resolveProxyAuditOperation("/api/community/schedule/events", "POST")).toBe("scheduleCreate");
+    expect(resolveProxyAuditOperation("/api/community/schedule/events/ev_1", "GET")).toBe("scheduleGet");
+    expect(resolveProxyAuditOperation("/api/community/schedule/events/ev_1", "PATCH")).toBe("scheduleUpdate");
+    expect(resolveProxyAuditOperation("/api/community/schedule/events/ev_1", "DELETE")).toBe("scheduleDelete");
+    expect(resolveProxyAuditOperation("/not-an-api-route")).toBeNull();
+    expect(resolveProxyCapability("GET", "/not-an-api-route")).toBeUndefined();
+    expect(matchProxyRoute("POST", "/api/community/channels/%E0%A4%A/messages")?.params).toEqual({
+      channelId: "%E0%A4%A",
+    });
   });
 
   it("fails closed on unlisted /api/* and /__alook/local/* (404), nap (410), bots/:id/pii (403), and non-allowed /machines/* (403)", async () => {

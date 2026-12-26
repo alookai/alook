@@ -334,8 +334,8 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               </TooltipTrigger>
               <TooltipContent side="top" sideOffset={6} className="max-w-64 text-xs">
                 {previewingAsOthers
-                  ? "Showing the masked profile other members see. Click to return."
-                  : "Hidden as human in this server. Click to see what others see."}
+                  ? "Previewing how other members see this bot. Click to go back."
+                  : "Shown as a normal member here. Click to preview how others see it."}
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>

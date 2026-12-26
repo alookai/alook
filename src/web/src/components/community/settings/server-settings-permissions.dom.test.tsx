@@ -184,10 +184,10 @@ describe("ServerSettings permissions & notifications split", () => {
     const user = setupUser()
     const onSetLevel = vi.fn()
     expect(serverNotificationActorDescription({ serverName: "Acme", botName: null })).toBe(
-      "Only affects your personal alerts in Acme. Does not change your bots or other members.",
+      "Choose which messages in Acme notify you.",
     )
     expect(serverNotificationActorDescription({ serverName: "Acme", botName: "Alli" })).toBe(
-      "Only affects when Alli wakes up in Acme. Does not change your personal alerts.",
+      "Choose which messages in Acme wake Alli up.",
     )
     const view = render(
       <SettingsNotifications
@@ -198,7 +198,7 @@ describe("ServerSettings permissions & notifications split", () => {
       />,
       { wrapper: makeWrapper() },
     )
-    expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeInTheDocument()
+    expect(view.getByText("Choose which messages in Acme notify you.")).toBeInTheDocument()
     await user.click(view.getByRole("radio", { name: /Mentions only/ }))
     expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
   })

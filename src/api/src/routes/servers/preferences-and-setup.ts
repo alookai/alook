@@ -6,7 +6,7 @@ import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
 import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
-import { getPrimaryDb } from "../../services/db"
+import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
@@ -153,7 +153,31 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
     },
   )
 
+function projectServerMyPreferences(row: {
+  serverId: string
+  allowBotInPrivateWithoutOwner: boolean
+  hideMyBots: boolean
+  memberOwnedBotIds: string[]
+}) {
+  return {
+    serverId: row.serverId,
+    allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+    hideMyBots: Boolean(row.hideMyBots),
+    unattendedPrivateChannels: [],
+    memberOwnedBotIds: row.memberOwnedBotIds,
+  }
+}
+
 export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
+  .get("/my-preferences", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const db = getDb(c.env.DB)
+    const rows = await withD1Retry(
+      () => queries.communityMember.listServerPreferencesForUser(db, authUser.userId),
+      { route: "community/servers/my-preferences:list" },
+    )
+    return c.json({ preferences: rows.map(projectServerMyPreferences) }, 200)
+  })
   .get("/:id/my-preferences", requireHumanAuth(), async (c) => {
     const [ctx, err] = await resolveServerMemberRead(c)
     if (err) return err
@@ -165,13 +189,12 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     )
 
     return c.json(
-      {
+      projectServerMyPreferences({
         serverId,
         allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
         hideMyBots: Boolean(member.hideMyBots),
-        unattendedPrivateChannels: [],
         memberOwnedBotIds,
-      },
+      }),
       200,
     )
   })

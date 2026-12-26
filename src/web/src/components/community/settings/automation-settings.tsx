@@ -50,9 +50,9 @@ const permissionOptions: ReadonlyArray<{
   { permission: "message.send", label: "Send messages", group: "Write" },
   {
     permission: "sdk.write",
-    label: "SDK write",
+    label: "Alook SDK (write)",
     group: "Write",
-    description: "Send messages and update profile, friends, pages, and memes.",
+    description: "For apps built with the Alook SDK: send messages and update profile, friends, pages, and memes.",
     fixedPerMinute: RATE_LIMITS["sdk:write"].max,
   },
   { permission: "machine.read", label: "List machines", group: "Read" },
@@ -60,9 +60,9 @@ const permissionOptions: ReadonlyArray<{
   { permission: "server.read", label: "List servers and members", group: "Read" },
   {
     permission: "sdk.read",
-    label: "SDK read",
+    label: "Alook SDK (read)",
     group: "Read",
-    description: "Read channels, messages, pages, and live updates.",
+    description: "For apps built with the Alook SDK: read channels, messages, pages, and live updates.",
     fixedPerMinute: RATE_LIMITS["sdk:read"].max,
   },
 ]
@@ -157,7 +157,9 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           if (permissionGroup !== group) return null
           const policy = policies[index]
           const blockedByOnboarding = isOnboarding && isSdkPermission(permission)
-          const detail = blockedByOnboarding ? "Not available on onboarding codes." : description
+          const detail = blockedByOnboarding
+            ? "Create a new access code to use Alook SDK permissions."
+            : description
           const descId = detail ? `automation-perm-desc-${permission}` : undefined
           return <div key={permission} className="space-y-0.5">
             <label
@@ -185,9 +187,8 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         {advanced ? <fieldset id="automation-rate-limits" className="space-y-4" disabled={pending}>
           <legend className="mb-2 text-sm font-medium">Request limits</legend>
           <p className="text-xs leading-5 text-muted-foreground">
-            Automation permissions default to {AUTOMATION_PERMISSION_LIMITS.hour} requests per hour (daily limits
-            also cap the last hour at {AUTOMATION_PERMISSION_LIMITS.hour}). SDK permissions use fixed per-minute
-            limits.
+            Cap how often a script can run each action (default {AUTOMATION_PERMISSION_LIMITS.hour}/hour). Alook SDK
+            permissions use fixed per-minute limits.
           </p>
           {permissionOptions.map(({ permission, label, fixedPerMinute }, index) => {
             const policy = policies[index]
@@ -267,17 +268,26 @@ export function AutomationSettings({ userId }: { userId: string }) {
         <div className="min-w-0 space-y-1">
           <h2 className="text-base font-medium text-foreground">Access codes</h2>
           <p className="max-w-prose text-sm text-muted-foreground">
-            For scripts and external tools — regular bots don&apos;t need them.
+            Let your own scripts, CLI tools, or custom apps connect to your Alook account.
           </p>
         </div>
         <Button variant="outline" className={`${control} shrink-0`} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
       </div>
       {list.isError ? <ConversationResolutionErrorFrame as="div" title="Could not load access codes." source="automation_codes" error={list.error} retrying={list.isFetching} onRetry={() => { void list.refetch() }} /> : null}
       {list.isPending && !list.data ? <div aria-label="Loading access codes" role="status" className="space-y-4">{[0, 1].map((i) => <div key={i} className="space-y-2 py-4"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-64 max-w-full" /><Skeleton className="h-4 w-48" /></div>)}</div>
-        : !list.data ? null : !list.data.accessCodes.length ? <EmptyState icon={KeyRound} label="No access codes yet" description="Create one to allow a script to act on your behalf." />
+        : !list.data ? null : !list.data.accessCodes.length ? (
+          <EmptyState
+            icon={KeyRound}
+            label="No access codes yet"
+            description="Create an access code to connect your own scripts, CLI tools, or custom apps to Alook."
+          />
+        )
         : <ul className="space-y-6">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-3">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1">
-            <h2 className="flex min-h-11 min-w-0 items-center gap-2 text-base leading-6 font-medium sm:min-h-8"><span className="min-w-0 wrap-break-word">{code.name}</span>{code.purpose === "onboarding" ? <Badge variant="secondary">Onboarding</Badge> : null}</h2>
+            <h2 className="flex min-h-11 min-w-0 items-center gap-2 text-base leading-6 font-medium sm:min-h-8">
+              <span className="min-w-0 wrap-break-word">{code.name}</span>
+              {code.purpose === "onboarding" ? <Badge variant="secondary">Setup</Badge> : null}
+            </h2>
             <div className="flex items-center gap-2">
               <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Edit" aria-label={`Edit ${code.name}`} onClick={() => { setError(null); setEditing(code) }}><Pencil className="size-4" /></IconButton>
               <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Delete" aria-label={`Delete ${code.name}`} onClick={() => { setError(null); setDeleting(code) }}><Trash2 className="size-4" /></IconButton>

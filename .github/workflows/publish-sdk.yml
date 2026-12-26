@@ -1,0 +1,139 @@
+name: Publish SDK
+
+on:
+  push:
+    branches: [main]
+    paths: [src/sdk/package.json]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-sdk
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish @alook/sdk to npm
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Detect version and release channel
+        id: version
+        run: |
+          VERSION=$(node -p "require('./src/sdk/package.json').version")
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+          {
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check npm registration and version publication state
+        id: check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set +e
+          VER_OUT=$(npm view "@alook/sdk@${VERSION}" version 2>&1)
+          VER_RC=$?
+          set -e
+          if [ "$VER_RC" -eq 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::@alook/sdk@${VERSION} already on npm — skipping"
+          elif printf '%s' "$VER_OUT" | grep -qE 'E404|404 Not Found'; then
+            if [ "$EVENT_NAME" = "push" ]; then
+              set +e
+              PKG_OUT=$(npm view "@alook/sdk" version 2>&1)
+              PKG_RC=$?
+              set -e
+              if [ "$PKG_RC" -eq 0 ]; then
+                echo "skip=false" >> "$GITHUB_OUTPUT"
+              elif printf '%s' "$PKG_OUT" | grep -qE 'E404|404 Not Found'; then
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "::notice::@alook/sdk is not registered on npm yet (E404); skipping push publish"
+              else
+                echo "::error::Failed to query npm registry for @alook/sdk: $PKG_OUT" >&2
+                exit 1
+              fi
+            else
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "::error::Failed to query npm registry for @alook/sdk@${VERSION}: $VER_OUT" >&2
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.check.outputs.skip == 'false'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.check.outputs.skip == 'false'
+        with:
+          bun-version: 1.3.11
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: steps.check.outputs.skip == 'false'
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+
+      - name: Upgrade npm for Trusted Publishers
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          npm install -g --ignore-scripts --prefix="$RUNNER_TEMP/npm-new" npm@11.21.3
+          echo "$RUNNER_TEMP/npm-new/bin" >> "$GITHUB_PATH"
+
+      - run: pnpm install --frozen-lockfile
+        if: steps.check.outputs.skip == 'false'
+
+      - name: Build @alook/sdk
+        if: steps.check.outputs.skip == 'false'
+        run: node scripts/ci/runners/run-turbo.mjs run @alook/sdk#build --force
+
+      - name: Pack and verify @alook/sdk tarball
+        id: pack
+        if: steps.check.outputs.skip == 'false'
+        env:
+          ALOOK_SDK_SKIP_PREPACK: "1"
+        run: |
+          PACK_DIR="$RUNNER_TEMP/sdk-pack"
+          mkdir -p "$PACK_DIR"
+          pnpm --filter @alook/sdk pack --pack-destination "$PACK_DIR"
+          TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' | head -n 1)
+          test -n "$TARBALL"
+          node src/sdk/scripts/verify-packed.mjs --tarball "$TARBALL"
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release upgrade gate
+        if: steps.check.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
+
+      - name: Publish to npm (OIDC)
+        if: steps.check.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then
+            node scripts/ci/release/release-retry.mjs \
+              --check npm view "@alook/sdk@${VERSION}" version \
+              -- npm publish "$TARBALL" --access public --tag next
+          else
+            node scripts/ci/release/release-retry.mjs \
+              --check npm view "@alook/sdk@${VERSION}" version \
+              -- npm publish "$TARBALL" --access public
+          fi

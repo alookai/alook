@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useMemo, useRef, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { Forward } from "lucide-react"
 import {
   Loader2,
@@ -13,9 +13,8 @@ import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
 import { SidebarThreadBranch } from "@/components/community/channels/sidebar/forum-sidebar-thread-row"
 import { PeoplePickerHeader } from "@/components/community/people-picker"
 import { ServerIcon } from "@/components/community/server-icon"
+import { EmbeddedServerRailShell } from "@/components/community/shell/rail/embedded-server-rail-shell"
 import { RailIndicator } from "@/components/community/shell/rail/rail-indicator"
-import { RailServerIcon } from "@/components/community/shell/rail/rail-server-icon"
-import { AppSurface } from "@/components/ui/app-surface"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -24,7 +23,7 @@ import {
 } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
-import { ScrollArea, ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useForwardMessages } from "@/hooks/community/mutations/forward"
@@ -35,14 +34,9 @@ import {
   type ForwardServerOption,
   type ForwardTarget,
 } from "@/hooks/community/use-forward-picker"
-import {
-  useServerRailActiveTab,
-  type RailActiveTabGeometry,
-} from "@/hooks/community/use-server-rail-active-tab"
 import { toastApiError } from "@/lib/api/client"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
-import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import {
   ChannelPickerRow,
@@ -80,9 +74,6 @@ interface ForwardPickerViewData {
   readonly isSearching: boolean
 }
 
-const SHELL_SURFACE_CLASS =
-  "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none bg-sidebar ring-0 border-l border-t border-border/40 shadow-none"
-
 function targetToastLabel(target: ForwardTarget): string {
   if (target.kind === "channel") return `/${target.label}`
   return target.label
@@ -93,28 +84,6 @@ function summarizeSourceMessages(messages: readonly RenderMsg[]): string {
   return messages.length === 1
     ? "1 message selected"
     : `${messages.length} messages selected`
-}
-
-function ForwardRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {
-  return (
-    <div
-      aria-hidden="true"
-      data-slot="community-server-rail-active-tab"
-      data-animate={geometry.animate ? "true" : undefined}
-      data-folder-transition={geometry.folderTransition ? "true" : undefined}
-      data-flush-top={geometry.flushTop && geometry.visible ? "true" : undefined}
-      className="alook-rail-active-tab"
-      style={{
-        left: `${geometry.left}px`,
-        height: `${geometry.height}px`,
-        transform: `translateY(${geometry.top}px)`,
-        opacity: geometry.visible ? 1 : 0,
-      }}
-    >
-      <span className="alook-rail-active-tab-scoop" data-corner="top" />
-      <span className="alook-rail-active-tab-scoop" data-corner="bottom" />
-    </div>
-  )
 }
 
 export function ForwardMessageDialog(props: ForwardMessageDialogProps) {
@@ -257,23 +226,7 @@ function ForwardMessageDialogView({
 }) {
   const [selectedTarget, setSelectedTarget] = useState<ForwardTarget | null>(null)
   const [note, setNote] = useState("")
-  const [railNavNode, setRailNavNode] = useState<HTMLElement | null>(null)
-  const navRef = useRef<HTMLElement>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
-
-  const attachNavRef = (node: HTMLElement | null) => {
-    navRef.current = node
-    setRailNavNode((prev) => (prev === node ? prev : node))
-  }
-
   const activeTabKey = activeScope === "dms" ? "home" : activeScope
-  const activeTab = useServerRailActiveTab({
-    navRef,
-    scrollRef,
-    activeKey: activeTabKey,
-    layoutKey: `${open ? "1" : "0"}:${railNavNode ? "m" : "u"}:${picker.servers.length}:${picker.isSearching ? "s" : "b"}`,
-    hidden: !open || picker.isSearching,
-  })
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -364,126 +317,57 @@ function ForwardMessageDialogView({
           )}
         </div>
 
-        <div
-          data-slot="community-shell-root"
-          className="mx-4 flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/60 bg-(--app-frame)"
-        >
-          {!picker.isSearching && (
-            <div data-community-rail="" className="flex min-h-0">
-              <nav
-                ref={attachNavRef}
-                data-alook="server-rail"
-                aria-label="Destination servers"
-                data-slot="forward-server-rail"
-                className="group/rail isolate relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
-              >
-                {activeTab && <ForwardRailActiveTab geometry={activeTab} />}
-
-                <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={(
-                        <div
-                          data-rail-active-tab-target={activeScope === "dms" ? "home" : undefined}
-                          className="group relative flex w-full justify-center"
-                        >
-                          <RailIndicator active={activeScope === "dms"} />
-                          <button
-                            type="button"
-                            aria-label="Direct Messages"
-                            aria-pressed={activeScope === "dms"}
-                            data-testid="forward-rail-dms"
-                            onClick={() => onActiveScopeChange("dms")}
-                            className="group/alook grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                          >
-                            <AnimatedAlookLogo className="size-10" characterOnly />
-                          </button>
-                          <span
-                            aria-hidden="true"
-                            data-rail-active-tab-box=""
-                            className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2"
-                          />
-                        </div>
-                      )}
-                    />
-                    <TooltipContent side="right" sideOffset={8}>Home · Direct Messages</TooltipContent>
-                  </Tooltip>
-
-                  {picker.servers.length > 0 && (
-                    <Separator className="my-1 bg-border/50 data-horizontal:w-6" />
-                  )}
-                </div>
-
-                <ScrollAreaRoot
-                  data-slot="community-server-rail-viewport"
-                  className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
-                >
-                  <ScrollAreaViewport
-                    ref={scrollRef}
-                    className="h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 pt-2 pb-2 thin-scrollbar"
-                  >
-                    <div className="flex w-full flex-col items-center gap-2.5">
-                      {picker.servers.map((server) => {
-                        const isActive = activeScope === server.id
-                        return (
-                          <Tooltip key={server.id}>
-                            <TooltipTrigger
-                              render={(
-                                <div
-                                  data-rail-active-tab-target={isActive ? "server" : undefined}
-                                  className="group relative flex w-full justify-center"
-                                >
-                                  <RailIndicator active={isActive} />
-                                  <div
-                                    data-rail-active-tab-box=""
-                                    className="relative size-10"
-                                  >
-                                    <button
-                                      type="button"
-                                      aria-label={server.name}
-                                      aria-pressed={isActive}
-                                      data-slot="forward-rail-server"
-                                      data-testid={`forward-rail-server-${server.id}`}
-                                      onClick={() => onActiveScopeChange(server.id)}
-                                      className="group/server absolute top-1/2 left-1/2 z-1 grid size-11 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                                    >
-                                      <RailServerIcon
-                                        server={{
-                                          id: server.id,
-                                          name: server.name,
-                                          initial: server.initial,
-                                          icon: server.icon ?? undefined,
-                                          active: isActive,
-                                          unread: false,
-                                          mentions: 0,
-                                        }}
-                                        active={isActive}
-                                      />
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            />
-                            <TooltipContent side="right" sideOffset={8}>{server.name}</TooltipContent>
-                          </Tooltip>
-                        )
-                      })}
+        <EmbeddedServerRailShell
+          servers={picker.servers}
+          activeKey={activeTabKey}
+          onSelectServer={onActiveScopeChange}
+          railHidden={picker.isSearching}
+          railLabel="Destination servers"
+          railSlot="forward-server-rail"
+          serverSlot="forward-rail-server"
+          serverTestId={(id) => `forward-rail-server-${id}`}
+          layoutSeed={`${open ? "1" : "0"}:${picker.isSearching ? "s" : "b"}`}
+          className="mx-4"
+          topSlot={(
+            <>
+              <Tooltip>
+                <TooltipTrigger
+                  render={(
+                    <div
+                      data-rail-active-tab-target={activeScope === "dms" ? "home" : undefined}
+                      className="group relative flex w-full justify-center"
+                    >
+                      <RailIndicator active={activeScope === "dms"} />
+                      <button
+                        type="button"
+                        aria-label="Direct Messages"
+                        aria-pressed={activeScope === "dms"}
+                        data-testid="forward-rail-dms"
+                        onClick={() => onActiveScopeChange("dms")}
+                        className={[
+                          "group/alook grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl",
+                          "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        ].join(" ")}
+                      >
+                        <AnimatedAlookLogo className="size-10" characterOnly />
+                      </button>
+                      <span
+                        aria-hidden="true"
+                        data-rail-active-tab-box=""
+                        className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2"
+                      />
                     </div>
-                  </ScrollAreaViewport>
-                </ScrollAreaRoot>
-              </nav>
-            </div>
-          )}
+                  )}
+                />
+                <TooltipContent side="right" sideOffset={8}>Home · Direct Messages</TooltipContent>
+              </Tooltip>
 
-          <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !picker.isSearching && "pt-2")}>
-            <AppSurface
-              data-slot="community-app-surface"
-              data-alook="app-surface"
-              className={cn(
-                SHELL_SURFACE_CLASS,
-                picker.isSearching && "rounded-tl-none border-t-0 border-l-0",
+              {picker.servers.length > 0 && (
+                <Separator className="my-1 bg-border/50 data-horizontal:w-6" />
               )}
-            >
+            </>
+          )}
+        >
               {!picker.isSearching && activeScope !== "dms" && (
                 <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/50 px-3">
                   {picker.activeServer && (
@@ -602,9 +486,7 @@ function ForwardMessageDialogView({
                   </div>
                 )}
               </ScrollArea>
-            </AppSurface>
-          </div>
-        </div>
+        </EmbeddedServerRailShell>
 
         <div className="shrink-0 space-y-2.5 px-5 pt-3 pb-4">
           <Input

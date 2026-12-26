@@ -143,7 +143,7 @@ describe("read-only channel metadata", () => {
       await waitFor(() => expect(getComputedStyle(option).pointerEvents).not.toBe("none"))
       if (value === "all") {
         expect(screen.getByTestId(tid.settingsChannelNotifOption("ch-announcements", CHANNEL_DEFAULT_NOTIFICATION_INHERIT)))
-          .toHaveTextContent("Inherits Only @mentions")
+          .toHaveTextContent("Follows server default (Only @mentions)")
       }
       await user.click(option)
       await waitFor(() => expect(renameMutateAsync).toHaveBeenLastCalledWith({

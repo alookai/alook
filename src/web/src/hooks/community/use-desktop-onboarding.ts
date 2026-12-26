@@ -533,7 +533,7 @@ export function useDesktopOnboarding({
       : hadConnectedMachine && !connecting
         ? "Lost connection to this computer. Try again."
         : !checkingRuntime && runtimeCapability && !runtimeCapability.available
-          ? (runtimeCapability.reason ?? "Alook's local runtime is unavailable on this computer. Try again.")
+          ? (runtimeCapability.reason ?? "Automatic setup isn't available on this computer. Try again.")
           : launchError
             ?? (connectTimedOut ? "Setup took too long. Try again." : connectSilentError)
     if (errorMessage) {

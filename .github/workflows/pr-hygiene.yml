@@ -21,9 +21,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+      - name: Fetch PR base and head commits
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PR_BASE_SHA" || -z "$PR_HEAD_SHA" || "$PR_BASE_SHA" == "$PR_HEAD_SHA" ]]; then
+            exit 0
+          fi
+          if git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA" >/dev/null 2>&1; then
+            exit 0
+          fi
+          git fetch --no-tags --depth=50 origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          if ! git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA" >/dev/null 2>&1; then
+            if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
+              git fetch --no-tags --unshallow origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+            else
+              git fetch --no-tags origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+            fi
+          fi
       - name: Check PR hygiene
         run: node scripts/ci/runners/check-pr-hygiene.mjs

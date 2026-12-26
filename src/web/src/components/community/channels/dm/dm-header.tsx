@@ -75,7 +75,7 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
   const tooltipLabel = muted
     ? "Direct message notifications · Muted"
     : legacyMentions
-      ? "Direct message notifications · Replies only (legacy)"
+      ? "Direct message notifications · Replies only"
       : "Direct message notifications · Every message"
   const triggerButton = (
     <Button

@@ -15,8 +15,8 @@ const DISPLAY_LABEL: Record<NotificationLevelValue, string> = { all: "All messag
 const SOURCE_PREFIX = {
   channel_default: "Channel default",
   parent_default: "Parent channel default",
-  user_parent: "Parent channel override",
-  user_server: "Server override",
+  user_parent: "Parent channel setting",
+  user_server: "Server setting",
   server_default: "Server default",
   default: "Server default",
   user_channel: "Server default",
@@ -31,10 +31,20 @@ export const fromChannelDefaultNotificationSelectValue = (value: string): Channe
 export function getChannelDefaultNotificationOptions(serverDefault?: ServerDefaultNotificationLevel | null) {
   const s: ServerDefaultNotificationLevel = serverDefault ?? "all"
   return [
-    { value: CHANNEL_DEFAULT_NOTIFICATION_INHERIT, label: `Server default (${SHORT_LABEL[s]})`, shortLabel: "Server default", desc: `Inherits ${DISPLAY_LABEL[s]}` },
+    {
+      value: CHANNEL_DEFAULT_NOTIFICATION_INHERIT,
+      label: `Server default (${SHORT_LABEL[s]})`,
+      shortLabel: "Server default",
+      desc: `Follows server default (${DISPLAY_LABEL[s]})`,
+    },
     { value: "all" as const, label: "All messages", shortLabel: "All", desc: "Notify members and wake bots for every message" },
     { value: "mentions" as const, label: "Only @mentions", shortLabel: "Mentions", desc: "Only notify on @mentions and replies" },
-    { value: "nothing" as const, label: "Nothing", shortLabel: "Nothing", desc: "Mute by default unless a member overrides it" },
+    {
+      value: "nothing" as const,
+      label: "Nothing",
+      shortLabel: "Nothing",
+      desc: "Muted by default (members can still turn alerts on)",
+    },
   ]
 }
 

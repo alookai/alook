@@ -62,10 +62,12 @@ export function buildCapacityLimitCopy(props: Omit<CapacityLimitDialogProps, "op
       : upgradeable
         ? reconnect
           ? `${limit === 1 ? "Your 1 online machine slot is" : `All ${limit} online machine slots are`} in use on ${currentPlan}. Upgrade for more online machines, or disconnect another machine before reconnecting this one.`
-          : `You’re using ${slotPhrase} on ${currentPlan} — offline machines count too. Upgrade for more machines, or remove an unused machine to connect another.`
+          : `You’re using ${slotPhrase} (online and offline) on ${currentPlan}. `
+            + "Upgrade for more machines, or remove an unused machine to add a new one."
         : reconnect
           ? `${nonUpgradeLead} Disconnect another machine before reconnecting this one.`
-          : `${nonUpgradeLead} Offline machines count too — remove an unused machine before connecting another.`
+          : `${nonUpgradeLead} Both online and offline machines use a slot — `
+            + "remove an unused machine to add a new one."
   return { tiers, upgradeable, title, description }
 }
 

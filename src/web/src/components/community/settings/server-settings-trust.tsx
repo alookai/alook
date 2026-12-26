@@ -50,12 +50,12 @@ const DEFAULT_NOTIFICATION_OPTIONS: ReadonlyArray<{
   {
     value: "all",
     label: "All messages",
-    hint: "Notify members and wake bots for every new message unless overridden.",
+    hint: "Notify members and wake bots for every new message.",
   },
   {
     value: "mentions",
     label: "Only @mentions",
-    hint: "Only notify members and wake bots when someone mentions @them or replies, unless overridden.",
+    hint: "Only notify members and wake bots when someone @mentions them or replies.",
   },
 ]
 
@@ -223,7 +223,9 @@ export function ServerSettingsTrust({
         <TabsContent value="notifications" className="space-y-6 outline-none">
           <PolicyRadioSection
             title="Default notifications for members and bots"
-            description={`Sets the starting alert and bot wake level for everyone in ${serverName || "this server"} who has not set an override yet.`}
+            description={
+              `Choose the default notification level for members and bots in ${serverName || "this server"}.`
+            }
             value={defaultNotificationLevel}
             disabled={!onUpdatePolicies || savingPolicy}
             options={DEFAULT_NOTIFICATION_OPTIONS}
@@ -233,7 +235,8 @@ export function ServerSettingsTrust({
           />
 
           <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-3 text-xs leading-relaxed text-muted-foreground`}>
-            Applies to both members and bots without a personal override. When set to Only @mentions, bots only receive messages and wake up when @mentioned or replied to. Override anytime under Server Settings → Notifications.
+            With Only @mentions, bots wake up only when @mentioned or replied to. Anyone can change their own setting in
+            Server Settings → Notifications.
           </p>
         </TabsContent>
 

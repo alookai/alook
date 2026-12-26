@@ -350,7 +350,7 @@ function WeChatQrPanel({
           <h3 className="text-base font-medium">{webhook.name}</h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Runs on {machineLabel} while online. Supports 1:1 DMs only — group chats aren&apos;t supported.
+          Runs while {machineLabel} is online. Works in 1:1 WeChat direct chats.
         </p>
       </div>
 
@@ -620,7 +620,7 @@ function TriggerForm({
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
           {provider === "wechat"
-            ? "Runs on your bot's machine while online. Supports 1:1 DMs only — group chats aren't supported."
+            ? "Runs while your bot's machine is online. Works in 1:1 WeChat direct chats."
             : isEmail
               ? "Connects from your computer so your bot can read selected emails and save drafts."
               : meta.shortDescription}

@@ -654,8 +654,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           ? `Can't delete ${confirmDelete?.hostname || "machine"}`
           : `Delete ${confirmDelete?.hostname || "machine"}?`}
         description={botsToDelete.length > 0
-          ? `This machine still has ${botsToDelete.length === 1 ? `a bot ("${botsToDelete[0].name}")` : `${botsToDelete.length} bots (${botsToDelete.map((b) => b.name).join(", ")})`} running on it. Delete ${botsToDelete.length === 1 ? "it" : "them"} from the My Bots page first — machines can't be deleted while they still have bots on them.`
-          : "Alook on this machine will disconnect right away. You'll need to connect it again if you want to use it later."}
+          ? `This machine still hosts ${
+            botsToDelete.length === 1
+              ? `a bot ("${botsToDelete[0].name}")`
+              : `${botsToDelete.length} bots (${botsToDelete.map((b) => b.name).join(", ")})`
+          }. Delete ${botsToDelete.length === 1 ? "it" : "them"} in My Bots first, then you can delete the machine.`
+          : "Alook on this machine will disconnect right away. "
+            + "You'll need to connect it again if you want to use it later."}
         cancelLabel={botsToDelete.length > 0 ? "Close" : "Cancel"}
         confirmLabel={botsToDelete.length > 0 ? "Manage bots" : "Delete"}
         confirmVariant={botsToDelete.length > 0 ? "default" : "destructive"}

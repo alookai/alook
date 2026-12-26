@@ -108,6 +108,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { complete = resolve })))
 })
 afterEach(async () => {
+  vi.useRealTimers()
   await act(async () => {
     vi.unstubAllGlobals(); registry?.queryClient.clear()
   })
@@ -377,10 +378,10 @@ describe("actual native community account provider", () => {
       await act(async () => { window.dispatchEvent(new Event("pagehide")) })
       expect(registry.runtime.lifecycle.get().active).toBe(false)
     } finally {
-      mounted.unmount()
+      vi.useRealTimers()
+      await act(async () => mounted.unmount())
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
-      vi.useRealTimers()
     }
   })
 })

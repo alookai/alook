@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   retryMachines: vi.fn(),
   capacity: { current: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } },
   machines: { current: [] as unknown[] },
+  bots: { current: [] as Array<{ id: string; name: string; machineId: string }> },
   tauri: { current: false },
 }))
 
@@ -170,7 +171,7 @@ vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await 
         },
   }),
 }))
-vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
+vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: mocks.bots.current }) }))
 vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({ data: undefined, isPending: true, refresh: vi.fn() }) }))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(),
   useUiHandlers: () => ({ goBackMobile: mocks.goBackMobile }),
@@ -222,6 +223,7 @@ function resetMachineMocks(latestVersion = "0.1.8") {
   mocks.machinesObserved.current = undefined
   mocks.machinesError.current = false
   mocks.machines.current = []
+  mocks.bots.current = []
   mocks.tauri.current = false
 }
 
@@ -478,7 +480,7 @@ describe("machine daemon update UI", () => {
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     expect(await view.findByText("Need more than 5 machines?")).toBeInTheDocument()
-    expect(view.getByText(/all 5 machine slots on the Studio plan/)).toBeInTheDocument()
+    expect(view.getByText(/all 5 machine slots \(online and offline\) on the Studio plan/)).toBeInTheDocument()
     expect(mocks.query).toHaveBeenCalledOnce()
     expect(view.queryByTestId("test-pair-sheet")).not.toBeInTheDocument()
   })
@@ -1056,5 +1058,30 @@ describe("machine daemon update UI", () => {
       isDesktopSpy.mockRestore()
       isTauriSpy.mockRestore()
     }
+  })
+
+  it("explains hosted bots before allowing machine deletion for singular and plural counts", () => {
+    mocks.machines.current = [machine({ id: "machine-1", hostname: "Studio Mac" })]
+    mocks.bots.current = [{ id: "bot-1", name: "Alli", machineId: "machine-1" }]
+    const singleView = render(React.createElement(MachineList))
+    fireEvent.click(singleView.getByRole("button", { name: "Delete machine" }))
+    expect(
+      singleView.getByText(
+        'This machine still hosts a bot ("Alli"). Delete it in My Bots first, then you can delete the machine.',
+      ),
+    ).toBeInTheDocument()
+    singleView.unmount()
+
+    mocks.bots.current = [
+      { id: "bot-1", name: "Alli", machineId: "machine-1" },
+      { id: "bot-2", name: "Evan", machineId: "machine-1" },
+    ]
+    const multiView = render(React.createElement(MachineList))
+    fireEvent.click(multiView.getByRole("button", { name: "Delete machine" }))
+    expect(
+      multiView.getByText(
+        "This machine still hosts 2 bots (Alli, Evan). Delete them in My Bots first, then you can delete the machine.",
+      ),
+    ).toBeInTheDocument()
   })
 })
