@@ -222,15 +222,30 @@ export function parseMediaEdgePath(input: string | null | undefined) {
   if (!input?.includes(MEDIA_EDGE_PATH_PREFIX)) return null
   let pathname = input
   if (!input.startsWith("/")) {
-    try { pathname = new URL(input).pathname } catch { return null }
+    try {
+      pathname = new URL(input).pathname
+    } catch {
+      return null
+    }
   }
   const m = MEDIA_EDGE_PATH_RE.exec(pathname)
-  return m ? { channelId: m[1]!, attachmentId: m[2]!, kind: m[3] as MediaEdgeKind, payloadB64: m[4]!, sigB64: m[5]! } : null
+  if (!m) return null
+  return {
+    channelId: m[1]!,
+    attachmentId: m[2]!,
+    kind: m[3] as MediaEdgeKind,
+    payloadB64: m[4]!,
+    sigB64: m[5]!,
+  }
 }
+
 export function mediaEdgeFallbackUrl(url: string | null | undefined): string | null {
   const p = parseMediaEdgePath(url)
-  return p ? `/api/community/channels/${p.channelId}/attachments/${p.attachmentId}${p.kind === "thumb" ? "/thumbnail" : ""}` : null
+  if (!p) return null
+  const base = `/api/community/channels/${p.channelId}/attachments/${p.attachmentId}`
+  return p.kind === "thumb" ? `${base}/thumbnail` : base
 }
+
 export function canonicalMediaAttachmentUrl(url: string): string {
   const p = parseMediaEdgePath(url)
   return p ? `/api/community/channels/${p.channelId}/attachments/${p.attachmentId}` : url

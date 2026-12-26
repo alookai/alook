@@ -1,8 +1,10 @@
-import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/shared"
-import { normalizeMediaContentType } from "@alook/shared/media-edge"
+import { GENERIC_CONTENT_TYPES } from "@alook/shared"
+import { normalizeMediaContentType, resolveMediaContentType } from "@alook/shared/media-edge"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "./db"
 import type { ApiCommunityActor } from "../types"
+
+export { resolveMediaContentType }
 
 export const API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE = "private, max-age=31536000, immutable"
 export const API_BUFFERED_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024
@@ -75,18 +77,6 @@ export function sniffVideoContentType(
     return "video/webm"
   }
   return null
-}
-
-export function resolveMediaContentType(
-  filename: string,
-  contentType?: string | null,
-): string | null {
-  const normalizedType = normalizeMediaContentType(contentType)
-  if (normalizedType.startsWith("audio/") || normalizedType.startsWith("video/")) {
-    return normalizedType
-  }
-  if (!GENERIC_CONTENT_TYPES.has(normalizedType)) return null
-  return MEDIA_EXTENSION_CONTENT_TYPES[filenameExtension(filename)] ?? null
 }
 
 export function isStoredMediaAttachment(

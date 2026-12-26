@@ -1,6 +1,11 @@
 import { queries, withD1Retry } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
-import { fetchR2MediaObject, type ParsedMediaByteRange } from "@alook/shared/media-edge"
+import {
+  fetchR2MediaObject,
+  normalizeMediaContentType,
+  SAFE_THUMBNAIL_MEDIA_EDGE_TYPES,
+  type ParsedMediaByteRange,
+} from "@alook/shared/media-edge"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
 import { handleRouteInternalError } from "../middleware/error-handler"
@@ -21,7 +26,6 @@ import {
   mintHtmlPreviewTarget,
   validatePreviewableHtmlAttachment,
 } from "../services/html-preview-token"
-import { getConditionalR2Object } from "../services/r2-conditional-media"
 import { withR2Retry } from "../services/r2-retry"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
@@ -29,7 +33,6 @@ import { rateLimitExceededResponse } from "./route-helpers"
 
 const downloadLog = createLogger({ service: "community-attachments-download" })
 const thumbnailLog = createLogger({ service: "community-attachment-thumbnail-download" })
-const ALLOWED_THUMBNAIL_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"])
 
 type AttachmentLoadResult =
   | { kind: "missing" }
@@ -248,27 +251,24 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       const thumbnailR2Key = authz.row.thumbnailR2Key
       const fetched = await withR2Retry<ThumbnailLoadResult>(
         async () => {
-          const conditional = await getConditionalR2Object(
-            c.env.COMMUNITY_MEDIA,
-            thumbnailR2Key,
-            c.req.raw.headers,
-            { maxRetries: 0, signal },
-          )
-          if (conditional.kind === "missing") return { kind: "missing" }
-          if (conditional.kind === "not-modified") {
-            return { kind: "not-modified", etag: conditional.etag }
-          }
+          const result = await fetchR2MediaObject(c.env.COMMUNITY_MEDIA, thumbnailR2Key, {
+            isHead,
+            ifNoneMatch: c.req.header("if-none-match") ?? null,
+            preferHead: false,
+          })
+          if (result.kind === "missing" || result.kind === "range-invalid") return { kind: "missing" }
+          if (result.kind === "not-modified") return { kind: "not-modified", etag: result.etag }
+          const body = "body" in result.obj ? result.obj.body : null
           if (signal?.aborted) {
-            await conditional.object.body?.cancel?.().catch(() => undefined)
+            if (!isHead && body) await body.cancel().catch(() => undefined)
             return { kind: "aborted" }
           }
-          const thumbContentType = conditional.object.httpMetadata?.contentType ?? null
-          if (isHead) {
-            await conditional.object.body?.cancel?.().catch(() => undefined)
-            return { kind: "body", buffer: null, etag: conditional.etag, contentType: thumbContentType }
+          const contentType = result.obj.httpMetadata?.contentType ?? null
+          if (isHead || !("arrayBuffer" in result.obj)) {
+            return { kind: "body", buffer: null, etag: result.etag, contentType }
           }
-          const buffer = await conditional.object.arrayBuffer()
-          return { kind: "body", buffer, etag: conditional.etag, contentType: thumbContentType }
+          const buffer = await result.obj.arrayBuffer()
+          return { kind: "body", buffer, etag: result.etag, contentType }
         },
         { op: "get", retryNetworkLoss: true, signal },
       )
@@ -288,8 +288,8 @@ export const attachmentsRoutes = new Hono<AppEnv>()
         return new Response(null, { status: 499 })
       }
 
-      const normalizedThumbType = fetched.contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-      const safeThumbContentType = ALLOWED_THUMBNAIL_CONTENT_TYPES.has(normalizedThumbType)
+      const normalizedThumbType = normalizeMediaContentType(fetched.contentType)
+      const safeThumbContentType = SAFE_THUMBNAIL_MEDIA_EDGE_TYPES.has(normalizedThumbType)
         ? normalizedThumbType
         : "image/jpeg"
 

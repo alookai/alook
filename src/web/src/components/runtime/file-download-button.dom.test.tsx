@@ -44,4 +44,18 @@ describe("file download control", () => {
     await act(async () => { view.getByRole("button").click() })
     await waitFor(() => expect(view.getByRole("status")).toHaveTextContent("Download started"))
   })
+
+  it("canonicalizes signed /media/v1/* attachment URLs to /api/... for explicit downloads", async () => {
+    service.download.mockResolvedValueOnce({ status: "started" })
+    const signedUrl = "/media/v1/c/c1/a/att1/file/eyJrIjoiYXR0In0.c2ln"
+    const view = render(<FileDownloadButton url={signedUrl} filename="clip.mp4">Get clip</FileDownloadButton>)
+    await act(async () => {
+      view.getByRole("button").click()
+    })
+    await waitFor(() => expect(service.download).toHaveBeenCalledWith(
+      "/api/community/channels/c1/attachments/att1",
+      "clip.mp4",
+      expect.any(Object),
+    ))
+  })
 })

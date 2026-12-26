@@ -884,4 +884,38 @@ describe("video attachment", () => {
     expect(raceView.container.querySelector('[role="alert"]')).toBeNull()
     expect(errSpy).not.toHaveBeenCalled()
   })
+
+  it("pins expanded Open playback across bucket rollover and restores canonical URL after idle probe 403 detach", async () => {
+    const urlA = "/media/v1/c/c1/a/v-open/file/eyJlIjoxMDAwfQ.sigA"
+    const urlB = "/media/v1/c/c1/a/v-open/file/eyJlIjoyMDAwfQ.sigB"
+    const canonical = "/api/community/channels/c1/attachments/v-open"
+
+    // P1-1: Open (expanded, paused) -> native play event -> bucket rollover keeps DOM src pinned
+    const openView = render(
+      <VideoAttachmentBlock attachment={{ ...attachment, name: "open.mp4", url: urlA }} initialExpanded />,
+    )
+    mounted.push(openView)
+    const openVideo = document.querySelector<HTMLVideoElement>('video[data-testid="community-media-player-open.mp4"]')!
+    await act(async () => {
+      fireEvent.play(openVideo)
+    })
+    openView.rerender(
+      <VideoAttachmentBlock attachment={{ ...attachment, name: "open.mp4", url: urlB }} initialExpanded />,
+    )
+    expect(openVideo.getAttribute("src")).toBe(urlA)
+
+    // Elwira #1: idle probe 403 swaps to canonical -> detach clears src -> Play restores canonical directly
+    const idleView = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "idle.mp4", url: urlA }} />)
+    mounted.push(idleView)
+    const idleVideo = idleView.container.querySelector("video")!
+    await act(async () => {
+      fireEvent.error(idleVideo)
+    })
+    expect(idleVideo.getAttribute("src")).toBe(canonical)
+    idleVideo.removeAttribute("src")
+    await act(async () => {
+      fireEvent.click(idleView.getByRole("button", { name: "Play video idle.mp4" }))
+    })
+    expect(idleVideo.getAttribute("src")).toBe(canonical)
+  })
 })

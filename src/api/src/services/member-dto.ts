@@ -6,8 +6,11 @@ import {
   type CommunityMessageResource,
   type GroupableAttachmentRow,
 } from "@alook/shared/community-resources"
-import { signMediaEdgeUrl, type MediaEdgeTier } from "@alook/shared/media-edge"
-import { resolveMediaContentType } from "./attachment-media"
+import {
+  resolveMediaContentType,
+  signMediaEdgeUrl,
+  type MediaEdgeTier,
+} from "@alook/shared/media-edge"
 
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -178,24 +181,13 @@ export function groupAttachments(
         tier: store.tiers.get(row.targetId) ?? fallbackTier,
       }
       const signed = signMediaEdgeUrl(
-        {
-          ...base,
-          kind: "file",
-          r2Key: row.r2Key,
-          contentType: inlineCt,
-          size: row.size,
-        },
+        { ...base, kind: "file", r2Key: row.r2Key, contentType: inlineCt, size: row.size },
         store.secret,
       )
       if (signed) item.url = signed
       if (item.thumbnailUrl && row.thumbnailR2Key) {
         const thumb = signMediaEdgeUrl(
-          {
-            ...base,
-            kind: "thumb",
-            r2Key: row.thumbnailR2Key,
-            contentType: "image/jpeg",
-          },
+          { ...base, kind: "thumb", r2Key: row.thumbnailR2Key, contentType: "image/jpeg" },
           store.secret,
         )
         if (thumb) item.thumbnailUrl = thumb

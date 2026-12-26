@@ -128,8 +128,9 @@ describe("Web thin edge Worker workerd runtime", () => {
       r2Key, contentType: "video/mp4", size: bytes.byteLength, tier: "public",
     }, secret, nowSec)!
     const full = await fetchEdge(signedPath)
-    expect([full.status, full.headers.get("Server-Timing"), full.headers.get("Cross-Origin-Resource-Policy")])
-      .toEqual([200, "edge-cache;desc=miss", "same-origin"])
+    expect(full.status).toBe(200)
+    expect(full.headers.get("Server-Timing")).toBe("edge-cache;desc=miss")
+    expect(full.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
     expect(full.headers.get("Cache-Control")).toMatch(/^private, max-age=\d+, immutable$/)
     expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes)
     const etag = full.headers.get("ETag")!
@@ -141,21 +142,44 @@ describe("Web thin edge Worker workerd runtime", () => {
     })
     await runtimeEnv.COMMUNITY_MEDIA!.delete(r2Key)
 
-    for (const [init, status, expectedLen, expectedRange] of [
+    const hitCases = [
       [{ headers: { Range: "bytes=8-15", "If-Range": etag } }, 206, 8, "bytes 8-15/64"],
       [{ method: "HEAD" }, 200, 0, null],
       [{ headers: { Range: "bytes=8-15", "If-None-Match": etag } }, 304, 0, null],
       [{ headers: { Range: "bytes=8-15", "If-Range": '"stale"' } }, 200, 64, null],
-    ] as const) {
+    ] as const
+    for (const [init, status, expectedLen, expectedRange] of hitCases) {
       const res = await fetchEdge(signedPath, init)
-      expect([res.status, res.headers.get("Server-Timing"), res.headers.get("Content-Range")])
-        .toEqual([status, "edge-cache;desc=hit", expectedRange])
+      expect(res.status).toBe(status)
+      expect(res.headers.get("Server-Timing")).toBe("edge-cache;desc=hit")
+      expect(res.headers.get("Content-Range")).toBe(expectedRange)
       expect((await res.arrayBuffer()).byteLength).toBe(expectedLen)
     }
 
+    const zeroKey = `attachments/sha256/${"d".repeat(64)}`
+    await runtimeEnv.COMMUNITY_MEDIA!.put(zeroKey, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const zeroSigned = signMediaEdgeUrl(
+      {
+        channelId: "ch-rt",
+        attachmentId: "att-0",
+        kind: "file",
+        r2Key: zeroKey,
+        contentType: "video/mp4",
+        size: 0,
+        tier: "public",
+      },
+      secret,
+      nowSec,
+    )!
+    const zeroRange = await fetchEdge(zeroSigned, { headers: { Range: "bytes=0-7" } })
+    expect(zeroRange.status).toBe(206)
+    expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-7/64")
+    await zeroRange.body?.cancel()
+
     const tampered = `${signedPath.slice(0, -10)}${signedPath.at(-10) === "A" ? "B" : "A"}${signedPath.slice(-9)}`
     const forbidden = await fetchEdge(tampered)
-    expect([forbidden.status, forbidden.headers.get("Cross-Origin-Resource-Policy")]).toEqual([403, "same-origin"])
+    expect(forbidden.status).toBe(403)
+    expect(forbidden.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
     expect((await fetchEdge(signedPath, { method: "POST" })).status).toBe(405)
   })
 })

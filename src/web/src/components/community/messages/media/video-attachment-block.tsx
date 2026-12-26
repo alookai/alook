@@ -186,6 +186,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const mediaSrc = pinnedSrc ?? attachment.url
   const mediaSrcRef = useRef(mediaSrc)
   const fallbackVideoUrl = mediaEdgeFallbackUrl(mediaSrc)
+  const fallbackUsedRef = useRef(false)
   const playGenRef = useRef(0)
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(() => (
     attachment.width && attachment.height && attachment.width > 0 && attachment.height > 0
@@ -200,11 +201,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const previewSettled = Boolean(serverPoster) || (previewMatches ? previewState.settled : false)
   const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
   const probeAllowed = useVideoProbeGate(cardElement, needProbe)
-  const downloadAttachment = useMemo(
-    () => (canonicalUrl !== attachment.url ? { ...attachment, url: canonicalUrl } : attachment),
-    [attachment, canonicalUrl],
-  )
-  const download = useFileDownload(downloadAttachment)
+  const download = useFileDownload(attachment)
   const activatedRef = useRef(autoPlay)
   const expandedRef = useRef(initialExpanded)
   const previewSeeked = useRef(false)
@@ -332,7 +329,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
 
   useLayoutEffect(() => {
     expandedRef.current = expanded
-    mediaSrcRef.current = mediaSrc
+    if (!fallbackUsedRef.current) mediaSrcRef.current = mediaSrc
     const target = expanded ? maskSlot : inlineSlot
     if (host && target && host.parentNode !== target) target.appendChild(host)
   }, [expanded, host, inlineSlot, maskSlot, mediaSrc])
@@ -351,6 +348,8 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
 
   const swapToEdgeFallback = useCallback((media: HTMLVideoElement) => {
     if (!fallbackVideoUrl || media.getAttribute("src") === fallbackVideoUrl) return false
+    fallbackUsedRef.current = true
+    mediaSrcRef.current = fallbackVideoUrl
     if (metrics.current.plays === 0) metrics.current.ttffDone = false
     metrics.current.errDone = false
     setPinnedSrc(prev => prev ?? mediaSrc)
@@ -368,7 +367,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     setPinnedSrc(prev => prev ?? mediaSrc)
     setActivated(true)
     setError(null)
-    if (!playing.getAttribute("src")) playing.setAttribute("src", mediaSrc)
+    if (!playing.getAttribute("src")) {
+      playing.setAttribute("src", fallbackUsedRef.current && fallbackVideoUrl ? fallbackVideoUrl : mediaSrc)
+    }
     if (!m.ttffDone) {
       m.playStart = startedAt
       m.stopFrame?.()
@@ -393,7 +394,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       })
     }
     runPlay(++playGenRef.current)
-  }, [mediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
+  }, [fallbackVideoUrl, mediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
 
   useLayoutEffect(() => {
     if (!video) return
@@ -427,6 +428,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     setActivated(false)
     setReady(false)
     setError(null)
+    fallbackUsedRef.current = false
     setPinnedSrc(null)
     setAttempt(value => value + 1)
   }
@@ -470,7 +472,12 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
           void rememberPreview(event.currentTarget, true)
         }}
         onLoadedData={() => { if (activatedRef.current) setReady(true) }}
-        onPlay={() => { activatedRef.current = true; setActivated(true); setError(null) }}
+        onPlay={() => {
+          activatedRef.current = true
+          setPinnedSrc(prev => prev ?? mediaSrc)
+          setActivated(true)
+          setError(null)
+        }}
         onError={event => {
           if (swapToEdgeFallback(event.currentTarget)) {
             if (activatedRef.current) startPlayback(event.currentTarget, metrics.current.playStart ?? analyticsNowMs())
@@ -524,7 +531,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       disabled={contextMenuDisabled}
       onOpen={() => {
         expandedRef.current = true
-        if (video && !video.getAttribute("src")) video.setAttribute("src", mediaSrc)
+        if (video && !video.getAttribute("src")) {
+          video.setAttribute("src", fallbackUsedRef.current && fallbackVideoUrl ? fallbackVideoUrl : mediaSrc)
+        }
         setExpanded(true)
       }}
       onDownload={() => { void download.start() }}

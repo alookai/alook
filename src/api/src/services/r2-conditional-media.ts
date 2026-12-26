@@ -5,12 +5,12 @@ function isInvalidConditionalEtagError(error: unknown): boolean {
   return error instanceof TypeError || /invalid etag|etag/i.test(message)
 }
 
-export type ApiConditionalR2ObjectResult =
+type ApiConditionalR2ObjectResult =
   | { kind: "missing" }
   | { kind: "not-modified"; object: R2Object; etag: string | null }
   | { kind: "body"; object: R2ObjectBody; etag: string | null }
 
-export async function getConditionalR2Object(
+async function getConditionalR2Object(
   bucket: Pick<R2Bucket, "get">,
   key: string,
   headers: Pick<Headers, "get">,

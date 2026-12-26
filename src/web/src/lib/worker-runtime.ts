@@ -1,3 +1,4 @@
+import { MEDIA_EDGE_PATH_PREFIX } from "@alook/shared/constants/community"
 import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
 import { isCommunityApplicationPath } from "./community/navigation/application-route"
 import { handleMediaEdgeRequest } from "./media-edge"
@@ -212,7 +213,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } })
       }
 
-      if (url.pathname.startsWith("/media/v1/")) {
+      if (url.pathname.startsWith(MEDIA_EDGE_PATH_PREFIX)) {
         return await handleMediaEdgeRequest(sanitized, env, ctx)
       }
 

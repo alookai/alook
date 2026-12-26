@@ -70,8 +70,7 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   const reportedRef = useRef(false)
   const hoverCapable = useHoverCapable()
   const canonicalUrl = canonicalMediaAttachmentUrl(attachment.url)
-  const downloadAttachment = canonicalUrl !== attachment.url ? { ...attachment, url: canonicalUrl } : attachment
-  const download = useFileDownload(downloadAttachment)
+  const download = useFileDownload(attachment)
   const rawPosterUrl = attachment.thumbnailUrl?.trim() || undefined
   const fallbackPosterUrl = mediaEdgeFallbackUrl(rawPosterUrl)
   const step = rawPosterUrl && posterStep?.raw === rawPosterUrl ? posterStep.step : null
@@ -153,7 +152,7 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
         ),
         wrapStatus: status => renderFrame(<>
           <div className="flex flex-1 items-center justify-center">{status}</div>
-          <FileAttachmentCard embedded attachment={downloadAttachment} contextMenuDisabled={contextMenuDisabled} />
+          <FileAttachmentCard embedded attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
         </>, fallbackClass),
       }}
     />
