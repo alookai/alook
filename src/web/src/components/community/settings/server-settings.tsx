@@ -359,8 +359,8 @@ function SettingsOverview({
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="general" className="w-full space-y-8 outline-none">
-          <section className="space-y-8">
+        <TabsContent value="general" className="w-full space-y-12 outline-none">
+          <section className="space-y-5">
             {/* Server icon and the shared change-icon action. */}
             <div className="flex flex-col items-center gap-2">
               <span className="block overflow-hidden rounded-2xl ring-1 ring-border/50">
@@ -396,14 +396,14 @@ function SettingsOverview({
                 className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-sm leading-6 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
               />
             </div>
-            <div className="flex items-center justify-start gap-2">
+            <div className="flex items-center justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={cancel} disabled={!dirty}>Cancel</Button>
               <Button onClick={save} disabled={!dirty || namePreview.invalid || editor.pending}>Save changes</Button>
             </div>
           </section>
 
           {onRequestDelete && (
-            <section className="space-y-4">
+            <section className="space-y-3 pt-2">
               <h2 className="text-base font-medium tracking-tight text-destructive">Danger Zone</h2>
               {/* Unframed — the red heading + destructive button carry the signal;
                   the extra border/box just added weight. */}

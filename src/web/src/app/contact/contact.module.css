@@ -233,6 +233,9 @@
 }
 .contact, .communityLink { grid-template-columns: 64px 1fr 30px; }
 .communityLink { grid-template-columns: 20px 1fr 30px; }
+@media (max-width: 639px) {
+  .contact { grid-template-columns: minmax(0, 1fr) 30px; }
+}
 .contact:hover .arrowKeycap, .communityLink:hover .arrowKeycap { transform: translateY(-1px); }
 .contact:active .arrowKeycap, .communityLink:active .arrowKeycap {
   transform: translateY(1px);

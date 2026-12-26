@@ -51,6 +51,10 @@ function ChangelogInlineText({ text }: { text: string }) {
           <code key={index} className={styles.inlineCode}>
             {segment.text}
           </code>
+        ) : segment.strong ? (
+          <strong key={index} className="font-semibold text-foreground">
+            {segment.text}
+          </strong>
         ) : (
           <Fragment key={index}>{segment.text}</Fragment>
         ),

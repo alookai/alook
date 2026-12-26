@@ -20,11 +20,12 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
         <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="2" pathLength="100" strokeDasharray={`${percent} 100`} strokeLinecap={percent > 0 ? "round" : "butt"} className={atCapacity ? "text-warning" : undefined} />
       </svg>
       {summary ? (
-        <span className="flex items-center gap-1.5">
-          <span className={atCapacity ? "font-medium text-foreground tabular-nums" : "tabular-nums"}>
-            {owned}/{limit} {limit === 1 && owned === 1 ? singular : `${singular}s`}
+        <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+          <span className={atCapacity ? "shrink-0 font-medium text-foreground tabular-nums" : "shrink-0 tabular-nums"}>
+            {owned}/{limit}
+            <span className="hidden sm:inline">{" "}{limit === 1 && owned === 1 ? singular : `${singular}s`}</span>
           </span>
-          <span className="text-muted-foreground">· {planName}</span>
+          <span className="hidden truncate text-muted-foreground sm:inline">· {planName}</span>
         </span>
       ) : loadingLabel}
     </>
@@ -63,7 +64,7 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
             data-testid={tid.myBotsPlanSummary}
             disabled={!summary}
             aria-label={summary ? `Active Bots: ${active} of ${summary.limit} allowed, ${total} owned, ${planName} plan` : "Active Bots loading"}
-            className="flex min-h-11 w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6"
+            className="flex min-h-11 max-w-full min-w-0 w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6"
           >
             <CapacityUsageTriggerContent kind="bot" summary={summary} inUse={active} isFounder={isFounder} loadingLabel="Active Bots" />
           </button>

@@ -36,7 +36,7 @@
   },
   "src/components/community/bots/bot-activity-row.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 7
+      "count": 6
     }
   },
   "src/components/community/bots/bot-form-fields.tsx": {

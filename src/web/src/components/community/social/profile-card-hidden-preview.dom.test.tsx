@@ -144,6 +144,20 @@ describe("ProfileCard hidden-server owner preview toggle", () => {
     expect(card.querySelector('input[placeholder="Message @Alli"]')).not.toBeNull()
   })
 
+  it("keeps owner preview pill clear of avatar and quick-message input readable at 125% scale", () => {
+    const view = renderCard({ hiddenInServer: true })
+    const toggle = view.container.querySelector(
+      `[data-testid="${tid.profileHiddenPreviewToggle}"]`,
+    ) as HTMLButtonElement
+    expect(toggle).toHaveClass("max-w-[calc(100%-6.75rem)]", "min-w-0", "leading-snug")
+    const secondary = Array.from(toggle.querySelectorAll("span")).find(
+      (span) => span.textContent === "View as others",
+    )
+    expect(secondary).toHaveClass("min-w-0", "truncate")
+    const input = view.container.querySelector('input[placeholder="Message @Alli"]') as HTMLInputElement
+    expect(input).toHaveClass("min-w-0", "pr-8", "placeholder:text-sm")
+  })
+
   it("falls back to deterministic pickMaskedBotStatus when maskedStatus prop is omitted", () => {
     const expected = pickMaskedBotStatus("bot_alli")
     const view = renderCard({ hiddenInServer: true })

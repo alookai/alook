@@ -34,8 +34,17 @@ vi.mock("@/components/ui/tabs", () => ({
         ? React.cloneElement(child as React.ReactElement<{ onValueChange?: (v: string) => void; activeValue?: string }>, { onValueChange, activeValue: value })
         : child,
     )),
-  TabsList: ({ children, onValueChange, activeValue }: React.PropsWithChildren<{ onValueChange?: (v: string) => void; activeValue?: string }>) =>
-    React.createElement("div", { role: "tablist" }, React.Children.map(children, (child) =>
+  TabsList: ({
+    children,
+    className,
+    onValueChange,
+    activeValue,
+  }: React.PropsWithChildren<{
+    className?: string
+    onValueChange?: (v: string) => void
+    activeValue?: string
+  }>) =>
+    React.createElement("div", { role: "tablist", className }, React.Children.map(children, (child) =>
       React.isValidElement(child)
         ? React.cloneElement(child as React.ReactElement<{ onValueChange?: (v: string) => void; activeValue?: string }>, { onValueChange, activeValue })
         : child,
@@ -512,6 +521,23 @@ describe("BotTokenUsagePanel", () => {
     expect(risingBars.length).toBeGreaterThan(0)
     for (const bar of risingBars) {
       expect(bar.style.animationDelay).toBe("")
+    }
+  })
+
+  it("keeps Top usage TabsList horizontally scrollable with scroll-fade-x on narrow screens", () => {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [botOne] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    const machineTab = renderer.getByRole("tab", { name: /By machine/ })
+    const tabList = machineTab.closest('[role="tablist"]')!
+    expect(tabList).toHaveClass("overflow-x-auto", "scroll-fade-x", "scroll-fade-4")
+    expect(tabList).not.toHaveClass("grid-cols-4")
+    for (const label of [/By bot/, /By machine/, /By agent/, /By model/]) {
+      expect(renderer.getByRole("tab", { name: label })).toHaveClass("shrink-0", "whitespace-nowrap")
     }
   })
 })

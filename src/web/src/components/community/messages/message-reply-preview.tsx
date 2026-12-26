@@ -34,7 +34,7 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
       <span className="min-w-0 truncate">{reply.text}</span>
     </>}
   </>
-  const baseClass = `${hideAvatar ? "col-start-1" : "col-start-2"} flex h-auto min-w-0 items-center justify-start gap-2 whitespace-nowrap p-0 text-left text-[13px] leading-5 font-normal text-muted-foreground`
+  const baseClass = `${hideAvatar ? "col-start-1" : "col-start-2"} flex min-h-5 h-auto min-w-0 items-center justify-start gap-2 whitespace-nowrap p-0 text-left text-[0.8125rem] leading-snug font-normal text-muted-foreground`
   const interactive = Boolean(onJump && !reply.deleted)
   return <div className={gridClass} style={gridStyle}>
     {interactive ? (
@@ -46,7 +46,6 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
           : `Show original message: @${authorName} ${reply.text}`}
         aria-busy={loading || undefined}
         onClick={onJump}
-        style={{ height: 20 }}
         className={`${baseClass} hover:text-foreground hover:no-underline`}
       >
         {content}
@@ -54,7 +53,6 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
     ) : (
       <div
         aria-busy={loading || undefined}
-        style={{ height: 20 }}
         className={baseClass}
       >
         {content}

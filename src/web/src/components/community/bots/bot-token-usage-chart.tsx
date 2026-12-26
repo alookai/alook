@@ -200,9 +200,9 @@ export function BotTokenUsagePanel({
             }}
             className="w-full sm:w-auto"
           >
-            <TabsList size="sm" className="grid w-full shrink-0 grid-cols-4 sm:inline-flex sm:w-auto">
+            <TabsList size="sm" className="flex w-full max-w-full shrink-0 justify-start overflow-x-auto overscroll-x-contain scrollbar-none scroll-fade-x scroll-fade-4 sm:inline-flex sm:w-auto sm:overflow-visible">
               {BOARD_TABS.map(({ value, label, icon: Icon }) => (
-                <TabsTrigger key={value} value={value} className="px-1.5 sm:px-2.5">
+                <TabsTrigger key={value} value={value} className="shrink-0 whitespace-nowrap px-2.5">
                   <Icon aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
                   {label}
                 </TabsTrigger>

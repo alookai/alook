@@ -59,4 +59,15 @@ describe("BotActiveSummary", () => {
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "0 100")
     expect(view.getByRole("button", { name: "Active Bots: 0 of 3 allowed, 0 owned, Free plan" })).toBeEnabled()
   })
+
+  it("hides unit and plan copy below sm while keeping compact ratio and full aria-label", () => {
+    const view = render(<BotActiveSummary summary={{ ...summary, activeCount: 2, ownedCount: 2 }} />)
+    const trigger = view.getByRole("button", { name: "Active Bots: 2 of 3 allowed, 2 owned, Free plan" })
+    expect(trigger).toHaveClass("max-w-full", "min-w-0")
+    expect(trigger.textContent).toContain("2/3")
+    const unitSpan = view.getByText("bots")
+    const planSpan = view.getByText("· Free")
+    expect(unitSpan).toHaveClass("hidden", "sm:inline")
+    expect(planSpan).toHaveClass("hidden", "sm:inline")
+  })
 })

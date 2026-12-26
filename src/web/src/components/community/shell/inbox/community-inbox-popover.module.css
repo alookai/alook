@@ -921,13 +921,6 @@
 
 .deckCardScroll {
   overscroll-behavior-y: contain;
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    black 10px,
-    black calc(100% - 14px),
-    transparent 100%
-  );
 }
 
 .deckSkeletonBack {

@@ -62,7 +62,10 @@ describe("ChangelogPage", () => {
     expect(codeNodes.length).toBeGreaterThan(0);
     for (const li of Array.from(container.querySelectorAll("ul.highlights li"))) {
       expect(li.textContent).not.toMatch(/`[^`]+`/);
+      expect(li.textContent).not.toContain("**");
     }
+    const strongNodes = Array.from(container.querySelectorAll("ul.highlights strong")).map((el) => el.textContent);
+    expect(strongNodes.length).toBeGreaterThan(0);
   });
 
   it("parses inline backtick code spans without regex and preserves unmatched or empty backticks safely", () => {
@@ -80,6 +83,30 @@ describe("ChangelogPage", () => {
     expect(parseChangelogInlineCode("Empty `` pair stays plain and `ok` parses")).toEqual([
       { text: "Empty `` pair stays plain and ", code: false },
       { text: "ok", code: true },
+      { text: " parses", code: false },
+    ]);
+  });
+
+  it("parses inline **bold** and mixed `code` spans safely without leaking raw asterisks", () => {
+    expect(parseChangelogInlineCode("**Lead**: added `New chat` cleanly.")).toEqual([
+      { text: "Lead", code: false, strong: true },
+      { text: ": added ", code: false },
+      { text: "New chat", code: true },
+      { text: " cleanly.", code: false },
+    ]);
+    expect(parseChangelogInlineCode("Code `**literal**` stays code, **bold** parses.")).toEqual([
+      { text: "Code ", code: false },
+      { text: "**literal**", code: true },
+      { text: " stays code, ", code: false },
+      { text: "bold", code: false, strong: true },
+      { text: " parses.", code: false },
+    ]);
+    expect(parseChangelogInlineCode("Unclosed **bold stays plain")).toEqual([
+      { text: "Unclosed **bold stays plain", code: false },
+    ]);
+    expect(parseChangelogInlineCode("Empty **** stays plain and **ok** parses")).toEqual([
+      { text: "Empty **** stays plain and ", code: false },
+      { text: "ok", code: false, strong: true },
       { text: " parses", code: false },
     ]);
   });
