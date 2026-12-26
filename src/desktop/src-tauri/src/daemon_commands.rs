@@ -2635,9 +2635,9 @@ mod tests {
         let degraded = resolve_windows_environment_detailed_with(
             vec![
                 ("SystemRoot".into(), r"C:\Windows".into()),
-                ("UserProfile".into(), r"C:\Users\René".into()),
-                ("AppData".into(), r"C:\Users\René\AppData\Roaming".into()),
-                ("Path".into(), r"C:\Custom\Bin;\\smb\ignored".into()),
+                ("UserProfile".into(), r"C:\Users\alice".into()),
+                ("AppData".into(), r"C:\Users\alice\AppData\Roaming".into()),
+                ("Path".into(), r"C:\Users\alice\Café\bin;\\smb\ignored".into()),
             ],
             Err("shell_env_timeout"),
         );
@@ -2645,9 +2645,9 @@ mod tests {
             ShellEnvResolution::Degraded { env, reason } => {
                 assert_eq!(reason, "shell_env_timeout");
                 let path = env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()).unwrap();
-                assert!(path.starts_with(r"C:\Custom\Bin;C:\Windows\System32;"), "got: {path}");
-                assert!(path.contains(r"C:\Users\René\.local\bin"), "got: {path}");
-                assert!(path.contains(r"C:\Users\René\AppData\Roaming\npm"), "got: {path}");
+                assert!(path.starts_with(r"C:\Users\alice\Café\bin;C:\Windows\System32;"), "got: {path}");
+                assert!(path.contains(r"C:\Users\alice\.local\bin"), "got: {path}");
+                assert!(path.contains(r"C:\Users\alice\AppData\Roaming\npm"), "got: {path}");
                 assert!(!path.contains("smb"));
             }
             other => panic!("expected Degraded, got {other:?}"),
