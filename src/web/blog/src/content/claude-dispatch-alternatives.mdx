@@ -1,0 +1,179 @@
+export const metadata = {
+  slug: "claude-dispatch-alternatives",
+  title: "6 Best Claude Dispatch Alternatives After the Dec 11, 2026 Retirement",
+  seoTitle: "6 Best Claude Dispatch Alternatives (Phone to Local PC)",
+  date: "2026-12-26",
+  author: "Alook Team",
+  excerpt:
+    "Anthropic retired Claude Dispatch on December 11, 2026. Compare 6 active tools for steering local Claude Code, Codex, and scheduled jobs from your phone.",
+  readingTime: "9 min read",
+  image: "/blog/claude-dispatch-alternatives/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "What happened to Claude Dispatch on December 11, 2026?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Anthropic retired Claude Dispatch on December 11, 2026. Dispatch was the Claude Cowork feature that let you message Claude from your phone to run tasks and recurring schedules on an awake desktop computer. Retirement stopped new Dispatch messages and local scheduled tasks, and old history or memory did not migrate automatically.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can I still recover my old Claude Dispatch history and memories?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Open Claude Desktop right now and check Settings > Desktop app. Anthropic opened a post-retirement grace window letting Pro, Max, and Ultra users copy Dispatch history into a private Claude Project and letting eligible accounts download a local ZIP archive; whether the button is still available depends on your account window. Once exported, move reusable rules into Git or local files so they do not depend on one app.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Why do Cowork in the Cloud and Claude Projects feel different from Dispatch?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Cowork in the Cloud runs on Anthropic's servers instead of touching your local files, repos, and desktop tools. Claude Projects syncs files and instructions across web and mobile, but stays Anthropic-only with no local machine execution, and remains single-user on personal plans unless everyone pays for Claude Team seats.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What is the closest replacement for steering local Claude Code from a phone?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "For a solo developer using only Anthropic models, Claude Code Remote Control steers an active local session from claude.ai/code or the Claude mobile app at no extra fee beyond Claude Pro ($20/month) or higher. For multi-CLI phone control with built-in recurring schedules and shared team channels, Alook connects Claude Code alongside Codex, OpenCode, and Antigravity without per-seat fees.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Which Claude Dispatch alternatives support non-Anthropic models and recurring local schedules?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Four tools in this list support non-Anthropic models and recurring local tasks: OpenClaw (MIT, cron and heartbeat scheduler over Telegram or WhatsApp), RunPane (AGPL-3.0, cron-based Session repeating triggers across local CLIs), Denker (Free €0 or €19/month Pro, built-in chat timers and recurring tasks on macOS and Windows), and Alook (Apache 2.0, Free $0/month for 3 bots on 1 machine, recurring schedules plus shared team channels at $0 per human seat).",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can teammates share the same phone-to-local-computer room in Alook?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes. Alook is a team and community IM workspace where colleagues or clients can join a room from any browser or phone without installing a CLI or paying seat fees. Secrets stay on the host computer, and local privacy rules catch API keys, passwords, emails, and phone numbers before any reply leaves the machine.",
+        },
+      },
+    ],
+  },
+];
+
+![Warm ink-and-gouache editorial illustration of a person holding a phone by a sunlit window sending a folded paper airplane across to an awake home desktop studio where two tabletop robot assistants and a teammate collaborate at a wooden desk.](/blog/claude-dispatch-alternatives/hero.webp)
+
+Anthropic retired **Claude Dispatch** on **December 11, 2026**, shutting off the phone-to-desktop bridge inside Claude Cowork. Local recurring jobs stopped firing, and old threads didn't migrate on their own. Open `Settings > Desktop app` inside Claude Desktop right away to see if you can still copy your history into a private Claude Project or download a ZIP.
+
+Anthropic's three built-in successors each drop a different piece of what made Dispatch handy. Cowork in the Cloud gives up access to your local repos and desktop tools. Claude Projects syncs reference files across web and mobile, but stays cloud-only (and single-user on personal plans, requiring paid Claude Team seats for shared projects). Claude Code Remote Control keeps execution on your own disk, but controls one solo Anthropic session at a time with no persistent cross-session schedules. If you relied on Dispatch to nudge local jobs from a train, run morning schedules, or share those results with colleagues without pasting screenshots, you need to pick which piece matters most.
+
+*Pricing, platform support, and export options verified December 26, 2026 against public vendor documentation and repositories.*
+
+## Quick comparison: 6 Claude Dispatch alternatives
+
+| Tool | Best for | Local PC access | Pricing (Dec 2026) |
+|---|---|---|---|
+| **Claude Code Remote Control** | Solo local Claude CLI steered from phone | Yes (active session) | Claude Pro $20, Max $100, Ultra $200, Team $20+/seat |
+| **Cowork Cloud & Projects** | Cloud docs & memory with laptop closed | Cloud only | Claude Pro $20, Max $100, Ultra $200, Team $20+/seat |
+| **RunPane (Pane)** | Solo terminal queue on phone & watch | Yes (Mac/Win/Linux) | $0 AGPL-3.0 desktop + your CLI plans |
+| **OpenClaw** | Solo local/VPS bot over Telegram or WhatsApp | Yes (local or VPS) | $0 MIT software + API / VPS costs |
+| **Denker** | Solo Mac/Win desktop automation + iPhone | Yes (Mac/Win) | Free €0 (25 req/mo); Pro €19/mo + CLIs |
+| **Alook** | Phone-to-PC local agents + schedules + team IM | Yes (Mac/Win/Linux) | Free $0, Studio $20, House $40/mo; $0/seat |
+
+## How each alternative handles local runs, schedules, and teams
+
+### 1. Claude Code Remote Control: Closest solo developer swap
+
+[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) keeps execution on your local disk while you steer the live session from `claude.ai/code` or the Claude mobile app. Your local `CLAUDE.md`, hooks, and MCP servers stay untouched, and there's no extra fee beyond [Claude Pro](https://claude.com/pricing) ($20/month), Max ($100/month), Ultra ($200/month), or Team ($20+/seat/month).
+
+In daily use, the main friction is keeping the host machine awake and the session alive across Wi-Fi drops. See our [remote control guide for Claude Code and Codex](/blog/remote-control-claude-code-and-codex-from-phone) for reconnect fixes. Before steering a local Claude Code session from a phone, tighten its shell allow/deny rules with the free, no-signup [Claude Code guardrails builder](/tools/claude-code-guardrails-builder). The catch is scope: Remote Control stays single-user and Anthropic-only, can't drive Codex or OpenCode, and while Claude Code includes session-scoped `/loop` polling, it stops when you close the terminal or after 30 days, so it doesn't replace Dispatch's persistent cross-session schedules.
+
+![Alook offline Claude Code guardrails builder showing preset permission rules for safely scoping local shell commands and sensitive paths](/blog/claude-dispatch-alternatives/guardrails-builder.webp)
+
+### 2. Cowork in the Cloud & Claude Projects: Best when your laptop stays closed
+
+Not every Dispatch job needed a local hard drive. If you mainly ran research briefs, Drive summaries, and cross-device notes, **Cowork in the Cloud** finishes runs on Anthropic's servers while your laptop sits closed in a bag. **Claude Projects** holds exported Dispatch notes and reference files across desktop, web, and mobile under the same Claude subscription ($20/month Pro, $100/month Max, $200/month Ultra, or Team Standard at $20/seat/month billed yearly, $25 monthly). Non-technical users never open a terminal; for broader swaps outside Anthropic's desktop apps, see our [7 best Claude Cowork alternatives](/blog/claude-cowork-alternatives).
+
+**Trade-off:** Cloud sessions can't reach private local folders, local git checkouts, or desktop CLI tools, and shared team projects require a paid Claude Team seat for every person.
+
+### 3. RunPane (Pane): Terminal approval queue on phone, watch, and glasses
+
+[RunPane](https://runpane.com/) (AGPL-3.0) treats mobile control as a fast approval inbox instead of a chat thread. It wraps local Claude Code, Codex, and other CLIs on macOS, Windows, and Linux, showing only the panes waiting for your OK. Free iOS and Android apps (plus Apple Watch and smart-glasses support) let you approve a shell command or unblock a stuck build while walking to coffee, with zero software fee or model markup. RunPane also includes built-in cron-based Session repeating triggers (formerly Pane Loops) that run local CLIs in fresh Git worktrees, though it stays a single-developer terminal tool with no shared chat channels for non-engineering teammates.
+
+### 4. OpenClaw: Personal bot bridged into Telegram or WhatsApp
+
+[OpenClaw](https://github.com/openclaw/openclaw) (MIT) lets you text your own computer from Telegram or WhatsApp, apps you probably check all day. You run it on your laptop or a $4 to $15/month VPS, plug in Anthropic, OpenAI, OpenRouter, or local Ollama keys, and keep memory files as plain Markdown on hardware you own. It also includes a built-in cron and heartbeat scheduler for recurring jobs with no software license fee.
+
+**Trade-off:** OpenClaw is built for a single owner; long code diffs get cramped inside chat bubbles, and keeping bot tokens, messaging bridges, and VPS upkeep healthy falls on you.
+
+### 5. Denker: Desktop automation and CLI dispatch for Mac, Windows, and iPhone
+
+[Denker](https://denker.ai/) is built for solo users who liked Dispatch's mix of desktop-app automation and CLI tasks. It runs on macOS and Windows with a beta iPhone companion app, sending on-demand and timed tasks to local Claude Code, Codex, and OpenCode installs alongside on-screen automation and dictation.
+
+Denker charges for the app itself: **Free (€0/month)** covers 25 on-screen requests across 2 projects and 5 tools, which goes fast on a busy afternoon. **Pro (€19/month or €199/year)** removes request caps and adds knowledge-graph memory. Model spend stays on your own provider subscriptions. Denker added built-in chat timers and recurring tasks on macOS and Windows, though it still charges a paid Pro tier for heavy use, lacks a native Linux client, and offers no shared channels for teammates.
+
+### 6. Alook: Phone-to-PC local agents, built-in schedules, and shared rooms
+
+[Alook](https://github.com/alookai/alook) (Apache 2.0) lets you message local agents from your phone again, without locking you into one model vendor or one user. Pair the desktop app on macOS, Windows, or Linux, connect local Claude Code alongside Codex, OpenCode, or Antigravity at zero model markup, and reach them from iOS, Android, web, or chat bridges like Telegram and Slack.
+
+![Alook desktop and iPhone clients side by side in a shared channel, letting you steer a local agent from your phone while teammates follow the same thread](/blog/claude-dispatch-alternatives/mobile-reach.webp)
+
+Built-in recurring schedules run on your paired machine to replace Dispatch's stopped local jobs. If you downloaded a Dispatch ZIP, commit its reusable instructions into `AGENTS.md` or your project folder so any local CLI reads them.
+
+Teammates or clients join a shared [Claude group chat](/claude-group-chat) room in a browser or phone app with no CLI installed. Built-in [local privacy filters](/security) block API keys, passwords, emails, and phone numbers before messages leave your computer. [Hosted plans](/pricing) bill by bot host at **$0 per human seat**: **Free ($0/month)** covers 3 owned bots on 1 machine, **Studio ($20/month)** covers 10 bots on 5 machines, and **House ($40/month)** covers 40 bots on 10 machines.
+
+**Trade-off:** Just like Dispatch, your paired computer must stay awake and online (messages queue while it sleeps). Alook adds no OS sandbox above your local CLI's own permissions. If you work alone and prefer staying inside Claude or Telegram, adopting a separate IM workspace is extra overhead.
+
+## Monthly cost for a 4-person team replacing Dispatch
+
+Take a 4-person team: two engineers running local Claude Pro ($20/month each = $40/month total) plus a founder and a designer who want to check updates or trigger work from their phones.
+
+| Team setup | Monthly math | Multi-model & non-coders | Monthly total |
+|---|---|---|---|
+| **Claude Code Remote Control** | $40 Pro CLIs + $0 extra | 2 devs only; Anthropic-only | $40/mo (2 devs only) |
+| **RunPane (AGPL-3.0)** | $40 Pro CLIs + $0 software | Multi-CLI; 2 devs only | $40/mo (2 devs only) |
+| **Claude Team Standard (4 seats)** | $80/mo yearly ($100 monthly) for 4 seats (replaces 2 Pro) | Shared cloud Projects; solo Remote Control; Anthropic-only | $80/mo yearly; $100/mo monthly |
+| **Denker Pro (2 devs)** | $40 Pro CLIs + €38/mo monthly (€33.17/mo yearly) | Multi-CLI Mac/Win; 2 devs only | ~$76–$81/mo (2 devs only) |
+| **Alook (2 Free or 1 Studio plan)** | $40 Pro CLIs + $0 (2 Free) or + $20 (Studio) | Any CLI + unlimited team ($0/seat) | $40/mo Free; $60/mo Studio |
+
+*(We left OpenClaw out of the fixed-seat table because costs depend on API token volume plus an optional $4 to $15/month VPS.)*
+
+![Alook shared server channel and invite card showing teammates collaborating directly with a connected local agent at zero per-seat cost](/blog/claude-dispatch-alternatives/shared-room.webp)
+
+## Choosing your next setup
+
+Check `Settings > Desktop app` in Claude Desktop first to grab any Dispatch data you still need. If you work alone on Anthropic models, Claude Code Remote Control (local code) or Cowork in the Cloud (closed-laptop docs) saves you from installing another tool.
+
+If what you miss from Dispatch is local schedules, mixed CLIs, or sharing runs with teammates from your phone, try a [multiplayer AI workspace](/multiplayer-ai). You can [download Alook](/download) free and pair your computer without per-seat fees.
+
+## Claude Dispatch alternatives FAQ
+
+### What happened to Claude Dispatch on December 11, 2026?
+
+Anthropic retired Claude Dispatch on December 11, 2026. Dispatch was the Claude Cowork feature that let you message Claude from your phone to run tasks and recurring schedules on an awake desktop computer. Retirement stopped new Dispatch messages and local scheduled tasks, and old history or memory did not migrate automatically.
+
+### Can I still recover my old Claude Dispatch history and memories?
+
+Open Claude Desktop right now and check `Settings > Desktop app`. Anthropic opened a post-retirement grace window letting Pro, Max, and Ultra users copy Dispatch history into a private Claude Project and letting eligible accounts download a local ZIP archive; whether the button is still available depends on your account window. Once exported, move reusable rules into Git or local files so they do not depend on one app.
+
+### Why do Cowork in the Cloud and Claude Projects feel different from Dispatch?
+
+Cowork in the Cloud runs on Anthropic's servers instead of touching your local files, repos, and desktop tools. Claude Projects syncs files and instructions across web and mobile, but stays Anthropic-only with no local machine execution, and remains single-user on personal plans unless everyone pays for Claude Team seats.
+
+### What is the closest replacement for steering local Claude Code from a phone?
+
+For a solo developer using only Anthropic models, Claude Code Remote Control steers an active local session from `claude.ai/code` or the Claude mobile app at no extra fee beyond Claude Pro ($20/month) or higher. For multi-CLI phone control with built-in recurring schedules and shared team channels, Alook connects Claude Code alongside Codex, OpenCode, and Antigravity without per-seat fees.
+
+### Which Claude Dispatch alternatives support non-Anthropic models and recurring local schedules?
+
+Four tools in this list support non-Anthropic models and recurring local tasks: OpenClaw (MIT, cron and heartbeat scheduler over Telegram or WhatsApp), RunPane (AGPL-3.0, cron-based Session repeating triggers across local CLIs), Denker (Free €0 or €19/month Pro, built-in chat timers and recurring tasks on macOS and Windows), and Alook (Apache 2.0, Free $0/month for 3 bots on 1 machine, recurring schedules plus shared team channels at $0 per human seat).
+
+### Can teammates share the same phone-to-local-computer room in Alook?
+
+Yes. Alook is a team and community IM workspace where colleagues or clients can join a room from any browser or phone without installing a CLI or paying seat fees. Secrets stay on the host computer, and local privacy rules catch API keys, passwords, emails, and phone numbers before any reply leaves the machine.
