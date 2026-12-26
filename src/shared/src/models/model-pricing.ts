@@ -132,8 +132,10 @@ export const MODEL_PRICING = {
   "qwen4-max": { inputPerM: 1.5, outputPerM: 4.5, cacheReadPerM: 0.15, cacheWritePerM: 1.875 },
   "qwen3.8-max": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.17, cacheWritePerM: 2.5 },
   "qwen3.8-flash": { inputPerM: 0.15, outputPerM: 0.47, cacheReadPerM: 0.015, cacheWritePerM: 0.1875 },
+  "qwen3.8-omni-flash": { inputPerM: 0.15, outputPerM: 0.47, cacheReadPerM: 0.016, cacheWritePerM: 0.15 },
   "qwen3.7-max": { inputPerM: 2.5, outputPerM: 7.5, cacheReadPerM: 0.25, cacheWritePerM: 3.125 },
   "qwen3.7-plus": { inputPerM: 0.4, outputPerM: 1.6, cacheReadPerM: 0.04, cacheWritePerM: 0.5 },
+  "qwen3.6-plus": { inputPerM: 0.5, outputPerM: 3, cacheReadPerM: 0.05, cacheWritePerM: 0.625 },
   "qwen3.6-flash": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.3125 },
   "kimi-k3.2-flash": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.006, cacheWritePerM: 0.3 },
   "kimi-k3.1-pro": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2, cacheWritePerM: 2 },
@@ -156,6 +158,8 @@ export const MODEL_PRICING = {
   "glm-5.1": { inputPerM: 1.4, outputPerM: 4.4, cacheReadPerM: 0.26, cacheWritePerM: 1.4 },
   "glm-5": { inputPerM: 1, outputPerM: 3.2, cacheReadPerM: 0.2, cacheWritePerM: 1 },
   "glm-4.7": { inputPerM: 0.6, outputPerM: 2.2, cacheReadPerM: 0.11, cacheWritePerM: 0.6 },
+  "glm-4.7-flash": { inputPerM: 0, outputPerM: 0, cacheReadPerM: 0, cacheWritePerM: 0 },
+  "glm-4.6": { inputPerM: 0.6, outputPerM: 2.2, cacheReadPerM: 0.11, cacheWritePerM: 0.6 },
 
   // Provider-qualified Cursor / Grok Build models (cursor.com/docs/models-and-pricing)
   "cursor/auto": { inputPerM: 1.25, outputPerM: 6, cacheReadPerM: 0.25, cacheWritePerM: 0 },
@@ -199,6 +203,7 @@ export const MODEL_ALIASES: Readonly<Record<string, CanonicalModelId>> = {
   "deepseek-chat": "deepseek-v4.1-flash",
   "deepseek-reasoner": "deepseek-v4.1-flash",
   "deepseek-v4-flash": "deepseek-v4.1-flash",
+  "deepseek-v4-flash-0731": "deepseek-v4.1-flash",
   "deepseek-v4-flash-vision-exp": "deepseek-v4.1-flash",
   "deepseek-v4.1-flash-1214": "deepseek-v4.1-flash",
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash",
