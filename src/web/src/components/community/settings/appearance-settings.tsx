@@ -1,7 +1,6 @@
 "use client"
 
-import type { CSSProperties, MouseEvent } from "react"
-import { flushSync } from "react-dom"
+import type { CSSProperties } from "react"
 import { Monitor, Moon, Sun } from "@/components/icons/lucide"
 import { useTheme } from "next-themes"
 import { Card } from "@/components/ui/card"
@@ -12,7 +11,6 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTextScale } from "@/hooks/use-text-scale"
 import { tid } from "@/lib/community/testids"
 import {
-  triggerThemeSwitchTransitionGuard,
   usePersonalAppearance,
   type PersonalPalettePresetId,
   type PersonalStylePack,
@@ -23,6 +21,11 @@ import {
   updatePersonalAppearance,
 } from "@/lib/theme/personal-appearance-compiler"
 import type { ThemeMode, ThemePackSwatchSpec } from "@/lib/theme/registry"
+import {
+  readCurrentRootThemeMode,
+  resolveEffectiveThemeMode,
+  runThemeRippleTransition,
+} from "@/lib/theme/theme-ripple"
 import type { TextScaleId } from "@/lib/theme/text-scale"
 import { cn } from "@/lib/utils"
 import { ThemePackSwatch } from "./server-settings-theme"
@@ -69,65 +72,8 @@ function buildModeSwatchSpec(
   }
 }
 
-function runThemeRippleTransition(
-  next: "system" | "light" | "dark",
-  event: MouseEvent<HTMLButtonElement>,
-  setTheme: (theme: string) => void,
-) {
-  const prefersReducedMotion =
-    typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-
-  if (
-    typeof document === "undefined"
-    || typeof document.startViewTransition !== "function"
-    || prefersReducedMotion
-  ) {
-    triggerThemeSwitchTransitionGuard()
-    setTheme(next)
-    return
-  }
-
-  let x = event.clientX
-  let y = event.clientY
-  if (x === 0 && y === 0) {
-    const rect = event.currentTarget.getBoundingClientRect()
-    x = rect.left + rect.width / 2
-    y = rect.top + rect.height / 2
-  }
-  const maxR = Math.hypot(
-    Math.max(x, window.innerWidth - x),
-    Math.max(y, window.innerHeight - y),
-  )
-
-  const transition = document.startViewTransition(() => {
-    triggerThemeSwitchTransitionGuard()
-    flushSync(() => {
-      setTheme(next)
-    })
-  })
-  transition.ready
-    .then(() => {
-      document.documentElement.animate?.(
-        {
-          clipPath: [
-            `circle(0px at ${x}px ${y}px)`,
-            `circle(${maxR}px at ${x}px ${y}px)`,
-          ],
-        },
-        {
-          duration: 420,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          pseudoElement: "::view-transition-new(root)",
-        },
-      )
-    })
-    .catch(() => {})
-}
-
 export function AppearanceSettings() {
-  const { theme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
   const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
   const personal = usePersonalAppearance()
   const mounted = useHydratedClient()
@@ -154,7 +100,17 @@ export function AppearanceSettings() {
               aria-pressed={active === value}
               onClick={(event) => {
                 if (value === active) return
-                runThemeRippleTransition(value, event, setTheme)
+                const currentMode =
+                  resolvedTheme === "dark" || resolvedTheme === "light"
+                    ? resolvedTheme
+                    : readCurrentRootThemeMode()
+                const nextMode = resolveEffectiveThemeMode(value)
+                runThemeRippleTransition({
+                  nextMode,
+                  currentMode,
+                  origin: event,
+                  apply: () => setTheme(value),
+                })
               }}
               className={cn(
                 styles.tileCard,

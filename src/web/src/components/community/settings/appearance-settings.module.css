@@ -72,9 +72,3 @@
 @media (prefers-reduced-motion: reduce) {
   .tileCard { transition: none; }
 }
-
-:global(::view-transition-old(root)),
-:global(::view-transition-new(root)) {
-  animation: none;
-  mix-blend-mode: normal;
-}

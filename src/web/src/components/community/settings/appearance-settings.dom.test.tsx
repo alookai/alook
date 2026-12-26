@@ -8,34 +8,48 @@ import {
   readPersonalAppearance,
   resetPersonalAppearanceCacheForTest,
 } from "@/lib/theme/personal-appearance"
+import { THEME_MODE_ATTR } from "@/lib/theme/registry-core"
+import { resetThemeRippleStateForTest } from "@/lib/theme/theme-ripple"
 import { TEXT_SCALE_ATTR, TEXT_SCALE_STORAGE_KEY } from "@/lib/theme/text-scale"
 import { AppearanceSettings } from "./appearance-settings"
 
 const state = vi.hoisted(() => ({
   theme: "system" as string | undefined,
+  resolvedTheme: undefined as string | undefined,
   setTheme: vi.fn(),
 }))
 
 vi.mock("next-themes", () => ({
   useTheme: () => ({
     theme: state.theme,
+    resolvedTheme: state.resolvedTheme,
     setTheme: state.setTheme,
   }),
 }))
 
-beforeEach(() => {
-  state.theme = "system"
-  state.setTheme.mockReset()
+function resetRootThemeState() {
+  document.documentElement.classList.remove("light", "dark")
+  document.documentElement.removeAttribute(THEME_MODE_ATTR)
+  document.documentElement.removeAttribute("data-tn-mode")
+  document.documentElement.style.colorScheme = ""
+  document.documentElement.style.backgroundColor = ""
   document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
   document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
+  resetThemeRippleStateForTest()
+}
+
+beforeEach(() => {
+  state.theme = "system"
+  state.resolvedTheme = undefined
+  state.setTheme.mockReset()
+  resetRootThemeState()
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
   window.localStorage.removeItem(PERSONAL_APPEARANCE_STORAGE_KEY)
   resetPersonalAppearanceCacheForTest()
 })
 
 afterEach(() => {
-  document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
-  document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
+  resetRootThemeState()
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
   window.localStorage.removeItem(PERSONAL_APPEARANCE_STORAGE_KEY)
   resetPersonalAppearanceCacheForTest()
@@ -110,8 +124,22 @@ it("runs circular ripple View Transition on pointer click and button-center fall
   const originalAnimate = document.documentElement.animate
   const originalMatchMedia = window.matchMedia
   const animateMock = vi.fn()
+  let rootStateInsideCallback: {
+    hasDarkClass: boolean
+    modeAttr: string | null
+    tnMode: string | null
+    colorScheme: string
+    switchingAttr: string | null
+  } | null = null
   const startViewTransitionMock = vi.fn((cb: () => void) => {
     cb()
+    rootStateInsideCallback = {
+      hasDarkClass: document.documentElement.classList.contains("dark"),
+      modeAttr: document.documentElement.getAttribute(THEME_MODE_ATTR),
+      tnMode: document.documentElement.getAttribute("data-tn-mode"),
+      colorScheme: document.documentElement.style.colorScheme,
+      switchingAttr: document.documentElement.getAttribute(THEME_SWITCHING_ATTR),
+    }
     return {
       ready: Promise.resolve(),
       finished: Promise.resolve(),
@@ -146,6 +174,13 @@ it("runs circular ripple View Transition on pointer click and button-center fall
 
     expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
     expect(state.setTheme).toHaveBeenCalledExactlyOnceWith("dark")
+    expect(rootStateInsideCallback).toEqual({
+      hasDarkClass: true,
+      modeAttr: "dark",
+      tnMode: "dark",
+      colorScheme: "dark",
+      switchingAttr: "true",
+    })
     expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
     await Promise.resolve()
     const expectedPointerR = Math.hypot(
@@ -213,6 +248,18 @@ it("runs circular ripple View Transition on pointer click and button-center fall
     fireEvent.click(screen.getByRole("button", { name: "Light" }))
     expect(startViewTransitionMock).not.toHaveBeenCalled()
     expect(state.setTheme).not.toHaveBeenCalled()
+
+    // Light -> System when OS is already Light skips the ripple but still persists "system"
+    document.documentElement.classList.remove("dark")
+    document.documentElement.classList.add("light")
+    document.documentElement.setAttribute(THEME_MODE_ATTR, "light")
+    document.documentElement.setAttribute("data-tn-mode", "light")
+    state.resolvedTheme = "light"
+    startViewTransitionMock.mockClear()
+    state.setTheme.mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "System" }), { clientX: 80, clientY: 90 })
+    expect(state.setTheme).toHaveBeenCalledExactlyOnceWith("system")
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
   } finally {
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
@@ -263,6 +310,7 @@ it("falls back directly to setTheme when prefers-reduced-motion is active or sta
 
     // Unsupported API path (startViewTransition missing, reduced-motion false)
     state.setTheme.mockClear()
+    state.resolvedTheme = "dark"
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
       value: undefined,

@@ -121,7 +121,7 @@ export function MarketingNav({
         className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between gap-4 py-2`}
         data-testid={containerTestId}
       >
-        <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap">
+        <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" data-slot="brand-logo" className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap">
           <Image src="/alook.svg" alt="" width={22} height={22} />
           <span
             className="text-lg tracking-tight"

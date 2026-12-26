@@ -2235,3 +2235,28 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
     font-size: max(16px, 1rem);
   }
 }
+
+/* 1-frame transition suppression on intentional mode/style/preset switches so surfaces snap together. */
+html[data-theme-switching="true"] *,
+html[data-theme-switching="true"] *::before,
+html[data-theme-switching="true"] *::after {
+  transition-duration: 0s !important;
+}
+
+/* Separate rules with distinct z-index so LightningCSS never merges them into :is(...),
+   which Chromium and Safari drop because pseudo-elements are invalid inside :is(). */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  z-index: 2;
+}
