@@ -8,12 +8,65 @@ import { HomeMobileHeader } from "@/components/community/home-mobile-header"
 import { BotPiiList } from "@/components/community/bots/bot-pii-list"
 import { BotPiiPanel, BotPiiWorkspace } from "@/components/community/bots/bot-pii-panel"
 import { BotPiiPlayground } from "@/components/community/bots/bot-pii-playground"
+import {
+  BotVisibilityPanel,
+  type BotVisibilityServerItem,
+} from "@/components/community/bots/bot-visibility-panel"
+import { PrivacyPageShell } from "@/components/community/bots/me-privacy-route"
+import type { PrivacyTab } from "@/lib/community/navigation/community-route"
 import technostalgia from "@/components/brand/technostalgia-community"
 
 const SAMPLE_EMAIL = ["alex", "example.com"].join("@")
 const BLOCKED_DRAFT = `Invoice ready — email ${SAMPLE_EMAIL} or call 415-555-0199. Staging token: DEMO_API_TOKEN_PLACEHOLDER_0000.`
 const ALLOWED_DRAFT = "Deploy finished cleanly. Release notes are ready for tomorrow’s standup."
-const DEMO_BOTS = [{ id: "bot-evan", name: "Evan You", image: "avatar:beam:demo-evan" }, { id: "bot-alli", name: "Alli", image: "avatar:beam:demo-alli" }]
+const DEMO_BOTS = [
+  { id: "bot-evan", name: "Evan You", image: "avatar:beam:demo-evan" },
+  { id: "bot-alli", name: "Alli", image: "avatar:beam:demo-alli" },
+  { id: "bot-claudette", name: "Claudette", image: "avatar:beam:demo-claudette" },
+]
+const DEMO_SERVERS: BotVisibilityServerItem[] = [
+  {
+    id: "srv-alook",
+    name: "Alook Studio",
+    initial: "A",
+    official: true,
+    hideMyBots: false,
+    allowBotInPrivateWithoutOwner: true,
+    memberOwnedBotIds: ["bot-alli", "bot-evan", "bot-claudette"],
+  },
+  {
+    id: "srv-memobase",
+    name: "Memobase",
+    initial: "M",
+    hideMyBots: true,
+    allowBotInPrivateWithoutOwner: false,
+    memberOwnedBotIds: ["bot-alli", "bot-evan"],
+  },
+  {
+    id: "srv-design",
+    name: "Design Craft",
+    initial: "D",
+    hideMyBots: true,
+    allowBotInPrivateWithoutOwner: false,
+    memberOwnedBotIds: ["bot-alli"],
+  },
+  {
+    id: "srv-founders",
+    name: "Founders Circle",
+    initial: "F",
+    hideMyBots: true,
+    allowBotInPrivateWithoutOwner: false,
+    memberOwnedBotIds: [],
+  },
+  {
+    id: "srv-ops",
+    name: "Release Ops",
+    initial: "R",
+    hideMyBots: false,
+    allowBotInPrivateWithoutOwner: false,
+    memberOwnedBotIds: ["bot-claudette"],
+  },
+]
 const DEMO_PLUGINS: PiiPlugin[] = [
   { id: "builtin.secrets", name: "Keys", description: "Blocks API keys, access tokens, and passwords before they leave your computer.", enabled: true },
   { id: "builtin.emails", name: "Email addresses", description: "Blocks personal and work email addresses.", enabled: true },
@@ -118,6 +171,120 @@ export const PlaygroundStatesComparison: Story = {
   ),
 }
 export const MobileLightBlocked: Story = { render: () => <PrivacyPanelShowcase mode="light" mobile /> }
+function BotVisibilityShowcase({
+  mode = "light",
+  mobile = false,
+  initialTab = "visibility",
+  initialServerId = "srv-alook",
+}: {
+  mode?: "light" | "dark"
+  mobile?: boolean
+  initialTab?: PrivacyTab
+  initialServerId?: string
+}) {
+  const [tab, setTab] = useState<PrivacyTab>(initialTab)
+  const [serverId, setServerId] = useState<string>(initialServerId)
+  const [servers, setServers] = useState<BotVisibilityServerItem[]>(DEMO_SERVERS)
+  const [selectedId, setSelectedId] = useState(DEMO_BOTS[0]!.id)
+  const [plugins, setPlugins] = useState(DEMO_PLUGINS)
+  const [value, setValue] = useState(BLOCKED_DRAFT)
+  const [result, setResult] = useState<string | undefined>(BLOCKED_DRAFT)
+  const [triggered, setTriggered] = useState<{ id: string; name: string }[] | undefined>(BLOCKED_MATCHES)
+  const selected = DEMO_BOTS.find(bot => bot.id === selectedId) ?? DEMO_BOTS[0]!
+
+  return (
+    <div
+      data-alook="app-shell"
+      data-tn-mode={mode}
+      className={`${technostalgia.theme} ${mode === "dark" ? "dark" : ""} flex min-h-screen w-full flex-col bg-background text-foreground`}
+    >
+      <PrivacyPageShell
+        activeTab={tab}
+        onTabChange={setTab}
+        onBack={fn()}
+        showMobileHeader={mobile}
+        filtersContent={(
+          <BotPiiPanel embedded bots={DEMO_BOTS} selectedId={selectedId} onSelect={setSelectedId}>
+            <BotPiiWorkspace
+              action={(
+                <Button type="button" className="max-w-full gap-2 whitespace-normal px-4" onClick={fn()}>
+                  <Plus aria-hidden="true" className="size-4" />
+                  Add filter with bot
+                </Button>
+              )}
+              reload={(
+                <Button type="button" variant="outline" className="gap-2" onClick={fn()}>
+                  <RefreshCw aria-hidden="true" className="size-4" />
+                  Reload filters
+                </Button>
+              )}
+              playground={(
+                <BotPiiPlayground
+                  value={value}
+                  onValueChange={(next) => {
+                    setValue(next)
+                    setResult(undefined)
+                    setTriggered(undefined)
+                  }}
+                  result={result}
+                  triggeredFilters={triggered}
+                  enabledFilterCount={plugins.filter((p) => p.enabled).length}
+                  pending={false}
+                  onRun={() => {
+                    setResult(value)
+                    setTriggered(evaluateDemoDraft(value, plugins))
+                  }}
+                />
+              )}
+            >
+              <BotPiiList
+                botName={selected.name}
+                plugins={plugins}
+                pending={false}
+                onStartPreset={fn()}
+                onSetEnabled={(id, enabled) => {
+                  setPlugins((prev) => prev.map((item) => (item.id === id ? { ...item, enabled } : item)))
+                  setResult(undefined)
+                  setTriggered(undefined)
+                }}
+                onDelete={async (id) => {
+                  setPlugins((prev) => prev.filter((item) => item.id !== id))
+                  setResult(undefined)
+                  setTriggered(undefined)
+                  return true
+                }}
+              />
+            </BotPiiWorkspace>
+          </BotPiiPanel>
+        )}
+        visibilityContent={(
+          <BotVisibilityPanel
+            servers={servers}
+            bots={DEMO_BOTS}
+            selectedServerId={serverId}
+            onSelectServer={setServerId}
+            onToggleHideMyBots={(id, checked) => {
+              setServers(prev => prev.map(item => (item.id === id ? { ...item, hideMyBots: checked } : item)))
+            }}
+            onToggleAllowWithoutOwner={(id, checked) => {
+              setServers(prev => prev.map(item => (item.id === id ? { ...item, allowBotInPrivateWithoutOwner: checked } : item)))
+            }}
+          />
+        )}
+      />
+    </div>
+  )
+}
+
 export const StarterPresetsEmpty: Story = {
   render: () => <PrivacyPanelShowcase mode="light" initialPlugins={[]} initialValue="" initialResult={undefined} initialTriggered={undefined} />,
+}
+export const BotVisibilityServerLight: Story = {
+  render: () => <BotVisibilityShowcase mode="light" initialTab="visibility" initialServerId="srv-alook" />,
+}
+export const BotVisibilityServerDark: Story = {
+  render: () => <BotVisibilityShowcase mode="dark" initialTab="visibility" initialServerId="srv-alook" />,
+}
+export const BotVisibilityServerMobile390: Story = {
+  render: () => <BotVisibilityShowcase mode="light" mobile initialTab="visibility" initialServerId="srv-alook" />,
 }

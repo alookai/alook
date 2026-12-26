@@ -27,6 +27,26 @@ export type UpdateServerMyPreferencesResponse = {
   joinedChannels: UnattendedPrivateChannel[]
 }
 
+export type AllServerMyPreferencesResponse = {
+  preferences: ServerMyPreferences[]
+}
+
+export function useAllServerMyPreferences(
+  enabled = true,
+  options?: { staleTime?: number; queryClient?: QueryClient },
+) {
+  return useQuery(
+    {
+      queryKey: communityKeys.allServerMyPreferences(),
+      queryFn: ({ signal }) =>
+        webSdk.servers.listMyPreferences<AllServerMyPreferencesResponse>({ signal }),
+      enabled,
+      staleTime: options?.staleTime ?? 0,
+    },
+    options?.queryClient,
+  )
+}
+
 export function useServerMyPreferences(
   serverId: string | null | undefined,
   enabled = true,
@@ -77,7 +97,36 @@ export function useUpdateServerMyPreferences() {
           memberOwnedBotIds: current?.memberOwnedBotIds ?? [],
         }),
       )
+      queryClient.setQueryData<AllServerMyPreferencesResponse>(
+        communityKeys.allServerMyPreferences(),
+        (current) => {
+          if (!current) return current
+          const exists = current.preferences.some((item) => item.serverId === data.serverId)
+          const preferences = exists
+            ? current.preferences.map((item) =>
+                item.serverId === data.serverId
+                  ? {
+                      ...item,
+                      allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
+                      hideMyBots: data.hideMyBots,
+                    }
+                  : item,
+              )
+            : [
+                ...current.preferences,
+                {
+                  serverId: data.serverId,
+                  allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
+                  hideMyBots: data.hideMyBots,
+                  unattendedPrivateChannels: [],
+                  memberOwnedBotIds: [],
+                },
+              ]
+          return { preferences }
+        },
+      )
       void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
+      void queryClient.invalidateQueries({ queryKey: communityKeys.allServerMyPreferences() })
       void queryClient.invalidateQueries({ queryKey: communityKeys.server(data.serverId), exact: true })
       void queryClient.invalidateQueries({ queryKey: communityKeys.members(data.serverId) })
       invalidateChannelAddableMembersForServer(queryClient, data.serverId)

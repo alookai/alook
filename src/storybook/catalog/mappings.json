@@ -1252,6 +1252,24 @@
     ],
     "reason": "Extracted shared UI primitives composed directly inside BotTokenUsagePanel and BotUsageDetailDialogs."
   },
+  "src/web/src/components/community/bots/bot-visibility-panel.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-light",
+        "region": "Home Privacy Bot Visibility tab with embedded server rail and ServerBotPrivacyView controls (Light)"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-dark",
+        "region": "Home Privacy Bot Visibility tab with embedded server rail and ServerBotPrivacyView controls (Dark)"
+      },
+      {
+        "story": "web-business-bot-privacy--bot-visibility-server-mobile-390",
+        "region": "Home Privacy Bot Visibility tab on 390px mobile viewport"
+      }
+    ],
+    "reason": "The authored stories mount BotVisibilityPanel directly inside PrivacyPageShell across desktop light, desktop dark, and 390px mobile viewports."
+  },
   "src/web/src/components/community/bots/bug-report-dialog.tsx": {
     "kind": "composition",
     "examples": [

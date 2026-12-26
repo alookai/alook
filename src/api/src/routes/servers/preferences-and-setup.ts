@@ -154,6 +154,26 @@ export const serverSetupRequestRoutes = new Hono<AppEnv>()
   )
 
 export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
+  .get("/my-preferences", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const db = getPrimaryDb(c.env.DB)
+    const rows = await withD1Retry(
+      () => queries.communityMember.listServerPreferencesForUser(db, authUser.userId),
+      { route: "community/servers/my-preferences:list" },
+    )
+    return c.json(
+      {
+        preferences: rows.map((row) => ({
+          serverId: row.serverId,
+          allowBotInPrivateWithoutOwner: row.allowBotInPrivateWithoutOwner,
+          hideMyBots: row.hideMyBots,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: row.memberOwnedBotIds,
+        })),
+      },
+      200,
+    )
+  })
   .get("/:id/my-preferences", requireHumanAuth(), async (c) => {
     const [ctx, err] = await resolveServerMemberRead(c)
     if (err) return err

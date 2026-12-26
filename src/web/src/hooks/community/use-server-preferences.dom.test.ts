@@ -5,19 +5,27 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 
-const apiFetchMock = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/api/client", () => ({
-  apiFetch: apiFetchMock,
+const sdkMock = vi.hoisted(() => ({
+  listMyPreferences: vi.fn(),
+  getMyPreferences: vi.fn(),
+  updateMyPreferences: vi.fn(),
+}))
+vi.mock("@/lib/alook-sdk", () => ({
+  webSdk: {
+    servers: sdkMock,
+  },
 }))
 
 import {
+  useAllServerMyPreferences,
   useServerMyPreferences,
   useUpdateServerMyPreferences,
+  type AllServerMyPreferencesResponse,
   type ServerMyPreferences,
 } from "./use-server-preferences"
 
 function setup() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
   const wrapper = ({ children }: PropsWithChildren) =>
     createElement(CommunityTestProvider, { client }, children)
   return { client, wrapper }
@@ -25,60 +33,114 @@ function setup() {
 
 describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
   beforeEach(() => {
-    apiFetchMock.mockReset()
+    sdkMock.listMyPreferences.mockReset()
+    sdkMock.getMyPreferences.mockReset()
+    sdkMock.updateMyPreferences.mockReset()
   })
 
   it("loads server preferences including memberOwnedBotIds when enabled and skips when disabled", async () => {
     const { wrapper } = setup()
-    apiFetchMock.mockResolvedValueOnce({
+    sdkMock.getMyPreferences.mockResolvedValueOnce({
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
       unattendedPrivateChannels: [],
       memberOwnedBotIds: ["bot_a"],
     } satisfies ServerMyPreferences)
 
     const disabled = renderHook(() => useServerMyPreferences("srv_1", false), { wrapper })
     expect(disabled.result.current.fetchStatus).toBe("idle")
-    expect(apiFetchMock).not.toHaveBeenCalled()
+    expect(sdkMock.getMyPreferences).not.toHaveBeenCalled()
 
     const enabled = renderHook(() => useServerMyPreferences("srv_1", true), { wrapper })
     await waitFor(() => expect(enabled.result.current.data?.memberOwnedBotIds).toEqual(["bot_a"]))
-    expect(apiFetchMock).toHaveBeenCalledWith(
-      "/api/community/servers/srv_1/my-preferences",
+    expect(sdkMock.getMyPreferences).toHaveBeenCalledWith(
+      "srv_1",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
   })
 
-  it("preserves cached memberOwnedBotIds when PATCH updates bot privacy", async () => {
+  it("loads batch server preferences and keeps both per-server and batch caches synced on PATCH", async () => {
     const { client, wrapper } = setup()
-    const key = communityKeys.serverMyPreferences("srv_1")
-    client.setQueryData<ServerMyPreferences>(key, {
-      serverId: "srv_1",
-      allowBotInPrivateWithoutOwner: false,
-      unattendedPrivateChannels: [],
-      memberOwnedBotIds: ["bot_a", "bot_b"],
-    })
+    const batchKey = communityKeys.allServerMyPreferences()
+    const singleKey = communityKeys.serverMyPreferences("srv_1")
 
-    apiFetchMock.mockResolvedValueOnce({
-      serverId: "srv_1",
-      allowBotInPrivateWithoutOwner: true,
-      joinedChannels: [],
-    })
+    let serverState: ServerMyPreferences[] = [
+      {
+        serverId: "srv_1",
+        allowBotInPrivateWithoutOwner: false,
+        hideMyBots: true,
+        unattendedPrivateChannels: [],
+        memberOwnedBotIds: ["bot_a", "bot_b"],
+      },
+    ]
+    sdkMock.listMyPreferences.mockImplementation(async () => ({ preferences: serverState }))
 
-    const { result } = renderHook(() => useUpdateServerMyPreferences(), { wrapper })
-    await act(async () => {
-      await result.current.mutateAsync({
+    const { result } = renderHook(
+      () => ({
+        all: useAllServerMyPreferences(true),
+        update: useUpdateServerMyPreferences(),
+      }),
+      { wrapper },
+    )
+    await waitFor(() => expect(result.current.all.data?.preferences).toHaveLength(1))
+    expect(sdkMock.listMyPreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+
+    client.setQueryData<ServerMyPreferences>(singleKey, serverState[0]!)
+
+    sdkMock.updateMyPreferences.mockImplementationOnce(async () => {
+      serverState = [
+        {
+          serverId: "srv_1",
+          allowBotInPrivateWithoutOwner: true,
+          hideMyBots: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot_a", "bot_b"],
+        },
+      ]
+      return {
         serverId: "srv_1",
         allowBotInPrivateWithoutOwner: true,
+        hideMyBots: false,
+        joinedChannels: [],
+      }
+    })
+
+    await act(async () => {
+      await result.current.update.mutateAsync({
+        serverId: "srv_1",
+        allowBotInPrivateWithoutOwner: true,
+        hideMyBots: false,
       })
     })
 
-    const cached = client.getQueryData<ServerMyPreferences>(key)
-    expect(cached).toEqual({
-      serverId: "srv_1",
-      allowBotInPrivateWithoutOwner: true,
-      unattendedPrivateChannels: [],
-      memberOwnedBotIds: ["bot_a", "bot_b"],
+    expect(client.getQueryData<ServerMyPreferences>(singleKey)).toEqual(serverState[0])
+    expect(client.getQueryData<AllServerMyPreferencesResponse>(batchKey)?.preferences).toEqual(serverState)
+
+    // Updating a server not yet present in batch cache appends it cleanly.
+    sdkMock.updateMyPreferences.mockImplementationOnce(async () => {
+      serverState = [
+        ...serverState,
+        {
+          serverId: "srv_2",
+          allowBotInPrivateWithoutOwner: false,
+          hideMyBots: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: [],
+        },
+      ]
+      return {
+        serverId: "srv_2",
+        allowBotInPrivateWithoutOwner: false,
+        hideMyBots: false,
+        joinedChannels: [],
+      }
     })
+    await act(async () => {
+      await result.current.update.mutateAsync({ serverId: "srv_2", hideMyBots: false })
+    })
+    expect(client.getQueryData<AllServerMyPreferencesResponse>(batchKey)?.preferences).toHaveLength(2)
   })
 })

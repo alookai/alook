@@ -11,6 +11,7 @@ import {
   findRestrictedBotsForPrivateChannelAdd,
   listOwnedBotIdsInServer,
   listOwnerBotsInPrivateChannel,
+  listServerPreferencesForUser,
 } from "../../src/db/queries/community/member";
 import { transferServerOwnership } from "../../src/db/queries/community/server";
 import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel";
@@ -261,6 +262,26 @@ describe("migrated schema query plans for server permissions queries", () => {
       expect(memberBots).toEqual(["b1"]);
       expect(await listOwnedBotIdsInServer(db, "s2", "u1")).toEqual(["b_outside"]);
       expect(await listOwnedBotIdsInServer(db, "s1", "u2")).toEqual(["b_other"]);
+
+      currentLabel = "listServerPreferencesForUser";
+      const u1Prefs = await listServerPreferencesForUser(db, "u1");
+      expect(u1Prefs).toEqual([
+        {
+          serverId: "s1",
+          allowBotInPrivateWithoutOwner: false,
+          hideMyBots: false,
+          memberOwnedBotIds: ["b1"],
+        },
+      ]);
+      const u2Prefs = await listServerPreferencesForUser(db, "u2");
+      expect(u2Prefs).toEqual([
+        {
+          serverId: "s1",
+          allowBotInPrivateWithoutOwner: false,
+          hideMyBots: true,
+          memberOwnedBotIds: ["b_other"],
+        },
+      ]);
 
       currentLabel = "findRestrictedBotsForPrivateChannelAdd";
       const restricted = await findRestrictedBotsForPrivateChannelAdd(db, {

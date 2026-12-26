@@ -665,6 +665,53 @@ export async function listOwnedBotIdsInServer(
   return rows.map((row) => row.id);
 }
 
+export async function listServerPreferencesForUser(
+  db: Database,
+  userId: string,
+): Promise<Array<{
+  serverId: string;
+  allowBotInPrivateWithoutOwner: boolean;
+  hideMyBots: boolean;
+  memberOwnedBotIds: string[];
+}>> {
+  const [memberships, ownedBotRows] = await Promise.all([
+    db
+      .select({
+        serverId: communityServerMember.serverId,
+        allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+        hideMyBots: communityServerMember.hideMyBots,
+      })
+      .from(communityServerMember)
+      .where(eq(communityServerMember.userId, userId)),
+    db
+      .select({
+        serverId: communityServerMember.serverId,
+        botId: user.id,
+      })
+      .from(user)
+      .innerJoin(communityServerMember, eq(communityServerMember.userId, user.id))
+      .where(
+        and(
+          eq(user.ownerUserId, userId),
+          eq(user.isBot, true),
+          sql`+${user.deletedAt} IS NULL`,
+        ),
+      ),
+  ]);
+  const botsByServer = new Map<string, string[]>();
+  for (const row of ownedBotRows) {
+    const list = botsByServer.get(row.serverId);
+    if (list) list.push(row.botId);
+    else botsByServer.set(row.serverId, [row.botId]);
+  }
+  return memberships.map((member) => ({
+    serverId: member.serverId,
+    allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
+    hideMyBots: Boolean(member.hideMyBots),
+    memberOwnedBotIds: botsByServer.get(member.serverId) ?? [],
+  }));
+}
+
 export async function setAllowBotInPrivateWithoutOwner(
   db: Database,
   input: { serverId: string; userId: string; allow: boolean },

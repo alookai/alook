@@ -48,6 +48,8 @@ export const communityKeys = {
     [...communityKeys.server(serverId), "admin-channels"] as const,
   serverMyPreferences: (serverId: string) =>
     [...communityKeys.server(serverId), "my-preferences"] as const,
+  allServerMyPreferences: () =>
+    [...communityKeys.all, "server-my-preferences"] as const,
   invitableFriends: (serverId: string) =>
     [...communityKeys.server(serverId), "invitable-friends"] as const,
   // Server metadata fetched for an inline invite card (token → serverName /

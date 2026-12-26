@@ -157,6 +157,7 @@ export function createServersDomain(t: AlookTransport) {
     ) => t.post<T>(`${server(id)}/invites`, input && Object.keys(input).length ? input : undefined, opts),
 
     getPresence: <T = CommunityPresenceRead>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/presence`, opts),
+    listMyPreferences: <T = unknown>(opts?: Opts) => t.get<T>(`${BASE}/my-preferences`, opts),
     getMyPreferences: <T = unknown>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/my-preferences`, opts),
     updateMyPreferences: <T = unknown>(id: string, input: ServerMyPreferencesInput, opts?: Opts) =>
       t.patch<T>(`${server(id)}/my-preferences`, input, opts),

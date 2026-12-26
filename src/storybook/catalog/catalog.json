@@ -2792,6 +2792,30 @@
       "reason": "Pure presentational trigger list and delivery history panel extracted from BotWebhooksSheet and reused by the lazy landing shell motion scenes."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-visibility-panel.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotVisibilityPanel",
+        "BotVisibilityView"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-bot-privacy--bot-visibility-server-light",
+          "region": "Home Privacy Bot Visibility tab with embedded server rail and ServerBotPrivacyView controls (Light)"
+        },
+        {
+          "story": "web-business-bot-privacy--bot-visibility-server-dark",
+          "region": "Home Privacy Bot Visibility tab with embedded server rail and ServerBotPrivacyView controls (Dark)"
+        },
+        {
+          "story": "web-business-bot-privacy--bot-visibility-server-mobile-390",
+          "region": "Home Privacy Bot Visibility tab on 390px mobile viewport"
+        }
+      ],
+      "reason": "The authored stories mount BotVisibilityPanel directly inside PrivacyPageShell across desktop light, desktop dark, and 390px mobile viewports."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-webhook-filter-fields.tsx",
       "application": "Web",
       "candidates": [
@@ -2896,7 +2920,8 @@
       "source": "src/web/src/components/community/bots/me-privacy-route.tsx",
       "application": "Web",
       "candidates": [
-        "MePrivacyPage"
+        "MePrivacyPage",
+        "PrivacyPageShell"
       ],
       "kind": "composition",
       "examples": [
@@ -12721,6 +12746,24 @@
       "id": "web-business-bot-privacy--starter-presets-empty",
       "title": "Web/Business/Bot Privacy",
       "name": "Starter Presets Empty",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--bot-visibility-server-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Bot Visibility Server Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--bot-visibility-server-dark",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Bot Visibility Server Dark",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-privacy--bot-visibility-server-mobile-390",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Bot Visibility Server Mobile 390",
       "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
     },
     {

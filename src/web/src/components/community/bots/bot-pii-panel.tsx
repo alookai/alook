@@ -63,14 +63,90 @@ function PiiLocalInfoPopover() {
   )
 }
 
-export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, children }: {
+export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, embedded = false, children }: {
   bots: readonly { id: string; name: string; image?: string | null }[]
   selectedId: string
   onSelect: (id: string) => void
   emptyAction?: ReactNode
+  embedded?: boolean
   children: ReactNode
 }) {
   const selected = bots.find(bot => bot.id === selectedId)
+  const content = (
+    <div className="flex w-full flex-1 flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Checks outgoing messages, files, and images on your computer and blocks anything that matches.
+        </p>
+        <PiiLocalInfoPopover />
+      </div>
+      {bots.length ? (
+        <div className="flex flex-col items-start gap-2 pb-2">
+          <label id="pii-bot-label" className="text-sm font-medium">Bot</label>
+          <div className="w-full sm:max-w-xs">
+            <Select
+              value={selectedId}
+              onValueChange={(value) => {
+                if (value) onSelect(value)
+              }}
+              items={bots.map((bot) => ({ value: bot.id, label: bot.name }))}
+            >
+              <SelectTrigger aria-labelledby="pii-bot-label" data-testid="pii-bot-select" className="min-h-12 w-full px-4">
+                <SelectValue>
+                  {selected ? (
+                    <>
+                      <AgentAvatar
+                        name={selected.name}
+                        avatarUrl={selected.image}
+                        seed={selected.id}
+                        size={32}
+                        className="size-8 [&_svg]:size-full!"
+                        alt=""
+                      />
+                      <span className="truncate text-base font-medium">{selected.name}</span>
+                    </>
+                  ) : null}
+                </SelectValue>
+              </SelectTrigger>
+              <BotSelectMenuContent>
+                {bots.map((bot) => (
+                  <BotSelectMenuItem key={bot.id} value={bot.id}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <AgentAvatar
+                        name={bot.name}
+                        avatarUrl={bot.image}
+                        seed={bot.id}
+                        size={24}
+                        className="size-6 [&_svg]:size-full!"
+                        alt=""
+                      />
+                      <span className="truncate">{bot.name}</span>
+                    </span>
+                  </BotSelectMenuItem>
+                ))}
+              </BotSelectMenuContent>
+            </Select>
+          </div>
+        </div>
+      ) : null}
+      {bots.length ? children : (
+        // Same empty-state shape as My Bots and Machines: tile, title, text, action.
+        <div data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 py-12 text-center">
+          <div className="w-full max-w-70 overflow-hidden rounded-xl">
+            <div className="aspect-200/130 w-full"><CreateTile /></div>
+          </div>
+          <div className="flex flex-col gap-1">
+            <h2 className="text-lg font-medium text-foreground">Create a bot first</h2>
+            <p className="max-w-md text-sm text-muted-foreground">
+              Filters belong to a bot. Create one in My Bots, then manage its filters here.
+            </p>
+          </div>
+          {emptyAction}
+        </div>
+      )}
+    </div>
+  )
+  if (embedded) return content
   return (
     <ScrollArea
       className="@container flex min-h-0 flex-1 flex-col"
@@ -81,76 +157,7 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, children 
         <header className="max-sm:sr-only">
           <h1 id="pii-heading" className="text-xl font-medium text-foreground">Privacy</h1>
         </header>
-        <div className="flex w-full flex-1 flex-col gap-6">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              Checks outgoing messages, files, and images on your computer and blocks anything that matches.
-            </p>
-            <PiiLocalInfoPopover />
-          </div>
-          {bots.length ? (
-            <div className="flex flex-col items-start gap-2 pb-2">
-              <label id="pii-bot-label" className="text-sm font-medium">Bot</label>
-              <div className="w-full sm:max-w-xs">
-                <Select
-                  value={selectedId}
-                  onValueChange={(value) => {
-                    if (value) onSelect(value)
-                  }}
-                  items={bots.map((bot) => ({ value: bot.id, label: bot.name }))}
-                >
-                  <SelectTrigger aria-labelledby="pii-bot-label" data-testid="pii-bot-select" className="min-h-12 w-full px-4">
-                    <SelectValue>
-                      {selected ? (
-                        <>
-                          <AgentAvatar
-                            name={selected.name}
-                            avatarUrl={selected.image}
-                            seed={selected.id}
-                            size={32}
-                            className="size-8 [&_svg]:size-full!"
-                            alt=""
-                          />
-                          <span className="truncate text-base font-medium">{selected.name}</span>
-                        </>
-                      ) : null}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <BotSelectMenuContent>
-                    {bots.map((bot) => (
-                      <BotSelectMenuItem key={bot.id} value={bot.id}>
-                        <span className="flex min-w-0 items-center gap-2">
-                          <AgentAvatar
-                            name={bot.name}
-                            avatarUrl={bot.image}
-                            seed={bot.id}
-                            size={24}
-                            className="size-6 [&_svg]:size-full!"
-                            alt=""
-                          />
-                          <span className="truncate">{bot.name}</span>
-                        </span>
-                      </BotSelectMenuItem>
-                    ))}
-                  </BotSelectMenuContent>
-                </Select>
-              </div>
-            </div>
-          ) : null}
-          {bots.length ? children : (
-            // Same empty-state shape as My Bots and Machines: tile, title, text, action.
-            <div data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 py-12 text-center">
-              <div className="w-full max-w-70 overflow-hidden rounded-xl">
-                <div className="aspect-200/130 w-full"><CreateTile /></div>
-              </div>
-              <div className="flex flex-col gap-1">
-                <h2 className="text-lg font-medium text-foreground">Create a bot first</h2>
-                <p className="max-w-md text-sm text-muted-foreground">Filters belong to a bot. Create one in My Bots, then manage its filters here.</p>
-              </div>
-              {emptyAction}
-            </div>
-          )}
-        </div>
+        {content}
       </section>
     </ScrollArea>
   )

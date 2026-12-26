@@ -135,12 +135,14 @@ export function BotPiiView({
   onSelectBot,
   onDismissFilterHighlight,
   onReconnectMachine,
+  embedded = false,
 }: {
   requestedBotId?: string
   requestedFilterId?: string
   onSelectBot?: (id: string) => void
   onDismissFilterHighlight?: (botId?: string) => void
   onReconnectMachine?: (machineId: string) => void
+  embedded?: boolean
 } = {}) {
   const owner = useCommunityWsStore(state => `${state.profileViewerId}:${state.profileAccountEpoch}`)
   const bots = useBots()
@@ -151,8 +153,37 @@ export function BotPiiView({
     setDismissedFilterKey(null)
   }
   const selected = bots.bots.find(bot => bot.id === chosenId) ?? bots.bots[0]
-  if (bots.isPending || bots.profilesPending) return <BotPiiSkeleton includeHeader={false} label="Loading bots" />
-  if (bots.isError && !bots.data) return <div className="flex min-h-0 flex-1 flex-col p-6"><div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-0 flex-1 flex-col`}><ConversationResolutionErrorFrame as="div" title="Could not load your bots." source="bot_pii" error={bots.error} retrying={bots.isFetching} onRetry={() => { void bots.refetch() }} /></div></div>
+  if (bots.isPending || bots.profilesPending) {
+    if (embedded) {
+      return (
+        <div role="status" aria-busy="true" aria-label="Loading bots" className="flex flex-col gap-6">
+          <Skeleton className="h-5 w-80 max-w-full rounded" />
+          <Skeleton className="h-12 w-full rounded-md sm:max-w-xs" />
+        </div>
+      )
+    }
+    return <BotPiiSkeleton includeHeader={false} label="Loading bots" />
+  }
+  if (bots.isError && !bots.data) {
+    const errorFrame = (
+      <ConversationResolutionErrorFrame
+        as="div"
+        title="Could not load your bots."
+        source="bot_pii"
+        error={bots.error}
+        retrying={bots.isFetching}
+        onRetry={() => { void bots.refetch() }}
+      />
+    )
+    if (embedded) return errorFrame
+    return (
+      <div className="flex min-h-0 flex-1 flex-col p-6">
+        <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-0 flex-1 flex-col`}>
+          {errorFrame}
+        </div>
+      </div>
+    )
+  }
   const machine = machines.machines.find(item => item.id === selected?.machineId)
   const matchesRequestedBot = Boolean(selected && (!requestedBotId || selected.id === requestedBotId))
   const filterKey = selected && requestedFilterId && matchesRequestedBot ? `${selected.id}:${requestedFilterId}` : null
@@ -167,10 +198,32 @@ export function BotPiiView({
     onDismissFilterHighlight?.(selected?.id)
   }
   return (
-    <BotPiiPanel bots={bots.bots} selectedId={selected?.id ?? ""} onSelect={handleSelectBot} emptyAction={<OpenBotsButton />}>
+    <BotPiiPanel
+      bots={bots.bots}
+      selectedId={selected?.id ?? ""}
+      onSelect={handleSelectBot}
+      emptyAction={<OpenBotsButton />}
+      embedded={embedded}
+    >
       {selected && machines.isPending ? <Skeleton className="h-20 w-full" />
-        : selected && machine?.status === undefined ? <div role="status" className="flex flex-col items-start gap-3"><p className="text-sm text-muted-foreground">Could not confirm this machine’s status.</p><Button variant="outline" onClick={() => { void machines.refetch() }}>Retry</Button></div>
-        : selected ? <BotPipeline key={`${owner}:${selected.id}:${selected.machineId}`} botId={selected.id} botName={selected.name} machineId={selected.machineId} online={isPresenceOnline(machine?.status)} highlightedFilterId={activeHighlightedFilterId} onDismissFilterHighlight={handleDismissFilterHighlight} onReconnectMachine={onReconnectMachine ? () => onReconnectMachine(selected.machineId) : undefined} /> : null}
+        : selected && machine?.status === undefined ? (
+          <div role="status" className="flex flex-col items-start gap-3">
+            <p className="text-sm text-muted-foreground">Could not confirm this machine’s status.</p>
+            <Button variant="outline" onClick={() => { void machines.refetch() }}>Retry</Button>
+          </div>
+        )
+        : selected ? (
+          <BotPipeline
+            key={`${owner}:${selected.id}:${selected.machineId}`}
+            botId={selected.id}
+            botName={selected.name}
+            machineId={selected.machineId}
+            online={isPresenceOnline(machine?.status)}
+            highlightedFilterId={activeHighlightedFilterId}
+            onDismissFilterHighlight={handleDismissFilterHighlight}
+            onReconnectMachine={onReconnectMachine ? () => onReconnectMachine(selected.machineId) : undefined}
+          />
+        ) : null}
     </BotPiiPanel>
   )
 }
