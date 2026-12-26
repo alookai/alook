@@ -4,7 +4,7 @@
  * - Exits 0 and sets `<output-key>=true` when `<pkg>@<version>` is already published
  *   (or when `--allow-unregistered-on-push` is set during `push` and `<pkg>` is E404).
  * - Exits 0 and sets `<output-key>=false` ONLY on verified npm E404 / 404 Not Found.
- * - Exits 1 on any 5xx, 429, network, auth, spawn, or malformed-input error.
+ * - Exits 1 on any 5xx, 429, network, auth, spawn, version-mismatch, or invalid-input error.
  */
 import { spawnSync } from "node:child_process"
 import { appendFileSync } from "node:fs"
@@ -12,7 +12,12 @@ import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 const PACKAGE_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
-const VERSION_RE = /^[0-9][0-9A-Za-z._+-]*$/
+const SEMVER_CORE = "(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)"
+const SEMVER_PRERELEASE_ID = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)"
+const SEMVER_BUILD_META = "(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)"
+const VERSION_RE = new RegExp(
+  `^${SEMVER_CORE}(?:-${SEMVER_PRERELEASE_ID}(?:\\.${SEMVER_PRERELEASE_ID})*)?${SEMVER_BUILD_META}?$`,
+)
 const OUTPUT_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const NPM_NOT_FOUND_RE = /\bE404\b|404\s+Not\s+Found/i
 
@@ -20,26 +25,26 @@ export function isNpmNotFoundOutput(output) {
   return NPM_NOT_FOUND_RE.test(String(output ?? ""))
 }
 
-function defaultExec(cmd, args) {
+export function defaultExec(cmd, args) {
   return spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 60_000 })
 }
 
-export function queryNpmVersion(spec, execFn = defaultExec) {
-  const result = execFn("npm", ["view", spec, "version"])
+export function queryNpmField(spec, field = "version", execFn = defaultExec) {
+  const result = execFn("npm", ["view", spec, field])
   if (result?.error) {
-    throw new Error(`Failed to execute npm view ${spec}: ${result.error.message}`)
+    throw new Error(`Failed to execute npm view ${spec} ${field}: ${result.error.message}`)
   }
   if (result?.signal) {
-    throw new Error(`npm view ${spec} terminated by signal ${result.signal}`)
+    throw new Error(`npm view ${spec} ${field} terminated by signal ${result.signal}`)
   }
   const stdout = String(result?.stdout ?? "").trim()
   const stderr = String(result?.stderr ?? "").trim()
   const combined = [stdout, stderr].filter(Boolean).join("\n")
   if (result?.status === 0) {
     if (!stdout) {
-      throw new Error(`Unexpected empty stdout from npm view ${spec}`)
+      throw new Error(`Unexpected empty stdout from npm view ${spec} ${field}`)
     }
-    return { found: true, version: stdout, output: combined }
+    return { found: true, value: stdout, output: combined }
   }
   if (isNpmNotFoundOutput(combined)) {
     return { found: false, output: combined }
@@ -55,8 +60,11 @@ export function checkNpmPublished({ pkg, version, allowUnregistered = false, exe
   if (typeof version !== "string" || !VERSION_RE.test(version)) {
     throw new Error(`Invalid npm package version: ${String(version ?? "")}`)
   }
-  const exact = queryNpmVersion(`${pkg}@${version}`, execFn)
+  const exact = queryNpmField(`${pkg}@${version}`, "version", execFn)
   if (exact.found) {
+    if (exact.value !== version) {
+      throw new Error(`Unexpected version from npm view ${pkg}@${version}: expected ${version}, got ${exact.value}`)
+    }
     return {
       skip: true,
       reason: "already-published",
@@ -64,7 +72,7 @@ export function checkNpmPublished({ pkg, version, allowUnregistered = false, exe
     }
   }
   if (allowUnregistered) {
-    const base = queryNpmVersion(pkg, execFn)
+    const base = queryNpmField(pkg, "name", execFn)
     if (!base.found) {
       return {
         skip: true,
@@ -138,12 +146,18 @@ export function runCli(
   return result
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+export function main(argv = process.argv.slice(2), env = process.env, io = {}) {
+  const stderr = io.stderr ?? process.stderr
   try {
-    runCli()
+    runCli(argv, env, io)
+    return 0
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    process.stderr.write(`::error::${message}\n`)
-    process.exit(1)
+    stderr.write(`::error::${message}\n`)
+    return 1
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exitCode = main()
 }

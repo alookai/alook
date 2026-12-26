@@ -3954,6 +3954,12 @@ describe("Release external-boundary idempotent retry contract", () => {
       >
     }
 
+    const rawNpmViewRe = /\bnpm\s+(?:-\S+\s+)*(?:view|info|show|v)\b/
+    expect(rawNpmViewRe.test("npm view @alook/sdk version")).toBe(true)
+    expect(rawNpmViewRe.test("npm --registry=https://registry.npmjs.org view @alook/sdk version")).toBe(true)
+    expect(rawNpmViewRe.test("npm -s info @alook/sdk")).toBe(true)
+    expect(rawNpmViewRe.test("npm publish --access public")).toBe(false)
+
     const workflowFiles = readdirSync(workflowRoot)
       .filter((name) => /\.ya?ml$/.test(name))
       .sort()
@@ -4016,7 +4022,7 @@ describe("Release external-boundary idempotent retry contract", () => {
             ? run.replaceAll(/--check\s+npm\s+view\b/g, "")
             : run
           expect(
-            /\bnpm\s+(?:view|info|show|v)\b/.test(sanitizedRun),
+            rawNpmViewRe.test(sanitizedRun),
             `${filename}:${jobName} must use scripts/ci/release/check-npm-published.mjs instead of raw npm view`,
           ).toBe(false)
         }
