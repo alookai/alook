@@ -370,11 +370,11 @@ pub(crate) fn should_emit_boot_progress(
     if next_bytes < last_emit_bytes {
         return false;
     }
-    if total_bytes.is_some_and(|total| total > 0 && next_bytes >= total) {
-        return true;
-    }
     if next_bytes == last_emit_bytes {
         return now.saturating_duration_since(prev_at) >= BOOT_PROGRESS_HEARTBEAT_INTERVAL;
+    }
+    if total_bytes.is_some_and(|total| total > 0 && next_bytes >= total) {
+        return true;
     }
     now.saturating_duration_since(prev_at) >= BOOT_PROGRESS_THROTTLE_INTERVAL
         || next_bytes.saturating_sub(last_emit_bytes) >= BOOT_PROGRESS_THROTTLE_BYTES
@@ -549,14 +549,14 @@ fn select_failed_download_host_url(
 }
 
 fn strip_urls_for_classification(raw: &str) -> String {
-    raw.split_whitespace()
+    raw.to_ascii_lowercase()
+        .split_whitespace()
         .filter(|tok| {
             let trimmed = tok.trim_matches(|c| matches!(c, '\'' | '"' | '(' | ')' | '[' | ']' | '<' | '>'));
             !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
         })
         .collect::<Vec<_>>()
         .join(" ")
-        .to_ascii_lowercase()
 }
 
 pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
@@ -4742,7 +4742,7 @@ mod tests {
         );
         assert_eq!(
             classify_boot_error_reason(
-                "download failed for https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip: unexpected EOF"
+                "download failed for HTTPS://NODEJS.ORG/dist/v22.24.0/node-v22.24.0-win-x64.zip: unexpected EOF"
             ),
             "unknown"
         );
@@ -4771,10 +4771,14 @@ mod tests {
         assert!(!rejected.contains("dl="));
         assert!(!rejected.contains("alice"));
 
-        // Failover catch-up heartbeat: clamped equal bytes emit at 5s (not 60ms), and publish_heartbeat bypasses dedup.
+        // Failover catch-up heartbeat: clamped equal bytes emit at 5s (not 60ms), including when pinned at 100%,
+        // while the first transition reaching 100% still emits immediately, and publish_heartbeat bypasses dedup.
         let t0 = Instant::now();
         assert!(!should_emit_boot_progress(Some(t0), 500, t0 + Duration::from_secs(4), 500, Some(1000)));
         assert!(should_emit_boot_progress(Some(t0), 500, t0 + Duration::from_secs(5), 500, Some(1000)));
+        assert!(should_emit_boot_progress(Some(t0), 999, t0 + Duration::from_millis(1), 1000, Some(1000)));
+        assert!(!should_emit_boot_progress(Some(t0), 1000, t0 + Duration::from_secs(1), 1000, Some(1000)));
+        assert!(should_emit_boot_progress(Some(t0), 1000, t0 + Duration::from_secs(5), 1000, Some(1000)));
         let mut core = BootStreamCore::<u32>::default();
         let _ = core.listen(1);
         let snap = DesktopRuntimeBootSnapshot {
