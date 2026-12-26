@@ -12,25 +12,15 @@ import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTurnstile } from "@/hooks/use-turnstile"
 import { signIn, signUp, authClient } from "@/lib/auth-client"
-import {
-  normalizeLoginMethod,
-  rememberLastLoginMethod,
-  type LoginMethod,
-} from "@/lib/last-login-method"
+import { normalizeLoginMethod, rememberLastLoginMethod, type LoginMethod } from "@/lib/last-login-method"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
 import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldSeparator,
-} from "@/components/ui/field"
+import { Field, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { SignInEmailField } from "./sign-in-fields"
+import { LazySignInOtpField, preloadSignInOtpField, SignInEmailField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
 import { SignInTermsNotice } from "./sign-in-terms"
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
@@ -40,13 +30,6 @@ import { DEV_PASSWORD } from "@alook/shared/constants"
 import { isTauri } from "@alook/shared/mode"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
 import { ArrowLeft, ArrowRight, CircleCheck, Mail } from "lucide-react"
-
-const loadSignInOtpField = () =>
-  import("./sign-in-otp-field").then((module) => ({
-    default: module.SignInOtpField,
-  }))
-
-const LazySignInOtpField = lazy(loadSignInOtpField)
 
 const LazySignInProductGallery = lazy(() =>
   import("./sign-in-gallery").then((module) => ({
@@ -701,14 +684,11 @@ function SignInForm({
 
                 <div className="relative">
                   <Button
-                    variant="outline"
-                    size="lg"
-                    type="button"
+                    variant="outline" size="lg" type="button" disabled={!hydrated}
                     aria-describedby={isEmailLastUsed ? "last-used-email-badge" : undefined}
                     className="h-11 w-full justify-start px-4 text-sm font-medium"
-                    disabled={!hydrated}
                     onClick={() => {
-                      if (isProd) void loadSignInOtpField().catch(() => {})
+                      if (isProd) preloadSignInOtpField()
                       switchMethodsStep("email")
                     }}
                   >
@@ -755,7 +735,7 @@ function SignInForm({
                         email={email}
                         error={isProd ? emailFeedback : emailError}
                         onFocus={() => {
-                          if (isProd) void loadSignInOtpField().catch(() => {})
+                          if (isProd) preloadSignInOtpField()
                           if (turnstileEnabled) setEmailTurnstileActivated(true)
                         }}
                         onChange={(event) => {
@@ -842,22 +822,13 @@ function SignInForm({
                     <strong className="font-medium text-foreground">{email}</strong>
                   </p>
                 </div>
-                <Suspense
-                  fallback={
-                    <div
-                      data-slot="sign-in-otp-field"
-                      className="mx-auto h-11 w-66 sm:h-10 sm:w-60"
-                    />
-                  }
-                >
-                  <LazySignInOtpField
-                    code={code}
-                    error={otpError}
-                    loading={loading || isTransitioning}
-                    autoFocus={!deferOtpFocus}
-                    onChange={handleVerifyCode}
-                  />
-                </Suspense>
+                <LazySignInOtpField
+                  code={code}
+                  error={otpError}
+                  loading={loading || isTransitioning}
+                  autoFocus={!deferOtpFocus}
+                  onChange={handleVerifyCode}
+                />
                 <p className="text-center text-xs text-muted-foreground">
                   Didn&apos;t get it? Check your spam folder or resend.
                 </p>
