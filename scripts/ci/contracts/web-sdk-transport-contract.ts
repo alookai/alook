@@ -6,10 +6,9 @@ import {
 export const WEB_SDK_EXEMPT_FILES = new Set(["src/web/src/lib/alook-sdk.ts", "src/web/src/lib/api/client.ts"])
 
 const COMMUNITY_API_RE = /\/api\/community(?:\/|$)/
-const DIRECT = new Set(["fetch", "apiFetch", "apiFetchCommunity", "apiFetchProfiles"])
+const DIRECT = new Set(["fetch", "apiFetch"])
 const MEMBER = new Set([
-  "fetch", "apiFetch", "apiFetchCommunity", "apiFetchProfiles",
-  "fetchRaw", "fetchResponse", "get", "post", "put", "patch", "delete",
+  "fetch", "apiFetch", "fetchRaw", "fetchResponse", "sendBeacon", "get", "post", "put", "patch", "delete",
 ])
 
 const isWebProdFile = (rel: string) =>
@@ -24,7 +23,7 @@ function memberAccess(expr: ts.Expression) {
   return null
 }
 
-const isFetchName = (name: string) => MEMBER.has(name) || name === "request"
+const isFetchName = (name: string) => MEMBER.has(name) || name === "request" || name === "open"
 
 function directFetchTarget(expr: ts.Expression, aliases: ReadonlyMap<string, string>): string | null {
   const n = unwrap(expr)
@@ -33,14 +32,19 @@ function directFetchTarget(expr: ts.Expression, aliases: ReadonlyMap<string, str
     if (aliased && isFetchName(aliased)) return aliased
     return DIRECT.has(n.text) ? n.text : null
   }
+  if (ts.isCallExpression(n)) {
+    const m = memberAccess(unwrap(n.expression))
+    return m?.name === "bind" ? directFetchTarget(m.recv, aliases) : null
+  }
   const m = memberAccess(n)
   return m && isFetchName(m.name) ? m.name : null
 }
 
-function urlArgs(callee: string, name: string, call: ts.CallExpression) {
-  if (MEMBER.has(name) && call.arguments[0]) return { callee, args: [call.arguments[0]] }
+function urlArgsAt(callee: string, name: string, callArgs: readonly ts.Expression[]) {
+  if (MEMBER.has(name) && callArgs[0]) return { callee, args: [callArgs[0]] }
+  if (name === "open" && callArgs[1]) return { callee, args: [callArgs[1]] }
   if (name !== "request") return null
-  const args = [call.arguments[0], call.arguments[1]].filter((a): a is ts.Expression => Boolean(a))
+  const args = [callArgs[0], callArgs[1]].filter((a): a is ts.Expression => Boolean(a))
   return args.length ? { callee, args } : null
 }
 
@@ -48,16 +52,29 @@ function extractUrlArgs(
   call: ts.CallExpression, aliases: ReadonlyMap<string, string>, helpers?: ReadonlyMap<string, number>,
 ) {
   const expr = unwrap(call.expression)
+  const callArgs = [...call.arguments]
   if (ts.isIdentifier(expr)) {
-    const aliased = aliases.get(expr.text)
-    const target = aliased ?? (DIRECT.has(expr.text) ? expr.text : null)
-    const match = target ? urlArgs(target, target, call) : null
+    const target = aliases.get(expr.text) ?? (DIRECT.has(expr.text) ? expr.text : null)
+    const match = target ? urlArgsAt(target, target, callArgs) : null
     if (match) return match
     const idx = helpers?.get(expr.text)
-    return idx !== undefined && call.arguments[idx] ? { callee: expr.text, args: [call.arguments[idx]!] } : null
+    return idx !== undefined && callArgs[idx] ? { callee: expr.text, args: [callArgs[idx]!] } : null
+  }
+  if (ts.isCallExpression(expr)) {
+    const target = directFetchTarget(expr, aliases)
+    return target ? urlArgsAt(expr.getText(), target, callArgs) : null
   }
   const m = memberAccess(expr)
-  return m ? urlArgs(`${m.recv.getText()}.${m.name}`, m.name, call) : null
+  if (!m) return null
+  if (m.name === "call" || m.name === "apply") {
+    const target = directFetchTarget(m.recv, aliases)
+    if (!target) return null
+    if (m.name === "call") return urlArgsAt(`${m.recv.getText()}.call`, target, callArgs.slice(1))
+    const argList = callArgs[1] ? unwrap(callArgs[1]) : null
+    const elems = argList && ts.isArrayLiteralExpression(argList) ? [...argList.elements] : []
+    return urlArgsAt(`${m.recv.getText()}.apply`, target, elems)
+  }
+  return urlArgsAt(`${m.recv.getText()}.${m.name}`, m.name, callArgs)
 }
 
 function returnExprs(body: ts.ConciseBody): ts.Expression[] {
@@ -72,8 +89,12 @@ function returnExprs(body: ts.ConciseBody): ts.Expression[] {
   return out
 }
 
+function propKeyName(name: ts.PropertyName): string | null {
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null
+}
+
 export function scanFileCommunityFetches(file: string, source: string) {
-  if (WEB_SDK_EXEMPT_FILES.has(file) || !source.includes("/api/community")) return []
+  if (WEB_SDK_EXEMPT_FILES.has(file)) return []
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
   const aliases = new Map(collectImportAliases(sf))
   const consts = new Map<string, ts.Expression>()
@@ -115,9 +136,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
         aliases.set(el.name.text, defTarget)
         continue
       }
-      const prop = el.propertyName
-        ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName) ? el.propertyName.text : null)
-        : el.name.text
+      const prop = el.propertyName ? propKeyName(el.propertyName) : el.name.text
       if (prop && isFetchName(prop)) aliases.set(el.name.text, prop)
     }
   }
@@ -140,12 +159,30 @@ export function scanFileCommunityFetches(file: string, source: string) {
   }
   ts.forEachChild(sf, collect)
 
+  const resolveExpr = (expr: ts.Expression, seen: Set<string>): ts.Expression | null => {
+    const n = unwrap(expr)
+    if (ts.isIdentifier(n) && !seen.has(`i:${n.text}`) && consts.has(n.text)) return unwrap(consts.get(n.text)!)
+    const m = memberAccess(n)
+    if (!m) return null
+    const owner = resolveExpr(m.recv, seen)
+    if (!owner || !ts.isObjectLiteralExpression(owner)) return null
+    for (const p of owner.properties) {
+      if (ts.isPropertyAssignment(p) && propKeyName(p.name) === m.name) return unwrap(p.initializer)
+    }
+    return null
+  }
+
   const str = (expr: ts.Expression, seen = new Set<string>()): string[] => {
     const n = unwrap(expr)
     if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return [n.text]
     if (ts.isTemplateExpression(n)) {
-      const parts = n.templateSpans.map((s) => (str(s.expression, seen)[0] ?? "${...}") + s.literal.text)
-      return [n.head.text + parts.join("")]
+      let acc = [n.head.text]
+      for (const s of n.templateSpans) {
+        const parts = str(s.expression, seen)
+        const choices = parts.length ? parts : ["${...}"]
+        acc = acc.flatMap((pre) => choices.map((c) => pre + c + s.literal.text)).slice(0, 64)
+      }
+      return acc
     }
     if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.arguments?.[0]) {
       if (n.expression.text === "Request" || n.expression.text === "URL") return str(n.arguments[0], seen)
@@ -153,11 +190,16 @@ export function scanFileCommunityFetches(file: string, source: string) {
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       const ls = str(n.left, seen)
       const rs = str(n.right, seen)
-      return (ls.length ? ls : ["${...}"]).flatMap((a) => (rs.length ? rs : ["${...}"]).map((b) => a + b))
+      return (ls.length ? ls : ["${...}"]).flatMap((a) => (rs.length ? rs : ["${...}"]).map((b) => a + b)).slice(0, 64)
     }
     if (ts.isConditionalExpression(n)) return [...str(n.whenTrue, seen), ...str(n.whenFalse, seen)]
     if (ts.isIdentifier(n) && !seen.has(`i:${n.text}`) && consts.has(n.text)) {
       return str(consts.get(n.text)!, new Set([...seen, `i:${n.text}`]))
+    }
+    const propTarget = memberAccess(n) ? resolveExpr(n, seen) : null
+    if (propTarget) {
+      const key = `p:${n.getText()}`
+      if (!seen.has(key)) return str(propTarget, new Set([...seen, key]))
     }
     const c = ts.isCallExpression(n) ? unwrap(n.expression) : null
     return c && ts.isIdentifier(c) && !seen.has(`f:${c.text}`) && fnRets.has(c.text)
@@ -187,8 +229,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
           }
         }
       }
-      const cands = exprs.flatMap((e) => str(e))
-      const hit = cands.find((c) => COMMUNITY_API_RE.test(c))
+      const hit = exprs.flatMap((e) => str(e)).find((c) => COMMUNITY_API_RE.test(c))
       if (hit) sites.push({ file, line: lineOf(sf, n), callee: m?.callee ?? callee ?? "call", urlSample: hit })
     }
     ts.forEachChild(n, visit)
@@ -198,19 +239,18 @@ export function scanFileCommunityFetches(file: string, source: string) {
 }
 
 export function validateWebSdkTransportContract(
-  rootDir: string, filesOverride?: Readonly<Record<string, string>>,
+  rootDir: string,
+  filesOverride?: Readonly<Record<string, string>>,
 ) {
-  const files = filesOverride
-    ? Object.entries(filesOverride)
-      .filter(([f]) => isWebProdFile(f))
-      .sort(([a], [b]) => compareCodePoint(a, b))
-      .map(([file, source]) => ({ file, source }))
+  const entries = filesOverride
+    ? Object.entries(filesOverride).map(([file, source]) => ({ file, source }))
     : walkRepoFiles(rootDir, ["src/web/src"], isWebProdFile)
   const violations: string[] = []
-  for (const { file, source } of files) {
+  for (const { file, source } of entries) {
+    if (!isWebProdFile(file)) continue
     for (const s of scanFileCommunityFetches(file, source)) {
-      violations.push(`Raw community fetch forbidden at ${s.file}:${s.line} (${s.callee} -> ${s.urlSample})`)
+      violations.push(`${s.file}:${s.line}: forbidden raw community fetch via ${s.callee} (${s.urlSample})`)
     }
   }
-  return { scannedFileCount: files.length, violations }
+  return { scannedFileCount: entries.length, violations: violations.sort(compareCodePoint) }
 }

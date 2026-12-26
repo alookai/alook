@@ -28,7 +28,7 @@ export function useAutomation(userId: string) {
       const auxiliaryReadEpoch = await origin.registry!.captureAuxiliaryReadEpoch()
       assert()
       const data = AccessCodeDisplaySchema.parse(
-        await origin.runWith(original, (o) => webSdk.workspace.listAccessCodes(o), { signal, assertActive: assert }),
+        await origin.runWith(original, (o) => webSdk.automation.listAccessCodes(o), { signal, assertActive: assert }),
       )
       assert()
       return { ...data, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
@@ -78,10 +78,10 @@ export function useAutomation(userId: string) {
       const result = await origin.runWith<AutomationAccessCodeCreateResponse | undefined>(
         token,
         (o) => action.kind === "create"
-          ? webSdk.workspace.createAccessCode<AutomationAccessCodeCreateResponse>(action.data, o)
+          ? webSdk.automation.createAccessCode<AutomationAccessCodeCreateResponse>(action.data, o)
           : action.kind === "update"
-            ? webSdk.workspace.updateAccessCode<AutomationAccessCodeCreateResponse>(action.id, action.data, o)
-            : webSdk.workspace.deleteAccessCode(action.id, o).then(() => undefined),
+            ? webSdk.automation.updateAccessCode<AutomationAccessCodeCreateResponse>(action.id, action.data, o)
+            : webSdk.automation.deleteAccessCode(action.id, o).then(() => undefined),
         { signal: assert.signal, assertActive: assert },
       )
       assert()

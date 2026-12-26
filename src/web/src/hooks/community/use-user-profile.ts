@@ -28,7 +28,7 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
     const profile = await loadAndSeedProfiles(
       async (origin) =>
         parseCommunityUserCardRead(
-          await webSdk.friends.getUserProfile(userId, serverId, {
+          await webSdk.users.getProfile(userId, serverId, {
             ...origin,
             headers: { ...origin.headers, "x-alook-profile-runtime": "1" },
             signal: context.signal,

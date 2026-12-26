@@ -4,6 +4,7 @@ import {
   normalizePublicLandingPage,
   sanitizeUtmValue,
 } from "@alook/shared/attribution-validation"
+import { sendCommunityKeepalive } from "@alook/sdk/keepalive"
 
 export const FIRST_TOUCH_ATTRIBUTION_KEY = "alook:first-touch-v1"
 const FIRST_TOUCH_TTL_MS = 90 * 24 * 60 * 60 * 1000
@@ -23,12 +24,13 @@ function safeStorage(): Storage | null {
   try { return typeof window === "undefined" ? null : window.localStorage } catch { return null }
 }
 
-async function runAttributionRequest(send: (sdk: typeof import("@/lib/alook-sdk").webSdk) => Promise<Response>) {
-  if (typeof window === "undefined" || typeof fetch !== "function") return null
+function postKeepalive(path: string, body: unknown): Promise<Response | null> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return Promise.resolve(null)
   try {
-    const { webSdk } = await import("@/lib/alook-sdk")
-    return await send(webSdk)
-  } catch { return null }
+    return sendCommunityKeepalive(path, body).catch(() => null)
+  } catch {
+    return Promise.resolve(null)
+  }
 }
 
 export function clearFirstTouchAttribution(): void {
@@ -92,22 +94,15 @@ export async function syncSignupAttribution(input: {
   const raw = input.signupMethod
   const signupMethod = raw === "email" || raw === "email_otp" || raw === "development_password"
     ? "email" : raw === "google" || raw === "github" || raw === "apple" ? raw : "unknown"
-  const res = await runAttributionRequest((sdk) =>
-    sdk.workspace.postAttributionRaw(
-      {
-        entrySource: input.nativeClient ?? input.entrySource,
-        clientType: input.nativeClient ?? "web",
-        signupMethod,
-        ...(firstTouch ?? {}),
-      },
-      { credentials: "same-origin", keepalive: true },
-    ),
-  )
+  const res = await postKeepalive("/api/community/analytics/attribution", {
+    entrySource: input.nativeClient ?? input.entrySource,
+    clientType: input.nativeClient ?? "web",
+    signupMethod,
+    ...(firstTouch ?? {}),
+  })
   if (res && (res.ok || (res.status >= 400 && res.status < 500))) clearFirstTouchAttribution()
 }
 
 export async function syncFirstHumanMessage(conversationType: "dm" | "channel" | "thread"): Promise<void> {
-  await runAttributionRequest((sdk) =>
-    sdk.workspace.postFirstHumanMessageRaw(conversationType, { credentials: "same-origin", keepalive: true }),
-  )
+  await postKeepalive("/api/community/analytics/first-human-message", { conversationType })
 }

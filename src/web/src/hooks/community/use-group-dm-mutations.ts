@@ -76,7 +76,7 @@ export function useRemoveGroupDmMember(channelId: string) {
     mutationFn: async ({ userId, isSelf }: { userId: string; isSelf: boolean }) => {
       if (isSelf) markVoluntaryGroupDmExit(channelId)
       try {
-        await webSdk.channels.setMembership(channelId, "members", "remove", userId)
+        await webSdk.channels.removeMember(channelId, userId)
       } catch (err) {
         if (isSelf) consumeVoluntaryGroupDmExit(channelId)
         throw err

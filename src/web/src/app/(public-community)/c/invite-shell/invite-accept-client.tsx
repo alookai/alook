@@ -14,11 +14,9 @@ import { CircleAlert } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { webSdk } from "@/lib/alook-sdk"
-import { assertCommunityContractHeader } from "@/lib/api/client"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
-import { CommunityReadErrorSchema, CommunityInviteJoinTargetSchema } from "@alook/shared"
-import { isAbortError } from "@/lib/errors"
-import { CommunityResourceError, ApiError } from "@/lib/errors"
+import { CommunityInviteJoinTargetSchema } from "@alook/shared"
+import { isAbortError, CommunityResourceError, ApiError } from "@/lib/errors"
 import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -118,27 +116,24 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     scope: { id: JSON.stringify(applicationKey(owner, "community-invite", token, "join")) },
     mutationFn: async (original: ReturnType<typeof source.capture>) => {
       original.assert()
+      let unauthorized = false
       try {
-        const res = await webSdk.invites.joinRaw(token, { signal: original.signal })
+        const body = await webSdk.invites.join(token, {
+          signal: original.signal,
+          onUnauthorized: async () => {
+            unauthorized = true
+            return false
+          },
+        })
         original.assert()
-        if (res.status === 401) return { kind: "sign-in" as const }
-        assertCommunityContractHeader(res)
-        let body: unknown
-        try {
-          body = await res.json()
-          original.assert()
-          if (res.ok) {
-            const result = CommunityInviteJoinTargetSchema.parse(body)
-            return { kind: "joined" as const, serverId: result.serverId }
-          }
-          const error = CommunityReadErrorSchema.parse(body)
-          throw new ApiError(error.error.message, res.status, error.error.details)
-        } catch (error) {
-          original.assert()
-          if (isAbortError(error) || error instanceof ApiError) throw error
-          throw new CommunityResourceError(error, res.status)
-        }
-      } catch (error) { original.assert(); throw error }
+        const result = CommunityInviteJoinTargetSchema.parse(body)
+        return { kind: "joined" as const, serverId: result.serverId }
+      } catch (error) {
+        original.assert()
+        if (unauthorized) return { kind: "sign-in" as const }
+        if (isAbortError(error) || error instanceof ApiError || error instanceof CommunityResourceError) throw error
+        throw new CommunityResourceError(error, 200)
+      }
     },
   })
   const joining = command.isPending

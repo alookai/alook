@@ -55,7 +55,8 @@ import { createCommunityDbRegistry, getCommunityDbRegistry } from "@/lib/communi
 import { getCommunityRuntime, useCommunityRuntime } from "@/stores/community/runtime"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
 import { useCommunityStore } from "@/stores/community"
-import { apiFetchProfiles } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 vi.mock("next/navigation", () => ({ usePathname: () => "/c/channels/server-1/post-1", useRouter: () => ({ replace: vi.fn() }) }))
@@ -349,7 +350,14 @@ describe("QueryProvider real DbClient Strict Mode ownership", () => {
         runtime.ui.actions.setCurrentChannelId("strict-route")
         requestOwners.push(registry)
         const controller = new AbortController()
-        void apiFetchProfiles<UserProfile>("/api/community/users/strict-peer/profile", (profile) => [communityUserProfilePatch(profile.id, { name: profile.name, discriminator: profile.discriminator, avatar: profile.image, avatarVersion: profile.avatarVersion })], { signal: controller.signal }, registry)
+        void loadAndSeedProfiles<UserProfile>(
+          (o) => webSdk.users.getProfile<UserProfile>("strict-peer", null, o),
+          (profile) => [communityUserProfilePatch(profile.id, {
+            name: profile.name, discriminator: profile.discriminator,
+            avatar: profile.image, avatarVersion: profile.avatarVersion,
+          })],
+          registry, controller.signal,
+        )
           .then((data) => { requestResults.push(data.name) }, (error: unknown) => { requestResults.push((error as { name: string }).name) })
         return () => { controller.abort(); runtime.ui.actions.setCurrentChannelId(null) }
       }, [qc, registry, runtime])
@@ -426,10 +434,12 @@ describe("QueryProvider real DbClient Strict Mode ownership", () => {
       const renderer = render(<QueryProvider userId="overlap-viewer"><Probe /></QueryProvider>)
       await waitFor(() => expect(registry).toBeDefined())
       let settled = false
-      const req = apiFetchProfiles<UserProfile>(
-        "/api/community/users/overlap-peer/profile",
-        (profile) => [communityUserProfilePatch(profile.id, { name: profile.name, discriminator: profile.discriminator, avatar: profile.image, avatarVersion: profile.avatarVersion })],
-        undefined,
+      const req = loadAndSeedProfiles<UserProfile>(
+        (o) => webSdk.users.getProfile<UserProfile>("overlap-peer", null, o),
+        (profile) => [communityUserProfilePatch(profile.id, {
+          name: profile.name, discriminator: profile.discriminator,
+          avatar: profile.image, avatarVersion: profile.avatarVersion,
+        })],
         registry,
       ).then((data) => { settled = true; return data })
       await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
@@ -464,10 +474,12 @@ describe("QueryProvider real DbClient Strict Mode ownership", () => {
       }
       const renderer2 = render(<QueryProvider userId="overlap-viewer"><Probe2 /></QueryProvider>)
       await waitFor(() => expect(registry2).toBeDefined())
-      const abortedReq = apiFetchProfiles<UserProfile>(
-        "/api/community/users/overlap-peer/profile",
-        (profile) => [communityUserProfilePatch(profile.id, { name: profile.name, discriminator: profile.discriminator, avatar: profile.image, avatarVersion: profile.avatarVersion })],
-        undefined,
+      const abortedReq = loadAndSeedProfiles<UserProfile>(
+        (o) => webSdk.users.getProfile<UserProfile>("overlap-peer", null, o),
+        (profile) => [communityUserProfilePatch(profile.id, {
+          name: profile.name, discriminator: profile.discriminator,
+          avatar: profile.image, avatarVersion: profile.avatarVersion,
+        })],
         registry2,
       ).catch((error: unknown) => error)
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))

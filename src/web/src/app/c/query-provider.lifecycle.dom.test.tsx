@@ -8,6 +8,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { QueryProvider } from "./query-provider"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
+import { apiFetch } from "@/lib/api/client"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister, CACHE_INVALIDATION_STORAGE_KEY, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, type QualifiedPersister } from "@/lib/query-persister"
 import { communityKeys } from "@/lib/query-keys"
@@ -57,7 +58,9 @@ function Probe() {
   const currentRestoring = useIsRestoring(); useLayoutEffect(() => { restoring = currentRestoring })
   const client = useQueryClient(), currentRegistry = getCommunityDbRegistry(client)!; useLayoutEffect(() => { registry = currentRegistry })
   const currentApplication = useApplicationOwner(); useLayoutEffect(() => { application = currentApplication })
-  const origin = useCommunityMutationOrigin(); const mutation = useMutation({ mutationFn: () => origin.fetch("/api/community/private") }); useLayoutEffect(() => { command = () => mutation.mutateAsync() })
+  const origin = useCommunityMutationOrigin()
+  const mutation = useMutation({ mutationFn: () => origin.run((o) => apiFetch("/api/community/private", o)) })
+  useLayoutEffect(() => { command = () => mutation.mutateAsync() })
   const signOut = useAccountSignOut(); useLayoutEffect(() => { logout = () => signOut.mutateAsync() })
   return <div>{currentRegistry.accountId}</div>
 }

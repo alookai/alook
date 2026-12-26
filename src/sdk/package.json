@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
     "./errors": "./src/errors.ts",
+    "./keepalive": "./src/keepalive.ts",
     "./read-target": "./src/read-target.ts",
     "./read-response": "./src/read-response.ts",
     "./transport": "./src/transport.ts"

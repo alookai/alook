@@ -7,11 +7,13 @@ import type { CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { loadAndSeedProfiles } from "../account-cache-lifecycle"
 import type { UserSearchWindow } from "../directory-window-persistence"
 
+type UserSearchOptions = Pick<ApiRequestOptions, "signal" | "assertActive">
+
 async function searchCommunityUserIds(
-  query: string, client: QueryClient, options?: ApiRequestOptions, token?: CommunityLiveSnapshotToken,
+  query: string, client: QueryClient, options?: UserSearchOptions, token?: CommunityLiveSnapshotToken,
 ): Promise<string[]> {
   const data = await loadAndSeedProfiles<CommunityUserSearchRead>(
-    (o) => webSdk.friends.searchUsers<CommunityUserSearchRead>(query, o),
+    (o) => webSdk.users.search<CommunityUserSearchRead>(query, o),
     (res) => CommunityUserSearchReadSchema.parse(res).users.map((user) => ({
       id: user.id, identityAbout: { name: user.name, discriminator: user.discriminator },
       avatar: { avatar: user.image, avatarVersion: user.avatarVersion },
@@ -21,7 +23,9 @@ async function searchCommunityUserIds(
   return data.users.map((user) => user.id)
 }
 
-export async function searchCommunityUsers(query: string, client: QueryClient, options?: ApiRequestOptions, token?: CommunityLiveSnapshotToken): Promise<UserSearchWindow> {
+export async function searchCommunityUsers(
+  query: string, client: QueryClient, options?: UserSearchOptions, token?: CommunityLiveSnapshotToken,
+): Promise<UserSearchWindow> {
   const auxiliaryReadEpoch = await getCommunityDbRegistry(client)?.captureAuxiliaryReadEpoch()
   return { ids: await searchCommunityUserIds(query, client, options, token), observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
 }

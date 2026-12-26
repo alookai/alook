@@ -1,8 +1,7 @@
 import { createNotificationActivationDrain } from "./notification-activation-drain"
 import { NOTIFICATION_UUID_RE } from "./system-notification-route"
-import { createAlookClient } from "@alook/sdk/client"
 import { isMobile, isTauri, tauriInvoke } from "@alook/shared"
-import { webSdk } from "@/lib/alook-sdk"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import { createStore } from "@tanstack/store"
 import { QueryClient } from "@tanstack/react-query"
 import type { TauriWindow } from "@/lib/native-window-lifecycle"
@@ -320,8 +319,7 @@ export async function postMobileSystemNotificationRegistration(
   await serializeRegistrationMutation(async () => {
     options.assertActive?.()
     if (registrationPolicy.get().suppressed) throw new Error("registration_suspended")
-    const sdk = fetchImpl ? createAlookClient({ fetch: fetchImpl }) : webSdk
-    const response = await sdk.workspace.registerPushDeviceRaw(
+    const response = await webInternalTransport.registerPushDevice(
       {
         installationId: snapshot.installationId,
         platform: snapshot.platform,
@@ -332,6 +330,7 @@ export async function postMobileSystemNotificationRegistration(
           : {}),
         ...(snapshot.appVersion ? { appVersion: snapshot.appVersion } : {}),
       },
+      fetchImpl,
       {
         signal: options.signal,
         credentials: "same-origin",
@@ -374,8 +373,7 @@ export async function deleteMobileSystemNotificationRegistration(
           ...(validPreviousToken ? { previousProviderToken: validPreviousToken } : {}),
         }
       : undefined
-    const sdk = fetchImpl ? createAlookClient({ fetch: fetchImpl }) : webSdk
-    const response = await sdk.workspace.unregisterPushDeviceRaw(installationId, proof, {
+    const response = await webInternalTransport.unregisterPushDevice(installationId, proof, fetchImpl, {
       credentials: "same-origin",
       signal: options.signal,
       authenticationAccount: options.accountId,

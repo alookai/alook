@@ -643,9 +643,7 @@ describe("Desktop product analytics", () => {
     ])
   })
 
-  it(
-    "arms first_human_message only for fresh signups, isolates accounts, binds invite signups, and fires once",
-    async () => {
+  it("arms first_human_message only for fresh signups, isolates accounts, binds invite signups, and fires strictly once across any surface", () => {
     localStorage.clear()
     // Returning user with no pending activation marker never emits first_human_message
     captureFirstHumanMessage("returning-user", "dm")
@@ -686,10 +684,10 @@ describe("Desktop product analytics", () => {
     expect(mobilePending.entrySource).toBeUndefined()
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ recorded: true }), { status: 200 }))
     captureFirstHumanMessage("acct-5", "dm")
-    await vi.waitFor(() => expect(fetch).toHaveBeenLastCalledWith(
+    expect(fetch).toHaveBeenLastCalledWith(
       "/api/community/analytics/first-human-message",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ conversationType: "dm" }) }),
-    ))
+    )
     expect(send).toHaveBeenLastCalledWith({ event: "first_human_message", params: { client_type: "web", conversation_type: "dm" } })
     localStorage.clear()
   })

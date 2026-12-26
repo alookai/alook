@@ -69,4 +69,36 @@ describe("web-sdk-transport-contract", () => {
       expect(has(violations, name), name).toBe(true)
     }
   })
+
+  it("blocks template conditionals, call/apply/bind, sendBeacon/XHR, object URLs, and split strings", () => {
+    const { violations } = validateWebSdkTransportContract(REPO_ROOT, {
+      "src/web/src/lib/b10.ts":
+        'export const x = (c: boolean) => apiFetch(`${c ? "/api/health" : "/api/community/servers"}`)',
+      "src/web/src/lib/b11.ts": [
+        'const b = fetch.bind(globalThis)',
+        'export const x = () => [',
+        '  fetch.call(globalThis, "/api/community/servers"),',
+        '  apiFetch.apply(null, ["/api/community/bots"]),',
+        '  b("/api/community/channels"),',
+        '  fetch.bind(globalThis)("/api/community/friends"),',
+        "]",
+      ].join("\n"),
+      "src/web/src/lib/b12.ts": [
+        'export const x = (xhr: XMLHttpRequest) => {',
+        '  navigator.sendBeacon("/api/community/analytics/attribution")',
+        '  xhr.open("GET", "/api/community/servers")',
+        "}",
+      ].join("\n"),
+      "src/web/src/lib/b13.ts": [
+        'const u = { a: "/api/community/servers" }',
+        "export const x = () => apiFetch(u.a)",
+      ].join("\n"),
+      "src/web/src/lib/b14.ts": 'export const x = () => fetch("/api/" + "community" + "/servers")',
+    })
+    for (const name of ["b10.ts", "b11.ts", "b12.ts", "b13.ts", "b14.ts"]) {
+      expect(has(violations, name), name).toBe(true)
+    }
+    expect(violations.filter((v) => v.includes("b11.ts"))).toHaveLength(4)
+    expect(violations.filter((v) => v.includes("b12.ts"))).toHaveLength(2)
+  })
 })

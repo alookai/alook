@@ -176,7 +176,7 @@ export async function fetchPageShareState(
   pageId: string,
   options?: { signal?: AbortSignal },
 ): Promise<PageShareState> {
-  const data = await webSdk.pages.getShare(pageId, { method: "GET", signal: options?.signal })
+  const data = await webSdk.pages.getShare(pageId, { signal: options?.signal })
   return PageShareStateSchema.parse(data)
 }
 

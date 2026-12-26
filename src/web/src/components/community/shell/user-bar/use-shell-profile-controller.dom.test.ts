@@ -318,7 +318,10 @@ describe("useShellProfileController", () => {
     await act(async () => hook.current.openProfile("Delivered /Alook", { clientX: 2, clientY: 3 } as never, "5620"))
     await waitFor(() => expect(hook.queryClient.getQueryState(["community", "user-search", "Delivered /Alook#5620"])?.status).toBe("success"))
     expect(hook.current.profile).toBeNull()
-    expect(mocks.query).toHaveBeenCalledWith(`/api/community/users/search?q=${encodeURIComponent("Delivered /Alook#5620")}`, expect.anything())
+    expect(mocks.query).toHaveBeenCalledWith(
+      `/api/community/users/search?${new URLSearchParams({ q: "Delivered /Alook#5620" })}`,
+      expect.anything(),
+    )
     expect(mocks.query.mock.calls.some(([path]) => path.endsWith("/profile"))).toBe(false)
   })
 
@@ -328,7 +331,7 @@ describe("useShellProfileController", () => {
     const hook = await renderController()
     await act(async () => hook.current.openProfile("John Doe", { clientX: 2, clientY: 3 } as never, "0042"))
     expect(hook.current.profile).toBeNull()
-    expect(mocks.query).toHaveBeenCalledWith("/api/community/users/search?q=John%20Doe%230042", expect.anything())
+    expect(mocks.query).toHaveBeenCalledWith("/api/community/users/search?q=John+Doe%230042", expect.anything())
     await act(async () => { lookup.resolve({ users: [{ id: "outside", name: "John Doe", discriminator: "0042", image: null, avatarVersion: 0 }] }) })
     await waitFor(() => expect(hook.current.profile?.data.userId).toBe("outside"))
     await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("/api/community/users/outside/profile?serverId=s1", expect.anything()))

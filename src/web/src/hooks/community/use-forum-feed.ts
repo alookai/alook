@@ -186,7 +186,7 @@ export function forumFeedPageQueryFn(channelId: string, tag: string | null, quer
       {
         order: "createdAt", limit: DEFAULT_MESSAGE_PAGE_SIZE,
         include: "parentMessage,firstMessage,tags,participants",
-        tag: tag ?? undefined, cursor: pageParam ?? undefined,
+        tag: tag || undefined, cursor: pageParam || undefined,
       },
       request,
     )

@@ -1,9 +1,24 @@
+import type { ForwardMessagesRequest, MentionType } from "@alook/shared"
 import type { AlookQueryParams, AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
 const BASE = "/api/community/messages"
 const msg = (id: string) => `${BASE}/${enc(id)}`
 const channelMsgs = (channelId: string) => `/api/community/channels/${enc(channelId)}/messages`
+
+type MessageSendInput = {
+  content: string
+  attachments?: string[]
+  replyToId?: string
+  mentionType?: MentionType
+  nonce?: string
+  preserveReadState?: boolean
+  initialReply?: {
+    content: string
+    attachments?: string[]
+    nonce?: string
+  }
+}
 
 export function createMessagesDomain(t: AlookTransport) {
   return {
@@ -12,13 +27,13 @@ export function createMessagesDomain(t: AlookTransport) {
     get: <T = unknown>(messageId: string, opts?: Opts) => t.get<T>(msg(messageId), opts),
     getBySeq: <T = unknown>(channelId: string, seq: number, opts?: Opts) =>
       t.get<T>(`${channelMsgs(channelId)}/seq/${seq}`, opts),
-    send: <T = unknown>(channelId: string, input: Record<string, unknown>, opts?: Opts) =>
+    send: <T = unknown>(channelId: string, input: MessageSendInput, opts?: Opts) =>
       t.post<T>(channelMsgs(channelId), input, opts),
     delete: (messageId: string, opts?: Opts) => t.delete<void>(msg(messageId), opts),
 
     setTags: <T = { tags: string[] }>(messageId: string, tags: string[], opts?: Opts) =>
       t.put<T>(`${msg(messageId)}/tags`, { tags }, opts),
-    forward: <T = unknown>(input: Record<string, unknown>, opts?: Opts) =>
+    forward: <T = unknown>(input: ForwardMessagesRequest, opts?: Opts) =>
       t.post<T>(`${BASE}/forward`, input, opts),
 
     getReactions: <T = unknown>(messageId: string, opts?: Opts) => t.get<T>(`${msg(messageId)}/reactions`, opts),

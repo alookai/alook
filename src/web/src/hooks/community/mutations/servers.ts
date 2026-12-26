@@ -56,7 +56,11 @@ export function useJoinServer() {
         const segments = url.pathname.split("/").filter(Boolean)
         const inviteIdx = segments.indexOf("invite")
         if (inviteIdx !== -1 && segments[inviteIdx + 1]) {
-          token = segments[inviteIdx + 1]
+          try {
+            token = decodeURIComponent(segments[inviteIdx + 1])
+          } catch {
+            token = segments[inviteIdx + 1]
+          }
         }
       } catch {
         // Not a URL — raw token.

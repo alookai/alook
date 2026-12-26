@@ -83,8 +83,8 @@ export function useBotMemberships(botId: string, open: boolean) {
       if (captureBotDirectoryCommand(client, queryKey) !== confirmation) throw new DOMException("Retired membership read", "AbortError")
       await origin.run(
         (o) => target.kind === "server"
-          ? webSdk.servers.resolveLeave(target.ref, withBot(o))
-          : webSdk.channels.leaveResolved(target.ref, withBot(o)),
+          ? webSdk.servers.leaveByRef(target.ref, withBot(o))
+          : webSdk.channels.leaveByRef(target.ref, withBot(o)),
         { signal: view.signal, assertActive: view },
       )
       view()

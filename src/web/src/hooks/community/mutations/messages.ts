@@ -679,8 +679,8 @@ export function useCreateThread() {
       await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload()])
       origin.assert(token); args.assertActive?.()
       const body = args.messageId
-        ? { type: "thread", messageId: args.messageId, name: args.name }
-        : { type: "thread", parentChannelId: args.channelId, name: args.name }
+        ? { type: "thread" as const, messageId: args.messageId, name: args.name }
+        : { type: "thread" as const, parentChannelId: args.channelId, name: args.name }
       const data = await origin.runWith(
         token,
         (options) => webSdk.channels.create<CreateThreadResult>(body, options),

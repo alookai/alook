@@ -1,8 +1,7 @@
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
-const FRIENDS = "/api/community/friends"
-const USERS = "/api/community/users"
+const BASE = "/api/community/friends"
 
 export function createFriendsDomain(t: AlookTransport) {
   return {
@@ -12,25 +11,18 @@ export function createFriendsDomain(t: AlookTransport) {
       opts?: Opts,
     ) => {
       const query = params?.excludeServerId ? { excludeServerId: params.excludeServerId } : undefined
-      return t.get<T>(`${FRIENDS}/${bucket}`, query ? { ...opts, query } : opts)
+      return t.get<T>(`${BASE}/${bucket}`, query ? { ...opts, query } : opts)
     },
-    getPresence: <T = unknown>(opts?: Opts) => t.get<T>(`${FRIENDS}/presence`, opts),
+    getPresence: <T = unknown>(opts?: Opts) => t.get<T>(`${BASE}/presence`, opts),
     sendRequest: (input: { username?: string; userId?: string }, opts?: Opts) =>
-      t.post<void>(`${FRIENDS}/request`, input, opts),
+      t.post<void>(`${BASE}/request`, input, opts),
     accept: (friendshipId: string, opts?: Opts) =>
-      t.post<void>(`${FRIENDS}/${enc(friendshipId)}/accept`, undefined, opts),
+      t.post<void>(`${BASE}/${enc(friendshipId)}/accept`, undefined, opts),
     reject: (friendshipId: string, opts?: Opts) =>
-      t.post<void>(`${FRIENDS}/${enc(friendshipId)}/reject`, undefined, opts),
-    remove: (id: string, opts?: Opts) => t.delete<void>(`${FRIENDS}/${enc(id)}`, opts),
+      t.post<void>(`${BASE}/${enc(friendshipId)}/reject`, undefined, opts),
+    remove: (id: string, opts?: Opts) => t.delete<void>(`${BASE}/${enc(id)}`, opts),
     ownerDecision: (friendshipId: string, decision: "approve" | "deny", opts?: Opts) =>
-      t.post<void>(`${FRIENDS}/${enc(friendshipId)}/owner-decision`, { decision }, opts),
-
-    blockUser: (userId: string, opts?: Opts) => t.post<void>(`${USERS}/${enc(userId)}/block`, undefined, opts),
-    unblockUser: (userId: string, opts?: Opts) => t.post<void>(`${USERS}/${enc(userId)}/unblock`, undefined, opts),
-    searchUsers: <T = unknown>(query: string, opts?: Opts) =>
-      t.get<T>(`${USERS}/search?q=${enc(query)}`, opts),
-    getUserProfile: <T = unknown>(userId: string, serverId?: string | null, opts?: Opts) =>
-      t.get<T>(`${USERS}/${enc(userId)}/profile`, serverId ? { ...opts, query: { serverId } } : opts),
+      t.post<void>(`${BASE}/${enc(friendshipId)}/owner-decision`, { decision }, opts),
   }
 }
 

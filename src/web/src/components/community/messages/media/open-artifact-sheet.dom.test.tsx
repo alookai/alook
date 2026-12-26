@@ -270,7 +270,6 @@ describe("OpenArtifactSheet", () => {
     const toggle = await waitFor(() => screen.getByTestId(tid.openArtifactShareSwitch))
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith("/api/community/pages/pg_launch/share", {
-        method: "GET",
         signal: expect.any(AbortSignal),
       })
     })

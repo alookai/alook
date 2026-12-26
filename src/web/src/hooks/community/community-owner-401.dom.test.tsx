@@ -6,7 +6,8 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { QueryProvider } from "@/app/c/query-provider"
 import { clearAllPersistedCaches } from "@/lib/query-persister"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { apiFetchProfiles } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { useCreateBot } from "./use-bots"
 
 const sdk = vi.hoisted(() => ({ id: "owner" }))
@@ -68,7 +69,9 @@ describe("community request owner before the 401 global transition", () => {
   it.each([false, true])("profile read retired=%s", async (retired) => {
     const owner = await mountOwner("profile-viewer", null)
     const request = hold401()
-    const result = apiFetchProfiles<{ id: string }>("/api/community/users/me/profile", () => [], undefined, owner.registry).catch((error: unknown) => error)
+    const result = loadAndSeedProfiles<{ id: string }>(
+      (o) => webSdk.me.getProfile(o), () => [], owner.registry,
+    ).catch((error: unknown) => error)
     await waitFor(() => expect(request.fetch).toHaveBeenCalledOnce())
     if (retired) act(() => owner.mounted.unmount())
     let error: unknown

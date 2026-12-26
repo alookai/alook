@@ -68,10 +68,8 @@ export function useLeaveSidebarThread() {
           ? AbortSignal.any([ownerController.signal, assertPostSelf.signal])
           : ownerController.signal
         try {
-          await webSdk.channels.setMembership(
+          await webSdk.channels.removeParticipant(
             channelId,
-            "participants",
-            "remove",
             userId,
             communityRequestOptions(client, original, requestSignal, assertPostSelf),
           )

@@ -76,7 +76,7 @@ function memesQueryOptions() {
   return {
     queryKey: communityKeys.memes(),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      webSdk.workspace.listMemes<CommunityMemesListResponse>({ method: "GET", signal }),
+      webSdk.memes.list<CommunityMemesListResponse>({ method: "GET", signal }),
     staleTime: MEMES_STALE_TIME_MS,
     gcTime: PERSIST_MAX_AGE_MS,
     refetchOnWindowFocus: false,
@@ -140,7 +140,7 @@ export function useMemesPanel(enabled: boolean) {
       }
       if (prepared.width > 0) body.append("width", String(Math.round(prepared.width)))
       if (prepared.height > 0) body.append("height", String(Math.round(prepared.height)))
-      return webSdk.workspace.createMeme<CommunityMemeCreateResponse>(body)
+      return webSdk.memes.create<CommunityMemeCreateResponse>(body)
     },
     onSuccess: (data) => {
       if (data.meme) setMemes((list) => upsertMeme(list, data.meme))
@@ -150,7 +150,7 @@ export function useMemesPanel(enabled: boolean) {
   })
 
   const remove = useMutation({
-    mutationFn: (id: string) => webSdk.workspace.deleteMeme<CommunityMemeDeleteResponse>(id),
+    mutationFn: (id: string) => webSdk.memes.delete<CommunityMemeDeleteResponse>(id),
     onMutate: (id) => {
       const previous = queryClient.getQueryData<CommunityMemesListResponse>(memesKey)
       const previousCollected = queryClient.getQueryData<Record<string, string>>(COLLECTED_KEY)
@@ -197,7 +197,7 @@ export function useSaveAttachmentToMemes(attachmentId: string | undefined, attac
   const save = useCallback(() => {
     if (!attachmentId || !queryClient || isBuiltin || saving || saved) return
     setSaving(true)
-    void webSdk.workspace.createMeme<CommunityMemeCreateResponse>({ sourceAttachmentId: attachmentId })
+    void webSdk.memes.create<CommunityMemeCreateResponse>({ sourceAttachmentId: attachmentId })
       .then((data) => {
         if (data.meme) {
           queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: data.meme.id, [data.meme.attachmentId]: data.meme.id }))

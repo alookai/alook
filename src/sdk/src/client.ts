@@ -1,29 +1,27 @@
+import { createAutomationDomain } from "./domains/automation"
+import { createBillingDomain } from "./domains/billing"
 import { createBotsDomain } from "./domains/bots"
 import { createChannelsDomain } from "./domains/channels"
 import { createFriendsDomain } from "./domains/friends"
 import { createInvitesDomain } from "./domains/invites"
 import { createMachinesDomain } from "./domains/machines"
 import { createMeDomain } from "./domains/me"
+import { createMemesDomain } from "./domains/memes"
 import { createMessagesDomain } from "./domains/messages"
 import { createPagesDomain } from "./domains/pages"
 import { createScheduleDomain } from "./domains/schedule"
 import { createServersDomain } from "./domains/servers"
-import { createWorkspaceDomain } from "./domains/workspace"
+import { createUsersDomain } from "./domains/users"
 import {
   cookieAuth,
   createAlookTransport,
   tokenAuth,
-  type AlookAuthAdapter,
   type AlookTransport,
-  type AlookTransportHooks,
+  type AlookTransportOptions,
 } from "./transport"
 
-export type AlookClientOptions = {
-  baseUrl?: string
+export type AlookClientOptions = AlookTransportOptions & {
   token?: string | (() => string)
-  auth?: AlookAuthAdapter
-  fetch?: typeof fetch
-  hooks?: AlookTransportHooks
   transport?: AlookTransport
 }
 
@@ -45,9 +43,12 @@ export function createAlookClient(options: AlookClientOptions = {}) {
     channels: createChannelsDomain(transport),
     messages: createMessagesDomain(transport),
     friends: createFriendsDomain(transport),
+    users: createUsersDomain(transport),
     pages: createPagesDomain(transport),
     invites: createInvitesDomain(transport),
-    workspace: createWorkspaceDomain(transport),
+    billing: createBillingDomain(transport),
+    memes: createMemesDomain(transport),
+    automation: createAutomationDomain(transport),
   }
 }
 

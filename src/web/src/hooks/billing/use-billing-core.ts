@@ -117,7 +117,7 @@ export function useBillingCore(
     subscribed: enabled,
     queryFn: async ({ signal }) => {
       const original = capture()
-      const summary = parseBillingSummary(await original.run((o) => webSdk.workspace.getBilling(o), { signal }))
+      const summary = parseBillingSummary(await original.run((o) => webSdk.billing.getSummary(o), { signal }))
       original.assert()
       return { ...summary, ...({ observed: true } satisfies DisplayReadProof) }
     },
@@ -216,7 +216,7 @@ export function useBillingCore(
         ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}),
       } : undefined
       const requestRedirect = () => original.run(
-        (o) => webSdk.workspace.postBillingAction(action.kind, body, o), { assertActive: original.assertView },
+        (o) => webSdk.billing.createSession(action.kind, body, o), { assertActive: original.assertView },
       )
       const raw = action.kind === "portal"
         ? await measureAnalyticsOperation("billing.portal", requestRedirect, { surface: action.priceId ? "change_plan" : "manage" })
@@ -283,7 +283,7 @@ export function useBillingCore(
       const resource = qc.getQueryCache().find({ queryKey: key, exact: true })
       const before = resource?.state.data
       const summary = parseBillingSummary(
-        await original.run((o) => webSdk.workspace.cancelBillingChange(o), { assertActive: original.assertView }),
+        await original.run((o) => webSdk.billing.cancelChange(o), { assertActive: original.assertView }),
       )
       original.assert()
       if (resource && qc.getQueryCache().find({ queryKey: key, exact: true }) === resource) {

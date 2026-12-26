@@ -81,24 +81,24 @@ function useFriendCommand<Args extends object>(action: string, build: (args: Arg
   }, action === "block" ? (args) => origin.assertOwner(args.original) : undefined)
 }
 
+const decisionCmd = (friendshipId: string, decision: "accept" | "reject"): Command => ({
+  send: (o) => decision === "accept" ? webSdk.friends.accept(friendshipId, o) : webSdk.friends.reject(friendshipId, o),
+  friendshipId, decision,
+})
 const removeCmd = (friendshipId: string): Command => ({
-  send: (o) => webSdk.friends.remove(friendshipId, o),
-  friendshipId, decision: "remove", removeOptimistically: true,
+  send: (o) => webSdk.friends.remove(friendshipId, o), friendshipId, decision: "remove", removeOptimistically: true,
 })
 const blockCmd = (userId: string, blocked: boolean): Command => ({
-  send: (o) => blocked ? webSdk.friends.blockUser(userId, o) : webSdk.friends.unblockUser(userId, o),
-  userId, blocked,
+  send: (o) => blocked ? webSdk.users.block(userId, o) : webSdk.users.unblock(userId, o), userId, blocked,
 })
 
-export const useSendFriendRequest = () => useFriendCommand<SendFriendRequestArgs>("send", ({ username, userId }) => ({
-  send: (o) => webSdk.friends.sendRequest({ username, userId }, o),
-}))
-export const useAcceptFriendRequest = () => useFriendCommand<FriendActionArgs>("accept", ({ friendshipId }) => ({
-  send: (o) => webSdk.friends.accept(friendshipId, o), friendshipId, decision: "accept",
-}))
-export const useRejectFriendRequest = () => useFriendCommand<FriendActionArgs>("reject", ({ friendshipId }) => ({
-  send: (o) => webSdk.friends.reject(friendshipId, o), friendshipId, decision: "reject",
-}))
+export const useSendFriendRequest = () => useFriendCommand<SendFriendRequestArgs>(
+  "send", ({ username, userId }) => ({ send: (o) => webSdk.friends.sendRequest({ username, userId }, o) }),
+)
+export const useAcceptFriendRequest = () =>
+  useFriendCommand<FriendActionArgs>("accept", ({ friendshipId }) => decisionCmd(friendshipId, "accept"))
+export const useRejectFriendRequest = () =>
+  useFriendCommand<FriendActionArgs>("reject", ({ friendshipId }) => decisionCmd(friendshipId, "reject"))
 export const useRemoveFriend = () =>
   useFriendCommand<FriendActionArgs>("remove", ({ friendshipId }) => removeCmd(friendshipId))
 export const useCancelBotFriendRequest = () =>
