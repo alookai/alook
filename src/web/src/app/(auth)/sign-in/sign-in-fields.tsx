@@ -1,10 +1,33 @@
+import { lazy, Suspense, type ComponentProps } from "react"
 import { Input } from "@/components/ui/input"
-import {
-  InputOTP,
-  InputOTPGroup,
-  InputOTPSlot,
-} from "@/components/ui/input-otp"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import type { SignInOtpField } from "./sign-in-otp-field"
+
+const loadSignInOtpField = () =>
+  import("./sign-in-otp-field").then((module) => ({
+    default: module.SignInOtpField,
+  }))
+
+const LazyOtpField = lazy(loadSignInOtpField)
+
+export function preloadSignInOtpField(): void {
+  void loadSignInOtpField().catch(() => {})
+}
+
+export function LazySignInOtpField(props: ComponentProps<typeof SignInOtpField>) {
+  return (
+    <Suspense
+      fallback={
+        <div
+          data-slot="sign-in-otp-field"
+          className="mx-auto h-11 w-66 sm:h-10 sm:w-60"
+        />
+      }
+    >
+      <LazyOtpField {...props} />
+    </Suspense>
+  )
+}
 
 export function SignInEmailField({
   email,
@@ -37,55 +60,6 @@ export function SignInEmailField({
         required
       />
       {error && <FieldError id="sign-in-email-error">{error}</FieldError>}
-    </Field>
-  )
-}
-
-export function SignInOtpField({
-  code,
-  error,
-  loading,
-  autoFocus = true,
-  onChange,
-}: {
-  code: string
-  error?: string
-  loading: boolean
-  autoFocus?: boolean
-  onChange: (value: string) => void
-}) {
-  return (
-    <Field data-invalid={!!error}>
-      <div
-        data-slot="sign-in-otp-field"
-        className="mx-auto flex w-fit! flex-col items-center gap-2"
-      >
-        <InputOTP
-          maxLength={6}
-          value={code}
-          onChange={onChange}
-          disabled={loading}
-          aria-label="Verification code"
-          aria-invalid={!!error}
-          aria-describedby={error ? "sign-in-otp-error" : undefined}
-          autoFocus={autoFocus}
-          className="text-base"
-        >
-          <InputOTPGroup>
-            <InputOTPSlot index={0} className="size-11 text-base sm:size-10" />
-            <InputOTPSlot index={1} className="size-11 text-base sm:size-10" />
-            <InputOTPSlot index={2} className="size-11 text-base sm:size-10" />
-            <InputOTPSlot index={3} className="size-11 text-base sm:size-10" />
-            <InputOTPSlot index={4} className="size-11 text-base sm:size-10" />
-            <InputOTPSlot index={5} className="size-11 text-base sm:size-10" />
-          </InputOTPGroup>
-        </InputOTP>
-        {error && (
-          <FieldError id="sign-in-otp-error" className="w-full text-center">
-            {error}
-          </FieldError>
-        )}
-      </div>
     </Field>
   )
 }
