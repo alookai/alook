@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { homedir } from "os";
 import { join, resolve, sep } from "node:path";
-import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
+import { createBuiltinAgentDriverSdk, scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import {
   AccountAutoSwitchCoordinator,
@@ -27,7 +27,6 @@ import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../m
 import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { MemoryReminder } from "../memory/size-reminder.js";
-import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
@@ -394,7 +393,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl, voucherDir });
   brokerRef = broker;
   const daemonSessionFactory: SessionFactory = opts.sessionFactory ?? createBuiltinDaemonSessionFactory(onRuntimeRawLine, (agentId, text) => {
-    log.warn("runtime stderr", { agentId, message: scrubRuntimeErrorDiagnosticText(text).slice(0, 1_024) });
+    log.warn("runtime stderr", { agentId, message: scrubAgentDriverDiagnosticText(text).slice(0, 1_024) });
   }, resolveAccountEnv);
   const livenessReminder = new RunningLivenessReminder({
     getActivity: (agentId) => {

@@ -1,11 +1,13 @@
 "use client"
 
 import { flushSync } from "react-dom"
+import { THEME_MODE_ATTR, type ThemeMode } from "./registry-core"
 import {
-  THEME_MODE_ATTR,
-  THEME_SWITCHING_ATTR,
-  type ThemeMode,
-} from "./registry-core"
+  holdThemeSwitchGuardForTransition,
+  releaseThemeSwitchGuardForTransition,
+  resetThemeSwitchGuardForTest,
+  triggerThemeSwitchTransitionGuard,
+} from "./theme-switch-guard"
 
 export const THEME_SYSTEM_MEDIA_QUERY = "(prefers-color-scheme: dark)"
 
@@ -28,38 +30,13 @@ const RIPPLE_ORIGIN_SELECTORS = [
   '[data-slot="brand-logo"]',
 ] as const
 
-let switchGuardRaf1: number | null = null
-let switchGuardRaf2: number | null = null
 let activeThemeViewTransition: ViewTransition | null = null
 let activeThemeViewTransitionSeq = 0
 
-function triggerRootThemeSwitchGuard(): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return
-  const root = document.documentElement
-  root.setAttribute(THEME_SWITCHING_ATTR, "true")
-  if (switchGuardRaf1 !== null) window.cancelAnimationFrame(switchGuardRaf1)
-  if (switchGuardRaf2 !== null) window.cancelAnimationFrame(switchGuardRaf2)
-  switchGuardRaf1 = window.requestAnimationFrame(() => {
-    switchGuardRaf1 = null
-    switchGuardRaf2 = window.requestAnimationFrame(() => {
-      switchGuardRaf2 = null
-      root.removeAttribute(THEME_SWITCHING_ATTR)
-    })
-  })
-}
-
 export function resetThemeRippleStateForTest(): void {
-  if (typeof window !== "undefined") {
-    if (switchGuardRaf1 !== null) window.cancelAnimationFrame(switchGuardRaf1)
-    if (switchGuardRaf2 !== null) window.cancelAnimationFrame(switchGuardRaf2)
-  }
-  switchGuardRaf1 = null
-  switchGuardRaf2 = null
   activeThemeViewTransition = null
   activeThemeViewTransitionSeq = 0
-  if (typeof document !== "undefined") {
-    document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
-  }
+  resetThemeSwitchGuardForTest()
 }
 
 export function readCurrentRootThemeMode(): ThemeMode {
@@ -85,7 +62,10 @@ export function resolveEffectiveThemeMode(
   return dark ? "dark" : "light"
 }
 
-export function syncRootThemeMode(mode: ThemeMode): void {
+export function syncRootThemeMode(
+  mode: ThemeMode,
+  options?: { viewTransitionSeq?: number },
+): void {
   if (typeof document === "undefined") return
   const root = document.documentElement
   root.classList.remove("light", "dark")
@@ -96,7 +76,11 @@ export function syncRootThemeMode(mode: ThemeMode): void {
   // Clear stale inline backgroundColor stamped by bootstrap/ThemeColorSync so CSS
   // root variables paint the new mode immediately inside the new snapshot.
   root.style.backgroundColor = ""
-  triggerRootThemeSwitchGuard()
+  if (options?.viewTransitionSeq !== undefined) {
+    holdThemeSwitchGuardForTransition(options.viewTransitionSeq)
+  } else {
+    triggerThemeSwitchTransitionGuard()
+  }
 }
 
 export function resolveThemeRippleOrigin(origin?: ThemeRippleOrigin): ThemeRipplePoint {
@@ -166,6 +150,16 @@ export function runThemeRippleTransition({
     || document.visibilityState !== "visible"
     || reduced
   ) {
+    if (activeThemeViewTransition !== null) {
+      const prev = activeThemeViewTransition
+      const prevSeq = activeThemeViewTransitionSeq
+      activeThemeViewTransition = null
+      activeThemeViewTransitionSeq += 1
+      try {
+        prev.skipTransition()
+      } catch {}
+      releaseThemeSwitchGuardForTransition(prevSeq)
+    }
     syncRootThemeMode(nextMode)
     apply()
     return
@@ -177,16 +171,30 @@ export function runThemeRippleTransition({
     Math.max(y, window.innerHeight - y),
   )
 
-  try {
-    activeThemeViewTransition?.skipTransition()
-  } catch {}
-
+  const prev = activeThemeViewTransition
+  activeThemeViewTransition = null
   const seq = ++activeThemeViewTransitionSeq
-  const transition = document.startViewTransition(() => {
-    syncRootThemeMode(nextMode)
-    flushSync(apply)
-  })
-  activeThemeViewTransition = transition
+  if (prev !== null) {
+    try {
+      prev.skipTransition()
+    } catch {}
+    holdThemeSwitchGuardForTransition(seq)
+  }
+
+  let transition: ViewTransition
+  try {
+    transition = document.startViewTransition(() => {
+      if (activeThemeViewTransitionSeq !== seq) return
+      syncRootThemeMode(nextMode, { viewTransitionSeq: seq })
+      flushSync(apply)
+    })
+  } catch (error) {
+    releaseThemeSwitchGuardForTransition(seq)
+    throw error
+  }
+  if (activeThemeViewTransitionSeq === seq) {
+    activeThemeViewTransition = transition
+  }
 
   transition.ready
     .then(() => {
@@ -199,8 +207,8 @@ export function runThemeRippleTransition({
           ],
         },
         {
-          duration: 420,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          duration: 450,
+          easing: "ease-in",
           pseudoElement: "::view-transition-new(root)",
         },
       )
@@ -210,7 +218,10 @@ export function runThemeRippleTransition({
   transition.finished
     .catch(() => {})
     .finally(() => {
-      if (activeThemeViewTransitionSeq === seq) activeThemeViewTransition = null
+      if (activeThemeViewTransitionSeq === seq) {
+        activeThemeViewTransition = null
+        releaseThemeSwitchGuardForTransition(seq)
+      }
     })
 }
 

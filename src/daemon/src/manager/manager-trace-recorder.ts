@@ -1,3 +1,4 @@
+import { scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 import type { AgentActivityState, AgentModelReport } from "@alook/shared";
 import {
   isActivelyWorking,
@@ -21,7 +22,6 @@ import {
 } from "./manager-trace-types.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN } from "./tool-audit-extractor.js";
 import { runtimeModelName } from "../runtime-config.js";
-import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 
 function normalizeAbortCause(value: unknown): TraceAbortCause {
   switch (value) {
@@ -308,7 +308,7 @@ export function emitErrorAudit(
 ): void {
   if (!host.opts.onBotAuditEvent) return;
   const stableCode = /^[A-Za-z0-9_.-]{1,100}$/.test(code) ? code : "runtime_error";
-  const message = scrubRuntimeErrorDiagnosticText(rawMessage).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN);
+  const message = scrubAgentDriverDiagnosticText(rawMessage).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN);
   const model = runtimeModelName(host.runtimeConfigs.get(agentId)) ?? null;
   try {
     host.opts.onBotAuditEvent(agentId, {
