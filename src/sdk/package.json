@@ -1,0 +1,35 @@
+{
+  "name": "@alook/sdk",
+  "version": "0.1.123",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./errors": "./src/errors.ts",
+    "./read-target": "./src/read-target.ts",
+    "./read-response": "./src/read-response.ts",
+    "./transport": "./src/transport.ts",
+    "./stream": "./src/stream.ts",
+    "./domains/me": "./src/domains/me.ts",
+    "./domains/bots": "./src/domains/bots.ts",
+    "./domains/machines": "./src/domains/machines.ts",
+    "./domains/schedule": "./src/domains/schedule.ts"
+  },
+  "scripts": {
+    "knip": "knip",
+    "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@alook/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.4",
+    "knip": "^6.32.2",
+    "typescript": "^6.0.3",
+    "vitest": "5.1.2"
+  }
+}

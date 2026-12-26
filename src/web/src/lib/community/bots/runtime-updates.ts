@@ -13,7 +13,8 @@ import {
   type RuntimeLatestVersionsResponse,
 } from "@alook/shared"
 import { toast } from "sonner"
-import { apiFetch, getErrorMessage } from "@/lib/api/client"
+import { getErrorMessage } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
@@ -145,7 +146,7 @@ export const latestRuntimeVersionsOptions = () =>
         ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client), signal)
         : { signal }
       const parsed = RuntimeLatestVersionsResponseSchema.safeParse(
-        await apiFetch<unknown>("/api/community/runtimes/latest-versions", opts),
+        await webSdk.machines.getLatestRuntimeVersions(opts),
       )
       return parsed.success ? parsed.data : { versions: {}, fetchedAt: new Date().toISOString() }
     },
@@ -161,10 +162,7 @@ export function useTriggerRuntimeUpdate() {
     const opts = getCommunityDbRegistry(client)
       ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client))
       : {}
-    await apiFetch<{ readonly dispatched?: boolean }>(
-      `/api/community/machines/${encodeURIComponent(machineId)}/runtimes/${encodeURIComponent(runtimeId)}/update`,
-      { ...opts, method: "POST" },
-    )
+    await webSdk.machines.updateRuntime(machineId, runtimeId, opts)
   }, [client])
 
   const triggerUpdate = useCallback(async (input: RuntimeUpdateTarget): Promise<boolean> => {

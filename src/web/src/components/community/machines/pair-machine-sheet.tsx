@@ -25,6 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { StepNumber } from "@/components/ui/step-number"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toastApiError } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
@@ -112,8 +113,15 @@ export function PairMachineSheet({
     mutationKey: ["community", "machine-pair", openKey],
     mutationFn: async ({ token, assert }: { token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       assert()
-      const endpoint = mode.kind === "reconnect" ? `/api/community/machines/${mode.machineId}/reconnect` : "/api/community/machines/pair"
-      const result = await origin.request<{ tokenId: string; expiresAt: string; wsPort?: number; selfHosted?: boolean }>(token, endpoint, { method: "POST", signal: assert.signal, assertActive: assert })
+      const result = await origin.runWith(
+        token,
+        (options) => (
+          mode.kind === "reconnect"
+            ? webSdk.machines.reconnect(mode.machineId, options)
+            : webSdk.machines.pair(options)
+        ),
+        { signal: assert.signal, assertActive: assert },
+      )
       assert()
       return result
     },

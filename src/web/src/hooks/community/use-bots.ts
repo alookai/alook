@@ -1,6 +1,7 @@
 "use client"
 import { useQuery,useMutation,useQueryClient,type UseQueryResult,type Query,type QueryKey,type MutateOptions } from "@tanstack/react-query"
 import type { ApiRequestOptions } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import {
 beginCommunityProfileSeed,
 writeCommunityProfilePatches,
@@ -50,7 +51,7 @@ type BotCommandContext = {
   client: ReturnType<typeof useQueryClient>
   resources: Query[]
   assert: () => void
-  request: <T>(path: string, options?: ApiRequestOptions) => Promise<T>
+  run: <T>(load: (options: ApiRequestOptions) => Promise<T>) => Promise<T>
   publishProfile: (patch: CommunityProfilePatch) => Promise<void>
   removeProfile: (id: string) => Promise<void>
 }
@@ -75,7 +76,7 @@ function useBotCommand<TInput extends BotViewInput, TResult>(kind: string, execu
       const snapshot = beginCommunityProfileSeed(origin.registry)
       const context: BotCommandContext = {
         client, resources, assert,
-        request: (path, options) => origin.request(original, path, { ...options, signal: input.assertActive?.signal, assertActive: assert }),
+        run: (load) => origin.runWith(original, load, { signal: input.assertActive?.signal, assertActive: assert }),
         publishProfile: async (patch) => { assert(); await writeCommunityProfilePatches([patch], origin.registry, { snapshot, command: true }) },
         removeProfile: async (id) => { assert(); if (origin.registry) await retireCommunityProfile(id, origin.registry) },
       }
@@ -122,7 +123,7 @@ export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>,
 
 export function useCreateBot() {
   return useBotCommand<CreateBotMutationInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
-    const data = await context.request<{ bot: BotSummary; dmId?: string | null }>("/api/community/bots", { method: "POST", body: JSON.stringify(input) })
+    const data = await context.run((options) => webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(input, options))
     await context.publishProfile(botProfilePatch(data.bot))
     return data
   }, allBotSurfaceKeys)
@@ -135,7 +136,7 @@ export function useSetBotActive() {
   return useBotCommand<SetBotActiveInput, SetBotActiveResponse>("active-command", async ({ id, active }, context) => {
     const key = communityKeys.bots(), resource = context.resources.find((resource) => resource.queryHash === context.client.getQueryCache().find({ queryKey: key, exact: true })?.queryHash)
     const before = resource?.state.dataUpdateCount
-    const data = await context.request<SetBotActiveResponse>("/api/community/bots/" + id + "/active", { method: "PATCH", body: JSON.stringify({ active }) })
+    const data = await context.run((options) => webSdk.bots.setActive<SetBotActiveResponse>(id, active, options))
     context.assert()
     if (resource && context.client.getQueryCache().find({ queryKey: key, exact: true }) === resource && resource.state.dataUpdateCount === before) context.client.setQueryData<BotsResourceResponse>(key, (current) => {
       if (!current) return current
@@ -180,7 +181,7 @@ export type UpdateBotResponse = {
 
 export function useUpdateBot() {
   return useBotCommand<UpdateBotInput, UpdateBotResponse>("update-command", async ({ id, assertActive: _assertActive, ...input }, context) => {
-    const data = await context.request<UpdateBotResponse>("/api/community/bots/" + id, { method: "PATCH", body: JSON.stringify(input) })
+    const data = await context.run((options) => webSdk.bots.update<UpdateBotResponse>(id, input, options))
     await context.publishProfile(botProfilePatch(data.bot))
     const key = communityKeys.bots(), resource = context.resources.find((resource) => context.client.getQueryCache().find({ queryKey: key, exact: true }) === resource)
     context.assert()
@@ -228,19 +229,19 @@ function useBotIdFacade<TResult>(native: ReturnType<typeof useBotCommand<BotIdIn
   return { ...native, mutate, mutateAsync }
 }
 export function useDeleteBot() {
-  const native = useBotCommand<BotIdInput, void>("delete-command", async ({ id }, context) => { await context.request<void>("/api/community/bots/" + id, { method: "DELETE" }); await context.removeProfile(id) }, botIdSurfaceKeys)
+  const native = useBotCommand<BotIdInput, void>("delete-command", async ({ id }, context) => { await context.run((options) => webSdk.bots.delete(id, options)); await context.removeProfile(id) }, botIdSurfaceKeys)
   return useBotIdFacade<void>(native)
 }
 
 export type ResetBotSessionResult = { ok: true }
 export function useResetBotSession() {
-  const native = useBotCommand<BotIdInput, ResetBotSessionResult>("reset-command", ({ id }, context) => context.request<ResetBotSessionResult>("/api/community/bots/" + id + "/reset-session", { method: "POST" }), botAuditKeys)
+  const native = useBotCommand<BotIdInput, ResetBotSessionResult>("reset-command", ({ id }, context) => context.run((options) => webSdk.bots.resetSession(id, options)), botAuditKeys)
   return useBotIdFacade<ResetBotSessionResult>(native)
 }
 
 export type ResetMachineAgentsResult = { dispatched: number }
 export function useResetMachineAgents() {
-  const native = useBotCommand<BotIdInput, ResetMachineAgentsResult>("machine-reset-command", ({ id }, context) => context.request<ResetMachineAgentsResult>("/api/community/machines/" + id + "/reset-agents", { method: "POST" }), noBotKeys)
+  const native = useBotCommand<BotIdInput, ResetMachineAgentsResult>("machine-reset-command", ({ id }, context) => context.run((options) => webSdk.machines.resetAgents(id, options)), noBotKeys)
   return useBotIdFacade<ResetMachineAgentsResult>(native)
 }
 
@@ -250,7 +251,7 @@ export function useUploadBotAvatar() {
   return useBotCommand<UploadBotAvatarArgs, UploadBotAvatarResult>("avatar-command", async ({ botId, file }, context) => {
     const body = new FormData()
     body.append("file", file)
-    const data = await context.request<UploadBotAvatarResult>("/api/community/bots/" + botId + "/avatar", { method: "POST", body })
+    const data = await context.run((options) => webSdk.bots.uploadAvatar(botId, body, options))
     await context.publishProfile({ id: botId, avatar: { avatar: data.url, avatarVersion: data.avatarVersion } })
     return data
   }, botAvatarSurfaceKeys)

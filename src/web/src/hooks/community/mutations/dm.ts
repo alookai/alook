@@ -8,6 +8,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { completeCommunityPublication, publishCommunityChannelFields } from "@/lib/community-db/sync"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { useOptimisticChannelPinMutation } from "./channel-pin"
+import { webSdk } from "@/lib/alook-sdk"
 
 export type CreateOrGetDmArgs = { userId: string; assertActive?: ActiveViewGuard }
 export type CreateOrGetDmResult = { conversation: { id: string } }
@@ -16,7 +17,7 @@ export type PinDmArgs = { channelId: string; pinned: boolean; assertActive?: Act
 export function usePinDm() {
   return useOptimisticChannelPinMutation<PinDmArgs>({
     mutationKey: ["community", "dm-pin"],
-    endpoint: (channelId) => `/api/community/users/me/dms/${channelId}/pin`,
+    persistPin: (channelId, pinned, options) => webSdk.me.setDmPin(channelId, pinned, options),
     findRelatedQueries: (queryClient) => queryClient.getQueryCache().findAll({ queryKey: communityKeys.dms() }),
     afterPersist: ({ queryClient, token, result, signal }) =>
       completeCommunityPublication(

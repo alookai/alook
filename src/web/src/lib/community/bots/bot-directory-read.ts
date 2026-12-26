@@ -1,5 +1,5 @@
 import type { Query, QueryClient, QueryFunctionContext, QueryKey } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
@@ -22,11 +22,14 @@ export async function beginBotDirectoryRead(client: QueryClient, queryKey: Query
   return { token, registry, query, assert, proof: { observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) } satisfies BotReadProof }
 }
 
-export async function fetchBotDirectory<T extends object>(context: Pick<QueryFunctionContext, "client" | "queryKey" | "signal">, path: string): Promise<T & BotReadProof> {
+export async function loadBotDirectory<T extends object>(
+  context: Pick<QueryFunctionContext, "client" | "queryKey" | "signal">,
+  load: (options: ApiRequestOptions) => Promise<T>,
+): Promise<T & BotReadProof> {
   const { client, queryKey, signal } = context
   const read = await beginBotDirectoryRead(client, queryKey, signal)
   try {
-    const data = await apiFetch<T>(path, communityRequestOptions(client, read.token, signal, read.assert))
+    const data = await load(communityRequestOptions(client, read.token, signal, read.assert))
     read.assert()
     return { ...data, ...read.proof }
   } catch (error) {
@@ -41,6 +44,10 @@ export async function fetchBotDirectory<T extends object>(context: Pick<QueryFun
     }
     throw error
   }
+}
+
+export async function fetchBotDirectory<T extends object>(context: Pick<QueryFunctionContext, "client" | "queryKey" | "signal">, path: string): Promise<T & BotReadProof> {
+  return loadBotDirectory(context, (options) => apiFetch<T>(path, options))
 }
 
 export function captureBotDirectoryCommand(client: QueryClient, key: QueryKey) {

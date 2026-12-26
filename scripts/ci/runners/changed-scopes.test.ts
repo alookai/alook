@@ -850,6 +850,12 @@ describe("canonical execution plan", () => {
     expect(viewRatchet.jobs.db_query_check).toBe(false)
     expect(viewRatchet.jobs.ui_e2e).toBe(false)
 
+    const sdkFetchAllowlist = plan(["scripts/ci/fixtures/web-legacy-fetch-allowlist.json"])
+    expect(sdkFetchAllowlist.full).toBe(false)
+    expect(sdkFetchAllowlist.suites.ci_contracts).toEqual(["scripts/ci/contracts/web-sdk-transport-contract.test.ts"])
+    expect(sdkFetchAllowlist.jobs.db_query_check).toBe(false)
+    expect(sdkFetchAllowlist.jobs.ui_e2e).toBe(false)
+
     const urlFixture = plan(["scripts/ci/fixtures/adversarial-url-paths.json"])
     expect(urlFixture.full).toBe(false)
     expect(urlFixture.jobs.test_linux).toBe(true)
@@ -986,6 +992,7 @@ describe("canonical execution plan", () => {
       "@alook/daemon",
       "@alook/email-worker",
       "@alook/queue-worker",
+      "@alook/sdk",
       "@alook/shared",
       "@alook/storybook",
       "@alook/test-utils",
@@ -1702,6 +1709,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "native-webview-external-link-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "web-sdk-transport-contract",
         "web-view-effect-contract",
         "worker-github-api-egress-contract",
       ),
@@ -1738,6 +1746,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "dom-translation-safety-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "web-sdk-transport-contract",
         "web-view-effect-contract",
         "webview-route-policy-contract",
         "worker-github-api-egress-contract",
@@ -1755,6 +1764,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "native-webview-external-link-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "web-sdk-transport-contract",
         "worker-github-api-egress-contract",
       ),
     ],
@@ -1787,6 +1797,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "theme-pack-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "web-sdk-transport-contract",
         "web-view-effect-contract",
         "worker-github-api-egress-contract",
       ),
@@ -1800,6 +1811,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "theme-pack-contract",
         "web-api-import-boundary-contract",
         "web-icon-button-tooltip-contract",
+        "web-sdk-transport-contract",
         "worker-github-api-egress-contract",
       ),
     ],

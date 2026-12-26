@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import {
   CommunityGroupDmReadItemSchema,
@@ -28,12 +29,9 @@ export function useCreateGroupDm() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (input: { memberIds: string[]; name?: string | null }): Promise<CommunityGroupDmReadItem> => {
-      const response = await apiFetch<{ conversation: unknown }>("/api/community/users/me/group-dms", {
-        method: "POST",
-        body: JSON.stringify({
-          memberIds: input.memberIds,
-          name: input.name ?? null,
-        }),
+      const response = await webSdk.me.createGroupDm({
+        memberIds: input.memberIds,
+        name: input.name ?? null,
       })
       const conversation = CommunityGroupDmReadItemSchema.parse(response.conversation)
       publishCommunityGroupDmCreated(queryClient, conversation)

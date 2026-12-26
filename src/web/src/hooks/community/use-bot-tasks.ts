@@ -25,7 +25,7 @@ import type {
   BotTasksResponse,
   TaskDetailMsg,
 } from "@/lib/community/models/bot-task"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
@@ -55,7 +55,7 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
     enabled: Boolean(enabled && hasOwnedActiveBots && botRuntimeHydrated && hasBotTasks),
     queryKey: communityKeys.botTasks(),
     queryFn: async ({ signal }) =>
-      (await apiFetch<BotTasksResponse>("/api/community/bots/tasks", { signal })) ?? { tasks: [] },
+      (await webSdk.bots.listTasks<BotTasksResponse>({ signal })) ?? { tasks: [] },
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnMount: false,

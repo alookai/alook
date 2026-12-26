@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { discoverLocalDaemonMachines, fetchDaemonAutoPairEligibility, isDesktopCoordinatorOutdated, pairLocalDaemon, recordAutoPairedLocalMachine } from "./desktop-local-daemon"
@@ -123,8 +123,7 @@ export async function confirmLocalMachineDeletedOnPrimary(
 ): Promise<"deleted" | "keep" | "aborted"> {
   if (isBrowserOffline()) return "keep"
   try {
-    await apiFetch(`/api/community/machines/${encodeURIComponent(machineId)}`, {
-      method: "GET",
+    await webSdk.machines.get(machineId, {
       authenticationAccount: accountId,
       ...(signal ? { signal } : {}),
     })
@@ -190,8 +189,7 @@ export async function runUnifiedCmtAutoPair({
   }
   onStarting?.()
   try {
-    const response = await apiFetch<{ tokenId?: unknown }>("/api/community/machines/pair", {
-      method: "POST",
+    const response = await webSdk.machines.pair<{ tokenId?: unknown }>({
       authenticationAccount: accountId,
       ...(signal ? { signal } : {}),
     })

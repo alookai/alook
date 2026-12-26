@@ -1,5 +1,6 @@
 packages:
   - "src/shared"
+  - "src/sdk"
   - "src/db-query-check"
   - "src/ui-perf-check"
   - "src/daemon"

@@ -15,12 +15,12 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query"
 import { notifLevelDisplay, type ServerDefaultNotificationLevel } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { useCallback } from "react"
 import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
-import { fetchBotDirectory, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
+import { loadBotDirectory, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import type { BotReadProof } from "@/lib/community/bots/bot-directory-window"
 import { ApiError } from "@/lib/errors"
@@ -62,8 +62,7 @@ export const notificationSettingsQueryFn = async (
   assertCommunityLiveSnapshotTokenCurrent(context.client, publicationToken, context.signal)
   await registry.collections.notificationSettings.preload()
   assertCommunityLiveSnapshotTokenCurrent(context.client, publicationToken, context.signal)
-  const rows = await apiFetch<NotificationSettingEntry[]>(
-    "/api/community/users/me/notifications",
+  const rows = await webSdk.me.getNotifications<NotificationSettingEntry[]>(
     communityRequestOptions(context.client, publicationToken, context.signal),
   )
   const server: Record<string, string> = {}
@@ -133,7 +132,10 @@ export function useBotNotificationSetting(
   const query = useQuery({
     queryKey: communityKeys.botNotificationSetting(botId ?? "", scope.kind, scope.id),
     queryFn: async context => {
-      const data = await fetchBotDirectory<BotNotificationSetting>(context, `/api/community/bots/${botId}/notifications/${scope.kind}/${scope.id}`)
+      const data = await loadBotDirectory<BotNotificationSetting>(
+        context,
+        (options) => webSdk.bots.getNotificationSetting<BotNotificationSetting>(botId!, scope, options),
+      )
       return scope.kind === "server" ? { ...data, serverId: scope.id } : data
     },
     enabled: Boolean(botId) && onlineAccount,
@@ -155,9 +157,12 @@ export function useSetBotNotificationSetting() {
       const assert = () => { origin.assert(original); view(); assertActive?.(); assertBotDirectoryCommandCurrent(queryClient, confirmation) }
       assert()
       if (captureBotDirectoryCommand(queryClient, communityKeys.botNotificationSetting(botId, scope.kind, scope.id)) !== confirmation) throw new DOMException("Retired notification read", "AbortError")
-      const url = `/api/community/bots/${botId}/notifications/${scope.kind}/${scope.id}`
       try {
-        await origin.request(original, url, { method: level === null ? "DELETE" : "PUT", signal: assertActive?.signal ? AbortSignal.any([assertActive.signal, view.signal]) : view.signal, assertActive: assert, ...(level === null ? {} : { body: JSON.stringify({ level }) }) })
+        await origin.runWith(
+          original,
+          (options) => webSdk.bots.setNotificationSetting(botId, scope, level, options),
+          { signal: assertActive?.signal ? AbortSignal.any([assertActive.signal, view.signal]) : view.signal, assertActive: assert },
+        )
       } catch (error) {
         if (error instanceof ApiError && [403, 404].includes(error.status) && origin.registry) await retireBotDirectoryScopes(origin.registry,
           [{ kind: scope.kind === "server" ? "bot-server" : "bot-channel", botId, id: scope.id }], confirmation).catch(cause => console.error("Notification directory retirement failed", cause))

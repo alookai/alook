@@ -12,13 +12,14 @@ import {
   cancelAccountDeletionAuthTransition,
   redirectToSignIn,
 } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { communityRequestOptions, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { clearPersistedCache } from "@/lib/query-persister"
 import { z } from "zod"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
+import { CommunityReadErrorSchema } from "@alook/shared"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { CommunityResourceError, isAbortError } from "@/lib/errors"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
@@ -110,9 +111,11 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
     const viewSubscription = view.subscribe(abort), accountSubscription = registry.runtime.lifecycle.subscribe(abort)
     return { registry, accountId: registry.accountId, generation, controller, assertActive, options: communityRequestOptions(queryClient, token, controller.signal, assertActive), release: () => { viewSubscription.unsubscribe(); accountSubscription.unsubscribe() } }
   }
-  const request = useMutation({ mutationFn: async ({ action, body, source }: { action: "code" | "delete"; body: string; source: ReturnType<typeof capture> }) => {
+  const request = useMutation({ mutationFn: async ({ action, otp: code, source }: { action: "code" | "delete"; otp?: string; source: ReturnType<typeof capture> }) => {
     source.assertActive()
-    const response = await fetch(`/api/community/users/me/account-deletion${action === "code" ? "/code" : ""}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }, body, signal: source.controller.signal })
+    const response = action === "code"
+      ? await webSdk.me.requestAccountDeletionCodeRaw({ signal: source.controller.signal })
+      : await webSdk.me.deleteAccountRaw(code ?? "", { signal: source.controller.signal })
     if (action === "code" || !response.ok) source.assertActive()
     return response
   } })
@@ -122,7 +125,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
     const source = capture()
     setError("")
     try {
-      const response = await request.mutateAsync({ action: "code", body: "{}", source })
+      const response = await request.mutateAsync({ action: "code", source })
       source.assertActive()
       if (response.status === 401) { if (await source.options.onUnauthorized?.()) redirectToSignIn(source.registry.accountId); return }
       if (!response.ok) {
@@ -155,7 +158,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
     setError("")
     const lease = beginAccountDeletionAuthTransition(source.accountId); transition.current = lease
     try {
-      const response = await request.mutateAsync({ action: "delete", body: JSON.stringify({ otp }), source })
+      const response = await request.mutateAsync({ action: "delete", otp, source })
       if (!response.ok) {
         const message = await responseError(response, source.assertActive); source.assertActive()
         cancelAccountDeletionAuthTransition(lease); transition.current = undefined

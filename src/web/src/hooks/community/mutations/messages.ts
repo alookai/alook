@@ -20,6 +20,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import { useMutation, useQueryClient, type QueryClient, type UseMutationResult } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
@@ -616,10 +617,9 @@ export function useDismissInboxTodo() {
   >({
     scope: { id: "community-todo-dismiss" },
     mutationFn: async ({ input: { messageId }, original }) => {
-      return origin.request<{ revision: number }>(
+      return origin.runWith(
         original,
-        `/api/community/users/me/inbox/todos/${encodeURIComponent(messageId)}`,
-        { method: "DELETE" },
+        (options) => webSdk.me.dismissInboxTodo(messageId, options),
       )
     },
     onMutate: async ({ input: { messageId }, original }) => {
@@ -725,15 +725,11 @@ export function useMarkAllInboxRead() {
   const mutation = useMutation<DomainResult[], Error, Original, MarkAllContext>({
     scope: { id: "community-inbox-read-all" },
     mutationFn: async (original) => {
-      const requests = [
-        ["mentions", "/api/community/users/me/inbox/mentions/read-all"],
-        ["channels", "/api/community/users/me/inbox/unreads/read-all"],
-        ["dms", "/api/community/users/me/inbox/dms/read-all"],
-      ] as const
-      const settled = await Promise.allSettled(requests.map(([, path]) => (
-        origin.request<ReadAllResponse>(original, path, { method: "POST" })
+      const domains = ["mentions", "channels", "dms"] as const
+      const settled = await Promise.allSettled(domains.map((domain) => (
+        origin.runWith(original, (options) => webSdk.me.markAllInboxRead(domain, options))
       )))
-      const results = requests.map(([domain], index) => ({
+      const results = domains.map((domain, index) => ({
         domain,
         result: settled[index]!,
       }))
@@ -815,9 +811,9 @@ export function useDeleteMention() {
   >({
     scope: { id: "community-mention-delete" },
     mutationFn: async ({ input: { mentionId }, original }) => {
-      return origin.request<{ revision: number }>(original,
-        `/api/community/users/me/inbox/mentions/${mentionId}`,
-        { method: "DELETE" },
+      return origin.runWith(
+        original,
+        (options) => webSdk.me.deleteInboxMention(mentionId, options),
       )
     },
     onMutate: async ({ input: args, original }) => {

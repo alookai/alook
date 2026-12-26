@@ -8,6 +8,7 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { useCallback } from "react"
 
 import { useCommunityMutationOrigin } from "../community-origin"
+import { webSdk } from "@/lib/alook-sdk"
 import { useMutation } from "@tanstack/react-query"
 import { beginCommunityProfileSeed, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 
@@ -29,7 +30,14 @@ export function useUpdateProfile() {
     mutationFn: async ({ original, assertActive, ...patch }) => {
       origin.assert(original); assertActive?.()
       const snapshot = beginCommunityProfileSeed(origin.registry)
-      const profile = parseCommunitySelfProfileRead(await origin.request<unknown>(original, "/api/community/users/me/profile", { method: "PATCH", body: JSON.stringify(patch), signal: assertActive?.signal, assertActive }), original.viewerId!)
+      const profile = parseCommunitySelfProfileRead(
+        await origin.runWith(
+          original,
+          (options) => webSdk.me.updateProfile<unknown>(patch, options),
+          { signal: assertActive?.signal, assertActive },
+        ),
+        original.viewerId!,
+      )
       origin.assert(original); assertActive?.()
       await writeCommunityProfilePatches([{
         id: profile.id,
@@ -57,7 +65,11 @@ export function useUploadUserAvatar() {
       const snapshot = beginCommunityProfileSeed(origin.registry)
       const formData = new FormData()
       formData.append("file", file)
-      const data = await origin.request<UploadUserAvatarResult>(original, "/api/community/users/me/avatar", { method: "POST", body: formData, signal: assertActive?.signal, assertActive })
+      const data = await origin.runWith(
+        original,
+        (options) => webSdk.me.uploadAvatar(formData, options),
+        { signal: assertActive?.signal, assertActive },
+      )
       origin.assert(original); assertActive?.()
       if (original.viewerId) await writeCommunityProfilePatches([{ id: original.viewerId, avatar: { avatar: data.url, avatarVersion: data.avatarVersion } }], snapshot.registry, { snapshot, command: true })
       return data

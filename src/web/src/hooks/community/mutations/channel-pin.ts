@@ -3,6 +3,7 @@
 import { useCallback } from "react"
 import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
@@ -20,7 +21,7 @@ type ChannelPinBaseArgs = {
 
 export function useOptimisticChannelPinMutation<TArgs extends ChannelPinBaseArgs>(config: {
   mutationKey: readonly string[]
-  endpoint: (channelId: string) => string
+  persistPin: (channelId: string, pinned: boolean, options: ApiRequestOptions) => Promise<ChannelPinResult>
   findRelatedQueries: (
     queryClient: ReturnType<typeof useQueryClient>,
     registry: ReturnType<typeof useCommunityMutationOrigin>["registry"],
@@ -59,11 +60,11 @@ export function useOptimisticChannelPinMutation<TArgs extends ChannelPinBaseArgs
       const optimisticPinnedAt = pinned ? new Date().toISOString() : null
       let result: ChannelPinResult = { channelId, pinnedAt: optimisticPinnedAt }
       const persist = async () => {
-        result = await origin.request<ChannelPinResult>(token, config.endpoint(channelId), {
-          method: pinned ? "PUT" : "DELETE",
-          signal: assertActive?.signal,
-          assertActive: assert,
-        })
+        result = await origin.runWith(
+          token,
+          (options) => config.persistPin(channelId, pinned, options),
+          { signal: assertActive?.signal, assertActive: assert },
+        )
         assert()
         if (config.afterPersist) {
           await config.afterPersist({ queryClient, token, result, signal: assertActive?.signal })
