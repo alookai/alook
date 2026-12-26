@@ -804,37 +804,25 @@ export function SettingsMembers({
   )
 }
 
+function formatInviteExpiry(expiresAt: string | null | undefined): string {
+  const label = expiresAt ? formatExpiryTime(expiresAt) : null
+  return !label ? "never expires" : label === "expired" ? "expired" : `expires ${label}`
+}
 function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
-  invites: InviteRow[]
-  loading?: boolean
-  onRevokeInvite?: (code: string) => void
-  onCopyInvite?: (code: string) => void
+  invites: InviteRow[]; loading?: boolean; onRevokeInvite?: (code: string) => void; onCopyInvite?: (code: string) => void
 }) {
   const [revokingCode, setRevokingCode] = useAtom(useCreateAtom<string | null>(null))
   if (loading && invites.length === 0) return <SettingsInvitesSkeleton />
   return (
     <div className="flex w-full flex-1 flex-col gap-2">
-      {invites.length === 0 && (
-        <EmptyState icon={Link2} label="No active invites" description="Use the invite icon in the sidebar header to share this server." />
-      )}
+      {invites.length === 0 && <EmptyState icon={Link2} label="No active invites" description="Use the invite icon in the sidebar header to share this server." />}
       {invites.map((iv) => (
         <div key={iv.code} className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-accent/40">
           <Link2 className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div data-testid={tid.inviteToken} className="truncate font-mono text-sm">{iv.code}</div>
-            <div
-              className="text-xs tabular-nums text-muted-foreground"
-              suppressHydrationWarning
-            >
-              {[
-                `by ${iv.by}`,
-                `${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses`,
-                iv.expiresAt
-                  ? (formatExpiryTime(iv.expiresAt) === "expired"
-                      ? "expired"
-                      : `expires ${formatExpiryTime(iv.expiresAt)}`)
-                  : "never expires",
-              ].join(" · ")}
+            <div className="text-xs tabular-nums text-muted-foreground" suppressHydrationWarning>
+              {`by ${iv.by} · ${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · ${formatInviteExpiry(iv.expiresAt)}`}
             </div>
           </div>
           <Button disabled={!onCopyInvite} variant="secondary" size="sm" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
