@@ -1176,14 +1176,12 @@
 }
 
 .markdown > :first-child,
-.message-markdown-blocks > :first-child,
-.message-markdown-blocks > div:first-child > :first-child {
+.message-markdown-blocks > :first-child {
   margin-top: 0;
 }
 
 .markdown > :last-child,
-.message-markdown-blocks > :last-child,
-.message-markdown-blocks > div:last-child > :last-child {
+.message-markdown-blocks > :last-child {
   margin-bottom: 0;
 }
 
@@ -1194,7 +1192,7 @@
 .markdown h5,
 .markdown h6 {
   font-weight: 600;
-  max-width: var(--measure-prose);
+  max-width: 65ch;
 }
 
 .markdown h1 {
@@ -1244,7 +1242,7 @@
 .markdown [data-md-p] {
   margin-top: 0;
   margin-bottom: 0.6em;
-  max-width: var(--measure-prose);
+  max-width: 65ch;
   overflow-wrap: anywhere;
 }
 
@@ -1253,7 +1251,7 @@
   margin-top: 0;
   margin-bottom: 0.6em;
   padding-left: 1.1em;
-  max-width: var(--measure-prose);
+  max-width: 65ch;
 }
 
 .markdown ul {
@@ -1320,7 +1318,7 @@
 .markdown blockquote {
   margin-top: 0;
   margin-bottom: 0.6em;
-  max-width: var(--measure-prose);
+  max-width: 65ch;
   padding-left: 0.75em;
   border-left: 2px solid var(--border);
   color: var(--muted-foreground);
