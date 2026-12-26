@@ -29,6 +29,7 @@ export type PlatformLinkKind =
   | "wikipedia"
   | "zhihu"
   | "xiaohongshu"
+  | "wechat"
 
 export type PlatformLinkMatch = {
   kind: PlatformLinkKind
@@ -68,6 +69,7 @@ const PLATFORM_DEFINITIONS: readonly PlatformDefinition[] = [
   { kind: "wikipedia", label: "Wikipedia", domains: ["wikipedia.org"] },
   { kind: "zhihu", label: "Zhihu", domains: ["zhihu.com"] },
   { kind: "xiaohongshu", label: "Xiaohongshu", domains: ["xiaohongshu.com", "xhslink.com"] },
+  { kind: "wechat", label: "WeChat", domains: ["weixin.qq.com", "wechat.com"] },
 ]
 
 function hostMatchesDomain(host: string, domain: string): boolean {

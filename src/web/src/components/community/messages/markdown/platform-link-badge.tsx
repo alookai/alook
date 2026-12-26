@@ -21,6 +21,7 @@ import {
   SiStackoverflow,
   SiSubstack,
   SiVercel,
+  SiWechat,
   SiWikipedia,
   SiX,
   SiXiaohongshu,
@@ -63,6 +64,7 @@ const ICONS = {
   wikipedia: SiWikipedia,
   zhihu: SiZhihu,
   xiaohongshu: SiXiaohongshu,
+  wechat: SiWechat,
 } satisfies Record<Exclude<PlatformLinkKind, "alook" | "local" | "email" | "openai">, typeof SiGithub>
 
 type PlatformLinkBadgeProps = ComponentPropsWithoutRef<"a"> & {

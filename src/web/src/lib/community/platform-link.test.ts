@@ -51,6 +51,9 @@ describe("matchPlatformLink", () => {
     ["https://www.zhihu.com/question/1", "zhihu", "Zhihu"],
     ["https://www.xiaohongshu.com/explore/abc", "xiaohongshu", "Xiaohongshu"],
     ["https://xhslink.com/a/abc", "xiaohongshu", "Xiaohongshu"],
+    ["https://mp.weixin.qq.com/s/sample-article", "wechat", "WeChat"],
+    ["https://weixin.qq.com/r/sample", "wechat", "WeChat"],
+    ["https://www.wechat.com/en/", "wechat", "WeChat"],
   ])("recognizes %s", (href, kind, label) => {
     expect(matchPlatformLink(href)).toEqual({ kind, label })
   })
@@ -61,6 +64,8 @@ describe("matchPlatformLink", () => {
     "https://alook.ai.evil.example/c/invite/abcdef",
     "https://127.0.0.1.evil.example/c/me",
     "https://notlinear.app/alook/issue/ALO-123",
+    "https://evil-weixin.qq.com.example.com/s/sample-article",
+    "https://notwechat.com/en/",
     "https://example.com/story",
     "https://example.com/hello@example.com",
     "tel:+15555550100",
