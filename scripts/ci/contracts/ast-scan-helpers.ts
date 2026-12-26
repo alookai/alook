@@ -19,29 +19,81 @@ export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+export const GUARDED_PRODUCTION_ROOTS = [
+  "src/web",
+  "src/api",
+  "src/shared",
+  "src/sdk",
+  "src/db-query-check",
+  "src/ui-perf-check",
+  "src/daemon",
+  "src/desktop",
+  "src/ws-do",
+  "src/queue-worker",
+  "src/email-worker",
+  "src/page-host",
+  "src/release-host",
+  "src/app",
+  "src/storybook",
+  "scripts",
+] as const
+
+const PRODUCTION_SOURCE_EXT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
+const PRODUCTION_TEST_OR_DECL_RE = /\.(?:test|spec|stories)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/
+const PRODUCTION_TEST_DIR_RE =
+  /(?:^|\/)(?:__tests__|__mocks__|test|tests|test-runtime|test-fixtures|test-utils)(?:\/|$)/
+
+export function isInGuardedRoot(
+  relPath: string,
+  roots: readonly string[] = GUARDED_PRODUCTION_ROOTS,
+): boolean {
+  return roots.some(
+    (rootPrefix) => relPath === rootPrefix || relPath.startsWith(`${rootPrefix}/`),
+  )
+}
+
+export function isProductionSourcePath(relPath: string): boolean {
+  return (
+    PRODUCTION_SOURCE_EXT_RE.test(relPath)
+    && !PRODUCTION_TEST_OR_DECL_RE.test(relPath)
+    && !PRODUCTION_TEST_DIR_RE.test(relPath)
+  )
+}
+
+export function collectMatchingFiles(
+  rootDir: string,
+  directory: string,
+  predicate: (relPath: string, fileName: string) => boolean,
+  skipDirs: ReadonlySet<string> = DEFAULT_SCAN_SKIP_DIRS,
+  out: string[] = [],
+): string[] {
+  if (!existsSync(directory)) return out
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (!skipDirs.has(entry.name)) {
+        collectMatchingFiles(rootDir, resolve(directory, entry.name), predicate, skipDirs, out)
+      }
+      continue
+    }
+    if (!entry.isFile()) continue
+    const rel = toPosix(relative(rootDir, resolve(directory, entry.name)))
+    if (predicate(rel, entry.name)) out.push(rel)
+  }
+  return out
+}
+
 export function walkRepoFiles(
   rootDir: string,
   roots: readonly string[],
   predicate: (relPath: string, fileName: string) => boolean,
   skipDirs: ReadonlySet<string> = DEFAULT_SCAN_SKIP_DIRS,
 ): Array<{ file: string; source: string }> {
-  const out: Array<{ file: string; source: string }> = []
-  const walk = (dir: string) => {
-    if (!existsSync(dir)) return
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (!skipDirs.has(entry.name)) walk(resolve(dir, entry.name))
-        continue
-      }
-      if (!entry.isFile()) continue
-      const fullPath = resolve(dir, entry.name)
-      const rel = toPosix(relative(rootDir, fullPath))
-      if (!predicate(rel, entry.name)) continue
-      out.push({ file: rel, source: readFileSync(fullPath, "utf8") })
-    }
+  const files: string[] = []
+  for (const root of roots) {
+    collectMatchingFiles(rootDir, resolve(rootDir, root), predicate, skipDirs, files)
   }
-  for (const root of roots) walk(resolve(rootDir, root))
-  return out.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
+  files.sort(compareCodePoint)
+  return files.map((file) => ({ file, source: readFileSync(resolve(rootDir, file), "utf8") }))
 }
 
 export function scriptKindFor(filePath: string): ts.ScriptKind {

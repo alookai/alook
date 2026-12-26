@@ -32,7 +32,10 @@ import {
   useServerThemeOptOut,
   useShellThemeScope,
 } from "@/lib/theme/theme-scope"
-import { usePersonalAppearance } from "@/lib/theme/personal-appearance"
+import {
+  resolveRuntimeGlobalServerThemePolicy,
+  usePersonalAppearance,
+} from "@/lib/theme/personal-appearance"
 import { tid } from "@/lib/community/testids"
 import { preloadThemePack } from "@/lib/theme/theme-styles"
 import { cn } from "@/lib/utils"
@@ -366,7 +369,8 @@ export function ServerSettingsPersonalAppearance({
   serverTheme?: string | null
 }) {
   const shellScope = useShellThemeScope()
-  const { serverPolicy } = usePersonalAppearance()
+  const { serverPolicy: storedServerPolicy } = usePersonalAppearance()
+  const serverPolicy = resolveRuntimeGlobalServerThemePolicy(storedServerPolicy)
   const optedOut = useServerThemeOptOut(serverId)
   const modeOverride = useServerThemeModeOverride(serverId)
   const parsedServerTheme = parseServerThemeConfig(serverTheme)

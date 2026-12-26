@@ -1,7 +1,14 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
-import { scriptKindFor, toPosix } from "./ast-scan-helpers"
+import {
+  collectMatchingFiles,
+  DEFAULT_SCAN_SKIP_DIRS,
+  isProductionSourcePath,
+  lineOf,
+  scriptKindFor,
+  toPosix,
+} from "./ast-scan-helpers"
 
 export interface WebApiBoundaryViolation {
   file: string
@@ -17,25 +24,12 @@ export interface WebApiBoundaryReport {
 }
 
 const SKIPPED_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "bundled",
-  ".next",
-  "out",
-  ".turbo",
-  ".wrangler",
-  ".render-deps",
-  "coverage",
-  ".git",
+  ...DEFAULT_SCAN_SKIP_DIRS,
   "test-results",
   "blob-report",
   "e2e-service-logs",
   "e2e-shard-manifest",
 ])
-
-const SOURCE_EXT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
-const TEST_OR_DECL_RE = /\.(?:test|spec|stories)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/
-const TEST_DIR_RE = /(?:^|\/)(?:__tests__|__mocks__|test|tests|test-runtime|test-fixtures|test-utils)(?:\/|$)/
 
 const WEB_PREFILTER_RE = /@alook\/api|\bhono\b|\.\.\/.*api\b/
 const API_SERVICES_PREFILTER_RE = /\bhono\b|@alook\/api|\.\.(?:\/|['"`])/
@@ -43,29 +37,8 @@ const API_SERVICES_PREFILTER_RE = /\bhono\b|@alook\/api|\.\.(?:\/|['"`])/
 const ALLOWED_WEB_VALUE_SPECIFIER = "@alook/api/services"
 const ALLOWED_WEB_TYPE_SPECIFIERS = new Set(["@alook/api/services", "@alook/api/types"])
 
-function isProductionSource(relPath: string): boolean {
-  if (!SOURCE_EXT_RE.test(relPath)) return false
-  if (TEST_OR_DECL_RE.test(relPath)) return false
-  if (TEST_DIR_RE.test(relPath)) return false
-  return true
-}
-
-function collectFiles(root: string, directory: string, out: string[] = []): string[] {
-  if (!existsSync(directory)) return out
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (SKIPPED_DIRS.has(entry.name)) continue
-      collectFiles(root, resolve(directory, entry.name), out)
-      continue
-    }
-    if (!entry.isFile()) continue
-    const fullPath = resolve(directory, entry.name)
-    const relPath = toPosix(relative(root, fullPath))
-    if (!isProductionSource(relPath)) continue
-    out.push(relPath)
-  }
-  return out
-}
+const collectFiles = (root: string, directory: string): string[] =>
+  collectMatchingFiles(root, directory, isProductionSourcePath, SKIPPED_DIRS)
 
 function isHonoPackageSpecifier(specifier: string): boolean {
   return (
@@ -91,10 +64,6 @@ function isTypeOnlyExportDeclaration(node: ts.ExportDeclaration): boolean {
   const clause = node.exportClause
   if (!clause || !ts.isNamedExports(clause)) return false
   return clause.elements.length > 0 && clause.elements.every((el) => el.isTypeOnly)
-}
-
-function lineOf(sourceFile: ts.SourceFile, node: ts.Node): number {
-  return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
 }
 
 function resolvesIntoDir(root: string, importerRel: string, specifier: string, targetPrefix: string): boolean {
@@ -276,7 +245,7 @@ export function scanWebApiImportBoundaries(
 ): WebApiBoundaryReport {
   const webFiles = virtualFiles
     ? Object.keys(virtualFiles)
-        .filter((file) => file.startsWith("src/web/") && isProductionSource(file))
+        .filter((file) => file.startsWith("src/web/") && isProductionSourcePath(file))
         .sort()
     : [
         ...collectFiles(root, resolve(root, "src/web/src")),
@@ -287,7 +256,7 @@ export function scanWebApiImportBoundaries(
 
   const apiServiceFiles = virtualFiles
     ? Object.keys(virtualFiles)
-        .filter((file) => file.startsWith("src/api/src/services/") && isProductionSource(file))
+        .filter((file) => file.startsWith("src/api/src/services/") && isProductionSourcePath(file))
         .sort()
     : collectFiles(root, resolve(root, "src/api/src/services")).sort()
 

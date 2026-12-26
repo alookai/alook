@@ -14,6 +14,8 @@ function makeAssets(pages: Record<string, string>) {
 
 describe("thin edge Worker runtime", () => {
   const handler = createWebWorkerHandler()
+  const runFetch = (url: string, env: WebWorkerEnv, init?: RequestInit) =>
+    handler.fetch!(new Request(url, init), env, {} as ExecutionContext)
 
   it("strips X-Alook-Internal before forwarding to BLOG_WORKER", async () => {
     let seenHeader: string | null = "uncalled"
@@ -150,6 +152,25 @@ describe("thin edge Worker runtime", () => {
     expect(fetchedPaths).toEqual(["/404"])
   })
 
+  it("serves /d/:token from /d with private no-store, no-referrer, and noindex headers and 404s invalid paths", async () => {
+    const assets = makeAssets({ "/d": "<main>dashboard</main>", "/404": "<main>404</main>" })
+    const ok = await handler.fetch!(
+      new Request(`https://alook.ai/d/${"A".repeat(43)}`),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(ok.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(ok.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await ok.text()).toContain("dashboard")
+
+    for (const badPath of ["/d/short", `/d/${"a".repeat(42)}`, `/d/${"a".repeat(44)}`, "/d/bad.token", "/d/foo%2Fbar"]) {
+      const bad = await handler.fetch!(new Request(`https://alook.ai${badPath}`), { ASSETS: assets }, {} as ExecutionContext)
+      expect(bad.status).toBe(404)
+    }
+  })
+
   it("merges live BLOG_WORKER discovery into /sitemap.xml and /llms.txt and fails closed with 503", async () => {
     const manifest = {
       version: 1,
@@ -246,142 +267,70 @@ describe("thin edge Worker runtime", () => {
     })
     const env: WebWorkerEnv = { DEV_API_URL: "http://localhost:15214" }
 
+    const proxyExpectation = (
+      url: string,
+      overrides: Partial<(typeof seen)[number]> = {},
+    ): (typeof seen)[number] => ({
+      url,
+      method: "GET",
+      body: "",
+      upgrade: null,
+      internal: null,
+      forwardedHost: "localhost:3000",
+      forwardedProto: "http",
+      redirect: "manual",
+      ...overrides,
+    })
+
     try {
-      const getRes = await handler.fetch!(
-        new Request("http://localhost:3000/api/health?check=1", { headers: { "X-Alook-Internal": "1" } }),
-        env,
-        {} as ExecutionContext,
-      )
+      const getRes = await runFetch("http://localhost:3000/api/health?check=1", env, {
+        headers: { "X-Alook-Internal": "1" },
+      })
       expect(getRes.status).toBe(200)
       expect(await getRes.text()).toBe("api-proxied")
 
-      const postRes = await handler.fetch!(
-        new Request("http://127.0.0.1:3000/api/auth/sign-in/email", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "local@example.test" }),
-        }),
-        env,
-        {} as ExecutionContext,
-      )
-      expect(postRes.status).toBe(200)
-
-      const putRes = await handler.fetch!(
-        new Request("http://localhost:3000/api/community/users/me/profile", {
-          method: "PUT",
-          body: '{"name":"Livia"}',
-        }),
-        env,
-        {} as ExecutionContext,
-      )
-      expect(putRes.status).toBe(200)
-
-      const deleteRes = await handler.fetch!(
-        new Request("http://localhost:3000/api/community/messages/m1", { method: "DELETE" }),
-        env,
-        {} as ExecutionContext,
-      )
-      expect(deleteRes.status).toBe(200)
-
-      const wsRes = await handler.fetch!(
-        new Request("http://localhost:3000/api/ws/user?token=abc", {
-          headers: { Upgrade: "websocket", Connection: "Upgrade" },
-        }),
-        env,
-        {} as ExecutionContext,
-      )
-      expect(wsRes.status).toBe(200)
-
-      for (const path of ["/p/share-token", "/auth/native/callback?code=1", "/c/preview/demo"]) {
-        const subRes = await handler.fetch!(
-          new Request(`http://app.localhost:3000${path}`),
-          env,
-          {} as ExecutionContext,
-        )
-        expect(subRes.status).toBe(200)
+      const requests: Array<[string, RequestInit?]> = [
+        [
+          "http://127.0.0.1:3000/api/auth/sign-in/email",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: "local@example.test" }),
+          },
+        ],
+        [
+          "http://localhost:3000/api/community/users/me/profile",
+          { method: "PUT", body: '{"name":"Livia"}' },
+        ],
+        ["http://localhost:3000/api/community/messages/m1", { method: "DELETE" }],
+        [
+          "http://localhost:3000/api/ws/user?token=abc",
+          { headers: { Upgrade: "websocket", Connection: "Upgrade" } },
+        ],
+        ["http://app.localhost:3000/p/share-token"],
+        ["http://app.localhost:3000/auth/native/callback?code=1"],
+        ["http://app.localhost:3000/c/preview/demo"],
+      ]
+      for (const [url, init] of requests) {
+        expect((await runFetch(url, env, init)).status).toBe(200)
       }
 
       expect(seen).toEqual([
-        {
-          url: "http://localhost:15214/api/health?check=1",
-          method: "GET",
-          body: "",
-          upgrade: null,
-          internal: null,
-          forwardedHost: "localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/api/auth/sign-in/email",
+        proxyExpectation("http://localhost:15214/api/health?check=1"),
+        proxyExpectation("http://localhost:15214/api/auth/sign-in/email", {
           method: "POST",
           body: JSON.stringify({ email: "local@example.test" }),
-          upgrade: null,
-          internal: null,
           forwardedHost: "127.0.0.1:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/api/community/users/me/profile",
+        }),
+        proxyExpectation("http://localhost:15214/api/community/users/me/profile", {
           method: "PUT",
           body: '{"name":"Livia"}',
-          upgrade: null,
-          internal: null,
-          forwardedHost: "localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/api/community/messages/m1",
-          method: "DELETE",
-          body: "",
-          upgrade: null,
-          internal: null,
-          forwardedHost: "localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/api/ws/user?token=abc",
-          method: "GET",
-          body: "",
-          upgrade: "websocket",
-          internal: null,
-          forwardedHost: "localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/p/share-token",
-          method: "GET",
-          body: "",
-          upgrade: null,
-          internal: null,
-          forwardedHost: "app.localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/auth/native/callback?code=1",
-          method: "GET",
-          body: "",
-          upgrade: null,
-          internal: null,
-          forwardedHost: "app.localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
-        {
-          url: "http://localhost:15214/c/preview/demo",
-          method: "GET",
-          body: "",
-          upgrade: null,
-          internal: null,
-          forwardedHost: "app.localhost:3000",
-          forwardedProto: "http",
-          redirect: "manual",
-        },
+        }),
+        proxyExpectation("http://localhost:15214/api/community/messages/m1", { method: "DELETE" }),
+        proxyExpectation("http://localhost:15214/api/ws/user?token=abc", { upgrade: "websocket" }),
+        proxyExpectation("http://localhost:15214/p/share-token", { forwardedHost: "app.localhost:3000" }),
+        proxyExpectation("http://localhost:15214/auth/native/callback?code=1", { forwardedHost: "app.localhost:3000" }),
+        proxyExpectation("http://localhost:15214/c/preview/demo", { forwardedHost: "app.localhost:3000" }),
       ])
     } finally {
       fetchSpy.mockRestore()
@@ -391,35 +340,21 @@ describe("thin edge Worker runtime", () => {
   it("never proxies DEV_API_URL on non-local hosts and preserves 404/405 when DEV_API_URL is absent", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
     const assets = makeAssets({ "/404": "<main>404</main>" })
+    const cases: Array<[string, RequestInit | undefined, WebWorkerEnv, number]> = [
+      ["https://alook.ai/api/health", undefined, { ASSETS: assets, DEV_API_URL: "http://localhost:15214" }, 404],
+      [
+        "https://alook.ai/api/auth/sign-in/email",
+        { method: "POST" },
+        { ASSETS: assets, DEV_API_URL: "http://localhost:15214" },
+        405,
+      ],
+      ["http://localhost:3000/api/health", undefined, { ASSETS: assets }, 404],
+      ["http://localhost:3000/api/auth/sign-in/email", { method: "POST" }, { ASSETS: assets }, 405],
+    ]
     try {
-      const prodGet = await handler.fetch!(
-        new Request("https://alook.ai/api/health"),
-        { ASSETS: assets, DEV_API_URL: "http://localhost:15214" },
-        {} as ExecutionContext,
-      )
-      expect(prodGet.status).toBe(404)
-
-      const prodPost = await handler.fetch!(
-        new Request("https://alook.ai/api/auth/sign-in/email", { method: "POST" }),
-        { ASSETS: assets, DEV_API_URL: "http://localhost:15214" },
-        {} as ExecutionContext,
-      )
-      expect(prodPost.status).toBe(405)
-
-      const localGetNoEnv = await handler.fetch!(
-        new Request("http://localhost:3000/api/health"),
-        { ASSETS: assets },
-        {} as ExecutionContext,
-      )
-      expect(localGetNoEnv.status).toBe(404)
-
-      const localPostNoEnv = await handler.fetch!(
-        new Request("http://localhost:3000/api/auth/sign-in/email", { method: "POST" }),
-        { ASSETS: assets },
-        {} as ExecutionContext,
-      )
-      expect(localPostNoEnv.status).toBe(405)
-
+      for (const [url, init, env, status] of cases) {
+        expect((await runFetch(url, env, init)).status).toBe(status)
+      }
       expect(fetchSpy).not.toHaveBeenCalled()
     } finally {
       fetchSpy.mockRestore()
@@ -450,100 +385,54 @@ describe("thin edge Worker runtime", () => {
       DEV_API_URL: "http://localhost:15214",
       DEV_WS_DO_URL: "http://localhost:15212",
     }
+    const selfHostedExpectation = (
+      url: string,
+      overrides: Partial<(typeof seen)[number]> = {},
+    ): (typeof seen)[number] => ({
+      url,
+      forwardedProto: "http",
+      forwardedHost: "192.168.1.50:15210",
+      clientIpKey: null,
+      ...overrides,
+    })
     try {
-      const apiRes = await handler.fetch!(
-        new Request("http://192.168.1.50:15210/api/auth/config", {
-          headers: {
-            "x-forwarded-proto": "https, http",
-            "x-forwarded-host": "alook.example.com, proxy.internal",
-            "X-Alook-Client-Ip-Key": "spoofed-ip",
+      // Includes non-GET WS upgrade and deprecated /api/ws/daemon which must NOT route to DEV_WS_DO_URL.
+      const requests: Array<[string, RequestInit?]> = [
+        [
+          "http://192.168.1.50:15210/api/auth/config",
+          {
+            headers: {
+              "x-forwarded-proto": "https, http",
+              "x-forwarded-host": "alook.example.com, proxy.internal",
+              "X-Alook-Client-Ip-Key": "spoofed-ip",
+            },
           },
-        }),
-        selfHostedEnv,
-        {} as ExecutionContext,
-      )
-      expect(apiRes.status).toBe(200)
-
-      const attRes = await handler.fetch!(
-        new Request("http://preview.alook.page.localhost:15210/_att/tok123.sig"),
-        selfHostedEnv,
-        {} as ExecutionContext,
-      )
-      expect(attRes.status).toBe(200)
-
-      const wsTokenRes = await handler.fetch!(
-        new Request("http://192.168.1.50:15210/api/ws/token"),
-        selfHostedEnv,
-        {} as ExecutionContext,
-      )
-      expect(wsTokenRes.status).toBe(200)
-
-      const wsUpgradeRes = await handler.fetch!(
-        new Request("http://192.168.1.50:15210/api/ws/user?userId=u1", {
-          headers: { Upgrade: "websocket", "X-Alook-Client-Ip-Key": "spoofed-ws-ip" },
-        }),
-        selfHostedEnv,
-        {} as ExecutionContext,
-      )
-      expect(wsUpgradeRes.status).toBe(200)
-
-      // Non-GET WS upgrade and deprecated /api/ws/daemon must NOT route to DEV_WS_DO_URL
-      const postWsRes = await handler.fetch!(
-        new Request("http://192.168.1.50:15210/api/ws/user", {
-          method: "POST",
-          headers: { Upgrade: "websocket" },
-        }),
-        selfHostedEnv,
-        {} as ExecutionContext,
-      )
-      expect(postWsRes.status).toBe(200)
-
-      const legacyDaemonWsRes = await handler.fetch!(
-        new Request("http://192.168.1.50:15210/api/ws/daemon", {
-          headers: { Upgrade: "websocket" },
-        }),
-        selfHostedEnv,
-        {} as ExecutionContext,
-      )
-      expect(legacyDaemonWsRes.status).toBe(200)
+        ],
+        ["http://preview.alook.page.localhost:15210/_att/tok123.sig"],
+        ["http://192.168.1.50:15210/api/ws/token"],
+        [
+          "http://192.168.1.50:15210/api/ws/user?userId=u1",
+          { headers: { Upgrade: "websocket", "X-Alook-Client-Ip-Key": "spoofed-ws-ip" } },
+        ],
+        ["http://192.168.1.50:15210/api/ws/user", { method: "POST", headers: { Upgrade: "websocket" } }],
+        ["http://192.168.1.50:15210/api/ws/daemon", { headers: { Upgrade: "websocket" } }],
+      ]
+      for (const [url, init] of requests) {
+        expect((await runFetch(url, selfHostedEnv, init)).status).toBe(200)
+      }
 
       expect(seen).toEqual([
-        {
-          url: "http://localhost:15214/api/auth/config",
+        selfHostedExpectation("http://localhost:15214/api/auth/config", {
           forwardedProto: "https",
           forwardedHost: "alook.example.com",
-          clientIpKey: null,
-        },
-        {
-          url: "http://localhost:15214/_att/tok123.sig",
-          forwardedProto: "http",
+        }),
+        selfHostedExpectation("http://localhost:15214/_att/tok123.sig", {
           forwardedHost: "preview.alook.page.localhost:15210",
-          clientIpKey: null,
-        },
-        {
-          url: "http://localhost:15214/api/ws/token",
-          forwardedProto: "http",
-          forwardedHost: "192.168.1.50:15210",
-          clientIpKey: null,
-        },
-        {
-          url: "http://localhost:15212/api/ws/user?userId=u1",
-          forwardedProto: "http",
-          forwardedHost: "192.168.1.50:15210",
-          clientIpKey: null,
-        },
-        {
-          url: "http://localhost:15214/api/ws/user",
-          forwardedProto: "http",
-          forwardedHost: "192.168.1.50:15210",
-          clientIpKey: null,
-        },
-        {
-          url: "http://localhost:15214/api/ws/daemon",
-          forwardedProto: "http",
-          forwardedHost: "192.168.1.50:15210",
-          clientIpKey: null,
-        },
+        }),
+        selfHostedExpectation("http://localhost:15214/api/ws/token"),
+        selfHostedExpectation("http://localhost:15212/api/ws/user?userId=u1"),
+        selfHostedExpectation("http://localhost:15214/api/ws/user"),
+        selfHostedExpectation("http://localhost:15214/api/ws/daemon"),
       ])
     } finally {
       fetchSpy.mockRestore()

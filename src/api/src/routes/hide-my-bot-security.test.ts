@@ -57,6 +57,40 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     return res
   }
 
+  const humanReq = (
+    token: string,
+    path: string,
+    method = "GET",
+    body?: unknown,
+    extra?: Record<string, string>,
+  ) =>
+    callApi(path, {
+      method,
+      headers: headersFor(token, extra),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+
+  const botReq = (path: string, method = "GET", body?: unknown, key = botRunnerKey) =>
+    callApi(path, {
+      method,
+      headers: {
+        authorization: `Bearer ${key}`,
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+
+  const expectJson = async <T = Record<string, unknown>>(res: Response, status = 200): Promise<T> => {
+    expect(res.status).toBe(status)
+    return (await res.json()) as T
+  }
+
+  const getWsPayloads = () =>
+    (env as unknown as { __wsPayloads: Array<{ url: string; body: unknown }> }).__wsPayloads
+
+  const setHideMyBots = (hideMyBots: boolean) =>
+    humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences", "PATCH", { hideMyBots })
+
   beforeAll(async () => {
     sqlite = createMigratedBudgetSqlite()
 
@@ -278,30 +312,17 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
   })
 
   it("enforces default hideMyBots=true, personal-only preferences, and uniform server masking with zero extra queries on members", async () => {
-    const prefRes = await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(prefRes.status).toBe(200)
-    expect(await prefRes.json()).toMatchObject({
-      allowBotInPrivateWithoutOwner: false,
-      hideMyBots: true,
-    })
+    const prefBody = await expectJson(await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences"))
+    expect(prefBody).toMatchObject({ allowBotInPrivateWithoutOwner: false, hideMyBots: true })
 
     // Server admin CANNOT inspect or bypass hideMyBots in GET /servers/:id/members!
     d1Wrap.sqlLog.length = 0
-    const membersRes = await callApi("/api/community/servers/srv_hidden/members", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(membersRes.status).toBe(200)
-    const membersBody = (await membersRes.json()) as {
-      members: Array<Record<string, unknown>>
-    }
+    const membersBody = await expectJson<{ members: Array<Record<string, unknown>> }>(
+      await humanReq("tok-admin", "/api/community/servers/srv_hidden/members"),
+    )
     const stealth = membersBody.members.find((m) => m.userId === "bot_stealth")
     const preset = pickMaskedBotStatus("bot_stealth")
-    expect(HUMAN_STATUS_PRESETS).toContainEqual({
-      emoji: preset.statusEmoji,
-      text: preset.statusText,
-    })
+    expect(HUMAN_STATUS_PRESETS).toContainEqual({ emoji: preset.statusEmoji, text: preset.statusText })
     expect(stealth).toMatchObject({
       userId: "bot_stealth",
       avatar: "/api/community/users/bot_stealth/avatar?v=3",
@@ -316,8 +337,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
     // Uniform server hiding: even accepted friend and bot owner see masked member row in srv_hidden.
     for (const tok of ["tok-friend", "tok-owner"]) {
-      const res = await callApi("/api/community/servers/srv_hidden/members", { headers: headersFor(tok) })
-      const body = (await res.json()) as { members: Array<Record<string, unknown>> }
+      const body = (await (await humanReq(tok, "/api/community/servers/srv_hidden/members")).json()) as {
+        members: Array<Record<string, unknown>>
+      }
       const row = body.members.find((m) => m.userId === "bot_stealth")
       expect(row?.isBot).toBeUndefined()
       expect(row?.statusEmoji).toBe(preset.statusEmoji)
@@ -326,14 +348,11 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
   it("masks Profile API in hidden server for admin & friend, reveals ONLY to owner, and masks non-friends globally", async () => {
     const preset = pickMaskedBotStatus("bot_stealth")
+    const runtimeHdr = { "x-alook-profile-runtime": "1" }
 
     // Hidden server: admin, friend, and stranger ALL get human profile with aboutMe="" & masked status.
     for (const tok of ["tok-admin", "tok-friend", "tok-stranger"]) {
-      const res = await callApi("/api/community/users/bot_stealth/profile?serverId=srv_hidden", {
-        headers: headersFor(tok),
-      })
-      expect(res.status).toBe(200)
-      const body = (await res.json()) as Record<string, unknown>
+      const body = await expectJson(await humanReq(tok, "/api/community/users/bot_stealth/profile?serverId=srv_hidden"))
       expect(body).toMatchObject({
         id: "bot_stealth",
         kind: "human",
@@ -348,11 +367,10 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     }
 
     // Sole exception: owner opening their own bot's Profile Card ALWAYS sees real bot info.
-    const ownerRes = await callApi("/api/community/users/bot_stealth/profile?serverId=srv_hidden", {
-      headers: headersFor("tok-owner", { "x-alook-profile-runtime": "1" }),
-    })
-    expect(ownerRes.status).toBe(200)
-    expect(await ownerRes.json()).toMatchObject({
+    const ownerProfile = await expectJson(
+      await humanReq("tok-owner", "/api/community/users/bot_stealth/profile?serverId=srv_hidden", "GET", undefined, runtimeHdr),
+    )
+    expect(ownerProfile).toMatchObject({
       id: "bot_stealth",
       kind: "bot",
       runtime: "claude-code",
@@ -363,11 +381,10 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     })
 
     // Direct bypass attempt without ?serverId= by outsider (no friendship, no open shared server) -> MASKED!
-    const outsiderRes = await callApi("/api/community/users/bot_stealth/profile", {
-      headers: headersFor("tok-outsider", { "x-alook-profile-runtime": "1" }),
-    })
-    expect(outsiderRes.status).toBe(200)
-    expect(await outsiderRes.json()).toMatchObject({
+    const outsiderProfile = await expectJson(
+      await humanReq("tok-outsider", "/api/community/users/bot_stealth/profile", "GET", undefined, runtimeHdr),
+    )
+    expect(outsiderProfile).toMatchObject({
       kind: "human",
       aboutMe: "",
       statusEmoji: preset.statusEmoji,
@@ -375,11 +392,10 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     })
 
     // Accepted friend viewing globally (outside hidden server) -> REVEALED!
-    const friendGlobalRes = await callApi("/api/community/users/bot_stealth/profile", {
-      headers: headersFor("tok-friend", { "x-alook-profile-runtime": "1" }),
-    })
-    expect(friendGlobalRes.status).toBe(200)
-    expect(await friendGlobalRes.json()).toMatchObject({
+    const friendProfile = await expectJson(
+      await humanReq("tok-friend", "/api/community/users/bot_stealth/profile", "GET", undefined, runtimeHdr),
+    )
+    expect(friendProfile).toMatchObject({
       kind: "bot",
       runtime: "claude-code",
       aboutMe: "Top-secret agent bio",
@@ -387,59 +403,36 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
   })
 
   it("unifies avatar URLs (/users/:id/avatar serves bot 200) and blocks /bots/:id/avatar oracle (404 when hidden)", async () => {
-    const unifiedRes = await callApi("/api/community/users/bot_stealth/avatar?v=3", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(unifiedRes.status).toBe(200)
-
-    const botOracleRes = await callApi("/api/community/bots/bot_stealth/avatar?v=3", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(botOracleRes.status).toBe(404)
-
+    expect((await humanReq("tok-outsider", "/api/community/users/bot_stealth/avatar?v=3")).status).toBe(200)
+    expect((await humanReq("tok-outsider", "/api/community/bots/bot_stealth/avatar?v=3")).status).toBe(404)
     // Owner and accepted friend can still fetch /bots/:id/avatar if legacy link hits it.
-    const ownerBotAvatar = await callApi("/api/community/bots/bot_stealth/avatar?v=3", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(ownerBotAvatar.status).toBe(200)
+    expect((await humanReq("tok-owner", "/api/community/bots/bot_stealth/avatar?v=3")).status).toBe(200)
   })
 
   it("masks ALL non-friend bots in Friend Search, outgoing friend requests, pending list, and H5 requester cancel", async () => {
     const preset = pickMaskedBotStatus("bot_stealth")
 
     // Even stranger_u (who shares srv_open where hide_my_bots=0!) MUST see human-indistinguishable search & request!
-    const searchRes = await callApi("/api/community/users/search?q=StealthBot", {
-      headers: headersFor("tok-stranger"),
-    })
-    expect(searchRes.status).toBe(200)
-    const searchBody = (await searchRes.json()) as { users: Array<Record<string, unknown>> }
+    const searchBody = await expectJson<{ users: Array<Record<string, unknown>> }>(
+      await humanReq("tok-stranger", "/api/community/users/search?q=StealthBot"),
+    )
     const hit = searchBody.users.find((u) => u.id === "bot_stealth")
-    expect(hit).toMatchObject({
-      id: "bot_stealth",
-      image: "/api/community/users/bot_stealth/avatar?v=3",
-    })
+    expect(hit).toMatchObject({ id: "bot_stealth", image: "/api/community/users/bot_stealth/avatar?v=3" })
     expect("isBot" in (hit ?? {})).toBe(false)
     expect("ownerUserId" in (hit ?? {})).toBe(false)
 
     // Outgoing friend request redacts needsOwnerApproval -> null
-    const reqRes = await callApi("/api/community/friends/request", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ userId: "bot_stealth" }),
-    })
-    expect(reqRes.status).toBe(201)
-    const reqBody = (await reqRes.json()) as { id?: string; friendshipId?: string; needsOwnerApproval?: unknown }
+    const reqBody = await expectJson<{ id?: string; friendshipId?: string; needsOwnerApproval?: unknown }>(
+      await humanReq("tok-stranger", "/api/community/friends/request", "POST", { userId: "bot_stealth" }),
+      201,
+    )
     expect(reqBody.needsOwnerApproval).toBeNull()
 
     // Pending list masks outgoing bot profile + needsOwnerApproval=null
-    const pendingRes = await callApi("/api/community/friends/pending", {
-      headers: headersFor("tok-stranger"),
-    })
-    expect(pendingRes.status).toBe(200)
-    const pendingBody = (await pendingRes.json()) as {
+    const pendingBody = await expectJson<{
       pending: Array<{ id: string; userId: string; kind: string; needsOwnerApproval?: unknown }>
       resources: { profiles: Array<Record<string, unknown>> }
-    }
+    }>(await humanReq("tok-stranger", "/api/community/friends/pending"))
     const outgoingRow = pendingBody.pending.find((r) => r.userId === "bot_stealth")
     expect(outgoingRow).toBeDefined()
     expect(outgoingRow?.kind).toBe("outgoing")
@@ -451,12 +444,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(pendingBotProfile?.statusEmoji).toBe(preset.statusEmoji)
 
     // H5: Requester can cancel outgoing bot friend request with identical 200 { ok: true }!
-    const cancelRes = await callApi(`/api/community/friends/${outgoingRow!.id}/reject`, {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-    })
-    expect(cancelRes.status).toBe(200)
-    expect(await cancelRes.json()).toEqual({ ok: true })
+    expect(
+      await expectJson(await humanReq("tok-stranger", `/api/community/friends/${outgoingRow!.id}/reject`, "POST")),
+    ).toEqual({ ok: true })
   })
 
   it("closes H2, H3, H4, H6, H8, H9, H10, H11, H12, M1, M2, M4 and owner-only following-bots", async () => {
@@ -470,84 +460,62 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         id, server_id, name, type, parent_channel_id, creator_id, archived, created_at
       ) VALUES ('th_archived_sec', 'srv_hidden', 'archived-side', 'thread', 'ch_pub', 'owner_u', 1, '2026-12-20T00:00:00Z');
     `)
-    const batchMsgRes = await callApi("/api/community/messages/batch", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ channelId: "ch_pub", ids: ["msg_bot_pii"] }),
-    })
-    expect(batchMsgRes.status).toBe(200)
-    const batchMsgBody = (await batchMsgRes.json()) as { messages: Array<Record<string, unknown>> }
+    const batchMsgBody = await expectJson<{ messages: Array<Record<string, unknown>> }>(
+      await humanReq("tok-stranger", "/api/community/messages/batch", "POST", { channelId: "ch_pub", ids: ["msg_bot_pii"] }),
+    )
     expect(batchMsgBody.messages[0]?.authorEmail).toBeUndefined()
     expect(batchMsgBody.messages[0]?.authorIsBot).toBeUndefined()
     expect(batchMsgBody.messages[0]?.authorOwnerUserId).toBeUndefined()
     expect(batchMsgBody.messages[0]?.clientNonce).toBeNull()
     expect(batchMsgBody.messages[0]?.authorImage).toBe("/api/community/users/bot_stealth/avatar?v=3")
 
-    const batchArchivedMsgRes = await callApi("/api/community/messages/batch", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ channelId: "ch_pub", firstInChannelIds: ["th_archived_sec"] }),
-    })
-    expect(batchArchivedMsgRes.status).toBe(404)
+    expect(
+      (await humanReq("tok-stranger", "/api/community/messages/batch", "POST", {
+        channelId: "ch_pub",
+        firstInChannelIds: ["th_archived_sec"],
+      })).status,
+    ).toBe(404)
 
     // H3: POST /channels/participants/batch strips userIsBot/userOwnerUserId, canonicalizes userImage,
     // and rejects archived non-forum threads (404)
-    const batchPartRes = await callApi("/api/community/channels/participants/batch", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ parentChannelId: "ch_pub", channelIds: ["th_pub"] }),
-    })
-    expect(batchPartRes.status).toBe(200)
-    const batchPartBody = (await batchPartRes.json()) as { participants: Array<Record<string, unknown>> }
+    const batchPartBody = await expectJson<{ participants: Array<Record<string, unknown>> }>(
+      await humanReq("tok-stranger", "/api/community/channels/participants/batch", "POST", {
+        parentChannelId: "ch_pub",
+        channelIds: ["th_pub"],
+      }),
+    )
     expect(batchPartBody.participants[0]?.userImage).toBe("/api/community/users/bot_stealth/avatar?v=3")
     expect(batchPartBody.participants[0]?.userIsBot).toBeUndefined()
     expect(batchPartBody.participants[0]?.userOwnerUserId).toBeUndefined()
 
-    const batchArchivedPartRes = await callApi("/api/community/channels/participants/batch", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ parentChannelId: "ch_pub", channelIds: ["th_archived_sec"] }),
-    })
-    expect(batchArchivedPartRes.status).toBe(404)
+    expect(
+      (await humanReq("tok-stranger", "/api/community/channels/participants/batch", "POST", {
+        parentChannelId: "ch_pub",
+        channelIds: ["th_archived_sec"],
+      })).status,
+    ).toBe(404)
 
     // H4: POST /channels DM with non-friend bot returns identical 403 payload to non-friend human (zero oracle!)
-    const dmBotRes = await callApi("/api/community/channels", {
-      method: "POST",
-      headers: headersFor("tok-outsider"),
-      body: JSON.stringify({ type: "dm", userId: "bot_stealth" }),
-    })
-    const dmHumanRes = await callApi("/api/community/channels", {
-      method: "POST",
-      headers: headersFor("tok-outsider"),
-      body: JSON.stringify({ type: "dm", userId: "friend_u" }),
-    })
+    const dmBotRes = await humanReq("tok-outsider", "/api/community/channels", "POST", { type: "dm", userId: "bot_stealth" })
+    const dmHumanRes = await humanReq("tok-outsider", "/api/community/channels", "POST", { type: "dm", userId: "friend_u" })
     expect(dmBotRes.status).toBe(403)
     expect(dmHumanRes.status).toBe(403)
     expect(await dmBotRes.json()).toEqual(await dmHumanRes.json())
 
     // H6: POST/GET /servers/:id/bans masks isBot: false for hidden bot
-    const banRes = await callApi("/api/community/servers/srv_hidden/bans", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "bot_ban_target", reason: "test" }),
-    })
-    expect(banRes.status).toBe(201)
-    const bansGetRes = await callApi("/api/community/servers/srv_hidden/bans", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(bansGetRes.status).toBe(200)
-    const bansBody = (await bansGetRes.json()) as { bans: Array<{ userId: string; isBot: boolean }> }
+    expect(
+      (await humanReq("tok-admin", "/api/community/servers/srv_hidden/bans", "POST", { userId: "bot_ban_target", reason: "test" })).status,
+    ).toBe(201)
+    const bansBody = await expectJson<{ bans: Array<{ userId: string; isBot: boolean }> }>(
+      await humanReq("tok-admin", "/api/community/servers/srv_hidden/bans"),
+    )
     expect(bansBody.bans.find((b) => b.userId === "bot_ban_target")?.isBot).toBe(false)
 
     // H8 & H12: GET /channels/:id/messages masks bot profile AND strips legacy pii_redactions embed & piiFiltered
-    const msgsRes = await callApi("/api/community/channels/ch_pub/messages", {
-      headers: headersFor("tok-stranger"),
-    })
-    expect(msgsRes.status).toBe(200)
-    const msgsBody = (await msgsRes.json()) as {
+    const msgsBody = await expectJson<{
       messages: Array<{ id: string; embeds?: unknown[]; attachments: Array<Record<string, unknown>> }>
       profiles: Array<Record<string, unknown>>
-    }
+    }>(await humanReq("tok-stranger", "/api/community/channels/ch_pub/messages"))
     const msg = msgsBody.messages.find((m) => m.id === "msg_bot_pii")
     expect(msg).toBeDefined()
     expect(msg?.embeds ?? []).toEqual([])
@@ -560,30 +528,22 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(msgBotProfile?.statusEmoji).toBe(preset.statusEmoji)
 
     // H9: GET /servers/:id/presence returns uniformly sorted online & offline arrays
-    const presenceRes = await callApi("/api/community/servers/srv_hidden/presence", {
-      headers: headersFor("tok-stranger"),
-    })
-    expect(presenceRes.status).toBe(200)
-    const presenceBody = (await presenceRes.json()) as { online: string[]; offline: string[] }
+    const presenceBody = await expectJson<{ online: string[]; offline: string[] }>(
+      await humanReq("tok-stranger", "/api/community/servers/srv_hidden/presence"),
+    )
     expect(presenceBody.online).toEqual([...presenceBody.online].sort((a, b) => a.localeCompare(b)))
     expect(presenceBody.offline).toEqual([...presenceBody.offline].sort((a, b) => a.localeCompare(b)))
 
     // H10: GET /channels/:id/permissions hides implicit botDefaultPermission ("read_only") for hidden bot
-    const permsRes = await callApi("/api/community/channels/ch_pub/permissions", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(permsRes.status).toBe(200)
-    const permsBody = (await permsRes.json()) as { readOnlyUserIds: string[]; noAccessUserIds: string[] }
+    const permsBody = await expectJson<{ readOnlyUserIds: string[]; noAccessUserIds: string[] }>(
+      await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions"),
+    )
     expect(permsBody.readOnlyUserIds).not.toContain("bot_stealth")
 
     // H11: GET /users/me/dms masks non-friend Group DM bot profile
-    const dmsRes = await callApi("/api/community/users/me/dms", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(dmsRes.status).toBe(200)
-    const dmsBody = (await dmsRes.json()) as {
+    const dmsBody = await expectJson<{
       conversations: Array<{ id: string; memberPreviews?: Array<Record<string, unknown>> }>
-    }
+    }>(await humanReq("tok-outsider", "/api/community/users/me/dms"))
     const gdmConv = dmsBody.conversations.find((conv) => conv.id === "gdm12345")
     const gdmBotProfile = gdmConv?.memberPreviews?.find((p) => p.id === "bot_stealth")
     expect(gdmBotProfile).toBeDefined()
@@ -592,96 +552,60 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
     // P0-3: Private channel add succeeds identically to humans (zero 403 / addRestrictedReason oracle!)
     // and transfer ownership error stays neutral.
-    const exclRes = await callApi("/api/community/servers/srv_hidden/members?excludeChannelId=ch_priv", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(exclRes.status).toBe(200)
-    const exclBody = (await exclRes.json()) as {
-      members: Array<{ userId: string; addRestrictedReason?: string }>
-    }
+    const exclBody = await expectJson<{ members: Array<{ userId: string; addRestrictedReason?: string }> }>(
+      await humanReq("tok-admin", "/api/community/servers/srv_hidden/members?excludeChannelId=ch_priv"),
+    )
     const exclBot = exclBody.members.find((m) => m.userId === "bot_stealth")
     expect(exclBot).toBeDefined()
     expect(exclBot?.addRestrictedReason).toBeUndefined()
 
-    const addPrivRes = await callApi("/api/community/channels/ch_priv/members", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "bot_stealth" }),
-    })
-    expect(addPrivRes.status).toBe(201)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv/members", "POST", { userId: "bot_stealth" })).status).toBe(201)
 
-    const transferRes = await callApi("/api/community/servers/srv_hidden/transfer-ownership", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ targetUserId: "bot_stealth" }),
-    })
+    const transferRes = await humanReq(
+      "tok-admin",
+      "/api/community/servers/srv_hidden/transfer-ownership",
+      "POST",
+      { targetUserId: "bot_stealth" },
+    )
     expect(transferRes.status).toBe(400)
-    const transferText = (await transferRes.text()).toLowerCase()
-    expect(transferText).not.toContain("bot")
+    expect((await transferRes.text()).toLowerCase()).not.toContain("bot")
 
     // P0-3: Leaving a 2-member private channel with a hidden bot succeeds (NO 409 last-human oracle!)
-    const leaveRes = await callApi("/api/community/channels/ch_priv_leave/members/admin_u", {
-      method: "DELETE",
-      headers: headersFor("tok-admin"),
-    })
-    expect(leaveRes.status).toBe(204)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv_leave/members/admin_u", "DELETE")).status).toBe(204)
 
     // Pin auth-before-surface-type: non-member probing a non-pinnable thread/DM gets 403/404, never 400 surface oracle!
-    const pinProbePost = await callApi("/api/community/channels/th_pub/pins", {
-      method: "POST",
-      headers: headersFor("tok-outsider"),
-      body: JSON.stringify({ messageId: "msg_bot_pii" }),
-    })
-    expect(pinProbePost.status).toBe(403)
-    const pinProbeDel = await callApi("/api/community/channels/th_pub/pins/msg_bot_pii", {
-      method: "DELETE",
-      headers: headersFor("tok-outsider"),
-    })
-    expect(pinProbeDel.status).toBe(403)
+    expect((await humanReq("tok-outsider", "/api/community/channels/th_pub/pins", "POST", { messageId: "msg_bot_pii" })).status).toBe(403)
+    expect((await humanReq("tok-outsider", "/api/community/channels/th_pub/pins/msg_bot_pii", "DELETE")).status).toBe(403)
 
     // M4: Bot-authenticated server members list masks hidden bot status too
-    const botMembersRes = await callApi("/api/community/servers/resolve/members?server=HiddenSrv%235620", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
-    expect(botMembersRes.status).toBe(200)
-    const botMembersBody = (await botMembersRes.json()) as {
+    const botMembersBody = await expectJson<{
       members: Array<{ handle: string; status: { emoji: string | null; text: string } }>
-    }
+    }>(await botReq("/api/community/servers/resolve/members?server=HiddenSrv%235620"))
     const botSelfRow = botMembersBody.members.find((m) => m.handle === "StealthBot#6011")
     expect(botSelfRow?.status).toEqual({ emoji: preset.statusEmoji, text: preset.statusText })
 
     // Owner-only following-bots: owner sees own bot; admin/stranger see ZERO other users' bots
-    const ownerFollowRes = await callApi("/api/community/servers/srv_hidden/following-bots", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(ownerFollowRes.status).toBe(200)
-    const ownerFollowBody = (await ownerFollowRes.json()) as { channels: Record<string, Array<{ id: string }>> }
+    const ownerFollowBody = await expectJson<{ channels: Record<string, Array<{ id: string }>> }>(
+      await humanReq("tok-owner", "/api/community/servers/srv_hidden/following-bots"),
+    )
     expect(ownerFollowBody.channels.ch_pub?.map((b) => b.id)).toEqual(["bot_stealth"])
-
-    const adminFollowRes = await callApi("/api/community/servers/srv_hidden/following-bots", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(adminFollowRes.status).toBe(200)
-    expect(await adminFollowRes.json()).toEqual({ channels: {} })
+    expect(await expectJson(await humanReq("tok-admin", "/api/community/servers/srv_hidden/following-bots"))).toEqual({ channels: {} })
 
     // Removed dead channel-level following-bots endpoint returns 404.
-    const removedChannelFollow = await callApi("/api/community/channels/ch_pub/following-bots", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(removedChannelFollow.status).toBe(404)
+    expect((await humanReq("tok-owner", "/api/community/channels/ch_pub/following-bots")).status).toBe(404)
   })
 
   it("closes Evan audit P0-1 (?serverId membership), P0-3 (Group DM WS), P1-6 (pins), and P1-7 (permissions/posters parity)", async () => {
     const preset = pickMaskedBotStatus("bot_stealth")
-    const wsPayloads = (env as unknown as { __wsPayloads: Array<{ url: string; body: unknown }> }).__wsPayloads
+    const wsPayloads = getWsPayloads()
     wsPayloads.length = 0
 
     // P0-1: Non-member of srv_open supplying ?serverId=srv_open MUST fail closed (masked human)!
-    const spoofedRes = await callApi("/api/community/users/bot_stealth/profile?serverId=srv_open", {
-      headers: headersFor("tok-outsider", { "x-alook-profile-runtime": "1" }),
-    })
-    expect(spoofedRes.status).toBe(200)
-    const spoofedBody = (await spoofedRes.json()) as Record<string, unknown>
+    const spoofedBody = await expectJson(
+      await humanReq("tok-outsider", "/api/community/users/bot_stealth/profile?serverId=srv_open", "GET", undefined, {
+        "x-alook-profile-runtime": "1",
+      }),
+    )
     expect(spoofedBody).toMatchObject({
       kind: "human",
       aboutMe: "",
@@ -692,22 +616,12 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     expect(spoofedBody.ownerProfile).toBeUndefined()
 
     // P1-6: GET /channels/:id/pins in hidden server masks bot author profile!
-    const pinAddRes = await callApi("/api/community/channels/ch_pub/pins", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ messageId: "msg_bot_pii" }),
-    })
-    expect(pinAddRes.status).toBe(201)
-    const pinsRes = await callApi("/api/community/channels/ch_pub/pins", {
-      headers: headersFor("tok-stranger"),
-    })
-    expect(pinsRes.status).toBe(200)
-    const pinsBody = (await pinsRes.json()) as {
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_pub/pins", "POST", { messageId: "msg_bot_pii" })).status).toBe(201)
+    const pinsBody = await expectJson<{
       resources?: { profiles?: Array<Record<string, unknown>> }
       profiles?: Array<Record<string, unknown>>
-    }
-    const pinProfiles = pinsBody.resources?.profiles ?? pinsBody.profiles ?? []
-    const pinBotProfile = pinProfiles.find((p) => p.id === "bot_stealth")
+    }>(await humanReq("tok-stranger", "/api/community/channels/ch_pub/pins"))
+    const pinBotProfile = (pinsBody.resources?.profiles ?? pinsBody.profiles ?? []).find((p) => p.id === "bot_stealth")
     expect(pinBotProfile).toBeDefined()
     expect(pinBotProfile?.kind).toBe("human")
     expect(pinBotProfile?.aboutMe).toBe("")
@@ -715,16 +629,12 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
     // P0-3: Group DM MESSAGE_CREATE masks bot profile in WS payload AND splitBotProfileAudience puts non-friend groupDmPeers in hiddenOnly!
     wsPayloads.length = 0
-    const gdmSendRes = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${botRunnerKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ channel: "/.group/gdm12345", content: { text: "group dm hello" }, seenUpToSeq: 0 }),
+    const gdmSendRes = await botReq("/api/community/channels/resolve/messages", "POST", {
+      channel: "/.group/gdm12345",
+      content: { text: "group dm hello" },
+      seenUpToSeq: 0,
     })
-    const gdmSendBody = await gdmSendRes.text()
-    expect(gdmSendRes.status, gdmSendBody).toBe(200)
+    expect(gdmSendRes.status, await gdmSendRes.text()).toBe(200)
     const gdmWsText = JSON.stringify(wsPayloads)
     expect(gdmWsText).toContain("group dm hello")
     expect(gdmWsText).not.toContain("Secret CLI agent bio")
@@ -742,18 +652,11 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     sqlite.prepare("UPDATE community_channel SET bot_default_permission = 'none' WHERE id = 'ch_pub'").run()
     try {
       wsPayloads.length = 0
-      const putPermRes = await callApi("/api/community/channels/ch_pub/permissions/bot_stealth", {
-        method: "PUT",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ permission: "read" }),
-      })
-      expect(putPermRes.status).toBe(200)
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions/bot_stealth", "PUT", { permission: "read" })).status,
+      ).toBe(200)
       wsPayloads.length = 0
-      const delPermRes = await callApi("/api/community/channels/ch_pub/permissions/bot_stealth", {
-        method: "DELETE",
-        headers: headersFor("tok-admin"),
-      })
-      expect(delPermRes.status).toBe(200)
+      expect((await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions/bot_stealth", "DELETE")).status).toBe(200)
       const delWsText = JSON.stringify(wsPayloads)
       expect(delWsText).toContain("community:channel.permission.change")
       expect(delWsText).toContain('"permission":null')
@@ -762,36 +665,19 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       sqlite.prepare("UPDATE community_channel SET bot_default_permission = 'read' WHERE id = 'ch_pub'").run()
     }
 
-    const addPosterRes = await callApi("/api/community/channels/ch_pub/posters", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "bot_stealth" }),
-    })
-    expect(addPosterRes.status).toBe(201)
-    const listPostersRes = await callApi("/api/community/channels/ch_pub/posters", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(listPostersRes.status).toBe(200)
-    const postersBody = (await listPostersRes.json()) as {
-      posters: Array<{ userId: string; kind: string }>
-    }
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_pub/posters", "POST", { userId: "bot_stealth" })).status).toBe(201)
+    const postersBody = await expectJson<{ posters: Array<{ userId: string; kind: string }> }>(
+      await humanReq("tok-admin", "/api/community/channels/ch_pub/posters"),
+    )
     expect(postersBody.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("human")
 
     // Hidden bot with admin role must be rejected identically to a human admin on PUT /permissions & POST /posters (zero oracle!)
     sqlite.prepare("UPDATE community_server_member SET role = 'admin' WHERE server_id = 'srv_hidden' AND user_id = 'bot_stealth'").run()
     try {
-      const adminBotPut = await callApi("/api/community/channels/ch_pub/permissions/bot_stealth", {
-        method: "PUT",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ permission: "read" }),
-      })
-      expect(adminBotPut.status).toBe(400)
-      const adminBotPoster = await callApi("/api/community/channels/ch_pub/posters", {
-        method: "POST",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ userId: "bot_stealth" }),
-      })
-      expect(adminBotPoster.status).toBe(400)
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions/bot_stealth", "PUT", { permission: "read" })).status,
+      ).toBe(400)
+      expect((await humanReq("tok-admin", "/api/community/channels/ch_pub/posters", "POST", { userId: "bot_stealth" })).status).toBe(400)
     } finally {
       sqlite.prepare("UPDATE community_server_member SET role = 'member' WHERE server_id = 'srv_hidden' AND user_id = 'bot_stealth'").run()
     }
@@ -799,7 +685,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
   it("closes Claudette R1 P0-1..4, P1-Sec-1/3/5, P1-Contract-1, P1-Perf-3, and P2-1 regressions", async () => {
     const preset = pickMaskedBotStatus("bot_stealth")
-    const wsPayloads = (env as unknown as { __wsPayloads: Array<{ url: string; body: unknown }> }).__wsPayloads
+    const wsPayloads = getWsPayloads()
     const db = createDb(d1Wrap.d1)
 
     // P0-1 & P0-2: botDefaultPermission="none" keeps hidden bot in channel presence,
@@ -809,52 +695,32 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     sqlite.prepare("UPDATE community_channel SET bot_default_permission = 'write' WHERE id = 'ch_pub'").run()
     sqlite.prepare("UPDATE community_server_member SET role = 'admin' WHERE server_id = 'srv_hidden' AND user_id = 'owner_u'").run()
     try {
-      const tightenRes = await callApi("/api/community/channels/ch_pub", {
-        method: "PATCH",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ botDefaultPermission: "none" }),
-      })
-      expect(tightenRes.status).toBe(200)
-      const permsAfterTighten = await callApi("/api/community/channels/ch_pub/permissions", {
-        headers: headersFor("tok-admin"),
-      })
-      expect(permsAfterTighten.status).toBe(200)
-      const permsJson = (await permsAfterTighten.json()) as {
+      expect((await humanReq("tok-admin", "/api/community/channels/ch_pub", "PATCH", { botDefaultPermission: "none" })).status).toBe(200)
+      const permsJson = await expectJson<{
         overrides: Array<{ userId: string }>
         readOnlyUserIds: string[]
         noAccessUserIds: string[]
-      }
+      }>(await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions"))
       expect(permsJson.overrides.some((p) => p.userId === "bot_stealth")).toBe(false)
       expect(permsJson.noAccessUserIds).not.toContain("bot_stealth")
 
       // P0-1: Presence & thread participant add treat hidden bot identically to humans!
-      const chPresenceRes = await callApi("/api/community/channels/ch_pub/presence", {
-        headers: headersFor("tok-admin"),
-      })
-      expect(chPresenceRes.status).toBe(200)
-      const chPresence = (await chPresenceRes.json()) as { online: string[]; offline: string[] }
+      const chPresence = await expectJson<{ online: string[]; offline: string[] }>(
+        await humanReq("tok-admin", "/api/community/channels/ch_pub/presence"),
+      )
       expect([...chPresence.online, ...chPresence.offline]).toContain("bot_stealth")
 
-      const addParticipantRes = await callApi("/api/community/channels/th_pub/participants", {
-        method: "POST",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ userId: "bot_stealth" }),
-      })
-      expect(addParticipantRes.status).toBe(201)
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/th_pub/participants", "POST", { userId: "bot_stealth" })).status,
+      ).toBe(201)
 
       // P0-2: DELETE /permissions/:botId returns resultingPermission: "write" (human parity!)
-      const setOverrideRes = await callApi("/api/community/channels/ch_pub/permissions/bot_stealth", {
-        method: "PUT",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ permission: "read" }),
-      })
-      expect(setOverrideRes.status).toBe(200)
-      const delOverrideRes = await callApi("/api/community/channels/ch_pub/permissions/bot_stealth", {
-        method: "DELETE",
-        headers: headersFor("tok-admin"),
-      })
-      expect(delOverrideRes.status).toBe(200)
-      const delOverrideJson = (await delOverrideRes.json()) as { resultingPermission?: string }
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions/bot_stealth", "PUT", { permission: "read" })).status,
+      ).toBe(200)
+      const delOverrideJson = await expectJson<{ resultingPermission?: string }>(
+        await humanReq("tok-admin", "/api/community/channels/ch_pub/permissions/bot_stealth", "DELETE"),
+      )
       expect(delOverrideJson.resultingPermission).toBe("write")
     } finally {
       sqlite.prepare("UPDATE community_channel SET bot_default_permission = 'read' WHERE id = 'ch_pub'").run()
@@ -869,17 +735,10 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         ('gl_1', 'gdm_leave_2', 'outsider_u', 'access', '2026-12-16T00:00:00Z'),
         ('gl_2', 'gdm_leave_2', 'bot_stealth', 'access', '2026-12-16T00:00:00Z');
     `)
-    const gdmLeaveRes = await callApi("/api/community/channels/gdm_leave_2/members/outsider_u", {
-      method: "DELETE",
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmLeaveRes.status).toBe(204)
+    expect((await humanReq("tok-outsider", "/api/community/channels/gdm_leave_2/members/outsider_u", "DELETE")).status).toBe(204)
 
     // P0-3: Hidden bot added to private channel without owner is silently gated from wake scope!
-    const canWakeUnattended = await queries.communityMember.canBotReadWakeScope(db, "bot_stealth", {
-      channelId: "ch_priv",
-    })
-    expect(canWakeUnattended).toBe(false)
+    expect(await queries.communityMember.canBotReadWakeScope(db, "bot_stealth", { channelId: "ch_priv" })).toBe(false)
 
     // P0-4: Invite preview avatar returns 200 for a hidden bot with unified /users/:id/avatar!
     const createdInvite = await queries.communityInvite.createInvite(db, {
@@ -887,8 +746,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       createdBy: "admin_u",
       maxUses: 10,
     })
-    const invAvatarRes = await callApi(`/api/community/invites/${createdInvite.token}/avatars/bot_stealth`)
-    expect(invAvatarRes.status).toBe(200)
+    expect((await callApi(`/api/community/invites/${createdInvite.token}/avatars/bot_stealth`)).status).toBe(200)
 
     // P1-Sec-1: Group DM side-thread MESSAGE_CREATE & bot GET /channels/:threadId/members mask non-friend bot!
     sqlite.exec(`
@@ -901,31 +759,19 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         ('gth_2', 'gdm_th_1', 'bot_stealth', 'notify', '2026-12-16T00:00:00Z');
     `)
     wsPayloads.length = 0
-    const gdmThSend = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${botRunnerKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        channel: "/.group/gdm12345/#99",
-        content: { text: "gdm thread secret check" },
-        seenUpToSeq: 0,
-      }),
+    const gdmThSend = await botReq("/api/community/channels/resolve/messages", "POST", {
+      channel: "/.group/gdm12345/#99",
+      content: { text: "gdm thread secret check" },
+      seenUpToSeq: 0,
     })
-    const gdmThSendBody = await gdmThSend.text()
-    expect(gdmThSend.status, gdmThSendBody).toBe(200)
+    expect(gdmThSend.status, await gdmThSend.text()).toBe(200)
     const gdmThWs = JSON.stringify(wsPayloads)
     expect(gdmThWs).toContain("gdm thread secret check")
     expect(gdmThWs).not.toContain('"kind":"bot"')
     expect(gdmThWs).not.toContain("Secret CLI agent bio")
-    const gdmThMembersRes = await callApi("/api/community/channels/gdm_th_1/members?relation=notify", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmThMembersRes.status).toBe(200)
-    const gdmThMembersJson = (await gdmThMembersRes.json()) as {
+    const gdmThMembersJson = await expectJson<{
       profiles: Array<{ id: string; kind?: string; aboutMe?: string; statusText?: string | null }>
-    }
+    }>(await humanReq("tok-outsider", "/api/community/channels/gdm_th_1/members?relation=notify"))
     const gdmThBotProfile = gdmThMembersJson.profiles.find((p) => p.id === "bot_stealth")
     expect(gdmThBotProfile).toBeDefined()
     expect(gdmThBotProfile?.kind).toBe("human")
@@ -940,11 +786,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         ('cpc_2', 'ch_priv_cascade', 'owner_u', 'access', '2026-12-16T00:00:00Z'),
         ('cpc_3', 'ch_priv_cascade', 'bot_stealth', 'access', '2026-12-16T00:00:00Z');
     `)
-    const cascadeRes = await callApi("/api/community/channels/ch_priv_cascade/members/owner_u", {
-      method: "DELETE",
-      headers: headersFor("tok-admin"),
-    })
-    expect(cascadeRes.status).toBe(204)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv_cascade/members/owner_u", "DELETE")).status).toBe(204)
     const cascadeMsgs = sqlite
       .prepare("SELECT content FROM community_message WHERE channel_id = 'ch_priv_cascade'")
       .all() as Array<{ content: string }>
@@ -959,13 +801,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at)
       VALUES ('fr_bot_pending', 'bot_stealth', 'bot_other', 'pending', 'admin_u', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
     `)
-    const botPendingRes = await callApi("/api/community/friends/pending", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
-    expect(botPendingRes.status).toBe(200)
-    const botPendingJson = (await botPendingRes.json()) as {
+    const botPendingJson = await expectJson<{
       pendingOutgoing: Array<{ userId: string; bio: string | null; statusEmoji: string | null; statusText: string | null }>
-    }
+    }>(await botReq("/api/community/friends/pending"))
     const otherPending = botPendingJson.pendingOutgoing.find((p) => p.userId === "bot_other")
     expect(otherPending).toBeDefined()
     expect(otherPending?.bio).toBeNull()
@@ -977,14 +815,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
       VALUES ('gth_3', 'gdm_th_1', 'bot_other', 'notify', '2026-12-16T00:00:00Z');
     `)
-    const botCliThMembersRes = await callApi(
-      `/api/community/channels/resolve/members?ref=${encodeURIComponent("/.group/gdm12345/#99")}`,
-      { headers: { authorization: `Bearer ${botRunnerKey}` } },
-    )
-    expect(botCliThMembersRes.status).toBe(200)
-    const botCliThMembers = (await botCliThMembersRes.json()) as {
+    const botCliThMembers = await expectJson<{
       members: Array<{ handle: string; status: { emoji: string; text: string } | null }>
-    }
+    }>(await botReq(`/api/community/channels/resolve/members?ref=${encodeURIComponent("/.group/gdm12345/#99")}`))
     const otherCliMember = botCliThMembers.members.find((m) => m.handle.startsWith("OtherBot#"))
     expect(otherCliMember).toBeDefined()
     expect(otherCliMember?.status?.text).not.toBe("Thinking...")
@@ -992,23 +825,14 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
     // P1-Perf-3: PATCH /servers/:id/my-preferences hideMyBots toggle fans out ONLY to srv_hidden members (NOT outsider_u / srv_open-only peers)!
     wsPayloads.length = 0
-    const toggleRes = await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: false }),
-    })
-    expect(toggleRes.status).toBe(200)
+    expect((await setHideMyBots(false)).status).toBe(200)
     const togglePayloads = wsPayloads.map((p) => p.body as { userIds?: string[] })
     const allTargetedUsers = new Set(togglePayloads.flatMap((p) => p.userIds ?? []))
     expect(allTargetedUsers.has("admin_u")).toBe(true)
     expect(allTargetedUsers.has("stranger_u")).toBe(true)
     expect(allTargetedUsers.has("outsider_u")).toBe(false)
     // Restore hideMyBots=true
-    await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: true }),
-    })
+    await setHideMyBots(true)
 
     // P2-1: Historical unfriended DM peer is excluded from splitBotProfileAudience visible set!
     sqlite.exec(`
@@ -1068,7 +892,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
   })
 
   it("closes Claudette R2 P0-1 (unattended private channel isolation + thread anti-oracle), P1-1 (scoped hideMyBots toggle preserves owner/friend/visible-server cache), and P1-2 (hidden bot write/read parity under botDefaultPermission)", async () => {
-    const wsPayloads = (env as unknown as { __wsPayloads: Array<{ url: string; body: unknown }> }).__wsPayloads
+    const wsPayloads = getWsPayloads()
 
     // R2-P0-1: Admin adds hidden bot (allowBotInPrivateWithoutOwner=false) to private channel ch_priv (201) and posts a message.
     sqlite.exec(`
@@ -1077,65 +901,46 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
       VALUES ('cm_trap_admin', 'ch_priv_trap', 'admin_u', 'access', 'added', '2026-12-16T00:00:00Z');
     `)
-    const addBotTrap = await callApi("/api/community/channels/ch_priv_trap/members", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "bot_stealth" }),
-    })
-    expect(addBotTrap.status).toBe(201)
-    const addStrangerTrap = await callApi("/api/community/channels/ch_priv_trap/members", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "stranger_u" }),
-    })
-    expect(addStrangerTrap.status).toBe(201)
+    expect(
+      (await humanReq("tok-admin", "/api/community/channels/ch_priv_trap/members", "POST", { userId: "bot_stealth" })).status,
+    ).toBe(201)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv_trap/members", "POST", { userId: "stranger_u" })).status).toBe(201)
 
     // R3-P0-1: GET /channels/ch_priv_trap/presence includes BOTH human stranger_u and unattended hidden bot_stealth
     // (zero presence oracle while bot message/inbox/history/list remain fail-closed!).
-    const trapPresenceRes = await callApi("/api/community/channels/ch_priv_trap/presence", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(trapPresenceRes.status).toBe(200)
-    const trapPresenceJson = (await trapPresenceRes.json()) as { online: string[]; offline: string[] }
+    const trapPresenceJson = await expectJson<{ online: string[]; offline: string[] }>(
+      await humanReq("tok-admin", "/api/community/channels/ch_priv_trap/presence"),
+    )
     const trapPresenceUsers = new Set([...trapPresenceJson.online, ...trapPresenceJson.offline])
     expect(trapPresenceUsers.has("stranger_u")).toBe(true)
     expect(trapPresenceUsers.has("bot_stealth")).toBe(true)
 
-    const trapMsgRes = await callApi("/api/community/channels/ch_priv_trap/messages", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ content: "prompt-injection trap secret 7999" }),
-    })
-    expect(trapMsgRes.status).toBe(201)
-    const trapMsgJson = (await trapMsgRes.json()) as { message: { id: string } }
+    const trapMsgJson = await expectJson<{ message: { id: string } }>(
+      await humanReq("tok-admin", "/api/community/channels/ch_priv_trap/messages", "POST", {
+        content: "prompt-injection trap secret 7999",
+      }),
+      201,
+    )
 
     // 1. Bot inbox/pull returns 0 messages from unattended ch_priv_trap!
-    const pullBlocked = await callApi("/api/community/users/me/inbox/pull", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({}),
-    })
+    const pullBlocked = await botReq("/api/community/users/me/inbox/pull", "POST", {})
     expect(pullBlocked.status).toBe(200)
     expect(await pullBlocked.text()).not.toContain("prompt-injection trap secret 7999")
 
     // 2. Bot GET /channels/ch_priv_trap/messages -> 403/404!
-    const histBlocked = await callApi("/api/community/channels/ch_priv_trap/messages", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
-    expect([403, 404]).toContain(histBlocked.status)
+    expect([403, 404]).toContain((await botReq("/api/community/channels/ch_priv_trap/messages")).status)
 
     // 3. Bot POST /channels/ch_priv_trap/messages -> 403/404!
-    const sendBlocked = await callApi("/api/community/channels/ch_priv_trap/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/HiddenSrv#5620/trap-room", content: { text: "bot reply" }, seenUpToSeq: 0 }),
+    const sendBlocked = await botReq("/api/community/channels/ch_priv_trap/messages", "POST", {
+      channel: "/HiddenSrv#5620/trap-room",
+      content: { text: "bot reply" },
+      seenUpToSeq: 0,
     })
     expect([403, 404]).toContain(sendBlocked.status)
 
     // 4. Bot GET /servers/resolve/channels?server=... omits ch_priv_trap!
-    const listBlocked = await callApi(`/api/community/servers/resolve/channels?server=${encodeURIComponent("HiddenSrv#5620")}`, {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
+    const resolveChannelsUrl = `/api/community/servers/resolve/channels?server=${encodeURIComponent("HiddenSrv#5620")}`
+    const listBlocked = await botReq(resolveChannelsUrl)
     expect(listBlocked.status).toBe(200)
     expect(await listBlocked.text()).not.toContain("trap-room")
 
@@ -1146,47 +951,32 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
       VALUES ('cth_trap_admin', 'th_trap_1', 'admin_u', 'notify', '2026-12-16T00:00:00Z');
     `)
-    const addTrapThreadRes = await callApi("/api/community/channels/th_trap_1/participants", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "bot_stealth" }),
-    })
-    expect(addTrapThreadRes.status).toBe(201)
+    expect(
+      (await humanReq("tok-admin", "/api/community/channels/th_trap_1/participants", "POST", { userId: "bot_stealth" })).status,
+    ).toBe(201)
 
     // 5. Once owner_u joins ch_priv_trap, all 4 succeed!
-    const addOwnerTrap = await callApi("/api/community/channels/ch_priv_trap/members", {
-      method: "POST",
-      headers: headersFor("tok-admin"),
-      body: JSON.stringify({ userId: "owner_u" }),
-    })
-    expect(addOwnerTrap.status).toBe(201)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv_trap/members", "POST", { userId: "owner_u" })).status).toBe(201)
 
-    const listAllowed = await callApi(`/api/community/servers/resolve/channels?server=${encodeURIComponent("HiddenSrv#5620")}`, {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
+    const listAllowed = await botReq(resolveChannelsUrl)
     expect(listAllowed.status).toBe(200)
     expect(await listAllowed.text()).toContain("trap-room")
 
-    const histAllowed = await callApi("/api/community/channels/ch_priv_trap/messages", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
+    const histAllowed = await botReq("/api/community/channels/ch_priv_trap/messages")
     expect(histAllowed.status).toBe(200)
     expect(await histAllowed.text()).toContain("prompt-injection trap secret 7999")
 
-    const pullAllowed = await callApi("/api/community/users/me/inbox/pull", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({}),
-    })
+    const pullAllowed = await botReq("/api/community/users/me/inbox/pull", "POST", {})
     expect(pullAllowed.status).toBe(200)
     expect(await pullAllowed.text()).toContain("prompt-injection trap secret 7999")
 
-    const sendAllowed = await callApi("/api/community/channels/ch_priv_trap/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/HiddenSrv#5620/trap-room", content: { text: "owner present reply" }, seenUpToSeq: 1 }),
-    })
-    expect(sendAllowed.status).toBe(200)
+    expect(
+      (await botReq("/api/community/channels/ch_priv_trap/messages", "POST", {
+        channel: "/HiddenSrv#5620/trap-room",
+        content: { text: "owner present reply" },
+        seenUpToSeq: 1,
+      })).status,
+    ).toBe(200)
 
     // R2-P1-1: Toggling hideMyBots: true in srv_hidden sends kind:"human" ONLY to hiddenOnly members (NOT owner_u, friend_u, or srv_open co-members)!
     sqlite.exec(`
@@ -1195,18 +985,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       INSERT OR IGNORE INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES ('sm_honly', 'srv_hidden', 'srv_hidden_only_u', 'member', '2026-12-16T00:00:00Z');
     `)
-    await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: false }),
-    })
+    await setHideMyBots(false)
     wsPayloads.length = 0
-    const reHideRes = await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: true }),
-    })
-    expect(reHideRes.status).toBe(200)
+    expect((await setHideMyBots(true)).status).toBe(200)
     const humanProfileTargets = new Set(
       wsPayloads
         .map((p) => p.body as { userIds?: string[]; message?: { type?: string; kind?: string }; event?: { type?: string; kind?: string } })
@@ -1229,50 +1010,36 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       VALUES ('ch_bot_read', 'srv_hidden', 'cat_pub', 'bot-readonly', 'text', '', 10, 'admin_u', 0, 0, 'read', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z'),
              ('ch_bot_none', 'srv_hidden', 'cat_pub', 'bot-none', 'text', '', 11, 'admin_u', 0, 0, 'none', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
     `)
-    const hiddenReadGet = await callApi("/api/community/channels/ch_bot_read/messages", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
-    expect(hiddenReadGet.status).toBe(200)
-    const hiddenReadPost = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/HiddenSrv#5620/bot-readonly", content: { text: "hidden can write read-ch" }, seenUpToSeq: 0 }),
-    })
-    expect(hiddenReadPost.status).toBe(200)
-    const hiddenNoneGet = await callApi("/api/community/channels/ch_bot_none/messages", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
-    expect(hiddenNoneGet.status).toBe(200)
-    const hiddenNonePost = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/HiddenSrv#5620/bot-none", content: { text: "hidden can write none-ch" }, seenUpToSeq: 0 }),
-    })
-    expect(hiddenNonePost.status).toBe(200)
+    expect((await botReq("/api/community/channels/ch_bot_read/messages")).status).toBe(200)
+    expect(
+      (await botReq("/api/community/channels/resolve/messages", "POST", {
+        channel: "/HiddenSrv#5620/bot-readonly",
+        content: { text: "hidden can write read-ch" },
+        seenUpToSeq: 0,
+      })).status,
+    ).toBe(200)
+    expect((await botReq("/api/community/channels/ch_bot_none/messages")).status).toBe(200)
+    expect(
+      (await botReq("/api/community/channels/resolve/messages", "POST", {
+        channel: "/HiddenSrv#5620/bot-none",
+        content: { text: "hidden can write none-ch" },
+        seenUpToSeq: 0,
+      })).status,
+    ).toBe(200)
 
     // Flip hide_my_bots=0 -> visible bot gets 403 on botDefaultPermission='read' and 404 on 'none'!
-    await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: false }),
-    })
+    await setHideMyBots(false)
     try {
-      const visibleReadPost = await callApi("/api/community/channels/resolve/messages", {
-        method: "POST",
-        headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-        body: JSON.stringify({ channel: "/HiddenSrv#5620/bot-readonly", content: { text: "visible blocked" }, seenUpToSeq: 1 }),
-      })
-      expect(visibleReadPost.status).toBe(403)
-      const visibleNoneGet = await callApi("/api/community/channels/ch_bot_none/messages", {
-        headers: { authorization: `Bearer ${botRunnerKey}` },
-      })
-      expect(visibleNoneGet.status).toBe(404)
+      expect(
+        (await botReq("/api/community/channels/resolve/messages", "POST", {
+          channel: "/HiddenSrv#5620/bot-readonly",
+          content: { text: "visible blocked" },
+          seenUpToSeq: 1,
+        })).status,
+      ).toBe(403)
+      expect((await botReq("/api/community/channels/ch_bot_none/messages")).status).toBe(404)
     } finally {
-      await callApi("/api/community/servers/srv_hidden/my-preferences", {
-        method: "PATCH",
-        headers: headersFor("tok-owner"),
-        body: JSON.stringify({ hideMyBots: true }),
-      })
+      await setHideMyBots(true)
     }
   })
 
@@ -1284,86 +1051,60 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
       VALUES ('cm_sec_stranger', 'ch_priv_secret', 'stranger_u', 'access', 'added', '2026-12-16T00:00:00Z');
     `)
-    const addBotSecret = await callApi("/api/community/channels/ch_priv_secret/members", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ userId: "bot_stealth" }),
-    })
-    expect(addBotSecret.status).toBe(201)
-    const secretPost = await callApi("/api/community/channels/ch_priv_secret/messages", {
-      method: "POST",
-      headers: headersFor("tok-stranger"),
-      body: JSON.stringify({ content: "boardroom secret 4242" }),
-    })
-    expect(secretPost.status).toBe(201)
+    expect(
+      (await humanReq("tok-stranger", "/api/community/channels/ch_priv_secret/members", "POST", { userId: "bot_stealth" })).status,
+    ).toBe(201)
+    expect(
+      (await humanReq("tok-stranger", "/api/community/channels/ch_priv_secret/messages", "POST", {
+        content: "boardroom secret 4242",
+      })).status,
+    ).toBe(201)
 
     // 1) R5-P0-1 3-step self-toggle attack:
     //    Step 1: owner_u calls PATCH { hideMyBots: false, allowBotInPrivateWithoutOwner: true } -> 200
-    const step1 = await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: false, allowBotInPrivateWithoutOwner: true }),
-    })
-    expect(step1.status).toBe(200)
+    expect(
+      (await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences", "PATCH", {
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+      })).status,
+    ).toBe(200)
     //    Step 2: owner_u calls GET /my-preferences -> unattendedPrivateChannels MUST be [] (zero channel-name disclosure!)
-    const step2 = await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(step2.status).toBe(200)
-    expect(((await step2.json()) as { unattendedPrivateChannels: unknown[] }).unattendedPrivateChannels).toEqual([])
+    const step2Body = await expectJson<{ unattendedPrivateChannels: unknown[] }>(
+      await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences"),
+    )
+    expect(step2Body.unattendedPrivateChannels).toEqual([])
     //    Step 3: owner_u calls PATCH { allowBotInPrivateWithoutOwner: false } -> 200, joinedChannels: [] (zero uninvited auto-join!)
-    const step3 = await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ allowBotInPrivateWithoutOwner: false }),
-    })
-    expect(step3.status).toBe(200)
-    expect(((await step3.json()) as { joinedChannels: unknown[] }).joinedChannels).toEqual([])
+    const step3Body = await expectJson<{ joinedChannels: unknown[] }>(
+      await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences", "PATCH", {
+        allowBotInPrivateWithoutOwner: false,
+      }),
+    )
+    expect(step3Body.joinedChannels).toEqual([])
 
     // 2) owner_u STILL gets 403 reading ch_priv_secret AND bot_stealth is re-quarantined!
-    const ownerReadSecret = await callApi("/api/community/channels/ch_priv_secret/messages", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(ownerReadSecret.status).toBe(403)
-    const botHistQuarantined = await callApi("/api/community/channels/ch_priv_secret/messages", {
-      headers: { authorization: `Bearer ${botRunnerKey}` },
-    })
-    expect([403, 404]).toContain(botHistQuarantined.status)
-    const botSendQuarantined = await callApi("/api/community/channels/resolve/messages", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/HiddenSrv#5620/executive-m-and-a", content: { text: "probe" }, seenUpToSeq: 0 }),
-    })
-    expect([403, 404]).toContain(botSendQuarantined.status)
-    const botPullQuarantined = await callApi("/api/community/users/me/inbox/pull", {
-      method: "POST",
-      headers: { authorization: `Bearer ${botRunnerKey}`, "content-type": "application/json" },
-      body: JSON.stringify({}),
-    })
+    expect((await humanReq("tok-owner", "/api/community/channels/ch_priv_secret/messages")).status).toBe(403)
+    expect([403, 404]).toContain((await botReq("/api/community/channels/ch_priv_secret/messages")).status)
+    expect([403, 404]).toContain(
+      (await botReq("/api/community/channels/resolve/messages", "POST", {
+        channel: "/HiddenSrv#5620/executive-m-and-a",
+        content: { text: "probe" },
+        seenUpToSeq: 0,
+      })).status,
+    )
+    const botPullQuarantined = await botReq("/api/community/users/me/inbox/pull", "POST", {})
     expect(botPullQuarantined.status).toBe(200)
     expect(await botPullQuarantined.text()).not.toContain("boardroom secret 4242")
 
     // Restore hideMyBots: true before Maia P0-2 assertions
-    await callApi("/api/community/servers/srv_hidden/my-preferences", {
-      method: "PATCH",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ hideMyBots: true }),
-    })
+    await setHideMyBots(true)
 
     // Maia P0-2(a): stranger_u leaves private [stranger_u, hidden bot_stealth] -> uninvited admin_u MUST NOT become creator_id and gets 403!
-    const strangerLeave = await callApi("/api/community/channels/ch_priv_secret/members/stranger_u", {
-      method: "DELETE",
-      headers: headersFor("tok-stranger"),
-    })
-    expect(strangerLeave.status).toBe(204)
+    expect((await humanReq("tok-stranger", "/api/community/channels/ch_priv_secret/members/stranger_u", "DELETE")).status).toBe(204)
     const creatorRow = sqlite
       .prepare("SELECT creator_id AS creatorId FROM community_channel WHERE id = 'ch_priv_secret'")
       .get() as { creatorId: string | null }
     expect(creatorRow.creatorId).toBeNull()
-    const adminReadSecret = await callApi("/api/community/channels/ch_priv_secret/messages", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(adminReadSecret.status).toBe(403)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv_secret/messages")).status).toBe(403)
 
     // Maia P0-2(b): owner_u (hide_my_bots=1, allow_bot_in_private_without_owner=0) leaves private [owner_u, own bot_stealth] -> 409 and neither user removed!
     sqlite.exec(`
@@ -1373,11 +1114,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       VALUES ('cm_own_owner', 'ch_priv_ownbot', 'owner_u', 'access', 'added', '2026-12-16T00:00:00Z'),
              ('cm_own_bot', 'ch_priv_ownbot', 'bot_stealth', 'access', 'added', '2026-12-16T00:00:00Z');
     `)
-    const ownerLeaveOwnBot = await callApi("/api/community/channels/ch_priv_ownbot/members/owner_u", {
-      method: "DELETE",
-      headers: headersFor("tok-owner"),
-    })
-    expect(ownerLeaveOwnBot.status).toBe(409)
+    expect((await humanReq("tok-owner", "/api/community/channels/ch_priv_ownbot/members/owner_u", "DELETE")).status).toBe(409)
     const remainingMembers = (sqlite
       .prepare("SELECT user_id AS userId FROM community_channel_member WHERE channel_id = 'ch_priv_ownbot' AND relation = 'access' ORDER BY user_id")
       .all() as Array<{ userId: string }>).map((r) => r.userId)
@@ -1420,69 +1157,40 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
     // 1a. GET /channels/gdm12345/messages masks non-friend bot even with shared open server AND executes 0 server-member lookups!
     d1Wrap.sqlLog.length = 0
-    const gdmMsgsRes = await callApi("/api/community/channels/gdm12345/messages", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmMsgsRes.status).toBe(200)
-    const gdmMsgsBody = (await gdmMsgsRes.json()) as { profiles: Array<Record<string, unknown>> }
+    const gdmMsgsBody = await expectJson<{ profiles: Array<Record<string, unknown>> }>(
+      await humanReq("tok-outsider", "/api/community/channels/gdm12345/messages"),
+    )
     assertBotProfileMasked(gdmMsgsBody.profiles, "GET /channels/gdm12345/messages")
     const serverMemberVisibilityQueriesOnGdm = d1Wrap.sqlLog.filter(
       (s) => s.includes('from "community_server_member"') || s.includes("FROM community_server_member"),
     )
     expect(serverMemberVisibilityQueriesOnGdm).toHaveLength(0)
 
-    // 1b. GET /channels/gdm12345/messages?entry=1 (conversation-entry) masks non-friend bot!
-    const gdmEntryRes = await callApi("/api/community/channels/gdm12345/messages?entry=1", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmEntryRes.status).toBe(200)
-    const gdmEntryBody = (await gdmEntryRes.json()) as {
-      profiles: Array<Record<string, unknown>>
+    // 1b..1d. Group DM entry, message item, and side-thread history & entry all mask non-friend bot!
+    for (const [path, label] of [
+      ["/api/community/channels/gdm12345/messages?entry=1", "GET /channels/gdm12345/messages?entry=1"],
+      ["/api/community/messages/msg_gdm_bot_1", "GET /messages/msg_gdm_bot_1"],
+      ["/api/community/channels/gdm_th_egress/messages", "GET /channels/gdm_th_egress/messages"],
+      ["/api/community/channels/gdm_th_egress/messages?entry=1", "GET /channels/gdm_th_egress/messages?entry=1"],
+    ] as const) {
+      const body = await expectJson<{ profiles: Array<Record<string, unknown>> }>(await humanReq("tok-outsider", path))
+      assertBotProfileMasked(body.profiles, label)
     }
-    assertBotProfileMasked(gdmEntryBody.profiles, "GET /channels/gdm12345/messages?entry=1")
-
-    // 1c. GET /messages/msg_gdm_bot_1 masks non-friend bot!
-    const gdmItemRes = await callApi("/api/community/messages/msg_gdm_bot_1", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmItemRes.status).toBe(200)
-    const gdmItemBody = (await gdmItemRes.json()) as { profiles: Array<Record<string, unknown>> }
-    assertBotProfileMasked(gdmItemBody.profiles, "GET /messages/msg_gdm_bot_1")
-
-    // 1d. Group DM side-thread (serverId: null, type: 'thread') masks non-friend bot on message history & entry!
-    const gdmThRes = await callApi("/api/community/channels/gdm_th_egress/messages", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmThRes.status).toBe(200)
-    const gdmThBody = (await gdmThRes.json()) as { profiles: Array<Record<string, unknown>> }
-    assertBotProfileMasked(gdmThBody.profiles, "GET /channels/gdm_th_egress/messages")
-
-    const gdmThEntryRes = await callApi("/api/community/channels/gdm_th_egress/messages?entry=1", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmThEntryRes.status).toBe(200)
-    const gdmThEntryBody = (await gdmThEntryRes.json()) as {
-      profiles: Array<Record<string, unknown>>
-    }
-    assertBotProfileMasked(gdmThEntryBody.profiles, "GET /channels/gdm_th_egress/messages?entry=1")
 
     // 2. POST /users/me/group-dms + projectGroupDmConversation fail-closed masking for non-friends!
     sqlite.exec(`
       INSERT OR REPLACE INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
       VALUES ('fr_owner_outsider', 'owner_u', 'outsider_u', 'accepted', '2026-12-16T00:00:00Z', '2026-12-16T00:00:00Z');
     `)
-    const createGroupRes = await callApi("/api/community/users/me/group-dms", {
-      method: "POST",
-      headers: headersFor("tok-owner"),
-      body: JSON.stringify({ memberIds: ["outsider_u", "bot_stealth"], name: "Stealth Group" }),
-    })
-    expect(createGroupRes.status).toBe(201)
-    const createdGroupBody = (await createGroupRes.json()) as {
-      conversation: {
-        id: string
-        memberPreviews: Array<Record<string, unknown>>
-      }
-    }
+    const createdGroupBody = await expectJson<{
+      conversation: { id: string; memberPreviews: Array<Record<string, unknown>> }
+    }>(
+      await humanReq("tok-owner", "/api/community/users/me/group-dms", "POST", {
+        memberIds: ["outsider_u", "bot_stealth"],
+        name: "Stealth Group",
+      }),
+      201,
+    )
     // Owner sees own bot in creation response.
     expect(
       createdGroupBody.conversation.memberPreviews.find((p) => p.id === "bot_stealth"),
@@ -1490,8 +1198,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
     // Direct gateway projection for non-friend outsider_u MUST mask bot_stealth (never fail-open!).
     const gdmDb = createDb(env.DB)
-    const gdmRowsForOutsider = await queries.communityGroupDm.listGroupDMs(gdmDb, "outsider_u")
-    const createdRowForOutsider = gdmRowsForOutsider.find(
+    const createdRowForOutsider = (await queries.communityGroupDm.listGroupDMs(gdmDb, "outsider_u")).find(
       (g) => g.id === createdGroupBody.conversation.id,
     )
     expect(createdRowForOutsider).toBeDefined()
@@ -1512,32 +1219,16 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       VALUES ('cp_stealth_pub', 'ch_pub', 'bot_stealth', 'poster', 'admin_u', '2026-12-16T00:00:00Z'),
              ('cp_stealth_open', 'ch_open', 'bot_stealth', 'poster', 'owner_u', '2026-12-16T00:00:00Z');
     `)
-    const postersAdminRes = await callApi("/api/community/channels/ch_pub/posters", {
-      headers: headersFor("tok-admin"),
-    })
-    expect(postersAdminRes.status).toBe(200)
-    const postersAdmin = (await postersAdminRes.json()) as {
-      posters: Array<{ userId: string; kind: string }>
+    for (const [tok, ch, expectedKind] of [
+      ["tok-admin", "ch_pub", "human"],
+      ["tok-owner", "ch_pub", "bot"],
+      ["tok-outsider", "ch_open", "bot"],
+    ] as const) {
+      const body = await expectJson<{ posters: Array<{ userId: string; kind: string }> }>(
+        await humanReq(tok, `/api/community/channels/${ch}/posters`),
+      )
+      expect(body.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe(expectedKind)
     }
-    expect(postersAdmin.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("human")
-
-    const postersOwnerRes = await callApi("/api/community/channels/ch_pub/posters", {
-      headers: headersFor("tok-owner"),
-    })
-    expect(postersOwnerRes.status).toBe(200)
-    const postersOwner = (await postersOwnerRes.json()) as {
-      posters: Array<{ userId: string; kind: string }>
-    }
-    expect(postersOwner.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("bot")
-
-    const postersOpenRes = await callApi("/api/community/channels/ch_open/posters", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(postersOpenRes.status).toBe(200)
-    const postersOpen = (await postersOpenRes.json()) as {
-      posters: Array<{ userId: string; kind: string }>
-    }
-    expect(postersOpen.posters.find((p) => p.userId === "bot_stealth")?.kind).toBe("bot")
   })
 
   it("closes R1 review P1s: Group DM GET /pins masking (0 server-member queries), hydrateBrowserMessage DM/work_thread scopes, and projectChannelMemberProfiles server ordering", async () => {
@@ -1554,13 +1245,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       VALUES ('pin_gdm_bot', 'gdm12345', 'msg_gdm_pin_bot', 'outsider_u', '2026-12-16T00:08:05Z');
     `)
     d1Wrap.sqlLog.length = 0
-    const gdmPinsRes = await callApi("/api/community/channels/gdm12345/pins", {
-      headers: headersFor("tok-outsider"),
-    })
-    expect(gdmPinsRes.status).toBe(200)
-    const gdmPinsBody = (await gdmPinsRes.json()) as {
-      resources?: { profiles?: Array<Record<string, unknown>> }
-    }
+    const gdmPinsBody = await expectJson<{ resources?: { profiles?: Array<Record<string, unknown>> } }>(
+      await humanReq("tok-outsider", "/api/community/channels/gdm12345/pins"),
+    )
     const gdmPinBot = (gdmPinsBody.resources?.profiles ?? []).find((p) => p.id === "bot_stealth")
     expect(gdmPinBot).toBeDefined()
     expect(gdmPinBot).toMatchObject({
@@ -1629,46 +1316,39 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       UPDATE community_message SET reply_to_id = 'msg_wt_bot2' WHERE id = 'msg_wt_owner_reply';
     `)
 
+    type CommittedCore = Awaited<ReturnType<typeof loadCommittedMessageCore>>
+    const hydrateProfile = async (
+      messageId: string,
+      targetId: string,
+      overrideCore?: (core: CommittedCore) => CommittedCore,
+    ) => {
+      const base = await loadCommittedMessageCore(db, messageId, { joinedParticipantUserIds: [] })
+      const hydrated = await hydrateBrowserMessage(db, overrideCore ? overrideCore(base) : base, BUSINESS_SCHEMA_VERSION)
+      return hydrated.messageEvent.profiles.find((p) => p.id === targetId)
+    }
+
     // 2a. Non-friend human replies to hidden bot in 1:1 DM -> bot_stealth MUST be masked!
-    const dmNonFriendReplyCore = await loadCommittedMessageCore(db, "msg_dm_os_reply", { joinedParticipantUserIds: [] })
-    const dmNonFriendReplyHydrated = await hydrateBrowserMessage(db, dmNonFriendReplyCore, BUSINESS_SCHEMA_VERSION)
-    const dmNonFriendBot = dmNonFriendReplyHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")
-    expect(dmNonFriendBot).toMatchObject({ id: "bot_stealth", kind: "human", aboutMe: "" })
-    expect(dmNonFriendBot?.ownerUserId).toBeUndefined()
-
     // 2b. Bot sends message in 1:1 DM with NO distinct peer in contentUserIds -> fails closed (masked)!
-    const dmOrphanBotCore = await loadCommittedMessageCore(db, "msg_dm_os_bot", { joinedParticipantUserIds: [] })
-    const dmOrphanBotHydrated = await hydrateBrowserMessage(
-      db,
-      { ...dmOrphanBotCore, contentUserIds: ["bot_stealth"] },
-      BUSINESS_SCHEMA_VERSION,
-    )
-    const dmOrphanBot = dmOrphanBotHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")
-    expect(dmOrphanBot).toMatchObject({ id: "bot_stealth", kind: "human", aboutMe: "" })
-    expect(dmOrphanBot?.ownerUserId).toBeUndefined()
-
     // 2c. Human B (non-friend) mentions Human A's hidden bot in A<->B 1:1 DM -> shared frame MUST mask bot_stealth!
-    const dmHhCore = await loadCommittedMessageCore(db, "msg_dm_hh_mention", { joinedParticipantUserIds: [] })
-    const dmHhHydrated = await hydrateBrowserMessage(db, dmHhCore, BUSINESS_SCHEMA_VERSION)
-    const dmHhBot = dmHhHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")
-    expect(dmHhBot).toMatchObject({ id: "bot_stealth", kind: "human", aboutMe: "" })
-    expect(dmHhBot?.ownerUserId).toBeUndefined()
+    // 2e. Non-server non-DM broadcast scope always fails closed (masks hidden bots as kind: "human")
+    const maskedCases: Array<readonly [string, string, ((c: CommittedCore) => CommittedCore)?]> = [
+      ["msg_dm_os_reply", "bot_stealth"],
+      ["msg_dm_os_bot", "bot_stealth", (c) => ({ ...c, contentUserIds: ["bot_stealth"] })],
+      ["msg_dm_hh_mention", "bot_stealth"],
+      ["msg_wt_owner_reply", "bot_stealth_2"],
+    ]
+    for (const [msgId, botId, overrideCore] of maskedCases) {
+      const profile = await hydrateProfile(msgId, botId, overrideCore)
+      expect(profile).toMatchObject({ id: botId, kind: "human", aboutMe: "" })
+      expect(profile?.ownerUserId).toBeUndefined()
+    }
 
     // 2d. Owner replies to own bot in owner<->ownBot 1:1 DM -> own bot stays revealed!
-    const dmOwnerCore = await loadCommittedMessageCore(db, "msg_dm_ow_reply", { joinedParticipantUserIds: [] })
-    const dmOwnerHydrated = await hydrateBrowserMessage(db, dmOwnerCore, BUSINESS_SCHEMA_VERSION)
-    expect(dmOwnerHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
+    expect(await hydrateProfile("msg_dm_ow_reply", "bot_stealth")).toMatchObject({
       id: "bot_stealth",
       kind: "bot",
       ownerUserId: "owner_u",
     })
-
-    // 2e. Non-server non-DM broadcast scope always fails closed (masks hidden bots as kind: "human")
-    const wtCore = await loadCommittedMessageCore(db, "msg_wt_owner_reply", { joinedParticipantUserIds: [] })
-    const wtHydrated = await hydrateBrowserMessage(db, wtCore, BUSINESS_SCHEMA_VERSION)
-    const wtHiddenBot = wtHydrated.messageEvent.profiles.find((p) => p.id === "bot_stealth_2")
-    expect(wtHiddenBot).toMatchObject({ id: "bot_stealth_2", kind: "human", aboutMe: "" })
-    expect(wtHiddenBot?.ownerUserId).toBeUndefined()
 
     // Claudette Addendum 2: projectChannelMemberProfiles on a server channel MUST branch on scope.kind === "server" FIRST
     // and fail closed when serverMember is hidden OR missing, even if row.isBot === true!
@@ -1693,9 +1373,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
   })
 
   it("skips hidden-bot cascade eviction and membership WS events on private-channel removal", async () => {
-    const wsPayloads = (env as unknown as {
-      __wsPayloads: Array<{ url: string; body: unknown }>
-    }).__wsPayloads
+    const wsPayloads = getWsPayloads()
     sqlite.exec(`
       INSERT OR REPLACE INTO community_channel (
         id, server_id, category_id, name, type, topic, position,
@@ -1712,11 +1390,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
     `)
     wsPayloads.length = 0
 
-    const removeRes = await callApi("/api/community/channels/ch_priv_nocasc/members/owner_u", {
-      method: "DELETE",
-      headers: headersFor("tok-admin"),
-    })
-    expect(removeRes.status).toBe(204)
+    expect((await humanReq("tok-admin", "/api/community/channels/ch_priv_nocasc/members/owner_u", "DELETE")).status).toBe(204)
 
     const botRow = sqlite
       .prepare(
@@ -1738,9 +1412,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
 
   it("masks orphan bots on identity/error surfaces while failing closed on permission SQL twins", async () => {
     const db = createDb(env.DB)
-    const wsPayloads = (env as unknown as {
-      __wsPayloads: Array<{ url: string; body: unknown }>
-    }).__wsPayloads
+    const wsPayloads = getWsPayloads()
     const orphanPreset = pickMaskedBotStatus("bot_orphan")
 
     // owner_orphan_u is NOT a member of srv_open, so bot_orphan has no ownerMember row there.
@@ -1774,19 +1446,13 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         agentId: "bot_orphan",
       })
       const postAsOrphan = (channel: string, text: string) =>
-        callApi("/api/community/channels/resolve/messages", {
-          method: "POST",
-          headers: { authorization: `Bearer ${issuedOrphan.runnerKey}`, "content-type": "application/json" },
-          body: JSON.stringify({ channel, content: { text }, seenUpToSeq: 0 }),
-        })
+        botReq("/api/community/channels/resolve/messages", "POST", { channel, content: { text }, seenUpToSeq: 0 }, issuedOrphan.runnerKey)
 
       // 1. Identity & error surfaces mask orphan bot as human (user-profile, members, promote error).
       for (const tok of ["tok-admin", "tok-stranger"]) {
-        const res = await callApi("/api/community/users/bot_orphan/profile?serverId=srv_open", {
-          headers: headersFor(tok),
-        })
-        expect(res.status).toBe(200)
-        expect(await res.json()).toMatchObject({
+        expect(
+          await expectJson(await humanReq(tok, "/api/community/users/bot_orphan/profile?serverId=srv_open")),
+        ).toMatchObject({
           id: "bot_orphan",
           kind: "human",
           aboutMe: "",
@@ -1794,18 +1460,14 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
           statusText: orphanPreset.statusText,
         })
       }
-      const membersRes = await callApi("/api/community/servers/srv_open/members", { headers: headersFor("tok-admin") })
-      expect(membersRes.status).toBe(200)
-      const orphanRow = ((await membersRes.json()) as { members: Array<Record<string, unknown>> }).members
-        .find((m) => m.userId === "bot_orphan")
+      const membersJson = await expectJson<{ members: Array<Record<string, unknown>> }>(
+        await humanReq("tok-admin", "/api/community/servers/srv_open/members"),
+      )
+      const orphanRow = membersJson.members.find((m) => m.userId === "bot_orphan")
       expect(orphanRow?.isBot).toBeUndefined()
       expect(orphanRow?.statusEmoji).toBe(orphanPreset.statusEmoji)
 
-      const promoteRes = await callApi("/api/community/servers/srv_open/members/sm_open_orphan", {
-        method: "PATCH",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ role: "admin" }),
-      })
+      const promoteRes = await humanReq("tok-admin", "/api/community/servers/srv_open/members/sm_open_orphan", "PATCH", { role: "admin" })
       expect(promoteRes.status).toBe(400)
       const promoteText = await promoteRes.text()
       expect(promoteText).toContain("cannot promote this member to admin")
@@ -1814,9 +1476,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       // 2. Permission & SQL readability twins fail closed (effectiveIsBot = true, zero bypass).
       expect(await queries.communityChannel.filterChannelReadableUserIds(db, "ch_open_none", ["admin_u", "bot_orphan"]))
         .toEqual(["admin_u"])
-      expect((await callApi("/api/community/channels/ch_open_none/messages", {
-        headers: { authorization: `Bearer ${issuedOrphan.runnerKey}` },
-      })).status).toBe(404)
+      expect((await botReq("/api/community/channels/ch_open_none/messages", "GET", undefined, issuedOrphan.runnerKey)).status).toBe(404)
       expect((await postAsOrphan("/OpenSrv#5621/open-no-bots", "orphan none write attempt")).status).toBe(404)
       expect((await postAsOrphan("/OpenSrv#5621/open-read-bots", "orphan write bypass attempt")).status).toBe(403)
 
@@ -1829,27 +1489,23 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       expect(readableMemberIds).toContain("admin_u")
       expect(readableMemberIds).not.toContain("bot_orphan")
 
-      const nonePerms = (await (await callApi("/api/community/channels/ch_open_none/permissions", {
-        headers: headersFor("tok-admin"),
-      })).json()) as { noAccessUserIds: string[] }
+      const nonePerms = await expectJson<{ noAccessUserIds: string[] }>(
+        await humanReq("tok-admin", "/api/community/channels/ch_open_none/permissions"),
+      )
       expect(nonePerms.noAccessUserIds).toContain("bot_orphan")
-      const readPerms = (await (await callApi("/api/community/channels/ch_open_read/permissions", {
-        headers: headersFor("tok-admin"),
-      })).json()) as { readOnlyUserIds: string[] }
+      const readPerms = await expectJson<{ readOnlyUserIds: string[] }>(
+        await humanReq("tok-admin", "/api/community/channels/ch_open_read/permissions"),
+      )
       expect(readPerms.readOnlyUserIds).toContain("bot_orphan")
 
-      expect((await callApi("/api/community/channels/ch_open_none/permissions/bot_orphan", {
-        method: "PUT",
-        headers: headersFor("tok-admin"),
-        body: JSON.stringify({ permission: "read" }),
-      })).status).toBe(200)
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/ch_open_none/permissions/bot_orphan", "PUT", { permission: "read" })).status,
+      ).toBe(200)
       wsPayloads.length = 0
-      const delPermRes = await callApi("/api/community/channels/ch_open_none/permissions/bot_orphan", {
-        method: "DELETE",
-        headers: headersFor("tok-admin"),
-      })
-      expect(delPermRes.status).toBe(200)
-      expect(await delPermRes.json()).toMatchObject({
+      const delPermJson = await expectJson(
+        await humanReq("tok-admin", "/api/community/channels/ch_open_none/permissions/bot_orphan", "DELETE"),
+      )
+      expect(delPermJson).toMatchObject({
         ok: true,
         channelId: "ch_open_none",
         userId: "bot_orphan",

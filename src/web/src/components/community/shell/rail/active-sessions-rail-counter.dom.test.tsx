@@ -168,44 +168,66 @@ function makeSnapshot(overrides: Partial<ActiveSessionsSnapshot> = {}): ActiveSe
   }
 }
 
+function makeBotEntry(
+  botId: string,
+  state: OwnedBotRuntimeEntry["state"] = "working",
+  clones: BotCloneSummary[] = [],
+  online = state !== "offline",
+): [string, OwnedBotRuntimeEntry] {
+  return [botId, { botId, machineId: "m-1", online, state, clones }]
+}
+
+function makeProfile(id: string, name: string, extra?: Partial<CommunityProfile>): [string, CommunityProfile] {
+  return [id, { id, name, presence: "online", ...extra }]
+}
+
+function makeBotClient(bots: Array<{ id: string }>) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+    bots: bots.map(({ id }) => ({
+      id,
+      machineId: "m1",
+      runtime: "claude",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+      isActive: true,
+    })),
+  })
+  return client
+}
+
 describe("active-sessions-model", () => {
   it("classifies heat tiers, 9-20 combo bands, continuous 9-20+ ascent, and formats 99+ cap", () => {
-    expect(resolveActiveSessionsHeatTier(1)).toBe("warm")
-    expect(resolveActiveSessionsHeatTier(3)).toBe("warm")
-    expect(resolveActiveSessionsHeatTier(4)).toBe("charged")
-    expect(resolveActiveSessionsHeatTier(8)).toBe("charged")
-    expect(resolveActiveSessionsHeatTier(9)).toBe("astral")
-    expect(resolveActiveSessionsHeatTier(19)).toBe("astral")
-    expect(resolveActiveSessionsHeatTier(20)).toBe("liftoff")
-    expect(resolveActiveSessionsHeatTier(104)).toBe("liftoff")
-
-    expect(resolveActiveSessionsComboBand(2)).toBe("calm")
-    expect(resolveActiveSessionsComboBand(4)).toBe("charged")
-    expect(resolveActiveSessionsComboBand(8)).toBe("charged")
-    expect(resolveActiveSessionsComboBand(9)).toBe("ignition")
-    expect(resolveActiveSessionsComboBand(11)).toBe("ignition")
-    expect(resolveActiveSessionsComboBand(12)).toBe("solar")
-    expect(resolveActiveSessionsComboBand(14)).toBe("solar")
-    expect(resolveActiveSessionsComboBand(15)).toBe("surge")
-    expect(resolveActiveSessionsComboBand(17)).toBe("surge")
-    expect(resolveActiveSessionsComboBand(18)).toBe("supercharge")
-    expect(resolveActiveSessionsComboBand(19)).toBe("supercharge")
-    expect(resolveActiveSessionsComboBand(20)).toBe("liftoff")
-    expect(resolveActiveSessionsComboBand(104)).toBe("liftoff")
-
-    expect(resolveActiveSessionsAscent(8)).toBe(0)
-    expect(resolveActiveSessionsAscent(9)).toBe(0)
-    expect(resolveActiveSessionsAscent(15)).toBeCloseTo(6 / 11, 5)
-    expect(resolveActiveSessionsAscent(19)).toBeCloseTo(10 / 11, 5)
-    expect(resolveActiveSessionsAscent(20)).toBe(1)
-    expect(resolveActiveSessionsAscent(104)).toBe(1)
-
-    expect(formatActiveSessionsCount(1)).toBe("1")
-    expect(formatActiveSessionsCount(99)).toBe("99")
-    expect(formatActiveSessionsCount(100)).toBe("99+")
+    for (const [n, tier] of [
+      [1, "warm"],
+      [3, "warm"],
+      [4, "charged"],
+      [8, "charged"],
+      [9, "astral"],
+      [19, "astral"],
+      [20, "liftoff"],
+      [104, "liftoff"],
+    ] as const) {
+      expect(resolveActiveSessionsHeatTier(n)).toBe(tier)
+    }
+    for (const [n, band] of [
+      [2, "calm"], [4, "charged"], [8, "charged"], [9, "ignition"], [11, "ignition"],
+      [12, "solar"], [14, "solar"], [15, "surge"], [17, "surge"],
+      [18, "supercharge"], [19, "supercharge"], [20, "liftoff"], [104, "liftoff"],
+    ] as const) {
+      expect(resolveActiveSessionsComboBand(n)).toBe(band)
+    }
+    for (const [n, ascent] of [[8, 0], [9, 0], [15, 6 / 11], [19, 10 / 11], [20, 1], [104, 1]] as const) {
+      expect(resolveActiveSessionsAscent(n)).toBeCloseTo(ascent, 5)
+    }
+    for (const [n, formatted] of [[1, "1"], [99, "99"], [100, "99+"]] as const) {
+      expect(formatActiveSessionsCount(n)).toBe(formatted)
+    }
   })
 
   it("counts owned working bots (+1 main bot + working tasks) exclusively from botRuntimeById, ignoring STATUS_UPDATE emojis and offline/inactive/non-owned bots", () => {
+    const runningStatus = { statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }
     const ownedBots = [
       { id: "bot-owned-working", isActive: true },
       { id: "bot-owned-idle-with-task", isActive: true },
@@ -214,27 +236,28 @@ describe("active-sessions-model", () => {
       { id: "bot-owned-status-only", isActive: true },
     ]
     const profiles = new Map<string, CommunityProfile>([
-      ["bot-owned-working", { id: "bot-owned-working", name: "Alli", presence: "offline" }],
-      ["bot-owned-idle-with-task", { id: "bot-owned-idle-with-task", name: "Claudette", presence: "online" }],
-      ["bot-owned-offline", { id: "bot-owned-offline", name: "OfflineBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-      ["bot-owned-inactive", { id: "bot-owned-inactive", name: "PausedBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-      ["bot-owned-status-only", { id: "bot-owned-status-only", name: "StaleReplicaBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
-      ["bot-stranger", { id: "bot-stranger", name: "StrangerBot", presence: "online", statusEmoji: RUNNING_PRESETS[0].emoji, statusText: RUNNING_PRESETS[0].text }],
+      makeProfile("bot-owned-working", "Alli", { presence: "offline" }),
+      makeProfile("bot-owned-idle-with-task", "Claudette"),
+      makeProfile("bot-owned-offline", "OfflineBot", runningStatus),
+      makeProfile("bot-owned-inactive", "PausedBot", runningStatus),
+      makeProfile("bot-owned-status-only", "StaleReplicaBot", runningStatus),
+      makeProfile("bot-stranger", "StrangerBot", runningStatus),
     ])
     const botRuntimeById = new Map<string, OwnedBotRuntimeEntry>([
-      ["bot-owned-working", { botId: "bot-owned-working", machineId: "m-1", online: true, state: "working", clones: [makeTask({ id: "t1", purpose: "Task A", status: "working" }), makeTask({ id: "t2", purpose: "Task Idle", status: "idle" })] }],
-      ["bot-owned-idle-with-task", { botId: "bot-owned-idle-with-task", machineId: "m-1", online: true, state: "idle", clones: [makeTask({ id: "t3", purpose: "Review PR diff", status: "working" })] }],
-      ["bot-owned-offline", { botId: "bot-owned-offline", machineId: "m-1", online: false, state: "offline", clones: [makeTask({ id: "t-stale-offline", purpose: "Leftover clone on offline bot", status: "working" })] }],
-      ["bot-owned-inactive", { botId: "bot-owned-inactive", machineId: "m-1", online: true, state: "working", clones: [] }],
-      ["bot-owned-status-only", { botId: "bot-owned-status-only", machineId: "m-1", online: true, state: "idle", clones: [] }],
+      makeBotEntry("bot-owned-working", "working", [
+        makeTask({ id: "t1", purpose: "Task A", status: "working" }),
+        makeTask({ id: "t2", purpose: "Task Idle", status: "idle" }),
+      ]),
+      makeBotEntry("bot-owned-idle-with-task", "idle", [makeTask({ id: "t3", purpose: "Review PR diff", status: "working" })]),
+      makeBotEntry("bot-owned-offline", "offline", [
+        makeTask({ id: "t-stale-offline", purpose: "Leftover clone on offline bot", status: "working" }),
+      ]),
+      makeBotEntry("bot-owned-inactive", "working"),
+      makeBotEntry("bot-owned-status-only", "idle"),
       ["bot-stranger", { botId: "bot-stranger", machineId: "m-2", online: true, state: "working", clones: [makeTask({ id: "t-stranger", purpose: "Should never count", status: "working" })] }],
     ])
 
-    const snap = buildActiveSessionsSnapshot({
-      ownedBots,
-      profilesByUserId: profiles,
-      botRuntimeById,
-    })
+    const snap = buildActiveSessionsSnapshot({ ownedBots, profilesByUserId: profiles, botRuntimeById })
 
     // Strictly running-only: bot-owned-working (1 main + 1 working task = 2; idle t2 excluded) + bot-owned-idle-with-task (1) = 3
     expect(snap.total).toBe(3)
@@ -249,14 +272,10 @@ describe("active-sessions-model", () => {
   it("excludes idle clones and idle-clone-only bots from both total and botGroups so Combo count always matches Live rows", () => {
     const idleOnlySnap = buildActiveSessionsSnapshot({
       ownedBots: [{ id: "bot-maia", isActive: true, runtime: "claude" }],
-      profilesByUserId: new Map([["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }]]),
-      botRuntimeById: new Map([["bot-maia", {
-        botId: "bot-maia",
-        machineId: "m-1",
-        online: true,
-        state: "idle",
-        clones: [makeTask({ id: "idle-only", purpose: "Standby watcher", status: "idle", workingSince: null })],
-      }]]),
+      profilesByUserId: new Map([makeProfile("bot-maia", "Maia")]),
+      botRuntimeById: new Map([makeBotEntry("bot-maia", "idle", [
+        makeTask({ id: "idle-only", purpose: "Standby watcher", status: "idle", workingSince: null }),
+      ])]),
     })
     expect(idleOnlySnap.total).toBe(0)
     expect(idleOnlySnap.botGroups).toEqual([])
@@ -268,40 +287,66 @@ describe("active-sessions-model", () => {
         { id: "bot-alli", isActive: true, runtime: "claude", modelName: "claude-opus-4-6" },
       ],
       profilesByUserId: new Map([
-        ["bot-maia", { id: "bot-maia", name: "Maia", presence: "online" }],
-        ["bot-zoe", { id: "bot-zoe", name: "Zoe", presence: "online" }],
-        ["bot-alli", { id: "bot-alli", name: "Alli", presence: "online" }],
+        makeProfile("bot-maia", "Maia"),
+        makeProfile("bot-zoe", "Zoe"),
+        makeProfile("bot-alli", "Alli"),
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
-        ["bot-maia", {
-          botId: "bot-maia",
-          machineId: "m-1",
-          online: true,
-          state: "idle",
-          clones: [makeTask({ id: "c-maia-1", purpose: "Draft release notes", status: "idle", createdAt: "2026-12-15T12:05:00.000Z", workingSince: null })],
-        }],
-        ["bot-zoe", {
-          botId: "bot-zoe",
-          machineId: "m-1",
-          online: true,
-          state: "idle",
-          clones: [
-            makeTask({ id: "c-zoe-2", purpose: "Queued audit B", status: "idle", createdAt: "2026-12-15T12:10:00.000Z", workingSince: null }),
-            makeTask({ id: "c-zoe-1", purpose: "Queued audit A", status: "idle", createdAt: "2026-12-15T12:01:00.000Z", workingSince: null }),
-          ],
-        }],
-        ["bot-alli", {
-          botId: "bot-alli",
-          machineId: "m-1",
-          online: true,
-          state: "working",
-          clones: [
-            makeTask({ id: "c-idle-late", purpose: "Standby late", status: "idle", createdAt: "2026-12-15T12:20:00.000Z", workingSince: "2026-12-15T11:00:00.000Z" }),
-            makeTask({ id: "c-work-b", purpose: "Working B", status: "working", createdAt: "2026-12-15T12:12:00.000Z", workingSince: "2026-12-15T12:15:00.000Z" }),
-            makeTask({ id: "c-idle-early", purpose: "Standby early", status: "idle", createdAt: "2026-12-15T12:02:00.000Z", workingSince: null }),
-            makeTask({ id: "c-work-a", purpose: "Working A", status: "working", createdAt: "2026-12-15T12:08:00.000Z", workingSince: null }),
-          ],
-        }],
+      botRuntimeById: new Map([
+        makeBotEntry("bot-maia", "idle", [
+          makeTask({
+            id: "c-maia-1",
+            purpose: "Draft release notes",
+            status: "idle",
+            createdAt: "2026-12-15T12:05:00.000Z",
+            workingSince: null,
+          }),
+        ]),
+        makeBotEntry("bot-zoe", "idle", [
+          makeTask({
+            id: "c-zoe-2",
+            purpose: "Queued audit B",
+            status: "idle",
+            createdAt: "2026-12-15T12:10:00.000Z",
+            workingSince: null,
+          }),
+          makeTask({
+            id: "c-zoe-1",
+            purpose: "Queued audit A",
+            status: "idle",
+            createdAt: "2026-12-15T12:01:00.000Z",
+            workingSince: null,
+          }),
+        ]),
+        makeBotEntry("bot-alli", "working", [
+          makeTask({
+            id: "c-idle-late",
+            purpose: "Standby late",
+            status: "idle",
+            createdAt: "2026-12-15T12:20:00.000Z",
+            workingSince: "2026-12-15T11:00:00.000Z",
+          }),
+          makeTask({
+            id: "c-work-b",
+            purpose: "Working B",
+            status: "working",
+            createdAt: "2026-12-15T12:12:00.000Z",
+            workingSince: "2026-12-15T12:15:00.000Z",
+          }),
+          makeTask({
+            id: "c-idle-early",
+            purpose: "Standby early",
+            status: "idle",
+            createdAt: "2026-12-15T12:02:00.000Z",
+            workingSince: null,
+          }),
+          makeTask({
+            id: "c-work-a",
+            purpose: "Working A",
+            status: "working",
+            createdAt: "2026-12-15T12:08:00.000Z",
+            workingSince: null,
+          }),
+        ]),
       ]),
     })
 
@@ -316,14 +361,10 @@ describe("active-sessions-model", () => {
   it("excludes offline bots with leftover working clones so total stays 0", () => {
     const snap = buildActiveSessionsSnapshot({
       ownedBots: [{ id: "bot-offline", isActive: true }],
-      profilesByUserId: new Map([["bot-offline", { id: "bot-offline", name: "OfflineBot", presence: "online" }]]),
-      botRuntimeById: new Map([["bot-offline", {
-        botId: "bot-offline",
-        machineId: "m-1",
-        online: false,
-        state: "offline",
-        clones: [makeTask({ id: "t-stale", purpose: "Stale task", status: "working" })],
-      }]]),
+      profilesByUserId: new Map([makeProfile("bot-offline", "OfflineBot")]),
+      botRuntimeById: new Map([makeBotEntry("bot-offline", "offline", [
+        makeTask({ id: "t-stale", purpose: "Stale task", status: "working" }),
+      ])]),
     })
     expect(snap.total).toBe(0)
     expect(snap.botGroups).toEqual([])
@@ -369,63 +410,40 @@ describe("ActiveSessionsRailCounterView", () => {
     expect(trigger().querySelectorAll("circle").length).toBeGreaterThan(8)
     expect(trigger().textContent).toBe("")
     expect(trigger()).toHaveAttribute("aria-label", "2 running")
-    expect(trigger()).toHaveAttribute("data-heat-tier", "warm")
-    expect(trigger()).toHaveAttribute("data-combo-band", "calm")
     expect(valueEl().className).toContain("text-foreground/75")
-    expect(matrix()).not.toHaveAttribute("data-energized")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(0)
 
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 4 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
-    expect(trigger()).toHaveAttribute("data-combo-band", "charged")
-    expect(valueEl().className).toContain("text-primary")
-    expect(matrix()).not.toHaveAttribute("data-energized")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(1)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 6 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
-    expect(matrix()).toHaveAttribute("data-energized", "true")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(2)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 8 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "charged")
-    expect(matrix()).toHaveAttribute("data-energized", "true")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(3)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 9 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
-    expect(trigger()).toHaveAttribute("data-combo-band", "ignition")
-    expect(matrix()).not.toHaveAttribute("data-energized")
-    expect(matrix()).toHaveAttribute("data-ascent", "0.00")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(4)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 12 })} />)
-    expect(trigger()).toHaveAttribute("data-combo-band", "solar")
-    expect(matrix()).toHaveAttribute("data-ascent", "0.27")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(6)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 15 })} />)
-    expect(trigger()).toHaveAttribute("data-combo-band", "surge")
-    expect(matrix()).toHaveAttribute("data-ascent", "0.55")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(8)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 18 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "astral")
-    expect(trigger()).toHaveAttribute("data-combo-band", "supercharge")
-    expect(matrix()).toHaveAttribute("data-ascent", "0.82")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(11)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 20 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "liftoff")
-    expect(trigger()).toHaveAttribute("data-combo-band", "liftoff")
-    expect(matrix()).toHaveAttribute("data-ascent", "1.00")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(14)
-
-    rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: 105 })} />)
-    expect(trigger()).toHaveAttribute("data-heat-tier", "liftoff")
-    expect(trigger()).toHaveAttribute("aria-label", "99+ running")
-    expect(matrix()).toHaveAttribute("data-ascent", "1.00")
-    expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(14)
+    const stages: Array<{
+      total: number
+      tier?: string
+      band?: string
+      energized?: boolean
+      ascent?: string
+      sparks: number
+      label?: string
+      valueClass?: string
+    }> = [
+      { total: 2, tier: "warm", band: "calm", energized: false, sparks: 0 },
+      { total: 4, tier: "charged", band: "charged", energized: false, sparks: 1, valueClass: "text-primary" },
+      { total: 6, tier: "charged", energized: true, sparks: 2 },
+      { total: 8, tier: "charged", energized: true, sparks: 3 },
+      { total: 9, tier: "astral", band: "ignition", energized: false, ascent: "0.00", sparks: 4 },
+      { total: 12, band: "solar", ascent: "0.27", sparks: 6 },
+      { total: 15, band: "surge", ascent: "0.55", sparks: 8 },
+      { total: 18, tier: "astral", band: "supercharge", ascent: "0.82", sparks: 11 },
+      { total: 20, tier: "liftoff", band: "liftoff", ascent: "1.00", sparks: 14 },
+      { total: 105, tier: "liftoff", ascent: "1.00", sparks: 14, label: "99+ running" },
+    ]
+    for (const s of stages) {
+      rerender(<ActiveSessionsRailCounterView snapshot={makeSnapshot({ total: s.total })} />)
+      if (s.tier) expect(trigger()).toHaveAttribute("data-heat-tier", s.tier)
+      if (s.band) expect(trigger()).toHaveAttribute("data-combo-band", s.band)
+      if (s.label) expect(trigger()).toHaveAttribute("aria-label", s.label)
+      if (s.valueClass) expect(valueEl().className).toContain(s.valueClass)
+      if (s.energized === true) expect(matrix()).toHaveAttribute("data-energized", "true")
+      if (s.energized === false) expect(matrix()).not.toHaveAttribute("data-energized")
+      if (s.ascent) expect(matrix()).toHaveAttribute("data-ascent", s.ascent)
+      expect(matrix().querySelectorAll("circle[data-dot-spark]")).toHaveLength(s.sparks)
+    }
   })
 
   it("opens on desktop hover, renders collapsible Bot task groups without a header, omits clone wording, and has zero links", async () => {
@@ -865,14 +883,11 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
   })
 
   it("suppresses partial cold-boot count until bot.runtime_snapshot arrives, reveals exact total with 0 /api/work/threads boot fetches, and preserves count across transient WS disconnect", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [{ id: "bot-owned", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
-    })
+    const client = makeBotClient([{ id: "bot-owned" }])
     mocks.profiles.set("bot-owned", { id: "bot-owned", name: "Alli", presence: "online" })
 
     // Partial incremental update before initial snapshot must NOT flash a partial count on cold boot
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] }])
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([makeBotEntry("bot-owned", "working")[1]])
 
     const { queryByTestId, getByTestId } = render(
       <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
@@ -882,9 +897,9 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
 
     // Atomic snapshot arrives: +1 main + 1 clone = 2 with 0 extra fetches
     await act(async () => {
-      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot(
-        [{ botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [makeTask({ id: "c-live", purpose: "Live clone update", status: "working" })] }],
-      )
+      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+        makeBotEntry("bot-owned", "working", [makeTask({ id: "c-live", purpose: "Live clone update", status: "working" })])[1],
+      ])
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
     expect(mocks.apiFetchSpy).not.toHaveBeenCalled()
@@ -896,21 +911,16 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "2 running")
     await act(async () => {
-      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
-        { botId: "bot-owned", machineId: "m1", online: true, state: "working", clones: [] },
-      ])
+      mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([makeBotEntry("bot-owned", "working")[1]])
     })
     expect(getByTestId(tid.serverRailActiveSessions)).toHaveAttribute("aria-label", "1 running")
   })
 
   it("reveals settled fallback count after 1500ms timeout when WS bot.runtime_snapshot is slow or offline", () => {
     vi.useFakeTimers()
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [{ id: "bot-fallback", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
-    })
+    const client = makeBotClient([{ id: "bot-fallback" }])
     mocks.profiles.set("bot-fallback", { id: "bot-fallback", name: "Alli", presence: "online" })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([{ botId: "bot-fallback", machineId: "m1", online: true, state: "working", clones: [] }])
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeUpdate([makeBotEntry("bot-fallback", "working")[1]])
     const { queryByTestId, getByTestId } = render(
       <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
     )
@@ -922,22 +932,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
   })
 
   it("stays hidden in preview navigation mode", () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [
-        {
-          id: "bot-owned",
-          machineId: "m1",
-          runtime: "claude",
-          modelName: null,
-          reasoningEffort: null,
-          runtimeConfigRevision: 0,
-          isActive: true,
-        },
-      ],
-    })
+    const client = makeBotClient([{ id: "bot-owned" }])
     mocks.profiles.set("bot-owned", {
       id: "bot-owned",
       name: "Alli",
@@ -958,21 +953,13 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
   })
 
   it("navigates to cached or created Bot DM when live popover rows are clicked", async () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [
-        { id: "bot-cached", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
-        { id: "bot-new", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true },
-      ],
-    })
+    const client = makeBotClient([{ id: "bot-cached" }, { id: "bot-new" }])
     mocks.cachedDmIds.set("bot-cached", "dm-cached-1")
     mocks.profiles.set("bot-cached", { id: "bot-cached", name: "Alli", presence: "online" })
     mocks.profiles.set("bot-new", { id: "bot-new", name: "Claudette", presence: "online" })
     mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
-      { botId: "bot-cached", machineId: "m1", online: true, state: "working", clones: [] },
-      { botId: "bot-new", machineId: "m1", online: true, state: "working", clones: [] },
+      makeBotEntry("bot-cached", "working")[1],
+      makeBotEntry("bot-new", "working")[1],
     ])
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-created-2" } })
 
@@ -1279,47 +1266,52 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
         { id: "bot-minimal", isActive: true, runtime: null, modelName: null },
       ],
       profilesByUserId: new Map([
-        ["bot-cecilia", { id: "bot-cecilia", name: "Cecilia", presence: "online" }],
-        ["bot-claudette", { id: "bot-claudette", name: "Claudette", presence: "online" }],
-        ["bot-austina", { id: "bot-austina", name: "Austina", presence: "online" }],
-        ["bot-minimal", { id: "bot-minimal", name: "Minimal", presence: "online" }],
+        makeProfile("bot-cecilia", "Cecilia"),
+        makeProfile("bot-claudette", "Claudette"),
+        makeProfile("bot-austina", "Austina"),
+        makeProfile("bot-minimal", "Minimal"),
       ]),
-      botRuntimeById: new Map<string, OwnedBotRuntimeEntry>([
-        ["bot-cecilia", {
-          botId: "bot-cecilia",
-          machineId: "m-1",
-          online: true,
-          state: "working",
-          clones: [
-            makeTask({ id: "t-same-dated", purpose: "Same model with snapshot date", status: "working", backend: "claude", model: "claude-sonnet-4-5-20250929" }),
-            makeTask({ id: "t-same-inherited", purpose: "Inherited parent model", status: "working", model: null }),
-            makeTask({ id: "t-diff-model", purpose: "Different model same provider", status: "working", backend: "claude", model: "claude-opus-4-6" }),
-            makeTask({ id: "t-diff-provider", purpose: "Different provider override", status: "working", backend: "codex-cli", model: "gpt-5.4" }),
-          ],
-        }],
-        ["bot-claudette", {
-          botId: "bot-claudette",
-          machineId: "m-1",
-          online: true,
-          state: "idle",
-          clones: [
-            makeTask({ id: "t-claudette-1", purpose: "Working task on idle main bot", status: "working", backend: "agy", model: "gemini-4-neon" }),
-          ],
-        }],
-        ["bot-austina", {
-          botId: "bot-austina",
-          machineId: "m-1",
-          online: true,
-          state: "working",
-          clones: [],
-        }],
-        ["bot-minimal", {
-          botId: "bot-minimal",
-          machineId: "m-1",
-          online: true,
-          state: "working",
-          clones: [],
-        }],
+      botRuntimeById: new Map([
+        makeBotEntry("bot-cecilia", "working", [
+          makeTask({
+            id: "t-same-dated",
+            purpose: "Same model with snapshot date",
+            status: "working",
+            backend: "claude",
+            model: "claude-sonnet-4-5-20250929",
+          }),
+          makeTask({
+            id: "t-same-inherited",
+            purpose: "Inherited parent model",
+            status: "working",
+            model: null,
+          }),
+          makeTask({
+            id: "t-diff-model",
+            purpose: "Different model same provider",
+            status: "working",
+            backend: "claude",
+            model: "claude-opus-4-6",
+          }),
+          makeTask({
+            id: "t-diff-provider",
+            purpose: "Different provider override",
+            status: "working",
+            backend: "codex-cli",
+            model: "gpt-5.4",
+          }),
+        ]),
+        makeBotEntry("bot-claudette", "idle", [
+          makeTask({
+            id: "t-claudette-1",
+            purpose: "Working task on idle main bot",
+            status: "working",
+            backend: "agy",
+            model: "gemini-4-neon",
+          }),
+        ]),
+        makeBotEntry("bot-austina", "working"),
+        makeBotEntry("bot-minimal", "working"),
       ]),
     })
 
@@ -1331,43 +1323,30 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     const popover = getByTestId(tid.serverRailActiveSessionsPopover)
     expect(popover.querySelector('[data-slot="active-sessions-bot-working-ring"]')).toBeNull()
 
-    // Working main bot (Cecilia): clean avatar + online dot, line-2 spinning loader + sr-only Working
-    const ceciliaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-cecilia"))
-    const ceciliaAvatar = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-avatar"]')!
-    expect(ceciliaAvatar.querySelector('[data-presence="online"]')).not.toBeNull()
-    const ceciliaMeta = ceciliaGroup.querySelector('[data-slot="active-sessions-bot-meta"]')!
-    const ceciliaStatus = ceciliaMeta.querySelector('[data-slot="active-sessions-bot-status"]')!
-    expect(ceciliaStatus).toHaveAttribute("data-status", "working")
-    expect(ceciliaStatus).toHaveAttribute("aria-hidden", "true")
-    expect(ceciliaStatus.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
-    expect(ceciliaStatus.querySelector('[data-slot="active-sessions-bot-idle-icon"]')).toBeNull()
-    expect(ceciliaMeta.querySelector(".sr-only")).toHaveTextContent("Working")
+    const assertBotStatus = (botId: string, expected: "working" | "idle") => {
+      const group = getByTestId(tid.serverRailActiveSessionsBotGroup(botId))
+      expect(group.querySelector('[data-slot="active-sessions-bot-avatar"] [data-presence="online"]')).not.toBeNull()
+      const meta = group.querySelector('[data-slot="active-sessions-bot-meta"]')!
+      const status = meta.querySelector('[data-slot="active-sessions-bot-status"]')!
+      expect(status).toHaveAttribute("data-status", expected)
+      expect(status).toHaveAttribute("aria-hidden", "true")
+      expect(Boolean(status.querySelector('[data-slot="dm-bot-task-spinner"]'))).toBe(expected === "working")
+      expect(Boolean(status.querySelector('[data-slot="active-sessions-bot-idle-icon"]'))).toBe(expected === "idle")
+      expect(meta.querySelector(".sr-only")).toHaveTextContent(expected === "working" ? "Working" : "Idle")
+      return { group, meta }
+    }
 
-    // Idle main bot with working task (Claudette): clean avatar + online dot, line-2 Home icon + sr-only Idle
-    const claudetteGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-claudette"))
-    const claudetteAvatar = claudetteGroup.querySelector('[data-slot="active-sessions-bot-avatar"]')!
-    expect(claudetteAvatar.querySelector('[data-presence="online"]')).not.toBeNull()
-    const claudetteMeta = claudetteGroup.querySelector('[data-slot="active-sessions-bot-meta"]')!
-    const claudetteStatus = claudetteMeta.querySelector('[data-slot="active-sessions-bot-status"]')!
-    expect(claudetteStatus).toHaveAttribute("data-status", "idle")
-    expect(claudetteStatus).toHaveAttribute("aria-hidden", "true")
-    expect(claudetteStatus.querySelector('[data-slot="active-sessions-bot-idle-icon"]')).not.toBeNull()
-    expect(claudetteStatus.querySelector('[data-slot="dm-bot-task-spinner"]')).toBeNull()
-    expect(claudetteMeta.querySelector(".sr-only")).toHaveTextContent("Idle")
+    const { group: ceciliaGroup } = assertBotStatus("bot-cecilia", "working")
+    assertBotStatus("bot-claudette", "idle")
 
     // Working solo bot (Austina): online dot, line-2 spinner, py-1.5 spacing, semibold name
-    const austinaGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-austina"))
-    expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-avatar"] [data-presence="online"]')).not.toBeNull()
-    expect(austinaGroup.querySelector('[data-slot="active-sessions-bot-status"] [data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    const { group: austinaGroup } = assertBotStatus("bot-austina", "working")
     const austinaRow = austinaGroup.querySelector('[data-slot="active-sessions-bot-row"]')!
     expect(austinaRow.className).toContain("py-1.5")
     expect(austinaRow.querySelector(".truncate")?.className).toContain("font-semibold")
 
     // Working solo bot with no model metadata still shows line-2 working spinner without empty meta wrapper
-    const minimalGroup = getByTestId(tid.serverRailActiveSessionsBotGroup("bot-minimal"))
-    const minimalMeta = minimalGroup.querySelector('[data-slot="active-sessions-bot-meta"]')!
-    expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-status"]')).toHaveAttribute("data-status", "working")
-    expect(minimalMeta.querySelector('[data-slot="dm-bot-task-spinner"]')).not.toBeNull()
+    const { meta: minimalMeta } = assertBotStatus("bot-minimal", "working")
     expect(minimalMeta.querySelector('[data-slot="active-sessions-model-icon"]')).toBeNull()
     expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-model"]')).toBeNull()
     expect(minimalMeta.querySelector('[data-slot="active-sessions-bot-task-count"]')).toBeNull()
@@ -1392,20 +1371,14 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
   })
 
   it("navigates directly to /c/me/<id> on navigable live sidechat click and keeps offline c_<16hex> rows non-clickable", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
-      bots: [{
-        id: "bot-nav", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true,
-      }],
-    })
+    const client = makeBotClient([{ id: "bot-nav" }])
     mocks.profiles.set("bot-nav", { id: "bot-nav", name: "Alli", presence: "online" })
-    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([{
-      botId: "bot-nav", machineId: "m1", online: true, state: "working",
-      clones: [
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+      makeBotEntry("bot-nav", "working", [
         makeTask({ id: "ch-sidechat-42", purpose: "Navigable sidechat", status: "working" }),
         makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "working" }),
-      ],
-    }])
+      ])[1],
+    ])
     const { getByTestId, queryByTestId } = render(<QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>)
     fireEvent.click(getByTestId(tid.serverRailActiveSessions))
     const navRow = await screen.findByTestId(tid.serverRailActiveSessionsBotTasksRow("ch-sidechat-42"))

@@ -307,7 +307,14 @@ export async function listReadablePageChannels(db: Database, id: string, readerI
 export async function updatePageTitle(db: Database, id: string, title: string) {
   const [row] = await db.update(communityPage)
     .set({ title })
-    .where(and(eq(communityPage.id, id), or(eq(communityPage.type, "docs"), eq(communityPage.type, "slides"))))
+    .where(and(
+      eq(communityPage.id, id),
+      or(
+        eq(communityPage.type, "docs"),
+        eq(communityPage.type, "slides"),
+        eq(communityPage.type, "dashboard"),
+      ),
+    ))
     .returning({
       id: communityPage.id,
       title: communityPage.title,

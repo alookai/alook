@@ -174,6 +174,76 @@ function makeWrapper(client: QueryClient, registry: ReturnType<typeof createComm
   }
 }
 
+function createTaskEnv(staleTime?: number) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, ...(staleTime !== undefined ? { staleTime } : {}) } },
+  })
+  const registry = createCommunityDbRegistry(client, "owner_1")
+  registerCommunityDbRegistry(registry)
+  return { client, registry, wrapper: makeWrapper(client, registry) }
+}
+
+async function withMockSendBeacon(
+  fn: (sendBeacon: ReturnType<typeof vi.fn<(url: string, data?: BodyInit | null) => boolean>>) => Promise<void>,
+) {
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  const prevSendBeacon = navigator.sendBeacon
+  Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
+  resetAnalyticsFoundationForTests()
+  try {
+    await fn(sendBeacon)
+  } finally {
+    resetAnalyticsFoundationForTests()
+    Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
+  }
+}
+
+async function readBeaconEvents(sendBeacon: ReturnType<typeof vi.fn>) {
+  flushAnalyticsEvents()
+  expect(sendBeacon).toHaveBeenCalledTimes(1)
+  const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+    events: Array<Record<string, unknown>>
+  }
+  return payload.events
+}
+
+function makeChatMsg(
+  id: string,
+  content: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id,
+    channelId: "ch1",
+    type: "chat" as const,
+    seq: 41,
+    authorId: "u1",
+    authorName: "Gus",
+    content,
+    createdAt: "2026-12-22T00:59:00.000Z",
+    ...overrides,
+  }
+}
+
+function makeDetailPage(task: BotTask, overrides: Record<string, unknown> = {}) {
+  return {
+    task,
+    sourceMessage: makeChatMsg(task.id, "Root", {
+      channelId: task.channelId,
+      seq: task.messageSeq ?? 1,
+      createdAt: "2026-12-22T00:50:00.000Z",
+    }),
+    replies: [],
+    events: [],
+    canReply: true,
+    replyChannelId: task.channelId,
+    threadChannelId: null,
+    hasMoreOlder: false,
+    nextBeforeCursor: null,
+    ...overrides,
+  }
+}
+
 describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation & GPU CSS contract", () => {
   beforeEach(() => {
     apiFetchMock.mockReset()
@@ -287,12 +357,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   it("renders single priority-ordered list (Blocked by you -> Blocked -> Running) without By Bot tabs, trims redundant waiting-on text, and emits click telemetry", async () => {
     const onSelect = vi.fn()
     const onClose = vi.fn()
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    const prevSendBeacon = navigator.sendBeacon
-    Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
-    resetAnalyticsFoundationForTests()
-
-    try {
+    await withMockSendBeacon(async (sendBeacon) => {
       const blockedByMeSole = makeTask({
         id: "m_you_sole",
         status: "blocked",
@@ -386,12 +451,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       fireEvent.click(otherRow)
       fireEvent.click(view.getByTestId("overview-task-row-r0"))
       expect(onSelect).toHaveBeenCalledTimes(3)
-      flushAnalyticsEvents()
-      expect(sendBeacon).toHaveBeenCalledTimes(1)
-      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
-        events: Array<Record<string, unknown>>
-      }
-      const clickEvents = payload.events.filter((e) => e.name === "tasks_overview.open_task")
+      const clickEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.open_task")
       expect(clickEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
         { kind: "interaction", surface: "tasks_card", target: "blocked_by_you" },
         { kind: "interaction", surface: "tasks_card", target: "blocked" },
@@ -437,19 +497,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(empty.getByText(/When a bot takes something on/i)).toBeTruthy()
       empty.unmount()
       view.unmount()
-    } finally {
-      resetAnalyticsFoundationForTests()
-      Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
-    }
+    })
   })
 
   it("supports uniform collapsible headers for Blocked by you / Blocked / Running / On hold, auto-expands hold-only lists, emits toggle telemetry with opt-out, and renders On hold pill & detail event glyphs", async () => {
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    const prevSendBeacon = navigator.sendBeacon
-    Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
-    resetAnalyticsFoundationForTests()
-
-    try {
+    await withMockSendBeacon(async (sendBeacon) => {
       const blockedByMe = makeTask({
         id: "h_by_you",
         status: "blocked",
@@ -523,12 +575,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(view.getByTestId("overview-task-row-h_hold_2").textContent).toContain("On hold")
       expect(view.getByTestId("overview-task-row-h_hold_2").querySelector('[data-slot="overview-task-held-by"]')).toBeNull()
 
-      flushAnalyticsEvents()
-      expect(sendBeacon).toHaveBeenCalledTimes(1)
-      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
-        events: Array<Record<string, unknown>>
-      }
-      const toggleEvents = payload.events.filter((e) => e.name === "tasks_overview.toggle_group")
+      const toggleEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.toggle_group")
       expect(toggleEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
         { kind: "feature", surface: "tasks_card", target: "blocked_by_you.collapse" },
         { kind: "feature", surface: "tasks_card", target: "running.collapse" },
@@ -576,7 +623,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const detailView = render(
         <TaskDetailView
           task={hold1}
-          sourceMessage={{ id: "h_hold_1", type: "chat", seq: 36, authorId: "owner_1", authorName: "Owner", content: "Pause this", createdAt: "2026-12-24T09:59:00.000Z" }}
+          sourceMessage={makeChatMsg("h_hold_1", "Pause this", {
+            seq: 36,
+            authorId: "owner_1",
+            authorName: "Owner",
+            createdAt: "2026-12-24T09:59:00.000Z",
+          })}
           replies={[]}
           events={holdEvents}
           canReply={false}
@@ -593,21 +645,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-slot="task-event-held-by"]')?.textContent).toContain("held by")
       expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-slot="task-event-held-by"]')?.textContent).toContain("Lin")
       detailView.unmount()
-    } finally {
-      resetAnalyticsFoundationForTests()
-      Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
-    }
+    })
   })
 
   it("renders MessageTaskPill and redesigned TaskDetailView (real accepted Composer, replyTo selection/cancel, newest-first Load older & scroll anchor)", () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
+    const { registry, wrapper } = createTaskEnv()
     registry.collections.servers.utils.writeInsert({
       id: "srv1", name: "Alook", icon: null, description: "", ownerId: "owner_1",
       discriminator: "5620", official: false, isOwner: true, position: 0,
     } as never)
-    const wrapper = makeWrapper(client, registry)
 
     // BotTasksOverview resolves serverName O(1) from community-db servers collection (0 extra HTTP requests)
     const overviewWithServer = render(<BotTasksOverview tasks={MULTI_BOT_TASKS} onSelectTask={vi.fn()} />, { wrapper })
@@ -630,8 +676,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const onJump = vi.fn()
     const onAcceptSend = vi.fn(() => true)
     const onLoadOlder = vi.fn()
-    const sourceMsg = { id: "m1", channelId: "ch1", type: "chat" as const, seq: 41, authorId: "u1", authorName: "Gus", content: "Original ask", createdAt: "2026-12-22T00:59:00.000Z" }
-    const replyMsg = { id: "r1", channelId: "ch1", type: "chat" as const, seq: 42, authorId: "u1", authorName: "Gus", content: "Go with 85%", createdAt: "2026-12-22T01:05:00.000Z" }
+    const sourceMsg = makeChatMsg("m1", "Original ask")
+    const replyMsg = makeChatMsg("r1", "Go with 85%", { seq: 42, createdAt: "2026-12-22T01:05:00.000Z" })
 
     // While hasMoreOlder=true, sourceMessage is NOT shown at top yet; Load older button is shown
     const detail = render(
@@ -697,8 +743,13 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // Unified default replyTo rules across ALL channel types (text + Forum Post):
     // (a) Non-forum with [r1, r2, temp_optimistic] -> defaults to r2 (newest confirmed, skips temp_optimistic)
     onAcceptSend.mockClear()
-    const r2Msg = { id: "r2", channelId: "ch1", type: "chat" as const, seq: 43, authorId: "b1", authorName: "Alli", content: "Updated spacing", createdAt: "2026-12-22T01:06:00.000Z" }
-    const tempOptimisticMsg = { id: "temp_12345", channelId: "ch1", type: "chat" as const, authorId: "u1", authorName: "Gus", content: "In-flight msg", createdAt: "2026-12-22T01:07:00.000Z" }
+    const r2Msg = makeChatMsg("r2", "Updated spacing", {
+      seq: 43,
+      authorId: "b1",
+      authorName: "Alli",
+      createdAt: "2026-12-22T01:06:00.000Z",
+    })
+    const tempOptimisticMsg = makeChatMsg("temp_12345", "In-flight msg", { seq: undefined, createdAt: "2026-12-22T01:07:00.000Z" })
     const multiReplyView = render(
       <TaskDetailView
         task={MULTI_BOT_TASKS[0]!}
@@ -761,9 +812,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     // (d) Forum Post with existing replies [fr1, fr2] in threadChannelId -> defaults to fr2.id in threadChannelId
     onAcceptSend.mockClear()
     const forumTaskUnified = makeTask({ id: "f_uni", channelId: "ch_forum", channelName: "roadmap", channelType: "forum", serverId: "srv1", messageSeq: 10 })
-    const forumOpenerMsg = { id: "f_uni", channelId: "ch_forum", type: "chat" as const, seq: 10, authorId: "u1", authorName: "Gus", content: "Forum post", createdAt: "2026-12-22T00:50:00.000Z" }
-    const forumReply1 = { id: "fr1", channelId: "th_post", type: "chat" as const, seq: 1, authorId: "b3", authorName: "Alex", content: "First post comment", createdAt: "2026-12-22T00:55:00.000Z" }
-    const forumReply2 = { id: "fr2", channelId: "th_post", type: "chat" as const, seq: 2, authorId: "u1", authorName: "Gus", content: "Second post comment", createdAt: "2026-12-22T01:00:00.000Z" }
+    const forumOpenerMsg = makeChatMsg("f_uni", "Forum post", { channelId: "ch_forum", seq: 10, createdAt: "2026-12-22T00:50:00.000Z" })
+    const forumReply1 = makeChatMsg("fr1", "First post comment", {
+      channelId: "th_post",
+      seq: 1,
+      authorId: "b3",
+      authorName: "Alex",
+      createdAt: "2026-12-22T00:55:00.000Z",
+    })
+    const forumReply2 = makeChatMsg("fr2", "Second post comment", { channelId: "th_post", seq: 2, createdAt: "2026-12-22T01:00:00.000Z" })
     const forumWithReplies = render(
       <TaskDetailView
         task={forumTaskUnified}
@@ -878,10 +935,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("gates useBotTasks on WS hasBotTasks, supports useBotTaskDetail newest-first infinite pagination, and invalidates open forum/thread details on WS events", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
-    const wrapper = makeWrapper(client, registry)
+    const { client, registry, wrapper } = createTaskEnv(Infinity)
 
     client.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
       bots: [{ id: "b1", machineId: "m1", runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0, isActive: true }],
@@ -890,30 +944,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks") return { tasks: MULTI_BOT_TASKS }
       if (url === "/api/community/bots/tasks/m1") {
-        return {
-          task: MULTI_BOT_TASKS[0],
-          sourceMessage: { id: "m1", type: "chat", seq: 41, authorId: "u1", content: "Root", createdAt: "2026-12-22T00:50:00.000Z" },
+        return makeDetailPage(MULTI_BOT_TASKS[0]!, {
           replies: [{ id: "r_new", type: "chat", seq: 43, authorId: "b1", content: "Newest", createdAt: "2026-12-22T01:05:00.000Z" }],
-          events: [],
-          canReply: true,
           replyChannelId: "th_post",
           threadChannelId: "th_post",
           hasMoreOlder: true,
           nextBeforeCursor: "2026-12-22T01:05:00.000Z|r_new",
-        }
+        })
       }
       if (url.startsWith("/api/community/bots/tasks/m1?before=")) {
-        return {
-          task: MULTI_BOT_TASKS[0],
-          sourceMessage: { id: "m1", type: "chat", seq: 41, authorId: "u1", content: "Root", createdAt: "2026-12-22T00:50:00.000Z" },
+        return makeDetailPage(MULTI_BOT_TASKS[0]!, {
           replies: [{ id: "r_old", type: "chat", seq: 42, authorId: "u1", content: "Older", createdAt: "2026-12-22T01:01:00.000Z" }],
           events: [{ id: "ev_old", botId: "b1", botName: "Alli", kind: "marked", createdAt: "2026-12-22T01:00:00.000Z" }],
-          canReply: true,
           replyChannelId: "th_post",
           threadChannelId: "th_post",
-          hasMoreOlder: false,
-          nextBeforeCursor: null,
-        }
+        })
       }
       return { bots: [] }
     })
@@ -1023,9 +1068,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("renders TaskDetailSheet with 0ms optimistic send, strict same-channel outbox isolation, Forum Post thread routing, and LazyTaskDetailSheet clean title", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
+    const { client, registry, wrapper } = createTaskEnv()
     const jumpToSeq = vi.fn()
     const navigate = vi.fn()
     const navigatePath = vi.fn()
@@ -1036,20 +1079,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     let resolveSend!: (val: unknown) => void
     sendMessageAsyncMock.mockImplementation(() => new Promise((r) => { resolveSend = r }))
 
-    apiFetchMock.mockResolvedValue({
-      task: MULTI_BOT_TASKS[0],
-      sourceMessage: { id: "m1", channelId: "ch1", type: "chat", seq: 41, authorId: "u1", authorName: "Gus", content: "Original", createdAt: "2026-12-22T00:59:00.000Z" },
-      replies: [],
-      events: [],
-      canReply: true,
-      replyChannelId: "ch1",
-      threadChannelId: null,
-      hasMoreOlder: false,
-      nextBeforeCursor: null,
-    })
+    apiFetchMock.mockResolvedValue(
+      makeDetailPage(MULTI_BOT_TASKS[0]!, { sourceMessage: makeChatMsg("m1", "Original") }),
+    )
 
     const onOpenChange = vi.fn()
-    const sheet = render(<TaskDetailSheet messageId="m1" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
+    const sheet = render(<TaskDetailSheet messageId="m1" open onOpenChange={onOpenChange} />, { wrapper })
     await waitFor(() => expect(sheet.getByTestId("task-detail-m1")).toBeTruthy())
 
     // Invariant #3: unrelated message in the SAME channel (ch1) with no replyTo MUST NOT bleed into TaskDetailSheet!
@@ -1079,18 +1114,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     sendMessageAsyncMock.mockReset()
     sendMessageAsyncMock.mockResolvedValue({ message: { id: "m_forum_reply" } })
     const forumTask = makeTask({ id: "f1", channelId: "ch_forum", channelName: "roadmap", channelType: "forum", serverId: "srv1", messageSeq: 10 })
-    apiFetchMock.mockResolvedValueOnce({
-      task: forumTask,
-      sourceMessage: { id: "f1", channelId: "ch_forum", type: "chat", seq: 10, authorId: "u1", authorName: "Gus", content: "Forum post", createdAt: "2026-12-22T00:50:00.000Z" },
-      replies: [],
-      events: [],
-      canReply: true,
-      replyChannelId: "th_post",
-      threadChannelId: "th_post",
-      hasMoreOlder: false,
-      nextBeforeCursor: null,
-    })
-    const forumSheet = render(<TaskDetailSheet messageId="f1" open onOpenChange={onOpenChange} />, { wrapper: makeWrapper(client, registry) })
+    apiFetchMock.mockResolvedValueOnce(
+      makeDetailPage(forumTask, {
+        sourceMessage: makeChatMsg("f1", "Forum post", { channelId: "ch_forum", seq: 10, createdAt: "2026-12-22T00:50:00.000Z" }),
+        replyChannelId: "th_post",
+        threadChannelId: "th_post",
+      }),
+    )
+    const forumSheet = render(<TaskDetailSheet messageId="f1" open onOpenChange={onOpenChange} />, { wrapper })
     await waitFor(() => expect(forumSheet.getByTestId("task-detail-f1")).toBeTruthy())
     const forumInput = forumSheet.getByPlaceholderText(/Reply to Alex/i) as HTMLInputElement
     fireEvent.change(forumInput, { target: { value: "Reply inside forum post" } })
@@ -1154,10 +1185,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("covers TaskDetailView reply selection (incl. forum opener guard), jump-reply, copy, scroll-top auto-load, and progress avatar events", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
-    const wrapper = makeWrapper(client, registry)
+    const { wrapper } = createTaskEnv()
 
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
@@ -1295,15 +1323,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("covers TaskDetailSheet error/skeleton/preview states, wire attachment normalization, failed outbox retry+dismiss, jumps, and fail-closed mention rosters (P0-3)", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
+    const { registry, wrapper } = createTaskEnv()
     const jumpToSeq = vi.fn()
     const navigate = vi.fn()
     const navigatePath = vi.fn()
     registry.runtime.ui.actions.registerUiHandlers({ jumpToSeq, navigate, navigatePath })
     registry.runtime.ui.actions.setCurrentChannelId("ch1")
-    const wrapper = makeWrapper(client, registry)
 
     // 1. Preview mode delegates to optional onPreviewSend callback (production bundle stays slim)
     const onPreviewSend = vi.fn(() => true)
@@ -1355,24 +1380,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/dm1") {
-        return {
-          task: dmTask,
+        return makeDetailPage(dmTask, {
           sourceMessage: {
-            id: "dm1", channelId: "dm_ch", type: "default", seq: 9, authorId: "u1", authorName: "Gus", content: "DM ask",
+            ...makeChatMsg("dm1", "DM ask", { channelId: "dm_ch", type: "default", seq: 9, createdAt: "2026-12-22T00:50:00.000Z" }),
             attachments: [{
               id: "att_dm1", name: "shot.png", url: "https://cdn.alook.ai/shot.png", thumbnailUrl: null,
               contentType: "image/png", sizeBytes: 1024, width: 320, height: 200,
             }],
-            createdAt: "2026-12-22T00:50:00.000Z",
           },
-          replies: [],
-          events: [],
-          canReply: true,
-          replyChannelId: "dm_ch",
-          threadChannelId: null,
-          hasMoreOlder: false,
-          nextBeforeCursor: null,
-        }
+        })
       }
       if (url.includes("/members")) return { members: [{ id: "u2", userId: "u2", name: "Maya", discriminator: "1001", avatar: null, avatarVersion: 0, status: "online", role: "member", kind: "human" }] }
       return {}
@@ -1426,11 +1442,13 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const missingCatTask = makeTask({ id: "srv_priv_miss", channelId: "ch_new_private", channelName: "secret-ops", channelType: "text", serverId: "srv_priv", messageSeq: 3 })
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/srv_priv_miss") {
-        return {
-          task: missingCatTask,
-          sourceMessage: { id: "srv_priv_miss", channelId: "ch_new_private", type: "chat", seq: 3, authorId: "u1", authorName: "Gus", content: "Private ask", createdAt: "2026-12-22T00:50:00.000Z" },
-          replies: [], events: [], canReply: true, replyChannelId: "ch_new_private", threadChannelId: null, hasMoreOlder: false, nextBeforeCursor: null,
-        }
+        return makeDetailPage(missingCatTask, {
+          sourceMessage: makeChatMsg("srv_priv_miss", "Private ask", {
+            channelId: "ch_new_private",
+            seq: 3,
+            createdAt: "2026-12-22T00:50:00.000Z",
+          }),
+        })
       }
       if (url === "/api/community/servers/srv_priv") {
         // Server categories do NOT include ch_new_private yet (cache miss) -> MUST fail closed!
@@ -1448,11 +1466,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const serverTask = makeTask({ id: "srv_m1", channelId: "ch_pub", channelName: "general", channelType: "text", serverId: "srv_pub", messageSeq: 5 })
     apiFetchMock.mockImplementation(async (url: string) => {
       if (url === "/api/community/bots/tasks/srv_m1") {
-        return {
-          task: serverTask,
-          sourceMessage: { id: "srv_m1", channelId: "ch_pub", type: "chat", seq: 5, authorId: "u1", authorName: "Gus", content: "Server ask", createdAt: "2026-12-22T00:50:00.000Z" },
-          replies: [], events: [], canReply: true, replyChannelId: "ch_pub", threadChannelId: null, hasMoreOlder: false, nextBeforeCursor: null,
-        }
+        return makeDetailPage(serverTask, {
+          sourceMessage: makeChatMsg("srv_m1", "Server ask", { channelId: "ch_pub", seq: 5, createdAt: "2026-12-22T00:50:00.000Z" }),
+        })
       }
       if (url === "/api/community/servers/srv_pub") {
         return { id: "srv_pub", name: "PublicSrv", categories: [{ id: "cat1", name: "Text", private: false, channels: [{ id: "ch_pub", name: "general", type: "text" }] }] }
@@ -1469,26 +1485,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("emits alook_analytics task_detail.load operation telemetry for initial, older, refresh, and error outcomes", async () => {
-    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
-    const prevSendBeacon = navigator.sendBeacon
-    Object.defineProperty(navigator, "sendBeacon", { value: sendBeacon, configurable: true })
-    resetAnalyticsFoundationForTests()
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
-
-    const pagePayload = {
-      task: MULTI_BOT_TASKS[0],
-      sourceMessage: { id: "m_tel", channelId: "ch1", type: "chat", seq: 1, authorId: "u1", authorName: "Gus", content: "Telemetry", createdAt: "2026-12-22T00:00:00.000Z" },
-      replies: [],
-      events: [],
-      canReply: true,
-      replyChannelId: "ch1",
-      threadChannelId: null,
-      hasMoreOlder: false,
-      nextBeforeCursor: null,
-    }
-    try {
+    const { client, registry, wrapper } = createTaskEnv()
+    const pagePayload = makeDetailPage(MULTI_BOT_TASKS[0]!, {
+      sourceMessage: makeChatMsg("m_tel", "Telemetry", { seq: 1, createdAt: "2026-12-22T00:00:00.000Z" }),
+    })
+    await withMockSendBeacon(async (sendBeacon) => {
       apiFetchMock.mockResolvedValueOnce(pagePayload)
       await fetchBotTaskDetailPage("m_tel", null)
 
@@ -1497,7 +1498,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
       // Active observer mounted -> scheduleBotTaskDetailNewestRefresh triggers surface="refresh"
       apiFetchMock.mockResolvedValueOnce(pagePayload)
-      const detailHook = renderHook(() => useBotTaskDetail("m_tel"), { wrapper: makeWrapper(client, registry) })
+      const detailHook = renderHook(() => useBotTaskDetail("m_tel"), { wrapper })
       await waitFor(() => expect(detailHook.result.current.data?.sourceMessage?.id).toBe("m_tel"))
       apiFetchMock.mockResolvedValueOnce(pagePayload)
       scheduleBotTaskDetailNewestRefresh(client, "m_tel")
@@ -1508,10 +1509,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       apiFetchMock.mockRejectedValueOnce(Object.assign(new Error("boom"), { status: 500 }))
       await expect(fetchBotTaskDetailPage("m_tel", null)).rejects.toThrow("boom")
 
-      flushAnalyticsEvents()
-      expect(sendBeacon).toHaveBeenCalledTimes(1)
-      const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-      const taskEvents = payload.events.filter((ev) => ev.kind === "operation" && ev.name === "task_detail.load")
+      const taskEvents = (await readBeaconEvents(sendBeacon)).filter(
+        (ev) => ev.kind === "operation" && ev.name === "task_detail.load",
+      )
       expect(taskEvents.map((ev) => [ev.surface, ev.outcome])).toEqual([
         ["initial", "ok"],
         ["older", "ok"],
@@ -1523,7 +1523,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       // P1-2: retireCommunityAccount cancels pending bot task detail refresh timers (0 fetches after account switch)
       apiFetchMock.mockClear()
       apiFetchMock.mockResolvedValueOnce(pagePayload)
-      const hook2 = renderHook(() => useBotTaskDetail("m_retire"), { wrapper: makeWrapper(client, registry) })
+      const hook2 = renderHook(() => useBotTaskDetail("m_retire"), { wrapper })
       await waitFor(() => expect(hook2.result.current.data?.sourceMessage?.id).toBe("m_tel"))
       apiFetchMock.mockClear()
       scheduleBotTaskDetailNewestRefresh(client, "m_retire")
@@ -1533,13 +1533,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       hook2.unmount()
 
       // P1-3 & P2-6: handleMessageDelete prunes deleted message out of open detail cache pages (zero resurrection)
-      const clientDel = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      const registryDel = createCommunityDbRegistry(clientDel, "owner_1")
-      registerCommunityDbRegistry(registryDel)
+      const { client: clientDel, wrapper: wrapperDel } = createTaskEnv()
       clientDel.setQueryData(communityKeys.botTaskDetail("m_del_root"), {
         pages: [
-          { ...pagePayload, replies: [{ id: "r_new", channelId: "ch1", type: "chat", seq: 2, authorId: "u1", authorName: "Gus", content: "New", createdAt: "2026-12-22T01:00:00.000Z" }] },
-          { ...pagePayload, replies: [{ id: "r_old_deleted", channelId: "ch1", type: "chat", seq: 1, authorId: "u1", authorName: "Gus", content: "Old", createdAt: "2026-12-22T00:30:00.000Z" }] },
+          { ...pagePayload, replies: [makeChatMsg("r_new", "New", { seq: 2, createdAt: "2026-12-22T01:00:00.000Z" })] },
+          { ...pagePayload, replies: [makeChatMsg("r_old_deleted", "Old", { seq: 1, createdAt: "2026-12-22T00:30:00.000Z" })] },
         ],
         pageParams: [null, "2026-12-22T01:00:00.000Z|r_new"],
       })
@@ -1554,7 +1552,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         blockedBy: [{ id: "u_gus", name: "Gus" }, { id: "u_jordan", name: "Jordan" }],
         participants: [{ ...MULTI_BOT_TASKS[0]!.participants[0]!, blockedBy: [{ id: "u_gus", name: "Gus" }, { id: "u_jordan", name: "Jordan" }] }],
       }
-      const overviewView = render(<BotTasksOverview tasks={[blockedWithOwners, MULTI_BOT_TASKS[1]!]} onSelectTask={vi.fn()} />, { wrapper: makeWrapper(clientDel, registryDel) })
+      const overviewView = render(
+        <BotTasksOverview tasks={[blockedWithOwners, MULTI_BOT_TASKS[1]!]} onSelectTask={vi.fn()} />,
+        { wrapper: wrapperDel },
+      )
       expect(overviewView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Waiting on")
       expect(overviewView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Gus +1")
       overviewView.unmount()
@@ -1569,34 +1570,25 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           task={blockedWithOwners}
           events={[{ id: "ev_blk", botId: "b1", botName: "Alli", kind: "blocked", note: "Need choice", blockedBy: [{ id: "u_gus", name: "Gus" }], createdAt: "2026-12-22T01:05:00.000Z" }]}
         />,
-        { wrapper: makeWrapper(clientDel, registryDel) },
+        { wrapper: wrapperDel },
       )
       expect(detailWithBlocker.container.querySelector('[data-slot="task-detail-waiting-on"]')?.textContent).toContain("Gus +1")
       expect(detailWithBlocker.container.querySelector('[data-slot="task-event-waiting-on"]')?.textContent).toContain("waiting on")
       expect(detailWithBlocker.container.querySelector('[data-slot="task-event-waiting-on"]')?.textContent).toContain("Gus")
       detailWithBlocker.unmount()
-    } finally {
-      resetAnalyticsFoundationForTests()
-      Object.defineProperty(navigator, "sendBeacon", { value: prevSendBeacon, configurable: true })
-    }
+    })
   })
 
   it("R5 P1-1: never cancels in-flight fetchNextPage, preserves sourceMessage/bridge on fixed-pageLimit refresh, and falls back on zero-overlap gap", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
-    const wrapper = makeWrapper(client, registry)
+    const { client, registry, wrapper } = createTaskEnv()
 
-    const makeReply = (n: number) => ({
-      id: `r${n}`,
-      channelId: "ch1",
-      type: "chat" as const,
-      seq: 10 + n,
-      authorId: "b1",
-      authorName: "Alli",
-      content: `Reply ${n}`,
-      createdAt: `2026-12-22T01:0${n}:00.000Z`,
-    })
+    const makeReply = (n: number) =>
+      makeChatMsg(`r${n}`, `Reply ${n}`, {
+        seq: 10 + n,
+        authorId: "b1",
+        authorName: "Alli",
+        createdAt: `2026-12-22T01:0${n}:00.000Z`,
+      })
     const serverTimeline = [makeReply(1), makeReply(2), makeReply(3), makeReply(4), makeReply(5)]
     const PAGE_LIMIT = 3
     let holdOlderFetch: (() => void) | null = null
@@ -1772,10 +1764,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("R5 P1-2 & P2-6: prevents flicker on WS-before-ack and main-channel replies via liveIds, and enables group_dm side-thread mention roster", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(client, "owner_1")
-    registerCommunityDbRegistry(registry)
-    const wrapper = makeWrapper(client, registry)
+    const { registry, wrapper } = createTaskEnv()
     const chScope = { kind: "channel" as const, id: "ch1", serverId: "srv1" }
 
     let resolveSend!: (val: unknown) => void
@@ -1783,17 +1772,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     sendMessageAsyncMock.mockImplementation(() => new Promise((r) => { resolveSend = r }))
 
     apiFetchMock.mockReset()
-    apiFetchMock.mockResolvedValue({
-      task: MULTI_BOT_TASKS[0],
-      sourceMessage: { id: "m1", channelId: "ch1", type: "chat", seq: 41, authorId: "u1", authorName: "Gus", content: "Root", createdAt: "2026-12-22T00:59:00.000Z" },
-      replies: [],
-      events: [],
-      canReply: true,
-      replyChannelId: "ch1",
-      threadChannelId: null,
-      hasMoreOlder: false,
-      nextBeforeCursor: null,
-    })
+    apiFetchMock.mockResolvedValue(
+      makeDetailPage(MULTI_BOT_TASKS[0]!, { sourceMessage: makeChatMsg("m1", "Root") }),
+    )
 
     const sheet = render(<TaskDetailSheet messageId="m1" open onOpenChange={vi.fn()} />, { wrapper })
     await waitFor(() => expect(sheet.getByTestId("task-detail-m1")).toBeTruthy())

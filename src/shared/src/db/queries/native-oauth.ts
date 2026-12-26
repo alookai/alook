@@ -10,6 +10,46 @@ import type { Database } from "..";
 const ATTEMPT_TTL_MS = 10 * 60 * 1000;
 const HANDOFF_TTL_MS = 2 * 60 * 1000;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
+const ACTIVE_ATTEMPT_STATUSES = ["pending", "opened", "ready", "exchanging"] as const;
+
+type NativeOauthAttemptKey = {
+  attemptId: string;
+  stateHash: string;
+  pkceChallenge: string;
+};
+
+type NativeOauthExchangeKey = NativeOauthAttemptKey & { handoffCodeHash: string };
+
+function attemptKeyWhere(data: NativeOauthAttemptKey) {
+  return and(
+    eq(nativeOauthAttempt.id, data.attemptId),
+    eq(nativeOauthAttempt.stateHash, data.stateHash),
+    eq(nativeOauthAttempt.pkceChallenge, data.pkceChallenge),
+  );
+}
+
+function transitionExchangeAttempt(
+  db: Database,
+  data: NativeOauthExchangeKey,
+  fromStatus: "ready" | "exchanging",
+  patch: Partial<typeof nativeOauthAttempt.$inferInsert>,
+  now: number,
+): Promise<NativeOauthAttempt | null> {
+  return db
+    .update(nativeOauthAttempt)
+    .set({ ...patch, updatedAt: now })
+    .where(
+      and(
+        attemptKeyWhere(data),
+        eq(nativeOauthAttempt.handoffCodeHash, data.handoffCodeHash),
+        eq(nativeOauthAttempt.status, fromStatus),
+        gt(nativeOauthAttempt.attemptExpiresAt, now),
+        gt(nativeOauthAttempt.handoffExpiresAt, now),
+      ),
+    )
+    .returning()
+    .then((rows) => rows[0] ?? null);
+}
 
 export type NativeOauthAttempt = typeof nativeOauthAttempt.$inferSelect;
 
@@ -62,12 +102,7 @@ export async function registerAttempt(
     .where(
       and(
         eq(nativeOauthAttempt.instanceKeyHash, data.instanceKeyHash),
-        inArray(nativeOauthAttempt.status, [
-          "pending",
-          "opened",
-          "ready",
-          "exchanging",
-        ]),
+        inArray(nativeOauthAttempt.status, [...ACTIVE_ATTEMPT_STATUSES]),
       ),
     );
   const insert = db
@@ -180,58 +215,24 @@ export async function failOpenedAttempt(
 
 export async function claimExchange(
   db: Database,
-  data: {
-    attemptId: string;
-    stateHash: string;
-    pkceChallenge: string;
-    handoffCodeHash: string;
-  },
+  data: NativeOauthExchangeKey,
   now = Date.now(),
 ): Promise<NativeOauthAttempt | null> {
-  const rows = await db
-    .update(nativeOauthAttempt)
-    .set({ status: "exchanging", updatedAt: now })
-    .where(
-      and(
-        eq(nativeOauthAttempt.id, data.attemptId),
-        eq(nativeOauthAttempt.stateHash, data.stateHash),
-        eq(nativeOauthAttempt.pkceChallenge, data.pkceChallenge),
-        eq(nativeOauthAttempt.handoffCodeHash, data.handoffCodeHash),
-        eq(nativeOauthAttempt.status, "ready"),
-        gt(nativeOauthAttempt.attemptExpiresAt, now),
-        gt(nativeOauthAttempt.handoffExpiresAt, now),
-      ),
-    )
-    .returning();
-  return rows[0] ?? null;
+  return transitionExchangeAttempt(db, data, "ready", { status: "exchanging" }, now);
 }
 
 export async function finishExchange(
   db: Database,
-  data: {
-    attemptId: string;
-    stateHash: string;
-    pkceChallenge: string;
-    handoffCodeHash: string;
-  },
+  data: NativeOauthExchangeKey,
   now = Date.now(),
 ): Promise<NativeOauthAttempt | null> {
-  const rows = await db
-    .update(nativeOauthAttempt)
-    .set({ status: "consumed", consumedAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(nativeOauthAttempt.id, data.attemptId),
-        eq(nativeOauthAttempt.stateHash, data.stateHash),
-        eq(nativeOauthAttempt.pkceChallenge, data.pkceChallenge),
-        eq(nativeOauthAttempt.handoffCodeHash, data.handoffCodeHash),
-        eq(nativeOauthAttempt.status, "exchanging"),
-        gt(nativeOauthAttempt.attemptExpiresAt, now),
-        gt(nativeOauthAttempt.handoffExpiresAt, now),
-      ),
-    )
-    .returning();
-  return rows[0] ?? null;
+  return transitionExchangeAttempt(
+    db,
+    data,
+    "exchanging",
+    { status: "consumed", consumedAt: now },
+    now,
+  );
 }
 
 export async function failExchange(
@@ -259,11 +260,7 @@ export async function failExchange(
 
 export async function cancelAttempt(
   db: Database,
-  data: {
-    attemptId: string;
-    stateHash: string;
-    pkceChallenge: string;
-  },
+  data: NativeOauthAttemptKey,
   now = Date.now(),
 ): Promise<NativeOauthAttempt | null> {
   const rows = await db
@@ -271,15 +268,8 @@ export async function cancelAttempt(
     .set({ status: "cancelled", cancelledAt: now, updatedAt: now })
     .where(
       and(
-        eq(nativeOauthAttempt.id, data.attemptId),
-        eq(nativeOauthAttempt.stateHash, data.stateHash),
-        eq(nativeOauthAttempt.pkceChallenge, data.pkceChallenge),
-        inArray(nativeOauthAttempt.status, [
-          "pending",
-          "opened",
-          "ready",
-          "exchanging",
-        ]),
+        attemptKeyWhere(data),
+        inArray(nativeOauthAttempt.status, [...ACTIVE_ATTEMPT_STATUSES]),
         gt(nativeOauthAttempt.attemptExpiresAt, now),
       ),
     )
@@ -289,22 +279,12 @@ export async function cancelAttempt(
 
 export async function getAttemptStatus(
   db: Database,
-  data: {
-    attemptId: string;
-    stateHash: string;
-    pkceChallenge: string;
-  },
+  data: NativeOauthAttemptKey,
 ): Promise<NativeOauthAttempt | null> {
   const rows = await db
     .select()
     .from(nativeOauthAttempt)
-    .where(
-      and(
-        eq(nativeOauthAttempt.id, data.attemptId),
-        eq(nativeOauthAttempt.stateHash, data.stateHash),
-        eq(nativeOauthAttempt.pkceChallenge, data.pkceChallenge),
-      ),
-    )
+    .where(attemptKeyWhere(data))
     .limit(1);
   return rows[0] ?? null;
 }

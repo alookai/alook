@@ -19,30 +19,86 @@ let baseDir: string;
 beforeEach(() => { baseDir = mkdtempSync(join(tmpdir(), "alook-resume-spawn-")); boundary.spawn.mockReset(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); rmSync(baseDir, { recursive: true, force: true }); });
 
-it.each(["0", "1"])("resumes with the current executable and an owned startup receipt, wrapper=%s", async (wrapper) => {
-  const machineId = "cm_resume_spawn_fixture";
+const FIXTURE_ENDPOINTS = { serverUrl: "http://fixture.invalid", wsUrl: "ws://fixture.invalid" };
+
+function seedCredential(
+  machineId: string,
+  credential: string,
+  extra: Record<string, unknown> = {},
+): { machineDir: string; recordPath: string; record: string } {
   const machineDir = join(baseDir, "daemons", machineId);
   mkdirSync(machineDir, { recursive: true });
   const recordPath = join(baseDir, "daemons", `${machineId}.credential.json`);
-  const record = JSON.stringify({ schemaVersion: 1, credential: "cmk_resume_spawn_fixture", machineId,
-    serverUrl: "http://fixture.invalid", wsUrl: "ws://fixture.invalid", daemonVersion: readDaemonVersion(), installSource: "npm" });
+  const record = JSON.stringify({
+    schemaVersion: 1,
+    credential,
+    machineId,
+    ...FIXTURE_ENDPOINTS,
+    daemonVersion: readDaemonVersion(),
+    ...extra,
+  });
   writeFileSync(recordPath, record, { mode: 0o600 });
+  return { machineDir, recordPath, record };
+}
+
+function makeSpawnChild(
+  machineId: string,
+  pid: number,
+  options: {
+    autoAck?: boolean;
+    kill?: ChildProcess["kill"];
+    onPrepared?: (message: any, child: ChildProcess) => void;
+  } = {},
+): ChildProcess {
   const child = new EventEmitter() as ChildProcess;
-  Object.assign(child, { pid: 424242, exitCode: null, signalCode: null, unref: vi.fn(), kill: vi.fn(),
+  const autoAck = options.autoAck ?? true;
+  Object.assign(child, {
+    pid,
+    exitCode: null,
+    signalCode: null,
+    unref: vi.fn(),
+    kill: options.kill ?? vi.fn(),
     send: vi.fn((message, callback) => {
+      options.onPrepared?.(message, child);
+      callback();
+      if (autoAck) {
+        queueMicrotask(() =>
+          child.emit("message", {
+            pid: child.pid,
+            machineId,
+            startedAt: message.prepared.startedAt,
+            logPath: "fixture.log",
+          }),
+        );
+      }
+    }),
+  });
+  return child;
+}
+
+it.each(["0", "1"])("resumes with the current executable and an owned startup receipt, wrapper=%s", async (wrapper) => {
+  const machineId = "cm_resume_spawn_fixture";
+  const { machineDir, recordPath, record } = seedCredential(machineId, "cmk_resume_spawn_fixture", {
+    installSource: "npm",
+  });
+  const child = makeSpawnChild(machineId, 424242, {
+    onPrepared: (message, proc) => {
       expect(message.type).toBe("daemon:prepared");
       expect(JSON.parse(readFileSync(join(machineDir, "daemon.pid"), "utf8"))).toMatchObject({
-        pid: child.pid, machineId, ownerToken: message.prepared.ownerToken,
+        pid: proc.pid,
+        machineId,
+        ownerToken: message.prepared.ownerToken,
       });
-      callback();
-      queueMicrotask(() => child.emit("message", { pid: child.pid, machineId, startedAt: message.prepared.startedAt, logPath: "fixture.log" }));
-    }) });
+    },
+  });
   boundary.spawn.mockReturnValue(child);
   vi.stubEnv("ALOOK_DAEMON_PACKAGE_WRAPPER", wrapper);
   await daemonResume({ id: machineId, baseDir, requestId: "resume_spawn_fixture" });
-  expect(boundary.spawn).toHaveBeenCalledExactlyOnceWith(process.execPath,
+  expect(boundary.spawn).toHaveBeenCalledExactlyOnceWith(
+    process.execPath,
     [...process.execArgv, process.argv[1], ...(wrapper === "1" ? ["run"] : ["daemon", "run"])],
-    expect.objectContaining({ detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] }));
+    expect.objectContaining({ detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] }),
+  );
   expect(readFileSync(recordPath, "utf8")).toBe(record);
   expect(child.unref).toHaveBeenCalledOnce();
   expect(child.kill).not.toHaveBeenCalled();
@@ -50,59 +106,40 @@ it.each(["0", "1"])("resumes with the current executable and an owned startup re
 
 it("strips injected self-update proxy keys, marker, and npm-exec lifecycle keys from the runner spawned by daemonResume while preserving explicit user proxy and npm_config_*", async () => {
   const machineId = "cm_resume_strip_env";
-  const machineDir = join(baseDir, "daemons", machineId);
-  mkdirSync(machineDir, { recursive: true });
-  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
-    schemaVersion: 1,
-    credential: "cmk_resume_strip_env",
-    machineId,
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
-    daemonVersion: readDaemonVersion(),
-  }), { mode: 0o600 });
-  const child = new EventEmitter() as ChildProcess;
-  Object.assign(child, {
-    pid: 424244,
-    exitCode: null,
-    signalCode: null,
-    unref: vi.fn(),
-    kill: vi.fn(),
-    send: vi.fn((message, callback) => {
-      callback();
-      queueMicrotask(() => child.emit("message", {
-        pid: child.pid,
-        machineId,
-        startedAt: message.prepared.startedAt,
-        logPath: "fixture.log",
-      }));
-    }),
-  });
-  boundary.spawn.mockReturnValue(child);
-  vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:7890");
-  vi.stubEnv("http_proxy", "http://127.0.0.1:7890");
-  vi.stubEnv("HTTPS_PROXY", "http://explicit-proxy:8080");
-  vi.stubEnv("ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS", "HTTP_PROXY");
-  vi.stubEnv("npm_config_prefer_online", "true");
-  vi.stubEnv("npm_execpath", "/mock/npm-cli.js");
-  vi.stubEnv("npm_node_execpath", "/usr/bin/node");
-  vi.stubEnv("npm_command", "exec");
-  vi.stubEnv("npm_lifecycle_event", "exec");
-  vi.stubEnv("npm_package_name", "@alook/daemon");
-  vi.stubEnv("npm_config_registry", "https://registry.npmmirror.com");
-  vi.stubEnv("npm_config_proxy", "http://corp:8080");
+  seedCredential(machineId, "cmk_resume_strip_env");
+  boundary.spawn.mockReturnValue(makeSpawnChild(machineId, 424244));
+  const envEntries: Record<string, string> = {
+    HTTP_PROXY: "http://127.0.0.1:7890",
+    http_proxy: "http://127.0.0.1:7890",
+    HTTPS_PROXY: "http://explicit-proxy:8080",
+    ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS: "HTTP_PROXY",
+    npm_config_prefer_online: "true",
+    npm_execpath: "/mock/npm-cli.js",
+    npm_node_execpath: "/usr/bin/node",
+    npm_command: "exec",
+    npm_lifecycle_event: "exec",
+    npm_package_name: "@alook/daemon",
+    npm_config_registry: "https://registry.npmmirror.com",
+    npm_config_proxy: "http://corp:8080",
+  };
+  for (const [key, value] of Object.entries(envEntries)) vi.stubEnv(key, value);
 
   await daemonResume({ id: machineId, baseDir, requestId: "resume_strip_env_1234" });
 
   const spawnedEnv = (boundary.spawn.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env;
-  expect(spawnedEnv?.HTTP_PROXY).toBeUndefined();
-  expect(spawnedEnv?.http_proxy).toBeUndefined();
-  expect(spawnedEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBeUndefined();
-  expect(spawnedEnv?.npm_config_prefer_online).toBeUndefined();
-  expect(spawnedEnv?.npm_execpath).toBeUndefined();
-  expect(spawnedEnv?.npm_node_execpath).toBeUndefined();
-  expect(spawnedEnv?.npm_command).toBeUndefined();
-  expect(spawnedEnv?.npm_lifecycle_event).toBeUndefined();
-  expect(spawnedEnv?.npm_package_name).toBeUndefined();
+  for (const stripped of [
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS",
+    "npm_config_prefer_online",
+    "npm_execpath",
+    "npm_node_execpath",
+    "npm_command",
+    "npm_lifecycle_event",
+    "npm_package_name",
+  ]) {
+    expect(spawnedEnv?.[stripped]).toBeUndefined();
+  }
   expect(spawnedEnv?.HTTPS_PROXY).toBe("http://explicit-proxy:8080");
   expect(spawnedEnv?.npm_config_registry ?? spawnedEnv?.NPM_CONFIG_REGISTRY).toBe("https://registry.npmmirror.com");
   expect(spawnedEnv?.npm_config_proxy ?? spawnedEnv?.NPM_CONFIG_PROXY).toBe("http://corp:8080");
@@ -114,42 +151,27 @@ it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives
   vi.stubEnv("ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS", "200");
 
   const machineId = "cm_coldstart_timeout_fixture";
-  const machineDir = join(baseDir, "daemons", machineId);
-  mkdirSync(machineDir, { recursive: true });
-  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
-    schemaVersion: 1,
-    credential: "cmk_coldstart_timeout_fixture",
-    machineId,
-    ownerUserId: "u_coldstart_fixture",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
-    daemonVersion: readDaemonVersion(),
-  }), { mode: 0o600 });
+  seedCredential(machineId, "cmk_coldstart_timeout_fixture", { ownerUserId: "u_coldstart_fixture" });
 
-  const child = new EventEmitter() as ChildProcess;
+  let preparedSent = false;
+  let child!: ChildProcess;
   const kill = vi.fn((signal?: NodeJS.Signals | number) => {
     Object.assign(child, { signalCode: signal === "SIGKILL" ? "SIGKILL" : "SIGTERM" });
     queueMicrotask(() => child.emit("exit", null, child.signalCode));
     return true;
   });
-  let preparedSent = false;
-  Object.assign(child, {
-    pid: 424243,
-    exitCode: null,
-    signalCode: null,
-    unref: vi.fn(),
-    kill,
-    send: vi.fn((_message, callback) => {
+  child = makeSpawnChild(machineId, 424243, {
+    autoAck: false,
+    kill: kill as unknown as ChildProcess["kill"],
+    onPrepared: () => {
       preparedSent = true;
-      callback();
-    }),
+    },
   });
   boundary.spawn.mockReturnValue(child);
 
   const startPromise = daemonStart({
     machineKey: "cmk_coldstart_timeout_fixture",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
+    ...FIXTURE_ENDPOINTS,
     baseDir,
   });
   const settled = startPromise.then(
@@ -176,36 +198,8 @@ it("arms ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS only after daemon:accepted arrives
 
 it("merges fresh Windows Registry Path before detectRuntimes and passes it to the spawned daemon runner", async () => {
   const machineId = "cm_win_path_merge_1";
-  const machineDir = join(baseDir, "daemons", machineId);
-  mkdirSync(machineDir, { recursive: true });
-  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
-    schemaVersion: 1,
-    credential: "cmk_win_path_merge_1",
-    machineId,
-    ownerUserId: "u_win_path",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
-    daemonVersion: readDaemonVersion(),
-  }), { mode: 0o600 });
-
-  const child = new EventEmitter() as ChildProcess;
-  Object.assign(child, {
-    pid: 424250,
-    exitCode: null,
-    signalCode: null,
-    unref: vi.fn(),
-    kill: vi.fn(),
-    send: vi.fn((message, callback) => {
-      callback();
-      queueMicrotask(() => child.emit("message", {
-        pid: child.pid,
-        machineId,
-        startedAt: message.prepared.startedAt,
-        logPath: "fixture.log",
-      }));
-    }),
-  });
-  boundary.spawn.mockReturnValue(child);
+  seedCredential(machineId, "cmk_win_path_merge_1", { ownerUserId: "u_win_path" });
+  boundary.spawn.mockReturnValue(makeSpawnChild(machineId, 424250));
 
   const originalEnvSnapshot = { ...process.env };
   const addedDir = "C:\\Users\\user\\AppData\\Local\\agy\\bin";
@@ -227,8 +221,7 @@ it("merges fresh Windows Registry Path before detectRuntimes and passes it to th
     const callerRunnerEnv: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32", CUSTOM_FLAG: "keep" };
     await daemonStart({
       machineKey: "cmk_win_path_merge_1",
-      serverUrl: "http://fixture.invalid",
-      wsUrl: "ws://fixture.invalid",
+      ...FIXTURE_ENDPOINTS,
       baseDir,
       platform: "win32",
       runnerEnv: callerRunnerEnv,
@@ -251,47 +244,17 @@ it("merges fresh Windows Registry Path before detectRuntimes and passes it to th
 
 it("fails open on Windows PATH refresh error and skips shell refresh on non-win32", async () => {
   const machineId = "cm_win_path_failopen";
-  const machineDir = join(baseDir, "daemons", machineId);
-  mkdirSync(machineDir, { recursive: true });
-  writeFileSync(join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
-    schemaVersion: 1,
-    credential: "cmk_win_path_failopen",
-    machineId,
-    ownerUserId: "u_win_path",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
-    daemonVersion: readDaemonVersion(),
-  }), { mode: 0o600 });
+  seedCredential(machineId, "cmk_win_path_failopen", { ownerUserId: "u_win_path" });
+  boundary.spawn
+    .mockReturnValueOnce(makeSpawnChild(machineId, 424251))
+    .mockReturnValueOnce(makeSpawnChild(machineId, 424252));
 
-  const makeChild = (pid: number) => {
-    const child = new EventEmitter() as ChildProcess;
-    Object.assign(child, {
-      pid,
-      exitCode: null,
-      signalCode: null,
-      unref: vi.fn(),
-      kill: vi.fn(),
-      send: vi.fn((message, callback) => {
-        callback();
-        queueMicrotask(() => child.emit("message", {
-          pid: child.pid,
-          machineId,
-          startedAt: message.prepared.startedAt,
-          logPath: "fixture.log",
-        }));
-      }),
-    });
-    return child;
-  };
-
-  boundary.spawn.mockReturnValueOnce(makeChild(424251)).mockReturnValueOnce(makeChild(424252));
   const failingRead = vi.fn(async () => {
     throw new Error("environment_unavailable", { cause: "timeout" });
   });
   await daemonStart({
     machineKey: "cmk_win_path_failopen",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
+    ...FIXTURE_ENDPOINTS,
     baseDir,
     platform: "win32",
     readEnvironment: failingRead,
@@ -302,8 +265,7 @@ it("fails open on Windows PATH refresh error and skips shell refresh on non-win3
   const posixRead = vi.fn(async () => ({ PATH: "/opt/extra" }));
   await daemonStart({
     machineKey: "cmk_win_path_failopen",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
+    ...FIXTURE_ENDPOINTS,
     baseDir,
     platform: "darwin",
     readEnvironment: posixRead,
@@ -320,27 +282,15 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
   let preparedInstallSource: string | undefined;
   let preparedReceiptPath: string | undefined;
   let preparedBootTiming: Record<string, unknown> | undefined;
-  const child = new EventEmitter() as ChildProcess;
-  Object.assign(child, {
-    pid: 424260,
-    exitCode: null,
-    signalCode: null,
-    unref: vi.fn(),
-    kill: vi.fn(),
-    send: vi.fn((message, callback) => {
-      preparedInstallSource = message.prepared.installSource;
-      preparedReceiptPath = message.prepared.startupReceiptPath;
-      preparedBootTiming = message.prepared.bootTiming;
-      callback();
-      queueMicrotask(() => child.emit("message", {
-        pid: child.pid,
-        machineId,
-        startedAt: message.prepared.startedAt,
-        logPath: "fixture.log",
-      }));
+  boundary.spawn.mockReturnValue(
+    makeSpawnChild(machineId, 424260, {
+      onPrepared: (message) => {
+        preparedInstallSource = message.prepared.installSource;
+        preparedReceiptPath = message.prepared.startupReceiptPath;
+        preparedBootTiming = message.prepared.bootTiming;
+      },
     }),
-  });
-  boundary.spawn.mockReturnValue(child);
+  );
 
   const readEnvironment = vi.fn(async () => ({ PATH: "C:\\Unused" }));
   const fetchMock = vi.fn(async () =>
@@ -359,8 +309,7 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
 
   await daemonStart({
     machineKey: "cmt_pair_spawn_1",
-    serverUrl: "http://fixture.invalid",
-    wsUrl: "ws://fixture.invalid",
+    ...FIXTURE_ENDPOINTS,
     baseDir,
     platform: "win32",
     installSource: "managed-slot",
@@ -399,44 +348,19 @@ it("activates cmt_ token, passes windowsHide/installSource/startupReceiptPath, a
 
 it("daemonStartById uses actual invocation installSource instead of inheriting stale managed-slot from disk", async () => {
   const machineId = "cm_start_by_id_source";
-  const machineDir = join(baseDir, "daemons", machineId);
-  mkdirSync(machineDir, { recursive: true });
-  const recordPath = join(baseDir, "daemons", `${machineId}.credential.json`);
-  writeFileSync(
-    recordPath,
-    JSON.stringify({
-      schemaVersion: 1,
-      credential: "cmk_start_by_id_source",
-      machineId,
-      ownerUserId: "u_alice",
-      serverUrl: "http://fixture.invalid",
-      wsUrl: "ws://fixture.invalid",
-      daemonVersion: readDaemonVersion(),
-      installSource: "managed-slot",
-    }),
-    { mode: 0o600 },
-  );
+  const { recordPath } = seedCredential(machineId, "cmk_start_by_id_source", {
+    ownerUserId: "u_alice",
+    installSource: "managed-slot",
+  });
 
   let preparedInstallSource: string | undefined;
-  const child = new EventEmitter() as ChildProcess;
-  Object.assign(child, {
-    pid: 424261,
-    exitCode: null,
-    signalCode: null,
-    unref: vi.fn(),
-    kill: vi.fn(),
-    send: vi.fn((message, callback) => {
-      preparedInstallSource = message.prepared.installSource;
-      callback();
-      queueMicrotask(() => child.emit("message", {
-        pid: child.pid,
-        machineId,
-        startedAt: message.prepared.startedAt,
-        logPath: "fixture.log",
-      }));
+  boundary.spawn.mockReturnValue(
+    makeSpawnChild(machineId, 424261, {
+      onPrepared: (message) => {
+        preparedInstallSource = message.prepared.installSource;
+      },
     }),
-  });
-  boundary.spawn.mockReturnValue(child);
+  );
   vi.stubEnv("ALOOK_INSTALL_SOURCE", "");
 
   await daemonStartById({ id: machineId, baseDir });

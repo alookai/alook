@@ -1,27 +1,15 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, relative, resolve } from "node:path"
-import { compareCodePoint } from "./ast-scan-helpers"
+import {
+  compareCodePoint,
+  DEFAULT_SCAN_SKIP_DIRS,
+  GUARDED_PRODUCTION_ROOTS,
+  isInGuardedRoot,
+} from "./ast-scan-helpers"
+
+export { GUARDED_PRODUCTION_ROOTS }
 
 export const MAX_PRODUCTION_FILE_LINES = 1_000
-
-export const GUARDED_PRODUCTION_ROOTS = [
-  "src/web",
-  "src/api",
-  "src/shared",
-  "src/sdk",
-  "src/db-query-check",
-  "src/ui-perf-check",
-  "src/daemon",
-  "src/desktop",
-  "src/ws-do",
-  "src/queue-worker",
-  "src/email-worker",
-  "src/page-host",
-  "src/release-host",
-  "src/app",
-  "src/storybook",
-  "scripts",
-] as const
 
 export interface FileLineLimitRatchet {
   schemaVersion: number
@@ -36,20 +24,9 @@ export interface FileLineLimitReport {
   violations: string[]
 }
 
-const SKIPPED_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "bundled",
-  ".cache",
-  ".next",
-  "out",
-  ".turbo",
-  ".wrangler",
-  ".render-deps",
-  "storybook-static",
-  "coverage",
-  ".git",
-])
+const SKIPPED_DIRS = new Set(
+  [...DEFAULT_SCAN_SKIP_DIRS, ".cache"].filter((dir) => dir !== "gen" && dir !== "target"),
+)
 
 const SKIPPED_PATH_PREFIXES = [
   "src/desktop/src-tauri/gen/",
@@ -63,12 +40,6 @@ const DECLARATION_FILE_RE = /\.d\.(?:ts|mts|cts)$/
 const TEST_FILE_RE = /\.(?:test|spec|harness)\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts)$/
 const ALWAYS_TEST_DIR_RE = /(?:^|\/)(?:__tests__|test-fixtures|test-utils|fixtures)(?:\/|$)/
 const PACKAGE_TEST_ROOT_RE = /^(?:tests\/|src\/[^/]+\/(?:src\/)?tests?\/)/
-
-function isInGuardedRoot(relPath: string): boolean {
-  return GUARDED_PRODUCTION_ROOTS.some(
-    (rootPrefix) => relPath === rootPrefix || relPath.startsWith(`${rootPrefix}/`),
-  )
-}
 
 function isSkippedPath(relPath: string): boolean {
   if (SKIPPED_PATH_PREFIXES.some((prefix) => relPath === prefix || relPath.startsWith(prefix))) {

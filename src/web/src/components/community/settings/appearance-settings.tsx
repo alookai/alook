@@ -7,17 +7,13 @@ import { useTheme } from "next-themes"
 import { Card } from "@/components/ui/card"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
-import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTextScale } from "@/hooks/use-text-scale"
 import { tid } from "@/lib/community/testids"
 import {
   triggerThemeSwitchTransitionGuard,
   usePersonalAppearance,
-  type GlobalServerThemePolicy,
   type PersonalPalettePresetId,
   type PersonalStylePack,
 } from "@/lib/theme/personal-appearance"
@@ -45,22 +41,6 @@ const STYLE_OPTIONS: readonly {
   { id: "technostalgia", label: "Technostalgia" },
   { id: "clean-warm", label: "Clean Warm" },
 ] as const
-
-const SERVER_POLICY_OPTIONS: readonly {
-  readonly id: GlobalServerThemePolicy
-  readonly label: string
-}[] = [
-  { id: "follow", label: "Follow" },
-  { id: "accent-only", label: "Accent" },
-  { id: "personal-only", label: "Personal" },
-] as const
-
-const TEXT_SCALE_PX: Readonly<Record<TextScaleId, number>> = {
-  compact: 11.5,
-  default: 12.5,
-  large: 14,
-  xlarge: 15.5,
-}
 
 function buildModeSwatchSpec(
   preset: PersonalPalettePresetId,
@@ -148,17 +128,13 @@ function runThemeRippleTransition(
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
-  const currentUserId = useOptionalCurrentUserId()
   const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
-  const { enabled: hideIntermediateReplies, setEnabled: setHideIntermediateReplies } = useMessageChainFoldPreference(currentUserId)
   const personal = usePersonalAppearance()
   const mounted = useHydratedClient()
   const active = mounted ? (theme ?? "system") : undefined
   const activeStyle = mounted ? personal.stylePack : "technostalgia"
   const activePreset = mounted ? personal.preset : "cobalt"
-  const activeServerPolicy = mounted ? personal.serverPolicy : "follow"
   const activeScaleId: TextScaleId = mounted ? scaleId : "default"
-  const activeFold = mounted ? hideIntermediateReplies : true
 
   const lightSwatch = buildModeSwatchSpec(activePreset, "light", activeStyle)
   const darkSwatch = buildModeSwatchSpec(activePreset, "dark", activeStyle)
@@ -242,45 +218,25 @@ export function AppearanceSettings() {
         </div>
       </FieldSet>
 
-      {/* 3. Settings Form — grouped Technostalgia panels matching Theme/Palette tiles, without internal hairlines */}
+      {/* 3. Settings Form — grouped Technostalgia panel without internal hairlines */}
       <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-3 py-2 sm:px-4">
           <Label id="appearance-text-size-label">Text size</Label>
           <Tabs
             value={activeScaleId}
             onValueChange={(nextValue) => setScaleId(nextValue as TextScaleId)}
+            className="max-sm:w-full"
           >
-            <TabsList aria-labelledby="appearance-text-size-label">
+            <TabsList
+              size="sm"
+              aria-labelledby="appearance-text-size-label"
+              className="max-sm:w-full max-sm:justify-between"
+            >
               {textScaleOptions.map((option) => (
                 <TabsTrigger
                   key={option.id}
                   value={option.id}
-                  aria-label={option.label}
-                  title={option.label}
-                  style={{ fontSize: TEXT_SCALE_PX[option.id] }}
-                  className="min-w-11 px-2 leading-none tabular-nums"
-                >
-                  {Math.round(option.factor * 100)}%
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
-          <Label id="appearance-server-themes-label">Server themes</Label>
-          <Tabs
-            value={activeServerPolicy}
-            onValueChange={(nextValue) =>
-              updatePersonalAppearance({ serverPolicy: nextValue as GlobalServerThemePolicy })
-            }
-          >
-            <TabsList size="sm" aria-labelledby="appearance-server-themes-label">
-              {SERVER_POLICY_OPTIONS.map((option) => (
-                <TabsTrigger
-                  key={option.id}
-                  value={option.id}
-                  data-testid={tid.appearanceServerPolicyOption(option.id)}
+                  className="max-sm:flex-1 max-sm:group-data-[size=sm]/tabs-list:px-1.5"
                 >
                   {option.label}
                 </TabsTrigger>
@@ -289,7 +245,7 @@ export function AppearanceSettings() {
           </Tabs>
         </div>
 
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-3 py-2 sm:px-4">
           <Label id="appearance-style-label">Style</Label>
           <Tabs
             value={activeStyle}
@@ -309,19 +265,6 @@ export function AppearanceSettings() {
               ))}
             </TabsList>
           </Tabs>
-        </div>
-      </Card>
-
-      <Card className="gap-0 bg-card/40 py-0">
-        <div className="flex min-h-13 items-center justify-between gap-4 px-4 py-2.5">
-          <Label htmlFor="appearance-hide-intermediate-replies">Hide intermediate replies</Label>
-          <Switch
-            id="appearance-hide-intermediate-replies"
-            data-testid={tid.appearanceMessageChainFold}
-            aria-label="Hide intermediate replies"
-            checked={activeFold}
-            onCheckedChange={setHideIntermediateReplies}
-          />
         </div>
       </Card>
     </div>

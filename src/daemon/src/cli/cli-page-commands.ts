@@ -1,3 +1,4 @@
+import type { AlookDocPageKind } from "@alook/shared";
 import type { Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
 import type {
@@ -42,25 +43,38 @@ async function readValidatedSlideImage(filePath: string, cmd: string, label: str
   return { data, contentType: sniffed.contentType };
 }
 
-async function uploadMarkdownFile(
+async function uploadDocBackedFile(
   api: ServerApi,
   agent: string,
   filePath: string,
-  type: "docs" | "slides",
+  type: AlookDocPageKind,
   options: { title?: string } = {},
 ) {
   const { readFile } = await import("node:fs/promises");
   const { basename } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
+  const label = type === "dashboard" ? "dashboard JSON file" : type === "slides" ? "slides Markdown file" : "Markdown file";
   const bytes = new Uint8Array(await readFile(filePath));
-  const label = type === "slides" ? "slides Markdown file" : "Markdown file";
   if (bytes.byteLength === 0) throw new CliError(`page upload: ${label} is empty`);
   if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
+  if (type === "dashboard") {
+    let raw: string;
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new CliError("page upload: dashboard file must be valid UTF-8 JSON");
+    }
+    const { parseDashboardContent } = await import("@alook/shared/dashboard");
+    const parsed = parseDashboardContent(raw);
+    if (!parsed.ok) throw new CliError(`page upload: invalid dashboard JSON: ${parsed.error}`);
+  }
+  const ext = type === "dashboard" ? ".json" : ".md";
   const base = basename(filePath);
-  const filename = base.toLowerCase().endsWith(".md") ? base : `${base}.md`;
+  const filename = base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
+  const contentType = type === "dashboard" ? "application/json" : "text/markdown";
   const uploaded = await api.attachmentUpload({
     agentId: agent,
-    file: { data: bytes, filename, contentType: "text/markdown" },
+    file: { data: bytes, filename, contentType },
   });
   const title = options.title?.trim() || undefined;
   return withTransientMutationRetry(() => api.pageCreate({
@@ -127,7 +141,7 @@ async function uploadSlidesSource(
     if (mdBytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError("page upload: slides Markdown file exceeds 512 KiB limit");
     const markdown = new TextDecoder("utf-8").decode(mdBytes);
     const cover = await resolveSlidesCover({ markdown, title }, options.coverFile);
-    const page = await uploadMarkdownFile(api, agent, full, "slides", { title });
+    const page = await uploadDocBackedFile(api, agent, full, "slides", { title });
     if (cover) await uploadCoverWithRollback(api, page.id, cover, { kind: "Slides" });
     return page;
   }
@@ -270,6 +284,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "Workflows (see @alook-rich-format.md):",
       "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
       "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
+      "  - Live Dashboard: `page upload --dashboard <dashboard.json>` -> `message send --target <ref> --page <id>"
+        + " --stdin`; update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
       "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
       "  - Interactive HTML Page state (<= 64 KiB JSON, live browser sync, 0 bot wakes): include `<script src=\"/_alook/sdk.js\"></script>` in `index.html`, then read/write via `page state get --id <id>` and `page state set --id <id> --base-version <n> --patch '<json>'`.",
     ].join("\n"),
@@ -285,13 +301,27 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  silentCommand(pageCommand, "upload", "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page in place), a Markdown Doc (--file <doc.md>, max 512 KiB), or an Alook Slides deck (--slides <slides.md|dir>, optional theme.css <= 64 KiB + assets/*) and return its reusable Page id")
+  silentCommand(
+    pageCommand,
+    "upload",
+    "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked,"
+      + " 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page"
+      + " in place), a Markdown Doc (--file <doc.md>, max 512 KiB), an Alook Slides deck (--slides"
+      + " <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or a Live Dashboard (--dashboard"
+      + " <dashboard.json>, max 512 KiB) and return its reusable Page id",
+  )
     .option("--id <id>", "existing static HTML Page id to update in place (only supported with --dir)")
     .option("--dir <directory>", "directory containing root index.html and static assets")
     .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md file (<= 512 KiB) or directory with slides.md + assets/* to create Alook Slides")
+    .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create a live Alook Dashboard")
     .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>; preserved on --id update when omitted)")
     .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages and --slides decks (PNG, JPEG or WebP, max 2 MiB; auto-captured when omitted; preserved on --id update when omitted)")
+    .addHelpText(
+      "after",
+      "\nDashboard JSON (--dashboard): { description?, datasets: { <k>: { columns, rows, asOf? } }, filters?, widgets }."
+        + " Update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
+    )
     .action(async function (this: Command) {
       const opts = this.opts();
       const id = opts.id !== undefined ? String(opts.id).trim() : undefined;
@@ -301,25 +331,31 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       const dir = opts.dir ? String(opts.dir) : undefined;
       const file = opts.file ? String(opts.file) : undefined;
       const slides = opts.slides ? String(opts.slides) : undefined;
-      const selected = [dir, file, slides].filter(Boolean).length;
+      const dashboard = opts.dashboard ? String(opts.dashboard) : undefined;
+      const selected = [dir, file, slides, dashboard].filter(Boolean).length;
       if (selected !== 1) {
-        throw new CliError("page upload: pass exactly one of --dir <directory>, --file <doc.md>, or --slides <slides.md|dir>");
+        throw new CliError("page upload: pass exactly one of --dir, --file, --slides, or --dashboard");
       }
       if (!dir && !slides && opts.cover) {
         throw new CliError("page upload: --cover is only supported for --dir HTML Pages and --slides decks");
       }
       if (id && !dir) {
-        throw new CliError("page upload: --id is only supported for --dir static HTML Pages (use `page write --id <id> --if-match <etag>` for Docs and Slides)");
+        throw new CliError(
+          "page upload: --id is only supported for --dir static HTML Pages"
+            + " (use `page write --if-match` for Docs/Slides/Dashboards)",
+        );
       }
       const api = getApi();
       const agent = agentId(program.opts());
       const title = opts.title as string | undefined;
       const coverFile = opts.cover as string | undefined;
-      const result = slides
-        ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
-        : file
-          ? await uploadMarkdownFile(api, agent, file, "docs", { title })
-          : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title });
+      const result = dashboard
+        ? await uploadDocBackedFile(api, agent, dashboard, "dashboard", { title })
+        : slides
+          ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
+          : file
+            ? await uploadDocBackedFile(api, agent, file, "docs", { title })
+            : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title });
       printEnvelope({ success: result });
     });
 
@@ -336,8 +372,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await uploadPageAssetFile(getApi(), id, file) });
     });
 
-  silentCommand(pageCommand, "read", "read a Markdown Doc's current content and ETag by Page id")
-    .option("--id <id>", "required Doc Page id")
+  silentCommand(pageCommand, "read", "read a Doc, Slides, or Dashboard Page's current content and ETag by Page id")
+    .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
       const id = this.opts().id;
       if (!id) throw new CliError("page read: --id is required");
@@ -346,11 +382,11 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await api.pageDocRead({ id: String(id) }) });
     });
 
-  silentCommand(pageCommand, "write", "update a Markdown Doc with ETag optimistic locking (--if-match)")
-    .option("--id <id>", "required Doc Page id")
+  silentCommand(pageCommand, "write", "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)")
+    .option("--id <id>", "required Page id")
     .option("--if-match <etag>", "required current ETag from page read (prevents overwriting concurrent edits)")
-    .option("--file <path>", "UTF-8 Markdown file to write (mutually exclusive with --stdin)")
-    .option("--stdin", "read UTF-8 Markdown content from non-TTY stdin (mutually exclusive with --file)")
+    .option("--file <path>", "UTF-8 file to write (mutually exclusive with --stdin)")
+    .option("--stdin", "read UTF-8 content from non-TTY stdin (mutually exclusive with --file)")
     .option("--title <title>", "optional updated display title")
     .action(async function (this: Command) {
       const opts = this.opts();

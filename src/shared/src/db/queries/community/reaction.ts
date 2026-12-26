@@ -78,58 +78,57 @@ export async function getReactionDetailsActorsPage(
   const actor = alias(user, scope.kind === "server" ? "server_reaction_actor" : "dm_reaction_actor");
   const owner = alias(user, scope.kind === "server" ? "server_reaction_owner" : "dm_reaction_owner");
 
-  const eligible = scope.kind === "server"
-    ? db
-        .select({
-          id: actor.id,
-          name: actor.name,
-          discriminator: actor.discriminator,
-          image: actor.image,
-          avatarVersion: actor.avatarVersion,
-        })
-        .from(actor)
-        .innerJoin(
-          communityServerMember,
-          and(
-            eq(communityServerMember.userId, actor.id),
-            eq(communityServerMember.serverId, scope.serverId)
-          )
-        )
-        .leftJoin(
-          owner,
-          and(eq(owner.id, actor.ownerUserId), isNull(owner.deletedAt))
-        )
-        .where(and(
-          isNull(actor.deletedAt),
-          or(eq(actor.isBot, false), isNotNull(owner.id))
-        ))
-        .as("eligible_server_reaction_actor")
-    : db
-        .select({
-          id: actor.id,
-          name: actor.name,
-          discriminator: actor.discriminator,
-          image: actor.image,
-          avatarVersion: actor.avatarVersion,
-        })
-        .from(actor)
-        .innerJoin(
-          communityChannelMember,
-          and(
-            eq(communityChannelMember.userId, actor.id),
-            eq(communityChannelMember.channelId, scope.channelId),
-            eq(communityChannelMember.relation, "access")
-          )
-        )
-        .leftJoin(
-          owner,
-          and(eq(owner.id, actor.ownerUserId), isNull(owner.deletedAt))
-        )
-        .where(and(
-          isNull(actor.deletedAt),
-          or(eq(actor.isBot, false), isNotNull(owner.id))
-        ))
-        .as("eligible_dm_reaction_actor");
+  const eligibleBase = db
+    .select({
+      id: actor.id,
+      name: actor.name,
+      discriminator: actor.discriminator,
+      image: actor.image,
+      avatarVersion: actor.avatarVersion,
+    })
+    .from(actor);
+  const eligibleJoined = scope.kind === "server"
+    ? eligibleBase.innerJoin(
+        communityServerMember,
+        and(
+          eq(communityServerMember.userId, actor.id),
+          eq(communityServerMember.serverId, scope.serverId),
+        ),
+      )
+    : eligibleBase.innerJoin(
+        communityChannelMember,
+        and(
+          eq(communityChannelMember.userId, actor.id),
+          eq(communityChannelMember.channelId, scope.channelId),
+          eq(communityChannelMember.relation, "access"),
+        ),
+      );
+  const eligible = eligibleJoined
+    .leftJoin(owner, and(eq(owner.id, actor.ownerUserId), isNull(owner.deletedAt)))
+    .where(and(isNull(actor.deletedAt), or(eq(actor.isBot, false), isNotNull(owner.id))))
+    .as(scope.kind === "server" ? "eligible_server_reaction_actor" : "eligible_dm_reaction_actor");
+
+  const actorColumns = {
+    userId: communityReaction.userId,
+    id: eligible.id,
+    name: eligible.name,
+    discriminator: eligible.discriminator,
+    image: eligible.image,
+    avatarVersion: eligible.avatarVersion,
+  };
+  const buildPage = <TRow extends Parameters<typeof mapReactionActors>[0][number]>(
+    rows: TRow[],
+    formatCursor: (last: TRow) => string,
+  ): ReactionDetailsActorsPage => {
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const last = pageRows.at(-1);
+    return {
+      actors: mapReactionActors(pageRows),
+      hasMore,
+      cursor: hasMore && last ? formatCursor(last) : null,
+    };
+  };
 
   if (opts?.emoji) {
     const emojiCursor = parseEmojiCursor(opts.cursor);
@@ -150,28 +149,13 @@ export async function getReactionDetailsActorsPage(
       );
     }
     const rows = await db
-      .select({
-        userId: communityReaction.userId,
-        createdAt: communityReaction.createdAt,
-        id: eligible.id,
-        name: eligible.name,
-        discriminator: eligible.discriminator,
-        image: eligible.image,
-        avatarVersion: eligible.avatarVersion,
-      })
+      .select({ ...actorColumns, createdAt: communityReaction.createdAt })
       .from(communityReaction)
       .leftJoin(eligible, eq(eligible.id, communityReaction.userId))
       .where(and(...conditions))
       .orderBy(asc(communityReaction.createdAt), asc(communityReaction.userId))
       .limit(limit + 1);
-    const hasMore = rows.length > limit;
-    const pageRows = hasMore ? rows.slice(0, limit) : rows;
-    const last = pageRows.at(-1);
-    return {
-      actors: mapReactionActors(pageRows),
-      hasMore,
-      cursor: hasMore && last ? `${last.createdAt}|${last.userId}` : null,
-    };
+    return buildPage(rows, (last) => `${last.createdAt}|${last.userId}`);
   }
 
   const conditions = [eq(communityReaction.messageId, messageId)];
@@ -179,27 +163,13 @@ export async function getReactionDetailsActorsPage(
     conditions.push(gt(communityReaction.userId, opts.cursor));
   }
   const rows = await db
-    .selectDistinct({
-      userId: communityReaction.userId,
-      id: eligible.id,
-      name: eligible.name,
-      discriminator: eligible.discriminator,
-      image: eligible.image,
-      avatarVersion: eligible.avatarVersion,
-    })
+    .selectDistinct(actorColumns)
     .from(communityReaction)
     .leftJoin(eligible, eq(eligible.id, communityReaction.userId))
     .where(and(...conditions))
     .orderBy(asc(communityReaction.userId))
     .limit(limit + 1);
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const last = pageRows.at(-1);
-  return {
-    actors: mapReactionActors(pageRows),
-    hasMore,
-    cursor: hasMore && last ? last.userId : null,
-  };
+  return buildPage(rows, (last) => last.userId);
 }
 
 export async function getReactionDetailsActors(

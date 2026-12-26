@@ -52,29 +52,8 @@ import {
   listMarksForUser,
   listUserIdsWithAnyMarks,
 } from "../../src/db/queries/community/mark";
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community/decision-card";
 import { createMigratedDb } from "../helpers/migrated-db";
-
-function makeCardEmbeds(assigneeUserId: string) {
-  return JSON.stringify([
-    buildDecisionCardEmbed(
-      DecisionCardInputSchema.parse({
-        summary: "Approve?",
-        questions: [
-          {
-            id: "q1",
-            question: "Proceed?",
-            options: [
-              { id: "yes", label: "Yes" },
-              { id: "no", label: "No" },
-            ],
-          },
-        ],
-      }),
-      [{ userId: assigneeUserId, handle: "Viewer#0001" }],
-    ),
-  ]);
-}
+import { makeCardEmbeds } from "../helpers/community-fixtures";
 
 describe("inbox historical thread fan-out pruning and anchor scoping", () => {
   it("matches full visibleChannelIds parity across human inbox, mentions, todos, DMs, and bot inbox/marks", async () => {
@@ -174,8 +153,26 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
         { id: "m_th_nonp_1", authorId: "u_author", channelId: "th_non_part", content: "nonpart", seq: 1, createdAt: t2 },
         { id: "m_th_rev_1", authorId: "u_author", channelId: "th_revoked", content: "secret", seq: 1, createdAt: t3 },
         { id: "m_th_gdm_1", authorId: "u_author", channelId: "th_gdm_unread", content: "gdm thread", seq: 1, createdAt: t2 },
-        { id: "m_q_thread", authorId: "u_author", channelId: "th_read", content: "Q?", type: "question", embeds: makeCardEmbeds("u_viewer"), seq: 2, createdAt: t3 },
-        { id: "m_q_revoked", authorId: "u_author", channelId: "th_revoked", content: "Secret Q?", type: "question", embeds: makeCardEmbeds("u_viewer"), seq: 2, createdAt: t3 },
+        {
+          id: "m_q_thread",
+          authorId: "u_author",
+          channelId: "th_read",
+          content: "Q?",
+          type: "question",
+          embeds: makeCardEmbeds([{ userId: "u_viewer", handle: "Viewer#0001" }], "Approve?"),
+          seq: 2,
+          createdAt: t3,
+        },
+        {
+          id: "m_q_revoked",
+          authorId: "u_author",
+          channelId: "th_revoked",
+          content: "Secret Q?",
+          type: "question",
+          embeds: makeCardEmbeds([{ userId: "u_viewer", handle: "Viewer#0001" }], "Approve?"),
+          seq: 2,
+          createdAt: t3,
+        },
       ]).run();
 
       // Update community_channel.last_seq / last_visible_seq (th_no_seq_row stays at 0 to test conservative retention!)

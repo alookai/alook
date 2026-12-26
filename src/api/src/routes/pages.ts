@@ -1,5 +1,15 @@
 import { createHash, randomBytes } from "node:crypto"
-import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest } from "@alook/shared"
+import {
+  ALOOK_DOC_MAX_BYTES,
+  AlookDocUpdateSchema,
+  AlookPagePublicTokenSchema,
+  AlookPageSharePatchSchema,
+  AlookPageSourceSchema,
+  deriveDocTitle,
+  pageCoverContentType,
+  readBoundedJsonRequest,
+  type AlookDocPageKind,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { z } from "zod"
@@ -13,11 +23,13 @@ import {
   stripLeadingMatchingTitleHeading,
 } from "@alook/shared/doc-markdown"
 import {
+  buildDashboardCompositeEtag,
   buildSlideCompositeEtag,
   deleteDocFromR2,
   deletePageAssetsFromR2,
+  headDocMetadataFromR2,
   headPageThemeCssFromR2,
-  isMarkdownBackedPageType,
+  isDocBackedPageType,
   matchesIfNoneMatch,
   normalizeDocEtag,
   PAGE_ASSET_MAX_BYTES,
@@ -35,7 +47,11 @@ import {
 } from "@alook/shared/doc-storage"
 import { sniffStickerImage } from "@alook/shared/community-meme"
 import { pageCoverKey, readPageCoverBody } from "@alook/shared/page-cover"
-import { registerDocAttachment, registerPageArchive, registerSlidesAttachment, updatePageArchive } from "@alook/shared/page-publish"
+import {
+  registerDocBackedAttachment,
+  registerPageArchive,
+  updatePageArchive,
+} from "@alook/shared/page-publish"
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "@alook/shared/slide-theme-css"
 import {
@@ -78,7 +94,7 @@ async function parsePageJsonBody<T>(
 
 const createPageBodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),
-  type: z.enum(["page", "docs", "slides"]).optional(),
+  type: z.enum(["page", "docs", "slides", "dashboard"]).optional(),
   title: z.string().trim().min(1).max(256).optional(),
 })
 
@@ -104,6 +120,12 @@ const pageCursorSchema = z.strictObject({
 const publicResolveBodySchema = z.strictObject({
   token: AlookPagePublicTokenSchema,
 })
+
+function computeDocHttpEtag(type: string, etag: string, title: string, themeHash?: string | null): string {
+  if (type === "slides") return buildSlideCompositeEtag(etag, themeHash)
+  if (type === "dashboard") return buildDashboardCompositeEtag(etag, title)
+  return etag
+}
 
 const PRIVATE_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" }
 const DOC_NO_CACHE_HEADERS = {
@@ -253,21 +275,15 @@ export const pagesRoutes = new Hono<AppEnv>()
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, createPageBodySchema, "Invalid Page archive")
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
-    const register = body.type === "slides"
-      ? registerSlidesAttachment
-      : body.type === "docs"
-        ? registerDocAttachment
-        : registerPageArchive
     const startedAt = Date.now()
-    const result = await register(
-      db,
-      c.env,
-      agent.ownerUserId,
-      agent.userId,
-      body.archiveAttachmentId,
-      body.title,
-      { requiredUploadScope: "bot" },
-    )
+    const pubOpts = { requiredUploadScope: "bot" as const }
+    const result = body.type && isDocBackedPageType(body.type)
+      ? await registerDocBackedAttachment(
+          db, c.env, agent.ownerUserId, agent.userId, body.archiveAttachmentId, body.type, body.title, pubOpts,
+        )
+      : await registerPageArchive(
+          db, c.env, agent.ownerUserId, agent.userId, body.archiveAttachmentId, body.title, pubOpts,
+        )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
       responseHeaders.ETag = `"${result.etag}"`
@@ -393,7 +409,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!c.env.COMMUNITY_MEDIA) {
       return Response.json({ error: "Page cover storage unavailable" }, { status: 503 })
     }
-    if (isMarkdownBackedPageType(page.type)) {
+    if (isDocBackedPageType(page.type)) {
       try {
         await deleteDocFromR2(c.env, page.id)
         await c.env.COMMUNITY_MEDIA.delete(pageCoverKey(page.id))
@@ -469,22 +485,36 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!c.env.COMMUNITY_MEDIA) {
       return Response.json({ error: "Doc storage unavailable" }, { status: 503, headers: DOC_NO_CACHE_HEADERS })
     }
-    const [stored, themeHead] = await Promise.all([
+    const ifNoneMatch = c.req.header("if-none-match")
+    let themeHead: { sha256: string } | null = null
+    if (ifNoneMatch) {
+      const [head, th] = await Promise.all([
+        headDocMetadataFromR2(c.env, access.page.id),
+        access.page.type === "slides" ? headPageThemeCssFromR2(c.env, access.page.id) : Promise.resolve(null),
+      ])
+      if (!head) {
+        return Response.json({ error: "Doc content not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+      }
+      themeHead = th
+      const headEtag = computeDocHttpEtag(access.page.type, head.etag, access.page.title, themeHead?.sha256)
+      if (matchesIfNoneMatch(ifNoneMatch, headEtag)) {
+        return new Response(null, { status: 304, headers: { ...DOC_NO_CACHE_HEADERS, ETag: `"${headEtag}"` } })
+      }
+    }
+    const [stored, fetchedThemeHead] = await Promise.all([
       readDocFromR2(c.env, access.page.id),
-      access.page.type === "slides" ? headPageThemeCssFromR2(c.env, access.page.id) : Promise.resolve(null),
+      access.page.type === "slides" && !ifNoneMatch
+        ? headPageThemeCssFromR2(c.env, access.page.id)
+        : Promise.resolve(themeHead),
     ])
     if (!stored) {
       return Response.json({ error: "Doc content not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
     }
-    const httpEtag = access.page.type === "slides"
-      ? buildSlideCompositeEtag(stored.etag, themeHead?.sha256)
-      : stored.etag
+    themeHead = fetchedThemeHead
+    const httpEtag = computeDocHttpEtag(access.page.type, stored.etag, access.page.title, themeHead?.sha256)
     const quotedEtag = `"${httpEtag}"`
-    if (matchesIfNoneMatch(c.req.header("if-none-match"), httpEtag)) {
-      return new Response(null, {
-        status: 304,
-        headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag },
-      })
+    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, httpEtag)) {
+      return new Response(null, { status: 304, headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag } })
     }
     const themeCss = access.page.type === "slides" && themeHead
       ? await readPageThemeCssFromR2(c.env, access.page.id)
@@ -492,12 +522,12 @@ export const pagesRoutes = new Hono<AppEnv>()
     return Response.json(
       {
         id: access.page.id,
-        type: access.page.type as "docs" | "slides",
+        type: access.page.type as AlookDocPageKind,
         title: access.page.title,
         markdown: stored.markdown,
         ...(access.page.type === "docs" ? buildHumanDocAst(actor, stored.markdown, access.page.title) : {}),
         ...(themeCss ? { themeCss } : {}),
-        etag: stored.etag,
+        etag: access.page.type === "dashboard" ? httpEtag : stored.etag,
         ...(stored.excerpt ? { excerpt: stored.excerpt } : {}),
         updatedAt: stored.updatedAt ?? access.page.createdAt,
         ...(stored.updatedBy ? { updatedBy: stored.updatedBy } : {}),
@@ -540,19 +570,36 @@ export const pagesRoutes = new Hono<AppEnv>()
         { status: 403, headers: DOC_NO_CACHE_HEADERS },
       )
     }
+    if (access.page.type === "dashboard" && body.themeCss !== undefined) {
+      return Response.json(
+        { error: "themeCss is only supported for Slides" },
+        { status: 400, headers: DOC_NO_CACHE_HEADERS },
+      )
+    }
     if (access.page.type === "slides" && typeof body.themeCss === "string") {
       if (new TextEncoder().encode(body.themeCss).byteLength > SLIDE_THEME_CSS_MAX_BYTES) {
         return Response.json({ error: "theme.css exceeds 64 KiB limit" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
       }
     }
-    const nextTitle = body.title ?? deriveDocTitle(body.markdown, access.page.title)
+    const docType = access.page.type as AlookDocPageKind
+    const nextTitle = docType === "dashboard"
+      ? (body.title ?? access.page.title)
+      : (body.title ?? deriveDocTitle(body.markdown, access.page.title))
+    const rawIfMatch = normalizeDocEtag(body.ifMatch)
+    const dashTitleSuffix = buildDashboardCompositeEtag("", access.page.title)
+    const effectiveIfMatch = docType === "dashboard"
+      && rawIfMatch.length > dashTitleSuffix.length
+      && rawIfMatch.endsWith(dashTitleSuffix)
+      ? rawIfMatch.slice(0, -dashTitleSuffix.length)
+      : body.ifMatch
     const written = await writeDocToR2(c.env, {
       pageId: access.page.id,
       ownerUserId: access.page.ownerUserId,
       markdown: body.markdown,
       title: nextTitle,
       updatedBy: actor.userId,
-      ifMatch: body.ifMatch,
+      ifMatch: effectiveIfMatch,
+      type: docType,
     })
     if (!written.ok) {
       if (written.status === 409) {
@@ -576,7 +623,9 @@ export const pagesRoutes = new Hono<AppEnv>()
                         )
                       : {}),
                     ...(currentThemeCss ? { themeCss: currentThemeCss } : {}),
-                    etag: written.current.etag,
+                    etag: access.page.type === "dashboard"
+                      ? buildDashboardCompositeEtag(written.current.etag, written.current.title ?? access.page.title)
+                      : written.current.etag,
                     updatedAt: written.current.updatedAt ?? access.page.createdAt,
                     ...(written.current.updatedBy ? { updatedBy: written.current.updatedBy } : {}),
                   },
@@ -626,19 +675,17 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (publicShareToken) {
       await purgePublicDocEdgeCache(publicShareToken)
     }
-    const httpEtag = access.page.type === "slides"
-      ? buildSlideCompositeEtag(written.etag, themeSha256)
-      : written.etag
+    const httpEtag = computeDocHttpEtag(docType, written.etag, written.title, themeSha256)
 
     return Response.json(
       {
         id: access.page.id,
-        type: access.page.type as "docs" | "slides",
+        type: docType,
         title: written.title,
         markdown: body.markdown,
         ...(access.page.type === "docs" ? buildHumanDocAst(actor, body.markdown, written.title) : {}),
         ...(resolvedThemeCss ? { themeCss: resolvedThemeCss } : {}),
-        etag: written.etag,
+        etag: docType === "dashboard" ? httpEtag : written.etag,
         ...(written.excerpt ? { excerpt: written.excerpt } : {}),
         updatedAt: written.updatedAt,
         updatedBy: written.updatedBy,
@@ -731,7 +778,9 @@ export const pagesRoutes = new Hono<AppEnv>()
         ? await queries.communityPage.getOwnedPage(targetDb, pageId, human.userId)
         : null)
     const page = (await findPage(getDb(c.env.DB))) ?? (await findPage(getPrimaryDb(c.env.DB)))
-    if (!page || page.type === "docs") return failure(404, "Page cover not found")
+    if (!page || page.type === "docs" || page.type === "dashboard") {
+      return failure(404, "Page cover not found")
+    }
     if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
     const image = await c.env.COMMUNITY_MEDIA.get(pageCoverKey(page.id))
     if (!image) return failure(404, "Page cover not found")
@@ -761,7 +810,12 @@ export const pagesRoutes = new Hono<AppEnv>()
     const ownerUserId = agent.ownerUserId
     const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
     if (!page) return failure(404, "Page not found")
-    if (page.type === "docs") return failure(400, "Covers are not supported for Markdown Docs")
+    if (page.type === "docs" || page.type === "dashboard") {
+      const msg = page.type === "dashboard"
+        ? "Covers are not supported for Dashboards"
+        : "Covers are not supported for Markdown Docs"
+      return failure(400, msg)
+    }
     if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
     const body = await readPageCoverBody(c.req.raw)
     if (!body.ok) return failure(body.status, "Page cover must be at most 2 MiB")
@@ -812,7 +866,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!existing) {
       return Response.json({ error: "Page not found" }, { status: 404, headers: PRIVATE_NO_STORE_HEADERS })
     }
-    const revokingStaticShare = !body.publicAccess && !isMarkdownBackedPageType(existing.type)
+    const revokingStaticShare = !body.publicAccess && !isDocBackedPageType(existing.type)
     const prevTokenHash =
       revokingStaticShare && existing.publicShareToken
         ? await queries.communityPage.publicShareTokenHash(existing.publicShareToken)
@@ -838,7 +892,7 @@ export const pagesRoutes = new Hono<AppEnv>()
           { status: 503, headers: PRIVATE_NO_STORE_HEADERS },
         )
       }
-    } else if (isMarkdownBackedPageType(existing.type)) {
+    } else if (isDocBackedPageType(existing.type)) {
       if (!body.publicAccess && existing.publicShareToken) {
         await purgePublicDocEdgeCache(existing.publicShareToken)
       }

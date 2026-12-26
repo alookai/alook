@@ -16,8 +16,25 @@ import { CI_CHECK_PREFIXES, REQUIRED_RELEASE_UPGRADE_CHECKS } from "../runners/v
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
+const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
+const sharedYaml = knipRequire("yaml") as {
+  parse: (source: string, options?: { uniqueKeys?: boolean }) => any
+}
+
 function normalizeWorkflow(text: string): string {
   return text.replace(/\r\n/g, "\n")
+}
+
+function expectContainsAll(text: string, snippets: readonly string[], label?: string): void {
+  for (const snippet of snippets) {
+    expect(text, label ? `${label}: ${snippet}` : snippet).toContain(snippet)
+  }
+}
+
+function expectContainsNone(text: string, snippets: readonly string[], label?: string): void {
+  for (const snippet of snippets) {
+    expect(text, label ? `${label}: ${snippet}` : snippet).not.toContain(snippet)
+  }
 }
 
 const ciWorkflow = normalizeWorkflow(readFileSync(resolve(workflowRoot, "ci.yml"), "utf8"))
@@ -484,30 +501,29 @@ describe("E2E UI workflow", () => {
   })
 
   it("keeps failure diagnostics best-effort and merge inputs strict", () => {
-    expect(workflow).toContain("src/web/e2e-service-logs/")
-    expect(workflow).toContain("continue-on-error: true")
-    expect(workflow).toContain("if-no-files-found: ignore")
-    expect(workflow).toContain("retention-days: 7")
-    expect(workflow).toContain(
+    expectContainsAll(workflow, [
+      "src/web/e2e-service-logs/",
+      "continue-on-error: true",
+      "if-no-files-found: ignore",
+      "retention-days: 7",
       "name: blob-report-${{ github.run_id }}-${{ matrix.shard }}",
-    )
-    expect(workflow).toContain(
       "pattern: blob-report-${{ github.run_id }}-*",
-    )
-    expect(workflow).toContain("overwrite: true")
-    expect(workflow).toContain("merge-multiple: false")
-    expect(workflow).toContain("actions: read")
-    expect(workflow).toContain("verify-artifacts")
-    expect(workflow).toContain("verify-merged")
-    expect(workflow).toContain("--reporter html,json")
+      "overwrite: true",
+      "merge-multiple: false",
+      "actions: read",
+      "verify-artifacts",
+      "verify-merged",
+      "--reporter html,json",
+    ])
     expect(workflow).not.toContain("playwright-merge-runtime")
     expect(workflow).not.toMatch(/^  merge-reports:/m)
     expect(ciJob("e2e-ui").match(/pnpm install --filter \. --filter @alook\/web\.\.\. --filter @alook\/ws-do\.\.\. --filter @alook\/queue-worker\.\.\. --filter @alook\/api\.\.\. --filter @alook\/ui-perf-check\.\.\. --frozen-lockfile/g)).toHaveLength(1)
-    expect(ciJob("ui-e2e-gate")).not.toContain("pnpm install")
-    expect(ciJob("ui-e2e-gate")).toContain("pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
-    expect(ciJob("ui-e2e-gate")).toContain("PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}")
-    expect(ciJob("ui-e2e-gate")).not.toContain("playwright@${{ needs.scope.outputs.playwright_version }}")
-    expect(ciJob("ui-e2e-gate")).toContain('"playwright@${PLAYWRIGHT_VERSION}"')
+    expectContainsNone(ciJob("ui-e2e-gate"), ["pnpm install", "playwright@${{ needs.scope.outputs.playwright_version }}"])
+    expectContainsAll(ciJob("ui-e2e-gate"), [
+      "pw-merge-cli-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
+      "PLAYWRIGHT_VERSION: ${{ needs.scope.outputs.playwright_version }}",
+      '"playwright@${PLAYWRIGHT_VERSION}"',
+    ])
     expect(ciJob("e2e-ui").match(/continue-on-error: true/g)).toHaveLength(1)
   })
 
@@ -522,16 +538,17 @@ describe("E2E UI workflow", () => {
 
   it("runs browser jobs natively on ubuntu-latest with lockfile-keyed Chromium cache and zero MCR container pulls", () => {
     expect(workflow).toContain('SKIP_INSTALL_SIMPLE_GIT_HOOKS: "1"')
-    expect(workflow).not.toContain("container:")
-    expect(workflow).not.toContain("options: --init --ipc=host --user 1001")
+    expectContainsNone(workflow, ["container:", "options: --init --ipc=host --user 1001"])
     expect(ciJob("scope")).toContain("playwright_version: ${{ steps.scope.outputs.playwright_version }}")
     for (const job of ["e2e-ui", "ui-perf-budget", "storybook-audit"]) {
       const def = ciJob(job)
-      expect(def, job).toContain("runs-on: ubuntu-latest")
-      expect(def, job).toContain("path: ~/.cache/ms-playwright")
-      expect(def, job).toContain("key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
-      expect(def, job).toContain("steps.playwright-cache.outputs.cache-hit != 'true'")
-      expect(def, job).toContain("playwright install chromium")
+      expectContainsAll(def, [
+        "runs-on: ubuntu-latest",
+        "path: ~/.cache/ms-playwright",
+        "key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
+        "steps.playwright-cache.outputs.cache-hit != 'true'",
+        "playwright install chromium",
+      ], job)
       expect(def, job).not.toContain("playwright install-deps")
     }
     expect(ciJob("blog-build")).not.toContain("ms-playwright")
@@ -544,71 +561,84 @@ describe("E2E UI workflow", () => {
     const gate = ciJob("ui-e2e-gate")
     const devVars = "node scripts/ci/runners/write-ui-fixture-env.mjs"
 
-    expect(producer).toContain("runs-on: ubuntu-latest")
-    expect(producer).toContain("NEXT_PUBLIC_WS_DO_PORT: \"3000\"")
-    expect(producer).toContain(devVars)
-    expect(shard).toContain(devVars)
-    expect(producer).toContain("run_worker_build == 'true'")
-    expect(producer).toContain("ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}")
-    expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "@alook/web#build" --no-cache &')
-    expect(producer).toContain('node scripts/ci/runners/run-turbo.mjs run "@alook/web#build:blog" --no-cache &')
-    expect(producer).toContain("pnpm run db:reset > /dev/null")
-    expect(producer).toContain("db_reset_pid=$!")
-    expect(producer).toContain('"@alook/web#build:blog"')
-    expect(producer).toContain("pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts")
+    expectContainsAll(producer, [
+      "runs-on: ubuntu-latest",
+      "NEXT_PUBLIC_WS_DO_PORT: \"3000\"",
+      devVars,
+      "run_worker_build == 'true'",
+      "ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}",
+      'node scripts/ci/runners/run-turbo.mjs run "@alook/web#build" --no-cache &',
+      'node scripts/ci/runners/run-turbo.mjs run "@alook/web#build:blog" --no-cache &',
+      "pnpm run db:reset > /dev/null",
+      "db_reset_pid=$!",
+      '"@alook/web#build:blog"',
+      "pnpm --filter @alook/web exec tsx scripts/preseed-e2e-auth.ts",
+      "e2e-build-artifact.mjs create",
+      "name: ${{ steps.artifact_identity.outputs.artifact_name }}",
+      "ui-e2e-build-manifest.json",
+      "ui-e2e-build.tar.zst",
+      "ui-e2e-d1-state.tar.zst",
+      "ui-e2e-d1-state.sha256",
+      "compression-level: 0",
+      "include-hidden-files: true",
+      "--directory .ci/ui-e2e-build",
+    ])
     expect(producer.indexOf("preseed-e2e-auth.ts")).toBeLessThan(producer.indexOf("ui-e2e-d1-state.tar.zst"))
-    expect(producer).toContain("e2e-build-artifact.mjs create")
-    expect(producer).toContain("name: ${{ steps.artifact_identity.outputs.artifact_name }}")
-    expect(producer).toContain("ui-e2e-build-manifest.json")
-    expect(producer).toContain("ui-e2e-build.tar.zst")
-    expect(producer).toContain("ui-e2e-d1-state.tar.zst")
-    expect(producer).toContain("ui-e2e-d1-state.sha256")
-    expect(producer).toContain("compression-level: 0")
-    expect(producer).toContain("include-hidden-files: true")
-    expect(producer).toContain("--directory .ci/ui-e2e-build")
 
-    expect(shard).toContain("needs: [scope, ui-e2e-build]")
-    expect(shard).toContain("actions/download-artifact")
-    expect(shard).toContain("e2e-build-artifact.mjs verify")
-    expect(shard).toContain("sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256")
-    expect(shard).toContain('ALOOK_E2E_PREBUILT: "1"')
-    expect(shard).toContain('ALOOK_E2E_PREBUILT_DB: "1"')
-    expect(shard).not.toContain("opennextjs-cloudflare build")
-    expect(shard).not.toContain("pnpm --filter @alook/web build:blog")
+    expectContainsAll(shard, [
+      devVars,
+      "needs: [scope, ui-e2e-build]",
+      "actions/download-artifact",
+      "e2e-build-artifact.mjs verify",
+      "sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256",
+      'ALOOK_E2E_PREBUILT: "1"',
+      'ALOOK_E2E_PREBUILT_DB: "1"',
+    ])
+    expectContainsNone(shard, ["opennextjs-cloudflare build", "pnpm --filter @alook/web build:blog"])
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("run-e2e-parallel-stacks.mjs"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, desktop-web-bundles, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]")
-    expect(gate).toContain('{"name":"ui-e2e-build"')
-    expect(gate).toContain('{"name":"desktop-web-bundles","expected":${{ needs.scope.outputs.run_rust == \'true\' || needs.scope.outputs.run_update_gate == \'true\' }},"result":"${{ needs.desktop-web-bundles.result }}"}')
-    expect(gate).toContain('{"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == \'true\' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"}')
+    expectContainsAll(gate, [
+      "needs: [scope, ui-e2e-build, desktop-web-bundles, e2e-ui, e2e-ui-mobile-webkit, update-gate, ui-perf-budget]",
+      '{"name":"ui-e2e-build"',
+      '{"name":"desktop-web-bundles","expected":'
+        + "${{ needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true' }},"
+        + '"result":"${{ needs.desktop-web-bundles.result }}"}',
+      '{"name":"e2e-ui-mobile-webkit","expected":'
+        + "${{ needs.scope.outputs.run_ui_e2e == 'true' }},"
+        + '"result":"${{ needs.e2e-ui-mobile-webkit.result }}"}',
+    ])
   })
 
   it("runs Mobile WebKit real-touch core stability gate reusing exact-head build artifacts and WebKit cache", () => {
     const mobileWebkit = ciJob("e2e-ui-mobile-webkit")
     const gate = ciJob("ui-e2e-gate")
 
-    expect(mobileWebkit).toContain("needs: [scope, ui-e2e-build]")
-    expect(mobileWebkit).toContain("if: needs.scope.outputs.run_ui_e2e == 'true'")
-    expect(mobileWebkit).toContain("runs-on: ubuntu-latest")
-    expect(mobileWebkit).toContain("path: ~/.cache/ms-playwright")
-    expect(mobileWebkit).toContain("key: playwright-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}")
-    expect(mobileWebkit).toContain("playwright install-deps webkit")
+    expectContainsAll(mobileWebkit, [
+      "needs: [scope, ui-e2e-build]",
+      "if: needs.scope.outputs.run_ui_e2e == 'true'",
+      "runs-on: ubuntu-latest",
+      "path: ~/.cache/ms-playwright",
+      "key: playwright-webkit-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.playwright_version }}",
+      "playwright install-deps webkit",
+      "playwright install webkit",
+      "e2e-build-artifact.mjs verify",
+      'ALOOK_E2E_PREBUILT: "1"',
+      'ALOOK_E2E_PREBUILT_DB: "1"',
+      "playwright test -c playwright.mobile-webkit.config.ts",
+    ])
     const mobileWebkitDepsStep = mobileWebkit.match(
       /- name: Install Playwright WebKit system dependencies\n[\s\S]*?(?=\n      - |\n  [a-z]|$)/,
     )?.[0]
     expect(mobileWebkitDepsStep).toBeDefined()
-    expect(mobileWebkitDepsStep).toContain("/etc/systemd/resolved.conf.d/ubuntu-ci.conf")
-    expect(mobileWebkitDepsStep).toContain("trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT")
-    expect(mobileWebkitDepsStep).toContain("/etc/apt/apt-mirrors.txt")
+    expectContainsAll(mobileWebkitDepsStep!, [
+      "/etc/systemd/resolved.conf.d/ubuntu-ci.conf",
+      "trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT",
+      "/etc/apt/apt-mirrors.txt",
+    ])
     expect(mobileWebkitDepsStep!.indexOf("/etc/apt/apt-mirrors.txt")).toBeLessThan(
       mobileWebkitDepsStep!.indexOf("playwright install-deps webkit"),
     )
-    expect(mobileWebkit).toContain("playwright install webkit")
-    expect(mobileWebkit).toContain("e2e-build-artifact.mjs verify")
-    expect(mobileWebkit).toContain('ALOOK_E2E_PREBUILT: "1"')
-    expect(mobileWebkit).toContain('ALOOK_E2E_PREBUILT_DB: "1"')
-    expect(mobileWebkit).toContain("playwright test -c playwright.mobile-webkit.config.ts")
     expect(mobileWebkit).not.toContain("oven-sh/setup-bun")
     expect(gate).toContain('{"name":"e2e-ui-mobile-webkit","expected":${{ needs.scope.outputs.run_ui_e2e == \'true\' }},"result":"${{ needs.e2e-ui-mobile-webkit.result }}"}')
   })
@@ -619,15 +649,17 @@ describe("E2E UI workflow", () => {
     const gate = ciJob("ui-e2e-gate")
 
     expect(scope).toContain("run_ui_perf_budget: ${{ steps.scope.outputs.run_ui_perf_budget }}")
-    expect(perfJob).toContain("needs.scope.outputs.run_ui_perf_budget == 'true'")
-    expect(perfJob).toContain("runs-on: ubuntu-latest")
-    expect(perfJob).toContain("needs: [scope, ui-e2e-build]")
-    expect(perfJob).toContain("node scripts/ui-perf-check/seed-cache.mjs hash")
-    expect(perfJob).toContain("path: .ci/ui-perf-seed-cache")
-    expect(perfJob).toContain("ALOOK_UI_PERF_SEED_CACHE_DIR: .ci/ui-perf-seed-cache")
-    expect(perfJob).toContain("e2e-build-artifact.mjs verify")
-    expect(perfJob).toContain('ALOOK_E2E_PREBUILT: "1"')
-    expect(perfJob).toContain("pnpm --filter @alook/web perf:ui:ci")
+    expectContainsAll(perfJob, [
+      "needs.scope.outputs.run_ui_perf_budget == 'true'",
+      "runs-on: ubuntu-latest",
+      "needs: [scope, ui-e2e-build]",
+      "node scripts/ui-perf-check/seed-cache.mjs hash",
+      "path: .ci/ui-perf-seed-cache",
+      "ALOOK_UI_PERF_SEED_CACHE_DIR: .ci/ui-perf-seed-cache",
+      "e2e-build-artifact.mjs verify",
+      'ALOOK_E2E_PREBUILT: "1"',
+      "pnpm --filter @alook/web perf:ui:ci",
+    ])
     expect(perfJob).not.toContain("opennextjs-cloudflare build")
     expect(gate).toContain('{"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_perf_budget == \'true\' }},"result":"${{ needs.ui-perf-budget.result }}"}')
   })
@@ -1092,74 +1124,78 @@ describe("CI dependency setup", () => {
 
   it("compiles Windows consumers through the existing scoped Rust gate without release credentials", () => {
     const desktopBundles = ciJob("desktop-web-bundles")
-    expect(desktopBundles).toContain("if: needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true'")
-    expect(desktopBundles).toContain("CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_rust == 'true' && 'run_rust' || 'run_update_gate' }}")
-    expect(desktopBundles).toContain("key: prev-release-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.prev-tag.outputs.tag }}-${{ steps.prev-tag.outputs.sha }}")
-    expect(desktopBundles).toContain("build-update-qa-releases.ts")
-    expect(desktopBundles).toContain("--web-only")
-    expect(desktopBundles).toContain("--prev-out .ci/prev-release-web")
-    expect(desktopBundles).toContain(`printf 'artifact_name=desktop-web-bundles-%s\\n' "\${{ github.run_id }}"`)
-    expect(desktopBundles).toContain("overwrite: true")
-    expect(desktopBundles).toContain("retention-days: 1")
-    expect(desktopBundles).not.toContain("actions/cache/save")
-    expect(desktopBundles).not.toContain("cache: pnpm")
+    expectContainsAll(desktopBundles, [
+      "if: needs.scope.outputs.run_rust == 'true' || needs.scope.outputs.run_update_gate == 'true'",
+      "CI_PROJECTION_NAME: ${{ needs.scope.outputs.run_rust == 'true' && 'run_rust' || 'run_update_gate' }}",
+      "key: prev-release-web-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.prev-tag.outputs.tag }}-${{ steps.prev-tag.outputs.sha }}",
+      "build-update-qa-releases.ts",
+      "--web-only",
+      "--prev-out .ci/prev-release-web",
+      `printf 'artifact_name=desktop-web-bundles-%s\\n' "\${{ github.run_id }}"`,
+      "overwrite: true",
+      "retention-days: 1",
+    ])
+    expectContainsNone(desktopBundles, ["actions/cache/save", "cache: pnpm"])
 
     const desktopRustLinux = ciJob("desktop-rust-linux")
-    expect(desktopRustLinux).toContain("name: Desktop Rust (ubuntu-latest)")
-    expect(desktopRustLinux).toContain("needs: scope\n")
+    expectContainsAll(desktopRustLinux, [
+      "name: Desktop Rust (ubuntu-latest)",
+      "needs: scope\n",
+      "runs-on: ubuntu-latest",
+      "if: needs.scope.outputs.run_rust == 'true'",
+      "run: cargo test --locked",
+      "run: cargo machete",
+    ])
     expect(desktopRustLinux).not.toContain("desktop-web-bundles")
-    expect(desktopRustLinux).toContain("runs-on: ubuntu-latest")
-    expect(desktopRustLinux).toContain("if: needs.scope.outputs.run_rust == 'true'")
-    expect(desktopRustLinux).toContain("run: cargo test --locked")
-    expect(desktopRustLinux).toContain("run: cargo machete")
 
     const desktopRust = ciJob("desktop-rust")
-    expect(desktopRust).toContain("name: Desktop Rust (windows-latest)")
-    expect(desktopRust).toContain("needs: [scope, desktop-web-bundles]")
-    expect(desktopRust).toContain("runs-on: windows-latest")
-    expect(desktopRust).toContain("if: needs.scope.outputs.run_rust == 'true'")
-    expect(desktopRust).toContain("cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods")
-    expect(desktopRust).toContain("cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop")
-    expect(desktopRust).toContain('name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}')
-    expect(desktopRust).toContain('node ../scripts/smoke-cache-reset.mjs --bundles "$env:RUNNER_TEMP/desktop-web-bundles"')
-    expect(desktopRust).not.toContain("secrets.")
-    expect(desktopRust).not.toContain("tauri-action")
+    expectContainsAll(desktopRust, [
+      "name: Desktop Rust (windows-latest)",
+      "needs: [scope, desktop-web-bundles]",
+      "runs-on: windows-latest",
+      "if: needs.scope.outputs.run_rust == 'true'",
+      "cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -A clippy::all -D clippy::disallowed_methods",
+      "cargo build --locked --target x86_64-pc-windows-msvc --bin alook-desktop",
+      'name: ${{ needs.desktop-web-bundles.outputs.artifact_name }}',
+      'node ../scripts/smoke-cache-reset.mjs --bundles "$env:RUNNER_TEMP/desktop-web-bundles"',
+    ])
+    expectContainsNone(desktopRust, ["secrets.", "tauri-action"])
   })
 
   it("checks macOS, unsigned iOS, and unsigned Android under run_rust without secrets and gates them in CI Gate", () => {
     const desktopApple = ciJob("desktop-apple")
-    expect(desktopApple).toContain("needs: [scope, desktop-web-bundles]")
-    expect(desktopApple).toContain("runs-on: macos-latest")
-    expect(desktopApple).toContain("if: needs.scope.outputs.run_rust == 'true'")
-    expect(desktopApple).toContain("CI_PROJECTION_NAME: run_rust")
-    expect(desktopApple).toContain("targets: aarch64-apple-ios")
-    expect(desktopApple).toContain("run: cargo test --locked")
-    expect(desktopApple).toContain("cargo build --locked --bin alook-desktop")
-    expect(desktopApple).toContain('node ../scripts/smoke-cache-reset.mjs --bundles "$RUNNER_TEMP/desktop-web-bundles"')
-    expect(desktopApple).toContain("pnpm tauri ios init --ci --skip-targets-install")
-    expect(desktopApple).toContain("pnpm tauri ios build")
-    expect(desktopApple).toContain("--no-sign")
-    expect(desktopApple).toContain("--target aarch64")
-    expect(desktopApple).toContain("--config src-tauri/tauri.ios.release.conf.json")
-    expect(desktopApple).toContain("python3 scripts/ci/release/verify-ios-unsigned-build.py")
-    expect(desktopApple).toContain("git diff --exit-code -- src-tauri/Cargo.lock")
-    expect(desktopApple).not.toContain("secrets.")
-    expect(desktopApple).not.toContain("altool")
-    expect(desktopApple).not.toContain("tauri-action")
+    expectContainsAll(desktopApple, [
+      "needs: [scope, desktop-web-bundles]",
+      "runs-on: macos-latest",
+      "if: needs.scope.outputs.run_rust == 'true'",
+      "CI_PROJECTION_NAME: run_rust",
+      "targets: aarch64-apple-ios",
+      "run: cargo test --locked",
+      "cargo build --locked --bin alook-desktop",
+      'node ../scripts/smoke-cache-reset.mjs --bundles "$RUNNER_TEMP/desktop-web-bundles"',
+      "pnpm tauri ios init --ci --skip-targets-install",
+      "pnpm tauri ios build",
+      "--no-sign",
+      "--target aarch64",
+      "--config src-tauri/tauri.ios.release.conf.json",
+      "python3 scripts/ci/release/verify-ios-unsigned-build.py",
+      "git diff --exit-code -- src-tauri/Cargo.lock",
+    ])
+    expectContainsNone(desktopApple, ["secrets.", "altool", "tauri-action"])
 
     const desktopAndroid = ciJob("desktop-android")
-    expect(desktopAndroid).toContain("runs-on: ubuntu-latest")
-    expect(desktopAndroid).toContain("if: needs.scope.outputs.run_rust == 'true'")
-    expect(desktopAndroid).toContain("CI_PROJECTION_NAME: run_rust")
-    expect(desktopAndroid).toContain('sdk_selection="$(node scripts/ci/release/android-toolchain.mjs)"')
-    expect(desktopAndroid).toContain("targets: aarch64-linux-android")
-    expect(desktopAndroid).toContain("pnpm tauri android init --ci --skip-targets-install")
-    expect(desktopAndroid).toContain("node scripts/ci/release/verify-android-project.mjs --project src/desktop/src-tauri/gen/android")
-    expect(desktopAndroid).toContain("pnpm tauri android build --apk --debug --ci --target aarch64")
-    expect(desktopAndroid).toContain("git diff --exit-code -- src-tauri/Cargo.lock")
-    expect(desktopAndroid).not.toContain("secrets.")
-    expect(desktopAndroid).not.toContain("upload-google-play")
-    expect(desktopAndroid).not.toContain("prepare-android-firebase")
+    expectContainsAll(desktopAndroid, [
+      "runs-on: ubuntu-latest",
+      "if: needs.scope.outputs.run_rust == 'true'",
+      "CI_PROJECTION_NAME: run_rust",
+      'sdk_selection="$(node scripts/ci/release/android-toolchain.mjs)"',
+      "targets: aarch64-linux-android",
+      "pnpm tauri android init --ci --skip-targets-install",
+      "node scripts/ci/release/verify-android-project.mjs --project src/desktop/src-tauri/gen/android",
+      "pnpm tauri android build --apk --debug --ci --target aarch64",
+      "git diff --exit-code -- src-tauri/Cargo.lock",
+    ])
+    expectContainsNone(desktopAndroid, ["secrets.", "upload-google-play", "prepare-android-firebase"])
 
     const gate = ciJob("ci-gate")
     expect(gate).toContain("- desktop-web-bundles\n")
@@ -1498,49 +1534,51 @@ describe("Turbo CI execution", () => {
     const hash64 = "a".repeat(64)
     const hash64New = "b".repeat(64)
     const samplePayload = JSON.stringify({
-      actions_caches: [
-        { id: 1, size_in_bytes: 1100, created_at: "2026-12-16T18:00:00Z", key: `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.27.7-${shaOld}-100-1` },
-        { id: 2, size_in_bytes: 1110, created_at: "2026-12-16T19:00:00Z", key: `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.28.0-${shaNew}-101-1` },
-        { id: 3, size_in_bytes: 20, created_at: "2026-12-16T18:30:00Z", key: `codeql-overlay-base-database-2-2ecd53ea14c312b7-cpp-2.27.7-${shaNew}-101-1` },
-        { id: 4, size_in_bytes: 40, created_at: "2026-12-16T18:30:00Z", key: `codeql-overlay-base-database-2-d953d79b74456ce0-python-2.27.7-${shaNew}-101-1` },
-        { id: 5, size_in_bytes: 260, created_at: "2026-12-16T18:00:00Z", key: `next-e2e-web-Linux-X64-${hash64}-${shaOld}` },
-        { id: 6, size_in_bytes: 265, created_at: "2026-12-16T19:00:00Z", key: `next-e2e-web-Linux-X64-${hash64}-${shaNew}` },
-        { id: 7, size_in_bytes: 280, created_at: "2026-12-16T18:00:00Z", key: `next-e2e-blog-Linux-X64-${hash64}-${shaOld}` },
-        { id: 8, size_in_bytes: 285, created_at: "2026-12-16T19:00:00Z", key: `next-e2e-blog-Linux-X64-${hash64}-${shaNew}` },
-        { id: 9, size_in_bytes: 23, created_at: "2026-12-16T18:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-1-${hash64}-${shaOld}` },
-        { id: 10, size_in_bytes: 24, created_at: "2026-12-16T19:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-1-${hash64}-${shaNew}` },
-        { id: 11, size_in_bytes: 25, created_at: "2026-12-16T18:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-2-${hash64}-${shaOld}` },
-        { id: 12, size_in_bytes: 26, created_at: "2026-12-16T19:00:00Z", key: `vitest-fs-Linux-X64-test-linux-unit-full-2-${hash64}-${shaNew}` },
-        { id: 13, size_in_bytes: 190, created_at: "2026-12-16T18:00:00Z", key: `turbo-Linux-X64-app-packed-artifact-${shaOld}` },
-        { id: 14, size_in_bytes: 198, created_at: "2026-12-16T19:00:00Z", key: `turbo-Linux-X64-app-packed-artifact-${shaNew}` },
-        { id: 15, size_in_bytes: 1, created_at: "2026-12-16T18:00:00Z", key: `turbo-Linux-X64-test-linux-unit-1-${shaOld}` },
-        { id: 16, size_in_bytes: 1, created_at: "2026-12-16T19:00:00Z", key: `turbo-Linux-X64-test-linux-unit-1-${shaNew}` },
-        { id: 17, size_in_bytes: 1, created_at: "2026-12-16T18:00:00Z", key: `turbo-Linux-X64-test-linux-unit-2-${shaOld}` },
-        { id: 18, size_in_bytes: 1, created_at: "2026-12-16T19:00:00Z", key: `turbo-Linux-X64-test-linux-unit-2-${shaNew}` },
-        { id: 19, size_in_bytes: 2, created_at: "2026-12-16T18:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaOld}` },
-        { id: 20, size_in_bytes: 2, created_at: "2026-12-16T19:00:00Z", key: `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaNew}` },
-        { id: 21, size_in_bytes: 559, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-x86_64-unknown-linux-gnu-build-unix-Linux-x64-0c0b627b-f6e541c8" },
-        { id: 32, size_in_bytes: 1056, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-desktop-rust-Linux-x64-89e587de-f8626ebc" },
-        { id: 33, size_in_bytes: 1058, created_at: "2026-12-16T19:00:00Z", key: "v0-rust-desktop-rust-Linux-x64-89e587de-3420e6e6" },
-        { id: 34, size_in_bytes: 783, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-android-pr-aarch64-desktop-android-Linux-x64-89e587de-f8626ebc" },
-        { id: 35, size_in_bytes: 784, created_at: "2026-12-16T19:00:00Z", key: "v0-rust-android-pr-aarch64-desktop-android-Linux-x64-89e587de-3420e6e6" },
-        { id: 36, size_in_bytes: 848, created_at: "2026-12-16T17:00:00Z", key: "v0-rust-desktop-rust-Windows_NT-x64-6ed45b39-af2c35d7" },
-        { id: 37, size_in_bytes: 849, created_at: "2026-12-16T19:00:00Z", key: "v0-rust-desktop-rust-Windows_NT-x64-6ed45b39-ddab8e20" },
-        { id: 38, size_in_bytes: 186, created_at: "2026-12-16T17:00:00Z", key: `node-cache-Windows-x64-pnpm-${hash64}` },
-        { id: 39, size_in_bytes: 187, created_at: "2026-12-16T19:00:00Z", key: `node-cache-Windows-x64-pnpm-${hash64New}` },
-        { id: 40, size_in_bytes: 120, created_at: "2026-12-16T17:00:00Z", key: `setup-java-Linux-x64-gradle-${hash64}` },
-        { id: 41, size_in_bytes: 121, created_at: "2026-12-16T19:00:00Z", key: `setup-java-Linux-x64-gradle-${hash64New}` },
-        { id: 22, size_in_bytes: 410, created_at: "2026-12-16T17:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64}` },
-        { id: 27, size_in_bytes: 412, created_at: "2026-12-16T19:00:00Z", key: `web-nm-v2-Linux-X64-node22.23.5-${hash64New}` },
-        { id: 23, size_in_bytes: 506, created_at: "2026-12-16T17:00:00Z", key: `node-cache-Linux-x64-pnpm-${hash64}` },
-        { id: 28, size_in_bytes: 508, created_at: "2026-12-16T19:00:00Z", key: `node-cache-Linux-x64-pnpm-${hash64New}` },
-        { id: 24, size_in_bytes: 307, created_at: "2026-12-16T17:00:00Z", key: "playwright-chromium-Linux-X64-1.65.1" },
-        { id: 25, size_in_bytes: 10, created_at: "2026-12-16T17:00:00Z", key: `d1-migrated-v1-Linux-X64-${hash64}` },
-        { id: 26, size_in_bytes: 1, created_at: "2026-12-16T17:00:00Z", key: `ui-perf-seed-v2-Linux-X64-${hash64}` },
-        { id: 29, size_in_bytes: 381, created_at: "2026-12-16T18:00:00Z", key: "playwright-chromium-webkit-Linux-X64-1.65.1" },
-        { id: 30, size_in_bytes: 15, created_at: "2026-12-16T18:00:00Z", key: `prev-release-web-v1-Linux-X64-v0.1.109-${shaOld}` },
-        { id: 31, size_in_bytes: 15, created_at: "2026-12-16T19:00:00Z", key: `prev-release-web-v1-Linux-X64-v0.1.110-${shaNew}` },
-      ],
+      actions_caches: ([
+        [1, 1100, "18:00:00", `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.27.7-${shaOld}-100-1`],
+        [2, 1110, "19:00:00", `codeql-overlay-base-database-2-c801913f1ee29663-javascript-2.28.0-${shaNew}-101-1`],
+        [3, 20, "18:30:00", `codeql-overlay-base-database-2-2ecd53ea14c312b7-cpp-2.27.7-${shaNew}-101-1`],
+        [4, 40, "18:30:00", `codeql-overlay-base-database-2-d953d79b74456ce0-python-2.27.7-${shaNew}-101-1`],
+        [5, 260, "18:00:00", `next-e2e-web-Linux-X64-${hash64}-${shaOld}`],
+        [6, 265, "19:00:00", `next-e2e-web-Linux-X64-${hash64}-${shaNew}`],
+        [7, 280, "18:00:00", `next-e2e-blog-Linux-X64-${hash64}-${shaOld}`],
+        [8, 285, "19:00:00", `next-e2e-blog-Linux-X64-${hash64}-${shaNew}`],
+        [9, 23, "18:00:00", `vitest-fs-Linux-X64-test-linux-unit-full-1-${hash64}-${shaOld}`],
+        [10, 24, "19:00:00", `vitest-fs-Linux-X64-test-linux-unit-full-1-${hash64}-${shaNew}`],
+        [11, 25, "18:00:00", `vitest-fs-Linux-X64-test-linux-unit-full-2-${hash64}-${shaOld}`],
+        [12, 26, "19:00:00", `vitest-fs-Linux-X64-test-linux-unit-full-2-${hash64}-${shaNew}`],
+        [13, 190, "18:00:00", `turbo-Linux-X64-app-packed-artifact-${shaOld}`],
+        [14, 198, "19:00:00", `turbo-Linux-X64-app-packed-artifact-${shaNew}`],
+        [15, 1, "18:00:00", `turbo-Linux-X64-test-linux-unit-1-${shaOld}`],
+        [16, 1, "19:00:00", `turbo-Linux-X64-test-linux-unit-1-${shaNew}`],
+        [17, 1, "18:00:00", `turbo-Linux-X64-test-linux-unit-2-${shaOld}`],
+        [18, 1, "19:00:00", `turbo-Linux-X64-test-linux-unit-2-${shaNew}`],
+        [19, 2, "18:00:00", `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaOld}`],
+        [20, 2, "19:00:00", `tsc-buildinfo-Linux-X64-static-checks-${hash64}-${shaNew}`],
+        [21, 559, "17:00:00", "v0-rust-x86_64-unknown-linux-gnu-build-unix-Linux-x64-0c0b627b-f6e541c8"],
+        [32, 1056, "17:00:00", "v0-rust-desktop-rust-Linux-x64-89e587de-f8626ebc"],
+        [33, 1058, "19:00:00", "v0-rust-desktop-rust-Linux-x64-89e587de-3420e6e6"],
+        [34, 783, "17:00:00", "v0-rust-android-pr-aarch64-desktop-android-Linux-x64-89e587de-f8626ebc"],
+        [35, 784, "19:00:00", "v0-rust-android-pr-aarch64-desktop-android-Linux-x64-89e587de-3420e6e6"],
+        [36, 848, "17:00:00", "v0-rust-desktop-rust-Windows_NT-x64-6ed45b39-af2c35d7"],
+        [37, 849, "19:00:00", "v0-rust-desktop-rust-Windows_NT-x64-6ed45b39-ddab8e20"],
+        [38, 186, "17:00:00", `node-cache-Windows-x64-pnpm-${hash64}`],
+        [39, 187, "19:00:00", `node-cache-Windows-x64-pnpm-${hash64New}`],
+        [40, 120, "17:00:00", `setup-java-Linux-x64-gradle-${hash64}`],
+        [41, 121, "19:00:00", `setup-java-Linux-x64-gradle-${hash64New}`],
+        [22, 410, "17:00:00", `web-nm-v2-Linux-X64-node22.23.5-${hash64}`],
+        [27, 412, "19:00:00", `web-nm-v2-Linux-X64-node22.23.5-${hash64New}`],
+        [23, 506, "17:00:00", `node-cache-Linux-x64-pnpm-${hash64}`],
+        [28, 508, "19:00:00", `node-cache-Linux-x64-pnpm-${hash64New}`],
+        [24, 307, "17:00:00", "playwright-chromium-Linux-X64-1.65.1"],
+        [25, 10, "17:00:00", `d1-migrated-v1-Linux-X64-${hash64}`],
+        [26, 1, "17:00:00", `ui-perf-seed-v2-Linux-X64-${hash64}`],
+        [29, 381, "18:00:00", "playwright-chromium-webkit-Linux-X64-1.65.1"],
+        [30, 15, "18:00:00", `prev-release-web-v1-Linux-X64-v0.1.109-${shaOld}`],
+        [31, 15, "19:00:00", `prev-release-web-v1-Linux-X64-v0.1.110-${shaNew}`],
+      ] as const).map(([id, size_in_bytes, time, key]) => ({
+        id, size_in_bytes, created_at: `2026-12-16T${time}Z`, key,
+      })),
     })
     const prunedIds = execFileSync("jq", ["-r", "-s", "--argjson", "keep", "1", jqFilter], {
       input: samplePayload,
@@ -2203,44 +2241,51 @@ describe("Desktop updater release", () => {
       expect(existsSync(resolve(repositoryRoot, retired))).toBe(false)
     }
 
-    expect(desktopWindowsPrepare).toContain("microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg")
-    expect(desktopWindowsPrepare).toContain("BvPApD/Bxbzj2uf8qBYJ0wPoZYvAySHfrsIMZ2JkMQXy7NdTbQ81Gs71A0n/tOYOIWk3xpKY3YVZ1VtH0jcZhQ==")
-    expect(desktopWindowsPrepare).toContain("Get-FileHash -LiteralPath $archive -Algorithm SHA512")
-    expect(desktopWindowsPrepare).toContain("https://eus.codesigning.azure.net/")
-    expect(desktopWindowsPrepare).toContain("alook-signing")
-    expect(desktopWindowsPrepare).toContain("alook-public-trust")
-    expect(desktopWindowsPrepare).toContain("ExcludeCredentials")
-    expect(desktopWindowsPrepare).toContain("ManagedIdentityCredential")
+    expectContainsAll(desktopWindowsPrepare, [
+      "microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg",
+      "BvPApD/Bxbzj2uf8qBYJ0wPoZYvAySHfrsIMZ2JkMQXy7NdTbQ81Gs71A0n/tOYOIWk3xpKY3YVZ1VtH0jcZhQ==",
+      "Get-FileHash -LiteralPath $archive -Algorithm SHA512",
+      "https://eus.codesigning.azure.net/",
+      "alook-signing",
+      "alook-public-trust",
+      "ExcludeCredentials",
+      "ManagedIdentityCredential",
+      "bin\\x64\\Azure.CodeSigning.Dlib.dll",
+      "$PSNativeCommandUseErrorActionPreference = $false",
+      "alook-cli-shim.exe",
+    ])
     expect(desktopWindowsPrepare).not.toContain('"AzureCliCredential"')
-    expect(desktopWindowsPrepare).toContain("bin\\x64\\Azure.CodeSigning.Dlib.dll")
 
-    expect(desktopWindowsPrepare).toContain("$PSNativeCommandUseErrorActionPreference = $false")
-    expect(desktopWindowsSigner).toContain("$PSNativeCommandUseErrorActionPreference = $false")
-    expect(desktopWindowsSigner).toContain("http://timestamp.acs.microsoft.com")
-    expect(desktopWindowsSigner).toContain("/fd SHA256")
-    expect(desktopWindowsSigner).toContain("/td SHA256")
-    expect(desktopWindowsSigner).toContain("/dlib $dlibPath")
-    expect(desktopWindowsSigner).toContain("/dmdf $metadataPath")
-    expect(desktopWindowsSigner).toContain("Get-AuthenticodeSignature -LiteralPath $signTarget")
-    expect(desktopWindowsSigner).toContain("TimeStamperCertificate")
-    expect(desktopWindowsSigner).toContain("verify /pa /all /v")
+    expectContainsAll(desktopWindowsSigner, [
+      "$PSNativeCommandUseErrorActionPreference = $false",
+      "http://timestamp.acs.microsoft.com",
+      "/fd SHA256",
+      "/td SHA256",
+      "/dlib $dlibPath",
+      "/dmdf $metadataPath",
+      "Get-AuthenticodeSignature -LiteralPath $signTarget",
+      "TimeStamperCertificate",
+      "verify /pa /all /v",
+      "Test-RegularNonReparseFile",
+    ])
     expect(desktopWindowsSigner).not.toContain(".LinkType")
-    expect(desktopWindowsSigner).toContain("Test-RegularNonReparseFile")
 
-    expect(desktopWindowsVerifier).toContain("$PSNativeCommandUseErrorActionPreference = $false")
-    expect(desktopWindowsVerifier).toContain("desktop-release-artifacts.mjs")
-    expect(desktopWindowsVerifier).toContain("verify-minisign.mjs")
-    expect(desktopWindowsVerifier).toContain("verify-windows-pe-imports.mjs")
-    expect(desktopWindowsVerifier).toContain("$executables[0].FullName $shims[0].FullName")
-    expect(desktopWindowsVerifier).toContain("Get-AuthenticodeSignature -LiteralPath $Path")
-    expect(desktopWindowsVerifier).toContain("verify /pa /all /v")
-    expect(desktopWindowsVerifier).toContain("MEMODB PTE. LTD.")
-    expect(desktopWindowsVerifier).toContain("alook-desktop.exe")
-    expect(desktopWindowsVerifier).toContain("alook-cli-shim.exe")
-    expect(desktopWindowsVerifier).toContain("Assert-EmbeddedMainExecutable -Installer $msi")
-    expect(desktopWindowsVerifier).toContain("Assert-EmbeddedMainExecutable -Installer $nsis")
-    expect(desktopWindowsVerifier).toContain("if ($executables.Count -ne 1)")
-    expect(desktopWindowsVerifier).toContain("if ($shims.Count -ne 1)")
+    expectContainsAll(desktopWindowsVerifier, [
+      "$PSNativeCommandUseErrorActionPreference = $false",
+      "desktop-release-artifacts.mjs",
+      "verify-minisign.mjs",
+      "verify-windows-pe-imports.mjs",
+      "$executables[0].FullName $shims[0].FullName",
+      "Get-AuthenticodeSignature -LiteralPath $Path",
+      "verify /pa /all /v",
+      "MEMODB PTE. LTD.",
+      "alook-desktop.exe",
+      "alook-cli-shim.exe",
+      "Assert-EmbeddedMainExecutable -Installer $msi",
+      "Assert-EmbeddedMainExecutable -Installer $nsis",
+      "if ($executables.Count -ne 1)",
+      "if ($shims.Count -ne 1)",
+    ])
     expect(desktopWindowsVerifier).not.toContain("not Authenticode code-signed")
 
     expect(ciWorkflow).toContain(
@@ -2255,24 +2300,16 @@ describe("Desktop updater release", () => {
       resolve(repositoryRoot, "src/desktop/src-tauri/crates/alook-cli-shim/build.rs"),
       "utf8",
     )
-    expect(shimBuildScript).toContain("CARGO_CFG_TARGET_OS")
-    expect(shimBuildScript).toContain("CARGO_CFG_TARGET_ENV")
-    expect(shimBuildScript).toContain("/NODEFAULTLIB:{lib}")
-    expect(shimBuildScript).toContain('"vcruntime.lib"')
-    expect(shimBuildScript).toContain('"ucrtd.lib"')
-    expect(shimBuildScript).toContain("/DEFAULTLIB:{lib}")
-    expect(shimBuildScript).toContain('"libcmt.lib"')
-    expect(shimBuildScript).toContain('"libvcruntime.lib"')
-    expect(shimBuildScript).toContain('"ucrt.lib"')
-
-    expect(desktopWindowsPrepare).toContain("alook-cli-shim.exe")
-    expect(desktopWindowsHelpers).toContain("^alook-cli-shim\\.exe$")
-    expect(desktopWindowsHelpers).toContain("SubjectName.Format($true)")
-    expect(desktopWindowsHelpers).toContain('10.0.22621.0')
-    expect(desktopWindowsHelpers).toContain("TimeStamperCertificate")
-    expect(desktopWindowsHelpers).toContain("^nst[0-9A-Fa-f]{1,4}\\.tmp$")
-    expect(desktopWindowsHelpers).toContain("[IO.FileAttributes]::ReparsePoint")
-    expect(desktopWindowsHelpers).toContain("-replace '\\r\\n?'")
+    expectContainsAll(shimBuildScript, [
+      "CARGO_CFG_TARGET_OS", "CARGO_CFG_TARGET_ENV", "/NODEFAULTLIB:{lib}",
+      '"vcruntime.lib"', '"ucrtd.lib"', "/DEFAULTLIB:{lib}",
+      '"libcmt.lib"', '"libvcruntime.lib"', '"ucrt.lib"',
+    ])
+    expectContainsAll(desktopWindowsHelpers, [
+      "^alook-cli-shim\\.exe$", "SubjectName.Format($true)", "10.0.22621.0",
+      "TimeStamperCertificate", "^nst[0-9A-Fa-f]{1,4}\\.tmp$",
+      "[IO.FileAttributes]::ReparsePoint", "-replace '\\r\\n?'",
+    ])
   })
 })
 
@@ -2370,43 +2407,26 @@ describe("Mobile release availability", () => {
   it("publishes --mobile bumps to TestFlight and keeps manual uploads opt-in", () => {
     expect(existsSync(mobileReleaseWorkflowPath)).toBe(true)
     expect(desktopIosConfig.identifier).toBe("ai.alook.ios")
-    expect(iosProject).toContain("PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios")
-    expect(iosProject).not.toContain("PRODUCT_BUNDLE_IDENTIFIER: ai.alook.desktop")
-    expect(iosProject).toContain("CODE_SIGN_STYLE: Manual")
-    expect(iosProject).toContain("CODE_SIGN_IDENTITY: Apple Distribution")
-    expect(iosProject).toContain("PROVISIONING_PROFILE_SPECIFIER: Alook iOS App Store Connect")
-    expect(iosProject).toContain("iOS: 15.0")
-    expect(iosProject).toContain("ITSAppUsesNonExemptEncryption: false")
-    expect(iosProject).not.toContain("iOS: 14.0")
+    expectContainsAll(iosProject, [
+      "PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios",
+      "CODE_SIGN_STYLE: Manual",
+      "CODE_SIGN_IDENTITY: Apple Distribution",
+      "PROVISIONING_PROFILE_SPECIFIER: Alook iOS App Store Connect",
+      "iOS: 15.0",
+      "ITSAppUsesNonExemptEncryption: false",
+    ])
+    expectContainsNone(iosProject, ["PRODUCT_BUNDLE_IDENTIFIER: ai.alook.desktop", "iOS: 14.0", "${FORCE_COLOR}"])
     expect(iosPodfile).toContain("platform :ios, '15.0'")
     expect(iosPodfile).not.toContain("platform :ios, '14.0'")
-    expect(iosProject).not.toContain("${FORCE_COLOR}")
-    expect(iosExportOptions).toContain("<string>app-store-connect</string>")
-    expect(iosExportOptions).toContain("<string>manual</string>")
-    expect(iosExportOptions).toContain("<key>ai.alook.ios</key>")
-    expect(iosExportOptions).toContain("<string>Alook iOS App Store Connect</string>")
+    expectContainsAll(iosExportOptions, [
+      "<string>app-store-connect</string>",
+      "<string>manual</string>",
+      "<key>ai.alook.ios</key>",
+      "<string>Alook iOS App Store Connect</string>",
+    ])
     expect(mobileReleaseWorkflow).toMatch(/^  workflow_dispatch:/m)
     expect(mobileReleaseWorkflow).toMatch(/^  push:/m)
-    expect(mobileReleaseWorkflow).toContain('branches: [main]')
-    expect(mobileReleaseWorkflow).toContain('src/desktop/.deploy-version-mobile')
     expect(mobileReleaseWorkflow).not.toMatch(/^  pull_request:/m)
-    expect(mobileReleaseWorkflow).toContain("default: false")
-    expect(mobileReleaseWorkflow).toContain("github.event_name == 'push' || inputs.upload == true")
-    expect(mobileReleaseWorkflow).toContain("Verify automatic TestFlight release version")
-    expect(mobileReleaseWorkflow).toContain('requested_version=$(tr -d')
-    expect(mobileReleaseWorkflow).toContain("APPLE_DEVELOPMENT_TEAM:")
-    expect(mobileReleaseWorkflow).toContain("IOS_CERTIFICATE:")
-    expect(mobileReleaseWorkflow).toContain("IOS_CERTIFICATE_PASSWORD:")
-    expect(mobileReleaseWorkflow).toContain("IOS_MOBILE_PROVISION:")
-    expect(mobileReleaseWorkflow).toContain("pnpm tauri ios init --ci --skip-targets-install")
-    expect(mobileReleaseWorkflow).toContain('security import "$certificate_path"')
-    expect(mobileReleaseWorkflow).toContain('install -m 600 "$profile_source"')
-    expect(mobileReleaseWorkflow).toContain("unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD")
-    expect(mobileReleaseWorkflow).toContain("pnpm tauri ios build")
-    expect(mobileReleaseWorkflow).toContain("--export-method app-store-connect")
-    expect(mobileReleaseWorkflow).toContain('bundleVersion\\\":\\\"${GITHUB_RUN_NUMBER}')
-    expect(mobileReleaseWorkflow).toContain("CFBundleShortVersionString")
-    expect(mobileReleaseWorkflow).toContain("CFBundleVersion")
     const iosReleasePlist = readFileSync(
       resolve(repositoryRoot, "src/desktop/src-tauri/Info.ios.release.plist"),
       "utf8",
@@ -2418,29 +2438,44 @@ describe("Mobile release availability", () => {
     const appBoundDomains = [...(appBoundBlock?.[1].matchAll(/<string>([^<]+)<\/string>/g) ?? [])]
       .map(match => match[1])
     expect(appBoundDomains).toEqual(["localhost", "alook.ai", "alook.page"])
-    expect(mobileReleaseWorkflow).toContain(
+    expectContainsAll(mobileReleaseWorkflow, [
+      "branches: [main]",
+      "src/desktop/.deploy-version-mobile",
+      "default: false",
+      "github.event_name == 'push' || inputs.upload == true",
+      "Verify automatic TestFlight release version",
+      "requested_version=$(tr -d",
+      "APPLE_DEVELOPMENT_TEAM:",
+      "IOS_CERTIFICATE:",
+      "IOS_CERTIFICATE_PASSWORD:",
+      "IOS_MOBILE_PROVISION:",
+      "pnpm tauri ios init --ci --skip-targets-install",
+      'security import "$certificate_path"',
+      'install -m 600 "$profile_source"',
+      "unset IOS_CERTIFICATE IOS_CERTIFICATE_PASSWORD",
+      "pnpm tauri ios build",
+      "--export-method app-store-connect",
+      'bundleVersion\\\":\\\"${GITHUB_RUN_NUMBER}',
+      "CFBundleShortVersionString",
+      "CFBundleVersion",
       `assert info["WKAppBoundDomains"] == [${appBoundDomains.map(domain => JSON.stringify(domain)).join(", ")}]`,
-    )
-    expect(mobileReleaseWorkflow).toContain('info["CFBundleURLTypes"] ==')
-    expect(mobileReleaseWorkflow).toContain("codesign -d --entitlements :-")
-    expect(mobileReleaseWorkflow).toContain('entitlements["application-identifier"]')
-    expect(mobileReleaseWorkflow).toContain("5RF24VHDQB.ai.alook.ios")
-    expect(mobileReleaseWorkflow).toContain(
+      'info["CFBundleURLTypes"] ==',
+      "codesign -d --entitlements :-",
+      'entitlements["application-identifier"]',
+      "5RF24VHDQB.ai.alook.ios",
       'entitlements["com.apple.developer.team-identifier"]',
-    )
-    expect(mobileReleaseWorkflow).toContain(
       'entitlements["com.apple.developer.associated-domains"]',
-    )
-    expect(mobileReleaseWorkflow).toContain("applinks:auth.alook.ai")
-    expect(mobileReleaseWorkflow).toContain(
+      "applinks:auth.alook.ai",
       'entitlements["aps-environment"] == "production"',
-    )
-    expect(mobileReleaseWorkflow).toContain("xcrun altool --upload-app")
+      "xcrun altool --upload-app",
+    ])
     expect(mobileReleaseWorkflow).toMatch(/uses: actions\/upload-artifact@[a-f0-9]{40}(?:\s+#.*)?$/m)
     expect(parseBumpArgs(["patch", "--mobile", "--notes", "# Mobile\n- Fix"]).includeMobile).toBe(true)
-    expect(bumpScript).toContain("src/desktop/.deploy-version-mobile")
-    expect(bumpScript).toContain("automatic TestFlight upload")
-    expect(bumpScript).toContain("iOS CFBundleShortVersionString")
+    expectContainsAll(bumpScript, [
+      "src/desktop/.deploy-version-mobile",
+      "automatic TestFlight upload",
+      "iOS CFBundleShortVersionString",
+    ])
   })
 
   it("restores Firebase client configuration after Android init and before compiling", () => {
@@ -3265,7 +3300,7 @@ describe("Release upgrade gate contract", () => {
       expect(gateIdx, name).toBeLessThan(npmIdx)
     }
 
-    const parsedPublishDaemon = yaml.parse(publishDaemonWorkflow) as {
+    const parsedPublishDaemon = sharedYaml.parse(publishDaemonWorkflow) as {
       jobs: Record<string, {
         environment?: string
         if?: string
@@ -3416,19 +3451,40 @@ describe("Release upgrade gate contract", () => {
     })
     expect(seedReports).toEqual([{ event: "probe", probeId: "action:seed-ls", ls: serverMod.LS_VALUE }])
 
-    const armReports: Array<Record<string, unknown>> = []
-    const cachedPaths: string[] = []
+    const runArmTrap = async (
+      probeId: string,
+      timeoutMs: number,
+      serviceWorker: Record<string, unknown>,
+      customFetch?: (url: string, init?: { body?: string }) => Promise<{ ok: boolean }>,
+    ) => {
+      const reports: Array<Record<string, unknown>> = []
+      const cachedPaths: string[] = []
+      let assignedUrl = ""
+      await vm.runInNewContext(probes.buildArmTrapFragmentScript(probeId, timeoutMs), {
+        Error,
+        JSON,
+        Promise,
+        Response,
+        String,
+        setTimeout,
+        clearTimeout,
+        navigator: { serviceWorker },
+        caches: { open: async () => ({ put: async (url: string) => { cachedPaths.push(url) } }) },
+        location: { assign: (url: string) => { assignedUrl = url } },
+        fetch: customFetch ?? (async (_url: string, init?: { body?: string }) => {
+          reports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
+          return { ok: true }
+        }),
+      })
+      return { reports, cachedPaths, assignedUrl }
+    }
+
     let registeredSw = ""
-    let assignedUrl = ""
     const installingWorker = {
       state: "installing",
       listeners: new Set<() => void>(),
-      addEventListener(_event: string, listener: () => void) {
-        this.listeners.add(listener)
-      },
-      removeEventListener(_event: string, listener: () => void) {
-        this.listeners.delete(listener)
-      },
+      addEventListener(_event: string, listener: () => void) { this.listeners.add(listener) },
+      removeEventListener(_event: string, listener: () => void) { this.listeners.delete(listener) },
     }
     const freshSwContainer = {
       controller: { scriptURL: "http://127.0.0.1/sw.js" },
@@ -3443,127 +3499,54 @@ describe("Release upgrade gate contract", () => {
         return { installing: installingWorker, waiting: null, active: { state: "activated" } }
       },
     }
-    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-unit", 500), {
-      Error,
-      JSON,
-      Promise,
-      Response,
-      String,
-      setTimeout,
-      clearTimeout,
-      navigator: { serviceWorker: freshSwContainer },
-      caches: { open: async () => ({ put: async (url: string) => { cachedPaths.push(url) } }) },
-      location: { assign: (url: string) => { assignedUrl = url } },
-      fetch: async (_url: string, init?: { body?: string }) => {
-        armReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
-        return { ok: true }
-      },
-    })
+    const freshArm = await runArmTrap("arm-unit", 500, freshSwContainer)
     expect(registeredSw).toBe("/trap-sw.js")
     expect(installingWorker.listeners.size).toBe(0)
-    expect(cachedPaths).toEqual(["/c/me/bots"])
-    expect(assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
-    expect(armReports).toEqual([{ event: "probe", probeId: "arm-unit" }])
+    expect(freshArm.cachedPaths).toEqual(["/c/me/bots"])
+    expect(freshArm.assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
+    expect(freshArm.reports).toEqual([{ event: "probe", probeId: "arm-unit" }])
 
-    const alreadyTrappedReports: Array<Record<string, unknown>> = []
-    const alreadyTrappedCachedPaths: string[] = []
     let alreadyTrappedRegisterCalls = 0
-    let alreadyTrappedAssignedUrl = ""
-    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-already-trapped", 500), {
-      Error,
-      JSON,
-      Promise,
-      Response,
-      String,
-      setTimeout,
-      clearTimeout,
-      navigator: {
-        serviceWorker: {
-          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
-          register: async () => {
-            alreadyTrappedRegisterCalls += 1
-            throw new Error("register should be skipped when /trap-sw.js already controls the page")
-          },
-        },
-      },
-      caches: { open: async () => ({ put: async (url: string) => { alreadyTrappedCachedPaths.push(url) } }) },
-      location: { assign: (url: string) => { alreadyTrappedAssignedUrl = url } },
-      fetch: async (_url: string, init?: { body?: string }) => {
-        alreadyTrappedReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
-        return { ok: true }
+    const alreadyTrapped = await runArmTrap("arm-already-trapped", 500, {
+      controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
+      register: async () => {
+        alreadyTrappedRegisterCalls += 1
+        throw new Error("register should be skipped when /trap-sw.js already controls the page")
       },
     })
     expect(alreadyTrappedRegisterCalls).toBe(0)
-    expect(alreadyTrappedCachedPaths).toEqual(["/c/me/bots"])
-    expect(alreadyTrappedAssignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
-    expect(alreadyTrappedReports).toEqual([{ event: "probe", probeId: "arm-already-trapped" }])
+    expect(alreadyTrapped.cachedPaths).toEqual(["/c/me/bots"])
+    expect(alreadyTrapped.assignedUrl).toBe(`/c/me/bots?trap=1${serverMod.FRAGMENT}`)
+    expect(alreadyTrapped.reports).toEqual([{ event: "probe", probeId: "arm-already-trapped" }])
 
     const rejectedReportErrors: Array<Record<string, unknown>> = []
-    let rejectedReportAssignedUrl = ""
     let rejectedReportCalls = 0
-    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-report-reject", 500), {
-      Error,
-      JSON,
-      Promise,
-      Response,
-      String,
-      setTimeout,
-      clearTimeout,
-      navigator: {
-        serviceWorker: {
-          controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
-          register: async () => {
-            throw new Error("register should be skipped when /trap-sw.js already controls the page")
-          },
-        },
+    const rejectedArm = await runArmTrap(
+      "arm-report-reject",
+      500,
+      {
+        controller: { scriptURL: "http://127.0.0.1/trap-sw.js" },
+        register: async () => { throw new Error("register should be skipped when /trap-sw.js already controls the page") },
       },
-      caches: { open: async () => ({ put: async () => {} }) },
-      location: { assign: (url: string) => { rejectedReportAssignedUrl = url } },
-      fetch: async (_url: string, init?: { body?: string }) => {
+      async (_url, init) => {
         rejectedReportCalls += 1
         if (rejectedReportCalls === 1) throw new Error("report-network-down")
         rejectedReportErrors.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
         return { ok: true }
       },
-    })
-    expect(rejectedReportAssignedUrl).toBe("")
+    )
+    expect(rejectedArm.assignedUrl).toBe("")
     expect(rejectedReportErrors).toHaveLength(1)
-    expect(rejectedReportErrors[0]).toMatchObject({
-      event: "probe-error",
-      probeId: "arm-report-reject",
-      stage: "report",
-    })
+    expect(rejectedReportErrors[0]).toMatchObject({ event: "probe-error", probeId: "arm-report-reject", stage: "report" })
     expect(String(rejectedReportErrors[0]?.message)).toContain("report-network-down")
 
-    const stalledArmReports: Array<Record<string, unknown>> = []
-    await vm.runInNewContext(probes.buildArmTrapFragmentScript("arm-timeout", 25), {
-      Error,
-      JSON,
-      Promise,
-      Response,
-      String,
-      setTimeout,
-      clearTimeout,
-      navigator: {
-        serviceWorker: {
-          controller: null,
-          register: () => new Promise(() => {}),
-        },
-      },
-      caches: { open: async () => ({ put: async () => {} }) },
-      location: { assign: () => {} },
-      fetch: async (_url: string, init?: { body?: string }) => {
-        stalledArmReports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
-        return { ok: true }
-      },
+    const stalledArm = await runArmTrap("arm-timeout", 25, {
+      controller: null,
+      register: () => new Promise(() => {}),
     })
-    expect(stalledArmReports).toHaveLength(1)
-    expect(stalledArmReports[0]).toMatchObject({
-      event: "probe-error",
-      probeId: "arm-timeout",
-      stage: "register",
-    })
-    expect(String(stalledArmReports[0]?.message)).toContain("stage=register")
+    expect(stalledArm.reports).toHaveLength(1)
+    expect(stalledArm.reports[0]).toMatchObject({ event: "probe-error", probeId: "arm-timeout", stage: "register" })
+    expect(String(stalledArm.reports[0]?.message)).toContain("stage=register")
 
     const dispatched: string[] = []
     class FakeEvent {
@@ -3703,14 +3686,11 @@ describe("Release upgrade gate contract", () => {
 })
 
 describe("Release external-boundary idempotent retry contract", () => {
-  const knipRequire = createRequire(realpathSync(resolve(repositoryRoot, "src/web/node_modules/knip/package.json")))
-  const yaml = knipRequire("yaml") as { parse(source: string): unknown }
-
   it("wraps release uploads, edits, creates, npm publish, minisign fetch, and non-blocking Discord notifications with bounded retries", () => {
-    const parsedPublishApp = yaml.parse(publishWorkflows[0]) as {
+    const parsedPublishApp = sharedYaml.parse(publishWorkflows[0]) as {
       jobs: { publish: { steps: Array<{ name?: string; run?: string; env?: Record<string, string> }> } }
     }
-    const parsedPublishDaemon = yaml.parse(publishDaemonWorkflow) as {
+    const parsedPublishDaemon = sharedYaml.parse(publishDaemonWorkflow) as {
       jobs: {
         publish: { steps: Array<{ name?: string; run?: string; env?: Record<string, string> }> }
         "publish-managed-release": { steps: Array<{ name?: string; run?: string }> }

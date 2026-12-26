@@ -189,6 +189,26 @@ function renderPrompt(
   return { view, rerender, client, registry }
 }
 
+type MachineFixtureInput = NonNullable<Parameters<typeof machineResourceFixture>[0]>
+
+function setOnlineMachine(
+  availableRuntimes: MachineFixtureInput["availableRuntimes"],
+  id = "machine-local",
+  extra?: Partial<MachineFixtureInput>,
+) {
+  mocks.machines.machines = [
+    machineResourceFixture({ id, status: "online", availableRuntimes, ...extra }),
+  ]
+}
+
+const expectDialogKind = (kind: string) =>
+  expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", kind)
+
+const expectLifecycleEvent = (
+  spy: ReturnType<typeof vi.spyOn>,
+  fields: Record<string, unknown>,
+) => expect(spy).toHaveBeenCalledWith(expect.objectContaining({ kind: "lifecycle", name: "desktop.onboarding", ...fields }))
+
 function resetActivityMocks() {
   mocks.machines = { machines: [], isPending: false, isError: false, isFetching: false, refetch: vi.fn(), data: { complete: true, source: "network" } }
   mocks.bots = { bots: [], isPending: false, isError: false, isFetching: false, data: { complete: true, source: "network" } }
@@ -201,14 +221,11 @@ describe("DesktopOnboardingPrompt", () => {
     clearAccountLocalStorage()
     localStorage.clear()
     vi.clearAllMocks()
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        observe() {}
-        disconnect() {}
-        unobserve() {}
-      },
-    )
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    })
     mocks.tauri = true
     mocks.desktop = true
     mocks.hydrated = true
@@ -219,11 +236,7 @@ describe("DesktopOnboardingPrompt", () => {
       runtimeCapability: { available: true, reason: null, nodeVersion: "22.12.0" },
       checkingRuntime: false,
       fetchingRuntime: false,
-      refetchRuntimeCapability: vi.fn().mockResolvedValue({
-        available: true,
-        reason: null,
-        nodeVersion: "22.12.0",
-      }),
+      refetchRuntimeCapability: vi.fn().mockResolvedValue({ available: true, reason: null, nodeVersion: "22.12.0" }),
       connecting: false,
       started: false,
       connectTimedOut: false,
@@ -234,12 +247,11 @@ describe("DesktopOnboardingPrompt", () => {
       bot: { id: "bot_butler_1", name: "Nova", avatarVersion: 1 },
       dmId: "dm_butler_1",
     })
-    mocks.apiFetch.mockImplementation(async (path: string) => {
-      if (path === "/api/community/channels") {
-        return { conversation: { id: "dm_fallback_1" } }
-      }
-      return { message: { id: "msg_wake_1" } }
-    })
+    mocks.apiFetch.mockImplementation(async (path: string) =>
+      path === "/api/community/channels"
+        ? { conversation: { id: "dm_fallback_1" } }
+        : { message: { id: "msg_wake_1" } },
+    )
     mocks.replacePath = vi.fn()
   })
 
@@ -253,28 +265,28 @@ describe("DesktopOnboardingPrompt", () => {
   })
 
   it("only opens on Tauri Desktop and never on Web, mobile Tauri, preview, or already-completed accounts", () => {
-    mocks.tauri = false
-    const webRun = renderPrompt()
-    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
-    webRun.view.unmount()
-
-    mocks.tauri = true
-    mocks.desktop = false
-    const mobileTauri = renderPrompt()
-    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
-    mobileTauri.view.unmount()
-
-    mocks.desktop = true
-    mocks.preview = true
-    const previewRun = renderPrompt()
-    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
-    previewRun.view.unmount()
-
-    mocks.preview = false
-    markDesktopOnboardingCompleted("acct-desktop")
-    const completedRun = renderPrompt()
-    expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
-    completedRun.view.unmount()
+    for (const mutate of [
+      () => {
+        mocks.tauri = false
+      },
+      () => {
+        mocks.tauri = true
+        mocks.desktop = false
+      },
+      () => {
+        mocks.desktop = true
+        mocks.preview = true
+      },
+      () => {
+        mocks.preview = false
+        markDesktopOnboardingCompleted("acct-desktop")
+      },
+    ]) {
+      mutate()
+      const run = renderPrompt()
+      expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+      run.view.unmount()
+    }
   })
 
   it("stays closed until machines and bots settle empty and no overlay is active", () => {
@@ -305,7 +317,7 @@ describe("DesktopOnboardingPrompt", () => {
 
     const dialog = screen.getByTestId(tid.desktopOnboardingDialog)
     expect(dialog).toBeVisible()
-    expect(dialog).toHaveAttribute("data-state-kind", "connecting")
+    expectDialogKind("connecting")
     expect(screen.getByText("Setting up…")).toBeVisible()
     expect(screen.getByLabelText("Setting up")).toBeVisible()
     expect(mocks.pair.connect).toHaveBeenCalledTimes(1)
@@ -316,29 +328,26 @@ describe("DesktopOnboardingPrompt", () => {
     })
 
     // Machine comes online (0 -> 1): sessionActive stays locked and bridge status refreshes
-    mocks.machines.machines = [
-      machineResourceFixture({
-        id: "machine-local",
-        hostname: "Maya-MBP",
-        status: "online",
-        availableRuntimes: [
-          { id: "claude", status: "healthy" },
-          {
-            id: "opencode",
-            status: "healthy",
-            reasoning: {
-              updateMode: "unsupported",
-              defaultModelId: "openai/gpt-5",
-              models: [{ id: "openai/gpt-5", supportedReasoningEfforts: [] }],
-            },
+    setOnlineMachine(
+      [
+        { id: "claude", status: "healthy" },
+        {
+          id: "opencode",
+          status: "healthy",
+          reasoning: {
+            updateMode: "unsupported",
+            defaultModelId: "openai/gpt-5",
+            models: [{ id: "openai/gpt-5", supportedReasoningEfforts: [] }],
           },
-          { id: "gemini", status: "unhealthy" },
-        ],
-      }),
-    ]
+        },
+        { id: "gemini", status: "unhealthy" },
+      ],
+      "machine-local",
+      { hostname: "Maya-MBP" },
+    )
     rerender()
 
-    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "pick-agent")
+    expectDialogKind("pick-agent")
     expect(screen.getByText("Pick an agent")).toBeVisible()
     expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId(tid.desktopOnboardingAgentOption("claude"))).toHaveTextContent("Claude Code")
@@ -369,10 +378,7 @@ describe("DesktopOnboardingPrompt", () => {
         "/api/community/channels/dm_butler_1/messages",
         expect.objectContaining({
           method: "POST",
-          body: JSON.stringify({
-            content: MANUAL_BUTLER_WAKE_PROMPT,
-            nonce: "onboard-butler-wake:bot_butler_1",
-          }),
+          body: JSON.stringify({ content: MANUAL_BUTLER_WAKE_PROMPT, nonce: "onboard-butler-wake:bot_butler_1" }),
         }),
       )
     })
@@ -385,20 +391,12 @@ describe("DesktopOnboardingPrompt", () => {
   it("shows no-agents fallback when connected machine has 0 healthy runtimes, supports Refresh and Skip for now", async () => {
     mocks.pair.connect.mockResolvedValue(null)
     const { rerender } = renderPrompt()
-    await act(async () => {
-      await Promise.resolve()
-    })
+    await act(async () => { await Promise.resolve() })
 
-    mocks.machines.machines = [
-      machineResourceFixture({
-        id: "machine-empty",
-        status: "online",
-        availableRuntimes: [{ id: "claude", status: "unhealthy" }],
-      }),
-    ]
+    setOnlineMachine([{ id: "claude", status: "unhealthy" }], "machine-empty")
     rerender()
 
-    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "no-agents")
+    expectDialogKind("no-agents")
     expect(screen.getByText("No coding agent found")).toBeVisible()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
@@ -410,14 +408,10 @@ describe("DesktopOnboardingPrompt", () => {
   })
 
   it("renders calm error fallback on runtime unavailable, launch error, and timeout with Try again and Skip for now", () => {
-    mocks.pair.runtimeCapability = {
-      available: false,
-      reason: "Node.js 22.12+ is missing.",
-      nodeVersion: null,
-    }
+    mocks.pair.runtimeCapability = { available: false, reason: "Node.js 22.12+ is missing.", nodeVersion: null }
     const { rerender } = renderPrompt()
 
-    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+    expectDialogKind("error")
     expect(screen.getByText("Couldn't finish setup")).toBeVisible()
     expect(screen.getByText("Node.js 22.12+ is missing.")).toBeVisible()
 
@@ -441,11 +435,7 @@ describe("DesktopOnboardingPrompt", () => {
   })
 
   it("refetches daemon-runtime-capability on Try again when runtimeCapability was unavailable and connects once upon recovery", async () => {
-    mocks.pair.runtimeCapability = {
-      available: false,
-      reason: "Node.js 22.12+ is missing.",
-      nodeVersion: null,
-    }
+    mocks.pair.runtimeCapability = { available: false, reason: "Node.js 22.12+ is missing.", nodeVersion: null }
     let resolveFirstRefetch!: (
       value: { available: boolean; reason: string | null; nodeVersion: string | null } | null,
     ) => void
@@ -456,7 +446,7 @@ describe("DesktopOnboardingPrompt", () => {
     )
 
     const { rerender } = renderPrompt()
-    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+    expectDialogKind("error")
     expect(mocks.pair.connect).not.toHaveBeenCalled()
 
     // First retry: still unavailable -> does not call connect()
@@ -467,11 +457,7 @@ describe("DesktopOnboardingPrompt", () => {
     expect(mocks.pair.refetchRuntimeCapability).toHaveBeenCalledTimes(1)
 
     await act(async () => {
-      resolveFirstRefetch({
-        available: false,
-        reason: "Node.js 22.12+ is still missing.",
-        nodeVersion: null,
-      })
+      resolveFirstRefetch({ available: false, reason: "Node.js 22.12+ is still missing.", nodeVersion: null })
       await Promise.resolve()
     })
     expect(mocks.pair.connect).not.toHaveBeenCalled()
@@ -484,9 +470,7 @@ describe("DesktopOnboardingPrompt", () => {
       return fresh
     })
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRetry))
-    await waitFor(() => {
-      expect(mocks.pair.connect).toHaveBeenCalledTimes(1)
-    })
+    await waitFor(() => { expect(mocks.pair.connect).toHaveBeenCalledTimes(1) })
     expect(mocks.pair.connect).toHaveBeenCalledWith({ ignoreCapabilityCheck: true })
     rerender()
     expect(mocks.pair.connect).toHaveBeenCalledTimes(1)
@@ -495,26 +479,16 @@ describe("DesktopOnboardingPrompt", () => {
   it("falls back to reasoning.models[0].id when defaultModelId is omitted for explicit-model runtimes", async () => {
     mocks.pair.connect.mockResolvedValue(null)
     const { rerender } = renderPrompt()
-    await act(async () => {
-      await Promise.resolve()
-    })
+    await act(async () => { await Promise.resolve() })
 
-    mocks.machines.machines = [
-      machineResourceFixture({
-        id: "machine-local",
-        status: "online",
-        availableRuntimes: [
-          {
-            id: "cursor-sdk",
-            status: "healthy",
-            reasoning: {
-              updateMode: "unsupported",
-              models: [{ id: "cursor-default-model", supportedReasoningEfforts: [] }],
-            },
-          },
-        ],
-      }),
-    ]
+    setOnlineMachine([{
+      id: "cursor-sdk",
+      status: "healthy",
+      reasoning: {
+        updateMode: "unsupported",
+        models: [{ id: "cursor-default-model", supportedReasoningEfforts: [] }],
+      },
+    }])
     rerender()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("cursor-sdk")))
@@ -528,9 +502,7 @@ describe("DesktopOnboardingPrompt", () => {
         greet: false,
       }))
     })
-    await waitFor(() => {
-      expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_butler_1")
-    })
+    await waitFor(() => { expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_butler_1") })
   })
 
   it("does not fire first_human_message activation when desktop onboarding sends the automated butler wake prompt", async () => {
@@ -539,16 +511,8 @@ describe("DesktopOnboardingPrompt", () => {
     mocks.pair.connect.mockResolvedValue(null)
     try {
       const { rerender } = renderPrompt()
-      await act(async () => {
-        await Promise.resolve()
-      })
-      mocks.machines.machines = [
-        machineResourceFixture({
-          id: "machine-local",
-          status: "online",
-          availableRuntimes: [{ id: "claude", status: "healthy" }],
-        }),
-      ]
+      await act(async () => { await Promise.resolve() })
+      setOnlineMachine([{ id: "claude", status: "healthy" }])
       rerender()
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
@@ -561,27 +525,17 @@ describe("DesktopOnboardingPrompt", () => {
   it("checkpoints {botId, dmChannelId} across retries when DM fallback or wake fails, and forwards defaultModelId for explicit-model runtimes", async () => {
     mocks.pair.connect.mockResolvedValue(null)
     const { rerender } = renderPrompt()
-    await act(async () => {
-      await Promise.resolve()
-    })
+    await act(async () => { await Promise.resolve() })
 
-    mocks.machines.machines = [
-      machineResourceFixture({
-        id: "machine-local",
-        status: "online",
-        availableRuntimes: [
-          {
-            id: "opencode",
-            status: "healthy",
-            reasoning: {
-              updateMode: "unsupported",
-              defaultModelId: "openai/gpt-5",
-              models: [{ id: "openai/gpt-5", supportedReasoningEfforts: [] }],
-            },
-          },
-        ],
-      }),
-    ]
+    setOnlineMachine([{
+      id: "opencode",
+      status: "healthy",
+      reasoning: {
+        updateMode: "unsupported",
+        defaultModelId: "openai/gpt-5",
+        models: [{ id: "openai/gpt-5", supportedReasoningEfforts: [] }],
+      },
+    }])
     rerender()
 
     // Step 1 fails -> dialog stays open, not completed
@@ -611,9 +565,7 @@ describe("DesktopOnboardingPrompt", () => {
     // Final retry resumes from checkpoint: does NOT call createBot or openDm again, reuses exact same wake nonce
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
 
-    await waitFor(() => {
-      expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_open_2")
-    })
+    await waitFor(() => { expect(mocks.replacePath).toHaveBeenCalledWith("/c/me/dm_open_2") })
     expect(mocks.createBotMutateAsync).toHaveBeenCalledTimes(2)
     expect(mocks.createBotMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
       machineId: "machine-local",
@@ -626,20 +578,14 @@ describe("DesktopOnboardingPrompt", () => {
     expect(mocks.apiFetch).toHaveBeenNthCalledWith(
       1,
       "/api/community/channels",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ type: "dm", userId: "bot_open_2" }),
-      }),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ type: "dm", userId: "bot_open_2" }) }),
     )
     expect(mocks.apiFetch).toHaveBeenNthCalledWith(
       3,
       "/api/community/channels/dm_open_2/messages",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({
-          content: MANUAL_BUTLER_WAKE_PROMPT,
-          nonce: "onboard-butler-wake:bot_open_2",
-        }),
+        body: JSON.stringify({ content: MANUAL_BUTLER_WAKE_PROMPT, nonce: "onboard-butler-wake:bot_open_2" }),
       }),
     )
     expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
@@ -652,19 +598,13 @@ describe("DesktopOnboardingPrompt", () => {
         open
         state={{
           kind: "pick-agent",
-          agents: [
-            { id: "claude", label: "Claude Code" },
-            { id: "codex", label: "Codex" },
-          ],
+          agents: [{ id: "claude", label: "Claude Code" }, { id: "codex", label: "Codex" }],
           startingAgentId: "claude",
         }}
         onPickAgent={onPickAgent}
       />,
     )
-    expect(screen.getByTestId(tid.desktopOnboardingAgentOption("claude"))).toHaveAttribute(
-      "data-starting",
-      "true",
-    )
+    expect(screen.getByTestId(tid.desktopOnboardingAgentOption("claude"))).toHaveAttribute("data-starting", "true")
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("codex")))
     expect(onPickAgent).not.toHaveBeenCalled()
   })
@@ -703,7 +643,7 @@ describe("DesktopOnboardingPrompt", () => {
 
     renderPrompt()
     const dialog = screen.getByTestId(tid.desktopOnboardingDialog)
-    expect(dialog).toHaveAttribute("data-state-kind", "connecting")
+    expectDialogKind("connecting")
     const progressbar = screen.getByRole("progressbar", { name: "Setup progress" })
     const fill = dialog.querySelector('[data-slot="desktop-onboarding-progress-fill"]') as HTMLElement
     const reassurance = dialog.querySelector('[data-slot="desktop-onboarding-reassurance"]') as HTMLElement
@@ -735,7 +675,7 @@ describe("DesktopOnboardingPrompt", () => {
 
   it("recovers from machine disconnect, offline connecting (ignoring offline retry), and silent connect aborts", async () => {
     const expectDismissibleError = (message: string) => {
-      expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "error")
+      expectDialogKind("error")
       expect(screen.getByText(message)).toBeVisible()
       expect(screen.getByTestId(tid.desktopOnboardingSkip)).toBeVisible()
     }
@@ -744,11 +684,11 @@ describe("DesktopOnboardingPrompt", () => {
     const first = renderPrompt()
     await act(async () => { await Promise.resolve() })
     mocks.pair.started = true
-    mocks.machines.machines = [machineResourceFixture({ id: "machine-local", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] })]
+    setOnlineMachine([{ id: "claude", status: "healthy" }])
     first.rerender()
-    expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "pick-agent")
+    expectDialogKind("pick-agent")
 
-    mocks.machines.machines = [machineResourceFixture({ id: "machine-local", status: "offline", availableRuntimes: [{ id: "claude", status: "healthy" }] })]
+    setOnlineMachine([{ id: "claude", status: "healthy" }], "machine-local", { status: "offline" })
     first.rerender()
     expectDismissibleError("Lost connection to this computer. Try again.")
     first.view.unmount()
@@ -784,69 +724,35 @@ describe("DesktopOnboardingPrompt", () => {
       mocks.pair.connectTimedOut = true
       const { rerender, view } = renderPrompt({ accountId: "acct-wae-flow" })
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          kind: "lifecycle",
-          name: "desktop.onboarding",
-          surface: "connect",
-          outcome: "timeout",
-          errorCode: "timeout",
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "connect", outcome: "timeout", errorCode: "timeout" })
       })
       expect(trackSpy.mock.calls.filter(([e]) => e.surface === "connect" && e.outcome === "timeout")).toHaveLength(1)
 
       mocks.pair.connectTimedOut = false
       mocks.pair.connect.mockResolvedValue({ key: "pair-1" })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingRetry))
-      mocks.machines.machines = [
-        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [] }),
-      ]
+      setOnlineMachine([], "m-local")
       rerender({ accountId: "acct-wae-flow" })
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          kind: "lifecycle",
-          name: "desktop.onboarding",
-          surface: "connect",
-          outcome: "ok",
-        }))
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          kind: "lifecycle",
-          name: "desktop.onboarding",
-          surface: "agents",
-          outcome: "error",
-          errorCode: "no_agents",
-          value: 0,
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "connect", outcome: "ok" })
+        expectLifecycleEvent(trackSpy, { surface: "agents", outcome: "error", errorCode: "no_agents", value: 0 })
       })
 
       rerender({ accountId: "acct-wae-flow" })
       expect(trackSpy.mock.calls.filter(([e]) => e.surface === "connect" && e.outcome === "ok")).toHaveLength(1)
       expect(trackSpy.mock.calls.filter(([e]) => e.surface === "agents" && e.errorCode === "no_agents")).toHaveLength(1)
 
-      mocks.machines.machines = [
-        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] }),
-      ]
+      setOnlineMachine([{ id: "claude", status: "healthy" }], "m-local")
       rerender({ accountId: "acct-wae-flow" })
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          kind: "lifecycle",
-          name: "desktop.onboarding",
-          surface: "agents",
-          outcome: "ok",
-          value: 1,
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "agents", outcome: "ok", value: 1 })
       })
 
       mocks.createBotMutateAsync.mockResolvedValueOnce({ bot: { id: "bot-wae-1" }, dmId: "dm-wae-1" })
       mocks.apiFetch.mockResolvedValueOnce({ message: { id: "msg-wake-wae-1", seq: 1 } })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          kind: "lifecycle",
-          name: "desktop.onboarding",
-          surface: "setup_prompt",
-          target: "claude",
-          outcome: "ok",
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "setup_prompt", target: "claude", outcome: "ok" })
       })
 
       expect(observeDesktopOnboardingSetupReplyMessages("dm-wae-1", [
@@ -855,13 +761,7 @@ describe("DesktopOnboardingPrompt", () => {
       expect(observeDesktopOnboardingSetupReplyMessages("dm-wae-1", [
         { id: "msg-butler-reply-1", seq: 2, authorId: "bot-wae-1", type: "default" },
       ])).toBe(true)
-      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-        kind: "lifecycle",
-        name: "desktop.onboarding",
-        surface: "setup_reply",
-        target: "claude",
-        outcome: "ok",
-      }))
+      expectLifecycleEvent(trackSpy, { surface: "setup_reply", target: "claude", outcome: "ok" })
 
       expect(firstHumanSpy).not.toHaveBeenCalled()
       view.unmount()
@@ -871,30 +771,18 @@ describe("DesktopOnboardingPrompt", () => {
       mocks.machines.machines = []
       mocks.createBotMutateAsync.mockRejectedValueOnce(new Error("bot boom"))
       const errView = renderPrompt({ accountId: "acct-wae-err" })
-      mocks.machines.machines = [
-        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] }),
-      ]
+      setOnlineMachine([{ id: "claude", status: "healthy" }], "m-local")
       errView.rerender({ accountId: "acct-wae-err" })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          surface: "setup_prompt",
-          target: "claude",
-          outcome: "error",
-          errorCode: "create_bot_failed",
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "setup_prompt", target: "claude", outcome: "error", errorCode: "create_bot_failed" })
       })
 
       mocks.createBotMutateAsync.mockResolvedValueOnce({ bot: { id: "bot-dm-fail" }, dmId: null })
       mocks.apiFetch.mockRejectedValueOnce(new Error("dm boom"))
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          surface: "setup_prompt",
-          target: "claude",
-          outcome: "error",
-          errorCode: "open_dm_failed",
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "setup_prompt", target: "claude", outcome: "error", errorCode: "open_dm_failed" })
       })
 
       mocks.apiFetch
@@ -902,12 +790,7 @@ describe("DesktopOnboardingPrompt", () => {
         .mockRejectedValueOnce(new Error("send boom"))
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
       await waitFor(() => {
-        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-          surface: "setup_prompt",
-          target: "claude",
-          outcome: "error",
-          errorCode: "send_failed",
-        }))
+        expectLifecycleEvent(trackSpy, { surface: "setup_prompt", target: "claude", outcome: "error", errorCode: "send_failed" })
       })
       errView.view.unmount()
 
@@ -915,19 +798,10 @@ describe("DesktopOnboardingPrompt", () => {
       trackSpy.mockClear()
       mocks.machines.machines = []
       const skipView = renderPrompt({ accountId: "acct-wae-skip" })
-      mocks.machines.machines = [
-        machineResourceFixture({ id: "m-local", status: "online", availableRuntimes: [] }),
-      ]
+      setOnlineMachine([], "m-local")
       skipView.rerender({ accountId: "acct-wae-skip" })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
-      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-        kind: "lifecycle",
-        name: "desktop.onboarding",
-        surface: "agents",
-        target: "no_agents",
-        outcome: "cancelled",
-        errorCode: "skipped",
-      }))
+      expectLifecycleEvent(trackSpy, { surface: "agents", target: "no_agents", outcome: "cancelled", errorCode: "skipped" })
       skipView.view.unmount()
 
       trackSpy.mockClear()
@@ -935,14 +809,7 @@ describe("DesktopOnboardingPrompt", () => {
       mocks.pair.connectTimedOut = true
       const skipErrView = renderPrompt({ accountId: "acct-wae-skip-err" })
       fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
-      expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
-        kind: "lifecycle",
-        name: "desktop.onboarding",
-        surface: "connect",
-        target: "timeout",
-        outcome: "cancelled",
-        errorCode: "skipped",
-      }))
+      expectLifecycleEvent(trackSpy, { surface: "connect", target: "timeout", outcome: "cancelled", errorCode: "skipped" })
       skipErrView.view.unmount()
     } finally {
       trackSpy.mockRestore()
@@ -954,41 +821,23 @@ describe("DesktopOnboardingPrompt", () => {
     try {
       // Brand-new empty account whose local connector just auto-paired on the Logo screen -> pick-agent directly, zero connect() call.
       recordAutoPairedLocalMachine("acct-logo-new", "cm_logo_auto01")
-      mocks.machines.machines = [
-        machineResourceFixture({
-          id: "cm_logo_auto01",
-          status: "online",
-          availableRuntimes: [{ id: "claude", status: "healthy" }],
-        }),
-      ]
+      setOnlineMachine([{ id: "claude", status: "healthy" }], "cm_logo_auto01")
       const pickView = renderPrompt({ accountId: "acct-logo-new" })
-      expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "pick-agent")
+      expectDialogKind("pick-agent")
       expect(mocks.pair.connect).not.toHaveBeenCalled()
       pickView.view.unmount()
 
       // Brand-new empty account with 0 detected local agents -> no-agents directly, zero connecting spinner.
       recordAutoPairedLocalMachine("acct-logo-empty", "cm_logo_auto02")
-      mocks.machines.machines = [
-        machineResourceFixture({
-          id: "cm_logo_auto02",
-          status: "online",
-          availableRuntimes: [],
-        }),
-      ]
+      setOnlineMachine([], "cm_logo_auto02")
       const noAgentView = renderPrompt({ accountId: "acct-logo-empty" })
-      expect(screen.getByTestId(tid.desktopOnboardingDialog)).toHaveAttribute("data-state-kind", "no-agents")
+      expectDialogKind("no-agents")
       expect(mocks.pair.connect).not.toHaveBeenCalled()
       noAgentView.view.unmount()
 
       // Existing account (already has a server) -> enters /c directly with zero onboarding dialog.
       recordAutoPairedLocalMachine("acct-logo-existing", "cm_logo_auto03")
-      mocks.machines.machines = [
-        machineResourceFixture({
-          id: "cm_logo_auto03",
-          status: "online",
-          availableRuntimes: [{ id: "claude", status: "healthy" }],
-        }),
-      ]
+      setOnlineMachine([{ id: "claude", status: "healthy" }], "cm_logo_auto03")
       mocks.servers.servers = [{ id: "srv-existing" }]
       mocks.servers.data = ["srv-existing"]
       const existingView = renderPrompt({ accountId: "acct-logo-existing" })

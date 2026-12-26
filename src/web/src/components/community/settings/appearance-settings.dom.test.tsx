@@ -1,11 +1,6 @@
 import appearanceStylesCss from "./appearance-settings.module.css?raw"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
-import {
-  getMessageChainFoldEnabled,
-  messageChainFoldStorageKey,
-  syncMessageChainFoldFromStorage,
-} from "@/lib/community/messages/message-chain-fold-preference"
 import { tid } from "@/lib/community/testids"
 import {
   PERSONAL_APPEARANCE_STORAGE_KEY,
@@ -35,9 +30,7 @@ beforeEach(() => {
   document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
   window.localStorage.removeItem(PERSONAL_APPEARANCE_STORAGE_KEY)
-  window.localStorage.removeItem(messageChainFoldStorageKey())
   resetPersonalAppearanceCacheForTest()
-  syncMessageChainFoldFromStorage(null, null)
 })
 
 afterEach(() => {
@@ -45,9 +38,7 @@ afterEach(() => {
   document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
   window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
   window.localStorage.removeItem(PERSONAL_APPEARANCE_STORAGE_KEY)
-  window.localStorage.removeItem(messageChainFoldStorageKey())
   resetPersonalAppearanceCacheForTest()
-  syncMessageChainFoldFromStorage(null, null)
 })
 
 it("renders Theme -> Palette -> Settings Form using shared ThemePackSwatch and UI Tabs without server-only packs", () => {
@@ -76,16 +67,9 @@ it("renders Theme -> Palette -> Settings Form using shared ThemePackSwatch and U
   expect(terracottaRadio).toHaveAttribute("aria-checked", "true")
   expect(readPersonalAppearance().preset).toBe("terracotta")
 
-  const policyList = screen.getByRole("tablist", { name: "Server themes" })
-  expect(within(policyList).getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
-    "Follow",
-    "Accent",
-    "Personal",
-  ])
-  const accentOnlyTab = screen.getByTestId(tid.appearanceServerPolicyOption("accent-only"))
-  fireEvent.click(accentOnlyTab)
-  expect(accentOnlyTab).toHaveAttribute("aria-selected", "true")
-  expect(readPersonalAppearance().serverPolicy).toBe("accent-only")
+  expect(screen.queryByRole("tablist", { name: "Server themes" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("switch", { name: "Hide intermediate replies" })).not.toBeInTheDocument()
+  expect(view.container.querySelectorAll('[data-slot="separator"]')).toHaveLength(0)
 
   const styleList = screen.getByRole("tablist", { name: "Style" })
   expect(within(styleList).getAllByRole("tab")).toHaveLength(2)
@@ -104,33 +88,21 @@ it("keeps palette cards container-adaptive with rem typography and ellipsis prot
   expect(appearanceStylesCss).toMatch(/\.modeLabel\s*\{[^}]*font-size:\s*0\.75rem/)
 })
 
-it("updates root text scale from the Text size Tabs control", () => {
+it("restores previous text labels and updates root text scale from the Text size Tabs control", () => {
   render(<AppearanceSettings />)
   const textSizeList = screen.getByRole("tablist", { name: "Text size" })
-  expect(within(textSizeList).getAllByRole("tab")).toHaveLength(4)
+  const textSizeTabs = within(textSizeList).getAllByRole("tab")
+  expect(textSizeTabs.map((tab) => tab.textContent?.trim())).toEqual([
+    "Compact",
+    "Default",
+    "Large",
+    "Extra Large",
+  ])
   expect(within(textSizeList).getByRole("tab", { name: "Default" })).toHaveAttribute("aria-selected", "true")
 
   fireEvent.click(within(textSizeList).getByRole("tab", { name: "Large" }))
   expect(document.documentElement.getAttribute(TEXT_SCALE_ATTR)).toBe("large")
   expect(within(textSizeList).getByRole("tab", { name: "Large" })).toHaveAttribute("aria-selected", "true")
-})
-
-it("toggles local Hide intermediate replies preference with a single switch", () => {
-  render(<AppearanceSettings />)
-  const toggle = screen.getByRole("switch", { name: "Hide intermediate replies" })
-  expect(toggle).toBe(screen.getByTestId(tid.appearanceMessageChainFold))
-  expect(toggle).toHaveAttribute("aria-checked", "true")
-  expect(getMessageChainFoldEnabled()).toBe(true)
-
-  fireEvent.click(toggle)
-  expect(toggle).toHaveAttribute("aria-checked", "false")
-  expect(getMessageChainFoldEnabled()).toBe(false)
-  expect(window.localStorage.getItem(messageChainFoldStorageKey())).toBe("0")
-
-  fireEvent.click(toggle)
-  expect(toggle).toHaveAttribute("aria-checked", "true")
-  expect(getMessageChainFoldEnabled()).toBe(true)
-  expect(window.localStorage.getItem(messageChainFoldStorageKey())).toBeNull()
 })
 
 it("runs circular ripple View Transition on pointer click and button-center fallback on keyboard activation", async () => {
