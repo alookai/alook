@@ -557,7 +557,7 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     const { readdirSync, writeFileSync } = await import("node:fs");
     const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const makeOutboundCtx = (fetchImpl: typeof fetch, onSessionExpired = vi.fn()) => ({
-      getConfig: () => makeTrigger(),
+      getConfig: () => makeTrigger({ allowedSenders: ["owner_1", "peer_1"] }),
       state: {
         version: 1 as const,
         baseUrl: DEFAULT_ILINK_BASE_URL,
@@ -694,5 +694,69 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     );
     expect(fsFailDownloaded).toEqual([]);
     expect(warnLogs).toContain("wechat inbound media download threw");
+  });
+
+  it("prunes revoked replyRefs on updateConfig and blocks revoked recipients on outbound send", async () => {
+    const { sendWeChatMessage } = await import("./wechat-ilink-outbound.js");
+    const stateRootDir = makeTempDir();
+    const anyoneCfg = makeTrigger({ accessPolicy: "anyone", allowedSenders: [] });
+    const adapter = new WeChatIlinkAdapter(stateRootDir, anyoneCfg, {
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+      onInboundMessage: vi.fn(async () => {}),
+      onBlockedMessage: vi.fn(async () => {}),
+      onStatus: vi.fn(),
+    });
+    const internal = adapter as unknown as {
+      state: {
+        token: string | null;
+        ownerUserId: string | null;
+        replyRefs: Record<string, { peerUserId: string; contextToken: string; updatedAtMs: number }>;
+      };
+      saveState: () => void;
+    };
+    internal.state.ownerUserId = "owner_1";
+    internal.state.replyRefs = {
+      ext_wx_owner: { peerUserId: "owner_1", contextToken: "ctx_o", updatedAtMs: Date.now() },
+      ext_wx_stranger: { peerUserId: "stranger_1", contextToken: "ctx_s", updatedAtMs: Date.now() },
+    };
+    internal.saveState();
+
+    // Tightening policy prunes disallowed peer from memory and persisted state
+    adapter.updateConfig(makeTrigger({ accessPolicy: "allowlist", allowedSenders: ["owner_1"] }));
+    expect(Object.keys(internal.state.replyRefs)).toEqual(["ext_wx_owner"]);
+    const loaded = loadWeChatState(
+      wechatStateFilePath(stateRootDir, anyoneCfg.botId, anyoneCfg.triggerId),
+    );
+    expect(Object.keys(loaded.replyRefs)).toEqual(["ext_wx_owner"]);
+
+    // Defense-in-depth: sendWeChatMessage re-checks policy and returns 403 without calling fetch
+    const fetchSpy = vi.fn() as unknown as typeof fetch;
+    const blocked = await sendWeChatMessage(
+      {
+        getConfig: () => makeTrigger({ accessPolicy: "allowlist", allowedSenders: ["owner_1"] }),
+        state: {
+          version: 1,
+          baseUrl: DEFAULT_ILINK_BASE_URL,
+          token: "tok_1",
+          accountId: "acc_1",
+          ownerUserId: "owner_1",
+          cursor: "",
+          replyRefs: {
+            ext_wx_stale: { peerUserId: "stranger_1", contextToken: "ctx_s", updatedAtMs: Date.now() },
+          },
+        },
+        cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+        fetchImpl: fetchSpy,
+        onSessionExpired: vi.fn(),
+      },
+      "ext_wx_stale",
+      "secret",
+    );
+    expect(blocked).toEqual({
+      ok: false,
+      status: 403,
+      error: "WeChat recipient is no longer allowed by access policy",
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

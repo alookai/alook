@@ -14,6 +14,7 @@ import {
 import {
   hasIlinkApiError,
   ilinkPostHeaders,
+  isAllowedSender,
   isSessionExpiredResponse,
   splitWeChatText,
 } from "./wechat-ilink-protocol.js";
@@ -133,6 +134,9 @@ export async function sendWeChatMessage(
   const entry = ctx.state.replyRefs[ref];
   if (!entry) {
     return { ok: false, status: 404, error: "WeChat reply ref not found" };
+  }
+  if (!isAllowedSender(ctx.getConfig(), entry.peerUserId, ctx.state.ownerUserId)) {
+    return { ok: false, status: 403, error: "WeChat recipient is no longer allowed by access policy" };
   }
 
   let lastMessageId: string | null = null;
