@@ -2223,6 +2223,11 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
     const singleSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannel")
     const batchSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannelsBatch")
+    const threadSingleCalls = () => singleSpy.mock.calls.filter((call) => call[1]?.channelId === threadId)
+    const expectGroupThreadWakes = (wakes?: Array<{ unreadNotice: { channel: string } }>) => {
+      expect(wakes?.length).toBe(8)
+      expect(wakes?.every((wake) => wake.unreadNotice.channel === `/.group/${groupId}/#1`)).toBe(true)
+    }
     try {
       const mentions = botIds.map((_, i) => `@scalebot${i + 1}#${3001 + i}`).join(" ")
       // Ref-based send (channelRef already resolved): 0 single AND 0 batch D1 ref lookups across sync + async wakes
@@ -2233,7 +2238,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       })
       expect(refSendRes.status).toBe(200)
       await flushWaitUntil()
-      expect(singleSpy.mock.calls.filter((call) => call[1]?.channelId === threadId)).toHaveLength(0)
+      expect(threadSingleCalls()).toHaveLength(0)
       expect(batchSpy).toHaveBeenCalledTimes(0)
 
       // ID-based human send (no pre-resolved canonicalRef): batches per-phase instead of N serial per-bot lookups
@@ -2246,25 +2251,18 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       expect(sendRes.status).toBe(201)
       const sendBody = (await sendRes.json()) as {
         message: { id: string; seq: number }
-        localWakes?: Array<{ agentId: string; unreadNotice: { channel: string } }>
+        localWakes?: Array<{ unreadNotice: { channel: string } }>
       }
-      expect(sendBody.localWakes?.length).toBe(8)
-      for (const wake of sendBody.localWakes ?? []) {
-        expect(wake.unreadNotice.channel).toBe(`/.group/${groupId}/#1`)
-      }
+      expectGroupThreadWakes(sendBody.localWakes)
       await flushWaitUntil()
-      expect(singleSpy.mock.calls.filter((call) => call[1]?.channelId === threadId)).toHaveLength(0)
+      expect(threadSingleCalls()).toHaveLength(0)
       expect(batchSpy).toHaveBeenCalledTimes(2)
 
       // Cold path (no prefetched channelRef): 8-bot resolution batches into 1 resolveUnreadNoticeChannelsBatch call
       singleSpy.mockClear()
       batchSpy.mockClear()
-      const coldWakes = await buildLocalMachineWakeCommands(createDb(budgeted.d1), sendBody.message.id, "mach-10")
-      expect(coldWakes.length).toBe(8)
-      for (const wake of coldWakes) {
-        expect(wake.unreadNotice.channel).toBe(`/.group/${groupId}/#1`)
-      }
-      expect(singleSpy.mock.calls.filter((call) => call[1]?.channelId === threadId)).toHaveLength(0)
+      expectGroupThreadWakes(await buildLocalMachineWakeCommands(createDb(budgeted.d1), sendBody.message.id, "mach-10"))
+      expect(threadSingleCalls()).toHaveLength(0)
       expect(batchSpy).toHaveBeenCalledTimes(1)
 
       // Batch lookup failure falls back cleanly instead of throwing

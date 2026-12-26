@@ -25,21 +25,10 @@ export function isAllowedPageRelativePath(relPath: string): boolean {
 const PAGE_READ_CONCURRENCY = 32;
 const PAGE_READ_CHUNK_BYTES = 64 * 1024;
 
-interface PlannedPageFile {
-  readonly path: string;
-  readonly fullPath: string;
-  readonly expectedSize: number;
-}
-
-interface PageReadBudget {
-  remaining: number;
-  aborted: boolean;
-}
-
 export async function readPageFileBounded(
   fullPath: string,
   expectedSize: number,
-  budget: PageReadBudget,
+  budget: { remaining: number; aborted: boolean },
 ): Promise<Uint8Array> {
   if (budget.aborted) return new Uint8Array(0);
   const file = await open(fullPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -62,8 +51,7 @@ export async function readPageFileBounded(
       }
     }
     if (off > 0) chunks.push(buf.subarray(0, off));
-    const merged = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
-    return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+    return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
   } catch (err) {
     budget.aborted = true;
     throw err;
@@ -78,7 +66,7 @@ export async function preparePageDirectory(directory: string) {
   let count = 0;
   let plannedExpanded = 0;
   const seen = new Set<string>();
-  const plannedFiles: PlannedPageFile[] = [];
+  const plannedFiles: Array<{ path: string; fullPath: string; expectedSize: number }> = [];
 
   const walk = async (relative: string): Promise<void> => {
     for (const name of (await readdir(join(root, relative))).sort()) {
@@ -106,7 +94,7 @@ export async function preparePageDirectory(directory: string) {
   await walk("");
 
   const byPath = new Map<string, Uint8Array>();
-  const budget: PageReadBudget = { remaining: PAGE_ARCHIVE_LIMITS.expanded, aborted: false };
+  const budget = { remaining: PAGE_ARCHIVE_LIMITS.expanded, aborted: false };
   const entries: PageZipInputEntry[] = await mapWithConcurrency(
     plannedFiles,
     PAGE_READ_CONCURRENCY,

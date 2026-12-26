@@ -22,7 +22,6 @@
     "src/api/src/services/list-channels.ts#applyChannelListEnrichment": 1,
     "src/api/src/services/list-channels.ts#listChildThreadsForCli": 1,
     "src/api/src/services/list-channels.ts#listGlobalRecentChannelsForCli": 1,
-    "src/api/src/services/message-dispatcher.ts#buildWakeCommandsForCandidates": 1,
     "src/api/src/services/schedule.ts#hydrateScheduleEvents": 2,
     "src/shared/src/community/doc-storage.ts#resolvePageCreatorBot": 1,
     "src/shared/src/community/kernel/append.ts#appendMessage": 1,

@@ -40,14 +40,17 @@ export interface AttachmentMarkerSpec<T extends HtmlPreviewAttachment> {
 }
 
 function collectEligiblePreviewAttachments<T extends HtmlPreviewAttachment>(
-  spec: Pick<AttachmentMarkerSpec<T>, "attachments" | "maxBytes" | "isMatch">,
+  spec: AttachmentMarkerSpec<T>,
 ): Map<string, T> {
+  const marker = `[${spec.label}]`
   const files = new Map<string, T>()
-  for (const attachment of spec.attachments ?? []) {
+  if (!spec.attachments?.length || !spec.text.includes(marker)) return files
+  for (const attachment of spec.attachments) {
     if (
       attachment.id
       && spec.isMatch(attachment.name, attachment.contentType)
       && (attachment.sizeBytes == null || attachment.sizeBytes <= spec.maxBytes)
+      && spec.text.includes(`${marker}(${attachment.id})`)
     ) {
       files.set(attachment.id, attachment)
     }
@@ -64,7 +67,7 @@ export function replaceAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>
   const marker = `[${label}]`
   const files = eligibleFiles ?? collectEligiblePreviewAttachments(spec)
   const selected = new Map<string, T>()
-  if (!files.size || !text.includes(marker)) return selected
+  if (!files.size) return selected
 
   function attachmentFor(node: Paragraph["children"][number]): T | undefined {
     if (node.type !== "link") return
@@ -112,10 +115,8 @@ export function replaceAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>
 export function selectAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>(
   spec: AttachmentMarkerSpec<T>,
 ): Map<string, T> {
-  const marker = `[${spec.label}]`
-  if (!spec.attachments?.length || !spec.text.includes(marker)) return new Map()
   const files = collectEligiblePreviewAttachments(spec)
-  if (![...files.keys()].some((id) => spec.text.includes(`${marker}(${id})`))) return new Map()
+  if (!files.size) return new Map()
   const tree = previewMarkdownParser.runSync(previewMarkdownParser.parse(spec.text)) as Root
   return replaceAttachmentPreviewMarkers(tree, spec, files)
 }
