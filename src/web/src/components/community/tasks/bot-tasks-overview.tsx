@@ -77,12 +77,11 @@ function FlatTaskRow({
   const location = formatTaskLocationLabel(task, serverName)
   const botNames = formatTaskBotLabel(task.participants)
   const rowTooltip = [plainTitle, botNames, location, plainNote].filter(Boolean).join(" · ")
-  const rawBlockers = isHold
+  const waitingBlockers = isHold
     ? task.holdBy
     : task.status === "blocked"
       ? (isBlockedByYou ? task.blockedBy?.filter((b) => b.id !== viewerUserId) : task.blockedBy)
       : undefined
-  const waitingBlockers = rawBlockers?.filter((b) => b.name.trim().length > 0)
   const waitingLabel = formatTaskBlockerLabel(waitingBlockers)
   const waitingPrefix = isHold ? "Held by" : isBlockedByYou ? "Also waiting on" : "Waiting on"
   const statusSummary = waitingLabel

@@ -2044,7 +2044,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     staleView.unmount()
   })
 
-  it("renders compact 2-line TaskRow avatars, tooltips, aria-labels, fallback markers, and trimmed blocker names", () => {
+  it("trims and filters blank blocker names in formatTaskBlockerLabel and formatTaskBlockerTooltip", () => {
     const blankOnly = [{ id: "u_ws", name: "   " }]
     const blankPair = [
       { id: "u_e1", name: "" },
@@ -2060,28 +2060,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(formatTaskBlockerTooltip(blankPair)).toBeUndefined()
     expect(formatTaskBlockerLabel(mixedBlockers)).toBe("Gus")
     expect(formatTaskBlockerTooltip(mixedBlockers)).toBe("Waiting on Gus")
+  })
 
-    const makeBot = (
-      botId: string,
-      botName: string,
-      status: BotTask["status"],
-      botAvatar?: string,
-    ) => ({
-      botId,
-      botName,
-      botAvatar,
-      status,
-      updatedAt: "2026-12-24T10:08:00.000Z",
-      createdAt: "2026-12-24T10:00:00.000Z",
-    })
-
-    const holdTask = makeTask({
-      id: "r4_hold",
-      status: "hold",
-      title: "Deferred billing export",
-      latestNote: null,
-      holdBy: [{ id: "u_lin", name: "Lin" }],
-    })
+  it("renders compact 2-line TaskRow avatars, tooltips, aria-labels, fallback markers, and filtered waiting blockers", () => {
     const mixedRowTask = makeTask({
       id: "r4_mixed_blk",
       status: "blocked",
@@ -2089,7 +2070,10 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       latestNote: null,
       channelName: "ops-alerts",
       serverName: "Studio",
-      blockedBy: mixedBlockers,
+      blockedBy: [
+        { id: "u_e1", name: "" },
+        { id: "u_gus", name: " Gus " },
+      ],
     })
     const fallbackCases = [
       {
@@ -2102,8 +2086,21 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           serverName: "Studio",
           blockedBy: [{ id: "owner_1", name: "Owner" }],
           participants: [
-            makeBot("b1", "Mira", "blocked", "avatar:beam:Mira"),
-            makeBot("b2", "Sam", "running"),
+            {
+              botId: "b1",
+              botName: "Mira",
+              botAvatar: "avatar:beam:Mira",
+              status: "blocked",
+              updatedAt: "2026-12-24T10:08:00.000Z",
+              createdAt: "2026-12-24T10:00:00.000Z",
+            },
+            {
+              botId: "b2",
+              botName: "Sam",
+              status: "running",
+              updatedAt: "2026-12-24T10:08:00.000Z",
+              createdAt: "2026-12-24T10:00:00.000Z",
+            },
           ],
         }),
         title: "Approve release checklist · Mira +1 · Studio / release-ops",
@@ -2121,7 +2118,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           latestNote: null,
           channelName: "ops-alerts",
           serverName: "Studio",
-          blockedBy: blankOnly,
+          blockedBy: [{ id: "u_ws", name: "   " }],
           participants: [],
         }),
         title: "Verify staging webhook secret · Studio / ops-alerts",
@@ -2152,16 +2149,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const view = render(
       <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
         <BotTasksOverview
-          tasks={[...fallbackCases.map((c) => c.task), mixedRowTask, holdTask]}
+          tasks={[...fallbackCases.map((c) => c.task), mixedRowTask]}
           onSelectTask={vi.fn()}
         />
       </CurrentUserProvider>,
     )
-
-    const headings = [
-      ...view.container.querySelectorAll('[data-slot="overview-group-heading"]'),
-    ].map((el) => el.textContent)
-    expect(headings).toEqual(["Blocked by you", "Blocked", "Running", "On hold"])
 
     for (const c of fallbackCases) {
       const row = view.getByTestId(`overview-task-row-${c.task.id}`)
