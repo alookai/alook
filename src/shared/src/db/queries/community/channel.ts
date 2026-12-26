@@ -1261,7 +1261,8 @@ function queryServerMembersWithBotOwner(
       role: communityServerMember.role,
       isBot: user.isBot,
       ownerRole: ownerMember.role,
-      ownerHideMyBots: effectiveBotFlagSql(ownerMember.id, communityServerMember.hideMyBots).as("effective_hide_my_bots"),
+      ownerHideMyBots: effectiveBotFlagSql(ownerMember.id, communityServerMember.hideMyBots)
+        .as("effective_hide_my_bots"),
     })
     .from(communityServerMember)
     .crossJoin(user)

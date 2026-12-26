@@ -352,7 +352,6 @@ export async function batchReadSidebarHydration(
           ownerHideMyBots: effectiveBotFlagSql(
             sidebarBotOwnerMember.id,
             sidebarBotMember.hideMyBots,
-            sidebarBotOwnerMember.hideMyBots,
           ).as("effective_hide_my_bots"),
         })
         .from(communityMessage)

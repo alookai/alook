@@ -420,8 +420,6 @@ describe("MePrivacyPage", () => {
       />,
     )
     expect(screen.getByRole("heading", { name: "Alook Studio", level: 2 })).toBeVisible()
-    expect(screen.getByText(/Hidden in/)).toBeVisible()
-    expect(screen.getByText(/Private invites off everywhere/)).toBeVisible()
     view.unmount()
   })
 
@@ -445,7 +443,6 @@ describe("MePrivacyPage", () => {
     const view = render(renderAt("/c/me/privacy?tab=visibility"))
     expect(screen.getByText("1 of 2 hidden")).toBeVisible()
     expect(screen.getByText("1 of 2 allowed")).toBeVisible()
-    expect(screen.getByText(/1 custom/)).toBeVisible()
     expect(screen.getByTestId("community-server-bot-hide-switch-bot-alli")).toBeChecked()
     expect(screen.getByTestId("community-server-bot-hide-switch-bot-moose")).not.toBeChecked()
     expect(screen.getByTestId("community-server-bot-private-switch-bot-moose")).toBeChecked()

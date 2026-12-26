@@ -705,6 +705,9 @@
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:resolvePrivateChannelOwnerConstraints:inArray:3"
   },
   {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:setServerBotPreferences:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:1"
   },
   {
@@ -979,6 +982,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotServerIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotServerIds:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/native-oauth.ts:cancelAttempt:inArray:1"

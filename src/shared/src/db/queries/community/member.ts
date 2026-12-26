@@ -1,4 +1,4 @@
-import { eq, and, exists, ne, inArray, count, asc, or, gt, gte, isNull, notExists, sql } from "drizzle-orm";
+import { eq, and, ne, inArray, count, asc, or, gt, gte, isNull, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
 import {
@@ -12,6 +12,7 @@ import {
   communityServerMember,
   communityUserProfile,
 } from "../../community-schema";
+import { setServerBotPreferences } from "./member-bot-visibility";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import {
@@ -25,7 +26,6 @@ import { buildDeleteBotTaskEventsForUsersInServerChannels } from "./bot-task";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
-import { runBatch } from "../../batch";
 import { chunk, maxInParams } from "../chunk";
 import { effectiveBotFlagSql } from "./channel-readable-sql";
 
@@ -806,51 +806,14 @@ export async function setAllowBotInPrivateWithoutOwner(
   allowBotInPrivateWithoutOwner: boolean;
   joinedChannels: [];
 } | null> {
-  const ownerCheck = exists(
-    db
-      .select({ id: communityServerMember.id })
-      .from(communityServerMember)
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          eq(communityServerMember.userId, input.userId),
-        ),
-      ),
-  );
-  const ownedBotIds = db
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
-        eq(user.ownerUserId, input.userId),
-        sql`+${user.isBot} = 1`,
-        sql`+${user.deletedAt} IS NULL`,
-      ),
-    );
-  const [ownerUpdated] = await runBatch(db, [
-    db
-      .update(communityServerMember)
-      .set({ allowBotInPrivateWithoutOwner: input.allow })
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          eq(communityServerMember.userId, input.userId),
-        ),
-      )
-      .returning({ id: communityServerMember.id }),
-    db
-      .update(communityServerMember)
-      .set({ allowBotInPrivateWithoutOwner: input.allow })
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          inArray(communityServerMember.userId, ownedBotIds),
-          ownerCheck,
-        ),
-      ),
-  ]);
-  if (ownerUpdated.length === 0) return null;
-  return { allowBotInPrivateWithoutOwner: input.allow, joinedChannels: [] };
+  const updated = await setServerBotPreferences(db, {
+    serverId: input.serverId,
+    userId: input.userId,
+    allowBotInPrivateWithoutOwner: input.allow,
+  });
+  return updated
+    ? { allowBotInPrivateWithoutOwner: updated.allowBotInPrivateWithoutOwner, joinedChannels: [] }
+    : null;
 }
 
 export {
@@ -865,4 +828,5 @@ export {
   listVisibleServerIdsForBots,
   setBotServerPreferences,
   setHideMyBots,
+  setServerBotPreferences,
 } from "./member-bot-visibility";

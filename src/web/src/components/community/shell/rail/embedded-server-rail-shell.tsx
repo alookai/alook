@@ -22,8 +22,8 @@ export interface EmbeddedRailServerItem {
 
 const SHELL_SURFACE_CLASS = [
   "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-  "rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none",
-  "bg-sidebar ring-0 border-l border-t border-border/40 shadow-none",
+  "rounded-tl-xl rounded-tr-lg rounded-br-none rounded-bl-none",
+  "bg-sidebar ring-0 border-x border-t border-border/40 shadow-none",
 ].join(" ")
 
 export function EmbeddedServerRailShell({
@@ -194,13 +194,13 @@ export function EmbeddedServerRailShell({
         </div>
       )}
 
-      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !railHidden && "pt-2")}>
+      <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !railHidden && "pt-2 pr-2")}>
         <AppSurface
           data-slot="community-app-surface"
           data-alook="app-surface"
           className={cn(
             SHELL_SURFACE_CLASS,
-            railHidden && "rounded-tl-none border-t-0 border-l-0",
+            railHidden && "rounded-t-none border-t-0 border-x-0",
           )}
         >
           {children}

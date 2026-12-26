@@ -1,11 +1,13 @@
 "use client"
 
 import { useMemo } from "react"
-import { EyeOff, MessageSquareLock } from "@/components/icons/lucide"
+import type { AlookServerBotPreference } from "@alook/sdk"
+import { EyeOff } from "@/components/icons/lucide"
 import { ServerIcon } from "@/components/community/server-icon"
 import {
+  buildServerBotPrivacyItems,
+  resolveServerBotPreferences,
   ServerBotPrivacyView,
-  type ServerBotPrivacyItem,
 } from "@/components/community/settings/server-bot-privacy-panel"
 import {
   EmbeddedServerRailShell,
@@ -22,12 +24,6 @@ import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 
-export interface BotVisibilityBotPreference {
-  readonly botId: string
-  readonly hideMyBots: boolean
-  readonly allowBotInPrivateWithoutOwner: boolean
-}
-
 export interface BotVisibilityServerItem {
   readonly id: string
   readonly name: string
@@ -37,7 +33,7 @@ export interface BotVisibilityServerItem {
   readonly hideMyBots: boolean
   readonly allowBotInPrivateWithoutOwner: boolean
   readonly memberOwnedBotIds: readonly string[]
-  readonly botPreferences?: readonly BotVisibilityBotPreference[]
+  readonly botPreferences?: readonly AlookServerBotPreference[]
 }
 
 interface BotVisibilityBotInfo {
@@ -46,19 +42,8 @@ interface BotVisibilityBotInfo {
   readonly image?: string | null
 }
 
-function resolveBotPreferences(
-  server: BotVisibilityServerItem,
-): readonly BotVisibilityBotPreference[] {
-  if (server.botPreferences) return server.botPreferences
-  return server.memberOwnedBotIds.map((botId) => ({
-    botId,
-    hideMyBots: server.hideMyBots,
-    allowBotInPrivateWithoutOwner: server.allowBotInPrivateWithoutOwner,
-  }))
-}
-
 function summarizeServerState(server: BotVisibilityServerItem) {
-  const botPrefs = resolveBotPreferences(server)
+  const botPrefs = resolveServerBotPreferences(server)
   if (botPrefs.length === 0) {
     return {
       botCount: 0,
@@ -131,7 +116,6 @@ export function BotVisibilityPanel({
 }) {
   const activeServer =
     (selectedServerId ? servers.find((s) => s.id === selectedServerId) : undefined) ?? servers[0]
-  const botById = useMemo(() => new Map(bots.map((bot) => [bot.id, bot])), [bots])
   const railServers = useMemo<EmbeddedRailServerItem[]>(
     () =>
       servers.map((server) => ({
@@ -145,14 +129,9 @@ export function BotVisibilityPanel({
     [servers],
   )
 
-  const serverStats = useMemo(() => servers.map(summarizeServerState), [servers])
-  const hiddenCount = serverStats.filter((item) => item.allHidden).length
-  const customHideCount = serverStats.filter((item) => item.mixedHide).length
-  const privateAllowedCount = serverStats.filter((item) => item.anyPrivate).length
-
   if (!activeServer) {
     return (
-      <div className="flex w-full flex-1 flex-col gap-6">
+      <div className="flex w-full flex-1 flex-col gap-6 pb-6 sm:pb-8">
         <p className="text-sm leading-relaxed text-muted-foreground">
           Choose how your bots appear and join private channels in each server.
         </p>
@@ -177,45 +156,14 @@ export function BotVisibilityPanel({
     )
   }
 
-  const activeBotPrefs = resolveBotPreferences(activeServer)
-  const activeBotRows: ServerBotPrivacyItem[] = activeBotPrefs.flatMap((pref) => {
-    const bot = botById.get(pref.botId)
-    if (!bot) return []
-    return [{
-      id: bot.id,
-      name: bot.name,
-      image: bot.image,
-      hideMyBots: pref.hideMyBots,
-      allowBotInPrivateWithoutOwner: pref.allowBotInPrivateWithoutOwner,
-    }]
-  })
+  const activeBotPrefs = resolveServerBotPreferences(activeServer)
+  const activeBotRows = buildServerBotPrivacyItems(activeBotPrefs, bots)
 
   return (
     <div className="flex w-full flex-1 flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          Choose how your bots appear and join private channels in each server. Changes stay synced with Server Settings.
-        </p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <EyeOff className="size-3.5 shrink-0 text-foreground/75" aria-hidden />
-            <span>
-              Hidden in <strong className="font-medium text-foreground">{hiddenCount}</strong> of{" "}
-              <strong className="font-medium text-foreground">{servers.length}</strong>{" "}
-              {servers.length === 1 ? "server" : "servers"}
-              {customHideCount > 0 ? ` · ${customHideCount} custom` : ""}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <MessageSquareLock className="size-3.5 shrink-0 text-foreground/75" aria-hidden />
-            <span>
-              {privateAllowedCount === 0
-                ? "Private invites off everywhere"
-                : `Private invites on in ${privateAllowedCount} of ${servers.length}`}
-            </span>
-          </span>
-        </div>
-      </div>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        Choose how your bots appear and join private channels in each server. Changes stay synced with Server Settings.
+      </p>
 
       <EmbeddedServerRailShell
         servers={railServers}
@@ -316,36 +264,45 @@ export function BotVisibilityView({
 
   if (isLoading) {
     return (
-      <div role="status" aria-busy="true" aria-label="Loading bot visibility" className="flex flex-col gap-5">
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Loading bot visibility"
+        className="flex flex-1 flex-col gap-5 pb-6 sm:pb-8"
+      >
         <Skeleton className="h-5 w-88 max-w-full rounded" />
-        <Skeleton className="h-104 w-full rounded-2xl" />
+        <Skeleton className="min-h-104 w-full flex-1 rounded-2xl" />
       </div>
     )
   }
 
   if (serversQuery.isError && serversQuery.servers.length === 0) {
     return (
-      <ConversationResolutionErrorFrame
-        as="div"
-        title="Could not load your servers."
-        source="bot_visibility"
-        error={serversQuery.error}
-        retrying={serversQuery.isFetching}
-        onRetry={() => { void serversQuery.refetch() }}
-      />
+      <div className="pb-6 sm:pb-8">
+        <ConversationResolutionErrorFrame
+          as="div"
+          title="Could not load your servers."
+          source="bot_visibility"
+          error={serversQuery.error}
+          retrying={serversQuery.isFetching}
+          onRetry={() => { void serversQuery.refetch() }}
+        />
+      </div>
     )
   }
 
   if (prefsQuery.isError && !prefsQuery.data) {
     return (
-      <ConversationResolutionErrorFrame
-        as="div"
-        title="Could not load bot visibility settings."
-        source="bot_visibility"
-        error={prefsQuery.error}
-        retrying={prefsQuery.isFetching}
-        onRetry={() => { void prefsQuery.refetch() }}
-      />
+      <div className="pb-6 sm:pb-8">
+        <ConversationResolutionErrorFrame
+          as="div"
+          title="Could not load bot visibility settings."
+          source="bot_visibility"
+          error={prefsQuery.error}
+          retrying={prefsQuery.isFetching}
+          onRetry={() => { void prefsQuery.refetch() }}
+        />
+      </div>
     )
   }
 

@@ -762,7 +762,6 @@ export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
             ownerHideMyBots: effectiveBotFlagSql(
               replyBotOwnerMember.id,
               replyBotMember.hideMyBots,
-              replyBotOwnerMember.hideMyBots,
             ).as("effective_hide_my_bots"),
           }
         : {}),

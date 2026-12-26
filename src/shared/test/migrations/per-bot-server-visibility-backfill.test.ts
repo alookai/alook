@@ -15,14 +15,17 @@ describe("0179 per-bot server visibility backfill migration", () => {
 
   afterEach(() => sqlite?.close());
 
-  it("backfills bot member rows from owner server preferences, fail-closes orphans, leaves humans intact, and is idempotent", () => {
+  it("backfills bot member rows via index-driven EQP with diff-guard, fail-closes orphans, leaves humans intact, and is idempotent", () => {
     sqlite = new Sqlite(":memory:");
     sqlite.exec(`
       CREATE TABLE user (
         id TEXT PRIMARY KEY,
         isBot INTEGER NOT NULL DEFAULT 0,
-        ownerUserId TEXT
+        ownerUserId TEXT,
+        deletedAt TEXT
       );
+      CREATE INDEX idx_user_isBot_deletedAt_id_lookup
+        ON user (isBot, deletedAt, id);
       CREATE TABLE community_server_member (
         id TEXT PRIMARY KEY,
         server_id TEXT NOT NULL,
@@ -30,6 +33,10 @@ describe("0179 per-bot server visibility backfill migration", () => {
         hide_my_bots INTEGER NOT NULL DEFAULT 1,
         allow_bot_in_private_without_owner INTEGER NOT NULL DEFAULT 0
       );
+      CREATE UNIQUE INDEX idx_server_member_unique
+        ON community_server_member (server_id, user_id);
+      CREATE INDEX idx_server_member_user
+        ON community_server_member (user_id);
     `);
 
     sqlite.prepare(`
@@ -40,6 +47,7 @@ describe("0179 per-bot server visibility backfill migration", () => {
         ('bot_open_1', 1, 'owner_open'),
         ('bot_open_2', 1, 'owner_open'),
         ('bot_hidden_1', 1, 'owner_hidden'),
+        ('bot_already_synced', 1, 'owner_hidden'),
         ('bot_orphan', 1, 'owner_absent')
     `).run();
 
@@ -52,13 +60,26 @@ describe("0179 per-bot server visibility backfill migration", () => {
         ('m_bot_open_1', 'srv_1', 'bot_open_1', 1, 0),
         ('m_bot_open_2', 'srv_1', 'bot_open_2', 1, 0),
         ('m_bot_hidden_1', 'srv_1', 'bot_hidden_1', 0, 1),
+        ('m_bot_already_synced', 'srv_1', 'bot_already_synced', 1, 0),
         ('m_bot_orphan', 'srv_1', 'bot_orphan', 0, 1)
     `).run();
 
     const migrationSql = readFileSync(migrationPath, "utf8");
-    sqlite.exec(migrationSql);
+
+    // Verify EQP uses covering index + user_id index (0 full-table SCAN on community_server_member).
+    const plan = sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${migrationSql}`)
+      .all() as Array<{ detail: string }>;
+    const planText = plan.map((row) => row.detail).join("\n");
+    expect(planText).not.toMatch(/SCAN community_server_member\b/);
+    expect(planText).toMatch(/SEARCH community_server_member USING INDEX idx_server_member_user/);
+
+    // Only the 4 mismatched bot rows are written; already-matching bot & human rows are untouched.
+    const firstRun = sqlite.prepare(migrationSql).run();
+    expect(firstRun.changes).toBe(4);
 
     const expected = [
+      { user_id: "bot_already_synced", hide_my_bots: 1, allow_bot_in_private_without_owner: 0 },
       { user_id: "bot_hidden_1", hide_my_bots: 1, allow_bot_in_private_without_owner: 0 },
       { user_id: "bot_open_1", hide_my_bots: 0, allow_bot_in_private_without_owner: 1 },
       { user_id: "bot_open_2", hide_my_bots: 0, allow_bot_in_private_without_owner: 1 },
@@ -78,8 +99,9 @@ describe("0179 per-bot server visibility backfill migration", () => {
 
     expect(queryRows()).toEqual(expected);
 
-    // Re-running is an exact no-op.
-    sqlite.exec(migrationSql);
+    // Re-running writes 0 rows (diff-guard + idempotent).
+    const secondRun = sqlite.prepare(migrationSql).run();
+    expect(secondRun.changes).toBe(0);
     expect(queryRows()).toEqual(expected);
   });
 });

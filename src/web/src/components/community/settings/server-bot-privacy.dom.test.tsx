@@ -100,6 +100,35 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
     expect(onToggleHideMyBots.mock.calls[0]?.[0]).toBe(false)
   })
 
+  it("links mixed-state pills via aria-describedby and disables server switches while a per-bot update is pending", () => {
+    render(
+      createElement(ServerBotPrivacyView, {
+        hideMyBots: true,
+        allowWithoutOwner: false,
+        bots: [
+          { id: "bot_a", name: "Alpha", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+          { id: "bot_b", name: "Beta", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+        ],
+        pendingBotIds: new Set(["bot_a"]),
+        onToggleHideMyBots: vi.fn(),
+        onToggleAllowWithoutOwner: vi.fn(),
+        onToggleBotHide: vi.fn(),
+        onToggleBotAllowWithoutOwner: vi.fn(),
+      }),
+    )
+
+    const hideSwitch = screen.getByTestId("community-server-hide-my-bots-switch")
+    const privateSwitch = screen.getByTestId("community-server-bot-privacy-switch")
+    expect(hideSwitch).toHaveAttribute("aria-disabled", "true")
+    expect(privateSwitch).toHaveAttribute("aria-disabled", "true")
+    const hideDescId = hideSwitch.getAttribute("aria-describedby")
+    const privateDescId = privateSwitch.getAttribute("aria-describedby")
+    expect(hideDescId).toBeTruthy()
+    expect(privateDescId).toBeTruthy()
+    expect(document.getElementById(hideDescId!)).toHaveTextContent("1 of 2 hidden")
+    expect(document.getElementById(privateDescId!)).toHaveTextContent("1 of 2 allowed")
+  })
+
   it("M6: clears stale bot identity fields (ownerUserId, ownerHandle, ownedByViewer, aboutMe) when a human profile update arrives", async () => {
     const { registry } = await createCommunityQueryOwner("u_me")
     seedProfile(registry, "bot_1", {

@@ -38,6 +38,10 @@ describe("community message lookup queries", () => {
         .run("sm_hid", "srv_1", "u_hidden_owner", 1, t0);
       sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
         .run("sm_vis", "srv_1", "u_vis_owner", 0, t0);
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_b_hid", "srv_1", "b_srv_hidden", 1, t0);
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_b_vis", "srv_1", "b_srv_vis", 0, t0);
       await db.insert(communityFriendship).values([
         { id: "fr_fwd", requesterId: "u_owner", addresseeId: "b_friend_fwd", status: "accepted" },
         { id: "fr_rev", requesterId: "b_friend_rev", addresseeId: "u_owner", status: "accepted" },

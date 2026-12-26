@@ -1649,7 +1649,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       expect(overwriteProfileIds).toContain("bot_stealth")
       expect(overwriteProfileIds).not.toContain("bot_ban_target")
 
-      // 4. Negative authz & validation guards on per-bot route.
+      // 4. Negative authz, non-human token, & validation guards on per-bot route.
       expect(
         (
           await humanReq(
@@ -1700,8 +1700,173 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
           )
         ).status,
       ).toBe(400)
+      // Reject delegated X-Alook-Bot-Id, bot runner key (al_*), machine key (cmk_*), and aac_* SDK token on per-bot route.
+      const contractHeader = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+      expect(
+        (
+          await callApi("/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth", {
+            method: "PATCH",
+            headers: {
+              ...contractHeader,
+              Cookie: "better-auth.session_token=tok-owner",
+              "X-Alook-Bot-Id": "bot_stealth",
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ hideMyBots: false }),
+          })
+        ).status,
+      ).toBe(403)
+      for (const bearer of [botRunnerKey, "cmk_fake_machine_token", "aac_fake_sdk_token"]) {
+        const tokenRes = await callApi(
+          "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+          {
+            method: "PATCH",
+            headers: {
+              ...contractHeader,
+              Authorization: `Bearer ${bearer}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ hideMyBots: false }),
+          },
+        )
+        expect([401, 403]).toContain(tokenRes.status)
+      }
+
+      // 5. P0-1 Ban/Kick unmasking oracle + mixed messages + presence + cross-server + private cascade:
+      // Set server default hide=false, then hide bot_ban_target ONLY (hide=true).
+      expect((await setHideMyBots(false)).status).toBe(200)
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_ban_target",
+            "PATCH",
+            { hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+          )
+        ).status,
+      ).toBe(200)
+
+      // Mixed-server messages & presence: bot_stealth visible, bot_ban_target masked!
+      sqlite.exec(`
+        INSERT INTO community_message (id, author_id, content, channel_id, type, seq, created_at) VALUES
+          ('msg_pr2_vis', 'bot_stealth', 'visible bot msg', 'ch_pub', 'default', 901, '${oldIso}'),
+          ('msg_pr2_hid', 'bot_ban_target', 'hidden bot msg', 'ch_pub', 'default', 902, '${oldIso}');
+      `)
+      const mixedMsgs = await expectJson<{
+        profiles: Array<{ id: string; kind: string }>
+      }>(await humanReq("tok-stranger", "/api/community/channels/ch_pub/messages?limit=10"))
+      expect(mixedMsgs.profiles.find((p) => p.id === "bot_stealth")?.kind).toBe("bot")
+      expect(mixedMsgs.profiles.find((p) => p.id === "bot_ban_target")?.kind).toBe("human")
+
+      // Cross-server independence: bot_stealth hidden in srv_open does not affect srv_hidden.
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_open/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { hideMyBots: true },
+          )
+        ).status,
+      ).toBe(200)
+      expect(
+        (
+          await expectJson<{ kind: string }>(
+            await humanReq("tok-stranger", "/api/community/users/bot_stealth/profile?serverId=srv_open"),
+          )
+        ).kind,
+      ).toBe("human")
+      expect(
+        (
+          await expectJson<{ kind: string }>(
+            await humanReq("tok-stranger", "/api/community/users/bot_stealth/profile?serverId=srv_hidden"),
+          )
+        ).kind,
+      ).toBe("bot")
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_open/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { hideMyBots: false },
+          )
+        ).status,
+      ).toBe(200)
+
+      // Private-channel owner-leave cascade with mixed bots:
+      // 1) bot_stealth (hide=0, allow=1) stays AND hidden bot_ban_target (hide=1, allow=0) stays silently.
+      sqlite.exec(`
+        INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at)
+        VALUES ('ch_priv_mixed_casc', 'srv_hidden', 'cat_priv', 'priv-mixed-casc', 'text', 'admin_u', '${oldIso}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('pmc_1', 'ch_priv_mixed_casc', 'admin_u', 'access', '${oldIso}'),
+          ('pmc_2', 'ch_priv_mixed_casc', 'owner_u', 'access', '${oldIso}'),
+          ('pmc_3', 'ch_priv_mixed_casc', 'bot_stealth', 'access', '${oldIso}'),
+          ('pmc_4', 'ch_priv_mixed_casc', 'bot_ban_target', 'access', '${oldIso}');
+      `)
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/ch_priv_mixed_casc/members/owner_u", "DELETE")).status,
+      ).toBe(204)
+      const remainingAllowed = sqlite
+        .prepare("SELECT user_id FROM community_channel_member WHERE channel_id = 'ch_priv_mixed_casc' AND relation = 'access'")
+        .all() as Array<{ user_id: string }>
+      expect(remainingAllowed.map((r) => r.user_id).sort()).toEqual(["admin_u", "bot_ban_target", "bot_stealth"])
+
+      // 2) Flip bot_stealth to allow=0 (still visible hide=0); re-add & remove owner_u ->
+      //    bot_stealth (hide=0, allow=0) is cascaded out while hidden bot_ban_target (hide=1, allow=0) stays silently.
+      expect(
+        (
+          await humanReq(
+            "tok-owner",
+            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "PATCH",
+            { allowBotInPrivateWithoutOwner: false },
+          )
+        ).status,
+      ).toBe(200)
+      sqlite.exec(`
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+        VALUES ('pmc_2b', 'ch_priv_mixed_casc', 'owner_u', 'access', '${oldIso}');
+      `)
+      expect(
+        (await humanReq("tok-admin", "/api/community/channels/ch_priv_mixed_casc/members/owner_u", "DELETE")).status,
+      ).toBe(204)
+      const remainingPriv = sqlite
+        .prepare("SELECT user_id FROM community_channel_member WHERE channel_id = 'ch_priv_mixed_casc' AND relation = 'access'")
+        .all() as Array<{ user_id: string }>
+      expect(remainingPriv.map((r) => r.user_id).sort()).toEqual(["admin_u", "bot_ban_target"])
+
+      // Banning hidden bot_ban_target while owner default is hide=false MUST NOT unmask it!
+      expect(
+        (
+          await humanReq("tok-admin", "/api/community/servers/srv_hidden/bans", "POST", {
+            userId: "bot_ban_target",
+            reason: "probe",
+          })
+        ).status,
+      ).toBe(201)
+      const bansAfter = await expectJson<{ bans: Array<{ userId: string; isBot: boolean }> }>(
+        await humanReq("tok-admin", "/api/community/servers/srv_hidden/bans"),
+      )
+      expect(bansAfter.bans.find((b) => b.userId === "bot_ban_target")?.isBot).toBe(false)
+      const bannedProfile = await expectJson<{ kind: string; ownerProfile?: unknown }>(
+        await humanReq("tok-stranger", "/api/community/users/bot_ban_target/profile?serverId=srv_hidden"),
+      )
+      expect(bannedProfile.kind).toBe("human")
+      expect(bannedProfile.ownerProfile).toBeUndefined()
+      const msgsAfterBan = await expectJson<{
+        profiles: Array<{ id: string; kind: string }>
+      }>(await humanReq("tok-stranger", "/api/community/channels/ch_pub/messages?limit=10"))
+      expect(msgsAfterBan.profiles.find((p) => p.id === "bot_ban_target")?.kind).toBe("human")
     } finally {
-      sqlite.exec(`DELETE FROM community_server_member WHERE id = 'sm_sib_pr2';`)
+      sqlite.exec(`
+        DELETE FROM community_message WHERE id IN ('msg_pr2_vis', 'msg_pr2_hid');
+        DELETE FROM community_channel_member WHERE channel_id = 'ch_priv_mixed_casc';
+        DELETE FROM community_channel WHERE id = 'ch_priv_mixed_casc';
+        DELETE FROM community_server_ban WHERE server_id = 'srv_hidden' AND user_id = 'bot_ban_target';
+        DELETE FROM community_server_member WHERE id = 'sm_sib_pr2';
+      `)
       await humanReq("tok-owner", "/api/community/servers/srv_hidden/my-preferences", "PATCH", {
         hideMyBots: true,
         allowBotInPrivateWithoutOwner: false,

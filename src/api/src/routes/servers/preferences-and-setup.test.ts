@@ -45,9 +45,8 @@ const q = vi.hoisted(() => ({
     listOwnedBotIdsInServer: vi.fn(),
     listOwnedBotPreferencesInServer: vi.fn(),
     listServerPreferencesForUser: vi.fn(),
-    setAllowBotInPrivateWithoutOwner: vi.fn(),
     setBotServerPreferences: vi.fn(),
-    setHideMyBots: vi.fn(),
+    setServerBotPreferences: vi.fn(),
   },
   communityServer: {
     getServer: vi.fn(),
@@ -163,10 +162,10 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     })
 
     const updatedBotPrefs = [{ botId: "bot_1", hideMyBots: false, allowBotInPrivateWithoutOwner: true }]
-    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(initialBotPrefs)
-    q.communityMember.setAllowBotInPrivateWithoutOwner.mockResolvedValueOnce({
+    q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
       allowBotInPrivateWithoutOwner: true,
-      joinedChannels: [],
+      hideMyBots: false,
+      botPreferences: updatedBotPrefs,
     })
     const patchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
       body: { allowBotInPrivateWithoutOwner: true },

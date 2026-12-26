@@ -8,7 +8,6 @@ import { user } from "../../schema";
 import { MAX_SERVER_BANS_LIST_LIMIT } from "../../../constants/community";
 import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { buildMemberRemovalCleanupStatements } from "./member";
 
 function banUserPredicate(userId: string, ownerUserId?: string) {
@@ -72,8 +71,6 @@ export async function listServerBans(
 ) {
   const targetUser = alias(user, "banned_target_user");
   const bannerUser = alias(user, "banned_by_user");
-  const botMember = alias(communityServerMember, "banned_bot_member");
-  const ownerMember = alias(communityServerMember, "banned_bot_owner_member");
   const capped = Math.max(1, Math.min(limit, MAX_SERVER_BANS_LIST_LIMIT));
 
   return db
@@ -88,32 +85,15 @@ export async function listServerBans(
       userImage: targetUser.image,
       userAvatarVersion: targetUser.avatarVersion,
       userIsBot: targetUser.isBot,
-      ownerHideMyBots: effectiveBotFlagSql(
-        ownerMember.id,
-        botMember.hideMyBots,
-        ownerMember.hideMyBots,
-      ).as("effective_hide_my_bots"),
+      // Banned bots no longer have a server membership row; fail closed so
+      // banning a per-bot-hidden bot never unmasks it via owner defaults.
+      ownerHideMyBots: sql<boolean | null>`NULL`.as("effective_hide_my_bots"),
       bannedByName: bannerUser.name,
       bannedByDiscriminator: bannerUser.discriminator,
     })
     .from(communityServerBan)
     .innerJoin(targetUser, eq(targetUser.id, communityServerBan.userId))
     .leftJoin(bannerUser, eq(bannerUser.id, communityServerBan.bannedBy))
-    .leftJoin(
-      botMember,
-      and(
-        sql`+${targetUser.isBot} = 1`,
-        eq(botMember.serverId, communityServerBan.serverId),
-        eq(botMember.userId, communityServerBan.userId),
-      ),
-    )
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerBan.serverId),
-        eq(ownerMember.userId, targetUser.ownerUserId),
-      ),
-    )
     .where(eq(communityServerBan.serverId, serverId))
     .orderBy(desc(communityServerBan.createdAt), desc(communityServerBan.userId))
     .limit(capped);

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest"
 import { HUMAN_STATUS_PRESETS } from "../../src/community/status-presets"
 import { pickMaskedBotStatus } from "../../src/community/actor-egress"
 import * as botFollow from "../../src/db/queries/community/bot-follow"
+import * as inviteQueries from "../../src/db/queries/community/invite"
+import * as machineQueries from "../../src/db/queries/community/machine"
 import * as markQueries from "../../src/db/queries/community/mark"
 import * as memberQueries from "../../src/db/queries/community/member"
 import * as membersResolver from "../../src/db/queries/community/members-resolver"
@@ -470,6 +472,27 @@ describe("hide my bots D1 queries & security invariants", () => {
     expect(unattended.has("bot_a1")).toBe(false)
     expect(unattended.has("bot_a2")).toBe(true)
 
+    // Mixed per-bot wake-key gating & presence listing in srv_hidden (bot_a1 visible, bot_a2 hidden).
+    const mixedWake = await userProfile.resolveHiddenBotChannelKeys(db, [
+      { botId: "bot_a1", channelId: "ch_hidden" },
+      { botId: "bot_a2", channelId: "ch_hidden" },
+    ])
+    expect(mixedWake.has("bot_a1\u0000ch_hidden")).toBe(false)
+    expect(mixedWake.get("bot_a2\u0000ch_hidden")).toBe("owner_a")
+
+    const mixedPresence = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_hidden")
+    expect(mixedPresence.visibleBotUserIds).toContain("bot_a1")
+    expect(mixedPresence.visibleBotUserIds).not.toContain("bot_a2")
+
+    // Empty patch guard returns null.
+    expect(
+      await memberQueries.setBotServerPreferences(db, {
+        serverId: "srv_hidden",
+        ownerUserId: "owner_a",
+        botId: "bot_a1",
+      }),
+    ).toBeNull()
+
     // Unauthorized per-bot update (wrong owner or non-member) returns null.
     expect(
       await memberQueries.setBotServerPreferences(db, {
@@ -480,24 +503,39 @@ describe("hide my bots D1 queries & security invariants", () => {
       }),
     ).toBeNull()
 
-    // Server overwrite sugar atomically updates owner default AND all owned bots in srv_hidden.
-    await memberQueries.setHideMyBots(db, { serverId: "srv_hidden", userId: "owner_a", hide: false })
-    await memberQueries.setAllowBotInPrivateWithoutOwner(db, {
+    // Atomic single-batch server overwrite sugar updates BOTH flags & returns committed botPreferences.
+    const atomicOverwrite = await memberQueries.setServerBotPreferences(db, {
       serverId: "srv_hidden",
       userId: "owner_a",
-      allow: true,
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: true,
     })
-    const prefsAfterOverwrite = await memberQueries.listOwnedBotPreferencesInServer(
-      db,
-      "srv_hidden",
-      "owner_a",
-    )
-    expect(prefsAfterOverwrite.sort((a, b) => a.botId.localeCompare(b.botId))).toEqual([
+    expect(atomicOverwrite?.hideMyBots).toBe(false)
+    expect(atomicOverwrite?.allowBotInPrivateWithoutOwner).toBe(true)
+    expect(
+      atomicOverwrite?.botPreferences.sort((a, b) => a.botId.localeCompare(b.botId)),
+    ).toEqual([
       { botId: "bot_a1", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
       { botId: "bot_a2", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
     ])
 
-    // Newly added bot inherits owner's current server default (hide=false, allow=true).
+    // P0-1 regression: departed bot stays fail-closed even when owner default has hideMyBots=false!
+    sqlite.exec(`DELETE FROM community_server_member WHERE server_id = 'srv_hidden' AND user_id = 'bot_a2';`)
+    const departedHidden = await userProfile.resolveHiddenBotIdsInServer(db, "srv_hidden", [
+      { id: "bot_a1", isBot: true, ownerUserId: "owner_a" },
+      { id: "bot_a2", isBot: true, ownerUserId: "owner_a" },
+    ])
+    expect(departedHidden.has("bot_a1")).toBe(false)
+    expect(departedHidden.has("bot_a2")).toBe(true)
+    expect(
+      (await userProfile.resolveHiddenBotServerIds(db, ["srv_hidden"], {
+        id: "bot_a2",
+        isBot: true,
+        ownerUserId: "owner_a",
+      })).has("srv_hidden"),
+    ).toBe(true)
+
+    // Newly added bot (addMember) and invite-joined bot (useInvite on departed bot_a2) inherit owner's server default (hide=false, allow=true).
     sqlite.exec(`
       INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, discriminator, isBot, ownerUserId)
       VALUES ('bot_a3', 'FreshBot', 'bot-a3@bots.alook.local', 1, '2026-12-16T10:00:00Z', '2026-12-16T10:00:00Z', '6013', 1, 'owner_a');
@@ -505,6 +543,19 @@ describe("hide my bots D1 queries & security invariants", () => {
     const addedBot = await memberQueries.addMember(db, { serverId: "srv_hidden", userId: "bot_a3" })
     expect(Boolean(addedBot.hideMyBots)).toBe(false)
     expect(Boolean(addedBot.allowBotInPrivateWithoutOwner)).toBe(true)
+
+    const invite = await inviteQueries.createInvite(db, {
+      serverId: "srv_hidden",
+      createdBy: "admin_u",
+      maxUses: 5,
+    })
+    const inviteRes = await inviteQueries.useInvite(db, invite.token, "bot_a2", {
+      ownerUserId: "owner_a",
+    })
+    expect(inviteRes).not.toBeNull()
+    const invitedBotMember = await memberQueries.getMember(db, "srv_hidden", "bot_a2")
+    expect(Boolean(invitedBotMember?.hideMyBots)).toBe(false)
+    expect(Boolean(invitedBotMember?.allowBotInPrivateWithoutOwner)).toBe(true)
 
     sqlite.close()
   })

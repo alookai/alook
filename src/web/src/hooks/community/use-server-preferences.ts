@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import type { AlookServerBotPreference } from "@alook/sdk"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
@@ -15,19 +16,13 @@ type UnattendedPrivateChannel = {
   bots: Array<{ id: string; name: string }>
 }
 
-export type ServerOwnedBotPreference = {
-  botId: string
-  hideMyBots: boolean
-  allowBotInPrivateWithoutOwner: boolean
-}
-
 export type ServerMyPreferences = {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
   hideMyBots: boolean
   unattendedPrivateChannels: UnattendedPrivateChannel[]
   memberOwnedBotIds?: string[]
-  botPreferences?: ServerOwnedBotPreference[]
+  botPreferences?: AlookServerBotPreference[]
 }
 
 export type UpdateServerMyPreferencesResponse = {
@@ -35,7 +30,7 @@ export type UpdateServerMyPreferencesResponse = {
   allowBotInPrivateWithoutOwner: boolean
   hideMyBots: boolean
   joinedChannels: UnattendedPrivateChannel[]
-  botPreferences?: ServerOwnedBotPreference[]
+  botPreferences?: AlookServerBotPreference[]
 }
 
 type UpdateBotServerPreferencesResponse = {
@@ -60,7 +55,7 @@ function invalidateServerPrivacyQueries(queryClient: QueryClient, serverId: stri
 function patchBotPreferenceList(
   current: ServerMyPreferences | undefined,
   updated: UpdateBotServerPreferencesResponse,
-): ServerOwnedBotPreference[] {
+): AlookServerBotPreference[] {
   const existing =
     current?.botPreferences
     ?? (current?.memberOwnedBotIds ?? []).map((botId) => ({
@@ -152,7 +147,9 @@ export function useUpdateServerMyPreferences() {
       )
     },
     onSuccess: (data, variables) => {
-      const mergeBotPrefs = (existing?: ServerOwnedBotPreference[]) => {
+      void queryClient.cancelQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
+      void queryClient.cancelQueries({ queryKey: communityKeys.allServerMyPreferences() })
+      const mergeBotPrefs = (existing?: AlookServerBotPreference[]) => {
         if (data.botPreferences) return data.botPreferences
         if (!existing) return undefined
         return existing.map((bot) => ({
@@ -166,16 +163,20 @@ export function useUpdateServerMyPreferences() {
       }
       queryClient.setQueryData<ServerMyPreferences>(
         communityKeys.serverMyPreferences(data.serverId),
-        (current) => ({
-          serverId: data.serverId,
-          allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-          hideMyBots: data.hideMyBots,
-          unattendedPrivateChannels: current?.unattendedPrivateChannels ?? [],
-          memberOwnedBotIds: current?.memberOwnedBotIds ?? [],
-          ...(mergeBotPrefs(current?.botPreferences)
-            ? { botPreferences: mergeBotPrefs(current?.botPreferences) }
-            : {}),
-        }),
+        (current) => {
+          const nextBotPreferences = mergeBotPrefs(current?.botPreferences)
+          return {
+            serverId: data.serverId,
+            allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
+            hideMyBots: data.hideMyBots,
+            unattendedPrivateChannels: current?.unattendedPrivateChannels ?? [],
+            memberOwnedBotIds:
+              current?.memberOwnedBotIds
+              ?? nextBotPreferences?.map((bot) => bot.botId)
+              ?? [],
+            ...(nextBotPreferences ? { botPreferences: nextBotPreferences } : {}),
+          }
+        },
       )
       queryClient.setQueryData<AllServerMyPreferencesResponse>(
         communityKeys.allServerMyPreferences(),
@@ -183,18 +184,21 @@ export function useUpdateServerMyPreferences() {
           if (!current) return current
           const exists = current.preferences.some((item) => item.serverId === data.serverId)
           const preferences = exists
-            ? current.preferences.map((item) =>
-                item.serverId === data.serverId
-                  ? {
-                      ...item,
-                      allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-                      hideMyBots: data.hideMyBots,
-                      ...(mergeBotPrefs(item.botPreferences)
-                        ? { botPreferences: mergeBotPrefs(item.botPreferences) }
-                        : {}),
-                    }
-                  : item,
-              )
+            ? current.preferences.map((item) => {
+                if (item.serverId !== data.serverId) return item
+                const nextBotPreferences = mergeBotPrefs(item.botPreferences)
+                return {
+                  ...item,
+                  allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
+                  hideMyBots: data.hideMyBots,
+                  ...(nextBotPreferences
+                    ? {
+                        memberOwnedBotIds: nextBotPreferences.map((bot) => bot.botId),
+                        botPreferences: nextBotPreferences,
+                      }
+                    : {}),
+                }
+              })
             : [
                 ...current.preferences,
                 {
@@ -243,6 +247,8 @@ function useUpdateBotServerPreferences() {
       )
     },
     onSuccess: (data) => {
+      void queryClient.cancelQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
+      void queryClient.cancelQueries({ queryKey: communityKeys.allServerMyPreferences() })
       queryClient.setQueryData<ServerMyPreferences>(
         communityKeys.serverMyPreferences(data.serverId),
         (current) => {

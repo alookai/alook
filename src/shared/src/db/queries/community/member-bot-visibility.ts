@@ -16,10 +16,29 @@ import { CHANNEL_COLUMNS, channelReadableSql } from "./channel";
 import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { isThreadParticipant } from "./thread";
 
-export async function setHideMyBots(
+export async function setServerBotPreferences(
   db: Database,
-  input: { serverId: string; userId: string; hide: boolean },
-): Promise<{ hideMyBots: boolean } | null> {
+  input: {
+    serverId: string;
+    userId: string;
+    hideMyBots?: boolean;
+    allowBotInPrivateWithoutOwner?: boolean;
+  },
+): Promise<{
+  hideMyBots: boolean;
+  allowBotInPrivateWithoutOwner: boolean;
+  botPreferences: Array<{
+    botId: string;
+    hideMyBots: boolean;
+    allowBotInPrivateWithoutOwner: boolean;
+  }>;
+} | null> {
+  const patch: { hideMyBots?: boolean; allowBotInPrivateWithoutOwner?: boolean } = {};
+  if (input.hideMyBots !== undefined) patch.hideMyBots = input.hideMyBots;
+  if (input.allowBotInPrivateWithoutOwner !== undefined) {
+    patch.allowBotInPrivateWithoutOwner = input.allowBotInPrivateWithoutOwner;
+  }
+  if (Object.keys(patch).length === 0) return null;
   const ownerCheck = exists(
     db
       .select({ id: communityServerMember.id })
@@ -41,30 +60,59 @@ export async function setHideMyBots(
         sql`+${user.deletedAt} IS NULL`,
       ),
     );
-  const [ownerUpdated] = await runBatch(db, [
+  const [ownerUpdated, botUpdated] = await runBatch(db, [
     db
       .update(communityServerMember)
-      .set({ hideMyBots: input.hide })
+      .set(patch)
       .where(
         and(
           eq(communityServerMember.serverId, input.serverId),
           eq(communityServerMember.userId, input.userId),
         ),
       )
-      .returning({ id: communityServerMember.id }),
+      .returning({
+        hideMyBots: communityServerMember.hideMyBots,
+        allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+      }),
     db
       .update(communityServerMember)
-      .set({ hideMyBots: input.hide })
+      .set(patch)
       .where(
         and(
           eq(communityServerMember.serverId, input.serverId),
           inArray(communityServerMember.userId, ownedBotIds),
           ownerCheck,
         ),
-      ),
+      )
+      .returning({
+        botId: communityServerMember.userId,
+        hideMyBots: communityServerMember.hideMyBots,
+        allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+      }),
   ]);
-  if (ownerUpdated.length === 0) return null;
-  return { hideMyBots: input.hide };
+  const ownerRow = ownerUpdated[0];
+  if (!ownerRow) return null;
+  return {
+    hideMyBots: Boolean(ownerRow.hideMyBots),
+    allowBotInPrivateWithoutOwner: Boolean(ownerRow.allowBotInPrivateWithoutOwner),
+    botPreferences: botUpdated.map((row) => ({
+      botId: row.botId,
+      hideMyBots: Boolean(row.hideMyBots),
+      allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+    })),
+  };
+}
+
+export async function setHideMyBots(
+  db: Database,
+  input: { serverId: string; userId: string; hide: boolean },
+): Promise<{ hideMyBots: boolean } | null> {
+  const updated = await setServerBotPreferences(db, {
+    serverId: input.serverId,
+    userId: input.userId,
+    hideMyBots: input.hide,
+  });
+  return updated ? { hideMyBots: updated.hideMyBots } : null;
 }
 
 export async function setBotServerPreferences(
@@ -86,6 +134,7 @@ export async function setBotServerPreferences(
   if (input.allowBotInPrivateWithoutOwner !== undefined) {
     patch.allowBotInPrivateWithoutOwner = input.allowBotInPrivateWithoutOwner;
   }
+  if (Object.keys(patch).length === 0) return null;
   const ownerMemberCheck = exists(
     db
       .select({ id: communityServerMember.id })
@@ -368,7 +417,7 @@ async function resolvePrivateChannelOwnerConstraints(
   return botRows.map((bot) => {
     const ownerPref = bot.ownerUserId ? memberById.get(bot.ownerUserId) : undefined;
     const botPref = memberById.get(bot.botId);
-    const effective = ownerPref ? (botPref ?? ownerPref) : undefined;
+    const effective = ownerPref && botPref ? botPref : undefined;
     const ownerPresent = bot.ownerUserId ? ownerInChannel.has(bot.ownerUserId) : false;
     const hidden = !effective || effective.hideMyBots !== false;
     const unattendedBlocked = !effective || (!ownerPresent && !effective.allowBotInPrivateWithoutOwner);

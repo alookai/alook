@@ -79,8 +79,8 @@ export async function resolveHiddenBotIds(
 
 /**
  * Uniform per-server bot masking: inside `serverId`, a bot is hidden for
- * EVERYONE (non-friends, friends, admins, owner) unless its owner is a member
- * of `serverId` with `hide_my_bots = 0`.
+ * EVERYONE (non-friends, friends, admins, owner) unless both its owner and the
+ * bot are members of `serverId` and the bot's own row has `hide_my_bots = 0`.
  */
 export async function resolveHiddenBotIdsInServer(
   db: Database,
@@ -110,13 +110,8 @@ export async function resolveHiddenBotIdsInServer(
   const memberById = new Map(memberRows.map((row) => [row.userId, row]));
   for (const [botId, ownerUserId] of bots) {
     const ownerRow = ownerUserId ? memberById.get(ownerUserId) : undefined;
-    if (!ownerRow) {
-      hidden.add(botId);
-      continue;
-    }
     const botRow = memberById.get(botId);
-    const effectiveHide = botRow ? botRow.hideMyBots : ownerRow.hideMyBots;
-    if (effectiveHide !== false) hidden.add(botId);
+    if (!ownerRow || !botRow || botRow.hideMyBots !== false) hidden.add(botId);
   }
   return hidden;
 }
@@ -161,12 +156,8 @@ export async function resolveHiddenBotServerIds(
   }
   for (const sid of uniqueServerIds) {
     const ownerHide = ownerRowByServer.get(sid);
-    if (ownerHide === undefined) {
-      hidden.add(sid);
-      continue;
-    }
-    const effectiveHide = botRowByServer.get(sid) ?? ownerHide;
-    if (effectiveHide !== false) hidden.add(sid);
+    const botHide = botRowByServer.get(sid);
+    if (ownerHide === undefined || botHide !== false) hidden.add(sid);
   }
   return hidden;
 }
@@ -318,7 +309,7 @@ export async function resolveHiddenBotIdsForViewer(
  *   Group DM without owner, or missing/unknown channel).
  *
  * Visibility rules:
- * - Server channels (`serverId IS NOT NULL`) where `owner.hide_my_bots !== 0`.
+ * - Server channels (`serverId IS NOT NULL`) where owner is absent or `bot.hide_my_bots !== 0`.
  * - Group DMs / Group DM side-threads (`serverId IS NULL` and anchor `type = 'group_dm'`)
  *   that include any peer who is neither the bot's owner nor an accepted friend of the bot.
  * - 1:1 DMs and work threads are never suppressed.
@@ -724,7 +715,6 @@ export function buildResourceProfilesQuery(
         ownerHideMyBots: effectiveBotFlagSql(
           ownerMember.id,
           botMember.hideMyBots,
-          ownerMember.hideMyBots,
         ).as("effective_hide_my_bots"),
       })
       .from(user)

@@ -621,7 +621,6 @@ const otherBotMarksBatch = {
         ownerHideMyBots: effectiveBotFlagSql(
           ownerMember.id,
           botMember.hideMyBots,
-          ownerMember.hideMyBots,
         ).as("effective_hide_my_bots"),
         friendFwdId: sql<string | null>`${friendFwd.id}`.as("mark_friend_fwd_id"),
         friendRevId: sql<string | null>`${friendRev.id}`.as("mark_friend_rev_id"),

@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo } from "react"
+import { useId, useMemo } from "react"
+import type { AlookServerBotPreference } from "@alook/sdk"
 import { AgentAvatar } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -10,6 +11,7 @@ import {
   useServerMyPreferences,
   useServerPrivacyMutation,
 } from "@/hooks/community/use-server-preferences"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 
@@ -19,6 +21,38 @@ export interface ServerBotPrivacyItem {
   readonly image?: string | null
   readonly hideMyBots: boolean
   readonly allowBotInPrivateWithoutOwner: boolean
+}
+
+export function resolveServerBotPreferences(input: {
+  readonly hideMyBots: boolean
+  readonly allowBotInPrivateWithoutOwner: boolean
+  readonly memberOwnedBotIds?: readonly string[]
+  readonly botPreferences?: readonly AlookServerBotPreference[]
+}): readonly AlookServerBotPreference[] {
+  if (input.botPreferences) return input.botPreferences
+  return (input.memberOwnedBotIds ?? []).map((botId) => ({
+    botId,
+    hideMyBots: input.hideMyBots,
+    allowBotInPrivateWithoutOwner: input.allowBotInPrivateWithoutOwner,
+  }))
+}
+
+export function buildServerBotPrivacyItems(
+  preferences: readonly AlookServerBotPreference[],
+  bots: readonly { readonly id: string; readonly name: string; readonly image?: string | null }[],
+): ServerBotPrivacyItem[] {
+  const botById = new Map(bots.map((bot) => [bot.id, bot]))
+  return preferences.flatMap((entry) => {
+    const bot = botById.get(entry.botId)
+    if (!bot) return []
+    return [{
+      id: bot.id,
+      name: bot.name,
+      image: bot.image,
+      hideMyBots: entry.hideMyBots,
+      allowBotInPrivateWithoutOwner: entry.allowBotInPrivateWithoutOwner,
+    }]
+  })
 }
 
 export function ServerBotPrivacyView({
@@ -50,10 +84,14 @@ export function ServerBotPrivacyView({
   onToggleBotHide?: (botId: string, checked: boolean) => void
   onToggleBotAllowWithoutOwner?: (botId: string, checked: boolean) => void
 }) {
+  const hideMixedId = useId()
+  const privateMixedId = useId()
   const totalBots = ownedBotCount ?? bots.length
   const hiddenBotCount = bots.filter((bot) => bot.hideMyBots).length
   const privateBotCount = bots.filter((bot) => bot.allowBotInPrivateWithoutOwner).length
   const hasResolvedBots = bots.length > 0
+  const hasPendingBots = Boolean(pendingBotIds && pendingBotIds.size > 0)
+  const serverControlsDisabled = disabled || hasPendingBots
   const isMixedHide = hasResolvedBots && hiddenBotCount > 0 && hiddenBotCount < bots.length
   const isMixedPrivate = hasResolvedBots && privateBotCount > 0 && privateBotCount < bots.length
   const effectiveHideChecked = hasResolvedBots ? hiddenBotCount === bots.length : hideMyBots
@@ -71,20 +109,25 @@ export function ServerBotPrivacyView({
                 Hide my bots
               </span>
               {isMixedHide ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums">
+                <span
+                  id={hideMixedId}
+                  className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums"
+                >
                   {hiddenBotCount} of {bots.length} hidden
                 </span>
               ) : null}
             </div>
             <p className="max-w-[60ch] text-xs leading-relaxed text-muted-foreground">
-              Show your bots as normal members to others here. Toggling updates all bots here and the default for new ones.
+              Show your bots as normal members to others here. Toggling updates all bots here and
+              the default for new ones.
             </p>
           </div>
           <Switch
             data-testid={tid.serverHideMyBotsSwitch}
             aria-label="Hide my bots"
+            aria-describedby={isMixedHide ? hideMixedId : undefined}
             checked={effectiveHideChecked}
-            disabled={disabled}
+            disabled={serverControlsDisabled}
             onCheckedChange={onToggleHideMyBots}
             className="mt-0.5 shrink-0"
           />
@@ -97,7 +140,10 @@ export function ServerBotPrivacyView({
                 Let others add my bots to private channels I&apos;m not in
               </span>
               {isMixedPrivate ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums">
+                <span
+                  id={privateMixedId}
+                  className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums"
+                >
                   {privateBotCount} of {bots.length} allowed
                 </span>
               ) : null}
@@ -110,8 +156,9 @@ export function ServerBotPrivacyView({
           <Switch
             data-testid={tid.serverBotPrivacySwitch}
             aria-label="Let others add my bots to private channels I'm not in"
+            aria-describedby={isMixedPrivate ? privateMixedId : undefined}
             checked={effectivePrivateChecked}
-            disabled={disabled}
+            disabled={serverControlsDisabled}
             onCheckedChange={onToggleAllowWithoutOwner}
             className="mt-0.5 shrink-0"
           />
@@ -144,8 +191,8 @@ export function ServerBotPrivacyView({
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="tabular-nums">
               {totalBots === 1
-                ? "1 of your bots is in this server — couldn’t load its details."
-                : `${totalBots} of your bots are in this server — couldn’t load their details.`}
+                ? "1 of your bots is in this server — couldn't load its details."
+                : `${totalBots} of your bots are in this server — couldn't load their details.`}
             </span>
             {botsError && onRetryBots ? (
               <Button type="button" variant="outline" size="xs" onClick={onRetryBots}>
@@ -179,8 +226,8 @@ export function ServerBotPrivacyView({
                     </span>
                   </div>
 
-                  <div className="flex shrink-0 items-center justify-between gap-4 @md:justify-end @md:gap-5">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs leading-snug text-muted-foreground select-none">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 @md:justify-end @md:gap-5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs leading-snug text-muted-foreground select-none has-disabled:cursor-not-allowed">
                       <span>Hide</span>
                       <Switch
                         size="sm"
@@ -191,7 +238,7 @@ export function ServerBotPrivacyView({
                         onCheckedChange={(checked) => onToggleBotHide?.(bot.id, checked)}
                       />
                     </label>
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs leading-snug text-muted-foreground select-none">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs leading-snug text-muted-foreground select-none has-disabled:cursor-not-allowed">
                       <span>Private invites</span>
                       <Switch
                         size="sm"
@@ -227,25 +274,13 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
   const ownedBotIds = prefsQuery.data?.memberOwnedBotIds
 
   const botRows = useMemo<ServerBotPrivacyItem[]>(() => {
-    const botById = new Map(botsQuery.bots.map((bot) => [bot.id, bot]))
-    const entries =
-      botPreferences
-      ?? (ownedBotIds ?? []).map((botId) => ({
-        botId,
-        hideMyBots,
-        allowBotInPrivateWithoutOwner: allowWithoutOwner,
-      }))
-    return entries.flatMap((entry) => {
-      const bot = botById.get(entry.botId)
-      if (!bot) return []
-      return [{
-        id: bot.id,
-        name: bot.name,
-        image: bot.image,
-        hideMyBots: entry.hideMyBots,
-        allowBotInPrivateWithoutOwner: entry.allowBotInPrivateWithoutOwner,
-      }]
+    const entries = resolveServerBotPreferences({
+      hideMyBots,
+      allowBotInPrivateWithoutOwner: allowWithoutOwner,
+      memberOwnedBotIds: ownedBotIds,
+      botPreferences,
     })
+    return buildServerBotPrivacyItems(entries, botsQuery.bots)
   }, [allowWithoutOwner, botPreferences, botsQuery.bots, hideMyBots, ownedBotIds])
 
   if (prefsQuery.isLoading && !prefsQuery.data) {
@@ -283,17 +318,38 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
       disabled={isServerPending(serverId)}
       pendingBotIds={getPendingBotIds(serverId)}
       onToggleHideMyBots={(checked) => {
+        trackServerBotPrivacyToggle("hide_my_bots", checked)
         void updateServerPrivacy({ serverId, hideMyBots: checked })
       }}
       onToggleAllowWithoutOwner={(checked) => {
+        trackServerBotPrivacyToggle("allow_private_without_owner", checked)
         void updateServerPrivacy({ serverId, allowBotInPrivateWithoutOwner: checked })
       }}
       onToggleBotHide={(botId, checked) => {
+        trackServerBotPrivacyToggle("bot_hide_my_bots", checked)
         void updateBotPrivacy({ serverId, botId, hideMyBots: checked })
       }}
       onToggleBotAllowWithoutOwner={(botId, checked) => {
+        trackServerBotPrivacyToggle("bot_allow_private_without_owner", checked)
         void updateBotPrivacy({ serverId, botId, allowBotInPrivateWithoutOwner: checked })
       }}
     />
   )
+}
+
+function trackServerBotPrivacyToggle(
+  target:
+    | "hide_my_bots"
+    | "allow_private_without_owner"
+    | "bot_hide_my_bots"
+    | "bot_allow_private_without_owner",
+  checked: boolean,
+) {
+  trackAnalyticsEvent({
+    kind: "interaction",
+    name: "privacy.visibility_toggle",
+    surface: "server_settings",
+    target,
+    value: checked ? 1 : 0,
+  })
 }

@@ -180,7 +180,7 @@ export async function listChannelPosters(
 
 /**
  * Lists server members who can read a public server channel anchor.
- * Hidden bots (`owner_member.hide_my_bots !== 0`) are treated identically to human
+ * Hidden bots (absent owner or `bot_member.hide_my_bots !== 0`) are treated identically to human
  * members for `bot_default_permission` so setting `botDefaultPermission: "none"`
  * never unmasks hidden bots via presence/roster diffing.
  */
@@ -248,7 +248,12 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
               isNull(permNoneRow.id),
               or(
                 sql`COALESCE(${user.isBot}, 0) = 0`,
-                sql`CASE WHEN ${ownerMember.id} IS NULL THEN 0 ELSE COALESCE(${communityServerMember.hideMyBots}, 0) END = 1`,
+                sql`
+                  CASE
+                    WHEN ${ownerMember.id} IS NULL THEN 0
+                    ELSE COALESCE(${communityServerMember.hideMyBots}, 0)
+                  END = 1
+                `,
                 isNotNull(posterRow.id),
                 isNotNull(permReadRow.id),
               ),
