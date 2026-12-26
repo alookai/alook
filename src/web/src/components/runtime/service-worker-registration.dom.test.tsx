@@ -1904,7 +1904,57 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         }
       }
 
-      // (e) Matching controller buildId === WEB_BUILD_ID -> never unregisters/reloads at 6s, and 15s sw_waiting_stuck still fires
+      // (e) unregister() resolving false skips reload (does not downgrade N+1 back to N)
+      {
+        sessionStorage.clear()
+        vis.set("visible")
+        const { IsolatedRegistration, registerCleanProbe } = await loadIsolated()
+        const removeProbe = registerCleanProbe(() => true)
+        const replace = stubLocation("https://alook.test/c/me")
+        const staleController = makeFakeWorker("activated", { buildId: "prev-release-build" })
+        const unregister = vi.fn(async () => false)
+        const reg = makeFakeRegistration({ active: staleController, waiting: makeFakeWorker("installed"), unregister })
+        const registerSpy = vi.fn(async () => reg)
+        stubSwNavigator(reg, { controller: staleController, register: registerSpy })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(6_000)
+          expect(unregister).toHaveBeenCalledTimes(1)
+          expect(replace).not.toHaveBeenCalled()
+        } finally {
+          view.unmount()
+          removeProbe()
+        }
+      }
+
+      // (f) unregister() timing out (>5s) skips reload AND immediately re-registers /sw.js
+      {
+        sessionStorage.clear()
+        vis.set("visible")
+        const { IsolatedRegistration, registerCleanProbe } = await loadIsolated()
+        const removeProbe = registerCleanProbe(() => true)
+        const replace = stubLocation("https://alook.test/c/me")
+        const staleController = makeFakeWorker("activated", { buildId: "prev-release-build" })
+        const unregister = vi.fn(() => new Promise<boolean>(() => {}))
+        const reg = makeFakeRegistration({ active: staleController, waiting: makeFakeWorker("installed"), unregister })
+        const registerSpy = vi.fn(async () => reg)
+        stubSwNavigator(reg, { controller: staleController, register: registerSpy })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(6_000)
+          expect(unregister).toHaveBeenCalledTimes(1)
+          const registerCallsBeforeTimeout = registerSpy.mock.calls.length
+          await advance(5_001)
+          expect(replace).not.toHaveBeenCalled()
+          expect(registerSpy.mock.calls.length).toBe(registerCallsBeforeTimeout + 1)
+          expect(registerSpy).toHaveBeenLastCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+        } finally {
+          view.unmount()
+          removeProbe()
+        }
+      }
+
+      // (g) Matching controller buildId === WEB_BUILD_ID -> never unregisters/reloads at 6s, and 15s sw_waiting_stuck still fires
       {
         sessionStorage.clear()
         vis.set("visible")

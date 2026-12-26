@@ -273,20 +273,28 @@ export function ServiceWorkerRegistration() {
         if (!canEscalateCleanReload()) return
         if (!markHandoverRecoveryAttempted()) return
 
-        let unregisterFailed = false
+        let unregisterResult: { timedOut: true } | { timedOut: false; value: boolean }
         try {
-          await withSwDeadline(Promise.resolve(registration.unregister()), SW_UNREGISTER_RECOVERY_TIMEOUT_MS)
+          unregisterResult = await withSwDeadline(
+            Promise.resolve(registration.unregister()),
+            SW_UNREGISTER_RECOVERY_TIMEOUT_MS,
+          )
         } catch {
-          unregisterFailed = true
+          return
         }
 
-        // Re-check liveness and draft cleanliness after awaiting unregister(); if state flipped
-        // dirty, hidden, frozen, suspended, offline, or disposed, re-register /sw.js instead of reloading.
-        if (!canEscalateCleanReload()) {
+        if (unregisterResult.timedOut) {
           reregisterSwAfterAbortedEscalation()
           return
         }
-        if (unregisterFailed) return
+        if (unregisterResult.value !== true) return
+
+        // Re-check liveness and draft cleanliness after awaiting unregister(); if state flipped
+        // dirty, hidden, frozen, suspended, offline, or disposed, re-register /sw.js instead of reloading.
+        if (disposed || !canEscalateCleanReload()) {
+          reregisterSwAfterAbortedEscalation()
+          return
+        }
         const finalHref = buildCleanCurrentBusinessHref()
         if (!finalHref) {
           reregisterSwAfterAbortedEscalation()
