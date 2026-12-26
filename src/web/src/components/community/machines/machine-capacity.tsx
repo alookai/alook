@@ -6,7 +6,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { trackPaywallUpgradeClick, useTrackPaywallHit } from "@/hooks/community/use-analytics-timer"
 import type { MachineCapacitySummary } from "@alook/shared"
-import { CapacityUsagePopoverBody, CapacityUsageTriggerContent } from "@/components/community/bots/bot-active-summary"
+import {
+  CAPACITY_USAGE_TRIGGER_CLASS,
+  CapacityUsagePopoverBody,
+  CapacityUsageTriggerContent,
+} from "@/components/community/bots/bot-active-summary"
 import {
   buildCapacityLimitCopy,
   CapacityLimitFooterActions,
@@ -30,7 +34,7 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
             data-testid="machine-plan-summary"
             disabled={!summary}
             aria-label={summary ? `Online machines: ${online} of ${limit} allowed, ${owned} owned, ${name} plan` : "Online machines loading"}
-            className="flex min-h-11 w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6"
+            className={CAPACITY_USAGE_TRIGGER_CLASS}
           >
             <CapacityUsageTriggerContent kind="machine" summary={summary} inUse={online} loadingLabel="Online machines" />
           </button>

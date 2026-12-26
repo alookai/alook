@@ -23,6 +23,7 @@ export type MessageChainFoldOptions = {
   viewerUserId?: string | null
   expandedGroups?: ReadonlySet<string>
   revealMessageId?: string | null
+  unfoldableIds?: ReadonlySet<string>
 }
 
 type MessageFlatItem = {
@@ -46,6 +47,16 @@ type MessageChainFoldFlatItem = {
   replyTo?: MessageChainReplyTarget
   paddingTop?: number
   paddingBottom?: number
+}
+
+type DividerFlatItem = {
+  kind: "divider"
+  dateLabel?: string
+  newDivider?: boolean
+}
+
+function isDividerFlatItem(item: { kind: string } | undefined): item is DividerFlatItem {
+  return item?.kind === "divider"
 }
 
 type ChainOutputItem = MessageFlatItem | MessageChainFoldFlatItem
@@ -129,16 +140,9 @@ function isOtherSpeakerMessageItem(item: { kind: string }, viewerUserId: string)
     && !m.deletedAt && !m.failed && !m.botMemoryUpdate && !m.botError && !isApprovalCardMessage(m)
 }
 
-function isFoldableStep(
-  m: Msg,
-  unfoldableIds?: ReadonlySet<string>,
-  newDividerBefore?: string,
-): boolean {
-  if (m.type !== "chat" || m.deletedAt || m.failed || m.seq === undefined) return false
-  if (m.id === newDividerBefore || m.mentionType === "everyone" || unfoldableIds?.has(m.id)) return false
-  if (m.thread) return false
-  if (m.decisionCard || m.approval || isApprovalCardMessage(m) || m.botError || m.botMemoryUpdate || m.forwarded) return false
-  return !(m.attachments?.length || m.pages?.length)
+function isFoldableStep(m: Msg, unfoldableIds?: ReadonlySet<string>): boolean {
+  if (m.seq === undefined || m.mentionType === "everyone" || unfoldableIds?.has(m.id)) return false
+  return !(m.decisionCard || m.approval || m.forwarded)
 }
 
 function resolveReplyTarget(
@@ -257,12 +261,11 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   messages: readonly Msg[],
   items: TItem[],
   options: MessageChainFoldOptions | undefined,
-  unfoldableIds: ReadonlySet<string> | undefined,
-  newDividerBefore: string | undefined,
   ctx: FoldBuildContext,
 ): TItem[] {
   const viewerUserId = options?.enabled ? options.viewerUserId : undefined
   if (!viewerUserId) return items
+  const unfoldableIds = options?.unfoldableIds
 
   const rootById = resolveRootByMessageId(messages, viewerUserId)
   const messageById = new Map<string, Msg>()
@@ -294,7 +297,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   }
 
   // Track ALL concurrent interleaved `replyTo` chains in parallel, partitioned
-  // strictly by calendar day and `divider` / `newDividerBefore` boundaries.
+  // strictly by calendar day boundaries (same-day unread dividers do not split).
   // Plain non-`replyTo` messages never fold.
   const activeRunByRoot = new Map<string, { partition: string; entries: RunEntry[] }>()
   const flushTrailingRun = (entries: RunEntry[], rootMessage: Msg | undefined) => {
@@ -308,13 +311,12 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   let dividerEpoch = 0
   for (let idx = 0; idx < items.length; idx += 1) {
     const raw = items[idx]!
-    if (raw.kind === "divider") {
-      dividerEpoch += 1
+    if (isDividerFlatItem(raw)) {
+      if (raw.dateLabel) dividerEpoch += 1
       continue
     }
     if (raw.kind !== "message") continue
     const item = raw as unknown as MessageFlatItem
-    if (item.m.id === newDividerBefore) dividerEpoch += 1
 
     if (!isOtherSpeakerMessageItem(raw, viewerUserId)) {
       const targetId = item.m.replyTo?.id
@@ -340,7 +342,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
       state.partition = partition
     }
 
-    if (viewerRepliedTargetIds.has(item.m.id) || !isFoldableStep(item.m, unfoldableIds, newDividerBefore)) {
+    if (viewerRepliedTargetIds.has(item.m.id) || !isFoldableStep(item.m, unfoldableIds)) {
       if (state.entries.length >= MIN_FOLDED_STEPS) {
         registerFold(state.entries, item, idx, resolveReplyTarget(state.entries[0]!.item, messageById, rootMessage))
       }
@@ -362,7 +364,20 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
       emitFoldSegment(output as unknown as ChainOutputItem[], plan, plan.groupId === activeExpandedGroupId, ctx)
       continue
     }
-    output.push(items[idx]!)
+    const item = items[idx]!
+    const prev = output[output.length - 1]
+    if (
+      isDividerFlatItem(item)
+      && isDividerFlatItem(prev)
+      && Boolean(prev.dateLabel)
+      && !prev.newDivider
+      && Boolean(item.newDivider)
+      && !item.dateLabel
+    ) {
+      output[output.length - 1] = { ...item, dateLabel: prev.dateLabel } as unknown as TItem
+      continue
+    }
+    output.push(item)
   }
 
   return output

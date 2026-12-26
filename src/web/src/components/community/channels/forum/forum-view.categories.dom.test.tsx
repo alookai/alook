@@ -46,7 +46,7 @@ it("renders a confirmed empty catalog without deriving categories from current p
 it("offers Retry for a failed first read and keeps cached catalogs through refresh errors", () => {
   const retry = vi.fn()
   const view = render(<ForumView {...props} tagsKnown={false} tagsError onRetryTags={retry} />)
-  expect(view.getByRole("button", { name: "Retry tags" })).toHaveClass("h-7", "leading-5")
+  expect(view.getByRole("button", { name: "Retry tags" })).toHaveClass("h-auto", "min-h-7", "leading-snug")
   fireEvent.click(view.getByRole("button", { name: "Retry tags" }))
   expect(retry).toHaveBeenCalledOnce()
   expect(view.getByTestId(tid.forumThreadCard("post"))).toBeVisible()

@@ -55,14 +55,14 @@ describe("shared message reply preview", () => {
     expect(view.container).toBeEmptyDOMElement()
   })
 
-  it("reserves the 20px skeleton row when presentCanonicalMessage emits a replyToId-only placeholder", () => {
+  it("reserves the 1.25rem skeleton row when presentCanonicalMessage emits a replyToId-only placeholder", () => {
     const jump = vi.fn()
     const target = messageResourceFixture({ id: "target", channelId: "c1", authorId: "u2", authorName: "Peer", content: "Original body" })
     const related = messageResourceFixture({ id: "m2", channelId: "c1", replyToId: target.id })
     const loadingMsg = presentCanonicalMessage(related)
     const view = render(<MessageReplyPreview reply={loadingMsg.replyTo} authorName={loadingMsg.replyTo?.authorName ?? ""} onJump={jump} />)
     const button = view.getByRole("button", { name: "Show original message" })
-    expect(getComputedStyle(button).height).toBe("20px")
+    expect(getComputedStyle(button).height).toBe("1.25rem")
     expect(button).toHaveAttribute("aria-busy", "true")
     expect(view.getByRole("status", { name: "Loading quoted message" })).toBeVisible()
     expect(view.container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2)
@@ -70,7 +70,7 @@ describe("shared message reply preview", () => {
     const resolvedMsg = presentCanonicalMessage(related, target)
     view.rerender(<MessageReplyPreview reply={resolvedMsg.replyTo} authorName={resolvedMsg.replyTo?.authorName ?? ""} onJump={jump} />)
     expect(view.getByRole("button", { name: "Show original message: @Peer Original body" })).toBe(button)
-    expect(getComputedStyle(button).height).toBe("20px")
+    expect(getComputedStyle(button).height).toBe("1.25rem")
     expect(view.queryByRole("status")).toBeNull()
     expect(view.getByText("@Peer")).toBeVisible()
     expect(view.getByText("Original body")).toBeVisible()

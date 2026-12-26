@@ -125,7 +125,7 @@ export function isLeadingFirstKeyFoldTransition(
   let sawDividerAfterFirstMsg = false
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i]!
-    if (i > firstMsgIdx && item.kind === "divider") {
+    if (i > firstMsgIdx && item.kind === "divider" && Boolean(item.dateLabel)) {
       sawDividerAfterFirstMsg = true
       continue
     }

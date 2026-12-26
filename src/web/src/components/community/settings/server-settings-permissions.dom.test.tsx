@@ -133,6 +133,12 @@ describe("ServerSettings permissions & notifications split", () => {
     expect(ownerView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
     expect(ownerView.getByText("Danger Zone")).toBeInTheDocument()
     expect(ownerView.getByRole("button", { name: /Delete Server/i })).toBeInTheDocument()
+    const saveRow = ownerView.getByRole("button", { name: "Save changes" }).parentElement!
+    expect(saveRow).toHaveClass("justify-end")
+    expect(saveRow).not.toHaveClass("justify-start")
+    const formSection = saveRow.closest("section")!
+    expect(formSection).toHaveClass("space-y-5")
+    expect(formSection.parentElement).toHaveClass("space-y-12")
   })
 
   it("hides role dropdown and remove button for self, owner, and peer admins when viewed by a non-owner admin", () => {

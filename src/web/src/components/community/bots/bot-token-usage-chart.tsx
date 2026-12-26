@@ -200,14 +200,23 @@ export function BotTokenUsagePanel({
             }}
             className="w-full sm:w-auto"
           >
-            <TabsList size="sm" className="grid w-full shrink-0 grid-cols-4 sm:inline-flex sm:w-auto">
-              {BOARD_TABS.map(({ value, label, icon: Icon }) => (
-                <TabsTrigger key={value} value={value} className="px-1.5 sm:px-2.5">
-                  <Icon aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+            <div
+              data-slot="bot-usage-tabs-scroller"
+              className={cn(
+                "max-w-full max-sm:-my-2 max-sm:py-2 max-sm:overflow-x-auto",
+                "max-sm:overscroll-x-contain max-sm:scroll-fade-x max-sm:scroll-fade-4",
+                "max-sm:scroll-px-3 scrollbar-none",
+              )}
+            >
+              <TabsList size="sm" className="w-max max-w-none flex-nowrap sm:inline-flex sm:w-auto">
+                {BOARD_TABS.map(({ value, label, icon: Icon }) => (
+                  <TabsTrigger key={value} value={value}>
+                    <Icon aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
           </Tabs>
         </div>
 

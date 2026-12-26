@@ -68,6 +68,33 @@ describe("PlatformLinkBadge", () => {
     expect(link.querySelector("span")).toHaveTextContent("https://github.com/alookai/alook/pull/598")
   })
 
+  it("renders the WeChat platform icon and accessible label for WeChat Official Account links", () => {
+    const view = render(React.createElement(
+      PlatformLinkBadge,
+      { href: "https://mp.weixin.qq.com/s/sample-article", target: "_blank" },
+      "https://mp.weixin.qq.com/s/sample-article",
+    ))
+
+    const link = screen.getByRole("link", { name: "WeChat: https://mp.weixin.qq.com/s/sample-article" })
+    expect(link).toHaveAttribute("data-platform-link", "wechat")
+    expect(link).toHaveAttribute("data-message-external-link", "true")
+    expect(link).toHaveAttribute("target", "_blank")
+    const icon = link.querySelector("svg.platform-link-badge-icon")
+    expect(icon).toBeInTheDocument()
+    expect(icon).toHaveAttribute("aria-hidden", "true")
+    expect(link.querySelectorAll("svg")).toHaveLength(1)
+    expect(link.querySelector("span")).toHaveTextContent("https://mp.weixin.qq.com/s/sample-article")
+
+    view.rerender(React.createElement(
+      PlatformLinkBadge,
+      { href: "https://wechat.com/en/" },
+      "WeChat Article",
+    ))
+    const titled = screen.getByRole("link", { name: "WeChat Article — WeChat: https://wechat.com/en/" })
+    expect(titled).toHaveAttribute("data-platform-link", "wechat")
+    expect(titled.querySelectorAll("svg.platform-link-badge-icon")).toHaveLength(1)
+  })
+
   it("uses a local-machine icon for localhost links", () => {
     render(React.createElement(
       PlatformLinkBadge,

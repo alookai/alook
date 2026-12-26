@@ -27,29 +27,6 @@ vi.mock("@/components/ui/dialog", () => ({
     React.createElement("dialog-title", props, children),
 }))
 
-vi.mock("@/components/ui/tabs", () => ({
-  Tabs: ({ children, onValueChange, value }: React.PropsWithChildren<{ value?: string; onValueChange?: (v: string) => void }>) =>
-    React.createElement("div", { "data-tabs-value": value }, React.Children.map(children, (child) =>
-      React.isValidElement(child)
-        ? React.cloneElement(child as React.ReactElement<{ onValueChange?: (v: string) => void; activeValue?: string }>, { onValueChange, activeValue: value })
-        : child,
-    )),
-  TabsList: ({ children, onValueChange, activeValue }: React.PropsWithChildren<{ onValueChange?: (v: string) => void; activeValue?: string }>) =>
-    React.createElement("div", { role: "tablist" }, React.Children.map(children, (child) =>
-      React.isValidElement(child)
-        ? React.cloneElement(child as React.ReactElement<{ onValueChange?: (v: string) => void; activeValue?: string }>, { onValueChange, activeValue })
-        : child,
-    )),
-  TabsTrigger: ({ children, value, onValueChange, activeValue, ...props }: React.PropsWithChildren<{ value: string; onValueChange?: (v: string) => void; activeValue?: string } & Record<string, unknown>>) =>
-    React.createElement("button", {
-      type: "button",
-      role: "tab",
-      "aria-selected": activeValue === value,
-      onClick: () => onValueChange?.(value),
-      ...props,
-    }, children),
-}))
-
 import { BotTokenUsagePanel } from "./bot-token-usage-chart"
 
 const unavailable = null
@@ -512,6 +489,34 @@ describe("BotTokenUsagePanel", () => {
     expect(risingBars.length).toBeGreaterThan(0)
     for (const bar of risingBars) {
       expect(bar.style.animationDelay).toBe("")
+    }
+  })
+
+  it("keeps Top usage TabsList overflow-visible inside a mobile-only horizontal scroll wrapper", () => {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [botOne] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    const machineTab = renderer.getByRole("tab", { name: /By machine/ })
+    const tabList = machineTab.closest('[data-slot="tabs-list"]')!
+    expect(tabList).toHaveClass("overflow-visible", "w-max", "max-w-none")
+    expect(tabList).not.toHaveClass("overflow-x-auto", "scroll-fade-x", "grid-cols-4")
+    const scroller = tabList.parentElement!
+    expect(scroller).toHaveClass(
+      "max-sm:-my-2",
+      "max-sm:py-2",
+      "max-sm:overflow-x-auto",
+      "max-sm:overscroll-x-contain",
+      "max-sm:scroll-fade-x",
+      "max-sm:scroll-fade-4",
+      "max-sm:scroll-px-3",
+      "scrollbar-none",
+    )
+    for (const label of [/By bot/, /By machine/, /By agent/, /By model/]) {
+      expect(renderer.getByRole("tab", { name: label })).toHaveClass("shrink-0", "whitespace-nowrap")
     }
   })
 })

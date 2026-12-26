@@ -308,7 +308,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                       }))
                     }
                     className={cn(
-                      "absolute top-2.5 right-2.5 z-30 inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium leading-none shadow-(--e1) backdrop-blur-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "absolute top-2.5 right-2.5 z-30 inline-flex h-auto min-h-6 max-w-[calc(100%-3.25rem-82px)] min-w-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium leading-snug shadow-(--e1) backdrop-blur-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       previewingAsOthers
                         ? "border-foreground/15 bg-foreground text-background hover:bg-foreground/90"
                         : "border-border/80 bg-popover/90 text-foreground hover:bg-popover",
@@ -319,16 +319,16 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                 {previewingAsOthers ? (
                   <>
                     <Eye className="size-3 shrink-0" aria-hidden="true" />
-                    <span>Viewing as others</span>
-                    <span aria-hidden="true" className="opacity-50">·</span>
-                    <span className="opacity-80">Back</span>
+                    <span className="min-w-0 truncate">Viewing as others</span>
+                    <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+                    <span className="shrink-0 opacity-80">Back</span>
                   </>
                 ) : (
                   <>
                     <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>Hidden</span>
-                    <span aria-hidden="true" className="text-muted-foreground/60">·</span>
-                    <span className="text-muted-foreground">View as others</span>
+                    <span className="shrink-0">Hidden</span>
+                    <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">·</span>
+                    <span className="min-w-0 truncate text-muted-foreground">View as others</span>
                   </>
                 )}
               </TooltipTrigger>
@@ -522,7 +522,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                   cloakPhase !== "idle" && styles.cloakBodyMorph,
                 )}
               >
-                <div className="relative flex-1">
+                <div className="relative min-w-0 flex-1">
                   <Input
                     value={msg}
                     onChange={(e) => setMsg(e.target.value)}
@@ -530,7 +530,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                       if (e.key !== "Enter" || e.nativeEvent.isComposing) return
                       send()
                     }}
-                    className="h-9 pr-10 text-base"
+                    className="h-9 pr-9 placeholder:text-sm"
                     placeholder={`Message @${name}`}
                   />
                   <Tooltip>

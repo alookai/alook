@@ -26,7 +26,8 @@ export const AlookDocUpdateSchema = z.strictObject({
 
 export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
 
-export type AlookDocPageKind = "docs" | "slides" | "dashboard";
+export const ALOOK_DOC_PAGE_KINDS = ["docs", "slides", "dashboard"] as const;
+export type AlookDocPageKind = (typeof ALOOK_DOC_PAGE_KINDS)[number];
 export type AlookDocPageResult = {
   id: string; type: AlookDocPageKind; title: string; markdown: string; themeCss?: string;
   etag: string; excerpt?: string; updatedAt: string; updatedBy?: string; canEdit: boolean; canManageShare: boolean;

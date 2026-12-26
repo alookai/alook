@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseDashboardContent } from "@alook/shared/dashboard";
 import type { ServerApi } from "../server/contract";
 import { main, setApiForTesting, type CliInputStream } from "./index";
 import { createProxyServerApi } from "./proxy-server-api";
@@ -137,8 +138,10 @@ describe("CLI page state commands", () => {
 
   it("renders self-consistent help for page, page state, page state get, and page state set", async () => {
     for (const [argv, snippets] of [
-      [["page", "-h"], ["state", "page state get", "/_alook/sdk.js", "--dashboard"]],
-      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON"]],
+      [["page", "-h"], ["state", "--dashboard", "@alook-rich-format.md"]],
+      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "no 8/9", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:", "--stdin"]],
+      [["page", "read", "-h"], ["returns content, title, etag"]],
+      [["page", "write", "-h"], ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML title or derives Doc/Slides title from H1"]],
       [["page", "state", "-h"], ["--base-version", "never wake bots", "get", "set"]],
       [["page", "state", "get", "-h"], ["Returns:", '"version":0', '"canWrite":true']],
       [["page", "state", "set", "-h"], ["--base-version", "--patch", "--file", "--stdin", "--replace", "STATE_VERSION_CONFLICT", "current.version"]],
@@ -146,7 +149,15 @@ describe("CLI page state commands", () => {
       const cap = captureStdout();
       await main([...argv]);
       const help = cap.text();
-      for (const s of snippets) expect(help).toContain(s);
+      const normalized = help.replace(/\s+/g, " ");
+      for (const s of snippets) expect(normalized).toContain(s);
+      if (argv[1] === "upload") {
+        const optionsSection = help.split("Options:")[1]?.split("Dashboard JSON")[0] ?? "";
+        expect(optionsSection).not.toContain("--id <id>");
+        const exampleMatch = help.match(/Example:\n\s+(\{[^\n]+\})/);
+        expect(exampleMatch).not.toBeNull();
+        expect(parseDashboardContent(exampleMatch![1]!).ok).toBe(true);
+      }
       cap.restore();
     }
   });
@@ -224,5 +235,50 @@ describe("CLI page upload --dashboard", () => {
     }
     expect(attachmentUpload).not.toHaveBeenCalled();
     expect(pageCreate).not.toHaveBeenCalled();
+  });
+
+  it("unifies page read/write output under content and supports page write --id --dir for static HTML", async () => {
+    const attachmentUpload = vi.fn(async () => ({ id: "att_html_v2" }));
+    const pageUpdate = vi.fn(async () => ({
+      kind: "alook_page" as const, id: "page_html_1", type: "page", title: "Board v2",
+    }));
+    const pageDocRead = vi.fn(async () => ({
+      id: "page_dash_1", type: "dashboard" as const, title: "Q4", markdown: VALID_DASHBOARD_JSON,
+      etag: '"v1"', updatedAt: "2026-12-26T00:00:00.000Z", canEdit: true, canManageShare: true,
+    }));
+    const pageDocWrite = vi.fn(async (req: { id: string; markdown: string; ifMatch: string }) => ({
+      id: req.id, type: "dashboard" as const, title: "Q4", markdown: req.markdown,
+      etag: '"v2"', updatedAt: "2026-12-26T00:01:00.000Z", canEdit: true, canManageShare: true,
+    }));
+    setApiForTesting({ attachmentUpload, pageUpdate, pageDocRead, pageDocWrite } as unknown as ServerApi);
+
+    const readOut = await runCliJson(["page", "read", "--id", "page_dash_1"]);
+    expect(readOut.success).toMatchObject({ id: "page_dash_1", type: "dashboard", content: VALID_DASHBOARD_JSON, etag: '"v1"' });
+    expect(readOut.success).not.toHaveProperty("markdown");
+
+    await withTempFile("dash.json", VALID_DASHBOARD_JSON, async (dashFile) => {
+      const writeOut = await runCliJson(["page", "write", "--id", "page_dash_1", "--if-match", '"v1"', "--file", dashFile]);
+      expect(writeOut.success).toMatchObject({ id: "page_dash_1", content: VALID_DASHBOARD_JSON, etag: '"v2"' });
+      expect(writeOut.success).not.toHaveProperty("markdown");
+    });
+
+    const htmlDir = await fsp.mkdtemp(join(tmpdir(), "alook-html-write-"));
+    try {
+      await fsp.writeFile(join(htmlDir, "index.html"), "<h1>v2</h1>", "utf8");
+      const out = await runCliJson(["page", "write", "--id", "page_html_1", "--dir", htmlDir, "--title", "Board v2"]);
+      expect(pageUpdate).toHaveBeenCalledWith({ id: "page_html_1", archiveAttachmentId: "att_html_v2", title: "Board v2" });
+      expect(out).toEqual({ success: { kind: "alook_page", id: "page_html_1", type: "page", title: "Board v2" } });
+
+      expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--dir", htmlDir, "--if-match", '"v1"'])).error))
+        .toContain("cannot be combined");
+      expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--dir", "   "])).error))
+        .toContain("--dir cannot be empty");
+      expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--dir", htmlDir, "--cover", "   "])).error))
+        .toContain("--cover cannot be empty");
+      expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--if-match", '"v1"', "--cover", "c.png"])).error))
+        .toContain("--cover is only supported with --dir");
+    } finally {
+      await fsp.rm(htmlDir, { recursive: true, force: true });
+    }
   });
 });

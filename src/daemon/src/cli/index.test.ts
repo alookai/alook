@@ -2509,7 +2509,7 @@ it("uploads, reads, and writes Markdown Docs with ETag optimistic locking withou
       const readRes = await runCliWithCode(["page", "read", "--id", "page_doc_1"]);
       expect(readRes.code).toBe(0);
       expect(pageDocRead).toHaveBeenCalledWith({ id: "page_doc_1" });
-      expect(readRes.env).toMatchObject({ success: { id: "page_doc_1", etag: "etag_v1" } });
+      expect(readRes.env).toMatchObject({ success: { id: "page_doc_1", content: "# Launch Spec\n\nPlain Markdown in R2.\n", etag: "etag_v1" } });
 
       const writeRes = await runStdinWithCode(
         ["page", "write", "--id", "page_doc_1", "--if-match", "etag_v1", "--title", "Updated Spec", "--stdin"],
@@ -2522,7 +2522,7 @@ it("uploads, reads, and writes Markdown Docs with ETag optimistic locking withou
         ifMatch: "etag_v1",
         title: "Updated Spec",
       });
-      expect(writeRes.env).toMatchObject({ success: { etag: "etag_v2" } });
+      expect(writeRes.env).toMatchObject({ success: { content: "# Updated Spec\n\nShipped.\n", etag: "etag_v2" } });
     });
   } finally {
     setLocalPageCoverCapturerForTesting(null);

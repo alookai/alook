@@ -204,13 +204,6 @@ export function useMessageListController({
     () => (botTaskKeysSig ? new Set(botTaskKeysSig.split("\0")) : undefined),
     [botTaskKeysSig],
   )
-  const unfoldableMessageIds = useMemo(() => {
-    if (!botTaskMessageIds?.size) return pinnedIds
-    if (!pinnedIds?.size) return botTaskMessageIds
-    const merged = new Set<string>(pinnedIds)
-    for (const id of botTaskMessageIds) merged.add(id)
-    return merged
-  }, [botTaskMessageIds, pinnedIds])
   const rawItems = useMemo(
     () => flattenMessageItems(
       messages,
@@ -223,7 +216,7 @@ export function useMessageListController({
       privateEvents,
       !!hasMoreNewer,
       effectiveExpandedBotErrorGroups,
-      unfoldableMessageIds,
+      pinnedIds,
       false,
       messageChainFoldConfig,
       botTaskMessageIds,
@@ -241,7 +234,7 @@ export function useMessageListController({
       expandedPrivateEventGroups,
       privateEvents,
       effectiveExpandedBotErrorGroups,
-      unfoldableMessageIds,
+      pinnedIds,
       messageChainFoldConfig,
       botTaskMessageIds,
     ],
