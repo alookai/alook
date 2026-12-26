@@ -17,7 +17,6 @@ import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { prepareMemeUpload } from "@/lib/community/memes/meme-media"
-import { PERSIST_MAX_AGE_MS } from "@/lib/query-client"
 import { communityKeys } from "@/lib/query-keys"
 
 const COLLECTED_KEY = [...communityKeys.memes(), "collected"] as const
@@ -78,7 +77,7 @@ function memesQueryOptions() {
     queryFn: ({ signal }: { signal: AbortSignal }) =>
       webSdk.memes.list<CommunityMemesListResponse>({ signal }),
     staleTime: MEMES_STALE_TIME_MS,
-    gcTime: PERSIST_MAX_AGE_MS,
+    gcTime: Infinity,
     refetchOnWindowFocus: false,
   } as const
 }

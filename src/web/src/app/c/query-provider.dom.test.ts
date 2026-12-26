@@ -13,20 +13,14 @@ const restoreResult = vi.hoisted(() => ({ current: "success" as "success" | "err
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@/lib/auth-client", () => ({ useSession: () => ({ isPending: true, data: null, error: null }), currentSessionViewer: () => undefined }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
-vi.mock("@tanstack/react-query-persist-client", async () => {
-  const { useEffect, useRef, useState } = await import("react")
-  const { QueryClientProvider, IsRestoringProvider } = await import("@tanstack/react-query")
-  return { PersistQueryClientProvider: ({ children, client, onSuccess, onError }: {
-    children: React.ReactNode; client: QueryClient; onSuccess: () => void | Promise<void>; onError: () => void | Promise<void>
-  }) => {
-    const done = useRef(false), [restored, setRestored] = useState(false)
-    useEffect(() => {
-      if (done.current) return
-      done.current = true
-      void Promise.resolve(restoreResult.current === "success" ? onSuccess() : onError()).then(() => setRestored(true))
-    }, [onSuccess, onError])
-    return React.createElement(QueryClientProvider, { client }, React.createElement(IsRestoringProvider, { value: !restored }, children))
-  } }
+vi.mock("@tanstack/react-query-persist-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-query-persist-client")>()
+  return {
+    ...actual,
+    persistQueryClientRestore: vi.fn(async () => {
+      if (restoreResult.current === "error") throw new Error("restore failed")
+    }),
+  }
 })
 vi.mock("@/lib/query-client", () => ({ createQueryClient }))
 const flushPendingPersist = vi.hoisted(() => vi.fn(async () => undefined))

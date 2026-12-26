@@ -58,6 +58,7 @@ import {
   isGenUiSourceCacheKey,
 } from "./community/media/genui-source-cache"
 import { PERSIST_MAX_AGE_MS } from "./query-client"
+import { DEHYDRATE_COALESCE_MS } from "./coalesced-query-persist"
 export { PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_PREFIX, type PersistedAccountIdentity } from "./persisted-account-identity"
 export { CACHE_INVALIDATION_STORAGE_KEY, cacheInvalidation, PERSIST_MAX_AGE_MS }
 
@@ -553,7 +554,7 @@ function scrubDehydratedClient(
 }
 
 export type PersisterRetirementStatus = "current" | "account" | "device"
-export type QualifiedPersister = Persister & { stopPersisting: () => void; flushPendingPersist?: () => Promise<void>; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: (options?: { fallbackOnTimeout?: boolean }) => Promise<boolean>; getRetirementStatus?: (options?: { fallbackOnTimeout?: boolean }) => Promise<PersisterRetirementStatus>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
+export type QualifiedPersister = Persister & { dehydrateCoalesceMs?: number; stopPersisting: () => void; flushPendingPersist?: () => Promise<void>; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: (options?: { fallbackOnTimeout?: boolean }) => Promise<boolean>; getRetirementStatus?: (options?: { fallbackOnTimeout?: boolean }) => Promise<PersisterRetirementStatus>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
 function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
   return isVideoPreviewCacheKey(key)
     || isHtmlPreviewHeightCacheKey(key)
@@ -700,6 +701,7 @@ export function createIdbPersister(
     getRetirementStatus(options).then((status) => status === "current")
   isCurrentFn = isCurrent
   return Object.assign(core.persister, {
+    dehydrateCoalesceMs: options?.throttleTime && options.throttleTime > 0 ? DEHYDRATE_COALESCE_MS : 0,
     stopPersisting: core.stopPersisting,
     flushPendingPersist: core.flushPendingPersist,
     rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => withEligiblePersister(

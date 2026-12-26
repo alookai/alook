@@ -71,7 +71,7 @@ function buildCommunityDbRegistry(
       ...queryCollectionOptions<S, unknown, ReturnType<typeof collectionQueryKey>, string>({
         id, queryClient, schema, getKey,
         queryKey: collectionQueryKey(scopeId, name), queryFn: queryFnFor<InferSchemaOutput<S>>(name),
-        staleTime: Infinity, gcTime: typeof window === "undefined" ? Infinity : QUERY_CACHE_GC_TIME, persistedGcTime: QUERY_CACHE_GC_TIME,
+        staleTime: Infinity, gcTime: Infinity, persistedGcTime: QUERY_CACHE_GC_TIME,
       }),
       gcTime: 0,
     }))

@@ -1671,4 +1671,13 @@ describe("useComposerController", () => {
     )
     view.unmount()
   })
+
+  it("passes injectCSS: false to useEditor so unmounting the composer never triggers full-document style invalidation", () => {
+    const view = render(createElement(Harness, acceptedProps(vi.fn(() => true))))
+    expect(mocks.useEditor).toHaveBeenCalledWith(expect.objectContaining({
+      immediatelyRender: false,
+      injectCSS: false,
+    }))
+    view.unmount()
+  })
 })
