@@ -611,8 +611,33 @@ const ThemeScopeContext = createContext<ThemeScopeContextValue>({
   portalContainer: null,
 })
 
-function syncPortalHostNode(node: HTMLDivElement, scope: ResolvedThemeScope, appliedVarKeys: Set<string>) {
-  node.setAttribute(THEME_PORTAL_HOST_ATTR, scope.scopeId)
+function clearPortalHostNode(node: HTMLDivElement) {
+  node.setAttribute(THEME_PORTAL_HOST_ATTR, "inherited")
+  node.removeAttribute(THEME_PACK_ATTR)
+  node.removeAttribute(PERSONAL_STYLE_ATTR)
+  node.removeAttribute(PERSONAL_PRESET_ATTR)
+  node.removeAttribute(THEME_SCOPE_MODE_ATTR)
+  node.removeAttribute(THEME_MODE_ATTR)
+  node.removeAttribute("data-tn-mode")
+  node.className = ""
+  node.style.colorScheme = ""
+  const customProps: string[] = []
+  for (let i = 0; i < node.style.length; i += 1) {
+    const prop = node.style.item(i)
+    if (prop.startsWith("--")) customProps.push(prop)
+  }
+  for (const prop of customProps) {
+    node.style.removeProperty(prop)
+  }
+}
+
+function syncPortalHostNode(
+  node: HTMLDivElement,
+  scope: ResolvedThemeScope,
+  appliedVarKeys: Set<string>,
+  hostScopeId: string | null,
+) {
+  node.setAttribute(THEME_PORTAL_HOST_ATTR, hostScopeId ?? "inherited")
   node.setAttribute(THEME_PACK_ATTR, scope.packId)
   node.setAttribute(PERSONAL_STYLE_ATTR, scope.stylePack ?? DEFAULT_PERSONAL_STYLE_PACK)
   node.setAttribute(PERSONAL_PRESET_ATTR, scope.preset ?? DEFAULT_PERSONAL_PRESET_ID)
@@ -646,14 +671,15 @@ export function ThemeScopeProvider({
 }) {
   const parent = useContext(ThemeScopeContext)
   const hydratedScope = useHydratedThemeScope(scope)
-  const scopeId = hydratedScope?.scopeId ?? null
+  const effectiveScope = hydratedScope ?? parent.scope
+  const ownScopeId = hydratedScope?.scopeId ?? null
   const reuseParentPortalHost = Boolean(
-    scopeId && parent.scope?.scopeId === scopeId && parent.portalContainer,
+    ownScopeId && parent.scope?.scopeId === ownScopeId && parent.portalContainer,
   )
   const portalHost = useMemo<HTMLDivElement | null>(() => {
-    if (!scopeId || !mountPortalHost || reuseParentPortalHost || typeof document === "undefined") return null
+    if (!mountPortalHost || reuseParentPortalHost || typeof document === "undefined") return null
     return document.createElement("div")
-  }, [mountPortalHost, reuseParentPortalHost, scopeId])
+  }, [mountPortalHost, reuseParentPortalHost])
 
   useLayoutEffect(() => {
     if (!portalHost || typeof document === "undefined") return
@@ -666,23 +692,27 @@ export function ThemeScopeProvider({
   }, [portalHost])
 
   useLayoutEffect(() => {
-    if (!hydratedScope || !portalHost) return
+    if (!portalHost) return
+    if (!effectiveScope) {
+      clearPortalHostNode(portalHost)
+      return
+    }
     const appliedVarKeys = new Set<string>()
     for (let i = 0; i < portalHost.style.length; i += 1) {
       const prop = portalHost.style.item(i)
       if (prop.startsWith("--")) appliedVarKeys.add(prop)
     }
-    syncPortalHostNode(portalHost, hydratedScope, appliedVarKeys)
-  }, [hydratedScope, portalHost])
+    syncPortalHostNode(portalHost, effectiveScope, appliedVarKeys, ownScopeId)
+  }, [effectiveScope, ownScopeId, portalHost])
 
   const value = useMemo<ThemeScopeContextValue>(
     () => ({
-      scope: hydratedScope ?? parent.scope,
-      portalContainer: hydratedScope
-        ? (mountPortalHost ? (portalHost ?? parent.portalContainer) : parent.portalContainer)
+      scope: effectiveScope,
+      portalContainer: mountPortalHost
+        ? (portalHost ?? parent.portalContainer)
         : parent.portalContainer,
     }),
-    [hydratedScope, mountPortalHost, parent.portalContainer, parent.scope, portalHost],
+    [effectiveScope, mountPortalHost, parent.portalContainer, portalHost],
   )
 
   return (

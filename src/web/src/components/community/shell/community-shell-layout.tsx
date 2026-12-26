@@ -798,7 +798,7 @@ export function CommunityShellLayout({
         >
           <ThemeScopeProvider
             scope={hydratedServerScope}
-            mountPortalHost={Boolean(hydratedServerScope)}
+            mountPortalHost={scopedThemeActive}
           >
           <ResizablePanelGroup
             // Let each mounted preview register its own group, even when hidden.
