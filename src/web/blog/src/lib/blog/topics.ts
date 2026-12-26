@@ -67,7 +67,7 @@ export const blogTopics = [
       { slug: "cursor-vs-claude-code", userJob: "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs" },
       { slug: "claude-cowork-vs-claude-code", userJob: "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff" },
       { slug: "claude-code-vs-codex", userJob: "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage" },
-      { slug: "grok-build-vs-codex", userJob: "Compare Grok Build and OpenAI Codex on local execution, Git worktrees, OS sandboxing, X weekly pools vs ChatGPT plans, and pairing both" },
+      { slug: "grok-build-vs-codex", userJob: "Compare Grok Build and OpenAI Codex on offline/local execution, Git worktrees vs OS sandboxing, X weekly pools vs ChatGPT plans, and 6-person mixed-team cost" },
       { slug: "claude-code-vs-antigravity-cli", userJob: "Compare Claude Code and Google Antigravity CLI (agy) by pricing, models, OS sandboxing, rules, and running both on one team" },
       { slug: "antigravity-vs-cursor", userJob: "Compare Google Antigravity and Cursor (now Grok Build) by editor control, browser verification, models, quotas, and running both together" },
       { slug: "claude-code-vs-github-copilot", userJob: "Choose Claude Code or GitHub Copilot by task, pricing limits, CLI workflow, and using both together" },

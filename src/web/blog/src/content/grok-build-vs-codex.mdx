@@ -28,7 +28,7 @@ export const jsonLd = [
         name: "How does Grok Build pricing compare to OpenAI Codex in December 2026?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month and sharing one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for desktop and web only, while full CLI and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business ($20/user/month annual or $25 monthly), or direct OpenAI API keys.",
+          text: "Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month and sharing one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for the desktop app only (GPT-6 Luna), while full web, CLI, IDE, and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business ($20/user/month annual or $25 monthly), or direct OpenAI API keys.",
         },
       },
       {
@@ -44,7 +44,7 @@ export const jsonLd = [
         name: "Which tool is better for inline editor editing versus long autonomous terminal loops?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Grok Build (evolved from Cursor) is stronger when you live inside an AI-native code editor and want inline Tab autocomplete alongside parallel Git worktrees and 1M-context Grok 4.7 repo exploration. OpenAI Codex is stronger when you want a diff-first desktop command center, strict default OS sandboxing, and long autonomous /goal or Persistent mode loops on GPT-6.3 Astra.",
+          text: "Grok Build (evolved from Cursor) is stronger when you live inside an AI-native code editor and want inline Tab autocomplete alongside parallel Git worktrees and Grok 4.7 (256k standard, up to 500k max context). OpenAI Codex is stronger when you want a diff-first desktop command center, strict default OS sandboxing, 1.05M max context on GPT-6.3 Astra, and long autonomous /goal or Persistent mode loops.",
         },
       },
       {
@@ -61,7 +61,7 @@ export const jsonLd = [
 
 ![Warm ink-and-gouache editorial illustration contrasting a nimble dark-slate assistant managing three branching worktree folders on the left with a brass assistant inspecting crisp diff sheets inside an open glass sandbox tray on the right, both feeding one shared drafting table where two engineers compare results.](/blog/grok-build-vs-codex/hero.webp)
 
-Pick **Grok Build** when you live inside an AI-native editor and want inline Tab autocomplete, parallel Git worktrees, and 1M-token context under The X Subscription. Pick **OpenAI Codex** when you want an Apache 2.0 terminal agent with a strict native OS sandbox, a diff-first desktop review pane, and long autonomous `/goal` loops billed through ChatGPT Plus ($20/month) or OpenAI API keys instead of X's shared weekly pool.
+Pick **Grok Build** when you live inside an AI-native editor and want inline Tab autocomplete, parallel Git worktrees, and Grok 4.7 (256k standard, 500k max context) under The X Subscription. Pick **OpenAI Codex** when you want an Apache 2.0 terminal agent with a strict native OS sandbox, up to 1.05M context on GPT-6.3 Astra, a diff-first desktop review pane, and long autonomous `/goal` loops billed through ChatGPT Plus ($20/month) or OpenAI API keys instead of X's shared weekly pool.
 
 After Cursor became [Grok Build](https://docs.grok.com/build/overview), comparing it to [OpenAI Codex](https://developers.openai.com/codex) stopped being "IDE versus CLI." Both ship a terminal harness, a desktop app, Git worktree isolation, and cloud agents. Where they actually diverge in December 2026 is local sandboxing, interactive editing vs. autonomous loops, and how their quota pools behave under daily load.
 
@@ -72,9 +72,9 @@ After Cursor became [Grok Build](https://docs.grok.com/build/overview), comparin
 | Dimension | Grok Build (`grok`) | OpenAI Codex (`codex`) |
 |---|---|---|
 | **Primary surfaces** | AI-native IDE, Agents Window, `grok` TUI, Cloud | Apache 2.0 CLI, Desktop app, IDE ext., Cloud |
-| **Core models** | Grok 4.7 (up to 1M context), Composer 2.5 + 3rd-party | GPT-6.3 Astra, GPT-6.2 Sol, GPT-6 Luna |
+| **Core models** | Grok 4.7 (256k std / 500k max), Composer 2.5 + 3rd-party | GPT-6.3 Astra (272k / 1.05M max), GPT-6.2 Sol, GPT-6 Luna |
 | **Local isolation** | Isolated worktrees (`~/.grok/worktrees/`) + approvals | Native OS workspace-write sandbox + read-only `.git` |
-| **Pricing (Dec 2026)** | X Sub $0/$8/$30/$100/$200; Teams $30-$200/seat | Free/$8 Go (desktop/web); Plus $20, Pro $100-$500, Biz $20-$25/seat, API |
+| **Pricing (Dec 2026)** | X Sub $0/$8/$30/$100/$200; Teams $30-$200/seat | Free/$8 Go (desktop only); Plus $20, Pro $100-$500, Biz $20-$25/seat, API |
 
 ## Local execution: Git worktrees in Grok Build vs. an OS sandbox in Codex
 
@@ -86,11 +86,11 @@ OpenAI Codex (`codex` CLI and desktop app) prioritizes hard OS containment on ma
 
 ![Alook offline Codex config generator showing preset sandbox modes, approval policies, and clean TOML output for local Codex CLI setups](/blog/grok-build-vs-codex/codex-config-tool.webp)
 
-## 1M-token editor edits vs. long /goal terminal loops
+## Inline Tab & parallel worktrees vs. long /goal terminal loops
 
-In Grok Build, **Grok 4.7** handles large-repo context (up to 1M tokens) when you need to trace a bug across twenty packages, while **Composer 2.5** handles fast multi-file edits alongside Cursor's inline Tab autocomplete. Keeping everything in one IDE window removes constant context switching when you spend the day editing directly, though repeated 1M-context calls drain X's weekly usage pool noticeably faster.
+In Grok Build, **Grok 4.7** (256k standard context, scaling up to 500k max on `Grok 4.7 500k`) handles multi-file reasoning, while **Composer 2.5** handles fast edits alongside Cursor's inline Tab autocomplete (1M-token context inside Grok Build comes from optional third-party Claude models on Premium and up). Keeping everything in one IDE window removes constant context switching when you spend the day editing directly, though pushing Grok 4.7 up to 500k context drains X's weekly usage pool noticeably faster.
 
-Codex favors longer hands-off runs and clean patch review. **GPT-6.3 Astra** powers **Persistent mode** (`/goal` or `/persistent`) for multi-step test-and-fix loops, **GPT-6.2 Sol** handles heavier reasoning turns, and **GPT-6 Luna** covers lightweight desktop and web tasks on Free and $8 Go tiers. When a refactor spans ten tests and you want to review a clean diff in the desktop pane instead of hovering over the editor, Codex fits better (just watch flaky tests, because an unguarded `/goal` loop can spin retries and burn quota quickly). For Anthropic's CLI in the same comparison, see [Claude Code vs Codex](/blog/claude-code-vs-codex), or read [Codex vs Cursor](/blog/codex-vs-cursor) for legacy IDE context.
+Codex favors longer hands-off runs and clean patch review. **GPT-6.3 Astra** (272k standard, up to 1.05M max context) powers **Persistent mode** (`/goal` or `/persistent`) for multi-step test-and-fix loops, **GPT-6.2 Sol** handles heavier reasoning turns, and **GPT-6 Luna** covers lightweight tasks inside the desktop app on Free and $8 Go tiers. When a refactor spans ten tests and you want to review a clean diff in the desktop pane instead of hovering over the editor, Codex fits better (just watch flaky tests, because an unguarded `/goal` loop can spin retries and burn quota quickly). For Anthropic's CLI in the same comparison, see [Claude Code vs Codex](/blog/claude-code-vs-codex); for IDE extension setup, `.cursor/rules` vs. `AGENTS.md` migration, and `/import` or `/resume-codex` workflows, read [Codex vs Cursor (Now Grok Build)](/blog/codex-vs-cursor).
 
 ## X's shared weekly pool vs. ChatGPT plans and BYOK math
 
@@ -98,7 +98,7 @@ Subscription pricing looks similar on paper, but quota pools behave very differe
 
 - **Grok Build's shared X weekly pool:** Per [Grok Build's models and pricing docs](https://docs.grok.com/build/agents-window/models-and-pricing) and [The X Subscription](https://grok.com/pricing), Plus ($8/month, fixed medium effort), Premium ($30/month), Super ($100/month), and Ultra ($200/month) all draw from one weekly pool shared across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. Heavy Grok Bot runs or chat sessions eat into your coding quota too.
 - **Third-party models and BYOK surcharge on Grok Build:** Calling Claude or GPT inside Grok Build sits outside the weekly pool on Premium and above, billed to prepaid API credits on the first request. On Teams ($30, $100, or $200/seat/month; no $8 Plus seat tier) and Enterprise, eligible third-party and BYOK calls add a **$0.25 per million token Grok Build Token Rate** across input, output, and cached tokens (waived when Grok's budget-capped Cost mode is active or on models with cheap cache reads). See [Grok Build alternatives](/blog/grok-build-alternatives) if that double-billing is pushing you off X.
-- **Codex's decoupled billing:** Free ($0) and Go ($8/month) limit Codex to lightweight desktop and web runs. **ChatGPT Plus ($20/month)** unlocks the [`codex` CLI](https://github.com/openai/codex), desktop app, IDE extension, and Codex Cloud under rolling 5-hour and weekly caps. **ChatGPT Pro ($100, $200, or $500/month)** removes the 5-hour throttle, **ChatGPT Business** runs $20/user/month annual ($25 monthly), and direct OpenAI API billing skips subscription caps with zero wrapper markup.
+- **Codex's decoupled billing:** Free ($0) and Go ($8/month) limit Codex to the desktop app only (GPT-6 Luna). **ChatGPT Plus ($20/month)** unlocks the [`codex` CLI](https://github.com/openai/codex), web, desktop app, IDE extension, and Codex Cloud under rolling 5-hour and weekly caps. **ChatGPT Pro ($100, $200, or $500/month)** removes the 5-hour throttle, **ChatGPT Business** runs $20/user/month annual ($25 monthly), and direct OpenAI API billing skips subscription caps with zero wrapper markup.
 
 Monitoring spend across mixed plans gets messy fast once engineers mix subscriptions and API keys. Local usage dashboards that read each CLI's own logs help catch quota burn before mid-week lockouts.
 
@@ -106,7 +106,7 @@ Monitoring spend across mixed plans gets messy fast once engineers mix subscript
 
 ## Running Grok Build and Codex on the same team
 
-Most engineering teams split down the middle. Half prefer Grok Build's inline Tab workflow and 1M-context exploration; the other half prefer Codex's OS sandbox and `/goal` loops. Buying Grok Build Teams ($30-$200/seat) or ChatGPT Business ($20-$25/seat) for everyone forces half the team off their favorite tool and still leaves PMs and designers outside the room unless you pay developer seats for them too.
+Most engineering teams split down the middle. Half prefer Grok Build's inline Tab workflow and parallel editor worktrees; the other half prefer Codex's OS sandbox, 1.05M max context on GPT-6.3 Astra, and `/goal` loops. Buying Grok Build Teams ($30-$200/seat) or ChatGPT Business ($20-$25/seat) for everyone forces half the team off their favorite tool and still leaves PMs and designers outside the room unless you pay developer seats for them too.
 
 One way around single-vendor lock-in is connecting both local tools into a shared team room. In [Alook](https://github.com/alookai/alook) (Apache 2.0, **$0 per human seat**), Engineer A pairs local [Grok](/agents/grok) and Engineer B pairs local [Codex](/agents/codex) on their own computers. Engineer A mentions their Grok bot in a channel thread to map a failing cross-repo trace; Engineer B's Codex bot reads that exact thread context, applies the fix inside its local OS sandbox, runs the test suite, and posts the diff back to the thread. Neither repo uploads to a third-party cloud runner, and local privacy filters block API keys, passwords, and phone numbers before replies leave either laptop. See the full setup in our [Grok and Codex team tutorial](/tutorials/grok-and-codex).
 
@@ -131,8 +131,8 @@ Take six people: two engineers on Grok Build Premium ($30/month each = $60/month
 
 ## Picking by budget and workflow
 
-- **Tight solo budget ($8/month vs. $20/month):** Grok Build Plus ($8/month) is the cheapest entry if you want full IDE + CLI coding on medium effort; Codex's $8 Go tier stays desktop/web only, so full `codex` CLI work starts at $20/month on ChatGPT Plus.
-- **Security-sensitive repos vs. monorepo exploration:** Pick Codex when default no-network OS sandboxing and read-only `.git` matter most. Pick Grok Build when 1M-context cross-file exploration and inline Tab editing save more hours.
+- **Tight solo budget ($8/month vs. $20/month):** Grok Build Plus ($8/month) is the cheapest entry if you want full IDE + CLI coding on medium effort; Codex's $8 Go tier stays desktop app only (GPT-6 Luna), so full `codex` CLI, web, and cloud work starts at $20/month on ChatGPT Plus.
+- **Security-sensitive repos vs. editor speed:** Pick Codex when default no-network OS sandboxing, read-only `.git`, or 1.05M max context on GPT-6.3 Astra matters most. Pick Grok Build when inline Tab editing, Composer 2.5 speed, and multi-worktree IDE workflows save more hours.
 - **Mixed teams:** Pair both local CLIs in one shared workspace instead of forcing a single vendor. You can [download Alook](/download) free and connect your first local agent at $0 per human seat.
 
 ## Grok Build vs Codex FAQ
@@ -143,7 +143,7 @@ Both tools run file edits, compilers, and tests on your local machine while call
 
 ### How does Grok Build pricing compare to OpenAI Codex in December 2026?
 
-Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month and sharing one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for desktop and web only, while full CLI and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business ($20/user/month annual or $25 monthly), or direct OpenAI API keys.
+Grok Build bills through The X Subscription: Free ($0/month), Plus ($8/month), Premium ($30/month), Super ($100/month), and Ultra ($200/month), with Teams starting at $30/seat/month and sharing one weekly pool across Grok Build, Grok Chat, Cloud Agents, and Grok Bot. OpenAI Codex offers Free ($0) and Go ($8/month) for the desktop app only (GPT-6 Luna), while full web, CLI, IDE, and cloud access runs on ChatGPT Plus ($20/month), Pro ($100, $200, or $500/month without 5-hour caps), Business ($20/user/month annual or $25 monthly), or direct OpenAI API keys.
 
 ### Can you use third-party models or BYOK API keys in Grok Build vs Codex?
 
@@ -151,7 +151,7 @@ Grok Build lets Premium ($30/month) and higher plans call third-party models lik
 
 ### Which tool is better for inline editor editing versus long autonomous terminal loops?
 
-Grok Build (evolved from Cursor) is stronger when you live inside an AI-native code editor and want inline Tab autocomplete alongside parallel Git worktrees and 1M-context Grok 4.7 repo exploration. OpenAI Codex is stronger when you want a diff-first desktop command center, strict default OS sandboxing, and long autonomous `/goal` or Persistent mode loops on GPT-6.3 Astra.
+Grok Build (evolved from Cursor) is stronger when you live inside an AI-native code editor and want inline Tab autocomplete alongside parallel Git worktrees and Grok 4.7 (256k standard, up to 500k max context). OpenAI Codex is stronger when you want a diff-first desktop command center, strict default OS sandboxing, 1.05M max context on GPT-6.3 Astra, and long autonomous `/goal` or Persistent mode loops.
 
 ### How can a mixed engineering team run both Grok Build and Codex together?
 

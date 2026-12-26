@@ -6,7 +6,7 @@ export const metadata = {
   author: "Alook Team",
   excerpt:
     "Anthropic retired Claude Dispatch on December 11, 2026. Compare 6 active tools for steering local Claude Code, Codex, and scheduled jobs from your phone.",
-  readingTime: "7 min read",
+  readingTime: "9 min read",
   image: "/blog/claude-dispatch-alternatives/hero.webp",
 };
 
@@ -92,7 +92,7 @@ Anthropic's three built-in successors each drop a different piece of what made D
 
 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) keeps execution on your local disk while you steer the live session from `claude.ai/code` or the Claude mobile app. Your local `CLAUDE.md`, hooks, and MCP servers stay untouched, and there's no extra fee beyond [Claude Pro](https://claude.com/pricing) ($20/month), Max ($100/month), Ultra ($200/month), or Team ($20+/seat/month).
 
-In daily use, the main friction is keeping the host machine awake and the session alive across Wi-Fi drops. See our [remote control guide for Claude Code and Codex](/blog/remote-control-claude-code-and-codex-from-phone) for reconnect fixes. Before steering a local Claude Code session from a phone, tighten its shell allow/deny rules with the free, no-signup [Claude Code guardrails builder](/tools/claude-code-guardrails-builder). The catch is scope: Remote Control stays single-user and Anthropic-only, can't drive Codex or OpenCode, and while Claude Code includes session-scoped `/loop` polling, it stops when you close the terminal or after three days, so it doesn't replace Dispatch's persistent cross-session schedules.
+In daily use, the main friction is keeping the host machine awake and the session alive across Wi-Fi drops. See our [remote control guide for Claude Code and Codex](/blog/remote-control-claude-code-and-codex-from-phone) for reconnect fixes. Before steering a local Claude Code session from a phone, tighten its shell allow/deny rules with the free, no-signup [Claude Code guardrails builder](/tools/claude-code-guardrails-builder). The catch is scope: Remote Control stays single-user and Anthropic-only, can't drive Codex or OpenCode, and while Claude Code includes session-scoped `/loop` polling, it stops when you close the terminal or after 30 days, so it doesn't replace Dispatch's persistent cross-session schedules.
 
 ![Alook offline Claude Code guardrails builder showing preset permission rules for safely scoping local shell commands and sensitive paths](/blog/claude-dispatch-alternatives/guardrails-builder.webp)
 

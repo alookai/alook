@@ -167,7 +167,7 @@ describe("blogTopics", () => {
       "cursor-agent-teams": "Choose Cursor subagents, independent agents, or Projects for a task",
       "claude-cowork-vs-claude-code": "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff",
       "claude-code-vs-codex": "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage",
-      "grok-build-vs-codex": "Compare Grok Build and OpenAI Codex on local execution, Git worktrees, OS sandboxing, X weekly pools vs ChatGPT plans, and pairing both",
+      "grok-build-vs-codex": "Compare Grok Build and OpenAI Codex on offline/local execution, Git worktrees vs OS sandboxing, X weekly pools vs ChatGPT plans, and 6-person mixed-team cost",
       "claude-code-vs-antigravity-cli": "Compare Claude Code and Google Antigravity CLI (agy) by pricing, models, OS sandboxing, rules, and running both on one team",
       "antigravity-vs-cursor": "Compare Google Antigravity and Cursor (now Grok Build) by editor control, browser verification, models, quotas, and running both together",
       "claude-code-vs-github-copilot": "Choose Claude Code or GitHub Copilot by task, pricing limits, CLI workflow, and using both together",
