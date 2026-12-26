@@ -17,7 +17,11 @@ import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
 import { Hono } from "hono"
 import { getDb } from "../services/db"
-import { isLoopbackHostname, stripTrailingDots } from "../services/html-preview-token"
+import {
+  isLoopbackHostname,
+  resolveLoopbackForwardedUrl,
+  stripTrailingDots,
+} from "../services/html-preview-token"
 import { renderPublicDocResponse } from "../services/public-doc-html"
 import { renderPublicSlidesResponse } from "../services/public-slides-html"
 import {
@@ -103,7 +107,7 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
   if (!page || !page.publicShareToken) return renderPublicPageUnavailableResponse(404)
 
   if (page.type === "dashboard") {
-    const reqUrl = new URL(c.req.url)
+    const reqUrl = new URL(resolveLoopbackForwardedUrl(c.req.url, c.req.raw.headers))
     const appOrigin = pageHostOrigin(c.env.ALOOK_PUBLIC_URL)
       ?? pageHostOrigin(c.env.BETTER_AUTH_URL)
       ?? (isLoopbackHostname(reqUrl.hostname) ? reqUrl.origin : null)

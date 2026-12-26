@@ -29,7 +29,7 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
   "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=()",
 }
 const INVITE_TOKEN_PATH_PATTERN = /^\/c\/invite\/[A-Za-z0-9_-]{6,64}\/?$/
-const PUBLIC_DASHBOARD_PATH_PATTERN = /^\/d\/[A-Za-z0-9_-]{32,64}\/?$/
+const PUBLIC_DASHBOARD_PATH_PATTERN = /^\/d\/[A-Za-z0-9_-]{43}\/?$/
 const BLOG_WORKER_PREFIXES = ["/blog", "/og/blog", "/guides", "/tutorials", "/usecases"] as const
 const DEV_API_SUBPATH_PREFIXES = ["/p/", "/auth/native/", "/c/preview/", "/_att/"] as const
 

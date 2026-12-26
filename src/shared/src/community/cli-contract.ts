@@ -18,7 +18,7 @@ export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRe
 import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
-import type { AlookPageStateServerApi } from "./page";
+import type { AlookDocPageKind, AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageStateServerApi } from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
  * Server API contract — the agent ⇄ server boundary.
@@ -698,10 +698,10 @@ export interface ServerApi extends MailServerApi, AlookPageStateServerApi {
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;
   pageCover(req: { id: string; data: Uint8Array; contentType: string }): Promise<{ id: string; etag: string }>;
-  pageCreate(req: import("./page").AlookPageCreateRequest): Promise<import("./page").AlookPageEmbed>;
-  pageUpdate?(req: { id: string; archiveAttachmentId: string; title?: string }): Promise<import("./page").AlookPageEmbed>;
-  pageDocRead?(req: { id: string }): Promise<import("./page").AlookDocPageResult>;
-  pageDocWrite?(req: import("./page").AlookDocPageWriteRequest): Promise<import("./page").AlookDocPageResult>;
+  pageCreate(req: { archiveAttachmentId: string; type?: "page" | AlookDocPageKind; title?: string }): Promise<AlookPageEmbed>;
+  pageUpdate?(req: { id: string; archiveAttachmentId: string; title?: string }): Promise<AlookPageEmbed>;
+  pageDocRead?(req: { id: string }): Promise<AlookDocPageResult>;
+  pageDocWrite?(req: { id: string } & AlookDocUpdate): Promise<AlookDocPageResult>;
   pageAssetUpload?(req: { id: string; data: Uint8Array; contentType: string; filename?: string }): Promise<{ path: string; name: string; contentType: string; size: number; url: string }>;
   /** Read history for a channel with seq-anchored pagination. */
   read(req: ReadRequest): Promise<Page<Message>>;

@@ -111,6 +111,10 @@ export function buildSlideCompositeEtag(docEtag: string, themeHash?: string | nu
   return themeHash ? `${docEtag}:${themeHash.slice(0, 16)}` : docEtag
 }
 
+export function buildDashboardCompositeEtag(docEtag: string, title: string): string {
+  return `${docEtag}:${createHash("sha256").update(title).digest("hex").slice(0, 12)}`
+}
+
 function computeDocSha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
 }

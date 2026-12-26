@@ -18,7 +18,6 @@ const Q4_PRODUCT_PULSE: DashboardContent = {
   datasets: {
     quarterly: {
       asOf: "Dec 26 · 13:15 UTC",
-      sources: [{ label: "Stripe Ledger", url: "https://stripe.com" }, { label: "Telemetry" }],
       columns: [
         { key: "quarter", label: "Quarter", type: "text" },
         { key: "region", label: "Region", type: "text" },
@@ -57,19 +56,6 @@ const CHAT_CARDS: AlookPageEmbed[] = [
   { kind: "alook_page", id: "storybook-dashboard-fallback", type: "dashboard", title: "Ops Overview", excerpt: "Weekly warehouse rollup." },
 ]
 
-function CardThemeColumn({ mode }: { mode: "light" | "dark" }) {
-  return (
-    <div
-      className={`alook-tn ${mode === "dark" ? "dark " : ""}flex flex-col justify-center gap-4 p-8`}
-      data-theme-pack="technostalgia" data-color-mode={mode} data-tn-mode={mode}
-      style={{ background: "var(--tn-paper)" }}
-    >
-      <p className="font-mono text-xs text-muted-foreground">In-Chat Dashboard Card · {mode} (0ms KPI Excerpt)</p>
-      {CHAT_CARDS.map((page) => <OpenArtifactCard key={page.id} page={page} />)}
-    </div>
-  )
-}
-
 const meta = {
   title: "Web/Business/Live Dashboard",
   tags: ["ai-generated"],
@@ -87,8 +73,16 @@ export const ChatKpiCardLightAndDark: Story = {
   parameters: { isolatedThemeSurface: true },
   render: () => (
     <div className="grid min-h-screen grid-cols-1 sm:grid-cols-2">
-      <CardThemeColumn mode="light" />
-      <CardThemeColumn mode="dark" />
+      {(["light", "dark"] as const).map((mode) => (
+        <div
+          key={mode}
+          className={`alook-tn ${mode === "dark" ? "dark " : ""}flex flex-col justify-center gap-4 p-8`}
+          data-theme-pack="technostalgia" data-color-mode={mode} data-tn-mode={mode} style={{ background: "var(--tn-paper)" }}
+        >
+          <p className="font-mono text-xs text-muted-foreground">In-Chat Dashboard Card · {mode} (0ms KPI Excerpt)</p>
+          {CHAT_CARDS.map((page) => <OpenArtifactCard key={page.id} page={page} />)}
+        </div>
+      ))}
     </div>
   ),
 }

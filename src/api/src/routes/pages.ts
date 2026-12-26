@@ -23,9 +23,11 @@ import {
   stripLeadingMatchingTitleHeading,
 } from "@alook/shared/doc-markdown"
 import {
+  buildDashboardCompositeEtag,
   buildSlideCompositeEtag,
   deleteDocFromR2,
   deletePageAssetsFromR2,
+  headDocMetadataFromR2,
   headPageThemeCssFromR2,
   isDocBackedPageType,
   matchesIfNoneMatch,
@@ -118,6 +120,12 @@ const pageCursorSchema = z.strictObject({
 const publicResolveBodySchema = z.strictObject({
   token: AlookPagePublicTokenSchema,
 })
+
+function computeDocHttpEtag(type: string, etag: string, title: string, themeHash?: string | null): string {
+  if (type === "slides") return buildSlideCompositeEtag(etag, themeHash)
+  if (type === "dashboard") return buildDashboardCompositeEtag(etag, title)
+  return etag
+}
 
 const PRIVATE_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" }
 const DOC_NO_CACHE_HEADERS = {
@@ -477,22 +485,36 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (!c.env.COMMUNITY_MEDIA) {
       return Response.json({ error: "Doc storage unavailable" }, { status: 503, headers: DOC_NO_CACHE_HEADERS })
     }
-    const [stored, themeHead] = await Promise.all([
+    const ifNoneMatch = c.req.header("if-none-match")
+    let themeHead: { sha256: string } | null = null
+    if (ifNoneMatch) {
+      const [head, th] = await Promise.all([
+        headDocMetadataFromR2(c.env, access.page.id),
+        access.page.type === "slides" ? headPageThemeCssFromR2(c.env, access.page.id) : Promise.resolve(null),
+      ])
+      if (!head) {
+        return Response.json({ error: "Doc content not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
+      }
+      themeHead = th
+      const headEtag = computeDocHttpEtag(access.page.type, head.etag, access.page.title, themeHead?.sha256)
+      if (matchesIfNoneMatch(ifNoneMatch, headEtag)) {
+        return new Response(null, { status: 304, headers: { ...DOC_NO_CACHE_HEADERS, ETag: `"${headEtag}"` } })
+      }
+    }
+    const [stored, fetchedThemeHead] = await Promise.all([
       readDocFromR2(c.env, access.page.id),
-      access.page.type === "slides" ? headPageThemeCssFromR2(c.env, access.page.id) : Promise.resolve(null),
+      access.page.type === "slides" && !ifNoneMatch
+        ? headPageThemeCssFromR2(c.env, access.page.id)
+        : Promise.resolve(themeHead),
     ])
     if (!stored) {
       return Response.json({ error: "Doc content not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
     }
-    const httpEtag = access.page.type === "slides"
-      ? buildSlideCompositeEtag(stored.etag, themeHead?.sha256)
-      : stored.etag
+    themeHead = fetchedThemeHead
+    const httpEtag = computeDocHttpEtag(access.page.type, stored.etag, access.page.title, themeHead?.sha256)
     const quotedEtag = `"${httpEtag}"`
-    if (matchesIfNoneMatch(c.req.header("if-none-match"), httpEtag)) {
-      return new Response(null, {
-        status: 304,
-        headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag },
-      })
+    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, httpEtag)) {
+      return new Response(null, { status: 304, headers: { ...DOC_NO_CACHE_HEADERS, ETag: quotedEtag } })
     }
     const themeCss = access.page.type === "slides" && themeHead
       ? await readPageThemeCssFromR2(c.env, access.page.id)
@@ -505,7 +527,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         markdown: stored.markdown,
         ...(access.page.type === "docs" ? buildHumanDocAst(actor, stored.markdown, access.page.title) : {}),
         ...(themeCss ? { themeCss } : {}),
-        etag: stored.etag,
+        etag: access.page.type === "dashboard" ? httpEtag : stored.etag,
         ...(stored.excerpt ? { excerpt: stored.excerpt } : {}),
         updatedAt: stored.updatedAt ?? access.page.createdAt,
         ...(stored.updatedBy ? { updatedBy: stored.updatedBy } : {}),
@@ -563,13 +585,18 @@ export const pagesRoutes = new Hono<AppEnv>()
     const nextTitle = docType === "dashboard"
       ? (body.title ?? access.page.title)
       : (body.title ?? deriveDocTitle(body.markdown, access.page.title))
+    const rawIfMatch = normalizeDocEtag(body.ifMatch)
+    const dashTitleSuffix = buildDashboardCompositeEtag("", access.page.title)
+    const effectiveIfMatch = docType === "dashboard" && rawIfMatch.endsWith(dashTitleSuffix)
+      ? rawIfMatch.slice(0, -dashTitleSuffix.length)
+      : body.ifMatch
     const written = await writeDocToR2(c.env, {
       pageId: access.page.id,
       ownerUserId: access.page.ownerUserId,
       markdown: body.markdown,
       title: nextTitle,
       updatedBy: actor.userId,
-      ifMatch: body.ifMatch,
+      ifMatch: effectiveIfMatch,
       type: docType,
     })
     if (!written.ok) {
@@ -644,9 +671,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     if (publicShareToken) {
       await purgePublicDocEdgeCache(publicShareToken)
     }
-    const httpEtag = access.page.type === "slides"
-      ? buildSlideCompositeEtag(written.etag, themeSha256)
-      : written.etag
+    const httpEtag = computeDocHttpEtag(docType, written.etag, written.title, themeSha256)
 
     return Response.json(
       {
@@ -656,7 +681,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         markdown: body.markdown,
         ...(access.page.type === "docs" ? buildHumanDocAst(actor, body.markdown, written.title) : {}),
         ...(resolvedThemeCss ? { themeCss: resolvedThemeCss } : {}),
-        etag: written.etag,
+        etag: docType === "dashboard" ? httpEtag : written.etag,
         ...(written.excerpt ? { excerpt: written.excerpt } : {}),
         updatedAt: written.updatedAt,
         updatedBy: written.updatedBy,

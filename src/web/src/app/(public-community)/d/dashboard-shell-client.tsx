@@ -2,18 +2,19 @@
 
 import "@/app/community-utilities.css"
 import "@/components/brand/technostalgia-community.css"
-import { useMemo } from "react"
+import { useState } from "react"
 import { usePathname } from "next/navigation"
-import { useQuery } from "@tanstack/react-query"
-import { formatDashboardUpdated, parseDashboardContent } from "@alook/shared/dashboard"
-import { AlookDashboardView } from "@/components/community/pages/alook-dashboard-view"
-import { ArtifactErrorState, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  DashboardSurfaceState,
+  dashboardPollInterval,
+  isTerminalDashboardStatus,
+} from "@/components/community/pages/alook-dashboard-view"
+import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { NotFoundContent } from "@/components/layout/not-found-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { PublicQueryProvider } from "@/lib/application-owner"
 
-const PUBLIC_DASHBOARD_PATH = /^\/d\/([A-Za-z0-9_-]{32,64})\/?$/
-const PUBLIC_DASHBOARD_POLL_MS = 10_000
+const PUBLIC_DASHBOARD_PATH = /^\/d\/([A-Za-z0-9_-]{43})\/?$/
 
 interface PublicDashboardPayload {
   title: string
@@ -22,12 +23,20 @@ interface PublicDashboardPayload {
   etag?: string
 }
 
-async function fetchPublicDashboard(token: string, signal?: AbortSignal): Promise<PublicDashboardPayload> {
+async function fetchPublicDashboard(
+  token: string,
+  previous?: PublicDashboardPayload,
+  signal?: AbortSignal,
+): Promise<PublicDashboardPayload> {
+  const headers = previous?.etag ? { "If-None-Match": `"${previous.etag}"` } : undefined
   const res = await fetch(`/api/public/pages/${encodeURIComponent(token)}/dashboard`, {
     method: "GET",
+    cache: "no-store",
     credentials: "omit",
+    ...(headers ? { headers } : {}),
     signal,
   })
+  if (res.status === 304 && previous) return previous
   if (!res.ok) throw Object.assign(new Error(`Dashboard request failed (${res.status})`), { status: res.status })
   const body = (await res.json()) as Partial<PublicDashboardPayload> | null
   if (!body || typeof body.title !== "string" || !body.title || typeof body.markdown !== "string") {
@@ -36,42 +45,34 @@ async function fetchPublicDashboard(token: string, signal?: AbortSignal): Promis
   return { title: body.title, markdown: body.markdown, updatedAt: body.updatedAt, etag: body.etag }
 }
 
-const LoadingShell = () => (
-  <div className="relative min-h-dvh bg-background">
-    <PageLoadingOverlay compact label="Opening Dashboard…" />
-  </div>
-)
-
 function PublicDashboardInner({ token }: { token: string }) {
+  const queryClient = useQueryClient()
+  const queryKey = ["public-dashboard", token] as const
   const query = useQuery({
-    queryKey: ["public-dashboard", token],
-    queryFn: ({ signal }) => fetchPublicDashboard(token, signal),
-    refetchInterval: PUBLIC_DASHBOARD_POLL_MS,
+    queryKey,
+    queryFn: ({ signal }) => fetchPublicDashboard(token, queryClient.getQueryData<PublicDashboardPayload>(queryKey), signal),
+    refetchInterval: (q) => dashboardPollInterval(q.state.error),
     refetchIntervalInBackground: false,
     retry: false,
   })
-  const parsed = useMemo(() => (query.data ? parseDashboardContent(query.data.markdown) : null), [query.data])
   const errStatus = (query.error as { status?: number } | null)?.status
-  if (errStatus === 404) return <NotFoundContent homeHref="/" />
-  if (query.isPending && !query.data) return <LoadingShell />
-  const errorDesc = !query.data
-    ? (query.error instanceof Error ? query.error.message : "Dashboard unavailable.")
-    : parsed && !parsed.ok ? parsed.error : null
-  if (errorDesc || !query.data || !parsed?.ok) {
-    return (
-      <div className="flex min-h-dvh flex-col bg-background">
-        <ArtifactErrorState
-          error={{ kind: "error", title: "Could not display dashboard", description: errorDesc ?? "Dashboard unavailable.", retryable: true }}
-          onRetry={() => { void query.refetch() }}
-        />
-      </div>
-    )
-  }
+  if (errStatus === 404 || errStatus === 410) return <NotFoundContent homeHref="/" />
+  const fetchError = query.isError && (!query.data || isTerminalDashboardStatus(errStatus))
+    ? {
+        kind: "error" as const,
+        title: "Could not display dashboard",
+        description: query.error instanceof Error ? query.error.message : "Dashboard unavailable.",
+        retryable: true,
+      }
+    : null
   return (
-    <div className="min-h-dvh bg-background">
-      <AlookDashboardView
-        title={query.data.title} content={parsed.data} schemaKey={query.data.etag}
-        updatedLabel={formatDashboardUpdated(query.data.updatedAt)}
+    <div className="relative flex min-h-dvh flex-col bg-background">
+      <DashboardSurfaceState
+        loading={query.isPending}
+        fetchError={fetchError}
+        data={query.data ?? null}
+        dashboardId={token}
+        onRetry={() => { void query.refetch() }}
       />
     </div>
   )
@@ -80,8 +81,19 @@ function PublicDashboardInner({ token }: { token: string }) {
 export function DashboardShellClient() {
   const hydrated = useHydratedClient()
   const pathname = usePathname()
-  if (!hydrated) return <LoadingShell />
+  const [queryClient] = useState(() => new QueryClient())
+  if (!hydrated) {
+    return (
+      <div className="relative min-h-dvh bg-background">
+        <PageLoadingOverlay compact label="Opening Dashboard…" />
+      </div>
+    )
+  }
   const token = pathname ? PUBLIC_DASHBOARD_PATH.exec(pathname)?.[1] ?? null : null
   if (!token) return <NotFoundContent homeHref="/" />
-  return <PublicQueryProvider><PublicDashboardInner token={token} /></PublicQueryProvider>
+  return (
+    <QueryClientProvider client={queryClient}>
+      <PublicDashboardInner token={token} />
+    </QueryClientProvider>
+  )
 }

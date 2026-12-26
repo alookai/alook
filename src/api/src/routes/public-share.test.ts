@@ -835,7 +835,7 @@ describe("GET /p/:token public share route", () => {
     }
   })
 
-  it("redirects public dashboard /p/:token to app /d/:token and serves JSON + 304 on /api/public/pages/:token/dashboard", async () => {
+  it("redirects public dashboard /p/:token to app /d/:token with loopback forwarded origin support", async () => {
     const dashRow = {
       id: "page_dash", artifactId: "dsh_public", ownerUserId: "owner", publicShareToken: validToken,
       type: "dashboard", title: "Revenue Pulse", createdAt: "2026-12-26T00:00:00.000Z",
@@ -848,13 +848,28 @@ describe("GET /p/:token public share route", () => {
     expect(redir.headers.get("referrer-policy")).toBe("no-referrer")
     expect(redir.headers.get("x-robots-tag")).toBe("noindex, nofollow")
 
+    const loopback = await app.request(
+      `http://127.0.0.1:8791/p/${validToken}`,
+      { headers: { "x-forwarded-host": "localhost:3000", "x-forwarded-proto": "http" } },
+      makeEnv({ ALOOK_PUBLIC_URL: undefined, BETTER_AUTH_URL: undefined }),
+    )
+    expect(loopback.status).toBe(302)
+    expect(loopback.headers.get("location")).toBe(`http://localhost:3000/d/${validToken}`)
+
     const noOrigin = await app.request(
       `https://alook.page/p/${validToken}`,
       {},
       makeEnv({ ALOOK_PUBLIC_URL: undefined, BETTER_AUTH_URL: undefined }),
     )
     expect(noOrigin.status).toBe(503)
+  })
 
+  it("serves /api/public/pages/:token/dashboard with single-op cold GET, composite ETag 304, nosniff, and poll limit", async () => {
+    const dashRow = {
+      id: "page_dash", artifactId: "dsh_public", ownerUserId: "owner", publicShareToken: validToken,
+      type: "dashboard", title: "Revenue Pulse", createdAt: "2026-12-26T00:00:00.000Z",
+    }
+    mocks.byToken.mockResolvedValue(dashRow)
     const rec = {
       etag: "dash_etag_1", httpEtag: '"dash_etag_1"',
       customMetadata: { updatedAt: "2026-12-26T05:00:00.000Z" }, text: async () => '{"ok":1}',
@@ -865,30 +880,48 @@ describe("GET /p/:token public share route", () => {
 
     const okRes = await app.request(`https://alook.ai/api/public/pages/${validToken}/dashboard`, {}, apiEnv)
     expect(okRes.status).toBe(200)
-    expect(okRes.headers.get("etag")).toBe('"dash_etag_1"')
+    expect(headSpy).toHaveBeenCalledTimes(0)
+    expect(okRes.headers.get("x-content-type-options")).toBe("nosniff")
     expect(okRes.headers.get("cache-control")).toBe("private, no-cache")
     expect(okRes.headers.get("referrer-policy")).toBe("no-referrer")
     expect(okRes.headers.get("x-robots-tag")).toBe("noindex, nofollow")
-    await expect(okRes.json()).resolves.toEqual({
-      title: "Revenue Pulse", markdown: '{"ok":1}', updatedAt: "2026-12-26T05:00:00.000Z", etag: "dash_etag_1",
-    })
+    expect(mocks.rate).toHaveBeenCalledWith(apiEnv, "community:publicDashboardPoll", expect.any(String))
+    const body = (await okRes.json()) as { title: string; markdown: string; updatedAt: string; etag: string }
+    expect(body).toMatchObject({ title: "Revenue Pulse", markdown: '{"ok":1}', updatedAt: "2026-12-26T05:00:00.000Z" })
+    expect(okRes.headers.get("etag")).toBe(`"${body.etag}"`)
 
     const notMod = await app.request(
       `https://alook.ai/api/public/pages/${validToken}/dashboard`,
-      { headers: { "If-None-Match": '"dash_etag_1"' } },
+      { headers: { "If-None-Match": `"${body.etag}"` } },
       apiEnv,
     )
     expect(notMod.status).toBe(304)
     expect(getSpy).toHaveBeenCalledTimes(1)
 
-    expect((await app.request("https://alook.ai/api/public/pages/short/dashboard", {}, apiEnv)).status).toBe(404)
-    mocks.byToken.mockResolvedValueOnce({ ...dashRow, type: "docs" })
-    expect((await app.request(`https://alook.ai/api/public/pages/${validToken}/dashboard`, {}, apiEnv)).status).toBe(404)
-    const noStorage = await app.request(
+    mocks.byToken.mockResolvedValueOnce({ ...dashRow, title: "Renamed Pulse" })
+    const titleChanged = await app.request(
       `https://alook.ai/api/public/pages/${validToken}/dashboard`,
-      {},
-      makeEnv({ COMMUNITY_MEDIA: undefined }),
+      { headers: { "If-None-Match": `"${body.etag}"` } },
+      apiEnv,
     )
-    expect(noStorage.status).toBe(503)
+    expect(titleChanged.status).toBe(200)
+    expect((await titleChanged.json() as { etag: string }).etag).not.toBe(body.etag)
+  })
+
+  it("rejects invalid token, non-dashboard type, and missing R2 on /api/public/pages/:token/dashboard", async () => {
+    const apiEnv = makeEnv({ COMMUNITY_MEDIA: { head: vi.fn(), get: vi.fn() } as unknown as R2Bucket })
+    expect((await app.request("https://alook.ai/api/public/pages/short/dashboard", {}, apiEnv)).status).toBe(404)
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc", artifactId: "doc_1", ownerUserId: "owner", publicShareToken: validToken,
+      type: "docs", title: "Doc", createdAt: "2026-12-26T00:00:00.000Z",
+    })
+    expect((await app.request(`https://alook.ai/api/public/pages/${validToken}/dashboard`, {}, apiEnv)).status).toBe(404)
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_dash", artifactId: "dsh_1", ownerUserId: "owner", publicShareToken: validToken,
+      type: "dashboard", title: "Dash", createdAt: "2026-12-26T00:00:00.000Z",
+    })
+    expect((await app.request(
+      `https://alook.ai/api/public/pages/${validToken}/dashboard`, {}, makeEnv({ COMMUNITY_MEDIA: undefined }),
+    )).status).toBe(503)
   })
 })

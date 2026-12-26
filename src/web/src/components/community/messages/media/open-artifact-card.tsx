@@ -20,10 +20,13 @@ import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
-import { preloadAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import tn from "@/components/brand/technostalgia-community"
 import { cn } from "@/lib/utils"
-import { LazyOpenArtifactSheet, preloadOpenArtifactSheet } from "./open-artifact-lazy"
+import {
+  LazyOpenArtifactSheet,
+  preloadAlookDashboardSheetSurface,
+  preloadOpenArtifactSheet,
+} from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -99,43 +102,46 @@ function SlidesFallbackSvg() {
   )
 }
 
+function DocExcerptPreview({ title, excerpt }: { title: string; excerpt: string }) {
+  return (
+    <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
+      <span className={styles.docPreviewTitle}>{title}</span>
+      <span className={styles.docPreviewRule} />
+      <span className={styles.docPreviewExcerpt}>{excerpt}</span>
+      <span className={styles.docPreviewFade} />
+    </span>
+  )
+}
+
 function DashboardCardPreview({ title, excerpt }: { title: string; excerpt?: string }) {
   const kpis = parseDashboardCardExcerpt(excerpt)
-  if (!kpis.length) {
-    return (
-      <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
-        <span className={styles.docPreviewTitle}>{title}</span>
-        <span className={styles.docPreviewRule} />
-        <span className={styles.docPreviewExcerpt}>{excerpt ?? "Dashboard"}</span>
-        <span className={styles.docPreviewFade} />
-      </span>
-    )
-  }
-  const wrapCls = cn(
-    "relative z-1 flex size-full flex-col justify-center overflow-hidden text-left text-foreground",
-    styles.dashPreview, tn.grid,
-  )
+  if (!kpis.length) return <DocExcerptPreview title={title} excerpt={excerpt ?? "Dashboard"} />
   return (
-    <span data-dashboard-preview="true" className={wrapCls}>
-      <span className={cn("grid gap-2", styles.dashGrid, kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
+    <span
+      data-dashboard-preview="true"
+      className={cn("relative z-1 flex size-full flex-col justify-center overflow-hidden p-2 text-left text-foreground", tn.grid)}
+    >
+      <span className={cn("grid gap-2", kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
         {kpis.map((kpi, idx) => {
           const tone = kpi.positive === true
             ? styles.dashTonePos
             : kpi.positive === false ? styles.dashToneNeg : "bg-muted text-muted-foreground"
           const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
-          const deltaCls = cn(
-            "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono font-semibold tabular-nums",
-            styles.dashTileDelta, tone,
-          )
           return (
             <span key={`${kpi.label}-${idx}`} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2">
-              <span className={cn("truncate font-mono text-muted-foreground", styles.dashTileLabel)}>{kpi.label}</span>
+              <span className="truncate font-mono text-xs leading-tight text-muted-foreground">{kpi.label}</span>
               <span className="flex items-baseline justify-between gap-1.5">
                 <span className="truncate font-mono text-sm font-bold leading-none tracking-tight tabular-nums text-foreground">
                   {kpi.formattedValue}
                 </span>
                 {kpi.deltaText ? (
-                  <span className={deltaCls}>
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5",
+                      "font-mono text-xs font-semibold leading-none tabular-nums",
+                      tone,
+                    )}
+                  >
                     <Icon className="size-2 shrink-0" aria-hidden="true" />
                     <span>{kpi.deltaText}</span>
                   </span>
@@ -231,12 +237,7 @@ export function OpenArtifactCard({
               <DashboardCardPreview title={page.title} excerpt={page.excerpt} />
             ) : isNativeMarkdown ? (
               page.excerpt ? (
-                <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
-                  <span className={styles.docPreviewTitle}>{page.title}</span>
-                  <span className={styles.docPreviewRule} />
-                  <span className={styles.docPreviewExcerpt}>{page.excerpt}</span>
-                  <span className={styles.docPreviewFade} />
-                </span>
+                <DocExcerptPreview title={page.title} excerpt={page.excerpt} />
               ) : isSlides ? (
                 <SlidesFallbackSvg />
               ) : (

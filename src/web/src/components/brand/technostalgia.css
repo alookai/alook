@@ -26,7 +26,6 @@
   --tn-neon: 61 103 168;
   --tn-screen: #d8e7ea;
   --tn-orange: #e38b32;
-  --tn-amber: #e38b32;
   --tn-sage: #6f9a72;
   --tn-rose: #9c3324;
   --tn-ink: #1f1a15;
@@ -129,7 +128,6 @@
   --tn-blue-tint: rgb(var(--tn-neon) / 16%);
   --tn-screen: #1a1f24;
   --tn-orange: #ff8a73;
-  --tn-amber: #f2b84b;
   --tn-sage: #6fe0a6;
   --status-online: #22c55e;
   --status-offline: #6b6b6b;

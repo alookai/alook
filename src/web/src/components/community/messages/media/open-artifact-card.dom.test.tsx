@@ -228,7 +228,7 @@ describe("OpenArtifactCard", () => {
     expect(onOpen).toHaveBeenCalledWith({ ...slidesWithCover, sourceMessageId: "msg_slides_1" })
   })
 
-  it("renders Dashboard cards with 0ms KPI preview or DashboardFallbackSvg and zero cover image requests", () => {
+  it("renders Dashboard cards with 0ms KPI preview or excerpt fallback and zero cover image requests", () => {
     const onOpen = vi.fn()
     const onPrefetch = vi.fn()
     const dashWithKpis = {

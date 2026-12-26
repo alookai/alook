@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
-import { useQuery, type QueryClient } from "@tanstack/react-query"
+import { useQuery, type Query, type QueryClient } from "@tanstack/react-query"
 import { cancelAnalyticsTimer, startAnalyticsTimer, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import {
@@ -286,12 +286,16 @@ export function useAlookDocQuery(
   pageId: string | null,
   sourceMessageId: string | undefined,
   open: boolean,
-  options?: { refetchInterval?: number | false },
+  options?: {
+    refetchInterval?: number | false | ((query: Query<AlookDocPayload, Error>) => number | false)
+    conditionalPoll?: boolean
+  },
 ) {
   const owner = useApplicationOwner()
   const { initialData, consumeInFlightPrefetch } = useConsumePrefetchedDoc(pageId, sourceMessageId, open)
+  const queryKey = alookDocContentQueryKey(owner, pageId, sourceMessageId)
   const query = useQuery({
-    queryKey: alookDocContentQueryKey(owner, pageId, sourceMessageId),
+    queryKey,
     enabled: open && pageId !== null,
     initialData,
     staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
@@ -309,7 +313,12 @@ export function useAlookDocQuery(
       const inFlight = await consumeInFlightPrefetch(signal)
       assertApplicationOwner(token, signal)
       if (inFlight) return inFlight
-      const result = await fetchDocContent(pageId, { signal, sourceMessageId })
+      const cached = options?.conditionalPoll ? owner.queryClient.getQueryData<AlookDocPayload>(queryKey) : undefined
+      const result = await fetchDocContent(pageId, {
+        signal,
+        sourceMessageId,
+        ...(cached?.etag ? { ifNoneMatch: cached.etag, fallback: cached } : {}),
+      })
       assertApplicationOwner(token, signal)
       return result
     },

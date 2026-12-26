@@ -902,7 +902,7 @@ describe("pages & public-pages routes", () => {
     expect(order.indexOf("creatorBot:start")).toBeGreaterThanOrEqual(0)
   })
 
-  it("creates, reads, and updates dashboard pages with KPI excerpt, CAS, and no markdown AST", async () => {
+  it("creates and updates dashboard pages with KPI excerpt, CAS, and no markdown AST", async () => {
     const dashJson = JSON.stringify({
       datasets: {
         rev: { columns: [{ key: "m", label: "M" }, { key: "v", label: "MRR", type: "currency" }], rows: [["Feb", 12500]] },
@@ -929,16 +929,50 @@ describe("pages & public-pages routes", () => {
     expect(created.excerpt).toContain("MRR:")
 
     q.communityPage.getReadableResource.mockResolvedValue(makePageRecord({ id: created.id, type: "dashboard", title: "KPI Pulse" }))
-    const readRes = await reqPage(`/${created.id}/doc`, { headers: makeHumanHeaders() })
-    expect(readRes.status).toBe(200)
-    const readBody = (await readRes.json()) as { type: string; etag: string; doc?: unknown }
-    expect(readBody.type).toBe("dashboard")
+    const readBody = (await (await reqPage(`/${created.id}/doc`, { headers: makeHumanHeaders() })).json()) as {
+      type: string; etag: string; canEdit: boolean; doc?: unknown
+    }
+    expect(readBody).toMatchObject({ type: "dashboard", canEdit: true })
     expect(readBody.doc).toBeUndefined()
     const putDoc = (body: Record<string, unknown>) => reqPage(`/${created.id}/doc`, {
       method: "PUT", headers: makeHumanHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body),
     })
     expect((await putDoc({ markdown: "{bad", ifMatch: readBody.etag })).status).toBe(400)
     expect((await putDoc({ markdown: dashJson, ifMatch: readBody.etag })).status).toBe(200)
+  })
+
+  it("serves dashboard GET /:id/doc with single-op cold read, composite ETag 304, title invalidation, and viewer read-only", async () => {
+    const dashJson = JSON.stringify({
+      datasets: { rev: { columns: [{ key: "v", label: "MRR", type: "currency" }], rows: [[12500]] } },
+      widgets: [{ id: "k1", type: "metric", dataset: "rev", value: "v" }],
+    })
+    await env.COMMUNITY_MEDIA.put("docs/page_dash_etag/content.md", dashJson, { httpMetadata: { contentType: "application/json" } })
+    q.communityPage.getReadableResource.mockResolvedValue(makePageRecord({ id: "page_dash_etag", type: "dashboard", title: "KPI Pulse" }))
+    const headSpy = vi.spyOn(env.COMMUNITY_MEDIA, "head")
+    const getSpy = vi.spyOn(env.COMMUNITY_MEDIA, "get")
+    headSpy.mockClear()
+    getSpy.mockClear()
+
+    const readRes = await reqPage("/page_dash_etag/doc", { headers: makeHumanHeaders() })
+    expect(readRes.status).toBe(200)
+    expect(headSpy).toHaveBeenCalledTimes(0)
+    const { etag } = (await readRes.json()) as { etag: string }
+    expect(etag).toContain(":")
+
+    const notMod = await reqPage("/page_dash_etag/doc", { headers: makeHumanHeaders({ "If-None-Match": `"${etag}"` }) })
+    expect(notMod.status).toBe(304)
+    expect(getSpy).toHaveBeenCalledTimes(1)
+
+    q.communityPage.getReadableResource.mockResolvedValue(makePageRecord({ id: "page_dash_etag", type: "dashboard", title: "Renamed" }))
+    const renamed = await reqPage("/page_dash_etag/doc", { headers: makeHumanHeaders({ "If-None-Match": `"${etag}"` }) })
+    expect(renamed.status).toBe(200)
+    expect(((await renamed.json()) as { etag: string }).etag).not.toBe(etag)
+
+    q.session.getSessionWithUserByToken.mockResolvedValueOnce(makeHumanSession({ userId: "viewer_2", email: "v2@example.test" }))
+    q.communityPage.listReadablePageChannels.mockResolvedValueOnce([])
+    const viewerRead = await reqPage("/page_dash_etag/doc", { headers: makeHumanHeaders() })
+    expect(viewerRead.status).toBe(200)
+    expect(((await viewerRead.json()) as { canEdit: boolean }).canEdit).toBe(false)
   })
 
   it("rejects cover, asset, and themeCss mutations on dashboard pages", async () => {

@@ -50,17 +50,11 @@ async function uploadDocBackedFile(
   type: AlookDocPageKind,
   options: { title?: string } = {},
 ) {
-  const { lstat, readFile } = await import("node:fs/promises");
-  const { basename, resolve } = await import("node:path");
+  const { readFile } = await import("node:fs/promises");
+  const { basename } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
-  const full = type === "dashboard" ? resolve(filePath) : filePath;
   const label = type === "dashboard" ? "dashboard JSON file" : type === "slides" ? "slides Markdown file" : "Markdown file";
-  if (type === "dashboard") {
-    const stat = await lstat(full);
-    if (stat.isSymbolicLink() || !stat.isFile()) throw new CliError("page upload: --dashboard must be a regular JSON file");
-    if (stat.size > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
-  }
-  const bytes = new Uint8Array(await readFile(full));
+  const bytes = new Uint8Array(await readFile(filePath));
   if (bytes.byteLength === 0) throw new CliError(`page upload: ${label} is empty`);
   if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
   if (type === "dashboard") {
@@ -75,7 +69,7 @@ async function uploadDocBackedFile(
     if (!parsed.ok) throw new CliError(`page upload: invalid dashboard JSON: ${parsed.error}`);
   }
   const ext = type === "dashboard" ? ".json" : ".md";
-  const base = basename(full);
+  const base = basename(filePath);
   const filename = base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
   const contentType = type === "dashboard" ? "application/json" : "text/markdown";
   const uploaded = await api.attachmentUpload({
@@ -325,14 +319,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages and --slides decks (PNG, JPEG or WebP, max 2 MiB; auto-captured when omitted; preserved on --id update when omitted)")
     .addHelpText(
       "after",
-      [
-        "",
-        "Dashboard JSON (--dashboard <file.json>, strict keys; rows align with columns):",
-        "  { description?, datasets: { <k>: { columns: [{ key, label, type?, currency?, decimals?, unit? }], rows, sources?, asOf? } },",
-        "    filters?: [{ id, label, type?: select|search, field?, default? }], widgets: [...] }",
-        "  widget types: metric (compareBy?) | bar | area | line | pie | progress | table | text (span?: 3|4|6|12)",
-        "  update live data/layout via `page write --id <id> --if-match <etag> --file <dashboard.json>`",
-      ].join("\n"),
+      "\nDashboard JSON (--dashboard): { description?, datasets: { <k>: { columns, rows, asOf? } }, filters?, widgets }."
+        + " Update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
     )
     .action(async function (this: Command) {
       const opts = this.opts();

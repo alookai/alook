@@ -163,7 +163,7 @@ describe("thin edge Worker runtime", () => {
     expect(ok.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await ok.text()).toContain("dashboard")
 
-    for (const badPath of ["/d/short", "/d/bad.token", "/d/foo%2Fbar", `/d/${"a".repeat(65)}`]) {
+    for (const badPath of ["/d/short", `/d/${"a".repeat(42)}`, `/d/${"a".repeat(44)}`, "/d/bad.token", "/d/foo%2Fbar"]) {
       const bad = await handler.fetch!(new Request(`https://alook.ai${badPath}`), { ASSETS: assets }, {} as ExecutionContext)
       expect(bad.status).toBe(404)
     }

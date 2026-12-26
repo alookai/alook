@@ -816,9 +816,7 @@
       "application": "Web",
       "candidates": [
         "DashboardShellClient",
-        "PublicDashboardHttpError",
-        "PublicDashboardInner",
-        "PublicDashboardPayloadSchema"
+        "PublicDashboardInner"
       ],
       "kind": "composition",
       "examples": [
@@ -5233,6 +5231,7 @@
       "application": "Web",
       "candidates": [
         "DashboardCardPreview",
+        "DocExcerptPreview",
         "DocFallbackSvg",
         "Icon",
         "MessageOpenArtifactCard",
@@ -5254,6 +5253,7 @@
       "source": "src/web/src/components/community/messages/media/open-artifact-lazy.tsx",
       "application": "Web",
       "candidates": [
+        "LazyAlookDashboardSheetSurface",
         "LazyOpenArtifactSheet"
       ],
       "kind": "composition",
@@ -5876,35 +5876,19 @@
       "examples": [
         {
           "story": "web-business-live-dashboard--product-pulse",
-          "region": "Sheet surface wrapper mounting AlookDashboardView with live page state sync and corner actions"
+          "region": "Sheet surface wrapper mounting AlookDashboardView with 10s ETag polling and corner actions"
         }
       ],
-      "reason": "AlookDashboardSheetSurface wraps AlookDashboardView with doc loading, live WS state merging, and sheet corner controls for type=dashboard pages."
-    },
-    {
-      "source": "src/web/src/components/community/pages/alook-dashboard-sheet-lazy.tsx",
-      "application": "Web",
-      "candidates": [
-        "LazyAlookDashboardSheetSurface"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-live-dashboard--product-pulse",
-          "region": "Preloadable lazy loader wrapper for the Live Dashboard sheet surface"
-        }
-      ],
-      "reason": "Thin dynamic-import wrapper around AlookDashboardSheetSurface with no standalone UI surface."
+      "reason": "AlookDashboardSheetSurface wraps AlookDashboardView with conditional R2 ETag polling and sheet corner controls for type=dashboard pages."
     },
     {
       "source": "src/web/src/components/community/pages/alook-dashboard-view.tsx",
       "application": "Web",
       "candidates": [
         "AlookDashboardView",
+        "CartesianChartBody",
         "DashboardBody",
-        "DashboardChartBody",
-        "DashboardProgressList",
-        "DashboardProvenance",
+        "DashboardSurfaceState",
         "Icon",
         "MetricCard",
         "PieDonutChart",

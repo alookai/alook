@@ -1,6 +1,11 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
-import { headDocMetadataFromR2, matchesIfNoneMatch, readDocFromR2 } from "@alook/shared/doc-storage"
+import {
+  buildDashboardCompositeEtag,
+  headDocMetadataFromR2,
+  matchesIfNoneMatch,
+  readDocFromR2,
+} from "@alook/shared/doc-storage"
 import { Hono } from "hono"
 import { getDb, getPrimaryDb } from "../services/db"
 import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
@@ -16,6 +21,7 @@ const PUBLIC_VIEWER_HEADERS = {
 const PUBLIC_DASHBOARD_HEADERS = {
   "Cache-Control": "private, no-cache",
   "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
   "X-Robots-Tag": "noindex, nofollow",
 }
 
@@ -36,7 +42,7 @@ export const publicPagesRoutes = new Hono<AppEnv>()
     const parsed = AlookPagePublicTokenSchema.safeParse(c.req.param("token"))
     if (!parsed.success) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
     const rateKey = `public-ip:${await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))}`
-    const rate = await checkRateLimit(c.env, "community:publicPageOpen", rateKey)
+    const rate = await checkRateLimit(c.env, "community:publicDashboardPoll", rateKey)
     if (!rate.allowed) {
       return Response.json(
         { error: "Too many requests" },
@@ -51,21 +57,21 @@ export const publicPagesRoutes = new Hono<AppEnv>()
     if (!c.env.COMMUNITY_MEDIA) {
       return Response.json({ error: "Dashboard storage unavailable" }, { status: 503, headers: PUBLIC_VIEWER_HEADERS })
     }
-    const head = await headDocMetadataFromR2(c.env, page.id)
-    if (!head) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
-    if (matchesIfNoneMatch(c.req.header("if-none-match"), head.etag)) {
-      return new Response(null, { status: 304, headers: { ...PUBLIC_DASHBOARD_HEADERS, ETag: `"${head.etag}"` } })
+    const ifNoneMatch = c.req.header("if-none-match")
+    if (ifNoneMatch) {
+      const head = await headDocMetadataFromR2(c.env, page.id)
+      if (!head) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
+      const headEtag = buildDashboardCompositeEtag(head.etag, page.title)
+      if (matchesIfNoneMatch(ifNoneMatch, headEtag)) {
+        return new Response(null, { status: 304, headers: { ...PUBLIC_DASHBOARD_HEADERS, ETag: `"${headEtag}"` } })
+      }
     }
     const stored = await readDocFromR2(c.env, page.id)
     if (!stored) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
+    const etag = buildDashboardCompositeEtag(stored.etag, page.title)
     return Response.json(
-      {
-        title: page.title,
-        markdown: stored.markdown,
-        updatedAt: stored.updatedAt ?? page.createdAt,
-        etag: stored.etag,
-      },
-      { headers: { ...PUBLIC_DASHBOARD_HEADERS, ETag: `"${stored.etag}"` } },
+      { title: page.title, markdown: stored.markdown, updatedAt: stored.updatedAt ?? page.createdAt, etag },
+      { headers: { ...PUBLIC_DASHBOARD_HEADERS, ETag: `"${etag}"` } },
     )
   })
   .post("/:token/viewer-token", async (c) => {

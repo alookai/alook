@@ -255,16 +255,6 @@
   background: linear-gradient(to bottom, transparent, var(--background));
 }
 
-.dashTileLabel {
-  font-size: 9.5px;
-  line-height: 1.2;
-}
-
-.dashTileDelta {
-  font-size: 9px;
-  line-height: 1;
-}
-
 .dashTonePos {
   background: color-mix(in oklab, var(--approval-pass) 12%, transparent);
   color: var(--approval-pass);
@@ -273,14 +263,6 @@
 .dashToneNeg {
   background: color-mix(in oklab, var(--destructive) 12%, transparent);
   color: var(--destructive);
-}
-
-.dashPreview {
-  padding: 0.625rem;
-}
-
-.dashGrid {
-  align-content: center;
 }
 
 .footer {

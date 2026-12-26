@@ -267,13 +267,22 @@ export function classifyPageViewerError(error: unknown): {
 
 export async function fetchDocContent(
   pageId: string,
-  options?: { signal?: AbortSignal; sourceMessageId?: string },
+  options?: { signal?: AbortSignal; sourceMessageId?: string; ifNoneMatch?: string; fallback?: AlookDocPayload },
 ): Promise<AlookDocPayload> {
-  const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(options?.sourceMessageId)}`,
-    { method: "GET", signal: options?.signal },
-  )
-  return AlookDocPayloadSchema.parse(data)
+  const etag = options?.ifNoneMatch?.trim()
+  const headers = etag
+    ? { "If-None-Match": etag.startsWith('"') || etag.startsWith('W/"') ? etag : `"${etag}"` }
+    : undefined
+  try {
+    const data = await apiFetch<unknown>(
+      `/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(options?.sourceMessageId)}`,
+      { method: "GET", ...(headers ? { headers } : {}), signal: options?.signal },
+    )
+    return AlookDocPayloadSchema.parse(data)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 304 && options?.fallback) return options.fallback
+    throw err
+  }
 }
 
 export async function saveDocContent(
