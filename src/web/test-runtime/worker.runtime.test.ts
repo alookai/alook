@@ -115,9 +115,11 @@ describe("Web thin edge Worker workerd runtime", () => {
     const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
     await runtimeEnv.COMMUNITY_MEDIA!.put(r2Key, bytes, { httpMetadata: { contentType: "video/mp4" } })
     const cacheUrl = `https://alook.ai/__media-edge-cache/v1/${mediaEdgeCacheNamespace(secret)}/${r2Key}`
-    const blockedCache = await worker.fetch(new Request(cacheUrl))
-    expect(blockedCache.status).toBe(404)
-    expect(blockedCache.headers.get("Cache-Control")).toBe("no-store")
+    for (const blockedUrl of ["https://alook.ai/__media-edge-cache", cacheUrl]) {
+      const blocked = await worker.fetch(new Request(blockedUrl))
+      expect(blocked.status).toBe(404)
+      expect(blocked.headers.get("Cache-Control")).toBe("no-store")
+    }
 
     const nowSec = Math.floor(Date.now() / 1000)
     const signedPath = signMediaEdgeUrl({

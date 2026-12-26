@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer"
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import {
-  isSafeInlineEdgeContentType, isValidMediaEdgeKey, MEDIA_EDGE_TIERS,
+  isSafeInlineEdgeContentType, isValidMediaEdgeKey, MEDIA_EDGE_BUCKET_SEC,
   normalizeMediaContentType, parseMediaEdgePath, type MediaEdgeKind, type MediaEdgeTier,
 } from "./media-edge-url"
 
@@ -12,8 +12,7 @@ const MAX_PAYLOAD_B64_LEN = 512
 const SIG_BYTES = 32
 const SIG_B64_LEN = 43
 const ID_SEGMENT_RE = /^[A-Za-z0-9_-]{1,64}$/
-const MAX_TTL_SEC = MEDIA_EDGE_TIERS.public.maxTtlSec
-type PayloadWire = { k: string, ct: string, sz?: number, e: number, t: number }
+type PayloadWire = { k: string, ct: string, sz?: number, e: number }
 export type SignMediaEdgeInput = {
   channelId: string, attachmentId: string, kind: MediaEdgeKind
   r2Key: string, contentType: string, size?: number | null, tier: MediaEdgeTier
@@ -21,7 +20,7 @@ export type SignMediaEdgeInput = {
 export type VerifyMediaEdgeResult =
   | {
       ok: true, channelId: string, attachmentId: string, kind: MediaEdgeKind, r2Key: string
-      contentType: string, size: number | null, expiresAtSec: number, ttlSec: number, remainingSec: number
+      contentType: string, size: number | null, expiresAtSec: number, remainingSec: number
     }
   | { ok: false, status: 403, reason: "invalid" | "expired" }
 const INVALID: VerifyMediaEdgeResult = { ok: false, status: 403, reason: "invalid" }
@@ -36,7 +35,7 @@ export function mediaEdgeCacheNamespace(secret: string): string {
 }
 
 export function computeMediaEdgeBucketExpiry(tier: MediaEdgeTier, nowSec: number): number {
-  const { bucketSec } = MEDIA_EDGE_TIERS[tier]
+  const bucketSec = MEDIA_EDGE_BUCKET_SEC[tier]
   return (Math.floor(nowSec / bucketSec) + 2) * bucketSec
 }
 
@@ -51,7 +50,7 @@ export function signMediaEdgeUrl(
   if (input.size != null && (!Number.isSafeInteger(input.size) || input.size < 0)) return null
   const payload: PayloadWire = {
     k: input.r2Key, ct, ...(input.size != null ? { sz: input.size } : {}),
-    e: computeMediaEdgeBucketExpiry(input.tier, nowSec), t: MEDIA_EDGE_TIERS[input.tier].maxTtlSec,
+    e: computeMediaEdgeBucketExpiry(input.tier, nowSec),
   }
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
   const sigB64 = hmacDigest(secret, input.channelId, input.attachmentId, input.kind, payloadB64).toString("base64url")
@@ -82,8 +81,7 @@ export function verifyMediaEdgePathname(
   if (
     typeof p.k !== "string" || !isValidMediaEdgeKey(parts.kind, p.k)
     || typeof p.ct !== "string" || !isSafeInlineEdgeContentType(p.ct)
-    || typeof p.e !== "number" || !Number.isSafeInteger(p.e) || p.e <= 0
-    || typeof p.t !== "number" || !Number.isSafeInteger(p.t) || p.t <= 0 || p.t > MAX_TTL_SEC || !validSize
+    || typeof p.e !== "number" || !Number.isSafeInteger(p.e) || p.e <= 0 || !validSize
   ) {
     return INVALID
   }
@@ -91,6 +89,6 @@ export function verifyMediaEdgePathname(
   return {
     ok: true, channelId: parts.channelId, attachmentId: parts.attachmentId, kind: parts.kind,
     r2Key: p.k, contentType: p.ct, size: p.sz ?? null,
-    expiresAtSec: p.e, ttlSec: p.t, remainingSec: Math.max(1, p.e - nowSec),
+    expiresAtSec: p.e, remainingSec: Math.max(1, p.e - nowSec),
   }
 }

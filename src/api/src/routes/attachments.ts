@@ -114,7 +114,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
 
       let knownSize = row.size
       const needsHeadSize =
-        Boolean(requestedRange) && (!Number.isSafeInteger(knownSize) || (knownSize ?? -1) < 0)
+        Boolean(requestedRange) && (!Number.isSafeInteger(knownSize) || (knownSize ?? 0) <= 0)
       if (needsHeadSize) {
         const metadata = await withR2Retry(() => c.env.COMMUNITY_MEDIA.head(row.r2Key), {
           op: "head",
@@ -237,7 +237,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       const contentType = resolveMediaContentType(row.filename, storedContentType) ?? storedContentType
 
       if (actor.kind === "bot") {
-        const size = row.size ?? obj.size
+        const size = row.size && row.size > 0 ? row.size : obj.size
         const headers: Record<string, string> = {
           "Content-Type": contentType,
           "X-Content-Type-Options": "nosniff",
@@ -265,7 +265,7 @@ export const attachmentsRoutes = new Hono<AppEnv>()
 
       const isImage = isInlineAttachmentContentType(contentType)
       const isMedia = contentType.startsWith("audio/") || contentType.startsWith("video/")
-      const size = knownSize ?? row.size ?? obj.size
+      const size = knownSize && knownSize > 0 ? knownSize : obj.size
       const headers: Record<string, string> = {
         "Content-Type": contentType,
         "X-Content-Type-Options": "nosniff",

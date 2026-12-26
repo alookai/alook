@@ -874,5 +874,22 @@ describe("video attachment", () => {
     )
     expect(cardView.container.querySelector("video")).toBe(playingVideo)
     expect(playingVideo.getAttribute("src")).toBe(urlA)
+
+    // 3) onError firing BEFORE stale first play() promise rejects ignores stale rejection without error state
+    let rejectFirstPlay!: (reason?: unknown) => void
+    play.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirstPlay = reject }))
+    const raceView = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "race.mp4", url: urlA }} />)
+    mounted.push(raceView)
+    const raceVideo = raceView.container.querySelector("video")!
+    await act(async () => fireEvent.click(raceView.getByRole("button", { name: "Play video race.mp4" })))
+    await act(async () => { fireEvent.error(raceVideo) })
+    expect(raceVideo.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v-signed")
+    errSpy.mockClear()
+    await act(async () => {
+      rejectFirstPlay(new DOMException("403", "NotSupportedError"))
+      await Promise.resolve()
+    })
+    expect(raceView.container.querySelector('[role="alert"]')).toBeNull()
+    expect(errSpy).not.toHaveBeenCalled()
   })
 })

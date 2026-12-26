@@ -190,6 +190,11 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   }
   const fallbackVideoUrl = mediaEdgeFallbackUrl(sessionUrl)
   const fallbackAttemptedRef = useRef(false)
+  const playGenRef = useRef(0)
+  const activeMediaSrc = useCallback(
+    () => (fallbackAttemptedRef.current && fallbackVideoUrl ? fallbackVideoUrl : sessionUrl),
+    [fallbackVideoUrl, sessionUrl],
+  )
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(() => (
     attachment.width && attachment.height && attachment.width > 0 && attachment.height > 0
       ? { width: attachment.width, height: attachment.height }
@@ -352,8 +357,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   }, [posterSurface])
 
   const swapToEdgeFallback = useCallback((media: HTMLVideoElement) => {
-    if (!fallbackVideoUrl || media.getAttribute("src") === fallbackVideoUrl) return false
-    if (fallbackAttemptedRef.current) return true
+    if (!fallbackVideoUrl || fallbackAttemptedRef.current || media.getAttribute("src") === fallbackVideoUrl) return false
     fallbackAttemptedRef.current = true
     if (metrics.current.plays === 0) metrics.current.ttffDone = false
     metrics.current.errDone = false
@@ -371,9 +375,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     m.errDone = false
     setActivated(true)
     setError(null)
-    if (!playing.getAttribute("src")) {
-      playing.setAttribute("src", fallbackAttemptedRef.current && fallbackVideoUrl ? fallbackVideoUrl : sessionUrl)
-    }
+    if (!playing.getAttribute("src")) playing.setAttribute("src", activeMediaSrc())
     if (!m.ttffDone) {
       m.playStart = startedAt
       m.stopFrame?.()
@@ -384,32 +386,32 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
         trackVideoOp("video.playback", "player", expandedRef.current ? "dialog" : "inline", "ok")
       })
     }
-    const onPlayReject = (reason: unknown) => {
-      if (currentVideo.current !== playing) return
-      const blocked = reason instanceof DOMException && reason.name === "NotAllowedError"
-      const aborted = reason instanceof DOMException && reason.name === "AbortError"
-      if (!blocked && !aborted && swapToEdgeFallback(playing)) {
-        void playing.play().catch(onPlayReject)
-        return
-      }
-      setError(blocked ? "Playback was blocked — try again" : "Couldn’t play this file")
-      if (!blocked && !aborted) reportPlayError(playing)
+    const runPlay = (gen: number) => {
+      void playing.play().catch((reason: unknown) => {
+        if (currentVideo.current !== playing || playGenRef.current !== gen) return
+        const blocked = reason instanceof DOMException && reason.name === "NotAllowedError"
+        const aborted = reason instanceof DOMException && reason.name === "AbortError"
+        if (!blocked && !aborted && swapToEdgeFallback(playing)) {
+          runPlay(++playGenRef.current)
+          return
+        }
+        setError(blocked ? "Playback was blocked — try again" : "Couldn’t play this file")
+        if (!blocked && !aborted) reportPlayError(playing)
+      })
     }
-    void playing.play().catch(onPlayReject)
-  }, [fallbackVideoUrl, posterSurface, reportPlayError, sessionUrl, swapToEdgeFallback])
+    runPlay(++playGenRef.current)
+  }, [activeMediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
 
   useLayoutEffect(() => {
     if (!video) return
     const m = metrics.current
-    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) {
-      video.setAttribute("src", fallbackAttemptedRef.current && fallbackVideoUrl ? fallbackVideoUrl : sessionUrl)
-    }
+    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) video.setAttribute("src", activeMediaSrc())
     return () => {
       m.stopFrame?.()
       m.stopFrame = null
       detachVideoElement(video)
     }
-  }, [fallbackVideoUrl, sessionUrl, video])
+  }, [activeMediaSrc, video])
 
   useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback)
 
@@ -531,9 +533,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       disabled={contextMenuDisabled}
       onOpen={() => {
         expandedRef.current = true
-        if (video && !video.getAttribute("src")) {
-          video.setAttribute("src", fallbackAttemptedRef.current && fallbackVideoUrl ? fallbackVideoUrl : sessionUrl)
-        }
+        if (video && !video.getAttribute("src")) video.setAttribute("src", activeMediaSrc())
         setExpanded(true)
       }}
       onDownload={() => { void download.start() }}

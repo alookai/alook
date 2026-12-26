@@ -2,6 +2,7 @@ import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/sha
 import {
   matchesHttpIfNoneMatch,
   matchesHttpIfRangeEtag,
+  normalizeMediaContentType,
   parseMediaByteRange,
 } from "@alook/shared/media-edge-url"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
@@ -39,8 +40,7 @@ export function isInlineAttachmentContentType(contentType: string | null | undef
 }
 
 export function isVideoContentType(contentType: string | null | undefined): boolean {
-  const normalized = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-  return normalized.startsWith("video/")
+  return normalizeMediaContentType(contentType).startsWith("video/")
 }
 
 function hasIsoBmffFtypMagic(bytes: Uint8Array): boolean {
@@ -71,7 +71,7 @@ export function sniffVideoContentType(
   headerBytes: Uint8Array,
   declaredContentType?: string | null,
 ): string | null {
-  const normalized = declaredContentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  const normalized = normalizeMediaContentType(declaredContentType)
   if (normalized.startsWith("video/")) return normalized
   if (!GENERIC_CONTENT_TYPES.has(normalized)) return null
 
@@ -90,7 +90,7 @@ export function resolveMediaContentType(
   filename: string,
   contentType?: string | null,
 ): string | null {
-  const normalizedType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  const normalizedType = normalizeMediaContentType(contentType)
   if (normalizedType.startsWith("audio/") || normalizedType.startsWith("video/")) {
     return normalizedType
   }

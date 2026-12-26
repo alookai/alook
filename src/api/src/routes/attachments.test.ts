@@ -255,6 +255,13 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(m.r2Head).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
     expect(resHead.headers.get("Content-Range")).toBe("bytes 4-6/10")
     expect(resHead.headers.get("ETag")).toBe('"etag-mov"')
+
+    m.getReadableAttachmentById.mockResolvedValue(
+      persistedRow({ filename: "clip.mov", contentType: "video/quicktime", size: 0 }),
+    )
+    m.r2Head.mockResolvedValueOnce({ size: 10, httpEtag: '"etag-mov"' })
+    m.r2Get.mockResolvedValueOnce(r2Object({ httpEtag: '"etag-mov"', arrayBuffer: rangeArrayBuffer }, bytes.slice(4, 7)))
+    expect((await humanGet("c1/attachments/att_1", { Range: "bytes=4-6" })).status).toBe(206)
   })
 
   it("queries read replica first on GET attachment & thumbnail and falls back to primary on miss", async () => {

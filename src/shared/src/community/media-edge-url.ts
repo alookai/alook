@@ -8,10 +8,8 @@ const MEDIA_EDGE_PATH_RE =
 
 export type MediaEdgeTier = "dm" | "private" | "public"
 export type MediaEdgeKind = "file" | "thumb"
-export const MEDIA_EDGE_TIERS: Readonly<Record<MediaEdgeTier, { readonly bucketSec: number, readonly maxTtlSec: number }>> = {
-  dm: { bucketSec: 15 * 60, maxTtlSec: 30 * 60 },
-  private: { bucketSec: 30 * 60, maxTtlSec: 60 * 60 },
-  public: { bucketSec: 3 * 60 * 60, maxTtlSec: 6 * 60 * 60 },
+export const MEDIA_EDGE_BUCKET_SEC: Readonly<Record<MediaEdgeTier, number>> = {
+  dm: 15 * 60, private: 30 * 60, public: 3 * 60 * 60,
 }
 export const SAFE_THUMBNAIL_MEDIA_EDGE_TYPES: ReadonlySet<string> = new Set(["image/jpeg", "image/png", "image/webp"])
 export const SAFE_INLINE_MEDIA_EDGE_TYPES: ReadonlySet<string> = new Set([

@@ -39,28 +39,21 @@ describe("media-edge-token & media-edge-url", () => {
 
     expect(verifyMediaEdgePathname(url, SECRET, 2500)).toEqual({
       ok: true, channelId: "ch_1", attachmentId: "att_1", kind: "file", r2Key: FILE_KEY,
-      contentType: "video/mp4", size: 12345, expiresAtSec: 5400, ttlSec: 3600, remainingSec: 2900,
+      contentType: "video/mp4", size: 12345, expiresAtSec: 5400, remainingSec: 2900,
     })
     expect(verifyMediaEdgePathname(url, SECRET, 5400)).toEqual({ ok: false, status: 403, reason: "expired" })
     const bads = [
-      [url, "other-secret-that-is-long-enough"],
-      [url.replace("/ch_1/", "/ch_2/"), SECRET],
-      [url.replace("/file/", "/thumb/"), SECRET],
-      [`${url.slice(0, -1)}${url.endsWith("a") ? "b" : "a"}`, SECRET],
-      [`${url}A`, SECRET],
-      ["/media/v1/not-valid", SECRET],
+      [url, "other-secret-that-is-long-enough"], [url.replace("/ch_1/", "/ch_2/"), SECRET],
+      [url.replace("/file/", "/thumb/"), SECRET], [`${url.slice(0, -1)}${url.endsWith("a") ? "b" : "a"}`, SECRET],
+      [`${url}A`, SECRET], ["/media/v1/not-valid", SECRET],
     ] as const
-    for (const [path, sec] of bads) {
-      expect(verifyMediaEdgePathname(path, sec, 2500)).toEqual({ ok: false, status: 403, reason: "invalid" })
-    }
+    for (const [path, sec] of bads) expect(verifyMediaEdgePathname(path, sec, 2500)).toEqual({ ok: false, status: 403, reason: "invalid" })
   })
 
   it("binds file/thumb R2 key prefixes bidirectionally and enforces safe inline MIMEs", () => {
     const badKeys: Array<["file" | "thumb", string]> = [
-      ["file", THUMB_KEY], ["thumb", FILE_KEY],
-      ["file", `docs/sha256/${SHA}`], ["file", `page-covers/sha256/${SHA}`],
-      ["file", `ephemeral-transfer/sha256/${SHA}`], ["file", "attachments/ch-1/file.mp4"],
-      ["file", `attachments/sha256/${"a".repeat(63)}`],
+      ["file", THUMB_KEY], ["thumb", FILE_KEY], ["file", `docs/sha256/${SHA}`], ["file", `page-covers/sha256/${SHA}`],
+      ["file", `ephemeral-transfer/sha256/${SHA}`], ["file", "attachments/ch-1/file.mp4"], ["file", `attachments/sha256/${"a".repeat(63)}`],
     ]
     for (const [kind, r2Key] of badKeys) {
       expect(signMediaEdgeUrl({

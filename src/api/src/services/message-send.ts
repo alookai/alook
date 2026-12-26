@@ -188,6 +188,7 @@ export async function handleHumanSend(
   }
 
   const target = resolved.value.target
+  const mediaEdge = resolveMediaEdgeContext(env.MEDIA_SIGNING_SECRET, { kind: "human" }, resolved.value.access)
   if (clientNonce?.startsWith("srv:")) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
@@ -323,7 +324,6 @@ export async function handleHumanSend(
         .then(Boolean)
       return verifyHumanMachinePromise
     }
-    const mediaEdge = resolveMediaEdgeContext(env.MEDIA_SIGNING_SECRET, { kind: "human" }, resolved.value.access)
     const [mapped, localWakes, replyMapped, replyLocalWakes] = await Promise.all([
       mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract, {
         hasAttachments: created.deduped === true,
@@ -444,7 +444,6 @@ export async function handleHumanSend(
         channelId: target.channelId,
         clientNonce,
       })
-  const mediaEdge = resolveMediaEdgeContext(env.MEDIA_SIGNING_SECRET, { kind: "human" }, resolved.value.access)
   if (replay) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited

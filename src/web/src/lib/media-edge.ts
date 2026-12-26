@@ -24,8 +24,7 @@ function clientHeaders(
   body?: { contentType: string, contentLength: number | null, contentRange: string | null },
 ): Headers {
   return new Headers({
-    "Cache-Control": `private, max-age=${remainingSec}, immutable`,
-    "Server-Timing": `edge-cache;desc=${cacheState}`,
+    "Cache-Control": `private, max-age=${remainingSec}, immutable`, "Server-Timing": `edge-cache;desc=${cacheState}`,
     ...SEC_HDRS, ...(etag ? { ETag: etag } : {}),
     ...(body ? {
       "Content-Type": body.contentType, "Content-Disposition": "inline",
@@ -35,16 +34,21 @@ function clientHeaders(
     } : {}),
   })
 }
-
-const popCacheHeaders = (contentType: string, size: number, etag: string | null): Headers => new Headers({
-  "Content-Type": contentType, "Content-Length": String(size), "Accept-Ranges": "bytes",
-  "Cache-Control": POP_CACHE_CONTROL, ...(etag ? { ETag: etag } : {}),
-})
 const notModified = (remainingSec: number, etag: string | null, cacheState: "hit" | "miss"): Response =>
   new Response(null, { status: 304, headers: clientHeaders(remainingSec, etag, cacheState) })
 const resolveServedMime = (verified: VerifiedEdgeToken, rawMime: string | null | undefined): string => {
   const norm = normalizeMediaContentType(rawMime)
   return verified.kind === "thumb" && SAFE_THUMBNAIL_MEDIA_EDGE_TYPES.has(norm) ? norm : verified.contentType
+}
+async function putPopCache(
+  cache: Cache, cacheKey: Request, body: ReadableStream<Uint8Array>, contentType: string, size: number, etag: string | null,
+): Promise<void> {
+  const headers = {
+    "Content-Type": contentType, "Content-Length": String(size), "Accept-Ranges": "bytes",
+    "Cache-Control": POP_CACHE_CONTROL, ...(etag ? { ETag: etag } : {}),
+  }
+  const edgeRes = new Response(body, { status: 200, headers })
+  await cache.put(cacheKey, edgeRes).catch(async () => { await edgeRes.body?.cancel().catch(() => undefined) })
 }
 
 function scheduleBackgroundFill(
@@ -62,8 +66,7 @@ function scheduleBackgroundFill(
         return
       }
       const ct = resolveServedMime(verified, full.httpMetadata?.contentType ?? contentType)
-      const edgeRes = new Response(full.body, { status: 200, headers: popCacheHeaders(ct, full.size, full.httpEtag ?? null) })
-      await cache.put(cacheKey, edgeRes).catch(async () => { await edgeRes.body?.cancel().catch(() => undefined) })
+      await putPopCache(cache, cacheKey, full.body, ct, full.size, full.httpEtag ?? null)
     } catch {
       // Best-effort PoP cache warming must never fail the live request.
     } finally {
@@ -167,13 +170,11 @@ export async function handleMediaEdgeRequest(
   if (isHead || !("body" in obj)) return new Response(null, { status, headers })
   if (cache && ctx && totalSize > 0 && totalSize <= MAX_ATTACHMENT_SIZE_BYTES) {
     const cacheKey = new Request(canonicalUrl, { method: "GET" })
-    if (status === 200 && totalSize <= TEE_CACHE_MAX_BYTES && !inFlightEdgeFills.has(verified.r2Key)) {
+    if (status === 200 && obj.size > 0 && obj.size <= TEE_CACHE_MAX_BYTES && !inFlightEdgeFills.has(verified.r2Key)) {
       const [clientBody, cacheBody] = obj.body.tee()
       inFlightEdgeFills.add(verified.r2Key)
-      const edgeRes = new Response(cacheBody, { status: 200, headers: popCacheHeaders(resolvedCt, totalSize, obj.httpEtag ?? null) })
       ctx.waitUntil(
-        cache.put(cacheKey, edgeRes)
-          .catch(async () => { await edgeRes.body?.cancel().catch(() => undefined) })
+        putPopCache(cache, cacheKey, cacheBody, resolvedCt, obj.size, obj.httpEtag ?? null)
           .finally(() => { inFlightEdgeFills.delete(verified.r2Key) }),
       )
       return new Response(clientBody, { status, headers })
