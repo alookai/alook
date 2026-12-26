@@ -886,7 +886,7 @@ describe("GET /p/:token public share route", () => {
     expect(res.headers.get("etag")).toBe('"dash_etag_1:v4"')
     expect(res.headers.get("referrer-policy")).toBe("no-referrer")
     expect(res.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     )
     const html = await res.text()
     expect(html).not.toContain("<script")

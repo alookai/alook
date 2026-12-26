@@ -186,7 +186,7 @@ export async function writeDocToR2(
     if (!parsed.ok) {
       return { ok: false, status: 400, error: parsed.error }
     }
-    resolvedTitle = input.title.trim() || "Untitled dashboard"
+    resolvedTitle = (input.title.trim() || "Untitled dashboard").slice(0, 256)
     excerpt = encodeDashboardCardExcerpt(parsed.data)
   } else {
     resolvedTitle = input.title.trim() || deriveDocTitle(input.markdown)

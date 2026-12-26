@@ -215,7 +215,11 @@ function DashboardBody({
     () => filterDashboardDatasets(content.datasets, content.filters, filterState),
     [content.datasets, content.filters, filterState],
   )
-  const hasActiveFilters = (content.filters ?? []).some((f) => (filterState[f.id] ?? "") !== (defaults[f.id] ?? ""))
+  const hasActiveFilters = (content.filters ?? []).some((f) => {
+    const cur = Object.hasOwn(filterState, f.id) ? filterState[f.id]! : ""
+    const def = Object.hasOwn(defaults, f.id) ? defaults[f.id]! : ""
+    return cur !== def
+  })
   const freshness = liveUpdatedLabel ?? Object.values(content.datasets).find((d) => d.asOf)?.asOf
   const [titleLead, titleAccent] = splitAccentTitle(title)
   const updateFilter = (id: string, val: string, kind: DashboardFilterChangeKind) => {
@@ -257,7 +261,9 @@ function DashboardBody({
         {content.filters?.length ? (
           <div className="flex flex-wrap items-center gap-3" role="search" aria-label="Dashboard filters">
             {content.filters.map((f) => {
-              const val = filterState[f.id] ?? (f.type === "search" ? "" : DASHBOARD_FILTER_ALL)
+              const val = Object.hasOwn(filterState, f.id)
+                ? filterState[f.id]!
+                : (f.type === "search" ? "" : DASHBOARD_FILTER_ALL)
               if (f.type === "search") {
                 return (
                   <div key={f.id} className="relative min-w-0 flex-1 basis-48 sm:max-w-64">

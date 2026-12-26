@@ -118,6 +118,11 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
   it("initializes, discovers options, filters rows, and distinguishes real 'all' values", () => {
     expect(initialDashboardFilters(BASE.filters)).toEqual({ region: DASHBOARD_FILTER_ALL, q: "" });
     expect(getDashboardFilterOptions(BASE.datasets, "region")).toEqual(["EU", "NA"]);
+    const many = {
+      columns: [{ key: "tag", label: "Tag", type: "text" as const }],
+      rows: Array.from({ length: 260 }, (_, i) => [`tag-${String(i).padStart(3, "0")}`]),
+    };
+    expect(getDashboardFilterOptions({ many }, "tag")).toHaveLength(200);
     const ds = BASE.datasets.sales!;
     const filt = (filters: DashboardContent["filters"], state: Record<string, string>) =>
       filterDashboardDatasets({ sales: ds }, filters, state).sales;

@@ -31,7 +31,7 @@ const MAX_SSR_HTML_CHARS = 512 * 1024
 const TRUNCATION_NOTE = '<p class="dash-empty">Dashboard output truncated to fit public view.</p>'
 
 const PUBLIC_DASHBOARD_CSP = [
-  "default-src 'none'", "style-src 'unsafe-inline'", "img-src data:",
+  "default-src 'none'", "style-src 'unsafe-inline'",
   "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
 ].join("; ")
 

@@ -4,7 +4,7 @@ import { ALOOK_DOC_EXCERPT_MAX_CHARS, ALOOK_PAGE_SEND_MAX_CHARS } from "./page";
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const LIMITS = {
   datasets: 20, cols: 50, rows: 5_000, widgets: 40, filters: 12,
-  sources: 20, series: 20, categories: 200, tableDefaultRows: 200, tableMaxRows: 500,
+  sources: 20, series: 20, categories: 200, filterOptions: 200, tableDefaultRows: 200, tableMaxRows: 500,
 } as const;
 const TABLE_COLLATOR = new Intl.Collator("en-US");
 
@@ -252,7 +252,7 @@ export function getDashboardFilterOptions(datasets: Record<string, DashboardData
       if (row[idx] !== null && row[idx] !== undefined && String(row[idx]).trim()) set.add(String(row[idx]));
     }
   }
-  return [...set].sort((a, b) => TABLE_COLLATOR.compare(a, b));
+  return [...set].sort((a, b) => TABLE_COLLATOR.compare(a, b)).slice(0, LIMITS.filterOptions);
 }
 
 function filterDashboardRows(
