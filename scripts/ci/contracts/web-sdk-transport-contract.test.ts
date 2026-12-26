@@ -11,6 +11,7 @@ describe("web-sdk-transport-contract", () => {
     expect(report.scannedFileCount).toBeGreaterThan(200)
     expect(report.violations).toEqual([])
     expect([...WEB_SDK_EXEMPT_FILES].sort()).toEqual([
+      "src/web/src/lib/alook-sdk-keepalive.ts",
       "src/web/src/lib/alook-sdk.ts",
       "src/web/src/lib/api/client.ts",
     ])
@@ -94,8 +95,23 @@ describe("web-sdk-transport-contract", () => {
         "export const x = () => apiFetch(u.a)",
       ].join("\n"),
       "src/web/src/lib/b14.ts": 'export const x = () => fetch("/api/" + "community" + "/servers")',
+      "src/web/src/lib/b15.ts": [
+        "const { transport: { get } } = webSdk",
+        'export const x = () => get("/api/community/servers")',
+      ].join("\n"),
+      "src/web/src/lib/b16.ts": [
+        'const path = "/api/community/servers"',
+        "const u = { path }",
+        "export const x = () => apiFetch(u.path)",
+      ].join("\n"),
+      "src/web/src/lib/b17.ts": [
+        "const a = (u: string) => b(u)",
+        "const b = (u: string) => apiFetch(u)",
+        'export const x = () => a("/api/community/servers")',
+      ].join("\n"),
+      "src/web/src/lib/b18.ts": 'export const x = () => Reflect.apply(fetch, globalThis, ["/api/community/servers"])',
     })
-    for (const name of ["b10.ts", "b11.ts", "b12.ts", "b13.ts", "b14.ts"]) {
+    for (const name of ["b10.ts", "b11.ts", "b12.ts", "b13.ts", "b14.ts", "b15.ts", "b16.ts", "b17.ts", "b18.ts"]) {
       expect(has(violations, name), name).toBe(true)
     }
     expect(violations.filter((v) => v.includes("b11.ts"))).toHaveLength(4)

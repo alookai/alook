@@ -4,7 +4,7 @@ import {
   normalizePublicLandingPage,
   sanitizeUtmValue,
 } from "@alook/shared/attribution-validation"
-import { sendCommunityKeepalive } from "@alook/sdk/keepalive"
+import { postFirstHumanMessage, postSignupAttribution } from "./alook-sdk-keepalive"
 
 export const FIRST_TOUCH_ATTRIBUTION_KEY = "alook:first-touch-v1"
 const FIRST_TOUCH_TTL_MS = 90 * 24 * 60 * 60 * 1000
@@ -22,15 +22,6 @@ export type FirstTouchRecord = {
 
 function safeStorage(): Storage | null {
   try { return typeof window === "undefined" ? null : window.localStorage } catch { return null }
-}
-
-function postKeepalive(path: string, body: unknown): Promise<Response | null> {
-  if (typeof window === "undefined" || typeof fetch !== "function") return Promise.resolve(null)
-  try {
-    return sendCommunityKeepalive(path, body).catch(() => null)
-  } catch {
-    return Promise.resolve(null)
-  }
 }
 
 export function clearFirstTouchAttribution(): void {
@@ -94,7 +85,7 @@ export async function syncSignupAttribution(input: {
   const raw = input.signupMethod
   const signupMethod = raw === "email" || raw === "email_otp" || raw === "development_password"
     ? "email" : raw === "google" || raw === "github" || raw === "apple" ? raw : "unknown"
-  const res = await postKeepalive("/api/community/analytics/attribution", {
+  const res = await postSignupAttribution({
     entrySource: input.nativeClient ?? input.entrySource,
     clientType: input.nativeClient ?? "web",
     signupMethod,
@@ -104,5 +95,5 @@ export async function syncSignupAttribution(input: {
 }
 
 export async function syncFirstHumanMessage(conversationType: "dm" | "channel" | "thread"): Promise<void> {
-  await postKeepalive("/api/community/analytics/first-human-message", { conversationType })
+  await postFirstHumanMessage({ conversationType })
 }

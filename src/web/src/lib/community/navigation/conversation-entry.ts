@@ -2,7 +2,7 @@ import { completeCommunityPublication } from "@/lib/community-db/sync"
 import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared/community-contract"
+import type { MessagesListQuery } from "@alook/sdk"
 import {
   CommunityConversationEntryReadSchema,
   type CommunityChannelResource,
@@ -641,7 +641,7 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         assertCommunityLiveSnapshotTokenCurrent(client, token, signal)
         if (!original || client.getQueryCache().get(original.queryHash) !== original) throw new DOMException("Replaced conversation entry", "AbortError")
       }
-      const query: Record<string, string | number> = { entry: "1" }
+      const query: MessagesListQuery = { entry: "1" }
       if (target.anchorMessageId) query.anchor = target.anchorMessageId
       else if (target.anchorSeq != null) query.anchorSeq = target.anchorSeq
       else if (target.preferTail !== false) query.window = "tail"
@@ -651,10 +651,11 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       if (original) inFlightEntryCutoffs.set(original, target.newAfterSeq ?? null)
       try {
         const entry = await withConversationReadDeadline(signal, (readSignal) =>
-          webSdk.messages.list<CommunityConversationEntryRead>(target.channelId, query, {
-            ...communityRequestOptions(client, token, readSignal, assert),
-            headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
-          }),
+          webSdk.messages.list<CommunityConversationEntryRead>(
+            target.channelId,
+            query,
+            communityRequestOptions(client, token, readSignal, assert),
+          ),
         )
         assert()
         const publication = await publishConversationEntryResult(client, target, entry, { token, signal })

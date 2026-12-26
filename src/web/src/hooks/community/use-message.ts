@@ -13,7 +13,6 @@ import {
 } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
 import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { CommunityMessageResourcesSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
@@ -121,9 +120,7 @@ export async function prefetchCommunityLatestMessage(queryClient: QueryClient, c
     networkMode: "always",
     queryFn: ({ signal }) => withConversationReadDeadline(signal, async (readSignal) => {
       const page = await loadCommunityRequest(
-        (o) => webSdk.messages.list<MessagesReadPage>(channelId, { limit: 1 }, {
-          ...o, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
-        }),
+        (o) => webSdk.messages.list<MessagesReadPage>(channelId, { limit: 1 }, o),
         token, readSignal,
       )
       await publishCommunityMessages(queryClient, { channelId, messages: page.messages, relatedMessages: page.relatedMessages, profiles: page.profiles, proof: { token, signal: readSignal } })

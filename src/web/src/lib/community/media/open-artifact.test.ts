@@ -6,8 +6,10 @@ import {
   classifyPageViewerError,
   describePageType,
   extractAlookPagesFromEmbeds,
+  fetchDocContent,
   fetchPageViewerToken,
   resolvePageHostPreconnectOrigin,
+  type AlookDocPayload,
 } from "./open-artifact"
 
 describe("open-artifact", () => {
@@ -92,5 +94,36 @@ describe("open-artifact", () => {
     expect(resolvePageHostPreconnectOrigin({ hostname: "localhost" })).toBeNull()
     expect(resolvePageHostPreconnectOrigin({ hostname: "evil-alook.ai" })).toBeNull()
     expect(resolvePageHostPreconnectOrigin({ hostname: "evil-alook.ai." })).toBeNull()
+  })
+
+  it("sends If-None-Match in fetchDocContent and returns fallback on 304 Not Modified", async () => {
+    const fallback: AlookDocPayload = {
+      id: "pg_dash_1",
+      type: "dashboard",
+      title: "Live Pulse",
+      markdown: "{}",
+      etag: "etag-1",
+      updatedAt: "2026-12-26T12:00:00.000Z",
+      canEdit: false,
+      canManageShare: true,
+    }
+    const spy = vi.spyOn(apiClient, "apiFetch")
+      .mockRejectedValueOnce(new ApiError("Not Modified", 304))
+      .mockRejectedValueOnce(new ApiError("Not Modified", 304))
+      .mockRejectedValueOnce(new ApiError("Server Error", 500))
+
+    expect(await fetchDocContent("pg_dash_1", { ifNoneMatch: "etag-1", fallback })).toBe(fallback)
+    expect(spy).toHaveBeenNthCalledWith(
+      1,
+      "/api/community/pages/pg_dash_1/doc",
+      { headers: { "If-None-Match": '"etag-1"' }, signal: undefined },
+    )
+    await expect(fetchDocContent("pg_dash_1", { ifNoneMatch: 'W/"etag-1"' })).rejects.toThrow("Not Modified")
+    expect(spy).toHaveBeenNthCalledWith(
+      2,
+      "/api/community/pages/pg_dash_1/doc",
+      { headers: { "If-None-Match": 'W/"etag-1"' }, signal: undefined },
+    )
+    await expect(fetchDocContent("pg_dash_1", { fallback })).rejects.toThrow("Server Error")
   })
 })

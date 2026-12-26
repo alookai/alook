@@ -1,3 +1,4 @@
+import { AlookApiError } from "../errors"
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
@@ -8,14 +9,31 @@ function withSource(sourceMessageId?: string, opts?: Opts): Opts | undefined {
   return trimmed ? { ...opts, query: { ...opts?.query, sourceMessageId: trimmed } } : opts
 }
 
-type PageDocSaveInput = {
+function extractPageError(raw: Record<string, unknown> | null, fallback: string) {
+  const wrapped = raw && typeof raw.error === "object" && raw.error !== null
+    ? raw.error as Record<string, unknown>
+    : null
+  const code = typeof raw?.code === "string"
+    ? raw.code
+    : (typeof wrapped?.code === "string" ? wrapped.code : "")
+  const message = typeof raw?.error === "string"
+    ? raw.error
+    : (typeof wrapped?.message === "string" ? wrapped.message : fallback)
+  return { code, message }
+}
+
+export type PageDocSaveInput = {
   markdown: string
   title?: string
   themeCss?: string | null
   ifMatch: string
 }
 
-type PageStateUpdateInput = {
+export type PageDocSaveResult<T = unknown> =
+  | { ok: true; data: T }
+  | { ok: false; conflict: true; message: string; current?: unknown }
+
+export type PageStateUpdateInput = {
   baseVersion: number
   replace?: boolean
   state?: Record<string, unknown>
@@ -34,21 +52,50 @@ export function createPagesDomain(t: AlookTransport) {
 
     getDoc: <T = unknown>(pageId: string, sourceMessageId?: string, opts?: Opts) =>
       t.get<T>(`${page(pageId)}/doc`, withSource(sourceMessageId, opts)),
-    saveDocRaw: (pageId: string, body: PageDocSaveInput, sourceMessageId?: string, opts?: Opts) =>
-      t.fetchRaw(`${page(pageId)}/doc`, {
+    saveDoc: async <T = unknown>(
+      pageId: string,
+      body: PageDocSaveInput,
+      sourceMessageId?: string,
+      opts?: Opts,
+    ): Promise<PageDocSaveResult<T>> => {
+      const response = await t.fetchRaw(`${page(pageId)}/doc`, {
         ...withSource(sourceMessageId, opts),
         method: "PUT",
         body: JSON.stringify(body),
-      }),
-    uploadAssetRaw: (pageId: string, file: Blob, sourceMessageId?: string, opts?: Opts) => {
+      })
+      const raw = await response.json().catch(() => null) as Record<string, unknown> | null
+      if (response.status === 409) {
+        const { code, message } = extractPageError(raw, "Doc was modified by another writer")
+        if (code === "DOC_ETAG_CONFLICT" || code === "idempotency_conflict") {
+          return { ok: false, conflict: true, message, current: raw?.current }
+        }
+      }
+      if (!response.ok) {
+        const { message } = extractPageError(raw, `Failed to save doc (${response.status})`)
+        throw new AlookApiError(message, response.status)
+      }
+      return { ok: true, data: raw as T }
+    },
+    uploadAsset: async <T = unknown>(
+      pageId: string,
+      file: Blob,
+      sourceMessageId?: string,
+      opts?: Opts,
+    ): Promise<T> => {
       const headers = new Headers(opts?.headers)
       if (!headers.has("Content-Type")) headers.set("Content-Type", file.type || "application/octet-stream")
-      return t.fetchRaw(`${page(pageId)}/assets`, {
+      const response = await t.fetchRaw(`${page(pageId)}/assets`, {
         ...withSource(sourceMessageId, opts),
         method: "POST",
         headers,
         body: file,
       })
+      const raw = await response.json().catch(() => null) as Record<string, unknown> | null
+      if (!response.ok) {
+        const { message } = extractPageError(raw, `Failed to upload image (${response.status})`)
+        throw new AlookApiError(message, response.status)
+      }
+      return raw as T
     },
 
     getState: <T = unknown>(pageId: string, sourceMessageId?: string, opts?: Opts) =>

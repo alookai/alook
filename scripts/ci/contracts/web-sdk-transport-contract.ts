@@ -3,7 +3,11 @@ import {
   collectImportAliases, compareCodePoint, lineOf, scriptKindFor, TEST_FILE_RE, unwrap, walkRepoFiles,
 } from "./ast-scan-helpers"
 
-export const WEB_SDK_EXEMPT_FILES = new Set(["src/web/src/lib/alook-sdk.ts", "src/web/src/lib/api/client.ts"])
+export const WEB_SDK_EXEMPT_FILES = new Set([
+  "src/web/src/lib/alook-sdk-keepalive.ts",
+  "src/web/src/lib/alook-sdk.ts",
+  "src/web/src/lib/api/client.ts",
+])
 
 const COMMUNITY_API_RE = /\/api\/community(?:\/|$)/
 const DIRECT = new Set(["fetch", "apiFetch"])
@@ -66,6 +70,12 @@ function extractUrlArgs(
   }
   const m = memberAccess(expr)
   if (!m) return null
+  if (m.name === "apply" && ts.isIdentifier(m.recv) && m.recv.text === "Reflect" && callArgs[0]) {
+    const target = directFetchTarget(callArgs[0], aliases)
+    const argList = callArgs[2] ? unwrap(callArgs[2]) : null
+    const elems = argList && ts.isArrayLiteralExpression(argList) ? [...argList.elements] : []
+    return target ? urlArgsAt("Reflect.apply", target, elems) : null
+  }
   if (m.name === "call" || m.name === "apply") {
     const target = directFetchTarget(m.recv, aliases)
     if (!target) return null
@@ -102,6 +112,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
   const helpers = new Map<string, number>()
   const cbHelpers = new Map<string, { argIndex: number; prop: string }>()
 
+  const scannedFns: Array<{ name: string; params: ts.NodeArray<ts.ParameterDeclaration>; body: ts.ConciseBody }> = []
   const scanFn = (name: string, params: ts.NodeArray<ts.ParameterDeclaration>, body: ts.ConciseBody) => {
     fnRets.set(name, returnExprs(body))
     const pIdx = new Map(params.flatMap((p, i) => (ts.isIdentifier(p.name) ? [[p.name.text, i] as const] : [])))
@@ -113,7 +124,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
         if (callee && ts.isIdentifier(callee) && pIdx.has(callee.text)) cbRes.set(n.name.text, pIdx.get(callee.text)!)
       }
       if (ts.isCallExpression(n)) {
-        for (const rawArg of extractUrlArgs(n, aliases)?.args ?? []) {
+        for (const rawArg of extractUrlArgs(n, aliases, helpers)?.args ?? []) {
           const u = unwrap(rawArg)
           if (!helpers.has(name) && ts.isIdentifier(u) && pIdx.has(u.text)) helpers.set(name, pIdx.get(u.text)!)
           const ma = !cbHelpers.has(name) ? memberAccess(u) : null
@@ -130,6 +141,10 @@ export function scanFileCommunityFetches(file: string, source: string) {
 
   const collectBinding = (pat: ts.ObjectBindingPattern) => {
     for (const el of pat.elements) {
+      if (ts.isObjectBindingPattern(el.name)) {
+        collectBinding(el.name)
+        continue
+      }
       if (!ts.isIdentifier(el.name)) continue
       const defTarget = el.initializer ? directFetchTarget(el.initializer, aliases) : null
       if (defTarget) {
@@ -150,14 +165,23 @@ export function scanFileCommunityFetches(file: string, source: string) {
         if (target) aliases.set(n.name.text, target)
         else if (ts.isVariableDeclaration(n)) {
           if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+            scannedFns.push({ name: n.name.text, params: init.parameters, body: init.body })
             scanFn(n.name.text, init.parameters, init.body)
           } else consts.set(n.name.text, init)
         }
       }
-    } else if (ts.isFunctionDeclaration(n) && n.name && n.body) scanFn(n.name.text, n.parameters, n.body)
+    } else if (ts.isFunctionDeclaration(n) && n.name && n.body) {
+      scannedFns.push({ name: n.name.text, params: n.parameters, body: n.body })
+      scanFn(n.name.text, n.parameters, n.body)
+    }
     ts.forEachChild(n, collect)
   }
   ts.forEachChild(sf, collect)
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = helpers.size
+    for (const fn of scannedFns) scanFn(fn.name, fn.params, fn.body)
+    if (helpers.size === before) break
+  }
 
   const resolveExpr = (expr: ts.Expression, seen: Set<string>): ts.Expression | null => {
     const n = unwrap(expr)
@@ -168,6 +192,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
     if (!owner || !ts.isObjectLiteralExpression(owner)) return null
     for (const p of owner.properties) {
       if (ts.isPropertyAssignment(p) && propKeyName(p.name) === m.name) return unwrap(p.initializer)
+      if (ts.isShorthandPropertyAssignment(p) && p.name.text === m.name) return p.name
     }
     return null
   }

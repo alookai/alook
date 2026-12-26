@@ -2,6 +2,7 @@ import type { InitialMessageWindow, MessageWindowData } from "./message-window-c
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { hashKey, infiniteQueryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import type { CommunityMessageSurfaceReceipt } from "@alook/shared"
+import type { MessagesListQuery } from "@alook/sdk"
 import { webSdk } from "@/lib/alook-sdk"
 import { loadCommunityRequest } from "../account-cache-lifecycle"
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages } from "@/lib/community-db/sync"
@@ -21,8 +22,8 @@ export type MessagesTransportOptions = {
 export function buildMessagesQuery(
   pageParam: MessagesPageParam,
   tag?: string | null,
-): Record<string, string | number> {
-  const query: Record<string, string | number> = {}
+): MessagesListQuery {
+  const query: MessagesListQuery = {}
   if (tag) query.tag = tag
   if (pageParam.mode === "older") query.cursor = pageParam.cursor
   else if (pageParam.mode === "newer") query.since = pageParam.cursor

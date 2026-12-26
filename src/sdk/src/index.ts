@@ -1,6 +1,5 @@
 export * from "./client"
 export * from "./errors"
-export * from "./keepalive"
 export * from "./read-target"
 export * from "./transport"
 export * from "./domains/automation"

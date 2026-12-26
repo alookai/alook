@@ -1,3 +1,9 @@
+import type {
+  CommunityAcceptedFriendsRead,
+  CommunityBlockedFriendsRead,
+  CommunityPendingFriendsRead,
+  CommunityPresenceRead,
+} from "@alook/shared"
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
@@ -5,7 +11,7 @@ const BASE = "/api/community/friends"
 
 export function createFriendsDomain(t: AlookTransport) {
   return {
-    list: <T = unknown>(
+    list: <T = CommunityAcceptedFriendsRead | CommunityBlockedFriendsRead | CommunityPendingFriendsRead>(
       bucket: "accepted" | "blocked" | "pending",
       params?: { excludeServerId?: string },
       opts?: Opts,
@@ -13,7 +19,7 @@ export function createFriendsDomain(t: AlookTransport) {
       const query = params?.excludeServerId ? { excludeServerId: params.excludeServerId } : undefined
       return t.get<T>(`${BASE}/${bucket}`, query ? { ...opts, query } : opts)
     },
-    getPresence: <T = unknown>(opts?: Opts) => t.get<T>(`${BASE}/presence`, opts),
+    getPresence: <T = CommunityPresenceRead>(opts?: Opts) => t.get<T>(`${BASE}/presence`, opts),
     sendRequest: (input: { username?: string; userId?: string }, opts?: Opts) =>
       t.post<void>(`${BASE}/request`, input, opts),
     accept: (friendshipId: string, opts?: Opts) =>

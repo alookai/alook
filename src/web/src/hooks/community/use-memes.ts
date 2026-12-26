@@ -76,7 +76,7 @@ function memesQueryOptions() {
   return {
     queryKey: communityKeys.memes(),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      webSdk.memes.list<CommunityMemesListResponse>({ method: "GET", signal }),
+      webSdk.memes.list<CommunityMemesListResponse>({ signal }),
     staleTime: MEMES_STALE_TIME_MS,
     gcTime: PERSIST_MAX_AGE_MS,
     refetchOnWindowFocus: false,

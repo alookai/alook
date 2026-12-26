@@ -279,7 +279,7 @@ export async function saveDocContent(
   },
 ): Promise<AlookDocPayload> {
   const sourceMessageId = input.sourceMessageId?.trim()
-  const response = await webSdk.pages.saveDocRaw(
+  const result = await webSdk.pages.saveDoc(
     pageId,
     {
       markdown: input.markdown,
@@ -290,55 +290,31 @@ export async function saveDocContent(
     sourceMessageId,
     { signal: input.signal },
   )
-  const raw = await response.json().catch(() => null) as Record<string, unknown> | null
-  if (response.status === 409) {
-    const wrappedError = raw && typeof raw.error === "object" && raw.error !== null
-      ? raw.error as Record<string, unknown>
-      : null
-    const errorCode = typeof raw?.code === "string"
-      ? raw.code
-      : (typeof wrappedError?.code === "string" ? wrappedError.code : "")
-    if (errorCode === "DOC_ETAG_CONFLICT" || errorCode === "idempotency_conflict") {
-      const parsedSnapshot = AlookDocConflictSnapshotSchema.safeParse(raw?.current)
-      let currentSnapshot: AlookDocConflictSnapshot | undefined = parsedSnapshot.success
-        ? parsedSnapshot.data
-        : undefined
-      if (!currentSnapshot) {
-        try {
-          const latest = await fetchDocContent(pageId, {
-            signal: input.signal,
-            sourceMessageId,
-          })
-          currentSnapshot = {
-            title: latest.title,
-            markdown: latest.markdown,
-            ...(latest.themeCss ? { themeCss: latest.themeCss } : {}),
-            ...(latest.doc ? { doc: latest.doc } : {}),
-            ...(latest.headings ? { headings: latest.headings } : {}),
-            etag: latest.etag,
-            updatedAt: latest.updatedAt,
-            ...(latest.updatedBy ? { updatedBy: latest.updatedBy } : {}),
-          }
-        } catch {
-          currentSnapshot = undefined
+  if (!result.ok) {
+    const parsedSnapshot = AlookDocConflictSnapshotSchema.safeParse(result.current)
+    let currentSnapshot: AlookDocConflictSnapshot | undefined = parsedSnapshot.success
+      ? parsedSnapshot.data
+      : undefined
+    if (!currentSnapshot) {
+      try {
+        const latest = await fetchDocContent(pageId, { signal: input.signal, sourceMessageId })
+        currentSnapshot = {
+          title: latest.title,
+          markdown: latest.markdown,
+          ...(latest.themeCss ? { themeCss: latest.themeCss } : {}),
+          ...(latest.doc ? { doc: latest.doc } : {}),
+          ...(latest.headings ? { headings: latest.headings } : {}),
+          etag: latest.etag,
+          updatedAt: latest.updatedAt,
+          ...(latest.updatedBy ? { updatedBy: latest.updatedBy } : {}),
         }
+      } catch {
+        currentSnapshot = undefined
       }
-      const message = typeof raw?.error === "string"
-        ? raw.error
-        : (typeof wrappedError?.message === "string" ? wrappedError.message : "Doc was modified by another writer")
-      throw new AlookDocConflictError(message, currentSnapshot)
     }
+    throw new AlookDocConflictError(result.message, currentSnapshot)
   }
-  if (!response.ok) {
-    const wrappedError = raw && typeof raw.error === "object" && raw.error !== null
-      ? raw.error as Record<string, unknown>
-      : null
-    const message = typeof raw?.error === "string"
-      ? raw.error
-      : (typeof wrappedError?.message === "string" ? wrappedError.message : `Failed to save doc (${response.status})`)
-    throw new ApiError(message, response.status)
-  }
-  return AlookDocPayloadSchema.parse(raw)
+  return AlookDocPayloadSchema.parse(result.data)
 }
 
 export async function uploadPageAsset(
@@ -346,17 +322,12 @@ export async function uploadPageAsset(
   file: Blob,
   options?: { sourceMessageId?: string; signal?: AbortSignal },
 ): Promise<z.infer<typeof UploadPageAssetResponseSchema>> {
-  const response = await webSdk.pages.uploadAssetRaw(
+  const raw = await webSdk.pages.uploadAsset(
     pageId,
     file,
     options?.sourceMessageId,
     { signal: options?.signal },
   )
-  const raw = await response.json().catch(() => null) as Record<string, unknown> | null
-  if (!response.ok) {
-    const msg = typeof raw?.error === "string" ? raw.error : `Failed to upload image (${response.status})`
-    throw new ApiError(msg, response.status)
-  }
   return UploadPageAssetResponseSchema.parse(raw)
 }
 

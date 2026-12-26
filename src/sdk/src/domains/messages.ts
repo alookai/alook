@@ -1,12 +1,32 @@
-import type { ForwardMessagesRequest, MentionType } from "@alook/shared"
-import type { AlookQueryParams, AlookRequestOptions as Opts, AlookTransport } from "../transport"
+import type {
+  CommunityMessagePosted,
+  CommunityMessageRead,
+  CommunityMessagesRead,
+  CommunityReactionDetailsRead,
+  ForwardMessagesRequest,
+  MentionType,
+} from "@alook/shared"
+import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
 const BASE = "/api/community/messages"
 const msg = (id: string) => `${BASE}/${enc(id)}`
 const channelMsgs = (channelId: string) => `/api/community/channels/${enc(channelId)}/messages`
 
-type MessageSendInput = {
+export type MessagesListQuery = {
+  cursor?: string
+  since?: string
+  anchor?: string
+  anchorSeq?: number
+  limit?: number
+  tag?: string
+  entry?: string | number
+  window?: string
+  newAfterSeq?: number
+  includeRefs?: string
+}
+
+export type MessageSendInput = {
   content: string
   attachments?: string[]
   replyToId?: string
@@ -22,12 +42,12 @@ type MessageSendInput = {
 
 export function createMessagesDomain(t: AlookTransport) {
   return {
-    list: <T = unknown>(channelId: string, query?: AlookQueryParams, opts?: Opts) =>
+    list: <T = CommunityMessagesRead>(channelId: string, query?: MessagesListQuery, opts?: Opts) =>
       t.get<T>(channelMsgs(channelId), query ? { ...opts, query } : opts),
-    get: <T = unknown>(messageId: string, opts?: Opts) => t.get<T>(msg(messageId), opts),
-    getBySeq: <T = unknown>(channelId: string, seq: number, opts?: Opts) =>
+    get: <T = CommunityMessageRead>(messageId: string, opts?: Opts) => t.get<T>(msg(messageId), opts),
+    getBySeq: <T = CommunityMessageRead>(channelId: string, seq: number, opts?: Opts) =>
       t.get<T>(`${channelMsgs(channelId)}/seq/${seq}`, opts),
-    send: <T = unknown>(channelId: string, input: MessageSendInput, opts?: Opts) =>
+    send: <T = CommunityMessagePosted>(channelId: string, input: MessageSendInput, opts?: Opts) =>
       t.post<T>(channelMsgs(channelId), input, opts),
     delete: (messageId: string, opts?: Opts) => t.delete<void>(msg(messageId), opts),
 
@@ -36,7 +56,8 @@ export function createMessagesDomain(t: AlookTransport) {
     forward: <T = unknown>(input: ForwardMessagesRequest, opts?: Opts) =>
       t.post<T>(`${BASE}/forward`, input, opts),
 
-    getReactions: <T = unknown>(messageId: string, opts?: Opts) => t.get<T>(`${msg(messageId)}/reactions`, opts),
+    getReactions: <T = CommunityReactionDetailsRead>(messageId: string, opts?: Opts) =>
+      t.get<T>(`${msg(messageId)}/reactions`, opts),
     setReaction: (messageId: string, emoji: string, active: boolean, opts?: Opts) => {
       const path = `${msg(messageId)}/reactions/${enc(emoji)}`
       return active ? t.put<void>(path, undefined, opts) : t.delete<void>(path, opts)

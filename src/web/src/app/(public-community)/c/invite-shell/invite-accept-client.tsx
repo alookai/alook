@@ -16,7 +16,7 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { webSdk } from "@/lib/alook-sdk"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
 import { CommunityInviteJoinTargetSchema } from "@alook/shared"
-import { isAbortError, CommunityResourceError, ApiError } from "@/lib/errors"
+import { CommunityResourceError, ApiError } from "@/lib/errors"
 import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -117,23 +117,24 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     mutationFn: async (original: ReturnType<typeof source.capture>) => {
       original.assert()
       let unauthorized = false
+      let body: unknown
       try {
-        const body = await webSdk.invites.join(token, {
+        body = await webSdk.invites.join(token, {
           signal: original.signal,
           onUnauthorized: async () => {
             unauthorized = true
             return false
           },
         })
-        original.assert()
-        const result = CommunityInviteJoinTargetSchema.parse(body)
-        return { kind: "joined" as const, serverId: result.serverId }
       } catch (error) {
         original.assert()
         if (unauthorized) return { kind: "sign-in" as const }
-        if (isAbortError(error) || error instanceof ApiError || error instanceof CommunityResourceError) throw error
-        throw new CommunityResourceError(error, 200)
+        throw error
       }
+      original.assert()
+      const parsed = CommunityInviteJoinTargetSchema.safeParse(body)
+      if (!parsed.success) throw new CommunityResourceError(parsed.error, 200)
+      return { kind: "joined" as const, serverId: parsed.data.serverId }
     },
   })
   const joining = command.isPending

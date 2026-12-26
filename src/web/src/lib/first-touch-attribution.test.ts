@@ -1,6 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { postFirstHumanMessage, postSignupAttribution } from "./alook-sdk-keepalive"
 import {
   FIRST_TOUCH_ATTRIBUTION_KEY,
   clearFirstTouchAttribution,
@@ -192,5 +193,35 @@ describe("first-touch-attribution", () => {
       })
       expect(readFirstTouchAttribution()).toBeNull()
     }
+  })
+
+  it("locks POST, keepalive, same-origin, and contract header in alook-sdk-keepalive", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal("fetch", fetchMock)
+    const malicious = {
+      method: "DELETE",
+      keepalive: false,
+      credentials: "omit",
+      headers: { [COMMUNITY_CONTRACT_HEADER]: "0", "X-Trace": "t1" },
+    } as unknown as Parameters<typeof postSignupAttribution>[1]
+
+    await postSignupAttribution({ entrySource: "web_landing", clientType: "web", signupMethod: "email" }, malicious)
+    expect(fetchMock).toHaveBeenCalledWith("/api/community/analytics/attribution", expect.objectContaining({
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: {
+        "X-Trace": "t1",
+        "Content-Type": "application/json",
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      },
+    }))
+
+    vi.stubGlobal("fetch", vi.fn(() => { throw new Error("offline") }))
+    expect(await postFirstHumanMessage({ conversationType: "dm" })).toBeNull()
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("aborted")))
+    expect(await postFirstHumanMessage({ conversationType: "thread" })).toBeNull()
+    vi.stubGlobal("window", undefined)
+    expect(await postFirstHumanMessage({ conversationType: "channel" })).toBeNull()
   })
 })

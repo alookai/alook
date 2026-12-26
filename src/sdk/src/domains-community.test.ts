@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
+import { createAlookClient } from "./client"
 import { createRecordedClient, expectRoutes } from "./domain-test-helpers"
-import { sendCommunityKeepalive } from "./keepalive"
+import { AlookApiError } from "./errors"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -38,7 +38,9 @@ describe("@alook/sdk community domains", () => {
     const { client: { servers }, calls } = createRecordedClient("aac_test", true)
     await expectRoutes([
       [servers.listMembers("s1"), "GET /servers/s1/members"],
-      [servers.listMembers("s1", { q: "al", limit: 20 }), "GET /servers/s1/members/search?q=al&limit=20"],
+      [servers.listMembers("s1", { q: "" }), "GET /servers/s1/members"],
+      [servers.listMembers("s1", { q: "   ", limit: 20 }), "GET /servers/s1/members?limit=20"],
+      [servers.listMembers("s1", { q: " al ", limit: 20 }), "GET /servers/s1/members/search?q=al&limit=20"],
       [servers.addMember("s1", "u1"), "POST /servers/s1/members"],
       [servers.updateMemberRole("s1", "m1", "admin"), "PATCH /servers/s1/members/m1"],
       [servers.removeMember("s1", "m1"), "DELETE /servers/s1/members/m1"],
@@ -138,10 +140,10 @@ describe("@alook/sdk community domains", () => {
       [pages.updateShare("p1", true), "PATCH /pages/p1/share"],
       [pages.getDoc("p1"), "GET /pages/p1/doc"],
       [pages.getDoc("p1", "m1"), "GET /pages/p1/doc?sourceMessageId=m1"],
-      [pages.saveDocRaw("p1", { markdown: "# hi", ifMatch: "e1" }), "PUT /pages/p1/doc"],
-      [pages.saveDocRaw("p1", { markdown: "# hi", ifMatch: "e1" }, "m1"), "PUT /pages/p1/doc?sourceMessageId=m1"],
-      [pages.uploadAssetRaw("p1", new Blob(["x"], { type: "image/png" })), "POST /pages/p1/assets"],
-      [pages.uploadAssetRaw("p1", new Blob(["x"]), "m1"), "POST /pages/p1/assets?sourceMessageId=m1"],
+      [pages.saveDoc("p1", { markdown: "# hi", ifMatch: "e1" }), "PUT /pages/p1/doc"],
+      [pages.saveDoc("p1", { markdown: "# hi", ifMatch: "e1" }, "m1"), "PUT /pages/p1/doc?sourceMessageId=m1"],
+      [pages.uploadAsset("p1", new Blob(["x"], { type: "image/png" })), "POST /pages/p1/assets"],
+      [pages.uploadAsset("p1", new Blob(["x"]), "m1"), "POST /pages/p1/assets?sourceMessageId=m1"],
       [pages.getState("p1"), "GET /pages/p1/state"],
       [pages.getState("p1", "m1"), "GET /pages/p1/state?sourceMessageId=m1"],
       [pages.updateState("p1", { baseVersion: 1 }), "PUT /pages/p1/state"],
@@ -159,7 +161,29 @@ describe("@alook/sdk community domains", () => {
       .toBe("application/octet-stream")
   })
 
-  it("routes billing, memes, automation domains and sendCommunityKeepalive", async () => {
+  it("maps pages.saveDoc 409 conflicts and pages.saveDoc/uploadAsset API errors", async () => {
+    const queue = [
+      Response.json({ code: "DOC_ETAG_CONFLICT", error: "Modified", current: { etag: "v2" } }, { status: 409 }),
+      Response.json({ error: { code: "idempotency_conflict", message: "Wrapped conflict" } }, { status: 409 }),
+      Response.json({ error: "Locked" }, { status: 409 }),
+      new Response("not-json", { status: 500 }),
+      Response.json({ error: "Too large" }, { status: 413 }),
+      new Response("bad-gateway", { status: 502 }),
+    ]
+    const client = createAlookClient({ token: "aac_test", fetch: async () => queue.shift()! })
+
+    const c1 = await client.pages.saveDoc("p1", { markdown: "# a", ifMatch: "v1" })
+    expect(c1).toEqual({ ok: false, conflict: true, message: "Modified", current: { etag: "v2" } })
+    const c2 = await client.pages.saveDoc("p1", { markdown: "# b", ifMatch: "v1" })
+    expect(c2).toEqual({ ok: false, conflict: true, message: "Wrapped conflict", current: undefined })
+    await expect(client.pages.saveDoc("p1", { markdown: "# c", ifMatch: "v1" })).rejects.toThrow(AlookApiError)
+    await expect(client.pages.saveDoc("p1", { markdown: "# d", ifMatch: "v1" }))
+      .rejects.toThrow("Failed to save doc (500)")
+    await expect(client.pages.uploadAsset("p1", new Blob(["x"]))).rejects.toThrow("Too large")
+    await expect(client.pages.uploadAsset("p1", new Blob(["x"]))).rejects.toThrow("Failed to upload image (502)")
+  })
+
+  it("routes billing, memes, and automation domains", async () => {
     const { client: { billing, memes, automation }, calls } = createRecordedClient("aac_test", true)
     await expectRoutes([
       [billing.getSummary(), "GET /billing"],
@@ -176,19 +200,5 @@ describe("@alook/sdk community domains", () => {
     ], calls)
     expect(calls.find((c) => c.sig === "POST /billing/checkout")?.init?.body).toBe(JSON.stringify({ priceId: "p" }))
     expect(calls.find((c) => c.sig === "POST /billing/portal")?.init?.body).toBeUndefined()
-
-    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }))
-    vi.stubGlobal("fetch", fetchMock)
-    await sendCommunityKeepalive("/api/community/analytics/attribution", { entrySource: "web_landing" })
-    expect(fetchMock).toHaveBeenCalledWith("/api/community/analytics/attribution", {
-      method: "POST",
-      credentials: "same-origin",
-      keepalive: true,
-      headers: {
-        "Content-Type": "application/json",
-        [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
-      },
-      body: JSON.stringify({ entrySource: "web_landing" }),
-    })
   })
 })
