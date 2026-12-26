@@ -156,7 +156,7 @@ export type ApiResolveMessageRefResult =
       channelId: string
       authorId?: string
       authorIsVisibleBot?: boolean
-      prevMark?: queries.communityMessage.PrefetchedMessageMarkRow | null
+      prevMark?: NonNullable<Awaited<ReturnType<typeof queries.communityMessage.getMessageIdentityByChannelAndSeq>>>["prevMark"]
       channel?: ApiResolvedMessageChannel
     }
   | { ok: false; status: number; error: string }
@@ -165,11 +165,7 @@ export async function resolveMessageRefForBot(
   db: Database,
   userId: string,
   raw: unknown,
-  opts: {
-    requireSurfaceAccess: boolean
-    visibilityForUserId?: string | null
-    includeMarkForUserId?: string | null
-  },
+  opts: { requireSurfaceAccess: boolean; visibilityForUserId?: string | null; includeMarkForUserId?: string | null },
 ): Promise<ApiResolveMessageRefResult> {
   const body = (raw ?? {}) as { channel?: unknown; seq?: unknown }
   const ref = typeof body.channel === "string" ? body.channel : ""
@@ -186,18 +182,12 @@ export async function resolveMessageRefForBot(
     { channelId },
     seq,
     opts.visibilityForUserId
-      ? {
-          visibilityForUserId: opts.visibilityForUserId,
-          ...(opts.includeMarkForUserId ? { markForUserId: opts.includeMarkForUserId } : {}),
-        }
+      ? { visibilityForUserId: opts.visibilityForUserId, markForUserId: opts.includeMarkForUserId }
       : undefined,
   )
   if (!message) return { ok: false, status: 404, error: "message not found" }
   const ch = opts.requireSurfaceAccess ? resolved.value.access.channel : undefined
-  const parentChannelType =
-    resolved.value.access.surface === "channel"
-      ? (resolved.value.access.parentChannel?.type ?? null)
-      : null
+  const parentChannelType = resolved.value.access.surface === "channel" ? resolved.value.access.parentChannel?.type : undefined
   return {
     ok: true,
     messageId: message.id,
@@ -208,11 +198,8 @@ export async function resolveMessageRefForBot(
     ...(ch
       ? {
           channel: {
-            id: ch.id,
-            type: ch.type,
-            serverId: ch.serverId,
-            parentChannelId: ch.parentChannelId,
-            parentMessageId: ch.parentMessageId,
+            id: ch.id, type: ch.type, serverId: ch.serverId,
+            parentChannelId: ch.parentChannelId, parentMessageId: ch.parentMessageId,
             ...(parentChannelType ? { parentChannelType } : {}),
           },
         }

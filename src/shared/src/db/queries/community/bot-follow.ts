@@ -41,12 +41,8 @@ export function buildHasBotChannelFollowQuery(
     .limit(1);
 }
 
-export async function hasBotChannelFollow(
-  db: Database,
-  data: { botId: string; channelId: string },
-): Promise<boolean> {
-  const rows = await buildHasBotChannelFollowQuery(db, data);
-  return rows.length > 0;
+export async function hasBotChannelFollow(db: Database, data: { botId: string; channelId: string }): Promise<boolean> {
+  return (await buildHasBotChannelFollowQuery(db, data)).length > 0;
 }
 
 export function buildSetBotChannelFollowStatement(

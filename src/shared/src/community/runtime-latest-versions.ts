@@ -126,9 +126,7 @@ export async function getRuntimeLatestVersions(
       cached = null;
     }
   }
-  if (cached && nowMs < cached.expiresAt) {
-    return { versions: cached.versions, fetchedAt: cached.fetchedAt };
-  }
+  if (cached && nowMs < cached.expiresAt) return { versions: cached.versions, fetchedAt: cached.fetchedAt };
 
   const refresh = async (): Promise<RuntimeLatestVersionsResponse> => {
     const targets = KNOWN_RUNTIME_IDS.flatMap((id) => {
@@ -147,16 +145,11 @@ export async function getRuntimeLatestVersions(
     const settled = await Promise.allSettled(
       targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, loadJson) })),
     );
-
     const fresh = new Map<KnownRuntimeId, string>();
     for (const outcome of settled) {
-      if (outcome.status === "fulfilled") {
-        fresh.set(outcome.value.id, outcome.value.version);
-      }
+      if (outcome.status === "fulfilled") fresh.set(outcome.value.id, outcome.value.version);
     }
-    if (fresh.size === 0 && cached) {
-      return { versions: cached.versions, fetchedAt: cached.fetchedAt };
-    }
+    if (fresh.size === 0 && cached) return { versions: cached.versions, fetchedAt: cached.fetchedAt };
 
     const fetchedAt = new Date(nowMs).toISOString();
     const versions: Record<string, string | null> = {};
@@ -165,10 +158,8 @@ export async function getRuntimeLatestVersions(
         ? (fresh.get(id) ?? cached?.versions[id] ?? null)
         : null;
     }
-
     if (fresh.size > 0 && opts.kv) {
-      const hasMissing = targets.some(({ id }) => versions[id] === null);
-      const ttlMs = hasMissing ? Math.min(freshTtlMs, PARTIAL_TTL_MS) : freshTtlMs;
+      const ttlMs = targets.some(({ id }) => versions[id] === null) ? Math.min(freshTtlMs, PARTIAL_TTL_MS) : freshTtlMs;
       try {
         await opts.kv.put(
           RUNTIME_LATEST_VERSIONS_KV_KEY,
@@ -179,7 +170,6 @@ export async function getRuntimeLatestVersions(
         // Cache write errors never fail the read response.
       }
     }
-
     return { versions, fetchedAt };
   };
 
@@ -195,6 +185,5 @@ export async function getRuntimeLatestVersions(
     opts.waitUntil(inflightSwrRefresh);
     return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
-
   return refresh();
 }

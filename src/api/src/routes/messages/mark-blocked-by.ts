@@ -4,7 +4,7 @@ import {
   parseNameAndTag,
   type BotTaskEventKind,
 } from "@alook/shared"
-import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import { createBatchPlan, queries, withD1Retry, type Database } from "@alook/shared/db"
 
 export type ParsedBlockedByHandle = {
   raw: string
@@ -193,6 +193,57 @@ type BotTaskMutationDerived = {
   state: "running" | "blocked"
   note: string | null
   blockedBy: readonly string[] | null
+}
+
+export async function executeBatchedMarkOp(
+  db: Database,
+  args: {
+    botId: string
+    messageId: string
+    scope: { channelId: string; serverId: string | null; forumOpenerMessageId: string | null }
+    now: string
+    markInput?: queries.communityMessageMark.MarkMessageInput
+    willFollow?: boolean
+    taskEvent?: Parameters<typeof queries.communityBotTask.buildAppendBotTaskEventStatements>[1] | null
+  },
+) {
+  const plan = createBatchPlan()
+  const { botId, messageId, scope, now, markInput } = args
+  const writeSlot = plan.add(
+    markInput
+      ? queries.communityMessageMark.markMessage(db, { ...markInput, updatedAt: now }, { asBatchItem: true })
+      : queries.communityMessageMark.unmarkMessage(db, { userId: botId, messageId }, { asBatchItem: true }),
+  )
+  const wasFollowSlot = plan.add(
+    queries.communityBotFollow.buildHasBotChannelFollowQuery(db, { botId, channelId: scope.channelId }),
+  )
+  const fq = queries.communityMessageMark.buildFollowingMarksInChannelQueries(db, {
+    userId: botId, channelId: scope.channelId, forumOpenerMessageId: scope.forumOpenerMessageId,
+  })
+  const chSlot = plan.add(fq.channelQuery)
+  const opSlot = plan.addIf(fq.openerQuery !== null, () => fq.openerQuery!, [])
+  const peersSlot = plan.addIf(
+    Boolean(markInput),
+    () => queries.communityMessageMark.listOtherBotMarks(db, botId, [messageId], { asBatchItem: true }),
+    [],
+  )
+  if (markInput && args.willFollow) {
+    plan.add(queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+      botId, channelId: scope.channelId, serverId: scope.serverId, now,
+    }))
+  }
+  if (markInput && args.taskEvent) {
+    for (const stmt of queries.communityBotTask.buildAppendBotTaskEventStatements(db, args.taskEvent).statements) {
+      plan.add(stmt)
+    }
+  }
+  const res = await plan.execute(db)
+  return {
+    changedRow: res.get(writeSlot)[0] ?? null,
+    wasFollowing: res.get(wasFollowSlot).length > 0,
+    activeMarks: queries.communityMessageMark.mergeFollowingMarkRows(res.get(chSlot), res.get(opSlot), fq.limit),
+    otherBotRows: res.get(peersSlot),
+  }
 }
 
 export function deriveBotTaskMutation(

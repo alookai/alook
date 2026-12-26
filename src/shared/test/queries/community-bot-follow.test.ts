@@ -739,10 +739,16 @@ describe("communityBotFollow queries (real migrations)", () => {
       const now = "2026-12-04T06:00:00.000Z"
       for (let i = 0; i < 20; i += 1) {
         sqlite
-          .prepare("INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES (?, 'ch_pub', 'owner_1', 'hist', ?, ?)")
+          .prepare(
+            "INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at)"
+            + " VALUES (?, 'ch_pub', 'owner_1', 'hist', ?, ?)",
+          )
           .run(`msg_hist_${i}`, i + 10, now)
         sqlite
-          .prepare("INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at) VALUES (?, 'srv_1', 'ch_pub', ?, ?, 'thread', ?, ?)")
+          .prepare(
+            "INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at)"
+            + " VALUES (?, 'srv_1', 'ch_pub', ?, ?, 'thread', ?, ?)",
+          )
           .run(`thr_hist_${i}`, `msg_hist_${i}`, `hist-${i}`, i % 2, now)
       }
       await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", following: true })

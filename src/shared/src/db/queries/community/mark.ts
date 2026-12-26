@@ -47,7 +47,9 @@ export function serializeBlockedByIds(ids: readonly string[] | null | undefined)
   return clean.length > 0 ? JSON.stringify(clean) : null;
 }
 
-export interface MarkMessageInput {
+type MarkedRow = typeof communityMessageMark.$inferSelect;
+type MarkBatchQuery = BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
+export type MarkMessageInput = {
   userId: string;
   channelId: string;
   messageId: string;
@@ -58,21 +60,15 @@ export interface MarkMessageInput {
   hold?: boolean;
   holdBy?: readonly string[] | null;
   updatedAt?: string;
-}
-
-type MarkedRow = typeof communityMessageMark.$inferSelect;
+};
 
 export function markMessage(db: Database, data: MarkMessageInput): Promise<MarkedRow | null>;
-export function markMessage(
-  db: Database,
-  data: MarkMessageInput,
-  opts: { asBatchItem: true },
-): BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
+export function markMessage(db: Database, data: MarkMessageInput, opts: { asBatchItem: true }): MarkBatchQuery;
 export function markMessage(
   db: Database,
   data: MarkMessageInput,
   opts?: { asBatchItem?: true },
-): Promise<MarkedRow | null> | (BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>) {
+): Promise<MarkedRow | null> | MarkBatchQuery {
   const updatedAt = data.updatedAt ?? new Date().toISOString();
   const followingVal = data.following === undefined ? undefined : (data.following ? 1 : 0);
   const blockedVal = data.blocked === undefined ? undefined : (data.blocked ? 1 : 0);
@@ -92,7 +88,6 @@ export function markMessage(
     updatedAt,
   });
   const target = [communityMessageMark.userId, communityMessageMark.messageId];
-  let stmt: BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
   if (
     data.note === undefined
     && followingVal === undefined
@@ -101,65 +96,60 @@ export function markMessage(
     && holdVal === undefined
     && holdByVal === undefined
   ) {
-    stmt = insert.onConflictDoNothing({ target }).returning() as unknown as BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
-  } else {
-    const set: {
-      note?: string | null;
-      following?: number;
-      blocked?: number;
-      blockedBy?: string | null;
-      hold?: number;
-      holdBy?: string | null;
-      updatedAt: string;
-    } = { updatedAt };
-    const changeConditions = [];
-    if (data.note !== undefined) {
-      set.note = data.note;
-      changeConditions.push(
-        data.note === null
-          ? isNotNull(communityMessageMark.note)
-          : or(isNull(communityMessageMark.note), ne(communityMessageMark.note, data.note)),
-      );
-    }
-    if (followingVal !== undefined) {
-      set.following = followingVal;
-      changeConditions.push(ne(communityMessageMark.following, followingVal));
-    }
-    if (blockedVal !== undefined) {
-      set.blocked = blockedVal;
-      changeConditions.push(ne(communityMessageMark.blocked, blockedVal));
-    }
-    if (blockedByVal !== undefined) {
-      set.blockedBy = blockedByVal;
-      changeConditions.push(
-        blockedByVal === null
-          ? isNotNull(communityMessageMark.blockedBy)
-          : or(isNull(communityMessageMark.blockedBy), ne(communityMessageMark.blockedBy, blockedByVal)),
-      );
-    }
-    if (holdVal !== undefined) {
-      set.hold = holdVal;
-      changeConditions.push(ne(communityMessageMark.hold, holdVal));
-    }
-    if (holdByVal !== undefined) {
-      set.holdBy = holdByVal;
-      changeConditions.push(
-        holdByVal === null
-          ? isNotNull(communityMessageMark.holdBy)
-          : or(isNull(communityMessageMark.holdBy), ne(communityMessageMark.holdBy, holdByVal)),
-      );
-    }
-    const setWhere = changeConditions.length === 1 ? changeConditions[0] : or(...changeConditions);
-    stmt = insert
-      .onConflictDoUpdate({
-        target,
-        set,
-        setWhere,
-      })
-      .returning() as unknown as BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
+    const stmt = insert.onConflictDoNothing({ target }).returning() as unknown as BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
+    return opts?.asBatchItem ? stmt : Promise.resolve(stmt).then(([changed]) => changed ?? null);
   }
-  if (opts?.asBatchItem) return stmt;
-  return Promise.resolve(stmt).then(([changed]) => changed ?? null);
+  const set: {
+    note?: string | null;
+    following?: number;
+    blocked?: number;
+    blockedBy?: string | null;
+    hold?: number;
+    holdBy?: string | null;
+    updatedAt: string;
+  } = { updatedAt };
+  const changeConditions = [];
+  if (data.note !== undefined) {
+    set.note = data.note;
+    changeConditions.push(
+      data.note === null
+        ? isNotNull(communityMessageMark.note)
+        : or(isNull(communityMessageMark.note), ne(communityMessageMark.note, data.note)),
+    );
+  }
+  if (followingVal !== undefined) {
+    set.following = followingVal;
+    changeConditions.push(ne(communityMessageMark.following, followingVal));
+  }
+  if (blockedVal !== undefined) {
+    set.blocked = blockedVal;
+    changeConditions.push(ne(communityMessageMark.blocked, blockedVal));
+  }
+  if (blockedByVal !== undefined) {
+    set.blockedBy = blockedByVal;
+    changeConditions.push(
+      blockedByVal === null
+        ? isNotNull(communityMessageMark.blockedBy)
+        : or(isNull(communityMessageMark.blockedBy), ne(communityMessageMark.blockedBy, blockedByVal)),
+    );
+  }
+  if (holdVal !== undefined) {
+    set.hold = holdVal;
+    changeConditions.push(ne(communityMessageMark.hold, holdVal));
+  }
+  if (holdByVal !== undefined) {
+    set.holdBy = holdByVal;
+    changeConditions.push(
+      holdByVal === null
+        ? isNotNull(communityMessageMark.holdBy)
+        : or(isNull(communityMessageMark.holdBy), ne(communityMessageMark.holdBy, holdByVal)),
+    );
+  }
+  const setWhere = changeConditions.length === 1 ? changeConditions[0] : or(...changeConditions);
+  const stmt = insert
+    .onConflictDoUpdate({ target, set, setWhere })
+    .returning() as unknown as BatchItem<"sqlite"> & PromiseLike<MarkedRow[]>;
+  return opts?.asBatchItem ? stmt : Promise.resolve(stmt).then(([changed]) => changed ?? null);
 }
 
 export async function getMessageMark(db: Database, userId: string, messageId: string) {
@@ -263,18 +253,16 @@ export function buildFollowingMarksInChannelQueries(
   data: { userId: string; channelId: string; forumOpenerMessageId?: string | null; limit?: number },
 ) {
   const limit = Math.max(1, data.limit ?? MAX_FOLLOW_MARKS_PER_CHANNEL);
-  const cols = {
-    messageId: communityMessageMark.messageId,
-    channelId: communityMessageMark.channelId,
-    seq: communityMessage.seq,
-    createdAt: communityMessageMark.createdAt,
-    blocked: communityMessageMark.blocked,
-    blockedBy: communityMessageMark.blockedBy,
-  };
-  const channelQuery = db
-    .select(cols)
-    .from(communityMessageMark)
-    .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+  const base = () =>
+    db
+      .select({
+        messageId: communityMessageMark.messageId, channelId: communityMessageMark.channelId,
+        seq: communityMessage.seq, createdAt: communityMessageMark.createdAt,
+        blocked: communityMessageMark.blocked, blockedBy: communityMessageMark.blockedBy,
+      })
+      .from(communityMessageMark)
+      .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id));
+  const channelQuery = base()
     .where(and(
       eq(communityMessageMark.userId, data.userId),
       eq(communityMessageMark.following, 1),
@@ -283,10 +271,7 @@ export function buildFollowingMarksInChannelQueries(
     .orderBy(desc(communityMessageMark.createdAt))
     .limit(limit);
   const openerQuery = data.forumOpenerMessageId
-    ? db
-        .select(cols)
-        .from(communityMessageMark)
-        .innerJoin(communityMessage, eq(communityMessageMark.messageId, communityMessage.id))
+    ? base()
         .where(and(
           eq(communityMessageMark.userId, data.userId),
           eq(communityMessageMark.messageId, data.forumOpenerMessageId),
@@ -297,28 +282,21 @@ export function buildFollowingMarksInChannelQueries(
   return { channelQuery, openerQuery, limit };
 }
 
-type RawFollowingMarkRow = Awaited<ReturnType<typeof buildFollowingMarksInChannelQueries>["channelQuery"]>[number];
-
 export function mergeFollowingMarkRows(
-  channelRows: readonly RawFollowingMarkRow[],
-  openerRows: readonly RawFollowingMarkRow[],
+  channelRows: ReadonlyArray<Awaited<ReturnType<typeof buildFollowingMarksInChannelQueries>["channelQuery"]>[number]>,
+  openerRows: ReadonlyArray<Awaited<ReturnType<typeof buildFollowingMarksInChannelQueries>["channelQuery"]>[number]>,
   limit = MAX_FOLLOW_MARKS_PER_CHANNEL,
 ): FollowingMarkRow[] {
   const byMessageId = new Map<string, FollowingMarkRow>();
   for (const row of [...openerRows, ...channelRows]) {
-    const blocked = row.blocked !== 0;
     byMessageId.set(row.messageId, {
-      messageId: row.messageId,
-      channelId: row.channelId,
-      seq: row.seq,
-      createdAt: row.createdAt,
-      ...(blocked ? { blocked: true, blockedByIds: parseBlockedByIds(row.blockedBy) } : {}),
+      messageId: row.messageId, channelId: row.channelId, seq: row.seq, createdAt: row.createdAt,
+      ...(row.blocked !== 0 ? { blocked: true, blockedByIds: parseBlockedByIds(row.blockedBy) } : {}),
     });
   }
-  const merged = [...byMessageId.values()].sort(
-    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId),
-  );
-  return merged.slice(-limit);
+  return [...byMessageId.values()]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId))
+    .slice(-limit);
 }
 
 export async function listFollowingMarksForUserInChannel(
@@ -326,9 +304,7 @@ export async function listFollowingMarksForUserInChannel(
   data: { userId: string; channelId: string; forumOpenerMessageId?: string | null; limit?: number },
 ): Promise<FollowingMarkRow[]> {
   const { channelQuery, openerQuery, limit } = buildFollowingMarksInChannelQueries(db, data);
-  const [channelRows, openerRows] = openerQuery
-    ? await runBatch(db, [channelQuery, openerQuery])
-    : [await channelQuery, []];
+  const [channelRows, openerRows] = openerQuery ? await runBatch(db, [channelQuery, openerQuery]) : [await channelQuery, []];
   return mergeFollowingMarkRows(channelRows, openerRows, limit);
 }
 
@@ -368,27 +344,18 @@ export async function unfollowMarksForUserInChannels(
 // Self-scoped: only the marking user's own row is deletable. A DELETE targeting
 // someone else's mark on the same message matches 0 rows (no-op) — never touches
 // another user's mark.
-export function buildUnmarkMessageStatement(
+export function unmarkMessage(db: Database, data: { userId: string; messageId: string }): Promise<MarkedRow | null>;
+export function unmarkMessage(db: Database, data: { userId: string; messageId: string }, opts: { asBatchItem: true }): MarkBatchQuery;
+export function unmarkMessage(
   db: Database,
   data: { userId: string; messageId: string },
-) {
-  return db
+  opts?: { asBatchItem?: true },
+): Promise<MarkedRow | null> | MarkBatchQuery {
+  const stmt = db
     .delete(communityMessageMark)
-    .where(
-      and(
-        eq(communityMessageMark.userId, data.userId),
-        eq(communityMessageMark.messageId, data.messageId),
-      ),
-    )
-    .returning();
-}
-
-export async function unmarkMessage(
-  db: Database,
-  data: { userId: string; messageId: string },
-) {
-  const [deleted] = await buildUnmarkMessageStatement(db, data);
-  return deleted ?? null;
+    .where(and(eq(communityMessageMark.userId, data.userId), eq(communityMessageMark.messageId, data.messageId)))
+    .returning() as unknown as MarkBatchQuery;
+  return opts?.asBatchItem ? stmt : Promise.resolve(stmt).then(([deleted]) => deleted ?? null);
 }
 
 // The Mark/Unmark menu checks only the caller's own row. Shared bot progress
@@ -609,25 +576,15 @@ export async function hydrateOtherBotMarksRows(
   rows: readonly RawOtherBotMarkRow[],
 ): Promise<Map<string, OtherBotMark[]>> {
   const result = new Map<string, OtherBotMark[]>();
-  const pendingEntries: Array<{
-    messageId: string;
-    handle: string;
-    note: string | null;
-    blocked: boolean;
-    blockedByIds: string[];
-    hold: boolean;
-    holdByIds: string[];
-    updatedAt: string | null;
-  }> = [];
   const allActorIds = new Set<string>();
-  for (const row of rows) {
+  const pendingEntries = rows.flatMap((row) => {
     const sameOwner = Boolean(row.viewerOwnerUserId && row.botOwnerUserId === row.viewerOwnerUserId);
     if (row.serverId) {
-      if (!sameOwner && row.ownerHideMyBots !== false) continue;
+      if (!sameOwner && row.ownerHideMyBots !== false) return [];
     } else {
       const isBotOwnerViewer = row.botOwnerUserId === viewerId;
       const isAcceptedFriend = row.friendFwdId !== null || row.friendRevId !== null;
-      if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) continue;
+      if (!sameOwner && !isBotOwnerViewer && !isAcceptedFriend) return [];
     }
     const blocked = row.blocked !== 0;
     const hold = !blocked && row.hold !== 0;
@@ -635,7 +592,7 @@ export async function hydrateOtherBotMarksRows(
     const holdByIds = hold ? parseBlockedByIds(row.holdBy) : [];
     for (const id of blockedByIds) allActorIds.add(id);
     for (const id of holdByIds) allActorIds.add(id);
-    pendingEntries.push({
+    return [{
       messageId: row.messageId,
       handle: `@${formatHandle(row.name, row.discriminator)}`,
       note: row.note,
@@ -644,8 +601,8 @@ export async function hydrateOtherBotMarksRows(
       hold,
       holdByIds,
       updatedAt: row.updatedAt,
-    });
-  }
+    }];
+  });
   const actorHandleById = new Map<string, string>();
   if (allActorIds.size > 0) {
     const actorRows = await db
@@ -655,22 +612,14 @@ export async function hydrateOtherBotMarksRows(
         sql`${user.id} IN (SELECT CAST(value AS TEXT) FROM json_each(${JSON.stringify([...allActorIds])}))`,
         isNull(user.deletedAt),
       ));
-    for (const b of actorRows) {
-      actorHandleById.set(b.id, `@${formatHandle(b.name, b.discriminator)}`);
-    }
+    for (const b of actorRows) actorHandleById.set(b.id, `@${formatHandle(b.name, b.discriminator)}`);
   }
   for (const entry of pendingEntries) {
-    const blockedBy = entry.blocked
-      ? entry.blockedByIds.map((id) => actorHandleById.get(id)).filter((h): h is string => Boolean(h))
-      : [];
-    const holdBy = entry.hold
-      ? entry.holdByIds.map((id) => actorHandleById.get(id)).filter((h): h is string => Boolean(h))
-      : [];
+    const blockedBy = entry.blocked ? entry.blockedByIds.map((id) => actorHandleById.get(id)).filter((h): h is string => Boolean(h)) : [];
+    const holdBy = entry.hold ? entry.holdByIds.map((id) => actorHandleById.get(id)).filter((h): h is string => Boolean(h)) : [];
     const entries = result.get(entry.messageId) ?? [];
     entries.push({
-      handle: entry.handle,
-      note: entry.note,
-      blocked: entry.blocked,
+      handle: entry.handle, note: entry.note, blocked: entry.blocked,
       ...(blockedBy.length > 0 ? { blockedBy } : {}),
       ...(entry.hold ? { hold: true } : {}),
       ...(holdBy.length > 0 ? { holdBy } : {}),
@@ -681,11 +630,7 @@ export async function hydrateOtherBotMarksRows(
   return result;
 }
 
-export function listOtherBotMarks(
-  db: Database,
-  viewerId: string,
-  messageIds: string[],
-): Promise<Map<string, OtherBotMark[]>>;
+export function listOtherBotMarks(db: Database, viewerId: string, messageIds: string[]): Promise<Map<string, OtherBotMark[]>>;
 export function listOtherBotMarks(
   db: Database,
   viewerId: string,
@@ -770,16 +715,10 @@ export function listOtherBotMarks(
         )).orderBy(asc(user.id)) as unknown as BatchItem<"sqlite"> & PromiseLike<RawOtherBotMarkRow[]>,
     );
   }
-
-  if (opts?.asBatchItem) {
-    return queries[0]!;
-  }
+  if (opts?.asBatchItem) return queries[0]!;
   return (async () => {
-    if (queries.length === 0) return new Map();
     const rows: RawOtherBotMarkRow[] = [];
-    for (const q of queries) {
-      rows.push(...(await q));
-    }
+    for (const q of queries) rows.push(...(await q));
     return hydrateOtherBotMarksRows(db, viewerId, rows);
   })();
 }

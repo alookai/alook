@@ -693,9 +693,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       "DELETE",
     )
     expect(delRes.status).toBe(200)
-    // 5 sync HTTP waves (auth + resolve + msg + unmark batch + follow/done batch) + 1 waitUntil fanout read
+    // 5 sync HTTP waves (auth + resolve + msg + unmark batch + parallel follow/done) + 1 waitUntil read
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(2)
+    expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(1)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
     await flushWaitUntil()
   })

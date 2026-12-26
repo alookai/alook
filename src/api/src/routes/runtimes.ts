@@ -17,12 +17,7 @@ export const runtimesRoutes = new Hono<AppEnv>().get(
   async (c) => {
     if (c.get("humanAuth")!.user.isBot) return c.json({ error: "forbidden: bots cannot access human runtime metadata" }, 403)
     const execCtx = tryGetExecutionCtx(c)
-    return c.json(
-      await getRuntimeLatestVersions({
-        kv: c.env.CACHE_KV,
-        ...(execCtx ? { waitUntil: (promise) => execCtx.waitUntil(promise) } : {}),
-      }),
-      200,
-    )
+    const waitUntil = execCtx ? (p: Promise<unknown>) => execCtx.waitUntil(p) : undefined
+    return c.json(await getRuntimeLatestVersions({ kv: c.env.CACHE_KV, waitUntil }), 200)
   },
 )

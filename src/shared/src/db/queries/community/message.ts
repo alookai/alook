@@ -18,7 +18,7 @@ import type { Database } from "../..";
 import { runBatch, runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { createAuthorVisibleBotPlan } from "./channel-readable-sql";
-import { parseBlockedByIds } from "./mark";
+import { getMessageMark, parseBlockedByIds } from "./mark";
 import { isNotSystemMessageSql } from "./system-message-sql";
 import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
@@ -452,17 +452,6 @@ export async function getFirstPeerMessageAfterSeq(
  * not project it. In particular, blocked-DM mark cleanup must not hydrate
  * unreadable message content into the process just to resolve its id.
  */
-export interface PrefetchedMessageMarkRow {
-  id: string;
-  note: string | null;
-  following: boolean;
-  blocked: boolean;
-  blockedBy: string[];
-  hold: boolean;
-  holdBy: string[];
-  updatedAt: string | null;
-}
-
 export async function getMessageIdentityByChannelAndSeq(
   db: Database,
   target: { channelId: string },
@@ -473,79 +462,52 @@ export async function getMessageIdentityByChannelAndSeq(
   channelId: string;
   authorId: string;
   authorIsVisibleBot?: boolean;
-  prevMark?: PrefetchedMessageMarkRow | null;
+  prevMark?: Awaited<ReturnType<typeof getMessageMark>>;
 } | null> {
-  const whereClause = and(
-    eq(communityMessage.channelId, target.channelId),
-    eq(communityMessage.seq, seq),
-    isNull(communityMessage.deletedAt),
-  );
   if (opts?.visibilityForUserId) {
     const authorVis = createAuthorVisibleBotPlan("msg_id_avb", opts.visibilityForUserId, { author: user });
-    const baseSelect = {
-      id: communityMessage.id,
-      channelId: communityMessage.channelId,
-      authorId: communityMessage.authorId,
-      authorIsVisibleBot: authorVis.isVisibleBotSelect.as("author_is_visible_bot"),
-    };
-    if (opts.markForUserId) {
-      const [row] = await authorVis.apply(
-        db
-          .select({
-            ...baseSelect,
-            markId: communityMessageMark.id,
-            markNote: communityMessageMark.note,
-            markFollowing: communityMessageMark.following,
-            markBlocked: communityMessageMark.blocked,
-            markBlockedBy: communityMessageMark.blockedBy,
-            markHold: communityMessageMark.hold,
-            markHoldBy: communityMessageMark.holdBy,
-            markUpdatedAt: communityMessageMark.updatedAt,
-          })
-          .from(communityMessage)
-          .innerJoin(user, eq(communityMessage.authorId, user.id))
-          .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-          .leftJoin(
-            communityMessageMark,
-            and(
-              eq(communityMessageMark.userId, opts.markForUserId),
-              eq(communityMessageMark.messageId, communityMessage.id),
-            ),
-          ),
-      ).where(whereClause);
-      if (!row) return null;
-      return {
-        id: row.id,
-        channelId: row.channelId,
-        authorId: row.authorId,
-        authorIsVisibleBot: Boolean(row.authorIsVisibleBot),
-        prevMark: row.markId
-          ? {
-              id: row.markId,
-              note: row.markNote,
-              following: row.markFollowing !== 0,
-              blocked: row.markBlocked !== 0,
-              blockedBy: parseBlockedByIds(row.markBlockedBy),
-              hold: row.markHold !== 0,
-              holdBy: parseBlockedByIds(row.markHoldBy),
-              updatedAt: row.markUpdatedAt,
-            }
-          : null,
-      };
-    }
     const [row] = await authorVis.apply(
       db
-        .select(baseSelect)
+        .select({
+          id: communityMessage.id, channelId: communityMessage.channelId,
+          authorId: communityMessage.authorId,
+          authorIsVisibleBot: authorVis.isVisibleBotSelect.as("author_is_visible_bot"),
+          markId: communityMessageMark.id, markNote: communityMessageMark.note,
+          markFollowing: communityMessageMark.following, markBlocked: communityMessageMark.blocked,
+          markBlockedBy: communityMessageMark.blockedBy, markHold: communityMessageMark.hold,
+          markHoldBy: communityMessageMark.holdBy, markUpdatedAt: communityMessageMark.updatedAt,
+        })
         .from(communityMessage)
         .innerJoin(user, eq(communityMessage.authorId, user.id))
-        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId)),
-    ).where(whereClause);
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+        .leftJoin(communityMessageMark, and(
+          eq(communityMessageMark.userId, opts.markForUserId ?? ""),
+          eq(communityMessageMark.messageId, communityMessage.id),
+        )),
+    )
+      .where(and(
+        eq(communityMessage.channelId, target.channelId),
+        eq(communityMessage.seq, seq),
+        isNull(communityMessage.deletedAt),
+      ));
     if (!row) return null;
     return {
       id: row.id,
       channelId: row.channelId,
       authorId: row.authorId,
       authorIsVisibleBot: Boolean(row.authorIsVisibleBot),
+      ...(opts.markForUserId
+        ? {
+            prevMark: row.markId
+              ? {
+                  id: row.markId, note: row.markNote, following: row.markFollowing !== 0,
+                  blocked: row.markBlocked !== 0, blockedBy: parseBlockedByIds(row.markBlockedBy),
+                  hold: row.markHold !== 0, holdBy: parseBlockedByIds(row.markHoldBy),
+                  updatedAt: row.markUpdatedAt,
+                }
+              : null,
+          }
+        : {}),
     };
   }
   const rows = await db
@@ -555,7 +517,11 @@ export async function getMessageIdentityByChannelAndSeq(
       authorId: communityMessage.authorId,
     })
     .from(communityMessage)
-    .where(whereClause);
+    .where(and(
+      eq(communityMessage.channelId, target.channelId),
+      eq(communityMessage.seq, seq),
+      isNull(communityMessage.deletedAt),
+    ));
   return rows[0] ?? null;
 }
 
