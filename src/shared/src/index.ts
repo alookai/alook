@@ -702,7 +702,12 @@ export {
 
 export * from "./community/friends";
 
-export { CommunityInviteListItemSchema, CommunityInvitesReadSchema, type CommunityInviteListItem } from "./community/invites";
+export {
+  CommunityInviteListItemSchema,
+  CommunityInvitesReadSchema,
+  type CommunityInviteListItem,
+  type CommunityInvitesRead,
+} from "./community/invites";
 
 export {
   CommunityDmReadItemSchema,

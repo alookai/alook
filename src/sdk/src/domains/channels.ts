@@ -4,10 +4,11 @@ import type {
   ChannelPermission,
   ChannelPostingPolicy,
   ChannelType,
+  CommunityAccessDecision,
   CommunityChannelResource,
   CommunityMembersRead,
   CommunityPresenceRead,
-  CommunityResolvedChannelRef,
+  CommunityServerResource,
   CommunityThreadsRead,
 } from "@alook/shared"
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
@@ -15,6 +16,52 @@ import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 const enc = encodeURIComponent
 const BASE = "/api/community/channels"
 const channel = (id: string) => `${BASE}/${enc(id)}`
+
+export type AlookChannelRead = CommunityChannelResource & {
+  accessDecision: CommunityAccessDecision
+}
+
+export type AlookChannelRecord = {
+  id: string
+  serverId: string | null
+  categoryId: string | null
+  name: string | null
+  type: string
+  topic: string | null
+  position: number | null
+  parentChannelId: string | null
+  parentMessageId: string | null
+  creatorId: string | null
+  archived: number | null
+  postingPolicy: string
+  botDefaultPermission: string
+  defaultNotificationLevel: string | null
+  createdAt: string
+  lastMessageAt: string | null
+  messageCount: number | null
+}
+
+export type AlookChannelCreateResult =
+  | { channel: CommunityChannelResource }
+  | { conversation: AlookChannelRecord }
+  | (CommunityChannelResource & { ref?: string })
+
+export type AlookChannelRefResolution = {
+  target: {
+    server: { id: string; name: string } | null
+    channel: { id: string; name: string; parentChannelId: string | null }
+  }
+  resources?: {
+    servers: CommunityServerResource[]
+    channels: CommunityChannelResource[]
+  }
+}
+
+export type AlookChannelReadAdvance = {
+  changed: boolean
+  targetSeq: number
+  revision: number
+}
 
 export type ChannelCreateInput = {
   type: ChannelType | "dm" | "thread"
@@ -57,9 +104,10 @@ export type ChannelThreadsListQuery = {
 
 export function createChannelsDomain(t: AlookTransport) {
   return {
-    get: <T = CommunityChannelResource>(id: string, opts?: Opts) => t.get<T>(channel(id), opts),
-    create: <T = CommunityChannelResource>(input: ChannelCreateInput, opts?: Opts) => t.post<T>(BASE, input, opts),
-    update: <T = CommunityChannelResource>(id: string, input: ChannelUpdateInput, opts?: Opts) =>
+    get: <T = AlookChannelRead>(id: string, opts?: Opts) => t.get<T>(channel(id), opts),
+    create: <T = AlookChannelCreateResult>(input: ChannelCreateInput, opts?: Opts) =>
+      t.post<T>(BASE, input, opts),
+    update: <T = AlookChannelRecord>(id: string, input: ChannelUpdateInput, opts?: Opts) =>
       t.patch<T>(channel(id), input, opts),
     delete: (id: string, opts?: Opts) => t.delete<void>(channel(id), opts),
 
@@ -94,7 +142,7 @@ export function createChannelsDomain(t: AlookTransport) {
       return pinned ? t.post<void>(base, { messageId }, opts) : t.delete<void>(`${base}/${enc(messageId)}`, opts)
     },
 
-    advanceRead: <T = unknown>(id: string, lastReadMessageId: string, opts?: Opts) =>
+    advanceRead: <T = AlookChannelReadAdvance>(id: string, lastReadMessageId: string, opts?: Opts) =>
       t.put<T>(`${channel(id)}/read`, { lastReadMessageId }, opts),
     uploadAttachment: <T = unknown>(id: string, body: FormData | { builtinMemeSlug: string }, opts?: Opts) =>
       t.post<T>(`${channel(id)}/attachments`, body, opts),
@@ -107,7 +155,7 @@ export function createChannelsDomain(t: AlookTransport) {
       const path = `${channel(id)}/attachments/${enc(attachmentId)}/preview-token`
       return t.post<T>(path, undefined, version ? { ...opts, query: { v: version } } : opts)
     },
-    resolveRef: <T = CommunityResolvedChannelRef>(ref: string, opts?: Opts) =>
+    resolveRef: <T = AlookChannelRefResolution>(ref: string, opts?: Opts) =>
       t.get<T>("/api/community/channel-ref", { ...opts, query: { ref } }),
   }
 }

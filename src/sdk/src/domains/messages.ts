@@ -1,8 +1,12 @@
 import type {
+  CommunityConversationEntryRead,
   CommunityMessagePosted,
   CommunityMessageRead,
-  CommunityMessagesRead,
+  CommunityMessageRefs,
+  CommunityMessageResource,
+  CommunityMessageSurfaceReceipt,
   CommunityReactionDetailsRead,
+  CommunityResourceProfile,
   ForwardMessagesRequest,
   MentionType,
 } from "@alook/shared"
@@ -12,6 +16,21 @@ const enc = encodeURIComponent
 const BASE = "/api/community/messages"
 const msg = (id: string) => `${BASE}/${enc(id)}`
 const channelMsgs = (channelId: string) => `/api/community/channels/${enc(channelId)}/messages`
+
+export type AlookMessagesPage = {
+  profiles: CommunityResourceProfile[]
+  messages: CommunityMessageResource[]
+  relatedMessages?: CommunityMessageResource[]
+  refs?: CommunityMessageRefs
+  olderCursor?: string
+  newerCursor?: string
+  hasMoreOlder: boolean
+  hasMoreNewer: boolean
+  latestSeq: number
+  surfaceReceipt: CommunityMessageSurfaceReceipt
+}
+
+export type AlookPostedMessage = Omit<CommunityMessagePosted, "contractVersion" | "channelId">
 
 export type MessagesListQuery = {
   cursor?: string
@@ -42,12 +61,19 @@ export type MessageSendInput = {
 
 export function createMessagesDomain(t: AlookTransport) {
   return {
-    list: <T = CommunityMessagesRead>(channelId: string, query?: MessagesListQuery, opts?: Opts) =>
-      t.get<T>(channelMsgs(channelId), query ? { ...opts, query } : opts),
+    list: <T = undefined, Q extends MessagesListQuery = MessagesListQuery>(
+      channelId: string,
+      query?: Q,
+      opts?: Opts,
+    ) => t.get<
+      [T] extends [undefined]
+        ? (Q extends { entry: string | number } ? CommunityConversationEntryRead : AlookMessagesPage)
+        : T
+    >(channelMsgs(channelId), query ? { ...opts, query } : opts),
     get: <T = CommunityMessageRead>(messageId: string, opts?: Opts) => t.get<T>(msg(messageId), opts),
-    getBySeq: <T = CommunityMessageRead>(channelId: string, seq: number, opts?: Opts) =>
+    getBySeq: <T = { id: string }>(channelId: string, seq: number, opts?: Opts) =>
       t.get<T>(`${channelMsgs(channelId)}/seq/${seq}`, opts),
-    send: <T = CommunityMessagePosted>(channelId: string, input: MessageSendInput, opts?: Opts) =>
+    send: <T = AlookPostedMessage>(channelId: string, input: MessageSendInput, opts?: Opts) =>
       t.post<T>(channelMsgs(channelId), input, opts),
     delete: (messageId: string, opts?: Opts) => t.delete<void>(msg(messageId), opts),
 

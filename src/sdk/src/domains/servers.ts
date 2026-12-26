@@ -1,11 +1,10 @@
 import type {
   ChannelCategoryMove,
-  CommunityCategoryResource,
-  CommunityInviteListItem,
-  CommunityMembersRead,
+  CommunityInvitesRead,
   CommunityPresenceRead,
   CommunityRole,
-  CommunityServerResource,
+  CommunityServerMemberSearchRead,
+  CommunityServerMembersRead,
   ServerDefaultNotificationLevel,
   ServerPolicyScope,
 } from "@alook/shared"
@@ -14,6 +13,41 @@ import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 const enc = encodeURIComponent
 const BASE = "/api/community/servers"
 const server = (id: string) => `${BASE}/${enc(id)}`
+
+export type AlookServerRecord = {
+  id: string
+  name: string
+  discriminator: string
+  description: string | null
+  icon: string | null
+  official: boolean
+  ownerId: string
+  createdAt: string
+  invitePolicy: string
+  privateChannelCreatePolicy: string
+  defaultNotificationLevel: string
+  theme: string | null
+}
+
+export type AlookCategoryRecord = {
+  id: string
+  serverId: string
+  name: string
+  position: number | null
+  private: number | null
+  creatorId: string | null
+}
+
+export type AlookServerInviteRecord = {
+  id: string
+  serverId: string
+  createdBy: string | null
+  token: string
+  maxUses: number | null
+  uses: number | null
+  expiresAt: string | null
+  createdAt: string
+}
 
 export type ServerUpdateInput = {
   name?: string
@@ -49,8 +83,9 @@ export type ServerMembersListQuery = {
 export function createServersDomain(t: AlookTransport) {
   return {
     list: <T = unknown>(opts?: Opts) => t.get<T>(BASE, opts),
-    create: <T = CommunityServerResource>(input: { name: string }, opts?: Opts) => t.post<T>(BASE, input, opts),
-    update: <T = CommunityServerResource>(id: string, input: ServerUpdateInput, opts?: Opts) =>
+    create: <T = { server: AlookServerRecord }>(input: { name: string }, opts?: Opts) =>
+      t.post<T>(BASE, input, opts),
+    update: <T = AlookServerRecord>(id: string, input: ServerUpdateInput, opts?: Opts) =>
       t.patch<T>(server(id), input, opts),
     delete: (id: string, opts?: Opts) => t.delete<void>(server(id), opts),
     leave: (id: string, opts?: Opts) => t.post<void>(`${server(id)}/leave`, undefined, opts),
@@ -60,12 +95,12 @@ export function createServersDomain(t: AlookTransport) {
       t.post<T>(`${server(id)}/icon`, body, opts),
 
     listCategories: <T = unknown>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/categories`, opts),
-    createCategory: <T = CommunityCategoryResource>(
+    createCategory: <T = { category: AlookCategoryRecord }>(
       id: string,
       input: { name: string; private?: boolean },
       opts?: Opts,
     ) => t.post<T>(`${server(id)}/categories`, input, opts),
-    updateCategory: <T = CommunityCategoryResource>(
+    updateCategory: <T = AlookCategoryRecord>(
       id: string,
       categoryId: string,
       input: { name?: string },
@@ -89,7 +124,11 @@ export function createServersDomain(t: AlookTransport) {
     listFollowingBots: <T = unknown>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/following-bots`, opts),
     getForumCounts: <T = unknown>(id: string, opts?: Opts) => t.get<T>(`${server(id)}/forum-counts`, opts),
 
-    listMembers: <T = CommunityMembersRead>(id: string, params?: ServerMembersListQuery, opts?: Opts) => {
+    listMembers: <T = CommunityServerMembersRead | CommunityServerMemberSearchRead>(
+      id: string,
+      params?: ServerMembersListQuery,
+      opts?: Opts,
+    ) => {
       const q = params?.q?.trim()
       const query = params ? { ...params, q: q || undefined } : undefined
       const path = `${server(id)}/members${q ? "/search" : ""}`
@@ -108,9 +147,9 @@ export function createServersDomain(t: AlookTransport) {
     unbanMember: (id: string, userId: string, opts?: Opts) =>
       t.delete<void>(`${server(id)}/bans/${enc(userId)}`, opts),
 
-    listInvites: <T = { invites: CommunityInviteListItem[] }>(id: string, opts?: Opts) =>
+    listInvites: <T = CommunityInvitesRead>(id: string, opts?: Opts) =>
       t.get<T>(`${server(id)}/invites`, opts),
-    createInvite: <T = CommunityInviteListItem>(
+    createInvite: <T = { invite: AlookServerInviteRecord }>(
       id: string,
       input?: { maxUses?: number; expiresAt?: string },
       opts?: Opts,
