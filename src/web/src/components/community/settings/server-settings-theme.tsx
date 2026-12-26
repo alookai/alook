@@ -138,10 +138,14 @@ function SplitPreviewPaneContent({ serverName }: { serverName: string }) {
       </div>
       <div className={styles.previewSidebar} aria-hidden="true">
         <span data-channel-tree-row="" data-active="true" className={styles.previewChannelActive}>
-          # general
+          <span className={styles.previewChannelLabel}># general</span>
         </span>
-        <span className={styles.previewChannelMuted}># design</span>
-        <span className={styles.previewChannelMuted}># releases</span>
+        <span className={styles.previewChannelMuted}>
+          <span className={styles.previewChannelLabel}># design</span>
+        </span>
+        <span className={styles.previewChannelMuted}>
+          <span className={styles.previewChannelLabel}># releases</span>
+        </span>
       </div>
       <div className={styles.previewMain} aria-hidden="true">
         <div className={styles.previewMsg}>
@@ -243,6 +247,8 @@ function ServerThemeSplitPreview({
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
       data-slot="server-theme-split-preview"
+      data-base-ui-swipe-ignore=""
+      data-swipe-ignore=""
       className={styles.previewFrame}
     >
       <div

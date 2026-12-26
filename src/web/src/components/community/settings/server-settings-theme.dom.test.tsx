@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import userEvent from "@testing-library/user-event"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { fireEvent, screen } from "@/test/react-dom-harness"
+import { canStartSwipe } from "@/components/ui/swipe-gesture-policy"
+import { fireEvent, mockElementGeometry, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
 import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
@@ -128,9 +129,19 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(previewSlider).toHaveAttribute("aria-valuenow", "50")
 
     const previewFrame = document.querySelector<HTMLElement>('[data-slot="server-theme-split-preview"]')!
+    expect(previewFrame).toHaveAttribute("data-base-ui-swipe-ignore", "")
+    expect(previewFrame).toHaveAttribute("data-swipe-ignore", "")
     expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-alook-theme")).toBe("technostalgia")
     expect(previewFrame.querySelector('[data-preview-pane="light"]')?.getAttribute("data-theme-mode")).toBe("light")
     expect(previewFrame.querySelector('[data-preview-pane="dark"]')?.getAttribute("data-theme-mode")).toBe("dark")
+    const lightSidebar = previewFrame.querySelector<HTMLElement>('[data-preview-pane="light"]')?.children[1]
+    const channelRows = Array.from(lightSidebar?.children ?? [])
+    expect(channelRows.map((row) => row.firstElementChild?.tagName)).toEqual(["SPAN", "SPAN", "SPAN"])
+    expect(channelRows.map((row) => row.firstElementChild?.textContent)).toEqual([
+      "# general",
+      "# design",
+      "# releases",
+    ])
 
     fireEvent.keyDown(previewSlider, { key: "ArrowRight" })
     expect(previewSlider).toHaveAttribute("aria-valuenow", "55")
@@ -379,5 +390,129 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.getByRole("switch", { name: /Show this server's custom theme/i })).toHaveAttribute("aria-checked", "false")
 
     view.unmount()
+  })
+
+  it("lets mobile touch drags on the preview pane outside the slider update split without triggering Dialog SwipeViewport dismissal", async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(max-width: 639px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    })) as unknown as typeof window.matchMedia
+
+    const view = renderCommunity(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle className="sr-only">Server Settings</DialogTitle>
+          <SettingsHarness isAdmin initialSection="overview" serverTheme="shipmas" />
+        </DialogContent>
+      </Dialog>,
+    )
+
+    try {
+      await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
+
+      const viewport = document.querySelector<HTMLElement>('[data-swipe-viewport="overlay"]')!
+      const popup = document.querySelector<HTMLElement>('[data-slot="dialog-content"]')!
+      const previewFrame = document.querySelector<HTMLElement>('[data-slot="server-theme-split-preview"]')!
+      const lightPane = previewFrame.querySelector<HTMLElement>('[data-preview-pane="light"]')!
+      const darkPane = previewFrame.querySelector<HTMLElement>('[data-preview-pane="dark"]')!
+      const slider = screen.getByTestId(tid.serverThemePreviewHandle)
+
+      expect(previewFrame).toHaveAttribute("data-base-ui-swipe-ignore", "")
+      expect(previewFrame).toHaveAttribute("data-swipe-ignore", "")
+      for (const target of [previewFrame, lightPane, darkPane, slider]) {
+        expect(
+          canStartSwipe({
+            target,
+            root: viewport,
+            x: 60,
+            y: 220,
+            enabled: true,
+            kind: "overlay",
+            pointerType: "touch",
+          }),
+        ).toBe(false)
+      }
+
+      const restorePopup = mockElementGeometry(popup, {
+        width: 390,
+        height: 844,
+        offsetWidth: 390,
+        offsetHeight: 844,
+        clientWidth: 390,
+        clientHeight: 844,
+      })
+      const restoreFrame = mockElementGeometry(previewFrame, {
+        left: 20,
+        right: 370,
+        top: 160,
+        bottom: 312,
+        width: 350,
+        height: 152,
+      })
+
+      const dispatchTouchPointer = (
+        target: Element,
+        type: "pointerdown" | "pointermove" | "pointerup",
+        x: number,
+        buttons: number,
+      ) => {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        Object.defineProperties(event, {
+          pointerType: { value: "touch" },
+          pointerId: { value: 1 },
+          isPrimary: { value: true },
+          clientX: { value: x },
+          clientY: { value: 210 },
+          button: { value: 0 },
+          buttons: { value: buttons },
+        })
+        fireEvent(target, event)
+      }
+      const dispatchTouch = (
+        target: Element,
+        type: "touchstart" | "touchmove" | "touchend",
+        x: number,
+      ) => {
+        const point = { clientX: x, clientY: 210, identifier: 1, target }
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        Object.defineProperties(event, {
+          touches: { value: type === "touchend" ? [] : [point] },
+          changedTouches: { value: [point] },
+        })
+        fireEvent(target, event)
+      }
+
+      try {
+        dispatchTouchPointer(lightPane, "pointerdown", 90, 1)
+        dispatchTouch(lightPane, "touchstart", 90)
+        expect(slider).toHaveAttribute("aria-valuenow", "20")
+
+        dispatchTouchPointer(lightPane, "pointermove", 300, 1)
+        dispatchTouch(lightPane, "touchmove", 300)
+        expect(slider).toHaveAttribute("aria-valuenow", "80")
+        expect(popup).not.toHaveAttribute("data-swiping")
+
+        dispatchTouchPointer(lightPane, "pointerup", 300, 0)
+        dispatchTouch(lightPane, "touchend", 300)
+        expect(popup).toHaveAttribute("data-open")
+        expect(popup).not.toHaveAttribute("data-swiping")
+        expect(onOpenChange).not.toHaveBeenCalled()
+      } finally {
+        restoreFrame()
+        restorePopup()
+      }
+    } finally {
+      view.unmount()
+      window.matchMedia = origMatchMedia
+    }
   })
 })
