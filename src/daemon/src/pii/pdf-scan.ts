@@ -25,7 +25,7 @@ export function unscannableArchiveError(reason: string): PiiError {
   return new PiiError("PII_ARCHIVE_UNSCANNABLE", undefined, {
     message: `Blocked locally because compressed attachment could not be scanned for PII (${reason}).`,
     hint:
-      "Upload an unencrypted, valid ZIP/GZIP/PDF within scan limits "
+      "Upload an unencrypted, valid ZIP/GZIP/TAR/PDF within scan limits "
       + "(max 512 entries, 20 MiB/entry, 50 MiB total, depth <= 2) or extract the files before uploading.",
   });
 }

@@ -738,7 +738,11 @@ export async function scanBytesForPii(
     : undefined;
   const activeBatcher = batcher ?? ownedBatcher;
   if (archiveKinds.length > 0) {
-    const archiveName = [filename, altFilename].find((name) => name?.toLowerCase().endsWith(".gz")) ?? filename;
+    const archiveName =
+      [filename, altFilename].find((name) => {
+        const lower = name?.toLowerCase();
+        return lower?.endsWith(".gz") || lower?.endsWith(".tgz");
+      }) ?? filename;
     const state = archiveState ?? { totalBytes: 0, totalEntries: 0 };
     const callbacks = {
       assertBudget: () => assertScanBudget(deadlineMs),

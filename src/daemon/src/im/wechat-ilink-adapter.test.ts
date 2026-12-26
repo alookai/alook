@@ -12,7 +12,13 @@ import {
   sanitizeRedirectBaseUrl,
   sanitizeWeChatBaseUrl,
 } from "./wechat-ilink-protocol.js";
-import { loadWeChatState, wechatMediaDirPath, wechatStateFilePath } from "./wechat-ilink-state.js";
+import {
+  loadWeChatState,
+  saveWeChatState,
+  wechatMediaDirPath,
+  wechatStateDirPath,
+  wechatStateFilePath,
+} from "./wechat-ilink-state.js";
 import { DEFAULT_ILINK_BASE_URL, DEFAULT_ILINK_CDN_BASE_URL } from "./wechat-ilink-types.js";
 
 function makeTrigger(overrides: Partial<DaemonImTriggerConfig> = {}): DaemonImTriggerConfig {
@@ -696,38 +702,87 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     expect(warnLogs).toContain("wechat inbound media download threw");
   });
 
-  it("prunes revoked replyRefs on updateConfig and blocks revoked recipients on outbound send", async () => {
+  it("prunes revoked replyRefs on updateConfig, blocks outbound send, and closes media-download race", async () => {
     const { sendWeChatMessage } = await import("./wechat-ilink-outbound.js");
     const stateRootDir = makeTempDir();
     const anyoneCfg = makeTrigger({ accessPolicy: "anyone", allowedSenders: [] });
+    const stateFile = wechatStateFilePath(stateRootDir, anyoneCfg.botId, anyoneCfg.triggerId);
+    saveWeChatState(stateFile, wechatStateDirPath(stateRootDir, anyoneCfg.botId), {
+      version: 1,
+      baseUrl: DEFAULT_ILINK_BASE_URL,
+      token: null,
+      accountId: null,
+      ownerUserId: "owner_1",
+      cursor: "",
+      replyRefs: {
+        ext_wx_owner: { peerUserId: "owner_1", contextToken: "ctx_o", updatedAtMs: Date.now() },
+        ext_wx_stranger: { peerUserId: "stranger_1", contextToken: "ctx_s", updatedAtMs: Date.now() },
+      },
+    });
+    const mediaGate = deferred<Response>();
+    const onInbound = vi.fn(async () => {});
+    let getUpdatesCount = 0;
+    const pollFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("/getupdates")) {
+        getUpdatesCount += 1;
+        if (getUpdatesCount > 1) return new Promise<Response>(() => {});
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ret: 0,
+            get_updates_buf: "c_race",
+            msgs: [
+              {
+                message_id: 99,
+                message_type: 1,
+                from_user_id: "stranger_1",
+                context_token: "ctx_race",
+                item_list: [{ type: 2, image_item: { media: { encrypt_query_param: "enc_race" } } }],
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return mediaGate.promise;
+    }) as unknown as typeof fetch;
+
     const adapter = new WeChatIlinkAdapter(stateRootDir, anyoneCfg, {
-      fetchImpl: vi.fn() as unknown as typeof fetch,
-      onInboundMessage: vi.fn(async () => {}),
+      fetchImpl: pollFetch,
+      onInboundMessage: onInbound,
       onBlockedMessage: vi.fn(async () => {}),
       onStatus: vi.fn(),
     });
-    const internal = adapter as unknown as {
-      state: {
-        token: string | null;
-        ownerUserId: string | null;
-        replyRefs: Record<string, { peerUserId: string; contextToken: string; updatedAtMs: number }>;
-      };
-      saveState: () => void;
-    };
-    internal.state.ownerUserId = "owner_1";
-    internal.state.replyRefs = {
-      ext_wx_owner: { peerUserId: "owner_1", contextToken: "ctx_o", updatedAtMs: Date.now() },
-      ext_wx_stranger: { peerUserId: "stranger_1", contextToken: "ctx_s", updatedAtMs: Date.now() },
-    };
-    internal.saveState();
 
     // Tightening policy prunes disallowed peer from memory and persisted state
     adapter.updateConfig(makeTrigger({ accessPolicy: "allowlist", allowedSenders: ["owner_1"] }));
-    expect(Object.keys(internal.state.replyRefs)).toEqual(["ext_wx_owner"]);
-    const loaded = loadWeChatState(
-      wechatStateFilePath(stateRootDir, anyoneCfg.botId, anyoneCfg.triggerId),
-    );
+    const loaded = loadWeChatState(stateFile);
     expect(Object.keys(loaded.replyRefs)).toEqual(["ext_wx_owner"]);
+
+    // In-flight media download race: stranger accepted while anyone, policy tightened before download resolves
+    saveWeChatState(stateFile, wechatStateDirPath(stateRootDir, anyoneCfg.botId), {
+      version: 1,
+      baseUrl: DEFAULT_ILINK_BASE_URL,
+      token: "tok_race",
+      accountId: null,
+      ownerUserId: "owner_1",
+      cursor: "",
+      replyRefs: {},
+    });
+    const raceAdapter = new WeChatIlinkAdapter(stateRootDir, anyoneCfg, {
+      fetchImpl: pollFetch,
+      onInboundMessage: onInbound,
+      onBlockedMessage: vi.fn(async () => {}),
+      onStatus: vi.fn(),
+    });
+    raceAdapter.start();
+    await vi.waitFor(() => expect(pollFetch).toHaveBeenCalledTimes(2));
+    raceAdapter.updateConfig(makeTrigger({ accessPolicy: "allowlist", allowedSenders: ["owner_1"] }));
+    mediaGate.resolve(new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
+    await new Promise((r) => setTimeout(r, 25));
+    raceAdapter.stop();
+    expect(onInbound).not.toHaveBeenCalled();
+    expect(Object.keys(loadWeChatState(stateFile).replyRefs)).toEqual([]);
 
     // Defense-in-depth: sendWeChatMessage re-checks policy and returns 403 without calling fetch
     const fetchSpy = vi.fn() as unknown as typeof fetch;

@@ -1892,9 +1892,14 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       ),
       "PII_BLOCKED",
     );
-    const paxLine = (kv: string) => `${kv.length + String(kv.length).length + 2} ${kv}\n`;
+    const paxRec = (kv: string) => {
+      let len = kv.length + 2;
+      len = kv.length + String(len).length + 2;
+      if (kv.length + String(len).length + 2 !== len) len += 1;
+      return `${len} ${kv}\n`;
+    };
     const paxBody = Buffer.from(
-      `${paxLine("path=nested/pax.gz")}${paxLine(`size=${secretGz.byteLength}`)}`,
+      `${paxRec("path=nested/pax.gz")}${paxRec(`size=${secretGz.byteLength}`)}`,
       "utf8",
     );
     await expectPiiErrorCode(
@@ -1944,5 +1949,137 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     for (let i = 0; i < 512; i += 1) negSum += negBase256[i]!;
     negBase256.write(`${negSum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
     await expectPiiErrorCode(uploadTar("neg.tar", negBase256), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 6. R2 P0-1: TAR+ZIP polyglot (LFH in entry 1, CD+EOCD in entry 2) fails closed; clean stored ZIP in TAR passes
+    const cleanInnerZip = createPageZip([{ path: "note.txt", data: Buffer.from("clean zip", "utf8") }], "page");
+    await expect(uploadTar("with-zip.tar", buildTar([{ name: "ok.zip", data: cleanInnerZip }]))).resolves.toBeDefined();
+    const secretDeflate = deflateRawSync(Buffer.from("leak ceo@tar-zip-poly.example\n".repeat(12), "utf8"));
+    const polyZip = buildSingleEntryZip({
+      name: "s.txt",
+      payload: Buffer.from("leak ceo@tar-zip-poly.example\n".repeat(12), "utf8"),
+      method: 8,
+    });
+    expect(secretDeflate.byteLength).toBeGreaterThan(0);
+    // Split ZIP across TAR Entry 1 (4-byte preamble + LFH+data at offset 516) and Entry 2 (CD+EOCD with outer offsets)
+    const lfhLen = 30 + 5 + secretDeflate.byteLength;
+    const part1 = Buffer.concat([Buffer.from("JUNK", "ascii"), polyZip.subarray(0, lfhLen)]);
+    const e1Blocks = makeTarEntry({ name: "p1.bin", data: part1 });
+    const cdAbsOffset = e1Blocks.byteLength + 512;
+    const cdSlice = Buffer.from(polyZip.subarray(lfhLen, polyZip.byteLength - 22));
+    cdSlice.writeUInt32LE(516, 42);
+    const eocdSlice = Buffer.from(polyZip.subarray(polyZip.byteLength - 22));
+    eocdSlice.writeUInt32LE(cdAbsOffset, 16);
+    const tarZipPoly = Buffer.concat([
+      e1Blocks,
+      makeTarEntry({ name: "p2.bin", data: Buffer.concat([cdSlice, eocdSlice]) }),
+      Buffer.alloc(1024, 0),
+    ]);
+    await expectPiiErrorCode(uploadTar("poly-zip.tar", tarZipPoly), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 7. R2 P0-2: TAR+PDF@512 exploits (non-zero padding, split PDF body in entry 2, size=0 entry1 + entry2 header@512)
+    const flateSecret = deflateSync(Buffer.from("BT (ceo@tar-pdf-poly.example) Tj ET", "utf8"));
+    const splitPdfTail = Buffer.concat([
+      Buffer.from(`1 0 obj\n<< /Filter /FlateDecode /Length ${flateSecret.byteLength} >>\nstream\n`, "latin1"),
+      flateSecret,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    const paddedPdfTar = makeTarEntry({ name: "a.pdf", data: Buffer.from("%PDF-1.7\n\n", "latin1") });
+    splitPdfTail.copy(paddedPdfTar, 522);
+    await expectPiiErrorCode(uploadTar("pad-pdf.tar", paddedPdfTar), "PII_ARCHIVE_UNSCANNABLE");
+    const splitTwoEntryPdfTar = buildTar([
+      { name: "a.pdf", data: Buffer.from("%PDF-1.7\n\n", "latin1") },
+      { name: "b.bin", data: splitPdfTail },
+    ]);
+    await expectPiiErrorCode(uploadTar("split-pdf.tar", splitTwoEntryPdfTar), "PII_BLOCKED");
+    const zeroFirstPdfTar = buildTar([
+      { name: "dir/", typeflag: "5", data: Buffer.alloc(0) },
+      { name: "%PDF-1.7\n", data: splitPdfTail },
+    ]);
+    await expectPiiErrorCode(uploadTar("zero-pdf.tar", zeroFirstPdfTar), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 8. R2 P1-1 & P1-2: byte-length PAX, chained 'x'+'L', corrupt/global/sparse, 512B zero-step, .tgz RFC5987
+    const paxNewlineVal = "comment=ok\n10 size=0\n";
+    const embeddedNlPax = Buffer.from(paxRec(paxNewlineVal), "utf8");
+    await expectPiiErrorCode(
+      uploadTar(
+        "pax-nl.tar",
+        buildTar([
+          { name: "PaxHeaders/f", typeflag: "x", data: embeddedNlPax },
+          { name: "payload.gz", data: secretGz },
+        ]),
+      ),
+      "PII_BLOCKED",
+    );
+    await expectPiiErrorCode(
+      uploadTar(
+        "pax-chain.tar",
+        buildTar([
+          { name: "PaxHeaders/f", typeflag: "x", data: Buffer.from(paxRec(`size=${secretGz.byteLength}`), "utf8") },
+          { name: "././@LongLink", typeflag: "L", data: Buffer.from("nested/chained.gz\0", "utf8") },
+          { name: "owner@raw-header.example", data: secretGz, overrideSize: 0 },
+        ]),
+      ),
+      "PII_BLOCKED",
+    );
+    const paxGlobalTar = buildTar([
+      { name: "pax_global", typeflag: "g", data: Buffer.from(paxRec("size=0")) },
+    ]);
+    await expectPiiErrorCode(uploadTar("pax-global.tar", paxGlobalTar), "PII_ARCHIVE_UNSCANNABLE");
+    await expectPiiErrorCode(
+      uploadTar("gnu-sparse.tar", buildTar([{ name: "sparse.bin", typeflag: "S", data: Buffer.from("x") }])),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    await expectPiiErrorCode(
+      uploadTar(
+        "pax-sparse.tar",
+        buildTar([
+          { name: "PaxHeaders/s", typeflag: "x", data: Buffer.from(paxRec("GNU.sparse.major=1"), "utf8") },
+          { name: "s.bin", data: Buffer.from("x") },
+        ]),
+      ),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+    const badPaxCases = [
+      "notlen\n",
+      "3 a=b\n",
+      "9 a=bX   ",
+      "8 noeq!\n",
+      "12 size=abc\n",
+      "40 size=9999999999999999999999999999999\n",
+    ];
+    for (const badPax of badPaxCases) {
+      const rec = badPax.startsWith("40 ") ? `${badPax.length} ${badPax.slice(3)}` : badPax;
+      await expectPiiErrorCode(
+        uploadTar(
+          "bad-pax.tar",
+          buildTar([
+            { name: "PaxHeaders/b", typeflag: "x", data: Buffer.from(rec, "utf8") },
+            { name: "f.txt", data: Buffer.from("ok") },
+          ]),
+        ),
+        "PII_ARCHIVE_UNSCANNABLE",
+      );
+    }
+    const trailingTarAfterZero = buildTar([{ name: "ok.txt", data: Buffer.from("hi") }], tarWithGz);
+    await expectPiiErrorCode(uploadTar("trailing-tar.tar", trailingTarAfterZero), "PII_BLOCKED");
+    // Corrupt octal with trailing non-space garbage fails closed
+    const badOctal = makeTarEntry({ name: "o.txt", data: Buffer.alloc(0) });
+    badOctal.write("0000000000\0X", 124, 12, "ascii");
+    badOctal.fill(0x20, 148, 156);
+    let octSum = 0;
+    for (let i = 0; i < 512; i += 1) octSum += badOctal[i]!;
+    badOctal.write(`${octSum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    await expectPiiErrorCode(uploadTar("bad-octal.tar", badOctal), "PII_ARCHIVE_UNSCANNABLE");
+    // RFC 5987 filename*=UTF-8''corrupt.tgz propagates .tgz archiveName
+    const rfc5987Req = makeMultipartRequest(
+      "data.bin",
+      gzipSync(Buffer.alloc(100, 0x41)),
+      "application/octet-stream",
+      "; filename*=UTF-8''corrupt.tgz",
+    );
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(rfc5987Req, botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
   });
 });
