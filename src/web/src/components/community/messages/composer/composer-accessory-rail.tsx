@@ -243,7 +243,7 @@ function SelectionToolbar({
               variant="ghost"
               onClick={onCancel}
               aria-label="Cancel message selection"
-              className="relative h-8 w-11 shrink-0 rounded-full px-0 text-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:w-auto sm:px-2.5 sm:after:hidden"
+              className="h-8 w-11 shrink-0 rounded-full px-0 text-foreground sm:w-auto sm:px-2.5"
             />
           }
         >
@@ -258,7 +258,7 @@ function SelectionToolbar({
           disabled={selectedCount === 0}
           onClick={onCopy}
           aria-label={`Copy ${selectedCount} selected messages`}
-          className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
+          className="h-8 shrink-0 rounded-full px-3"
         >
           <Copy />
           <span className="hidden sm:inline">Copy</span>
@@ -276,7 +276,7 @@ function SelectionToolbar({
               ? `Forward up to ${MAX_FORWARDED_MESSAGES} messages at a time`
               : `Forward ${selectedCount} selected messages`
           }
-          className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
+          className="h-8 shrink-0 rounded-full px-3"
         >
           <Forward className="size-4" />
           <span>Forward</span>
@@ -287,7 +287,7 @@ function SelectionToolbar({
         disabled={selectedCount === 0}
         onClick={onShare}
         aria-label={`Share ${selectedCount} selected messages as image`}
-        className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
+        className="h-8 shrink-0 rounded-full px-3"
       >
         <ImageIcon />
         <span className="sm:hidden">Image</span>

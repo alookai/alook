@@ -2154,12 +2154,50 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
     }
   }
 
+  @media (pointer: coarse) {
+    .alook-btn-touch::after,
+    .alook-icon-touch::after {
+      content: "";
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+
+    .alook-btn-touch::after,
+    [data-slot="button-group"] .alook-icon-touch::after {
+      inset-inline: 0;
+    }
+
+    :is([data-slot="input"], .alook-touch-input) {
+      font-size: max(16px, 1rem);
+    }
+  }
+
   @media (width < 40rem), (pointer: coarse) {
-    .alook-tab-touch[data-orientation="horizontal"]::after {
+    .alook-tab-touch[data-orientation="horizontal"]::after,
+    .alook-field-touch::after {
       content: "";
       position: absolute;
       inset-block: min(0px, calc((100% - 44px) / 2));
       inset-inline: 0;
     }
+
+    .alook-control-touch::after {
+      content: "";
+      position: absolute;
+      inset: min(0px, calc((100% - 44px) / 2));
+    }
+  }
+}
+
+@media (pointer: coarse) and (width < 40rem) {
+  :is([data-slot="input"], .alook-touch-input):is(.text-xs, .text-sm, .text-base) {
+    font-size: max(16px, 1rem);
+  }
+}
+
+@media (pointer: coarse) and (width >= 40rem) {
+  :is([data-slot="input"], .alook-touch-input):is(.sm\:text-xs, .sm\:text-sm, .sm\:text-base),
+  :is([data-slot="input"], .alook-touch-input):is(.text-xs, .text-sm, .text-base):not(.sm\:text-lg, .sm\:text-xl, .sm\:text-2xl, .sm\:text-3xl) {
+    font-size: max(16px, 1rem);
   }
 }

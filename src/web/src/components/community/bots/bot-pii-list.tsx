@@ -106,7 +106,17 @@ export function BotPiiList({
                 </div>
                 <div className="-my-1.5 -mr-1.5 flex shrink-0 items-center gap-0.5">
                   <div className="flex size-11 items-center justify-center">
-                    <Switch className="after:-inset-x-1.5 after:-inset-y-3.5" checked={plugin.enabled} disabled={disabled} onCheckedChange={(enabled) => { if (activeHighlightId) onDismissHighlight?.(); onSetEnabled(plugin.id, enabled) }} aria-label={`${plugin.name} filter`} aria-describedby={`pii-description-${plugin.id}`} data-testid={`pii-plugin-${plugin.id}-switch`} />
+                    <Switch
+                      checked={plugin.enabled}
+                      disabled={disabled}
+                      onCheckedChange={(enabled) => {
+                        if (activeHighlightId) onDismissHighlight?.()
+                        onSetEnabled(plugin.id, enabled)
+                      }}
+                      aria-label={`${plugin.name} filter`}
+                      aria-describedby={`pii-description-${plugin.id}`}
+                      data-testid={`pii-plugin-${plugin.id}-switch`}
+                    />
                   </div>
                   <DropdownMenu onOpenChange={(open) => { if (open && activeHighlightId) onDismissHighlight?.() }}>
                     {(() => {

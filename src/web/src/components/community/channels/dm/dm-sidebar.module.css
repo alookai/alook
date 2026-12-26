@@ -38,8 +38,8 @@
 .slot { width: 22px; }
 .unreadSlot { width: 14px; }
 .workingSlot { width: 18px; }
-.chevronSpacer { width: 44px; }
-.chevronButton { width: 44px; height: 44px; }
+.chevronSpacer { width: 24px; }
+.chevronButton { width: 24px; height: 24px; }
 
 @media (min-width: 640px) {
   .slot { width: 18px; }

@@ -97,7 +97,7 @@ export function AlookDocEditor({
                     onChange={(event) => setLinkDraftUrl(event.target.value)}
                     placeholder="https://..."
                     autoFocus
-                    className="h-6 w-44 rounded bg-background px-2 text-xs text-foreground outline-none ring-1 ring-border focus:ring-ring"
+                    className="alook-touch-input h-6 w-44 max-sm:min-h-11 pointer-coarse:min-h-11 rounded bg-background px-2 text-xs text-foreground outline-none ring-1 ring-border focus:ring-ring"
                   />
                   <button type="submit" className={styles.bubbleButton}>
                     Set

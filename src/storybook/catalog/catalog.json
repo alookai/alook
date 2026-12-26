@@ -11782,18 +11782,14 @@
       "candidates": [
         "RubberStamp"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
         {
-          "story": "web-business-bot-privacy--playground-states-comparison",
-          "region": "BLOCKED and ALLOWED rubber-stamp verdicts in Light & Dark"
-        },
-        {
-          "story": "web-business-product-compositions--friends-profiles-and-approvals",
-          "region": "APPROVED and DECLINED rubber stamps on resolved Create Bot proposal cards"
+          "story": "web-foundations-rubber-stamp--verdicts",
+          "region": "APPROVED, ALLOWED, BLOCKED, and DECLINED distressed-ink rubber stamps"
         }
       ],
-      "reason": "Shared distressed-ink rubber-stamp primitive mounted directly inside BotPiiPlayground and BotCreationRequestCard."
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/ui/scroll-area.tsx",
@@ -11805,11 +11801,11 @@
         "ScrollAreaViewport",
         "ScrollBar"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
         {
-          "story": "web-business-product-compositions--friends-profiles-and-approvals",
-          "region": "DM sidebar specimen with overlay ScrollArea viewport and floating scrollbar"
+          "story": "web-foundations-scroll-area--vertical",
+          "region": "Zero-gutter overlay scrollbar across vertical, horizontal, and both-axis containers"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -11954,18 +11950,14 @@
       "candidates": [
         "StepNumber"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
         {
-          "story": "web-business-computer-use-permissions--advanced-computer-use-mixed-dark",
-          "region": "Done, active, and pending circular step badges in the Computer Use permission checklist"
-        },
-        {
-          "story": "web-business-product-compositions--onboarding-machines-and-billing",
-          "region": "PairMachineSheet step badges across pairing steps"
+          "story": "web-foundations-step-number--checklist-sequence",
+          "region": "Done, active spinning, and pending circular step badges"
         }
       ],
-      "reason": "Shared numbered/check step indicator primitive mounted by ComputerUsePermissions and PairMachineSheet."
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/ui/step-slide.tsx",
@@ -14758,6 +14750,12 @@
       "source": "src/storybook/stories/foundations/dialog.stories.tsx"
     },
     {
+      "id": "web-foundations-dialog--open",
+      "title": "Web/Foundations/Dialog",
+      "name": "Open",
+      "source": "src/storybook/stories/foundations/dialog.stories.tsx"
+    },
+    {
       "id": "web-foundations-form-fields--profile",
       "title": "Web/Foundations/Form fields",
       "name": "Profile",
@@ -14833,6 +14831,18 @@
       "id": "web-foundations-input--long-value",
       "title": "Web/Foundations/Input",
       "name": "Long Value",
+      "source": "src/storybook/stories/foundations/input.stories.tsx"
+    },
+    {
+      "id": "web-foundations-input--frameless",
+      "title": "Web/Foundations/Input",
+      "name": "Frameless",
+      "source": "src/storybook/stories/foundations/input.stories.tsx"
+    },
+    {
+      "id": "web-foundations-input--frameless-title",
+      "title": "Web/Foundations/Input",
+      "name": "Frameless Title",
       "source": "src/storybook/stories/foundations/input.stories.tsx"
     },
     {
@@ -14968,9 +14978,51 @@
       "source": "src/storybook/stories/foundations/resizable.stories.tsx"
     },
     {
+      "id": "web-foundations-rubber-stamp--approved",
+      "title": "Web/Foundations/Rubber stamp",
+      "name": "Approved",
+      "source": "src/storybook/stories/foundations/rubber-stamp.stories.tsx"
+    },
+    {
+      "id": "web-foundations-rubber-stamp--blocked",
+      "title": "Web/Foundations/Rubber stamp",
+      "name": "Blocked",
+      "source": "src/storybook/stories/foundations/rubber-stamp.stories.tsx"
+    },
+    {
+      "id": "web-foundations-rubber-stamp--verdicts",
+      "title": "Web/Foundations/Rubber stamp",
+      "name": "Verdicts",
+      "source": "src/storybook/stories/foundations/rubber-stamp.stories.tsx"
+    },
+    {
+      "id": "web-foundations-scroll-area--vertical",
+      "title": "Web/Foundations/Scroll area",
+      "name": "Vertical",
+      "source": "src/storybook/stories/foundations/scroll-area.stories.tsx"
+    },
+    {
+      "id": "web-foundations-scroll-area--horizontal",
+      "title": "Web/Foundations/Scroll area",
+      "name": "Horizontal",
+      "source": "src/storybook/stories/foundations/scroll-area.stories.tsx"
+    },
+    {
+      "id": "web-foundations-scroll-area--both-axes",
+      "title": "Web/Foundations/Scroll area",
+      "name": "Both Axes",
+      "source": "src/storybook/stories/foundations/scroll-area.stories.tsx"
+    },
+    {
       "id": "web-foundations-select--choose",
       "title": "Web/Foundations/Select",
       "name": "Choose",
+      "source": "src/storybook/stories/foundations/select.stories.tsx"
+    },
+    {
+      "id": "web-foundations-select--small",
+      "title": "Web/Foundations/Select",
+      "name": "Small",
       "source": "src/storybook/stories/foundations/select.stories.tsx"
     },
     {
@@ -14995,6 +15047,12 @@
       "id": "web-foundations-sheet--right",
       "title": "Web/Foundations/Sheet",
       "name": "Right",
+      "source": "src/storybook/stories/foundations/sheet.stories.tsx"
+    },
+    {
+      "id": "web-foundations-sheet--open-right",
+      "title": "Web/Foundations/Sheet",
+      "name": "Open Right",
       "source": "src/storybook/stories/foundations/sheet.stories.tsx"
     },
     {
@@ -15038,6 +15096,36 @@
       "title": "Web/Foundations/Slider",
       "name": "Disabled",
       "source": "src/storybook/stories/foundations/slider.stories.tsx"
+    },
+    {
+      "id": "web-foundations-step-number--active",
+      "title": "Web/Foundations/Step number",
+      "name": "Active",
+      "source": "src/storybook/stories/foundations/step-number.stories.tsx"
+    },
+    {
+      "id": "web-foundations-step-number--done-with-check",
+      "title": "Web/Foundations/Step number",
+      "name": "Done With Check",
+      "source": "src/storybook/stories/foundations/step-number.stories.tsx"
+    },
+    {
+      "id": "web-foundations-step-number--pending",
+      "title": "Web/Foundations/Step number",
+      "name": "Pending",
+      "source": "src/storybook/stories/foundations/step-number.stories.tsx"
+    },
+    {
+      "id": "web-foundations-step-number--spinning",
+      "title": "Web/Foundations/Step number",
+      "name": "Spinning",
+      "source": "src/storybook/stories/foundations/step-number.stories.tsx"
+    },
+    {
+      "id": "web-foundations-step-number--checklist-sequence",
+      "title": "Web/Foundations/Step number",
+      "name": "Checklist Sequence",
+      "source": "src/storybook/stories/foundations/step-number.stories.tsx"
     },
     {
       "id": "web-foundations-switch--off",

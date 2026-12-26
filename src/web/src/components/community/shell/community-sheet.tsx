@@ -244,7 +244,7 @@ function CommunitySheetContent({
         variant="ghost"
         size="icon-sm"
         tooltip={closeLabel}
-        className="absolute top-0.5 right-0.5 z-20 size-11 sm:top-3 sm:right-3 sm:size-7"
+        className="absolute top-3 right-3 z-20"
         aria-label={closeLabel}
         onClick={requestClose}
       >

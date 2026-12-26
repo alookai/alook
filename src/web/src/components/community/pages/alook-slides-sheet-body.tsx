@@ -7,7 +7,9 @@ import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Code2Icon, ImagePlus, ListFilter, Pencil, Plus, Trash2, XIcon } from "@/components/icons/lucide"
 import { ArtifactConflictBanner, ArtifactCornerActions, ArtifactErrorState, ArtifactWindowButtons, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { IconButton } from "@/components/ui/icon-button"
+import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -188,7 +190,7 @@ export function AlookSlidesSheetSurface({
                     </div>
                     <label className="mt-3 flex items-center justify-between gap-2 text-xs text-foreground">
                       <span>Step-by-step clicks</span>
-                      <input type="checkbox" checked={currentSlide.clicks} onChange={(e) => updateCurrentSlide({ clicks: e.target.checked })} />
+                      <Checkbox checked={currentSlide.clicks} onCheckedChange={(checked) => updateCurrentSlide({ clicks: Boolean(checked) })} />
                     </label>
                   </PopoverContent>
                 </Popover>
@@ -265,7 +267,7 @@ export function AlookSlidesSheetSurface({
                       {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
                     </div>
                     <div className="mt-2 flex gap-1.5">
-                      <input type="text" value={customHex} onChange={(e) => setCustomHex(e.target.value)} placeholder="#3D67A8" aria-label="Custom slide accent hex" className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs" />
+                      <Input type="text" value={customHex} onChange={(e) => setCustomHex(e.target.value)} placeholder="#3D67A8" aria-label="Custom slide accent hex" className="h-7 min-w-0 flex-1 rounded-md bg-background px-2 font-mono text-xs" />
                       <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => { const valid = normalizeSlideHexColor(customHex); if (valid) updateCurrentSlide({ accent: valid }) }}>Slide</Button>
                     </div>
                   </div>

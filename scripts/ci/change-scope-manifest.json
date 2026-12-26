@@ -898,6 +898,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/primitive-touch-and-tabs-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
       "prefixes": [
         "src/"

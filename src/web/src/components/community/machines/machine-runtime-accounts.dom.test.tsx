@@ -324,7 +324,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: false, switchThresholdPercent: 5, expectedRevision: 4 }))
 
     const thresholdTrigger = screen.getByRole("combobox", { name: "Auto-switch threshold: Below 5%" })
-    expect(thresholdTrigger).toHaveClass("data-[size=sm]:h-11", "sm:data-[size=sm]:h-8")
+    expect(thresholdTrigger).toHaveClass("alook-field-touch", "data-[size=sm]:h-8")
     await user.click(thresholdTrigger)
     await user.click(await screen.findByRole("option", { name: "Below 10%" }))
     await waitFor(() => expect(ops.at(-1)).toEqual({ type: "set_policy", poolId: "claude", autoSwitchEnabled: true, switchThresholdPercent: 10, expectedRevision: 4 }))

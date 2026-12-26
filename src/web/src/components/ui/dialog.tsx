@@ -87,7 +87,7 @@ function DialogContent({
   const closeButton = showCloseButton ? (
     <Button
       variant="ghost"
-      className="absolute top-0.5 right-0.5 size-11 sm:top-2 sm:right-2 sm:size-7"
+      className="absolute top-2.5 right-2.5 sm:top-2 sm:right-2"
       size="icon-sm"
     />
   ) : null

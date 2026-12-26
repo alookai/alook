@@ -81,7 +81,7 @@ export function HelpGalleryDialog({
       variant="ghost"
       size="icon-sm"
       aria-label="Close"
-      className="relative -mr-1 shrink-0 text-muted-foreground hover:text-foreground max-sm:after:absolute max-sm:after:-inset-2 max-sm:after:content-['']"
+      className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground"
     />
   )
 
@@ -150,7 +150,7 @@ export function HelpGalleryDialog({
                 tooltip="Previous"
                 onClick={() => step(-1)}
                 disabled={isFirst}
-                className="relative shrink-0 text-muted-foreground hover:text-foreground max-sm:after:absolute max-sm:after:-inset-2 max-sm:after:content-['']"
+                className="shrink-0 text-muted-foreground hover:text-foreground"
               >
                 <ChevronLeft className="size-5" />
               </IconButton>
