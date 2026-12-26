@@ -648,8 +648,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(putBody.following).toBe(true)
     expect(putBody.changed).toBe(true)
     expect(putBody.updatedAt).toBeTruthy()
-    // 4 sync HTTP waves (auth + resolve + msg/prevMark + single db.batch) + <=2 waitUntil fanout reads
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+    // 5-6 sync HTTP waves (auth + resolve + msg/prevMark + db.batch + post-write follow/task) + <=2 waitUntil fanout reads
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(8)
     expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(1)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
     slowDoGate.resolve()
@@ -657,10 +657,21 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     await flushWaitUntil()
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
 
-    // Idempotent repeat stays <=4 waves, returns changed=false, and writes 0 duplicate task events
-    const taskCountBeforeRepeat = (
-      sqlite.prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = 'msg-2'").get() as { c: number }
-    ).c
+    const countTaskEvents = (messageId: string) =>
+      (
+        sqlite
+          .prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = ?")
+          .get(messageId) as { c: number }
+      ).c
+    const countChannelFollows = (channelId: string) =>
+      (
+        sqlite
+          .prepare("SELECT COUNT(*) AS c FROM community_bot_channel_follow WHERE channel_id = ?")
+          .get(channelId) as { c: number }
+      ).c
+
+    // Idempotent repeat stays <=5 waves, returns changed=false, and writes 0 duplicate task events
+    const taskCountBeforeRepeat = countTaskEvents("msg-2")
     expect(taskCountBeforeRepeat).toBeGreaterThanOrEqual(1)
     budgeted.reset()
     const repeatRes = await botJson(
@@ -675,11 +686,82 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     )
     expect(repeatRes.status).toBe(200)
     expect(((await repeatRes.json()) as { changed: boolean }).changed).toBe(false)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(
-      (sqlite.prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = 'msg-2'").get() as { c: number }).c,
-    ).toBe(taskCountBeforeRepeat)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
+    expect(countTaskEvents("msg-2")).toBe(taskCountBeforeRepeat)
     await flushWaitUntil()
+
+    // P1-1 regression: concurrent identical PUTs with a new note write exactly 1 task event (0 duplicates)
+    const taskCountBeforeConcurrent = countTaskEvents("msg-2")
+    const [dupA, dupB] = await Promise.all([
+      botJson(
+        "/api/community/messages/resolve/properties",
+        {
+          channel: "/studio#0042/general",
+          seq: 2,
+          property: { type: "mark", value: true, note: "concurrent-note" },
+        },
+        undefined,
+        "PUT",
+      ),
+      botJson(
+        "/api/community/messages/resolve/properties",
+        {
+          channel: "/studio#0042/general",
+          seq: 2,
+          property: { type: "mark", value: true, note: "concurrent-note" },
+        },
+        undefined,
+        "PUT",
+      ),
+    ])
+    expect(dupA.status).toBe(200)
+    expect(dupB.status).toBe(200)
+    const dupChanged = [
+      ((await dupA.json()) as { changed: boolean }).changed,
+      ((await dupB.json()) as { changed: boolean }).changed,
+    ]
+    expect(dupChanged.filter(Boolean)).toHaveLength(1)
+    expect(countTaskEvents("msg-2")).toBe(taskCountBeforeConcurrent + 1)
+    await flushWaitUntil()
+
+    // P0-1 regression: concurrent hold/clear + note-only PUT must never leave a phantom channel follow row
+    const origGetId = queries.communityMessage.getMessageIdentityByChannelAndSeq
+    const spyRace = vi
+      .spyOn(queries.communityMessage, "getMessageIdentityByChannelAndSeq")
+      .mockImplementationOnce(async (...args) => {
+        const identity = await origGetId(...args)
+        sqlite
+          .prepare(
+            "UPDATE community_message_mark SET following = 0, hold = 1 WHERE user_id = 'b-main' AND channel_id = 'ch-gen'",
+          )
+          .run()
+        sqlite
+          .prepare("DELETE FROM community_bot_channel_follow WHERE bot_id = 'b-main' AND channel_id = 'ch-gen'")
+          .run()
+        return identity
+      })
+    try {
+      const raceRes = await botJson(
+        "/api/community/messages/resolve/properties",
+        {
+          channel: "/studio#0042/general",
+          seq: 2,
+          property: { type: "mark", value: true, note: "race-after-hold" },
+        },
+        undefined,
+        "PUT",
+      )
+      expect(raceRes.status).toBe(200)
+      expect(spyRace).toHaveBeenCalledTimes(1)
+      const raceBody = (await raceRes.json()) as { following: boolean; follow: { state: string } }
+      expect(raceBody.following).toBe(false)
+      expect(raceBody.follow.state).toBe("unfollowed")
+      expect(countChannelFollows("ch-gen")).toBe(0)
+      await flushWaitUntil()
+    } finally {
+      spyRace.mockRestore()
+      sqlite.prepare("UPDATE community_message_mark SET following = 1, hold = 0 WHERE id = 'mk-main-1'").run()
+    }
 
     budgeted.reset()
     const delRes = await botJson(

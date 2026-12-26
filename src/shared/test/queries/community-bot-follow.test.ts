@@ -756,7 +756,11 @@ describe("communityBotFollow queries (real migrations)", () => {
 
       const captured: Array<{ query: string; params: unknown[] }> = []
       const loggedDb = drizzle(sqlite, {
-        logger: { logQuery(query, params) { captured.push({ query, params }) } },
+        logger: {
+          logQuery(query, params) {
+            captured.push({ query, params })
+          },
+        },
       }) as unknown as Database
       const rows = await q.listFollowingBotsForServer(loggedDb, "srv_1", "owner_1")
       expect(rows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual(["ch_pub:bot_1", "ch_thread:bot_1"])

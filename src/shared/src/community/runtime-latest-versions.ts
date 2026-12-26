@@ -108,7 +108,28 @@ async function fetchSourceLatest(
   return agent.version;
 }
 
-let inflightSwrRefresh: Promise<void> | null = null;
+const SWR_COOLDOWN_MS = 60 * 1000;
+
+interface SwrCacheState {
+  inflight: Promise<void> | null;
+  entry: StoredEntry | null;
+  cooldownUntilMs: number;
+}
+
+const swrStateByKv = new WeakMap<RuntimeVersionKvCache, SwrCacheState>();
+
+function getSwrState(kv: RuntimeVersionKvCache): SwrCacheState {
+  let state = swrStateByKv.get(kv);
+  if (!state) {
+    state = {
+      inflight: null,
+      entry: null,
+      cooldownUntilMs: 0,
+    };
+    swrStateByKv.set(kv, state);
+  }
+  return state;
+}
 
 export async function getRuntimeLatestVersions(
   opts: GetRuntimeLatestVersionsOptions = {},
@@ -117,6 +138,7 @@ export async function getRuntimeLatestVersions(
   const freshTtlMs = opts.freshTtlMs ?? RUNTIME_LATEST_VERSIONS_FRESH_TTL_MS;
   const timeoutMs = opts.timeoutMs ?? RUNTIME_LATEST_VERSIONS_FETCH_TIMEOUT_MS;
   const fetchFn = opts.fetchFn ?? fetch;
+  const state = opts.kv ? getSwrState(opts.kv) : null;
 
   let cached: StoredEntry | null = null;
   if (opts.kv) {
@@ -126,7 +148,15 @@ export async function getRuntimeLatestVersions(
       cached = null;
     }
   }
-  if (cached && nowMs < cached.expiresAt) return { versions: cached.versions, fetchedAt: cached.fetchedAt };
+  if (cached && state?.entry && state.entry.expiresAt > cached.expiresAt) {
+    cached = state.entry;
+  }
+  if (cached && nowMs < cached.expiresAt) {
+    return {
+      versions: cached.versions,
+      fetchedAt: cached.fetchedAt,
+    };
+  }
 
   const refresh = async (): Promise<RuntimeLatestVersionsResponse> => {
     const targets = KNOWN_RUNTIME_IDS.flatMap((id) => {
@@ -143,13 +173,23 @@ export async function getRuntimeLatestVersions(
       return pending;
     };
     const settled = await Promise.allSettled(
-      targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, loadJson) })),
+      targets.map(async ({ id, source }) => ({
+        id,
+        version: await fetchSourceLatest(source, loadJson),
+      })),
     );
     const fresh = new Map<KnownRuntimeId, string>();
     for (const outcome of settled) {
-      if (outcome.status === "fulfilled") fresh.set(outcome.value.id, outcome.value.version);
+      if (outcome.status === "fulfilled") {
+        fresh.set(outcome.value.id, outcome.value.version);
+      }
     }
-    if (fresh.size === 0 && cached) return { versions: cached.versions, fetchedAt: cached.fetchedAt };
+    if (fresh.size === 0 && cached) {
+      return {
+        versions: cached.versions,
+        fetchedAt: cached.fetchedAt,
+      };
+    }
 
     const fetchedAt = new Date(nowMs).toISOString();
     const versions: Record<string, string | null> = {};
@@ -159,11 +199,21 @@ export async function getRuntimeLatestVersions(
         : null;
     }
     if (fresh.size > 0 && opts.kv) {
-      const ttlMs = targets.some(({ id }) => versions[id] === null) ? Math.min(freshTtlMs, PARTIAL_TTL_MS) : freshTtlMs;
+      const ttlMs = targets.some(({ id }) => versions[id] === null)
+        ? Math.min(freshTtlMs, PARTIAL_TTL_MS)
+        : freshTtlMs;
+      const nextEntry: StoredEntry = {
+        versions,
+        fetchedAt,
+        expiresAt: nowMs + ttlMs,
+      };
+      if (state) {
+        state.entry = nextEntry;
+      }
       try {
         await opts.kv.put(
           RUNTIME_LATEST_VERSIONS_KV_KEY,
-          JSON.stringify({ versions, fetchedAt, expiresAt: nowMs + ttlMs }),
+          JSON.stringify(nextEntry),
           { expirationTtl: opts.kvTtlSeconds ?? RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS },
         );
       } catch {
@@ -173,17 +223,26 @@ export async function getRuntimeLatestVersions(
     return { versions, fetchedAt };
   };
 
-  if (cached && opts.waitUntil) {
-    if (!inflightSwrRefresh) {
+  if (cached && opts.waitUntil && state) {
+    if (!state.inflight && nowMs >= state.cooldownUntilMs) {
+      state.cooldownUntilMs = nowMs + SWR_COOLDOWN_MS;
       const job = refresh()
-        .then(() => undefined, () => undefined)
+        .then(
+          () => undefined,
+          () => undefined,
+        )
         .finally(() => {
-          if (inflightSwrRefresh === job) inflightSwrRefresh = null;
+          if (state.inflight === job) {
+            state.inflight = null;
+          }
         });
-      inflightSwrRefresh = job;
+      state.inflight = job;
+      opts.waitUntil(job);
     }
-    opts.waitUntil(inflightSwrRefresh);
-    return { versions: cached.versions, fetchedAt: cached.fetchedAt };
+    return {
+      versions: cached.versions,
+      fetchedAt: cached.fetchedAt,
+    };
   }
   return refresh();
 }

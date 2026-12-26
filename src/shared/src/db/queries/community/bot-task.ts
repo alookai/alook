@@ -66,7 +66,7 @@ function buildPruneBotTaskEventsStatement(db: Database, botId: string, messageId
   ));
 }
 
-export function buildAppendBotTaskEventStatements(
+export async function appendBotTaskEvent(
   db: Database,
   input: {
     ownerUserId: string;
@@ -92,14 +92,13 @@ export function buildAppendBotTaskEventStatements(
     blockedBy: serializeBlockedByIds(input.blockedBy),
     createdAt,
   });
-  const shouldPrune = input.kind === "done" || id.charCodeAt(0) % BOT_TASK_PRUNE_INTERVAL === 0;
-  const statements = shouldPrune ? [insertStmt, buildPruneBotTaskEventsStatement(db, input.botId, input.messageId)] : [insertStmt];
-  return { id, createdAt, statements };
-}
-
-export async function appendBotTaskEvent(db: Database, input: Parameters<typeof buildAppendBotTaskEventStatements>[1]) {
-  const { id, createdAt, statements } = buildAppendBotTaskEventStatements(db, input);
-  await (statements.length > 1 ? runBatch(db, statements as [typeof statements[0], ...typeof statements]) : statements[0]);
+  // Stateless probabilistic 1-in-10 prune (plus guaranteed prune on terminal 'done')
+  // packed into a single atomic db.batch() -> 1 D1 wave, zero RAM state.
+  if (input.kind === "done" || id.charCodeAt(0) % BOT_TASK_PRUNE_INTERVAL === 0) {
+    await runBatch(db, [insertStmt, buildPruneBotTaskEventsStatement(db, input.botId, input.messageId)]);
+  } else {
+    await insertStmt;
+  }
   return { id, createdAt };
 }
 
