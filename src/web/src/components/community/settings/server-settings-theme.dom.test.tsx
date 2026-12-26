@@ -258,7 +258,8 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(screen.getByTestId(tid.serverThemeDarkOptIn)).toBeInTheDocument()
   })
 
-  it("reflects global personal-only and accent-only server-theme policies in Personal -> Appearance", () => {
+  it("ignores previously stored global personal-only and accent-only policies at runtime so per-server opt-out is never locked out", async () => {
+    const user = userEvent.setup()
     updatePersonalAppearance({ serverPolicy: "personal-only" })
     const view = renderCommunity(
       <SettingsHarness
@@ -268,12 +269,17 @@ describe("ServerSettings theme & personal appearance", () => {
       />,
     )
     const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
-    expect(toggle).toHaveAttribute("aria-disabled", "true")
+    expect(toggle).not.toHaveAttribute("aria-disabled", "true")
+    expect(toggle).toHaveAttribute("aria-checked", "true")
+    expect(screen.queryByText(/Global Personal only mode is active/i)).toBeNull()
+    expect(screen.queryByText(/Switch it in User Settings/i)).toBeNull()
+
+    await user.click(toggle)
     expect(toggle).toHaveAttribute("aria-checked", "false")
-    expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
-    expect(screen.getByText(/Global Personal only mode is active/i)).toBeInTheDocument()
+    expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-theme-1": true }))
 
     view.unmount()
+    window.localStorage.removeItem("alook-server-theme-opt-outs")
     updatePersonalAppearance({ serverPolicy: "accent-only" })
     renderCommunity(
       <SettingsHarness
@@ -283,8 +289,8 @@ describe("ServerSettings theme & personal appearance", () => {
       />,
     )
     expect(screen.getByRole("switch", { name: /Show this server's custom theme/i })).not.toHaveAttribute("aria-disabled", "true")
-    expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
-    expect(screen.getByText(/Global Accent only mode is active/i)).toBeInTheDocument()
+    expect(screen.getByRole("switch", { name: /Show this server's custom theme/i })).toHaveAttribute("aria-checked", "true")
+    expect(screen.queryByText(/Global Accent only mode is active/i)).toBeNull()
   })
 
   it("keeps ServerSettings Dialog mounted on Overview -> Theme across Default <-> Shipmas and Appearance opt-out transitions", async () => {

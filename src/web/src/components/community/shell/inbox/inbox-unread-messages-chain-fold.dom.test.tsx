@@ -3,10 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
-import {
-  setMessageChainFoldEnabled,
-  syncMessageChainFoldFromStorage,
-} from "@/lib/community/messages/message-chain-fold-preference"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
@@ -65,7 +61,6 @@ function makeInboxTopicBursts(): Msg[] {
 beforeEach(() => {
   window.localStorage.clear()
   clearAccountLocalStorage()
-  syncMessageChainFoldFromStorage(null, null)
   mocks.messages = makeInboxTopicBursts()
   mocks.profiles = new Map([
     [VIEWER_ID, { id: VIEWER_ID, name: "Viewer", kind: "human" }],
@@ -84,11 +79,10 @@ beforeEach(() => {
 afterEach(() => {
   window.localStorage.clear()
   clearAccountLocalStorage()
-  syncMessageChainFoldFromStorage(null, null)
 })
 
 describe("InboxUnreadMessages viewer-centric reply-chain folding", () => {
-  it("folds mixed replyTo chains with 32px alignment, single-open accordion, Turn off settings jump, click isolation, and account-switch reset", () => {
+  it("folds mixed replyTo chains always-on with 32px alignment, single-open accordion, no Turn off button, click isolation, and account-switch reset", () => {
     const qc = new QueryClient()
     const registry = createCommunityDbRegistry(qc, VIEWER_ID)
     const openUserSettings = vi.fn()
@@ -129,12 +123,9 @@ describe("InboxUnreadMessages viewer-centric reply-chain folding", () => {
     expect(container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).not.toBeNull()
     expect(container.querySelector('[data-inbox-message-key="msg:id:ib2"]')).toBeNull()
 
-    // Clicking expanded Turn off invokes openUserSettings("appearance") without triggering outer card click.
-    const turnOff = container.querySelector<HTMLButtonElement>('[data-slot="message-chain-fold-turn-off"]')
-    expect(turnOff).not.toBeNull()
-    fireEvent.click(turnOff!)
-    expect(openUserSettings).toHaveBeenCalledExactlyOnceWith("appearance")
-    expect(onCardClick).not.toHaveBeenCalled()
+    // Expanded rows never render a dead Turn off button even when shell handlers are registered.
+    expect(container.querySelector('[data-slot="message-chain-fold-turn-off"]')).toBeNull()
+    expect(openUserSettings).not.toHaveBeenCalled()
 
     // Clicking root quote header jumps to root without triggering outer card click.
     fireEvent.click(container.querySelectorAll<HTMLButtonElement>('[data-slot="message-chain-reply-quote"]')[0]!)
@@ -158,24 +149,22 @@ describe("InboxUnreadMessages viewer-centric reply-chain folding", () => {
     expect(remounted.container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).toBeNull()
     expect(remounted.container.querySelector('[data-inbox-message-key="msg:id:ib2"]')).not.toBeNull()
 
-    // Account switch clears remembered fold state so a different account starts collapsed.
+    // Account switch clears remembered fold state and scrubs legacy messageChainFold keys.
     remounted.unmount()
+    window.localStorage.setItem("community:messageChainFold:viewer-2", "0")
     act(() => {
       clearAccountLocalStorage()
     })
+    expect(window.localStorage.getItem("community:messageChainFold:viewer-2")).toBeNull()
+
+    // Even if a legacy opt-out key exists in localStorage, folding stays always-on.
+    window.localStorage.setItem("community:messageChainFold:viewer-2", "0")
     const switchedAccount = render(
       <QueryClientProvider client={qc}>
         <InboxUnreadMessages channelId="ch-inbox-chain-1" channelType="text" throughSeq={9} mentions={[]} viewerUserId="viewer-2" />
       </QueryClientProvider>,
     )
     expect(screen.getAllByTestId(tid.messageChainFold).map((b) => b.textContent)).toEqual(["3 hidden messages", "2 hidden messages"])
-
-    // Disabling Hide intermediate replies unfolds every chain immediately.
-    act(() => {
-      setMessageChainFoldEnabled(false, "viewer-2")
-    })
-    expect(screen.queryAllByTestId(tid.messageChainFold)).toHaveLength(0)
-    expect(switchedAccount.container.querySelector('[data-inbox-message-key="msg:id:ia2"]')).not.toBeNull()
     switchedAccount.unmount()
   })
 

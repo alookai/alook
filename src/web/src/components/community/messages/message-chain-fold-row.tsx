@@ -96,7 +96,6 @@ type MessageChainFoldRowProps = {
   memberIds?: readonly string[]
   onToggleGroup: (groupId: string, memberIds?: readonly string[]) => void
   onJumpTo?: (id: string) => void
-  onOpenFoldSettings?: () => void
 }
 
 function areParticipantsEqual(
@@ -149,7 +148,6 @@ function areMessageChainFoldRowPropsEqual(
     && prev.groupId === next.groupId
     && prev.onToggleGroup === next.onToggleGroup
     && prev.onJumpTo === next.onJumpTo
-    && prev.onOpenFoldSettings === next.onOpenFoldSettings
     && areParticipantsEqual(prev.participants, next.participants)
     && areReplyTargetsEqual(prev.replyTo, next.replyTo)
     && areMemberIdsEqual(prev.memberIds, next.memberIds)
@@ -165,7 +163,6 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   memberIds,
   onToggleGroup,
   onJumpTo,
-  onOpenFoldSettings,
 }: MessageChainFoldRowProps) {
   const primaryLabel = expanded
     ? (count === 1 ? "Hide 1 message" : `Hide ${count} messages`)
@@ -242,21 +239,6 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
               />
             </span>
           </button>
-
-          {expanded && onOpenFoldSettings ? (
-            <button
-              type="button"
-              data-slot="message-chain-fold-turn-off"
-              aria-label="Turn off in Appearance settings"
-              onClick={onOpenFoldSettings}
-              className={cn(
-                styles.turnOff,
-                "relative inline-flex h-7 shrink-0 cursor-pointer items-center rounded whitespace-nowrap text-xs font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              )}
-            >
-              Turn off
-            </button>
-          ) : null}
         </div>
       </div>
     </div>

@@ -11,8 +11,6 @@ import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { hashKey, QueryClientContext } from "@tanstack/react-query"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
-import { useMessageChainFoldPreference } from "@/hooks/community/use-message-chain-fold-preference"
-import { useOptionalOpenUserSettings } from "@/hooks/community/use-open-user-settings"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import { queryMessageBodyById } from "@/lib/community/navigation/conversation-dom-contract"
@@ -80,7 +78,6 @@ export function useMessageListController({
   onUserTakeover,
   onDelete,
   foldMessageChains: foldMessageChainsProp,
-  onOpenFoldSettings: onOpenFoldSettingsProp,
   tasksByMessageId,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
@@ -152,10 +149,7 @@ export function useMessageListController({
     pinFoldRowAnchorRef.current?.(`bot-error-fold:${groupId}`)
     toggleBotErrorGroupRaw(groupId, memberIds)
   }, [toggleBotErrorGroupRaw])
-  const { enabled: storedFoldMessageChains } = useMessageChainFoldPreference(resolvedViewerId)
-  const openAppearanceSettings = useOptionalOpenUserSettings("appearance")
-  const openFoldSettings = onOpenFoldSettingsProp ?? openAppearanceSettings
-  const effectiveFoldMessageChains = foldMessageChainsProp ?? storedFoldMessageChains
+  const effectiveFoldMessageChains = foldMessageChainsProp ?? true
   const [revealState, setRevealState] = useState<{
     scopeKey: string
     targetRevealProp: string | null
@@ -701,7 +695,6 @@ export function useMessageListController({
     togglePrivateEventGroup,
     toggleBotErrorGroup,
     toggleMessageChainGroup,
-    openFoldSettings,
     scrollRef,
     scrollIndicatorStore,
     scrollBridgeControl,

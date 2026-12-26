@@ -2,10 +2,6 @@ import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, renderHook, screen } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
-import {
-  setMessageChainFoldEnabled,
-  syncMessageChainFoldFromStorage,
-} from "@/lib/community/messages/message-chain-fold-preference"
 import type { Msg } from "@/lib/community/models/message"
 import { MessageChainFoldRow } from "./message-chain-fold-row"
 import { renderMessageListRow } from "./list/message-list-row"
@@ -34,19 +30,16 @@ function makeInterleavedMessages(): Msg[] {
 
 beforeEach(() => {
   window.localStorage.clear()
-  syncMessageChainFoldFromStorage(null, null)
 })
 
 afterEach(() => {
   window.localStorage.clear()
-  syncMessageChainFoldFromStorage(null, null)
 })
 
 describe("MessageChainFoldRow", () => {
-  it("renders connector, avatars, reply quote, and shows muted Turn off only when expanded with onOpenFoldSettings", () => {
+  it("renders connector, avatars, and reply quote without any dead Turn off button when collapsed or expanded", () => {
     const onToggleGroup = vi.fn()
     const onJumpTo = vi.fn()
-    const onOpenFoldSettings = vi.fn()
     const { container, rerender } = render(
       <MessageChainFoldRow
         count={3}
@@ -60,7 +53,6 @@ describe("MessageChainFoldRow", () => {
         memberIds={["a2", "a3", "a4"]}
         onToggleGroup={onToggleGroup}
         onJumpTo={onJumpTo}
-        onOpenFoldSettings={onOpenFoldSettings}
       />,
     )
 
@@ -69,7 +61,6 @@ describe("MessageChainFoldRow", () => {
     expect((connectors[0] as HTMLElement).style.left).toBe("19px")
     expect((connectors[0] as HTMLElement).style.borderTopLeftRadius).toBe("18px 20px")
     expect(container.querySelectorAll('[data-slot="message-chain-participant-avatar"]')).toHaveLength(2)
-    // Collapsed state must never render Turn off.
     expect(container.querySelector('[data-slot="message-chain-fold-turn-off"]')).toBeNull()
 
     const toggle = screen.getByTestId(tid.messageChainFold)
@@ -83,7 +74,6 @@ describe("MessageChainFoldRow", () => {
     fireEvent.click(quote)
     expect(onJumpTo).toHaveBeenCalledWith("a1")
 
-    // Expanded with onOpenFoldSettings renders muted Turn off and invokes handler on click.
     rerender(
       <MessageChainFoldRow
         count={3}
@@ -94,33 +84,11 @@ describe("MessageChainFoldRow", () => {
         memberIds={["a2", "a3", "a4"]}
         onToggleGroup={onToggleGroup}
         onJumpTo={onJumpTo}
-        onOpenFoldSettings={onOpenFoldSettings}
       />,
     )
     expect(screen.getByTestId(tid.messageChainFold)).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByTestId(tid.messageChainFold).textContent).toBe("Hide 3 messages")
     expect(container.querySelector('[data-slot="message-chain-reply-quote"]')?.tagName).toBe("DIV")
-
-    const turnOff = container.querySelector('[data-slot="message-chain-fold-turn-off"]') as HTMLButtonElement
-    expect(turnOff).not.toBeNull()
-    expect(turnOff.textContent).toBe("Turn off")
-    expect(turnOff).toHaveAttribute("aria-label", "Turn off in Appearance settings")
-    fireEvent.click(turnOff)
-    expect(onOpenFoldSettings).toHaveBeenCalledTimes(1)
-
-    // Expanded without onOpenFoldSettings omits Turn off cleanly.
-    rerender(
-      <MessageChainFoldRow
-        count={3}
-        expanded={true}
-        participants={[{ id: "member-a", name: "Alex" }]}
-        replyTo={{ id: "a1", authorName: "Viewer", text: "Original message was deleted", deleted: true }}
-        groupId="a2"
-        memberIds={["a2", "a3", "a4"]}
-        onToggleGroup={onToggleGroup}
-        onJumpTo={onJumpTo}
-      />,
-    )
     expect(container.querySelector('[data-slot="message-chain-fold-turn-off"]')).toBeNull()
   })
 
@@ -157,10 +125,9 @@ describe("MessageChainFoldRow", () => {
     expect(screen.getByTestId(tid.messageChainFold).textContent).toBe("Hide 1 message")
   })
 
-  it("renders message_chain_fold with Turn off and expanded message-chain-rail slots via renderMessageListRow", () => {
+  it("renders message_chain_fold and expanded message-chain-rail slots via renderMessageListRow without Turn off", () => {
     const controller = {
       toggleMessageChainGroup: vi.fn(),
-      openFoldSettings: vi.fn(),
       jumpTo: vi.fn(),
       jumped: null,
       selectMode: false,
@@ -221,21 +188,19 @@ describe("MessageChainFoldRow", () => {
     expect(container.querySelectorAll('[data-slot="message-chain-rail"]')).toHaveLength(2)
     fireEvent.click(screen.getByTestId(tid.messageChainFold))
     expect(controller.toggleMessageChainGroup).toHaveBeenCalledWith("a2", ["a2", "a3"])
-    fireEvent.click(container.querySelector('[data-slot="message-chain-fold-turn-off"]')!)
-    expect(controller.openFoldSettings).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-slot="message-chain-fold-turn-off"]')).toBeNull()
   })
 })
 
 describe("useMessageListController viewer-centric message-chain integration", () => {
-  it("auto-expands ONLY the targeted hidden chain on jumpTo, enforces single-open accordion, honors Hide intermediate replies, and forwards onOpenFoldSettings", () => {
+  it("runs always-on even with legacy localStorage opt-out, auto-expands ONLY targeted chain on jumpTo, enforces single-open accordion, and honors explicit foldMessageChains=false prop", () => {
+    window.localStorage.setItem(`community:messageChainFold:${VIEWER_ID}`, "0")
     const messages = makeInterleavedMessages()
-    const onOpenFoldSettings = vi.fn()
     const baseProps: ResolvedMessageListProps = {
       channelId: "ch-chain-test",
       channel: "design-review",
       messages,
       viewerUserId: VIEWER_ID,
-      onOpenFoldSettings,
       variant: "channel",
       initialScrollReady: true,
       hoverCapable: true,
@@ -243,11 +208,10 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       onOpenThread: vi.fn(),
     }
 
-    const { result } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
+    const { result, rerender } = renderHook((props: ResolvedMessageListProps) => useMessageListController(props), {
       initialProps: baseProps,
     })
 
-    expect(result.current.openFoldSettings).toBe(onOpenFoldSettings)
     expect(result.current.items.filter((i) => i.kind === "message_chain_fold").map((f) => [f.groupId, f.expanded])).toEqual([
       ["a2", false],
       ["b2", false],
@@ -286,15 +250,11 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       ["b2", false],
     ])
 
-    act(() => {
-      setMessageChainFoldEnabled(false, VIEWER_ID)
-    })
+    rerender({ ...baseProps, foldMessageChains: false })
     expect(result.current.items.some((i) => i.kind === "message_chain_fold")).toBe(false)
     expect(result.current.items.filter((i) => i.kind === "message")).toHaveLength(9)
 
-    act(() => {
-      window.dispatchEvent(new StorageEvent("storage", { key: `community:messageChainFold:${VIEWER_ID}`, newValue: null }))
-    })
+    rerender(baseProps)
     expect(result.current.items.filter((i) => i.kind === "message_chain_fold")).toHaveLength(2)
 
     // Pagination prepend preserves currently expanded chain cleanly without resetting fold state.
@@ -391,7 +351,6 @@ describe("useMessageListController viewer-centric message-chain integration", ()
   it("memoizes MessageChainFoldRow across fresh participants/replyTo/memberIds references and rerenders on value changes", () => {
     const onToggleGroup = vi.fn()
     const onJumpTo = vi.fn()
-    const onOpenFoldSettings = vi.fn()
     const makeProps = (overrides: Partial<React.ComponentProps<typeof MessageChainFoldRow>> = {}) => ({
       count: 3,
       expanded: false,
@@ -404,7 +363,6 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       replyTo: { id: "r-1", authorId: "u-me", authorName: "Maya", authorAvatar: "M", text: "Root prompt" },
       onToggleGroup,
       onJumpTo,
-      onOpenFoldSettings,
       ...overrides,
     })
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { act, render } from "@/test/react-dom-harness"
 import { IMMUTABLE_THEME_TOKENS, THEME_PALETTE_PRESET_IDS } from "@alook/shared/server-theme"
 import {
   buildCleanWarmBodyClassBootstrapScript,
@@ -28,6 +28,8 @@ import {
   PersonalAppearanceRootSync,
   resolveEffectiveServerThemePolicy,
   resolveServerThemeScope,
+  setServerThemeOptOut,
+  useServerThemeScope,
   useShellThemeScope,
 } from "./theme-scope"
 import { ThemePackProvider } from "./theme-context"
@@ -266,6 +268,39 @@ describe("M2-A personal appearance, zero-FOUC bootstrap, and global server-theme
     })
     expect(customServerPaletteScope.inlineStyle?.["--primary"]).toBeTruthy()
     expect(customServerPaletteScope.inlineStyle?.["--primary"]).not.toBe(personalInline?.["--primary"])
+  })
+
+  it("ignores previously stored localStorage serverPolicy at runtime in useServerThemeScope while preserving per-server opt-out", () => {
+    window.localStorage.setItem(
+      PERSONAL_APPEARANCE_STORAGE_KEY,
+      JSON.stringify({ stylePack: "clean-warm", preset: "terracotta", serverPolicy: "personal-only" }),
+    )
+    resetPersonalAppearanceCacheForTest()
+
+    const observed: { current: ReturnType<typeof useServerThemeScope> } = { current: null }
+    function ServerScopeProbe() {
+      observed.current = useServerThemeScope("srv-runtime-follow", "shipmas")
+      return null
+    }
+
+    const view = render(
+      <ThemePackProvider forcedPackId="technostalgia">
+        <ServerScopeProbe />
+      </ThemePackProvider>,
+    )
+    expect(readPersonalAppearance().serverPolicy).toBe("personal-only")
+    expect(observed.current?.packId).toBe("shipmas")
+    expect(observed.current?.degradedToAccentOnly).toBe(false)
+
+    // Per-server opt-out still overrides to personal theme cleanly.
+    act(() => {
+      setServerThemeOptOut("srv-runtime-follow", true)
+    })
+    expect(observed.current).toBeNull()
+    act(() => {
+      setServerThemeOptOut("srv-runtime-follow", false)
+    })
+    view.unmount()
   })
 
   it("preserves --community-shell-prepaint-* vars on <html> and prevents useShellThemeScope from wiping PersonalAppearanceRootSync vars", () => {
