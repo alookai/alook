@@ -2,10 +2,5 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.cache/tsc/ws-do-typecheck.tsbuildinfo"
-  },
-  "exclude": [
-    "src/**/*.test.ts",
-    "src/**/test-harness.ts",
-    "src/__mocks__"
-  ]
+  }
 }

@@ -833,15 +833,15 @@ describe("message delivery route", () => {
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
 
-    const authorEvent = delivered.get("author")?.events[0] as {
+    const authorEvent = delivered.get("author")?.events[0] as unknown as {
       message: { clientNonce: string | null }
       relatedMessages?: Array<{ clientNonce: string | null }>
     }
-    const peer1Event = delivered.get("peer-1")?.events[0] as {
+    const peer1Event = delivered.get("peer-1")?.events[0] as unknown as {
       message: { clientNonce: string | null }
       relatedMessages?: Array<{ clientNonce: string | null }>
     }
-    const peer2Event = delivered.get("peer-2")?.events[0] as {
+    const peer2Event = delivered.get("peer-2")?.events[0] as unknown as {
       message: { clientNonce: string | null }
       relatedMessages?: Array<{ clientNonce: string | null }>
     }
@@ -867,8 +867,8 @@ describe("message delivery route", () => {
       message: { clientNonce: string | null }
       relatedMessages?: Array<{ clientNonce: string | null }>
     }
-    expect((delivered.get("peer-1")?.events[0] as MsgEvt).message.clientNonce).toBeNull()
-    expect((delivered.get("peer-2")?.events[0] as MsgEvt).message.clientNonce).toBeNull()
+    expect((delivered.get("peer-1")?.events[0] as unknown as MsgEvt).message.clientNonce).toBeNull()
+    expect((delivered.get("peer-2")?.events[0] as unknown as MsgEvt).message.clientNonce).toBeNull()
 
     // Even when message.clientNonce is null, relatedMessages[*].clientNonce is scrubbed for all recipients
     delivered.clear()
@@ -884,8 +884,8 @@ describe("message delivery route", () => {
       suite.env as never,
     )
     expect(res3.status).toBe(200)
-    expect((delivered.get("author")?.events[0] as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
-    expect((delivered.get("peer-1")?.events[0] as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
+    expect((delivered.get("author")?.events[0] as unknown as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
+    expect((delivered.get("peer-1")?.events[0] as unknown as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
   })
 
 })

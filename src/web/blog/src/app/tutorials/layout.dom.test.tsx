@@ -17,15 +17,15 @@ describe("Tutorials layout", () => {
     render(<TutorialsLayout><h1>Tutorial directory</h1></TutorialsLayout>);
 
     expect(within(screen.getByRole("main")).getByRole("heading", { name: "Tutorial directory" })).toBeVisible();
-    const header = within(screen.getByRole("navigation", { name: "", exact: true }));
-    const breadcrumb = header.getByRole("link", { name: "Tutorials", exact: true });
+    const header = within(screen.getByRole("navigation", { name: /^$/ }));
+    const breadcrumb = header.getByRole("link", { name: /^Tutorials$/ });
     expect(breadcrumb).toHaveAttribute("href", "/tutorials");
     expect(breadcrumb).toHaveAttribute("data-next-link", "true");
     expect(screen.getByRole("button", { name: /^Switch to (?:dark|light) theme$/ })).toBeVisible();
     const footer = within(screen.getByRole("contentinfo"));
     for (const home of [
       header.getByRole("link", { name: /^Alook(?:\s*Alook)?$/ }),
-      footer.getByRole("link", { name: "Alook home", exact: true }),
+      footer.getByRole("link", { name: /^Alook home$/ }),
     ]) {
       expect(home).toHaveAttribute("href", "/");
       expect(home).not.toHaveAttribute("data-next-link");
@@ -53,7 +53,7 @@ describe("Tutorials layout", () => {
         "/terms",
       ]);
     for (const name of ["Use Cases", "Tutorials", "Blog"]) {
-      expect(navigation.getByRole("link", { name, exact: true })).toHaveAttribute("data-next-link", "true");
+      expect(navigation.getByRole("link", { name })).toHaveAttribute("data-next-link", "true");
     }
     for (const name of [
       "Download",
@@ -71,7 +71,7 @@ describe("Tutorials layout", () => {
       "Privacy Policy",
       "Terms of Service",
     ]) {
-      expect(navigation.getByRole("link", { name, exact: true })).not.toHaveAttribute("data-next-link");
+      expect(navigation.getByRole("link", { name })).not.toHaveAttribute("data-next-link");
     }
   });
 });

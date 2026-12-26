@@ -25,7 +25,7 @@ describe("Blog failure fallback", () => {
 
   it("reports client error telemetry from blog/src/app/error.tsx (deduping chunk errors) and captures componentStack in BlogFailureBoundary", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    const sendBeacon = vi.fn(() => true);
+    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true);
     const origWindow = window;
     const url = new URL("https://alook.ai/blog/introducing-alook");
     vi.stubGlobal("window", new Proxy(origWindow, {

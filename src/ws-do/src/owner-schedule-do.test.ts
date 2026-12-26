@@ -2,12 +2,19 @@ import { describe, expect, it, vi } from "vitest"
 import wsDoPkg from "../package.json"
 
 const mocks = vi.hoisted(() => ({
-  getActiveDoNamesForMachine: vi.fn(),
-  getEarliestNextRunMs: vi.fn(async () => null),
-  listDueEventsForOwner: vi.fn(async () => []),
+  getActiveDoNamesForMachine: vi.fn<(...args: unknown[]) => Promise<string[]>>(),
+  getEarliestNextRunMs: vi.fn<(...args: unknown[]) => Promise<number | null>>(async () => null),
+  listDueEventsForOwner: vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => []),
   claimDueEventOccurrences: vi.fn<(...args: unknown[]) => Promise<unknown[]>>(),
   enqueuePrivateInboxEvent: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
-  dispatchBotPrivateInboxEventsBatch: vi.fn(
+  dispatchBotPrivateInboxEventsBatch: vi.fn<
+    (
+      db: unknown,
+      push: unknown,
+      events?: ReadonlyArray<{ id: string }>,
+      opts?: { onEventOutcome?: (ev: { id: string }, outcome: string) => void },
+    ) => Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }>
+  >(
     async (
       _db: unknown,
       _push: unknown,
@@ -18,13 +25,20 @@ const mocks = vi.hoisted(() => ({
       return { attempted: events.length, dispatched: events.length, blocked: 0, dispatchedBotIds: [] }
     },
   ),
-  resyncBotPrivateInboxForBots: vi.fn(async () => ({
+  resyncBotPrivateInboxForBots: vi.fn<
+    (...args: unknown[]) => Promise<{
+      attempted: number
+      dispatched: number
+      blocked: number
+      dispatchedBotIds: string[]
+    }>
+  >(async () => ({
     attempted: 0,
     dispatched: 0,
     blocked: 0,
     dispatchedBotIds: [],
   })),
-  withD1Retry: vi.fn(async <T>(op: () => Promise<T>) => op()),
+  withD1Retry: vi.fn(async (op: () => Promise<any>, _opts?: unknown): Promise<any> => op()),
 }))
 
 vi.mock("cloudflare:workers", () => ({
@@ -42,8 +56,12 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@alook/shared/bot-private-inbox-dispatch")>()
   return {
     ...actual,
-    dispatchBotPrivateInboxEventsBatch: (...args: unknown[]) =>
-      mocks.dispatchBotPrivateInboxEventsBatch(...args),
+    dispatchBotPrivateInboxEventsBatch: (
+      db: unknown,
+      push: unknown,
+      events?: ReadonlyArray<{ id: string }>,
+      opts?: { onEventOutcome?: (ev: { id: string }, outcome: string) => void },
+    ) => mocks.dispatchBotPrivateInboxEventsBatch(db, push, events, opts),
     resyncBotPrivateInboxForBots: (...args: unknown[]) =>
       mocks.resyncBotPrivateInboxForBots(...args),
   }
@@ -273,7 +291,7 @@ describe("OwnerScheduleDurableObject", () => {
       mocks.listDueEventsForOwner.mockResolvedValueOnce([cSkip.event, cIgnored.event, cErr.event] as never)
       mocks.claimDueEventOccurrences.mockResolvedValueOnce([cSkip, cIgnored, cErr])
       mocks.dispatchBotPrivateInboxEventsBatch.mockImplementationOnce(
-        async (_db, _push, events: ReadonlyArray<{ id: string }>, opts) => {
+        async (_db, _push, events = [], opts) => {
           const cb = opts as { onEventOutcome?: (ev: { id: string }, outcome: string) => void } | undefined
           cb?.onEventOutcome?.(events[0]!, "ignored")
           cb?.onEventOutcome?.(events[1]!, "blocked_access")
@@ -294,7 +312,7 @@ describe("OwnerScheduleDurableObject", () => {
 
   it("coalesces multiple eventIds in POST /sync-alarm into 1 /community-broadcast-batch request", async () => {
     mocks.getEarliestNextRunMs.mockResolvedValueOnce(null)
-    const userStubFetch = vi.fn(async () => new Response(null, { status: 204 }))
+    const userStubFetch = vi.fn(async (_req: Request) => new Response(null, { status: 204 }))
     const { obj } = makeHarness({ storedOwner: "owner-1", stubFetch: userStubFetch })
 
     const res = await obj.fetch(

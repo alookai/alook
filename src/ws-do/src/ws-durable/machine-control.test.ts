@@ -648,7 +648,11 @@ describe("on-demand model discovery dispatch", () => {
     getWebSockets.mockReturnValue(sockets)
     const response = await durable.fetch(new Request("http://internal/discover-models", { method: "POST", body: JSON.stringify({ type: "runtime:discover_models", runtimeId: "codex", requestId: "request" }) }))
     expect(await response.json()).toEqual({ sent: 1, unsupported: 1 })
-    expect(JSON.parse(sockets[0].send.mock.calls[0][0])).toEqual({ type: "runtime:discover_models", runtimeId: "codex", requestId: "request" })
+    expect(JSON.parse(String(sockets[0]!.send.mock.calls[0]![0]))).toEqual({
+      type: "runtime:discover_models",
+      runtimeId: "codex",
+      requestId: "request",
+    })
     expect(sockets[1].send).not.toHaveBeenCalled()
     expect(sockets[2].send).not.toHaveBeenCalled()
   })

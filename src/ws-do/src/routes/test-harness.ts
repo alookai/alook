@@ -44,7 +44,7 @@ vi.mock("@alook/shared/db", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
   return {
     ...actual,
-    createDb: (d1?: unknown) => sharedMocks.createDb(d1),
+    createDb: (d1?: unknown) => (sharedMocks.createDb as (d?: unknown) => unknown)(d1),
     withD1Retry: <T>(fn: () => Promise<T>, opts?: unknown): Promise<T> => (
       sharedMocks.withD1Retry(fn, opts) as Promise<T>
     ),
@@ -101,15 +101,15 @@ export function createRouterTestContext(): RouterTestContext {
 export function loadRouter(options?: { raw?: boolean }): RouterHandler {
   if (options?.raw) return routerHandler
   return {
-    fetch(request, env, ctx) {
+    fetch(request, env) {
       const isMutation = request.method === "POST" || request.method === "PUT" || request.method === "PATCH"
       const contentType = Object.fromEntries(request.headers)["content-type"]
       if (isMutation && (!contentType || contentType === "text/plain;charset=UTF-8")) {
         const headers = new Headers(request.headers)
         headers.set("Content-Type", "application/json")
-        return routerHandler.fetch(new Request(request, { headers }), env, ctx)
+        return routerHandler.fetch(new Request(request, { headers }), env)
       }
-      return routerHandler.fetch(request, env, ctx)
+      return routerHandler.fetch(request, env)
     },
   }
 }

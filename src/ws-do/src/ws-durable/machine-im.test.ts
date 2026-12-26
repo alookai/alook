@@ -316,7 +316,12 @@ describe("ws-do machine-im handler", () => {
     const legacySocket = makeSocket(false)
     const baseCtx = makeContext()
     const legacyCtx = { ...baseCtx, ctx: { ...baseCtx.ctx, getWebSockets: () => [legacySocket] } } as never
-    const noopHooks = { recordPendingRestarts: vi.fn(), clearRuntimeErrorOverlay: vi.fn(), fanOutMachineUpdated: vi.fn() }
+    const noopHooks = {
+      recordPendingRestarts: vi.fn(),
+      clearRuntimeErrorOverlay: vi.fn(),
+      fanOutMachineUpdated: vi.fn(),
+      notifyUser: vi.fn(),
+    }
 
     const unsupportedRes = await postControlIm(
       legacyCtx,

@@ -99,8 +99,10 @@ it("reuses five-minute successful cache without dispatch, forces refresh and exp
   await completeModelDiscoveryWait(f.context, command.requestId, command.runtimeId, result)
   await vi.advanceTimersByTimeAsync(250)
   const fresh = await first
+  expect("observedAt" in fresh).toBe(true)
+  const observedAt = "observedAt" in fresh ? fresh.observedAt : undefined
   const cached = await waitForModelDiscovery(f.context, command, f.dispatch, { useCache: true, catalogFingerprint })
-  expect(cached).toEqual({ sent: 0, unsupported: 0, cached: true, observedAt: fresh.observedAt, catalogFingerprint })
+  expect(cached).toEqual({ sent: 0, unsupported: 0, cached: true, observedAt, catalogFingerprint })
   expect(f.dispatch).toHaveBeenCalledOnce()
   const forced = waitForModelDiscovery(f.context, command, f.dispatch)
   await vi.advanceTimersByTimeAsync(0)

@@ -1,4 +1,4 @@
-import { vi } from "vitest"
+import { vi, type Mock } from "vitest"
 
 // --- DurableObjectState context mock ---
 
@@ -67,10 +67,10 @@ export function createMockCtx() {
 
 export interface MockWebSocket {
   readyState: number
-  send: ReturnType<typeof vi.fn>
-  close: ReturnType<typeof vi.fn>
-  serializeAttachment: ReturnType<typeof vi.fn>
-  deserializeAttachment: ReturnType<typeof vi.fn>
+  send: Mock<(data: unknown) => void>
+  close: Mock<(code?: number, reason?: string) => void>
+  serializeAttachment: Mock<(val: unknown) => void>
+  deserializeAttachment: Mock<() => unknown>
   _attachment: unknown
 }
 
@@ -78,10 +78,10 @@ export function createMockWebSocket(readyState = WebSocket.OPEN): MockWebSocket 
   let attachment: unknown = null
   const ws: MockWebSocket = {
     readyState,
-    send: vi.fn(),
-    close: vi.fn(),
-    serializeAttachment: vi.fn((val: unknown) => { attachment = val }),
-    deserializeAttachment: vi.fn(() => attachment),
+    send: vi.fn<(data: unknown) => void>(),
+    close: vi.fn<(code?: number, reason?: string) => void>(),
+    serializeAttachment: vi.fn<(val: unknown) => void>((val: unknown) => { attachment = val }),
+    deserializeAttachment: vi.fn<() => unknown>(() => attachment),
     _attachment: null,
   }
   // Keep _attachment as a getter for test inspection

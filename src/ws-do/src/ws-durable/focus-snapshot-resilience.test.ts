@@ -42,7 +42,7 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
 
   it("omits server scope and botStatuses when listServerBotPresenceAndStatuses rejects so running bots are never wiped", async () => {
     const { context, getWebSockets } = createFocusContext()
-    const ws = createUserSocket("user_viewer", { communityContract: BUSINESS_SCHEMA_VERSION })
+    const ws = createUserSocket({ userId: "user_viewer", communityContract: BUSINESS_SCHEMA_VERSION })
     getWebSockets.mockReturnValue([ws])
     mockGetMember.mockResolvedValue({ id: "mem_viewer" })
     mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
@@ -76,7 +76,7 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
 
   it("skips PRESENCE_SNAPSHOT when /room/focus returns 503", async () => {
     const { context, getWebSockets } = createFocusContext()
-    const ws = createUserSocket("user_viewer", { communityContract: BUSINESS_SCHEMA_VERSION })
+    const ws = createUserSocket({ userId: "user_viewer", communityContract: BUSINESS_SCHEMA_VERSION })
     getWebSockets.mockReturnValue([ws])
     mockGetMember.mockResolvedValue({ id: "mem_viewer" })
     mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
@@ -131,7 +131,7 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
     vi.setSystemTime(new Date("2026-12-22T02:00:00Z"))
     try {
       const { context, getWebSockets } = createFocusContext()
-      const ws = createUserSocket("user_flood", { communityContract: BUSINESS_SCHEMA_VERSION })
+      const ws = createUserSocket({ userId: "user_flood", communityContract: BUSINESS_SCHEMA_VERSION })
       getWebSockets.mockReturnValue([ws])
       mockGetMember.mockResolvedValue({ id: "mem_flood" })
       mockListReadableChannelsForUser.mockImplementation(async (_db: unknown, _uid: string, ids: string[]) =>

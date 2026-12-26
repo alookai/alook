@@ -32,7 +32,7 @@ describe("paired tutorial pages", () => {
     expect(screen.getAllByTestId("bot-pair").map(node => node.dataset.runtime)).toEqual(guide.agents);
     for (const runtime of guide.agents) {
       const agent = tutorialAgents[runtime];
-      expect(screen.getByRole("link", { name: agent.setupName, exact: true })).toHaveAttribute("href", agent.setupUrl);
+      expect(screen.getByRole("link", { name: agent.setupName })).toHaveAttribute("href", agent.setupUrl);
       expect(container.querySelector(`#create-${runtime}`)).toHaveTextContent(`Create your ${agent.name} bot`);
     }
     for (const anchor of container.querySelectorAll('a[href^="#"]')) {

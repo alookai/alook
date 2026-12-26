@@ -18,6 +18,11 @@ function hasNonEmptyFile(filePath) {
     }
 }
 
+/**
+ * @param {string} blogRoot
+ * @param {{ widths?: number[]; quality?: number; extraSources?: string[] }} [options]
+ * @returns {Promise<Record<string, { width: number; height: number; srcSet?: string }>>}
+ */
 export async function prepareBlogImages(
     blogRoot,
     { widths = DEFAULT_VARIANT_WIDTHS, quality = DEFAULT_WEBP_QUALITY, extraSources = [] } = {},

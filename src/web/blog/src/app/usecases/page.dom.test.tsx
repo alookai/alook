@@ -18,7 +18,7 @@ describe("Use cases directory", () => {
 
     const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent?.trim());
     expect(tabs).not.toContain("Coding");
-    const populatedLabels = new Set(useCases.map(({ categoryLabel }) => categoryLabel));
+    const populatedLabels = new Set<string>(useCases.map(({ categoryLabel }) => categoryLabel));
     expect(tabs.slice(1)).toEqual([...tabs.slice(1)].filter((label) => label && populatedLabels.has(label)));
     const cta = screen.getByRole("link", { name: "Start free" });
     expect(cta).toHaveAttribute("href", "/sign-in");

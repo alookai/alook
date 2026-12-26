@@ -14,6 +14,7 @@
         "name": "next"
       }
     ],
+    "allowImportingTsExtensions": true,
     "tsBuildInfoFile": "../node_modules/.cache/tsc/blog.tsbuildinfo",
     "types": [
       "./cloudflare-env.d.ts",
@@ -27,12 +28,11 @@
     "**/*.mdx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
-    "../src/raw.d.ts"
+    "../src/raw.d.ts",
+    "../src/test/react-dom-setup.ts"
   ],
   "exclude": [
     "../node_modules",
-    "out",
-    "**/*.test.ts",
-    "**/*.test.tsx"
+    "out"
   ]
 }

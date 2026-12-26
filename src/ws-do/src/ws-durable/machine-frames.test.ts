@@ -369,8 +369,8 @@ describe("WebSocketDurableObject", () => {
           availableQuota("grok", "G".repeat(22), 30),
           availableQuota("cursor", "A".repeat(22), 40),
         ]
-        const expectedRows = structuredClone(providerQuotas)
-          .toSorted((a, b) => a.agentBackendId.localeCompare(b.agentBackendId))
+        const expectedRows = [...structuredClone(providerQuotas)]
+          .sort((a, b) => a.agentBackendId.localeCompare(b.agentBackendId))
           .map(expectedAvailableQuotaRow)
 
         await sendWsJson(durable, ws, makeReadyFrame({

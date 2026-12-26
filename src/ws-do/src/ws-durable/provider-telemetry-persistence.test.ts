@@ -37,12 +37,16 @@ function usage(
   return { botId, day: "2026-08-28", metrics: { input, output, cache } };
 }
 
+type ObservationWithoutEpoch =
+  | Omit<Extract<ProviderQuotaSnapshot["observation"], { status: "available" }>, "sourceEpoch">
+  | Omit<Extract<ProviderQuotaSnapshot["observation"], { status: "error" }>, "sourceEpoch">;
+
 function quota(
   sourceEpoch: string,
-  observation: Omit<ProviderQuotaSnapshot["observation"], "sourceEpoch">,
+  observation: ObservationWithoutEpoch,
 ): ProviderQuotaSnapshot {
   return {
-    agentBackendId: "codex",
+    agentBackendId: "codex-cli",
     observation: { ...observation, sourceEpoch },
   };
 }
