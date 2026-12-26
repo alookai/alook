@@ -232,6 +232,46 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     )
     expect(expireRes.status).toBe(200)
     await expect(expireRes.json()).resolves.toEqual({ expired: true })
+  })
+
+  it("revokes aac:<codeId> WS sessions on scope/expiry PATCH, DELETE, and POST /expire", async () => {
+    const env = makeEnv()
+    q.automation.updateAccessCode.mockResolvedValueOnce({
+      id: "code_1",
+      name: "SDK",
+      createdAt: "2026-10-30T00:00:00.000Z",
+      expiresAt: null,
+      permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
+    })
+    q.automation.deleteAccessCode.mockResolvedValueOnce(true)
+    q.automation.expireAccessCode.mockResolvedValueOnce({ id: "code_1", ownerId: "u_owner" })
+
+    expect(
+      (await app.request(
+        "https://alook.ai/api/community/automation/access-codes/code_1",
+        {
+          method: "PATCH",
+          headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
+          body: JSON.stringify({ expiresIn: "1h" }),
+        },
+        env,
+      )).status,
+    ).toBe(200)
+    expect(
+      (await app.request(
+        "https://alook.ai/api/community/automation/access-codes/code_1",
+        { method: "DELETE", headers: HUMAN_HEADERS },
+        env,
+      )).status,
+    ).toBe(200)
+    expect(
+      (await app.request(
+        "https://alook.ai/api/community/automation/expire",
+        { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
+        env,
+      )).status,
+    ).toBe(200)
+
     const wsFetchMock = env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>
     const revokeCalls = wsFetchMock.mock.calls.filter(([url]) => String(url).includes("/user/u_owner/revoke-session"))
     expect(revokeCalls).toHaveLength(3)

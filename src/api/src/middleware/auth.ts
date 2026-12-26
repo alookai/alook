@@ -65,7 +65,7 @@ export function resolveSdkRouteAccess(
   }
   if (
     ((upper === "DELETE" || upper === "PATCH") && /^channels\/[^/]+$/i.test(rel))
-    || /^channels\/[^/]+\/(?:permissions|posters|members)(?:$|\/)/i.test(rel)
+    || /^channels\/[^/]+\/(?:permissions|posters|members|participants)(?:$|\/)/i.test(rel)
   ) {
     return null
   }

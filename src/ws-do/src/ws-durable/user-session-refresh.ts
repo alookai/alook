@@ -19,22 +19,25 @@ export interface UserSessionRefreshHooks {
 
 const sessionRefreshInFlightByCtx = new WeakMap<DurableObjectState, Map<string, Promise<SessionLookupOutcome>>>()
 
-export function parseExpiryMsOrInfinity(expiresAt: string | null): number {
+function parseExpiryMsOrInfinity(expiresAt: string | null): number {
   if (!expiresAt) return Number.MAX_SAFE_INTEGER
   const parsed = Date.parse(expiresAt)
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export function loadActiveSdkAccessCode(
+export async function loadActiveSdkAccessCode(
   context: WsDurableContext,
   codeId: string,
   userId: string,
   route: string,
 ) {
-  return withD1Retry(
+  const active = await withD1Retry(
     () => queries.automation.getActiveSdkAccessCode(createPrimaryDb(context.env.DB), codeId, userId),
     { route },
   )
+  if (!active || !active.canRead) return null
+  const expiresAtMs = parseExpiryMsOrInfinity(active.expiresAt)
+  return expiresAtMs > Date.now() ? { ...active, expiresAtMs } : null
 }
 
 function lookupSessionSingleFlight(
@@ -61,11 +64,10 @@ function lookupSessionSingleFlight(
           userId,
           "ws-do:user-session-refresh",
         )
-        const expiresAtMs = active ? parseExpiryMsOrInfinity(active.expiresAt) : 0
-        if (!active || !active.canRead || expiresAtMs <= Date.now()) return { kind: "revoked" }
+        if (!active) return { kind: "revoked" }
         return {
           kind: "ok",
-          expiresAtMs,
+          expiresAtMs: active.expiresAtMs,
           sdkCanWrite: active.canWrite,
         }
       }

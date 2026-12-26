@@ -2052,17 +2052,18 @@ describe("current socket frame version admission", () => {
       expect(keepWs.close).toHaveBeenCalledWith(1008, "Session revoked")
     })
 
-    it("withholds sensitive WS events, bundles, and raw /broadcast from aac:* SDK sockets", async () => {
+    const inviteEvent = {
+      type: WS_EVENTS.INVITE_CREATE,
+      serverId: "srv-1",
+      invite: { id: "inv-1", token: "SECRET_JOIN", createdAt: "2026-12-26T00:00:00.000Z" },
+    } as const
+
+    it("withholds BOT_AUDIT_EVENT and INVITE_CREATE community broadcasts from aac:* SDK sockets", async () => {
       const { durable, getWebSockets } = createDO()
       const browserWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "sess-browser" })
       const sdkWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_ro", sdkReadOnly: true })
       getWebSockets.mockReturnValue([browserWs, sdkWs])
 
-      const inviteEvent = {
-        type: WS_EVENTS.INVITE_CREATE,
-        serverId: "srv-1",
-        invite: { id: "inv-1", token: "SECRET_JOIN", createdAt: "2026-12-26T00:00:00.000Z" },
-      } as const
       const auditEvent = {
         type: WS_EVENTS.BOT_AUDIT_EVENT,
         botId: "bot-1",
@@ -2071,12 +2072,21 @@ describe("current socket frame version admission", () => {
         payload: { tool: "bash", command: "ls" },
         createdAt: "2026-12-26T00:00:00.000Z",
       } as const
-
       for (const evt of [auditEvent, inviteEvent]) {
         const res = await postCommunityBroadcast(durable, "user-42", evt)
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual({ sent: 1 })
       }
+      expect(browserWs.send).toHaveBeenCalledTimes(2)
+      expect(sdkWs.send).not.toHaveBeenCalled()
+    })
+
+    it("withholds sensitive ordered bundles and raw /broadcast frames from aac:* SDK sockets", async () => {
+      const { durable, getWebSockets } = createDO()
+      const browserWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "sess-browser" })
+      const sdkWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_ro", sdkReadOnly: true })
+      getWebSockets.mockReturnValue([browserWs, sdkWs])
+
       const prepared = await prepareCommunityDeliveryEvents([inviteEvent], BUSINESS_SCHEMA_VERSION)
       if (!prepared.ok) throw new Error(prepared.reason)
       const bundleRes = await durable.fetch(new Request("http://internal/community-broadcast-bundle", {
@@ -2102,7 +2112,7 @@ describe("current socket frame version admission", () => {
       }))
       expect(rawRes.status).toBe(200)
       expect(await rawRes.json()).toEqual({ sent: 1 })
-      expect(browserWs.send).toHaveBeenCalledTimes(4)
+      expect(browserWs.send).toHaveBeenCalledTimes(2)
       expect(sdkWs.send).not.toHaveBeenCalled()
     })
   })

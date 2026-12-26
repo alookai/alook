@@ -70,6 +70,12 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           case "text":
           case "forum":
           case undefined: {
+            if (actor.kind === "human" && actor.isSdk) {
+              return Response.json(
+                { error: "forbidden: creating server channels requires sign-in session" },
+                { status: 403 },
+              )
+            }
             if (typeof body.serverId !== "string" || !body.serverId) {
               return Response.json({ error: "serverId is required" }, { status: 400 })
             }

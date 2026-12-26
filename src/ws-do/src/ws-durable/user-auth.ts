@@ -56,7 +56,6 @@ import { hasLiveMachineSocket } from "./machine-lifecycle"
 import {
   USER_SESSION_CHECK_INTERVAL_MS,
   loadActiveSdkAccessCode,
-  parseExpiryMsOrInfinity,
   refreshSockets,
 } from "./user-session-refresh"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -550,10 +549,7 @@ export async function handleWebSocketMessage(
       targetUserId,
       authenticated: true,
       sessionId: identity.sessionId,
-      sessionValidUntil: Math.min(
-        now + USER_SESSION_CHECK_INTERVAL_MS,
-        parseExpiryMsOrInfinity(identity.expiresAt),
-      ),
+      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, identity.expiresAtMs),
       name,
       discriminator,
       communityContract,
@@ -889,15 +885,13 @@ async function validateToken(context: WsDurableContext, token: string) {
     const claims = await verifySdkWsTicket(token, context.env.ALOOK_INTERNAL_TOKEN)
     if (!claims) return null
     const active = await loadActiveSdkAccessCode(context, claims.codeId, claims.userId, "ws-do:user-auth-sdk")
-    if (!active || !active.canRead || (claims.canWrite && !active.canWrite) || parseExpiryMsOrInfinity(active.expiresAt) <= Date.now()) {
-      return null
-    }
+    if (!active || (claims.canWrite && !active.canWrite)) return null
     return {
       userId: active.userId,
       name: active.name,
       discriminator: active.discriminator,
       sessionId: `${SDK_WS_SESSION_PREFIX}${active.codeId}`,
-      expiresAt: active.expiresAt,
+      expiresAtMs: active.expiresAtMs,
       sdkReadOnly: !claims.canWrite,
     }
   }
@@ -905,5 +899,5 @@ async function validateToken(context: WsDurableContext, token: string) {
     () => queries.session.getValidSessionWithIdentity(createDb(context.env.DB), token),
     { route: "ws-do:user-auth-session" },
   )
-  return session ? { ...session, sdkReadOnly: false } : null
+  return session ? { ...session, expiresAtMs: Date.parse(session.expiresAt), sdkReadOnly: false } : null
 }

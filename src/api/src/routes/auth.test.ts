@@ -807,7 +807,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       || /^\/api\/community\/pages\/[^/]+\/(?:share|viewer-token|send)(?:\/|$)/.test(p)
       || p.endsWith("/owner-decision")
       || ((m === "DELETE" || m === "PATCH") && /^\/api\/community\/channels\/[^/]+$/.test(p))
-      || (m !== "GET" && m !== "HEAD" && /^\/api\/community\/channels\/[^/]+\/(?:permissions|posters|members)(?:\/|$)/.test(p))
+      || (m !== "GET" && m !== "HEAD" && /^\/api\/community\/channels\/[^/]+\/(?:permissions|posters|members|participants)(?:\/|$)/.test(p))
     const seen = new Set<string>()
     for (const route of app.routes) {
       if (route.method === "ALL" || !route.path.startsWith("/api/community/")) continue
@@ -840,7 +840,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
     }
   })
 
-  it("blocks high-privilege escalation and secret endpoints with 403 over live HTTP without hitting D1", async () => {
+  it("blocks high-privilege escalation, channel ACL/server-create, and secret endpoints with 403 over live HTTP", async () => {
     const headers = {
       Authorization: `Bearer aac_${"b".repeat(64)}`,
       [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
@@ -860,6 +860,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       ["POST", "/api/community/channels/c1/members"],
       ["PUT", "/api/community/channels/c1/permissions/u2"],
       ["POST", "/api/community/channels/c1/posters"],
+      ["POST", "/api/community/channels/c1/participants"],
       ["POST", "/api/community/channels/c1/attachments/a1/preview-token"],
       ["GET", "/api/community/pages/p1/share"],
       ["PATCH", "/api/community/pages/p1/share"],
@@ -869,5 +870,29 @@ describe("auth, native OAuth, and ws/token routes", () => {
       expect((await app.request(`https://alook.ai${path}`, { method, headers }, testEnv)).status, `${method} ${path}`).toBe(403)
     }
     expect(mockAuthenticateSdkAccessCode).not.toHaveBeenCalled()
+
+    // POST /api/community/channels rejects server channel creation (text/forum/undefined) for sdk.write
+    mockAuthenticateSdkAccessCode.mockResolvedValue({
+      codeId: "code_rw",
+      userId: "user_1",
+      email: "alice@example.test",
+      name: "Alice",
+      discriminator: "0001",
+      expiresAt: null,
+      canRead: true,
+      canWrite: true,
+    })
+    for (const body of [
+      { serverId: "s1", name: "priv", type: "text" },
+      { serverId: "s1", name: "f", type: "forum" },
+      { serverId: "s1", name: "x" },
+    ]) {
+      const res = await app.request(
+        "https://alook.ai/api/community/channels",
+        { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) },
+        testEnv,
+      )
+      expect(res.status).toBe(403)
+    }
   })
 })
