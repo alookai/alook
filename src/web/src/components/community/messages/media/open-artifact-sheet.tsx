@@ -63,6 +63,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
+import { LazyAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import { usePageInteractiveBridge } from "@/hooks/community/use-page-interactive-bridge"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
@@ -374,6 +375,24 @@ export function OpenArtifactSheet({
                   </span>
                 )}
                 <SheetDescription className="sr-only">Slide deck</SheetDescription>
+              </>
+            )}
+            shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
+          />
+        ) : displayedPage?.type === "dashboard" ? (
+          <LazyAlookDashboardSheetSurface
+            loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
+            openNonce={displayedNonce}
+            page={displayedPage}
+            sourceMessageId={displayedSourceMessageId}
+            open={open}
+            fullscreen={fullscreen}
+            onToggleFullscreen={() => setFullscreen((current) => !current)}
+            onClose={() => onOpenChange(false)}
+            titleSlot={(title) => (
+              <>
+                <SheetTitle className="sr-only">{title}</SheetTitle>
+                <SheetDescription className="sr-only">Live dashboard</SheetDescription>
               </>
             )}
             shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}

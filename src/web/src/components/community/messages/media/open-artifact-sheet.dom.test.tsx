@@ -923,4 +923,45 @@ describe("OpenArtifactSheet", () => {
     expect(neutralBar.textContent).toContain("Send update from this page")
     expect(neutralBar.textContent?.toLowerCase()).not.toContain("bot")
   })
+
+  it("opens type: dashboard natively via LazyAlookDashboardSheetSurface with zero iframes", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe = vi.fn()
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    })
+    const dashJson = JSON.stringify({
+      datasets: {
+        kpi: {
+          columns: [{ key: "q", label: "Q" }, { key: "mrr", label: "MRR", type: "currency", currency: "USD" }],
+          rows: [["Q1", 100000], ["Q2", 145000]],
+        },
+      },
+      widgets: [{ id: "m1", type: "metric", title: "Total MRR", dataset: "kpi", value: "mrr", compare: "previous" }],
+    })
+    vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
+      if (String(url).includes("/doc")) {
+        return {
+          id: "pg_dash_sheet",
+          type: "dashboard",
+          title: "Live Pulse",
+          markdown: dashJson,
+          etag: "dash-etag-1",
+          updatedAt: "2026-12-26T12:00:00.000Z",
+          canEdit: false,
+          canManageShare: false,
+        }
+      }
+      if (String(url).includes("/state")) return { version: 0, updatedAt: null, state: {} }
+      throw new Error(`Unexpected apiFetch: ${String(url)}`)
+    })
+
+    const dashPage = { kind: "alook_page" as const, id: "pg_dash_sheet", type: "dashboard", title: "Live Pulse" }
+    renderCommunity(<OpenArtifactSheet page={dashPage} open onOpenChange={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(screen.getByText("$145K")).toBeTruthy()
+    })
+    expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
+  })
 })

@@ -3,7 +3,8 @@
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useState } from "react"
 import { preconnect } from "react-dom"
-import { ArrowUpRight, File, FileText, Presentation } from "@/components/icons/lucide"
+import { ArrowUpRight, BarChart3, File, FileText, MinusIcon, Presentation, TrendingDown, TrendingUp } from "@/components/icons/lucide"
+import { parseDashboardCardExcerpt } from "@alook/shared/dashboard"
 import {
   useDebouncedIntentCallback,
   usePageViewerPrefetchAction,
@@ -19,6 +20,7 @@ import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
+import { preloadAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import { LazyOpenArtifactSheet, preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
@@ -95,6 +97,61 @@ function SlidesFallbackSvg() {
   )
 }
 
+function DashboardFallbackSvg() {
+  return (
+    <svg viewBox="0 0 320 200" fill="none" aria-hidden="true" data-fallback-kind="dashboard" className={styles.fallbackSvg}>
+      <rect x="20" y="18" width="134" height="54" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
+      <rect x="32" y="32" width="54" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+      <rect x="32" y="46" width="76" height="12" rx="3" fill="var(--oa-svg-ink)" />
+      <rect x="166" y="18" width="134" height="54" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
+      <rect x="178" y="32" width="60" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+      <rect x="178" y="46" width="68" height="12" rx="3" fill="var(--tn-sage)" />
+      <rect x="20" y="84" width="280" height="96" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
+      {[32, 48, 38, 58, 50, 66].map((h, i) => (
+        <rect key={i} x={44 + i * 38} y={166 - h} width="24" height={h} rx="4" fill={i % 3 === 1 ? "var(--tn-sage)" : i === 4 ? "var(--tn-amber)" : "var(--tn-blue)"} />
+      ))}
+    </svg>
+  )
+}
+
+function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
+  const kpis = parseDashboardCardExcerpt(excerpt)
+  if (!kpis.length) return <DashboardFallbackSvg />
+  return (
+    <span className={styles.dashPreview} data-dashboard-preview="true">
+      <span className={styles.dashGrid} data-single={kpis.length === 1 ? "true" : undefined}>
+        {kpis.map((kpi) => {
+          const tone = kpi.positive === true
+            ? styles.dashDeltaPos
+            : kpi.positive === false
+              ? styles.dashDeltaNeg
+              : styles.dashDeltaNeutral
+          const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
+          return (
+            <span key={kpi.label} className={styles.dashTile}>
+              <span className={styles.dashTileLabel}>{kpi.label}</span>
+              <span className={styles.dashValRow}>
+                <span className={styles.dashValue}>{kpi.formattedValue}</span>
+                {kpi.deltaText ? (
+                  <span className={`${styles.dashTileDelta} ${tone}`}>
+                    <Icon className="size-2 shrink-0" aria-hidden="true" />
+                    <span>{kpi.deltaText}</span>
+                  </span>
+                ) : null}
+              </span>
+            </span>
+          )
+        })}
+      </span>
+      <span className={styles.dashBars} aria-hidden="true">
+        {[34, 62, 46, 84, 66, 96].map((pct, i) => (
+          <i key={i} className={styles.dashBar} style={{ height: `${pct}%`, background: i % 3 === 1 ? "var(--tn-sage)" : i === 3 ? "var(--tn-amber)" : "var(--tn-blue)" }} />
+        ))}
+      </span>
+    </span>
+  )
+}
+
 export function OpenArtifactCard({
   page,
   sourceMessageId,
@@ -111,9 +168,10 @@ export function OpenArtifactCard({
   const typeInfo = describePageType(page.type)
   const isDoc = typeInfo.kind === "docs"
   const isSlides = typeInfo.kind === "slides"
+  const isDashboard = typeInfo.kind === "dashboard"
   const isNativeMarkdown = isDoc || isSlides
-  const coverUrl = isDoc ? null : buildPageCoverUrl(page.id, sourceMessageId)
-  const preconnectOrigin = isNativeMarkdown ? null : resolvePageHostPreconnectOrigin()
+  const coverUrl = isDoc || isDashboard ? null : buildPageCoverUrl(page.id, sourceMessageId)
+  const preconnectOrigin = isNativeMarkdown || isDashboard ? null : resolvePageHostPreconnectOrigin()
   if (preconnectOrigin) {
     preconnect(preconnectOrigin)
   }
@@ -127,12 +185,14 @@ export function OpenArtifactCard({
       void preloadAlookDocSheetSurface().catch(() => {})
     } else if (isSlides) {
       void preloadAlookSlidesSheetSurface().catch(() => {})
+    } else if (isDashboard) {
+      void preloadAlookDashboardSheetSurface().catch(() => {})
     }
     onPrefetch?.()
   }
   const openPane = useOpenDesktopPane()
   const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
-    onPrefetch || isNativeMarkdown ? triggerImmediatePrefetch : undefined,
+    onPrefetch || isNativeMarkdown || isDashboard ? triggerImmediatePrefetch : undefined,
     disabled,
   )
 
@@ -159,7 +219,7 @@ export function OpenArtifactCard({
           openPane({
             key: `page:${page.id}`,
             title: page.title || "Page",
-            icon: isSlides ? "slides" : isDoc ? "doc" : "page",
+            icon: isSlides ? "slides" : isDoc ? "doc" : isDashboard ? "diagram" : "page",
             body: close => <LazyOpenArtifactSheet page={target} open loadControl={{ active: true, dismiss: close }}
               onOpenChange={next => { if (!next) close() }} />,
           })
@@ -170,7 +230,9 @@ export function OpenArtifactCard({
       <span className={styles.surface}>
         <span className={styles.viewportWrap} aria-hidden="true">
           <span className={styles.viewport}>
-            {isNativeMarkdown ? (
+            {isDashboard ? (
+              <DashboardCardPreview excerpt={page.excerpt} />
+            ) : isNativeMarkdown ? (
               page.excerpt ? (
                 <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
                   <span className={styles.docPreviewTitle}>{page.title}</span>
@@ -207,7 +269,9 @@ export function OpenArtifactCard({
                 ? <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                 : isSlides
                   ? <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
-                  : <File className="size-3.5 shrink-0" aria-hidden="true" />}
+                  : isDashboard
+                    ? <BarChart3 className="size-3.5 shrink-0" aria-hidden="true" />
+                    : <File className="size-3.5 shrink-0" aria-hidden="true" />}
             </span>
             <span className={styles.textGroup}>
               <span className={styles.title}>{page.title}</span>

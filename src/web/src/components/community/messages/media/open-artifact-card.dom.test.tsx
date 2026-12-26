@@ -227,4 +227,48 @@ describe("OpenArtifactCard", () => {
     fireEvent.click(coverBtn)
     expect(onOpen).toHaveBeenCalledWith({ ...slidesWithCover, sourceMessageId: "msg_slides_1" })
   })
+
+  it("renders Dashboard cards with 0ms KPI preview or DashboardFallbackSvg and zero cover image requests", () => {
+    const onOpen = vi.fn()
+    const onPrefetch = vi.fn()
+    const dashWithKpis = {
+      kind: "alook_page" as const,
+      id: "pg_dash_kpi",
+      type: "dashboard",
+      title: "Q4 Product Pulse",
+      excerpt: "Total MRR: $225K ▲+17.0% · Churn: 1.8% ▽-0.3pp",
+    }
+    const dashFallback = {
+      kind: "alook_page" as const,
+      id: "pg_dash_fallback",
+      type: "dashboard",
+      title: "Ops Overview",
+      excerpt: "Plain description without KPI pairs.",
+    }
+
+    render(
+      <div>
+        <OpenArtifactCard page={dashWithKpis} sourceMessageId="msg_dash_1" onOpen={onOpen} onPrefetch={onPrefetch} />
+        <OpenArtifactCard page={dashFallback} onOpen={onOpen} />
+      </div>,
+    )
+
+    const kpiBtn = screen.getByTestId(tid.openArtifactCard("pg_dash_kpi"))
+    expect(kpiBtn.getAttribute("data-page-type")).toBe("dashboard")
+    expect(kpiBtn.getAttribute("data-has-cover")).toBe("false")
+    expect(kpiBtn.querySelector("img")).toBeNull()
+    expect(kpiBtn.querySelector('[data-dashboard-preview="true"]')).not.toBeNull()
+    expect(kpiBtn.textContent).toContain("$225K")
+    expect(kpiBtn.textContent).toContain("+17.0%")
+    expect(kpiBtn.textContent).toContain("Dashboard")
+
+    const fallbackBtn = screen.getByTestId(tid.openArtifactCard("pg_dash_fallback"))
+    expect(fallbackBtn.querySelector("img")).toBeNull()
+    expect(fallbackBtn.querySelector('svg[data-fallback-kind="dashboard"]')).not.toBeNull()
+
+    fireEvent.pointerDown(kpiBtn)
+    expect(onPrefetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(kpiBtn)
+    expect(onOpen).toHaveBeenCalledWith({ ...dashWithKpis, sourceMessageId: "msg_dash_1" })
+  })
 })

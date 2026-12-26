@@ -158,7 +158,7 @@ export function usePageViewerPrefetchAction(
 
   return useCallback(() => {
     const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
-    if (pageType === "docs" || pageType === "slides") {
+    if (pageType === "docs" || pageType === "slides" || pageType === "dashboard") {
       startOwnedPrefetch({
         owner,
         queryKey: applicationKey(owner, "alook-doc-content-prefetch", pageId, trimmedSourceMessageId ?? null),

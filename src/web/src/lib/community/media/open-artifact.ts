@@ -52,7 +52,7 @@ const DocHeadingSchema = z.object({
 
 const AlookDocPayloadSchema = z.object({
   id: z.string().trim().min(1),
-  type: z.enum(["docs", "slides"]),
+  type: z.enum(["docs", "slides", "dashboard"]),
   title: z.string().trim().min(1),
   markdown: z.string(),
   themeCss: z.string().optional(),
@@ -380,7 +380,7 @@ export async function uploadPageAsset(
 }
 
 export function describePageType(type?: string): {
-  kind: "page" | "docs" | "slides"
+  kind: "page" | "docs" | "slides" | "dashboard"
   label: string
 } {
   if (type === "docs") {
@@ -388,6 +388,9 @@ export function describePageType(type?: string): {
   }
   if (type === "slides") {
     return { kind: "slides", label: "Slides" }
+  }
+  if (type === "dashboard") {
+    return { kind: "dashboard", label: "Dashboard" }
   }
   return { kind: "page", label: "Page" }
 }
