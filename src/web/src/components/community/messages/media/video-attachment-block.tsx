@@ -360,11 +360,6 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     return true
   }, [fallbackVideoUrl, mediaSrc])
 
-  const effectiveSrc = useCallback(
-    () => (fallbackUsedRef.current && fallbackVideoUrl ? fallbackVideoUrl : mediaSrc),
-    [fallbackVideoUrl, mediaSrc],
-  )
-
   const startPlayback = useCallback((playing: HTMLVideoElement, startedAt: number) => {
     const m = metrics.current
     activatedRef.current = true
@@ -373,7 +368,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     setActivated(true)
     setError(null)
     if (!playing.getAttribute("src")) {
-      playing.setAttribute("src", effectiveSrc())
+      playing.setAttribute("src", mediaSrcRef.current)
     }
     if (!m.ttffDone) {
       m.playStart = startedAt
@@ -399,7 +394,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       })
     }
     runPlay(++playGenRef.current)
-  }, [effectiveSrc, mediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
+  }, [mediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
 
   useLayoutEffect(() => {
     if (!video) return
@@ -540,7 +535,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       onOpen={() => {
         expandedRef.current = true
         if (video && !video.getAttribute("src")) {
-          video.setAttribute("src", effectiveSrc())
+          video.setAttribute("src", mediaSrcRef.current)
         }
         setExpanded(true)
       }}

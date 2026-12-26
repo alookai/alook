@@ -151,7 +151,7 @@ export function verifyMediaEdgePathname(
   secret: string | undefined,
   nowSec = Math.floor(Date.now() / 1000),
 ): VerifyMediaEdgeResult {
-  if (!secret || secret.trim().length < MIN_SECRET_LEN || !pathname.startsWith("/")) return INVALID
+  if (!secret || secret.trim().length < MIN_SECRET_LEN) return INVALID
   const parts = parseMediaEdgePath(pathname)
   if (!parts || parts.payloadB64.length > MAX_PAYLOAD_B64_LEN || parts.sigB64.length !== SIG_B64_LEN) {
     return INVALID

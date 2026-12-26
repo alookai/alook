@@ -31,6 +31,13 @@ function createR2Mock() {
   return { bucket: { get, head } as unknown as Pick<R2Bucket, "get" | "head">, get, head, cancel }
 }
 
+const signSample = (kind: "file" | "thumb", r2Key: string, contentType: string) =>
+  signMediaEdgeUrl(
+    { channelId: "c9", attachmentId: "a9", kind, r2Key, contentType, tier: "public" },
+    SECRET,
+    1000,
+  )
+
 describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
   it("computes deterministic bucket expiries and trims secret whitespace", () => {
     const cases = [
@@ -54,8 +61,7 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
       tier: "private" as const,
     }
     const urlA = signMediaEdgeUrl(base, ` ${SECRET}\n`, 2000)!
-    const urlB = signMediaEdgeUrl(base, SECRET, 3599)
-    expect(urlA).toBe(urlB)
+    expect(urlA).toBe(signMediaEdgeUrl(base, SECRET, 3599))
     expect(verifyMediaEdgePathname(urlA, ` ${SECRET} `, 2500)).toEqual({
       ok: true,
       kind: "file",
@@ -73,15 +79,7 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
 
   it("rejects tampered tokens and all 3 non-canonical trailing-bit signature siblings", () => {
     const url = signMediaEdgeUrl(
-      {
-        channelId: "ch_1",
-        attachmentId: "att_1",
-        kind: "file",
-        r2Key: FILE_KEY,
-        contentType: "video/mp4",
-        size: 12345,
-        tier: "private",
-      },
+      { channelId: "ch_1", attachmentId: "att_1", kind: "file", r2Key: FILE_KEY, contentType: "video/mp4", size: 12345, tier: "private" },
       SECRET,
       2000,
     )!
@@ -99,21 +97,11 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
       ["/media/v1/not-valid", SECRET],
     ]
     for (const [path, sec] of invalidCases) {
-      expect(verifyMediaEdgePathname(path, sec, 2500)).toEqual({
-        ok: false,
-        status: 403,
-        reason: "invalid",
-      })
+      expect(verifyMediaEdgePathname(path, sec, 2500)).toEqual({ ok: false, status: 403, reason: "invalid" })
     }
   })
 
-  it("enforces key prefixes, file/thumb MIMEs, relative-only URL canonicalization, and RFC 9110 helpers", () => {
-    const mk = (kind: "file" | "thumb", r2Key: string, contentType: string) =>
-      signMediaEdgeUrl(
-        { channelId: "c9", attachmentId: "a9", kind, r2Key, contentType, tier: "public" },
-        SECRET,
-        1000,
-      )
+  it("enforces bidirectional key prefixes and kind-scoped safe MIMEs", () => {
     const rejectedCases = [
       ["file", THUMB_KEY, "video/mp4"],
       ["thumb", FILE_KEY, "image/jpeg"],
@@ -126,11 +114,13 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
       ["file", FILE_KEY, "application/octet-stream"],
     ] as const
     for (const [kind, r2Key, ct] of rejectedCases) {
-      expect(mk(kind, r2Key, ct)).toBeNull()
+      expect(signSample(kind, r2Key, ct)).toBeNull()
     }
+  })
 
-    const fileUrl = mk("file", FILE_KEY, "video/mp4")!
-    const thumbUrl = mk("thumb", THUMB_KEY, "image/jpeg")!
+  it("canonicalizes relative /media/v1/* URLs only and evaluates RFC 9110 helpers", () => {
+    const fileUrl = signSample("file", FILE_KEY, "video/mp4")!
+    const thumbUrl = signSample("thumb", THUMB_KEY, "image/jpeg")!
     const crossOriginUrl = "https://evil.example/media/v1/c/c1/a/att1/file/cat.png"
     expect(mediaEdgeFallbackUrl(fileUrl)).toBe("/api/community/channels/c9/attachments/a9")
     expect(mediaEdgeFallbackUrl(thumbUrl)).toBe("/api/community/channels/c9/attachments/a9/thumbnail")
@@ -161,9 +151,8 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
     })
   })
 
-  it("fetchR2MediaObject handles size<=0 Range, weak/mismatched If-Range, 416, and HEAD without extra RPCs", async () => {
-    const { bucket, get, head, cancel } = createR2Mock()
-
+  it("fetchR2MediaObject resolves size<=0 via head, skips head on weak If-Range, and validates 416", async () => {
+    const { bucket, head } = createR2Mock()
     const weakRes = await fetchR2MediaObject(bucket, FILE_KEY, {
       knownSize: 0,
       rangeHeader: "bytes=0-3",
@@ -172,48 +161,38 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
     expect(weakRes).toMatchObject({ kind: "ok", activeRange: null, totalSize: 20 })
     expect(head).not.toHaveBeenCalled()
 
-    const zeroRange = await fetchR2MediaObject(bucket, FILE_KEY, {
-      knownSize: 0,
-      rangeHeader: "bytes=0-3",
-    })
-    expect(zeroRange).toMatchObject({
-      kind: "ok",
-      activeRange: { offset: 0, length: 4, end: 3 },
-      totalSize: 20,
-    })
+    const zeroRange = await fetchR2MediaObject(bucket, FILE_KEY, { knownSize: 0, rangeHeader: "bytes=0-3" })
+    expect(zeroRange).toMatchObject({ kind: "ok", activeRange: { offset: 0, length: 4, end: 3 }, totalSize: 20 })
     expect(head).toHaveBeenCalledTimes(1)
 
-    const invalidRange = await fetchR2MediaObject(bucket, FILE_KEY, {
-      knownSize: 20,
-      rangeHeader: "bytes=50-60",
-    })
-    expect(invalidRange).toEqual({ kind: "range-invalid", totalSize: 20 })
+    const invalid = await fetchR2MediaObject(bucket, FILE_KEY, { knownSize: 20, rangeHeader: "bytes=50-60" })
+    expect(invalid).toEqual({ kind: "range-invalid", totalSize: 20 })
+  })
 
-    const ifRangeFail = await fetchR2MediaObject(bucket, FILE_KEY, {
+  it("fetchR2MediaObject cancels ranged body on If-Range mismatch and avoids redundant RPCs on HEAD", async () => {
+    const getCase = createR2Mock()
+    const mismatch = await fetchR2MediaObject(getCase.bucket, FILE_KEY, {
       knownSize: 20,
       rangeHeader: "bytes=0-3",
       ifRange: '"stale"',
     })
-    expect(ifRangeFail).toMatchObject({ kind: "ok", activeRange: null })
-    expect(cancel).toHaveBeenCalled()
+    expect(mismatch).toMatchObject({ kind: "ok", activeRange: null })
+    expect(getCase.cancel).toHaveBeenCalled()
 
-    get.mockClear()
-    const headMismatch = await fetchR2MediaObject(bucket, FILE_KEY, {
+    const headFallback = createR2Mock()
+    const headMismatch = await fetchR2MediaObject(headFallback.bucket, FILE_KEY, {
       isHead: true,
-      preferHead: false,
       knownSize: 20,
       rangeHeader: "bytes=0-3",
       ifRange: '"stale"',
     })
     expect(headMismatch).toMatchObject({ kind: "ok", activeRange: null })
-    expect(get).toHaveBeenCalledTimes(1)
+    expect(headFallback.get).toHaveBeenCalledTimes(1)
 
-    get.mockClear()
-    head.mockClear()
-    expect(await fetchR2MediaObject(bucket, FILE_KEY, { isHead: true, preferHead: true })).toMatchObject({
-      kind: "ok",
-    })
-    expect(head).toHaveBeenCalledTimes(1)
-    expect(get).not.toHaveBeenCalled()
+    const preferHeadCase = createR2Mock()
+    const headRes = await fetchR2MediaObject(preferHeadCase.bucket, FILE_KEY, { isHead: true, preferHead: true })
+    expect(headRes).toMatchObject({ kind: "ok" })
+    expect(preferHeadCase.head).toHaveBeenCalledTimes(1)
+    expect(preferHeadCase.get).not.toHaveBeenCalled()
   })
 })

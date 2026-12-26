@@ -163,35 +163,41 @@ describe("Web thin edge Worker workerd runtime", () => {
     }
   })
 
-  it("resolves size=0 Range via R2.head() and rejects tampered 403 and non-GET 405 on /media/v1/*", async () => {
+  it("resolves size=0 Range via R2.head() on /media/v1/*", async () => {
     const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
     const zeroKey = `attachments/sha256/${"d".repeat(64)}`
     const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
     await runtimeEnv.COMMUNITY_MEDIA!.put(zeroKey, bytes, { httpMetadata: { contentType: "video/mp4" } })
-    const nowSec = Math.floor(Date.now() / 1000)
-    const fetchEdge = (p: string, init?: RequestInit) => worker.fetch(new Request(`https://alook.ai${p}`, init))
     const zeroSigned = signMediaEdgeUrl(
+      { channelId: "ch-rt", attachmentId: "att-0", kind: "file", r2Key: zeroKey, contentType: "video/mp4", size: 0, tier: "public" },
+      secret,
+      Math.floor(Date.now() / 1000),
+    )!
+    const zeroRange = await worker.fetch(new Request(`https://alook.ai${zeroSigned}`, { headers: { Range: "bytes=0-7" } }))
+    expect(zeroRange.status).toBe(206)
+    expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-7/64")
+    await zeroRange.body?.cancel()
+  })
+
+  it("rejects tampered 403 and non-GET 405 on /media/v1/*", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const signed = signMediaEdgeUrl(
       {
         channelId: "ch-rt",
         attachmentId: "att-0",
         kind: "file",
-        r2Key: zeroKey,
+        r2Key: `attachments/sha256/${"e".repeat(64)}`,
         contentType: "video/mp4",
-        size: 0,
+        size: 64,
         tier: "public",
       },
       secret,
-      nowSec,
+      Math.floor(Date.now() / 1000),
     )!
-    const zeroRange = await fetchEdge(zeroSigned, { headers: { Range: "bytes=0-7" } })
-    expect(zeroRange.status).toBe(206)
-    expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-7/64")
-    await zeroRange.body?.cancel()
-
-    const tampered = `${zeroSigned.slice(0, -10)}${zeroSigned.at(-10) === "A" ? "B" : "A"}${zeroSigned.slice(-9)}`
-    const forbidden = await fetchEdge(tampered)
+    const tampered = `${signed.slice(0, -10)}${signed.at(-10) === "A" ? "B" : "A"}${signed.slice(-9)}`
+    const forbidden = await worker.fetch(new Request(`https://alook.ai${tampered}`))
     expect(forbidden.status).toBe(403)
     expect(forbidden.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
-    expect((await fetchEdge(zeroSigned, { method: "POST" })).status).toBe(405)
+    expect((await worker.fetch(new Request(`https://alook.ai${signed}`, { method: "POST" }))).status).toBe(405)
   })
 })

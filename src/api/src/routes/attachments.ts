@@ -120,7 +120,6 @@ export const attachmentsRoutes = new Hono<AppEnv>()
             rangeHeader: requestedRange,
             ifNoneMatch: c.req.header("if-none-match") ?? null,
             ifRange: requestedRange ? c.req.header("if-range") ?? null : null,
-            preferHead: false,
           })
           if (fetched.kind !== "ok") return fetched
           const { obj, etag, activeRange, totalSize } = fetched
@@ -254,7 +253,6 @@ export const attachmentsRoutes = new Hono<AppEnv>()
           const result = await fetchR2MediaObject(c.env.COMMUNITY_MEDIA, thumbnailR2Key, {
             isHead,
             ifNoneMatch: c.req.header("if-none-match") ?? null,
-            preferHead: false,
           })
           if (result.kind === "missing" || result.kind === "range-invalid") return { kind: "missing" }
           if (result.kind === "not-modified") return { kind: "not-modified", etag: result.etag }

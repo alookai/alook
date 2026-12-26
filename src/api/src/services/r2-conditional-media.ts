@@ -17,7 +17,6 @@ export async function getConditionalMediaResponse(
       fetchR2MediaObject(bucket, key, {
         isHead,
         ifNoneMatch: req.headers.get("if-none-match"),
-        preferHead: false,
       }),
     { op: "get" },
   )
