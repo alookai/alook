@@ -12,7 +12,7 @@ import {
   type AlookStateServer,
   type AlookStateSnapshot,
 } from "./state"
-import { applyStreamEvent, createEmptyStateSnapshot } from "./state-reducer"
+import { applyAttentionSnapshot, applyStreamEvent, createEmptyStateSnapshot } from "./state-reducer"
 
 const C = COMMUNITY_CONTRACT_VERSION
 const BATCH_TYPE = communityBrowserEventBatchType(C)
@@ -107,7 +107,7 @@ function makeFixtures() {
   return { me, friend, srv, ch1, dmCh, gdmCh, dm, gdm, bot, machine, bundle, msgPage, att }
 }
 
-function createMockFetch(overrides?: Record<string, (url: URL) => Response | Promise<Response>>) {
+function createMockFetch(overrides?: Record<string, (url: URL, init?: RequestInit) => Response | Promise<Response>>) {
   const fx = makeFixtures()
   const calls: string[] = []
   const cat = { id: "cat1", serverId: "s1", name: "Gen", position: 0, private: false, creatorId: "u1" }
@@ -116,11 +116,11 @@ function createMockFetch(overrides?: Record<string, (url: URL) => Response | Pro
     channelId: "c1", parentChannelId: null, m: { id: "m1" },
   }
   const mem = { ...fx.friend, id: "mem1", userId: "u2", role: "member", status: "online", sub: "" }
-  const fetcher: typeof fetch = vi.fn(async (input) => {
+  const fetcher: typeof fetch = vi.fn(async (input, init) => {
     const url = new URL(typeof input === "string" ? input : (input as Request).url)
     const key = url.pathname
     calls.push(key)
-    if (overrides?.[key]) return overrides[key](url)
+    if (overrides?.[key]) return overrides[key](url, init)
     const data: Record<string, unknown> = {
       "/api/ws/token": { userId: "u1", token: "wst1.tok" },
       "/api/community/users/me/profile": fx.me,
@@ -481,6 +481,142 @@ describe("createAlookState", () => {
     await flush()
     await flush()
     expect(state.getSnapshot().messagesByChannel.c1?.messages.map((m) => m.id)).toEqual(["m1", "m3"])
+    state.close()
+  })
+
+  it("keeps closed state on start()->close() in flight and re-subscribes WS on later start()", async () => {
+    let firstProfile = true
+    const { fetcher, calls, fx } = createMockFetch({
+      "/api/community/users/me/profile": (_url, init) => {
+        if (!firstProfile) return jsonRes(fx.me)
+        firstProfile = false
+        return new Promise<Response>((_res, rej) => {
+          init?.signal?.addEventListener("abort", () => rej(new DOMException("Aborted", "AbortError")))
+        })
+      },
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    const p1 = state.start()
+    await flush()
+    state.close()
+    await expect(p1).rejects.toThrow()
+
+    const before = calls.length
+    expect(await state.loadChannel("c1")).toBeNull()
+    expect(calls.length).toBe(before)
+
+    await state.start()
+    await flush()
+    const ws = FakeSocket.instances.at(-1)!
+    ws.emitAuthOk()
+    ws.emitEvent({ type: "community:machine.status", machineId: "mach1", status: "offline", lastSeenAt: "2026" })
+    await flush()
+    expect(state.getSnapshot().machines.mach1?.status).toBe("offline")
+    state.close()
+  })
+
+  it("does not let aborted prior start() kill synchronous close(); start() WS", async () => {
+    let n = 0
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/profile": (_url, init) => {
+        n += 1
+        if (n > 1) return jsonRes(fx.me)
+        return new Promise<Response>((_res, rej) => {
+          init?.signal?.addEventListener("abort", () => rej(new DOMException("Aborted", "AbortError")))
+        })
+      },
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    const p1 = state.start()
+    await flush()
+    state.close()
+    const p2 = state.start()
+    await expect(p1).rejects.toThrow()
+    await p2
+    await flush()
+    const liveWs = FakeSocket.instances.at(-1)!
+    expect(liveWs.closeCalls).toHaveLength(0)
+    liveWs.emitAuthOk()
+    expect(state.getSnapshot().phase).toBe("authenticated")
+    state.close()
+  })
+
+  it("resets phase to disconnected on failed start() and recovers even after 1008", async () => {
+    let fail = true
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/profile": () =>
+        fail ? Promise.resolve().then(() => jsonRes({ error: "boom" }, 500)) : jsonRes(fx.me),
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    const p1 = state.start()
+    await flush()
+    FakeSocket.instances[0]!.emitAuthOk()
+    FakeSocket.instances[0]!.emitClose(1008, "Unauthorized")
+    await expect(p1).rejects.toThrow()
+    expect(state.getSnapshot().phase).toBe("disconnected")
+
+    fail = false
+    await state.start()
+    await flush()
+    expect(FakeSocket.instances.length).toBeGreaterThanOrEqual(2)
+    state.close()
+  })
+
+  it("does not double-count >10 reactions or mentions during in-flight hydrate, and drains on error", async () => {
+    let gate: ((r: Response) => void) | null = null
+    let holdProfile = false
+    const sampled = Array.from({ length: 10 }, (_, i) => `u${i + 1}`)
+    const rxMsg = { ...mkMsg("m1", "c1", 1), reactions: [{ emoji: "🔥", count: 12, me: true, userIds: sampled }] }
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/profile": () =>
+        holdProfile ? new Promise<Response>((r) => { gate = r }) : jsonRes(fx.me),
+      "/api/community/channels/c1/messages": () => jsonRes(fx.msgPage([rxMsg], 1)),
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    await state.loadChannel("c1")
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    ws.emitAuthOk()
+
+    holdProfile = true
+    const h1 = state.hydrate()
+    await flush()
+    ws.emitEvent({ type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "u13", emoji: "🔥" })
+    ws.emitEvent({ type: "community:mention.create", userId: "u1", messageId: "m1", channelId: "c1", authorName: "F" })
+    gate!(jsonRes(fx.me))
+    await h1
+    expect(state.getSnapshot().messagesByChannel.c1?.messages[0]?.reactions?.[0]?.count).toBe(13)
+    expect(state.getSnapshot().unreadByChannel.c1?.mentionCount).toBe(1)
+
+    const h2 = state.hydrate()
+    await flush()
+    ws.emitEvent({ type: "community:machine.status", machineId: "mach1", status: "offline", lastSeenAt: "2026" })
+    gate!(jsonRes({ error: "fail" }, 500))
+    await expect(h2).rejects.toThrow()
+    expect(state.getSnapshot().machines.mach1?.status).toBe("offline")
+    state.close()
+  })
+
+  it("preserves server presence on stale response and ignores regressed attention revision", async () => {
+    let stalePres = false
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/servers/s1/presence": () =>
+        jsonRes(stalePres ? { online: [], offline: [], stale: true } : { online: ["u1", "u2"], offline: [] }),
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    expect(state.getSnapshot().presence.byServer.s1).toEqual(["u1", "u2"])
+
+    stalePres = true
+    await state.hydrate()
+    expect(state.getSnapshot().presence.byServer.s1).toEqual(["u1", "u2"])
+
+    const cur = state.getSnapshot()
+    const olderAtt = fx.att([], [], 4)
+    const next = applyAttentionSnapshot(cur, olderAtt as unknown as NonNullable<AlookStateSnapshot["attention"]>)
+    expect(next.attention?.readState?.revision).toBe(5)
+    expect(next.unreadByChannel.c1?.mentionCount).toBe(1)
     state.close()
   })
 })

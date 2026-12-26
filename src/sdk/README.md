@@ -63,6 +63,17 @@ unsubscribe()
 stream.close()
 ```
 
+### Node.js 20 compatibility
+
+Node.js 22+ and modern browsers provide a global `WebSocket`. On Node.js 20 (or custom runtimes), pass a compatible constructor:
+
+```ts
+import WebSocket from "ws"
+import type { AlookStreamWebSocketCtor } from "@alook/sdk"
+
+const stream = client.createStream({ WebSocket: WebSocket as unknown as AlookStreamWebSocketCtor })
+```
+
 ## Managed Owner State (`@alook/sdk/state`)
 
 When you want a live, in-memory view of your Alook workspace (profile, servers, channels, DMs, friends, machines, bots, schedules, unread counts, and marks), `client.createState()` hydrates everything over REST, applies live WebSocket updates, and re-syncs automatically after reconnects.
@@ -92,17 +103,6 @@ stop()
 state.close()
 ```
 
-### Node.js 20 compatibility
-
-Node.js 22+ and modern browsers provide a global `WebSocket`. On Node.js 20 (or custom runtimes), pass a compatible constructor:
-
-```ts
-import WebSocket from "ws"
-import type { AlookStreamWebSocketCtor } from "@alook/sdk"
-
-const stream = client.createStream({ WebSocket: WebSocket as unknown as AlookStreamWebSocketCtor })
-```
-
 ## Error Handling
 
 ```ts
@@ -125,7 +125,7 @@ import {
 
 | Subpath | Purpose |
 |---|---|
-| `@alook/sdk` | Full public API (`createAlookClient`, `createAlookStream`, domains, errors, transport) |
+| `@alook/sdk` | Full public API (`createAlookClient`, `createAlookState`, `createAlookStream`, domains, errors, transport) |
 | `@alook/sdk/client` | `createAlookClient` and domain bindings |
 | `@alook/sdk/state` | `createAlookState` headless Owner workspace state store |
 | `@alook/sdk/stream` | `createAlookStream` headless WebSocket stream |

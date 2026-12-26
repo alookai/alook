@@ -62,11 +62,21 @@ export function applyAttentionSnapshot(
   state: AlookStateSnapshot,
   attention: (AccountAttentionSnapshot & { stale?: boolean }) | null,
   marksRes?: { marked: MarkWire[]; stale?: boolean },
+  seenMentions?: Set<string>,
 ): AlookStateSnapshot {
-  const fresh = attention && !attention.stale ? attention : null
+  const prevRev = state.attention?.readState?.revision
+  const nextRev = attention?.readState?.revision
+  const regressed = prevRev !== undefined && nextRev !== undefined && nextRev < prevRev
+  const fresh = attention && !attention.stale && !regressed ? attention : null
   const mc = new Map<string, number>()
-  for (const i of fresh?.items ?? []) {
-    if (i.kind === "mention" && i.scopeId) mc.set(i.scopeId, (mc.get(i.scopeId) ?? 0) + 1)
+  if (fresh) {
+    seenMentions?.clear()
+    for (const i of fresh.items) {
+      if (i.kind === "mention") {
+        if (i.scopeId) mc.set(i.scopeId, (mc.get(i.scopeId) ?? 0) + 1)
+        if (i.messageId) seenMentions?.add(i.messageId)
+      }
+    }
   }
   const unreadByChannel = fresh
     ? Object.fromEntries(fresh.scopes.filter((sc) => sc.ordinaryUnread || sc.attentionCount > 0).map(

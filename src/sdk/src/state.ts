@@ -1,8 +1,8 @@
 import type {
   AccountAttentionSnapshot, CommunityAcceptedFriendsRead, CommunityBlockedFriendsRead, CommunityBotsProfileRead,
   CommunityCategoryResource, CommunityChannelResource, CommunityDmConversationItem, CommunityDmsRead,
-  CommunityMachineSummary, CommunityMemberRelation, CommunityPendingFriendsRead, CommunityResourceProfile,
-  CommunitySelfProfileRead, CommunityServerMembersRead, ScheduleListResponse,
+  CommunityMachineSummary, CommunityMemberRelation, CommunityMessageResource, CommunityPendingFriendsRead,
+  CommunityResourceProfile, CommunitySelfProfileRead, CommunityServerMembersRead, ScheduleListResponse,
 } from "@alook/shared"
 import { isCommunityBrowserEventBatchCandidate, isCommunityEventCandidate } from "@alook/shared/community-contract"
 import type { AlookBotsDomain } from "./domains/bots"
@@ -10,7 +10,7 @@ import type { AlookChannelsDomain, ChannelMembersListQuery } from "./domains/cha
 import type { AlookFriendsDomain } from "./domains/friends"
 import type { AlookMachinesDomain } from "./domains/machines"
 import type { AlookMeDomain } from "./domains/me"
-import type { AlookMessagesDomain, AlookMessagesPage, MessagesListQuery } from "./domains/messages"
+import type { AlookMessagesDomain, MessagesListQuery } from "./domains/messages"
 import type { AlookScheduleDomain } from "./domains/schedule"
 import type { AlookServerRecord, AlookServersDomain, ServerMembersListQuery } from "./domains/servers"
 import { isAbortError } from "./errors"
@@ -45,12 +45,14 @@ export type AlookStateFriends = {
   readonly blocked: readonly CommunityBlockedFriendsRead["blocked"][number][]
   readonly profiles: Readonly<Record<string, CommunityResourceProfile>>
 }
-export type AlookStateChannelMessages = Omit<
-  AlookMessagesPage, "profiles" | "surfaceReceipt" | "olderCursor" | "newerCursor"
-> & {
+export type AlookStateChannelMessages = {
+  readonly messages: readonly CommunityMessageResource[]
   readonly profiles: Readonly<Record<string, CommunityResourceProfile>>
+  readonly hasMoreOlder: boolean
+  readonly hasMoreNewer: boolean
   readonly olderCursor: string | null
   readonly newerCursor: string | null
+  readonly latestSeq: number
 }
 export type AlookStateUnreadEntry = {
   readonly channelId: string
@@ -130,25 +132,6 @@ const opt = <T>(on: boolean, fn: () => Promise<T>) => (on ? fn() : Promise.resol
 const scheduleWindow = (o: AlookStateScheduleOption) => !o ? null : typeof o === "object"
   ? { from: o.from, to: o.to }
   : { from: new Date(Date.now() - DAY_MS).toISOString(), to: new Date(Date.now() + 30 * DAY_MS).toISOString() }
-const pickStreamOpts = (
-  r: AlookClientStreamOptions | undefined, onPhase: (p: AlookStreamPhase) => void, onReconn: () => void,
-): AlookClientStreamOptions => ({
-  WebSocket: r?.WebSocket, clientKind: r?.clientKind, communityContract: r?.communityContract,
-  tokenTimeoutMs: r?.tokenTimeoutMs, connectTimeoutMs: r?.connectTimeoutMs, reconnectInitMs: r?.reconnectInitMs,
-  reconnectMaxMs: r?.reconnectMaxMs, heartbeatIntervalMs: r?.heartbeatIntervalMs,
-  livenessIntervalMs: r?.livenessIntervalMs, livenessTimeoutMs: r?.livenessTimeoutMs,
-  roomRenewIntervalMs: r?.roomRenewIntervalMs, maxPendingAdmissions: r?.maxPendingAdmissions,
-  onAuthenticated: r?.onAuthenticated, onDisconnect: r?.onDisconnect, onError: r?.onError,
-  onContractMismatch: r?.onContractMismatch, onDroppedFrame: r?.onDroppedFrame,
-  onPhaseChange: (p) => {
-    onPhase(p)
-    r?.onPhaseChange?.(p)
-  },
-  onReconnect: (i) => {
-    onReconn()
-    r?.onReconnect?.(i)
-  },
-})
 
 export function createAlookState(client: AlookStateClient, options: AlookStateOptions = {}): AlookState {
   const {
@@ -226,10 +209,13 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     if (hint === "friends") {
       if (!includeFriends) return
       const { friends, presence } = await fetchFriends(signal, snapshot.friends)
-      const online = new Set(snapshot.presence.onlineUserIds)
-      for (const uid of presence?.offline ?? []) online.delete(uid)
-      for (const uid of presence?.online ?? []) online.add(uid)
-      const nextPres = presence ? { ...snapshot.presence, onlineUserIds: [...online] } : snapshot.presence
+      let nextPres = snapshot.presence
+      if (presence && !presence.stale) {
+        const online = new Set(snapshot.presence.onlineUserIds)
+        for (const uid of presence.offline) online.delete(uid)
+        for (const uid of presence.online) online.add(uid)
+        nextPres = { ...snapshot.presence, onlineUserIds: [...online] }
+      }
       return commit(g, { ...snapshot, friends, presence: nextPres })
     }
     const [att, marks] = await Promise.all([
@@ -237,17 +223,18 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       opt(hint === "inbox" && includeMarks, () => client.me.getMarks<MarksWire>({ signal })),
     ])
     if (isStale(g)) return
-    seenMentions.clear()
-    setSnapshot(applyAttentionSnapshot(snapshot, att, marks))
+    setSnapshot(applyAttentionSnapshot(snapshot, att, marks, seenMentions))
   }
 
   const scheduleRefresh = (hint: StateRefreshHint) => {
     if (isClosed()) return
     if (pendingRefreshes.has(hint)) return void dirtyRefreshes.add(hint)
+    const g = gen
     pendingRefreshes.add(hint)
-    void runRefresh(hint, gen, ensureSignal())
+    void runRefresh(hint, g, ensureSignal())
       .catch((err) => reportErr(err, { phase: "refresh", targetId: hint }))
       .finally(() => {
+        if (g !== gen) return
         pendingRefreshes.delete(hint)
         if (!isClosed() && dirtyRefreshes.delete(hint)) scheduleRefresh(hint)
       })
@@ -271,15 +258,24 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       ? frame.events.filter(isCommunityEventCandidate)
       : isCommunityEventCandidate(frame) ? [frame] : []
     if (!events.length) return
-    if (hydratingDepth > 0) bufferedEvents.push(...events)
+    if (hydratingDepth > 0) {
+      bufferedEvents.push(...events)
+      return
+    }
     applyEvents(snapshot, events)
   }
 
-  const stream = client.createStream(pickStreamOpts(
-    options.stream,
-    (phase) => { if (!isClosed() && snapshot.phase !== phase) setSnapshot({ ...snapshot, phase }) },
-    () => { void reconcile().catch((err) => reportErr(err, { phase: "reconcile" })) },
-  ))
+  const stream = client.createStream({
+    ...options.stream,
+    onPhaseChange: (phase) => {
+      if (!isClosed() && snapshot.phase !== phase) setSnapshot({ ...snapshot, phase })
+      options.stream?.onPhaseChange?.(phase)
+    },
+    onReconnect: (info) => {
+      void reconcile().catch((err) => reportErr(err, { phase: "reconcile" }))
+      options.stream?.onReconnect?.(info)
+    },
+  })
   let unsubStream: (() => void) | null = stream.onAny(handleFrame)
 
   async function hydrate(): Promise<AlookStateSnapshot> {
@@ -289,6 +285,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     const signal = ensureSignal()
     const win = scheduleWindow(includeSchedules)
     const bufStart = bufferedEvents.length
+    let committed = false
     hydratingDepth += 1
     try {
       const [me, srvs, dms, att, marks, friendsRes, machs, bots, schedules] = await Promise.all([
@@ -320,7 +317,8 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       const channelsByServer: Record<string, string[]> = {}
       const categoriesByServer: Record<string, CommunityCategoryResource[]> = {}
       const byServer: Record<string, string[]> = {}
-      const online = new Set<string>(friendsRes?.presence?.online ?? [])
+      const friendOnline = friendsRes?.presence && !friendsRes.presence.stale ? friendsRes.presence.online : []
+      const online = new Set<string>(friendOnline)
       settled.forEach((res, i) => {
         if (res.status === "rejected") return reportErr(res.reason, { phase: "hydrate", targetId: srvs.servers[i]!.id })
         const { srv, chs, cats, pres } = res.value
@@ -329,12 +327,15 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         channelsByServer[srv.id] = sortChIds(chs.map((c) => c.id), channels)
         if (cats) categoriesByServer[srv.id] = cats
         if (pres) {
-          byServer[srv.id] = [...new Set(pres.online)]
-          for (const uid of pres.online) online.add(uid)
+          const ids = pres.stale ? [...(snapshot.presence.byServer[srv.id] ?? [])] : [...new Set(pres.online)]
+          byServer[srv.id] = ids
+          for (const uid of ids) online.add(uid)
         }
       })
 
-      seenMentions.clear()
+      const replayed = bufferedEvents.slice(bufStart)
+      committed = true
+      if (hydratingDepth === 1) bufferedEvents.length = 0
       applyEvents(applyAttentionSnapshot({
         ...snapshot, hydrated: true, hydratedAt: Date.now(), me, servers, channels, channelsByServer,
         categoriesByServer: includeCategories ? categoriesByServer : snapshot.categoriesByServer,
@@ -345,11 +346,15 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         messagesByChannel: filterKeys(snapshot.messagesByChannel, channels),
         membersByServer: filterKeys(snapshot.membersByServer, servers),
         membersByChannel: filterKeys(snapshot.membersByChannel, channels),
-      }, att, marks), bufferedEvents.slice(bufStart))
+      }, att, marks, seenMentions), replayed)
       return snapshot
     } finally {
       hydratingDepth -= 1
-      if (hydratingDepth === 0) bufferedEvents.length = 0
+      if (hydratingDepth === 0) {
+        const leftover = !committed && !isStale(g, seq) && bufferedEvents.length ? bufferedEvents.splice(0) : []
+        bufferedEvents.length = 0
+        if (leftover.length) applyEvents(snapshot, leftover)
+      }
     }
   }
 
@@ -409,14 +414,17 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         gen += 1
         unsubStream = stream.onAny(handleFrame)
       }
+      const g = gen
       const newlyStarted = lifecycle !== "running"
       lifecycle = "running"
       if (newlyStarted) (hasClosed ? stream.reconnect : stream.start)()
       const p = hydrate()
         .catch((err) => {
-          if (newlyStarted) {
+          if (newlyStarted && g === gen) {
             lifecycle = "idle"
+            hasClosed = true
             stream.close()
+            if (snapshot.phase !== "disconnected") setSnapshot({ ...snapshot, phase: "disconnected" })
           }
           throw err
         })
