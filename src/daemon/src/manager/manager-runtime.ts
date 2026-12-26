@@ -30,6 +30,7 @@ import type {
   TraceTerminationCause,
   UnreadDeliveryContext,
 } from "./manager-trace-types.js";
+import { isActivelyWorking } from "./policy-state-helpers.js";
 import * as trace from "./manager-trace-recorder.js";
 import * as configOps from "./manager-runtime-config.js";
 import * as delivery from "./manager-delivery-pipeline.js";
@@ -269,6 +270,7 @@ export class AgentProcessManager {
       this.resumeSessions.delete(agentId);
       this.liveSessions.delete(agentId);
       this.opts.timeline?.fenceSession(agentId);
+      this.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
     }
     if (restarts.length > 0) await Promise.allSettled(restarts);
   }
@@ -374,6 +376,19 @@ export class AgentProcessManager {
   interruptedTurns(): Array<{ agentId: string; sessionId: string | null }> { return trace.getInterruptedTurns(this.host); }
   runningAgentCount(): number { return this.sessions.size; }
   hasLiveSession(agentId: string): boolean { return this.sessions.has(agentId); }
+  canDeliverToLiveSession(agentId: string, opts?: { idleOnly?: boolean }): boolean {
+    if (
+      this.shuttingDown
+      || this.pendingRuntimeConfigUpdates.has(agentId)
+      || this.pendingAccountRollover.has(agentId)
+      || !delivery.canSend(this.host, agentId)
+    ) return false;
+    const owner = this.activeSpawnState.get(agentId);
+    if (!owner || owner.terminationSemantics !== null) return false;
+    const agent = this.snapshot().agents[agentId];
+    if (!agent || agent.status !== "running" || agent.resetting) return false;
+    return opts?.idleOnly ? !isActivelyWorking(agent) : true;
+  }
   auditContext(agentId: string): { sessionId: string | null; launchId: string | null } {
     return { sessionId: this.liveSessions.get(agentId) ?? null, launchId: this.launchIds.get(agentId) ?? null };
   }

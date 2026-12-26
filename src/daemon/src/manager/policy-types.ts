@@ -4,6 +4,7 @@ export type AgentStatus = "idle" | "starting" | "running" | "stopping";
 
 export interface AgentMsg {
   recovery?: boolean;
+  ephemeral?: boolean;
   id?: string;
   seq?: number;
   text: string;

@@ -159,6 +159,7 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
   agent.stoppingSince = null;
   syncExecutionProjection(agent);
 
+  agent.inbox = agent.inbox.filter((m) => !m.ephemeral);
   if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
     agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
   }

@@ -650,10 +650,10 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     });
   });
 
-  it("reuses finishTurn stat size with zero extra IO, preserves mid-turn checkpoint changes, detects >64 KiB tail growth, and stays fail-open", async () => {
+  it("reuses finishTurn stat size with zero extra IO, detects >64 KiB stat size, and stays fail-open", async () => {
     const dir = makeWorkdir();
     const memPath = path.join(dir, "memory.md");
-    const observations: Array<{ agentId: string; changed: boolean; sizeBytes: number | null; sessionClosing?: boolean }> = [];
+    const observations: Array<{ agentId: string; sizeBytes: number | null; sessionClosing?: boolean }> = [];
     let throwOnObserve = false;
     const emitBotAuditEvent = vi.fn();
     const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -667,7 +667,7 @@ describe("bot memory turn-boundary snapshot & diff", () => {
       },
     });
 
-    // 1. Created > 32 KiB during turn fires changed: true with exact stat byte size.
+    // 1. Created > 32 KiB during turn reports exact stat byte size.
     tracker.beginTurn("bot_1");
     const content35k = `## Rules\n\n- ${"a".repeat(35 * 1024)}\n`;
     const expected35k = Buffer.byteLength(content35k, "utf8");
@@ -675,12 +675,11 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await tracker.finishTurn("bot_1");
     expect(observations[0]).toEqual({
       agentId: "bot_1",
-      changed: true,
       sizeBytes: expected35k,
       sessionClosing: false,
     });
 
-    // 2. Unchanged > 32 KiB opens memory.md only once per finishTurn (zero extra stat/open IO) and reports changed: false.
+    // 2. Unchanged > 32 KiB opens memory.md only once per finishTurn (zero extra stat/open IO).
     const openSpy = vi.spyOn(fs, "openSync");
     const lstatSpy = vi.spyOn(fs, "lstatSync");
     try {
@@ -696,12 +695,11 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     }
     expect(observations[1]).toEqual({
       agentId: "bot_1",
-      changed: false,
       sizeBytes: expected35k,
       sessionClosing: false,
     });
 
-    // 3. Mid-turn checkpointTurn edit followed by unchanged finishTurn still reports changed: true.
+    // 3. Mid-turn checkpointTurn does not emit observation early; finishTurn reports latest size.
     tracker.beginTurn("bot_1");
     const content36k = `${content35k}- mid-turn\n`;
     fs.writeFileSync(memPath, content36k, "utf8");
@@ -710,12 +708,11 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await tracker.finishTurn("bot_1");
     expect(observations[2]).toEqual({
       agentId: "bot_1",
-      changed: true,
       sizeBytes: Buffer.byteLength(content36k, "utf8"),
       sessionClosing: false,
     });
 
-    // 4. Tail append beyond MAX_MEMORY_READ_BYTES (64 KiB) still detects changed: true with exact stat.size.
+    // 4. Tail append beyond MAX_MEMORY_READ_BYTES (64 KiB) still reports exact stat.size.
     const base70k = `## Rules\n\n- ${"b".repeat(70 * 1024)}\n`;
     fs.writeFileSync(memPath, base70k, "utf8");
     tracker.beginTurn("bot_1");
@@ -725,7 +722,6 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await tracker.finishTurn("bot_1", { sessionClosing: true });
     expect(observations[3]).toEqual({
       agentId: "bot_1",
-      changed: true,
       sizeBytes: Buffer.byteLength(grown75k, "utf8"),
       sessionClosing: true,
     });
@@ -737,7 +733,6 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await tracker.finishTurn("bot_1");
     expect(observations[4]).toEqual({
       agentId: "bot_1",
-      changed: true,
       sizeBytes: null,
       sessionClosing: false,
     });
@@ -746,7 +741,7 @@ describe("bot memory turn-boundary snapshot & diff", () => {
       expect.objectContaining({ agentId: "bot_1" }),
     );
 
-    // 6. clearAgent clears turnMemoryChanged so a prior mid-turn edit cannot leak across turns.
+    // 6. clearAgent resets baseline cleanly so subsequent turns report current size.
     throwOnObserve = false;
     fs.writeFileSync(memPath, content35k, "utf8");
     tracker.beginTurn("bot_1");
@@ -757,7 +752,6 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await tracker.finishTurn("bot_1");
     expect(observations[5]).toEqual({
       agentId: "bot_1",
-      changed: false,
       sizeBytes: Buffer.byteLength(content36k, "utf8"),
       sessionClosing: false,
     });
@@ -784,7 +778,7 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     // 8. fenceReminder mid-PII-await marks observation sessionClosing: true without dropping memory_updated audit.
     let releasePii!: () => void;
     const piiGate = new Promise<void>((resolve) => { releasePii = resolve; });
-    const fencedObs: Array<{ changed: boolean; sizeBytes: number | null; sessionClosing?: boolean }> = [];
+    const fencedObs: Array<{ sizeBytes: number | null; sessionClosing?: boolean }> = [];
     const fencedAudit = vi.fn();
     const fencedTracker = createMemoryTurnTracker({
       workdirFor: () => dir,
@@ -808,7 +802,6 @@ describe("bot memory turn-boundary snapshot & diff", () => {
     await pendingFinish;
     expect(fencedAudit).toHaveBeenCalledTimes(1);
     expect(fencedObs).toEqual([{
-      changed: true,
       sizeBytes: Buffer.byteLength(content36k, "utf8"),
       sessionClosing: true,
     }]);

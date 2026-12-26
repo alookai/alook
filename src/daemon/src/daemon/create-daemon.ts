@@ -26,7 +26,7 @@ import { createLogger } from "../logger.js";
 import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
 import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
-import { MemorySizeReminder } from "../memory/size-reminder.js";
+import { MemoryReminder } from "../memory/size-reminder.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
@@ -483,6 +483,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
     },
+    onCloneMemoryTokenTelemetry: (event) => telemetry.recordOpTelemetry({
+      kind: "operation",
+      name: "daemon.memory_token_reminder",
+      ...event,
+    }),
     activeAccountIdFor,
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       router?.recordRuntimeSpawnFailure(runtimeId, reason);
@@ -505,18 +510,21 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log.warn("local clones soft-delete startup sweep failed");
   }
 
-  const memorySizeReminder = new MemorySizeReminder({
-    canDeliver: (agentId) => {
-      if (stopping) return false;
-      const agentState = managerRef?.snapshot().agents[agentId];
-      return agentState?.status === "running" && !agentState.resetting;
-    },
-    deliver: (agentId, message) => (
-      managerRef ? deliverToRegisteredAgent(managerRef, agentId, message) : false
+  const memoryReminder = new MemoryReminder({
+    canDeliver: (agentId) => (
+      !stopping && botSync.hasBot(agentId) && Boolean(managerRef?.canDeliverToLiveSession(agentId, { idleOnly: true }))
     ),
-    onTelemetry: (event) => telemetry.recordOpTelemetry({
+    deliver: (agentId, message) => (
+      managerRef ? deliverToRegisteredAgent(managerRef, agentId, { ...message, ephemeral: true }) : false
+    ),
+    onSizeTelemetry: (event) => telemetry.recordOpTelemetry({
       kind: "operation",
       name: "daemon.memory_size_reminder",
+      ...event,
+    }),
+    onTokenTelemetry: (event) => telemetry.recordOpTelemetry({
+      kind: "operation",
+      name: "daemon.memory_token_reminder",
       ...event,
     }),
     onLog: (level, msg, fields) => log[level](msg, fields),
@@ -527,7 +535,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     workdirFor,
     pii: localPiiStore,
     emitBotAuditEvent,
-    onMemoryObserved: (agentId, observation) => memorySizeReminder.observeTurnFinish(agentId, observation),
+    onMemoryObserved: (agentId, observation) => memoryReminder.observeTurnFinish(agentId, observation),
     isStopping: () => stopping,
     log,
   });
@@ -669,6 +677,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     timeline,
     memoryTurnTracker,
+    memoryReminder,
     telemetry,
     botSync,
     localClones: localClones.runtime,
@@ -769,13 +778,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef,
     onBotStopped: (agentId) => {
       memoryTurnTracker.fenceReminder(agentId);
-      memorySizeReminder.cancelPending(agentId);
+      memoryReminder.cancelPending(agentId);
     },
     onBotRemoved: (agentId, reason) => {
       imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
       prepareUnreadDelivery.clearAgent(agentId);
       memoryTurnTracker.clearAgent(agentId);
-      memorySizeReminder.clearAgent(agentId);
+      memoryReminder.clearAgent(agentId);
       syncEffectiveActivity.clearAgent(agentId);
     },
     invalidateAgentUnreadBoundary,
@@ -848,7 +857,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       selfSleepScheduler?.stop();
       followSync.stop();
       livenessReminder.stop();
-      memorySizeReminder.stop();
+      memoryReminder.stop();
       telemetry.stopAllActivityReasserts();
       if (statusTimer) clearInterval(statusTimer);
       clearInterval(timelineSweepTimer);

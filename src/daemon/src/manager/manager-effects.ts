@@ -80,7 +80,10 @@ export function dispatchManagerEvent(
   const completed = new Set<ManagerEffect>();
   const deferSends = (agentId?: string): void => {
     const remaining = effects.filter((candidate): candidate is Extract<ManagerEffect, { type: "send" }> =>
-      candidate.type === "send" && !completed.has(candidate) && (agentId === undefined || candidate.agentId === agentId));
+      candidate.type === "send"
+      && !completed.has(candidate)
+      && !candidate.message.ephemeral
+      && (agentId === undefined || candidate.agentId === agentId));
     for (const id of new Set(remaining.map((candidate) => candidate.agentId))) {
       const batch = remaining.filter((candidate) => candidate.agentId === id);
       batch.forEach((candidate) => completed.add(candidate));
@@ -124,7 +127,8 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         if (needsAsyncPrep) {
           const baseId = effect.message.preparedInput?.id ?? effect.message.id!;
           const initialDeliveryMode = exactOwner.activeSpan != null ? "busy" : "idle";
-          host.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null, !isUnread);
+          const requeue = !isUnread && !effect.message.ephemeral;
+          host.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null, requeue);
           host.enqueueDeliveryStep(effect.agentId, async () => {
             const isStaleOrClosed = () => (
               host.shuttingDown
@@ -201,7 +205,14 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         const associatedSpan = effect.mode === "idle" && !deferUnreadInSession
           ? host.openTurn(exactOwner)
           : exactOwner.activeSpan;
-        host.beginPendingDelivery(exactOwner, input.id, message, deliveryMode, associatedSpan, !isUnread);
+        host.beginPendingDelivery(
+          exactOwner,
+          input.id,
+          message,
+          deliveryMode,
+          associatedSpan,
+          !isUnread && !effect.message.ephemeral,
+        );
         host.submitSessionSend(effect.agentId, exactOwner, session, effect.mode, input, hasExistingRoot, associatedSpan, true);
       } else {
         host.dispatch({
@@ -286,7 +297,10 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         effect.type === "stop" ? "stopped" : "terminate_stalled",
         endedSessionId,
       );
-      host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
+      host.opts.onSessionBoundaryReset?.(effect.agentId, {
+        preservePending: true,
+        ...(effect.type === "terminate_stalled" && effect.forgetSessionId ? { sessionForgotten: true } : {}),
+      });
       if (effect.type === "terminate_stalled") {
         void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
       }

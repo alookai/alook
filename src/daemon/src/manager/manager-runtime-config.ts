@@ -160,8 +160,13 @@ export async function restartForRuntimeConfig(
 ): Promise<void> {
   if (host.sessions.get(agentId) !== session) return;
   await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
-  host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
+  host.opts.onSessionBoundaryReset?.(agentId, {
+    preservePending: true,
+    ...(options?.forgetSession ? { sessionForgotten: true } : {}),
+  });
   if (options?.forgetSession) {
+    const owner = host.activeSpawnState.get(agentId);
+    if (owner) owner.discardEvents = true;
     host.resumeSessions.delete(agentId);
     host.liveSessions.delete(agentId);
   }
@@ -239,6 +244,7 @@ async function restartAgent(
   }
   host.opts.onSessionBoundaryReset?.(agentId, {
     preservePending: !opts.forgetSession || opts.rewakePrompt === undefined,
+    ...(opts.forgetSession ? { sessionForgotten: true } : {}),
   });
   host.register(agentId, {
     runtimeConfig: opts.runtimeConfig,

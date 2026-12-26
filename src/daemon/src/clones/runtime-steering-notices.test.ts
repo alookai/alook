@@ -424,6 +424,193 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
     }
   });
 
+  it("matches steer_returned by commandId while another steer is in-flight and ignores unmatched commandIds", async () => {
+    const stateDir = makeTmpDir("alook-rt-cmdid-");
+    const mainDir = makeTmpDir("alook-rt-cmdid-main-");
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: makeTmpDir("alook-vch-cmdid-"),
+    });
+    let resolveSteerB!: (res: { delivered: boolean; commandId: string }) => void;
+    let sendCount = 0;
+    const sent: string[] = [];
+    const session = new FakeCloneSession();
+    session.midTurnDelivery = "steer";
+    session.send = (input) => {
+      sent.push(input.text);
+      if (!input.steer) return Promise.resolve();
+      sendCount += 1;
+      if (sendCount === 1) return Promise.resolve({ delivered: true, commandId: "cmd-A" });
+      if (sendCount === 2) return new Promise((resolve) => { resolveSteerB = resolve; });
+      return Promise.resolve({ delivered: true, commandId: `cmd-${sendCount}` });
+    };
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Worker#1234",
+        name: "Worker",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => session,
+      deliverToMain: () => {},
+    });
+
+    try {
+      const clone = await runtime.createClone("bot-1", "CmdId worker");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} turn one` });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      session.emit({ type: "turn_started" });
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Steer A (200k compliance reminder) commits with cmd-A; Steer B (chat steer) enters in-flight.
+      session.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]).toContain("[Memory Compliance Reminder] 200k new tokens");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} steer B` });
+      await vi.waitFor(() => expect(sent).toHaveLength(3));
+
+      // While Steer B is in-flight, an unrelated commandId must NOT corrupt Steer B,
+      // while cmd-A returns -> must revert ONLY Steer A and still commit Steer B.
+      session.emit({ type: "steer_returned", reason: "unrelated", commandId: "cmd-stray" });
+      session.emit({ type: "steer_returned", reason: "late_return", commandId: "cmd-A" });
+      resolveSteerB({ delivered: true, commandId: "cmd-B" });
+      await vi.waitFor(() => expect(sent).toHaveLength(4));
+      expect(sent[3]).toContain("[Memory Compliance Reminder] 200k new tokens");
+      expect(sent[3]).not.toContain("steer B");
+
+      // Unmatched stale commandId after settle must NOT revert cmd-B.
+      session.emit({ type: "steer_returned", reason: "stale_dup", commandId: "cmd-unknown" });
+      session.emit({ type: "turn_completed" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent).toHaveLength(4);
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  it("clears clone token counters on rolloverIdleSessions, reset_required retry, and stale resume", async () => {
+    const stateDir = makeTmpDir("alook-rt-rollover-");
+    const mainDir = makeTmpDir("alook-rt-rollover-main-");
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: makeTmpDir("alook-vch-rollover-"),
+    });
+    const sessionsByClone = new Map<string, FakeCloneSession[]>();
+    const sentByClone = new Map<string, string[]>();
+    let failFirstResume = false;
+
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      resolveMainAgent: () => ({
+        handle: "Worker#1234",
+        name: "Worker",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+        backendId: "codex",
+      }),
+      openSession: async ({ clone, resumeSessionId }) => {
+        if (failFirstResume && resumeSessionId) {
+          failFirstResume = false;
+          const err = new Error("session expired") as Error & { code?: string };
+          err.code = "reset_required";
+          throw err;
+        }
+        const s = new FakeCloneSession();
+        s.backendId = "codex";
+        s.midTurnDelivery = "next_turn_queue";
+        s.send = (input) => {
+          const arr = sentByClone.get(clone.handle) ?? [];
+          arr.push(input.text);
+          sentByClone.set(clone.handle, arr);
+          return Promise.resolve();
+        };
+        const list = sessionsByClone.get(clone.handle) ?? [];
+        list.push(s);
+        sessionsByClone.set(clone.handle, list);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+
+    try {
+      const idleClone = await runtime.createClone("bot-1", "Idle rollover clone");
+      const busyClone = await runtime.createClone("bot-1", "Busy rollover clone");
+      const idleS1 = sessionsByClone.get(idleClone.handle)![0]!;
+      const busyS1 = sessionsByClone.get(busyClone.handle)![0]!;
+      idleS1.emit({ type: "session_started", externalSessionId: "ext-idle-1" });
+      busyS1.emit({ type: "session_started", externalSessionId: "ext-busy-1" });
+
+      // Put 150k on idleClone (idle), 150k on busyClone (busy).
+      idleS1.emit({ type: "token_usage", usage: { input: 150_000, output: 0, cache: 0 } });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${busyClone.handle} busy task` });
+      await vi.waitFor(() => expect(sentByClone.get(busyClone.handle)).toHaveLength(1));
+      busyS1.emit({ type: "turn_started" });
+      busyS1.emit({ type: "token_usage", usage: { input: 150_000, output: 0, cache: 0 } });
+
+      // Rollover codex: idleClone clears immediately & hibernates; busyClone defers until turn_completed.
+      runtime.rolloverIdleSessions(["codex"]);
+      await vi.waitFor(() => expect(idleS1.closed).toBe(true));
+      expect(busyS1.closed).toBe(false);
+      busyS1.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(busyS1.closed).toBe(true));
+
+      // Waking idleClone starts a fresh session (no resume): +60k must NOT trigger 200k because rollover cleared 150k.
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${idleClone.handle} fresh after rollover` });
+      await vi.waitFor(() => expect(sessionsByClone.get(idleClone.handle)).toHaveLength(2));
+      const idleS2 = sessionsByClone.get(idleClone.handle)![1]!;
+      idleS2.emit({ type: "session_started", externalSessionId: "ext-idle-2" });
+      idleS2.emit({ type: "turn_started" });
+      idleS2.emit({ type: "token_usage", usage: { input: 60_000, output: 0, cache: 0 } });
+      idleS2.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(sentByClone.get(idleClone.handle)).toHaveLength(1));
+
+      // Accumulate 100k more (total 160k), hibernate, then resume with reset_required retry -> counter clears.
+      idleS2.emit({ type: "token_usage", usage: { input: 100_000, output: 0, cache: 0 } });
+      await runtime.hibernateAgentClones("bot-1");
+      failFirstResume = true;
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${idleClone.handle} retry resume` });
+      await vi.waitFor(() => expect(sessionsByClone.get(idleClone.handle)).toHaveLength(3));
+      const idleS3 = sessionsByClone.get(idleClone.handle)![2]!;
+      idleS3.emit({ type: "session_started", externalSessionId: "ext-idle-3" });
+      idleS3.emit({ type: "turn_started" });
+      idleS3.emit({ type: "token_usage", usage: { input: 50_000, output: 0, cache: 0 } });
+      idleS3.emit({ type: "turn_completed" });
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${idleClone.handle} check no 200k` });
+      await vi.waitFor(() => expect(sentByClone.get(idleClone.handle)).toHaveLength(3));
+      expect(sentByClone.get(idleClone.handle)![2]).not.toContain("Memory Compliance Reminder");
+
+      // Test adaptDaemonSessionForClone steer send() throw cleanup path.
+      const listeners = new Set<(ev: unknown) => void>();
+      const fakeDaemonSession = {
+        capabilities: { midTurnDelivery: "steer" },
+        on: (_ev: string, fn: (ev: unknown) => void) => {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+        start: async () => ({ status: "accepted" as const, delivery: "prompt" as const }),
+        send: async () => {
+          throw new Error("steer send failed");
+        },
+        close: async () => {},
+      } as unknown as DaemonAgentSession;
+      const adapted = adaptDaemonSessionForClone(fakeDaemonSession);
+      await adapted.send({ text: "start" });
+      await expect(adapted.send({ text: "x", steer: true })).rejects.toThrow("steer send failed");
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
   it("handles synchronous steer_returned before send() resolves (commitDelivery race), steer refusal, send() throw, and idle-completion timer guard", async () => {
     const stateDir = makeTmpDir("alook-rt-races-");
     const mainDir = makeTmpDir("alook-rt-races-main-");

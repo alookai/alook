@@ -26,7 +26,7 @@ import type { ChannelFollowWatchdogOptions } from "./channel-follow-watchdog.js"
 import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
 import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
-import type { MemorySizeReminderOptions } from "../memory/size-reminder.js";
+import type { MemoryReminderOptions } from "../memory/size-reminder.js";
 import type { RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 
 export type DaemonBot = {
@@ -189,8 +189,11 @@ export interface CreateDaemonOptions {
   channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
   /** Injectable running liveness reminder clock; tests only, defaults to Node timers. */
   runningLivenessClock?: Pick<RunningLivenessReminderOptions, "now" | "setTimer" | "clearTimer" | "intervalMs" | "maxConsecutiveErrors">;
-  /** Injectable memory size reminder clock/thresholds; tests only. */
-  memorySizeReminderClock?: Pick<MemorySizeReminderOptions, "now" | "cooldownMs" | "growthBytes" | "thresholdBytes">;
+  /** Injectable memory reminder thresholds; tests only. */
+  memorySizeReminderClock?: Pick<
+    MemoryReminderOptions,
+    "thresholdBytes" | "maxConsecutiveNoProgress" | "startTokens" | "stepTokens"
+  >;
   /** Override managed multi-account storage root (defaults to `<alookHome>/accounts`). */
   accountsDir?: string;
   /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */

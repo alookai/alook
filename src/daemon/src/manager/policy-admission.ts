@@ -190,6 +190,7 @@ export function onDeliveryRejected(
   state: ManagerState,
   event: Extract<ManagerEvent, { type: "delivery_rejected" }>,
 ): ReduceResult {
+  if (event.message.ephemeral) return { state, effects: [] };
   return mutate(state, event.agentId, (a) => {
     if (!a.inbox.some((message) => message.id === event.message.id)) {
       a.inbox = [event.message, ...a.inbox];
