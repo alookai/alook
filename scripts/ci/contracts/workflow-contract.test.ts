@@ -3699,6 +3699,16 @@ describe("Release external-boundary idempotent retry contract", () => {
       }
     }
 
+    const parsedPublishSdk = sharedYaml.parse(publishWorkflows[2]) as {
+      jobs: {
+        publish: {
+          if?: string
+          permissions?: Record<string, string>
+          steps: Array<{ name?: string; run?: string; env?: Record<string, string> }>
+        }
+      }
+    }
+
     // 1. Auto-tag release: idempotent gh release create + bounded non-blocking Discord webhook.
     expect(autoTagReleaseWorkflow).toContain("node scripts/ci/release/release-retry.mjs")
     expect(autoTagReleaseWorkflow).toContain('--check gh release view "$TAG"')
@@ -3724,6 +3734,15 @@ describe("Release external-boundary idempotent retry contract", () => {
     expect(daemonNpmStep?.env?.VERSION).toBe("${{ needs.check.outputs.version }}")
     expect(daemonNpmStep?.run).toContain("release-retry.mjs")
     expect(daemonNpmStep?.run).toContain('--check npm view "@alook/daemon@${VERSION}" version')
+
+    expect(parsedPublishSdk.jobs.publish.if).toContain("github.ref == 'refs/heads/main'")
+    expect(parsedPublishSdk.jobs.publish.permissions?.["id-token"]).toBe("write")
+    const sdkPackStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes("verify-packed.mjs"))
+    expect(sdkPackStep?.env?.ALOOK_SDK_SKIP_PREPACK).toBe("1")
+    const sdkNpmStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))
+    expect(sdkNpmStep?.env?.VERSION).toBe("${{ steps.version.outputs.version }}")
+    expect(sdkNpmStep?.run).toContain("release-retry.mjs")
+    expect(sdkNpmStep?.run).toContain('--check npm view "@alook/sdk@${VERSION}" version')
 
     // 5. Daemon managed release: curl retry on minisign, idempotent create + clobber upload, 10m sync job timeout.
     const minisignStep = parsedPublishDaemon.jobs["publish-managed-release"].steps.find((step) =>

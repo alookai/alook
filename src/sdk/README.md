@@ -13,7 +13,7 @@ npm install @alook/sdk
 Create an Access Code in **Alook Settings → Access codes** and enable the scopes you need:
 
 - **`SDK read`** (`sdk.read`): Read servers, channels, messages, friends, pages, schedules, machines, bots, and live WebSocket updates (`300 req/min`).
-- **`SDK write`** (`sdk.write`): Send/edit messages and update profile, friends, pages, and memes (`60 req/min`).
+- **`SDK write`** (`sdk.write`): Send messages and update profile, friends, pages, and memes (`60 req/min`).
 
 > Keep your `aac_*` token secret. Do not embed Owner access codes in untrusted client-side bundles.
 
@@ -49,7 +49,7 @@ const client = createAlookClient({
 
 const stream = client.createStream({
   onPhaseChange: (phase) => console.log("stream:", phase),
-  onError: (err, ctx) => console.error(ctx.kind, err),
+  onError: (err, ctx) => console.error(ctx.phase, err),
 })
 
 const unsubscribe = stream.on("community:message.create", (event) => {
@@ -85,7 +85,7 @@ import {
 ```
 
 - `AlookApiError`: Non-2xx HTTP or network errors (`status === 0` for network failures, `.isRateLimit`, `.isUnauthorized`).
-- `AlookCommunityError`: Structured Alook community API errors (`payload.code`, `payload.retryable`).
+- `AlookCommunityError`: Structured Alook community API errors (`.code`, `.retryable`).
 - `AlookUnauthorizedError`: `401` invalid/expired/revoked access code.
 - `AlookSchemaMismatchError`: Server contract version is newer than this SDK (`expectedVersion`).
 - `AlookResourceError`: Response decoding or contract validation error.

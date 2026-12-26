@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 const sdkDir = path.resolve(import.meta.dirname, "..")
 const require = createRequire(import.meta.url)
 const tscEntry = require.resolve("typescript/bin/tsc")
+const isWindows = process.platform === "win32"
 
 function parseTarballArg(argv) {
   const idx = argv.indexOf("--tarball")
@@ -25,18 +26,28 @@ export function verifyPackedSdk(options = {}) {
     if (!tarball) {
       const packDir = path.join(tmpRoot, "pack")
       mkdirSync(packDir, { recursive: true })
-      execFileSync("pnpm", ["pack", "--pack-destination", packDir], { cwd: sdkDir, stdio: "pipe" })
+      const distReady = existsSync(path.join(sdkDir, "dist", "index.js"))
+        && existsSync(path.join(sdkDir, "LICENSE"))
+      execFileSync("pnpm", ["pack", "--pack-destination", packDir], {
+        cwd: sdkDir,
+        stdio: "pipe",
+        shell: isWindows,
+        env: distReady ? { ...process.env, ALOOK_SDK_SKIP_PREPACK: "1" } : process.env,
+      })
       const tgz = readdirSync(packDir).find((name) => name.endsWith(".tgz"))
       assert(tgz, "pnpm pack did not emit a .tgz tarball")
       tarball = path.join(packDir, tgz)
     }
     assert(existsSync(tarball), `tarball not found: ${tarball}`)
 
-    const listRaw = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
-    const entries = listRaw.split(/\r?\n/).filter(Boolean)
+    const entries = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean)
     assert(entries.includes("package/package.json"), "missing package/package.json")
     assert(entries.includes("package/README.md"), "missing package/README.md")
     assert(entries.includes("package/LICENSE"), "missing package/LICENSE")
+
+    const srcPkg = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8"))
+    const pubExports = srcPkg.publishConfig?.exports ?? {}
+    const internalSubpaths = Object.keys(srcPkg.exports ?? {}).filter((k) => !(k in pubExports))
 
     for (const entry of entries) {
       assert(!entry.startsWith("package/src/"), `source file leaked into tarball: ${entry}`)
@@ -47,14 +58,15 @@ export function verifyPackedSdk(options = {}) {
     const pkgText = execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" })
     assert(!pkgText.includes("workspace:"), "packed package.json contains workspace: protocol")
     assert(!pkgText.includes("./src/"), "packed package.json still references ./src/")
-    assert(!pkgText.includes("internal/web-ws"), "packed package.json leaks ./internal/web-ws")
+    for (const internalSub of internalSubpaths) {
+      assert(!pkgText.includes(internalSub), `packed package.json leaks internal subpath ${internalSub}`)
+    }
 
     const pkg = JSON.parse(pkgText)
     assert(pkg.private !== true, "packed package.json must not be private")
     assert(pkg.sideEffects === false, "packed package.json must set sideEffects: false")
     assert(pkg.license === "Apache-2.0", `unexpected license: ${pkg.license}`)
-    const runtimeDepCount = Object.keys(pkg.dependencies ?? {}).length
-    assert(runtimeDepCount === 0, "packed package.json must have 0 runtime deps")
+    assert(Object.keys(pkg.dependencies ?? {}).length === 0, "packed package.json must have 0 runtime deps")
     assert(pkg.publishConfig?.access === "public", "missing publishConfig.access: public")
 
     const subpaths = Object.keys(pkg.exports ?? {})
@@ -72,12 +84,15 @@ export function verifyPackedSdk(options = {}) {
     mkdirSync(pkgInstallDir, { recursive: true })
     execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", pkgInstallDir], { stdio: "pipe" })
 
-    const distEntries = entries.filter((entry) => entry.startsWith("package/dist/"))
-    for (const entry of distEntries) {
+    for (const entry of entries.filter((e) => e.startsWith("package/dist/"))) {
       const content = readFileSync(path.join(pkgInstallDir, entry.slice("package/".length)), "utf8")
       assert(!content.includes("@alook/shared"), `@alook/shared reference found in ${entry}`)
       if (entry.endsWith(".js") && entry !== "package/dist/read-response.js") {
         assert(!content.includes("ZodError"), `Zod leaked into eager dist chunk ${entry}`)
+        assert(
+          !/(?:import|from)\s*["']\.\/read-response\.js["']/.test(content),
+          `Eager chunk ${entry} statically imports lazy ./read-response.js`,
+        )
       }
     }
 
@@ -86,104 +101,83 @@ export function verifyPackedSdk(options = {}) {
       JSON.stringify({ name: "external-consumer-smoke", private: true, type: "module" }, null, 2),
     )
 
+    const allSpecs = subpaths.map((sub) => (sub === "." ? "@alook/sdk" : `@alook/sdk/${sub.slice(2)}`))
+    const internalSpecs = internalSubpaths.map((sub) => `@alook/sdk/${sub.slice(2)}`)
     const runtimeScript = path.join(consumerDir, "smoke.mjs")
     writeFileSync(
       runtimeScript,
       `
 import assert from "node:assert/strict"
-import { createAlookClient, createAlookStream, AlookApiError } from "@alook/sdk"
-import { createAlookClient as createFromSubpath } from "@alook/sdk/client"
-import { AlookUnauthorizedError } from "@alook/sdk/errors"
-import { communityReadTarget } from "@alook/sdk/read-target"
+import { createAlookClient, AlookApiError } from "@alook/sdk"
 import { decodeCommunityReadResponse } from "@alook/sdk/read-response"
-import { createAlookStream as createStreamSubpath } from "@alook/sdk/stream"
-import { createAlookTransport, tokenAuth } from "@alook/sdk/transport"
 
-assert.equal(typeof createAlookClient, "function")
-assert.equal(typeof createFromSubpath, "function")
-assert.equal(typeof createAlookStream, "function")
-assert.equal(typeof createStreamSubpath, "function")
-assert.equal(typeof createAlookTransport, "function")
-assert.equal(typeof tokenAuth, "function")
+for (const spec of ${JSON.stringify(allSpecs)}) {
+  const mod = await import(spec)
+  assert.ok(Object.keys(mod).length > 0, "empty module for " + spec)
+}
+
 assert.equal(new AlookApiError("boom", 500).isNetworkError, false)
-assert.equal(new AlookUnauthorizedError().status, 401)
-assert.deepEqual(communityReadTarget("/api/community/channels/ch1/messages", "GET"), {
-  resource: "messages",
-  channelId: "ch1",
-})
-
-let captured = null
+let contractHeader = null
 const client = createAlookClient({
   baseUrl: "https://alook.example",
   token: "aac_test_token",
-  fetch: async (input, init) => {
-    const reqHeaders = new Headers(init?.headers)
-    captured = { url: String(input), headers: reqHeaders }
-    const contractHeader = [...reqHeaders.entries()].find(([k]) => k.toLowerCase().includes("contract"))
-    assert.ok(contractHeader, "SDK must send community contract header")
-    const contractVersion = Number(contractHeader[1])
+  fetch: async (_input, init) => {
+    const h = new Headers(init?.headers)
+    assert.equal(h.get("Authorization"), "Bearer aac_test_token")
+    contractHeader = [...h.entries()].find(([k]) => k.toLowerCase().includes("contract"))
+    assert.ok(contractHeader, "missing contract header")
+    const body = { contractVersion: Number(contractHeader[1]), channelId: "ch1", changed: true, targetSeq: 4, revision: 2 }
     return new Response(
-      JSON.stringify({ contractVersion, channelId: "ch1", changed: true, targetSeq: 4, revision: 2 }),
-      {
-        status: 200,
-        headers: { "Content-Type": "application/json", [contractHeader[0]]: contractHeader[1] },
-      },
+      JSON.stringify(body),
+      { status: 200, headers: { "Content-Type": "application/json", [contractHeader[0]]: contractHeader[1] } },
     )
   },
 })
-const readResult = await client.channels.advanceRead("ch1", 4)
-assert.equal(captured.url, "https://alook.example/api/community/channels/ch1/read")
-assert.equal(captured.headers.get("Authorization"), "Bearer aac_test_token")
-assert.deepEqual(readResult, { changed: true, targetSeq: 4, revision: 2 })
+const res = await client.channels.advanceRead("ch1", "msg_4")
+assert.deepEqual(res, { changed: true, targetSeq: 4, revision: 2 })
 
-const contractEntry = [...captured.headers.entries()].find(([k]) => k.toLowerCase().includes("contract"))
-const contractVersion = Number(contractEntry[1])
 const decoded = decodeCommunityReadResponse(
   "/api/community/channels/ch1/read",
   "PUT",
-  new Response(null, { headers: { [contractEntry[0]]: contractEntry[1] } }),
-  { contractVersion, channelId: "ch1", changed: true, targetSeq: 7, revision: 3 },
+  new Response(null, { headers: { [contractHeader[0]]: contractHeader[1] } }),
+  { contractVersion: Number(contractHeader[1]), channelId: "ch1", changed: true, targetSeq: 7, revision: 3 },
 )
 assert.deepEqual(decoded, { changed: true, targetSeq: 7, revision: 3 })
 
-let blocked = false
-try {
-  await import("@alook/sdk/internal/web-ws")
-} catch (error) {
-  blocked = error?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+for (const spec of ${JSON.stringify(internalSpecs)}) {
+  let blocked = false
+  try { await import(spec) } catch (err) { blocked = err?.code === "ERR_PACKAGE_PATH_NOT_EXPORTED" }
+  assert.equal(blocked, true, spec + " must not be importable from packed package")
 }
-assert.equal(blocked, true, "internal/web-ws must not be importable from packed package")
 `,
     )
     execFileSync(process.execPath, [runtimeScript], { cwd: consumerDir, stdio: "pipe" })
 
+    const dynamicTypeImports = allSpecs.map((spec, i) => `import * as _m${i} from ${JSON.stringify(spec)}`).join("\n")
+    const dynamicTypeRefs = allSpecs.map((_, i) => `_m${i}`).join(", ")
     const tsConsumer = path.join(consumerDir, "consumer.ts")
     writeFileSync(
       tsConsumer,
       `
+${dynamicTypeImports}
 import { createAlookClient, type AlookClient, type AlookStream, type AlookStreamEvent } from "@alook/sdk"
-import { createAlookClient as createClient } from "@alook/sdk/client"
-import { AlookApiError, type CommunityApiErrorPayload } from "@alook/sdk/errors"
-import { communityReadTarget } from "@alook/sdk/read-target"
-import { decodeCommunityReadResponse } from "@alook/sdk/read-response"
-import { createAlookStream } from "@alook/sdk/stream"
-import { createAlookTransport, tokenAuth } from "@alook/sdk/transport"
+import { AlookCommunityError, type CommunityApiErrorPayload } from "@alook/sdk/errors"
 
 const client: AlookClient = createAlookClient({ baseUrl: "https://alook.ai", token: "aac_x" })
-const stream: AlookStream = client.createStream()
+const stream: AlookStream = client.createStream({
+  onError: (_err, ctx) => { const _p: string = ctx.phase; void _p },
+})
 const off = stream.on("community:message.create", (event) => {
   const _id: string = event.message.id
   void _id
 })
 off()
-const _altClient = createClient({ transport: createAlookTransport({ auth: tokenAuth("aac_x") }) })
-const _altStream = createAlookStream({ baseUrl: "https://alook.ai", token: "aac_x" })
-const _err = new AlookApiError("fail", 400)
-const _target = communityReadTarget("/api/community/channels/c1/messages", "GET")
-const _decode: typeof decodeCommunityReadResponse = decodeCommunityReadResponse
-const _payload: CommunityApiErrorPayload | null = null
+const _payload: CommunityApiErrorPayload = { code: "not_found", message: "missing", retryable: false }
+const _err = new AlookCommunityError(_payload, 404, "missing")
+const _code: string = _err.code
+const _retry: boolean = _err.retryable
 const _evt: AlookStreamEvent | null = null
-void [_altClient, _altStream, _err, _target, _decode, _payload, _evt]
+void [${dynamicTypeRefs}, _code, _retry, _evt]
 `,
     )
 

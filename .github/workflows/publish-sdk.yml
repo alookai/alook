@@ -14,6 +14,7 @@ jobs:
   publish:
     name: Publish @alook/sdk to npm
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
     timeout-minutes: 45
     permissions:
       contents: read
@@ -36,14 +37,18 @@ jobs:
             echo "prerelease=$PRERELEASE"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Check if version already published
+      - name: Check npm registration and version publication state
         id: check
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if npm view "@alook/sdk@${VERSION}" version >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "::notice::@alook/sdk@${VERSION} already on npm — skipping"
+          elif [ "$EVENT_NAME" = "push" ] && ! npm view "@alook/sdk" version >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::@alook/sdk is not registered on npm yet — skipping push publish until initial package registration and Trusted Publisher setup (trigger workflow_dispatch once ready)"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -79,6 +84,8 @@ jobs:
       - name: Pack and verify @alook/sdk tarball
         id: pack
         if: steps.check.outputs.skip == 'false'
+        env:
+          ALOOK_SDK_SKIP_PREPACK: "1"
         run: |
           PACK_DIR="$RUNNER_TEMP/sdk-pack"
           mkdir -p "$PACK_DIR"
