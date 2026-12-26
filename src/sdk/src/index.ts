@@ -1,6 +1,7 @@
 export * from "./client"
 export * from "./errors"
 export * from "./read-target"
+export * from "./stream"
 export * from "./transport"
 export * from "./domains/automation"
 export * from "./domains/billing"

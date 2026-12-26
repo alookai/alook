@@ -10,6 +10,7 @@
     "./errors": "./src/errors.ts",
     "./read-target": "./src/read-target.ts",
     "./read-response": "./src/read-response.ts",
+    "./stream": "./src/stream.ts",
     "./transport": "./src/transport.ts"
   },
   "scripts": {

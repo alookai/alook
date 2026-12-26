@@ -12,6 +12,7 @@ import { createPagesDomain } from "./domains/pages"
 import { createScheduleDomain } from "./domains/schedule"
 import { createServersDomain } from "./domains/servers"
 import { createUsersDomain } from "./domains/users"
+import { createAlookStream, type AlookStreamOptions } from "./stream"
 import {
   cookieAuth,
   createAlookTransport,
@@ -49,6 +50,12 @@ export function createAlookClient(options: AlookClientOptions = {}) {
     billing: createBillingDomain(transport),
     memes: createMemesDomain(transport),
     automation: createAutomationDomain(transport),
+    createStream: (streamOptions: Omit<AlookStreamOptions, "transport"> = {}) =>
+      createAlookStream({
+        transport,
+        baseUrl: options.baseUrl,
+        ...streamOptions,
+      }),
   }
 }
 

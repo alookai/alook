@@ -117,4 +117,30 @@ describe("web-sdk-transport-contract", () => {
     expect(violations.filter((v) => v.includes("b11.ts"))).toHaveLength(4)
     expect(violations.filter((v) => v.includes("b12.ts"))).toHaveLength(2)
   })
+
+  it("blocks raw /api/ws/token fetches and raw WebSocket construction across src/web/src", () => {
+    const { violations } = validateWebSdkTransportContract(REPO_ROOT, {
+      "src/web/src/hooks/ws1.ts": 'export const f = () => fetch("/api/ws/token?refresh=1")',
+      "src/web/src/hooks/ws2.ts": 'export const f = () => apiFetch("/api/" + "ws/token")',
+      "src/web/src/hooks/ws3.ts": 'export const f = () => new WebSocket("wss://alook.test/api/ws/user")',
+      "src/web/src/hooks/ws4.ts": [
+        'const W1 = globalThis.WebSocket',
+        'const W2 = W1',
+        'export const f = () => [new W2("wss://a.test"), new window["WebSocket"]("wss://a.test")]',
+      ].join("\n"),
+      "src/web/src/hooks/ws5.ts": [
+        "const { WebSocket: WS } = globalThis",
+        'export const f = ({ Ctor = WebSocket } = {}) => [new WS("wss://a.test"), new Ctor("wss://a.test")]',
+      ].join("\n"),
+      "src/web/src/hooks/ws6.ts": [
+        "const WS = WebSocket",
+        'export const f = () => Reflect.construct(WS, ["wss://a.test"])',
+      ].join("\n"),
+    })
+    for (const name of ["ws1.ts", "ws2.ts", "ws3.ts", "ws4.ts", "ws5.ts", "ws6.ts"]) {
+      expect(has(violations, name), name).toBe(true)
+    }
+    expect(violations.filter((v) => v.includes("ws4.ts"))).toHaveLength(2)
+    expect(violations.filter((v) => v.includes("ws5.ts"))).toHaveLength(2)
+  })
 })
