@@ -1,237 +1,86 @@
 import type {
-  BotCreationPayload,
-  BotTriggerDecisionInput,
-  BotWebhookCreateInput,
-  EmailConnectRequest,
-  PiiOperation,
-  ReasoningEffort,
+  BotCreationPayload, BotTriggerDecisionInput, BotWebhookCreateInput, EmailConnectRequest, PiiOperation, ReasoningEffort,
 } from "@alook/shared"
 import type { AlookRequestOptions, AlookTransport } from "../transport"
 
-export type AlookCreateBotInput = {
-  name: string
-  description?: string
-  machineId: string
-  runtime: string
-  image?: string
-  model?: string | null
-  reasoningEffort?: ReasoningEffort | null
-  allowRemoteMachines?: boolean
-  greet?: boolean
-}
+const enc = encodeURIComponent
+const BASE = "/api/community/bots"
+const bot = (id: string) => `${BASE}/${enc(id)}`
+const hooks = (id: string) => `${bot(id)}/webhooks`
 
-export type AlookUpdateBotInput = {
-  name?: string
-  description?: string
-  image?: string | null
-  model?: string | null
-  runtime?: string
-  reasoningEffort?: ReasoningEffort | null
-  allowRemoteMachines?: boolean
+type CreateBotInput = {
+  name: string; description?: string; machineId: string; runtime: string; image?: string
+  model?: string | null; reasoningEffort?: ReasoningEffort | null; allowRemoteMachines?: boolean; greet?: boolean
 }
-
-export type AlookBotAuditLogQuery = {
-  limit?: number
-  kind?: "text" | "wake_trigger"
-  beforeCreatedAt?: string
-  beforeId?: string
+type UpdateBotInput = {
+  name?: string; description?: string; image?: string | null; model?: string | null
+  runtime?: string; reasoningEffort?: ReasoningEffort | null; allowRemoteMachines?: boolean
 }
+type BotScope = { kind: "server" | "channel"; id: string }
 
-function webhooksBase(botId: string): string {
-  return `/api/community/bots/${encodeURIComponent(botId)}/webhooks`
-}
-
-export function createBotsDomain(transport: AlookTransport) {
+export function createBotsDomain(t: AlookTransport) {
   return {
-    list: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/bots", options),
-
-    getUsage: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/bots/usage", options),
-
-    create: <T = unknown>(input: AlookCreateBotInput, options?: AlookRequestOptions) =>
-      transport.post<T>("/api/community/bots", input, options),
-
-    update: <T = unknown>(botId: string, input: AlookUpdateBotInput, options?: AlookRequestOptions) =>
-      transport.patch<T>(`/api/community/bots/${encodeURIComponent(botId)}`, input, options),
-
-    setActive: <T = unknown>(botId: string, active: boolean, options?: AlookRequestOptions) =>
-      transport.patch<T>(`/api/community/bots/${encodeURIComponent(botId)}/active`, { active }, options),
-
-    delete: (botId: string, options?: AlookRequestOptions) =>
-      transport.delete<void>(`/api/community/bots/${encodeURIComponent(botId)}`, options),
-
-    resetSession: (botId: string, options?: AlookRequestOptions) =>
-      transport.post<{ ok: true }>(`/api/community/bots/${encodeURIComponent(botId)}/reset-session`, undefined, options),
-
-    uploadAvatar: (botId: string, body: FormData, options?: AlookRequestOptions) =>
-      transport.post<{ url: string; avatarVersion: number }>(
-        `/api/community/bots/${encodeURIComponent(botId)}/avatar`,
-        body,
-        options,
-      ),
-
-    listTasks: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/bots/tasks", options),
-
-    getTaskDetail: <T = unknown>(
-      messageId: string,
-      params?: { before?: string | null },
-      options?: AlookRequestOptions,
-    ) =>
-      transport.get<T>(`/api/community/bots/tasks/${encodeURIComponent(messageId)}`, {
-        ...options,
-        ...(params?.before ? { query: { before: params.before } } : {}),
-      }),
-
+    list: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(BASE, opts),
+    getUsage: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/usage`, opts),
+    create: <T = unknown>(input: CreateBotInput, opts?: AlookRequestOptions) => t.post<T>(BASE, input, opts),
+    update: <T = unknown>(botId: string, input: UpdateBotInput, opts?: AlookRequestOptions) => t.patch<T>(bot(botId), input, opts),
+    setActive: <T = unknown>(botId: string, active: boolean, opts?: AlookRequestOptions) =>
+      t.patch<T>(`${bot(botId)}/active`, { active }, opts),
+    delete: (botId: string, opts?: AlookRequestOptions) => t.delete<void>(bot(botId), opts),
+    resetSession: (botId: string, opts?: AlookRequestOptions) => t.post<{ ok: true }>(`${bot(botId)}/reset-session`, undefined, opts),
+    uploadAvatar: (botId: string, body: FormData, opts?: AlookRequestOptions) =>
+      t.post<{ url: string; avatarVersion: number }>(`${bot(botId)}/avatar`, body, opts),
+    listTasks: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/tasks`, opts),
+    getTaskDetail: <T = unknown>(messageId: string, params?: { before?: string | null }, opts?: AlookRequestOptions) =>
+      t.get<T>(`${BASE}/tasks/${enc(messageId)}`, { ...opts, ...(params?.before ? { query: { before: params.before } } : {}) }),
     getAuditLog: <T = unknown>(
       botId: string,
-      params?: AlookBotAuditLogQuery,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.get<T>(`/api/community/bots/${encodeURIComponent(botId)}/audit-log`, {
-        ...options,
-        ...(params ? { query: params } : {}),
-      }),
-
-    getMarks: <T = unknown>(botId: string, options?: AlookRequestOptions) =>
-      transport.get<T>(`/api/community/bots/${encodeURIComponent(botId)}/marks`, options),
-
-    getNotificationSetting: <T = unknown>(
-      botId: string,
-      scope: { kind: "server" | "channel"; id: string },
-      options?: AlookRequestOptions,
-    ) =>
-      transport.get<T>(
-        `/api/community/bots/${encodeURIComponent(botId)}/notifications/${scope.kind}/${encodeURIComponent(scope.id)}`,
-        options,
-      ),
-
-    setNotificationSetting: (
-      botId: string,
-      scope: { kind: "server" | "channel"; id: string },
-      level: string | null,
-      options?: AlookRequestOptions,
-    ) => {
-      const path = `/api/community/bots/${encodeURIComponent(botId)}/notifications/${scope.kind}/${encodeURIComponent(scope.id)}`
-      return level === null
-        ? transport.delete<void>(path, options)
-        : transport.put<void>(path, { level }, options)
+      params?: { limit?: number; kind?: "text" | "wake_trigger"; beforeCreatedAt?: string; beforeId?: string },
+      opts?: AlookRequestOptions,
+    ) => t.get<T>(`${bot(botId)}/audit-log`, { ...opts, ...(params ? { query: params } : {}) }),
+    getMarks: <T = unknown>(botId: string, opts?: AlookRequestOptions) => t.get<T>(`${bot(botId)}/marks`, opts),
+    getNotificationSetting: <T = unknown>(botId: string, scope: BotScope, opts?: AlookRequestOptions) =>
+      t.get<T>(`${bot(botId)}/notifications/${scope.kind}/${enc(scope.id)}`, opts),
+    setNotificationSetting: (botId: string, scope: BotScope, level: string | null, opts?: AlookRequestOptions) => {
+      const path = `${bot(botId)}/notifications/${scope.kind}/${enc(scope.id)}`
+      return level === null ? t.delete<void>(path, opts) : t.put<void>(path, { level }, opts)
     },
-
-    listWebhooks: <T = unknown>(botId: string, options?: AlookRequestOptions) =>
-      transport.get<T>(webhooksBase(botId), options),
-
-    createWebhook: <T = unknown>(botId: string, input: BotWebhookCreateInput, options?: AlookRequestOptions) =>
-      transport.post<T>(webhooksBase(botId), input, options),
-
-    updateWebhook: <T = unknown>(
-      botId: string,
-      webhookId: string,
-      input: Record<string, unknown>,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.patch<T>(`${webhooksBase(botId)}/${encodeURIComponent(webhookId)}`, input, options),
-
-    deleteWebhook: (botId: string, webhookId: string, options?: AlookRequestOptions) =>
-      transport.delete<void>(`${webhooksBase(botId)}/${encodeURIComponent(webhookId)}`, options),
-
-    testWebhook: <T = unknown>(botId: string, webhookId: string, options?: AlookRequestOptions) =>
-      transport.post<T>(`${webhooksBase(botId)}/${encodeURIComponent(webhookId)}/test`, undefined, options),
-
-    listWebhookDeliveries: <T = unknown>(botId: string, webhookId: string, options?: AlookRequestOptions) =>
-      transport.get<T>(`${webhooksBase(botId)}/${encodeURIComponent(webhookId)}/deliveries`, options),
-
-    allowWebhookSender: <T = unknown>(
-      botId: string,
-      webhookId: string,
-      senderId: string,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.post<T>(
-        `${webhooksBase(botId)}/${encodeURIComponent(webhookId)}/allow-sender`,
-        { senderId },
-        options,
-      ),
-
-    startImQr: <T = unknown>(botId: string, triggerId: string, options?: AlookRequestOptions) =>
-      transport.post<T>(`${webhooksBase(botId)}/${encodeURIComponent(triggerId)}/im-qr`, undefined, options),
-
-    getImQrStatus: <T = unknown>(botId: string, triggerId: string, options?: AlookRequestOptions) =>
-      transport.get<T>(`${webhooksBase(botId)}/${encodeURIComponent(triggerId)}/im-qr`, options),
-
-    connectEmailTrigger: <T = unknown>(
-      botId: string,
-      triggerId: string,
-      input: EmailConnectRequest,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.post<T>(
-        `/api/community/bots/${encodeURIComponent(botId)}/triggers/${encodeURIComponent(triggerId)}/email/connect`,
-        input,
-        options,
-      ),
-
-    decideTriggerRequest: <T = unknown>(
-      requestId: string,
-      payload: BotTriggerDecisionInput,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.patch<T>(
-        `/api/community/bots/trigger-requests/${encodeURIComponent(requestId)}`,
-        payload,
-        options,
-      ),
-
+    listWebhooks: <T = unknown>(botId: string, opts?: AlookRequestOptions) => t.get<T>(hooks(botId), opts),
+    createWebhook: <T = unknown>(botId: string, input: BotWebhookCreateInput, opts?: AlookRequestOptions) =>
+      t.post<T>(hooks(botId), input, opts),
+    updateWebhook: <T = unknown>(botId: string, webhookId: string, input: Record<string, unknown>, opts?: AlookRequestOptions) =>
+      t.patch<T>(`${hooks(botId)}/${enc(webhookId)}`, input, opts),
+    deleteWebhook: (botId: string, webhookId: string, opts?: AlookRequestOptions) =>
+      t.delete<void>(`${hooks(botId)}/${enc(webhookId)}`, opts),
+    testWebhook: <T = unknown>(botId: string, webhookId: string, opts?: AlookRequestOptions) =>
+      t.post<T>(`${hooks(botId)}/${enc(webhookId)}/test`, undefined, opts),
+    listWebhookDeliveries: <T = unknown>(botId: string, webhookId: string, opts?: AlookRequestOptions) =>
+      t.get<T>(`${hooks(botId)}/${enc(webhookId)}/deliveries`, opts),
+    allowWebhookSender: <T = unknown>(botId: string, webhookId: string, senderId: string, opts?: AlookRequestOptions) =>
+      t.post<T>(`${hooks(botId)}/${enc(webhookId)}/allow-sender`, { senderId }, opts),
+    startImQr: <T = unknown>(botId: string, triggerId: string, opts?: AlookRequestOptions) =>
+      t.post<T>(`${hooks(botId)}/${enc(triggerId)}/im-qr`, undefined, opts),
+    getImQrStatus: <T = unknown>(botId: string, triggerId: string, opts?: AlookRequestOptions) =>
+      t.get<T>(`${hooks(botId)}/${enc(triggerId)}/im-qr`, opts),
+    connectEmailTrigger: <T = unknown>(botId: string, triggerId: string, input: EmailConnectRequest, opts?: AlookRequestOptions) =>
+      t.post<T>(`${bot(botId)}/triggers/${enc(triggerId)}/email/connect`, input, opts),
+    decideTriggerRequest: <T = unknown>(requestId: string, payload: BotTriggerDecisionInput, opts?: AlookRequestOptions) =>
+      t.patch<T>(`${BASE}/trigger-requests/${enc(requestId)}`, payload, opts),
     decideEmailApproval: <T = unknown>(
       botId: string,
       approvalId: string,
       payload: { decision: "approve" | "reject"; digest: string; messageId?: string },
-      options?: AlookRequestOptions,
-    ) =>
-      transport.post<T>(
-        `/api/community/bots/${encodeURIComponent(botId)}/email-approvals/${encodeURIComponent(approvalId)}/decide`,
-        payload,
-        options,
-      ),
-
+      opts?: AlookRequestOptions,
+    ) => t.post<T>(`${bot(botId)}/email-approvals/${enc(approvalId)}/decide`, payload, opts),
     decideCreationRequest: <T = { botCreation: BotCreationPayload }>(
-      requestId: string,
-      decision: "approve" | "decline",
-      options?: AlookRequestOptions,
-    ) =>
-      transport.patch<T>(
-        `/api/community/bots/creation-requests/${encodeURIComponent(requestId)}`,
-        { decision },
-        options,
-      ),
-
-    createDiagnosticsReport: <T = unknown>(
-      botId: string,
-      clientNonce: string,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.post<T>(
-        `/api/community/bots/${encodeURIComponent(botId)}/diagnostics`,
-        { clientNonce },
-        options,
-      ),
-
-    getDiagnosticsReport: <T = unknown>(reportId: string, options?: AlookRequestOptions) =>
-      transport.get<T>(`/api/community/diagnostics/${encodeURIComponent(reportId)}`, options),
-
-    /** Cookie-session-only (`requireCookieHumanAuth`). Dispatches async PII RPC (202). */
-    runPiiOperation: (
-      botId: string,
-      requestId: string,
-      operation: PiiOperation,
-      options?: AlookRequestOptions,
-    ) =>
-      transport.post<unknown>(
-        `/api/community/bots/${encodeURIComponent(botId)}/pii`,
-        { requestId, operation },
-        options,
-      ),
+      requestId: string, decision: "approve" | "decline", opts?: AlookRequestOptions,
+    ) => t.patch<T>(`${BASE}/creation-requests/${enc(requestId)}`, { decision }, opts),
+    createDiagnosticsReport: <T = unknown>(botId: string, clientNonce: string, opts?: AlookRequestOptions) =>
+      t.post<T>(`${bot(botId)}/diagnostics`, { clientNonce }, opts),
+    getDiagnosticsReport: <T = unknown>(reportId: string, opts?: AlookRequestOptions) =>
+      t.get<T>(`/api/community/diagnostics/${enc(reportId)}`, opts),
+    runPiiOperation: (botId: string, requestId: string, operation: PiiOperation, opts?: AlookRequestOptions) =>
+      t.post<unknown>(`${bot(botId)}/pii`, { requestId, operation }, opts),
   }
 }
 

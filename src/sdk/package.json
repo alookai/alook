@@ -11,7 +11,6 @@
     "./read-target": "./src/read-target.ts",
     "./read-response": "./src/read-response.ts",
     "./transport": "./src/transport.ts",
-    "./stream": "./src/stream.ts",
     "./domains/me": "./src/domains/me.ts",
     "./domains/bots": "./src/domains/bots.ts",
     "./domains/machines": "./src/domains/machines.ts",

@@ -1,169 +1,70 @@
 import {
-  COMMUNITY_CONTRACT_HEADER,
-  COMMUNITY_CONTRACT_VERSION,
-  COMMUNITY_INBOX_CONTEXT_HEADER,
-  type AccountAttentionSnapshot,
-  type AccountReadStateSnapshot,
-  type CommunitySelfProfileRead,
-  type ServerRailCommand,
-  type ServerRailCommitResponse,
+  COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, COMMUNITY_INBOX_CONTEXT_HEADER,
+  type AccountAttentionSnapshot, type AccountReadStateSnapshot, type CommunitySelfProfileRead,
+  type ServerRailCommand, type ServerRailCommitResponse,
 } from "@alook/shared"
 import type { AlookRequestOptions, AlookTransport } from "../transport"
 
-export type AlookUpdateProfileInput = {
-  name?: string
-  aboutMe?: string
-  statusEmoji?: string | null
-  statusText?: string | null
-}
+const enc = encodeURIComponent
+const BASE = "/api/community/users/me"
 
-export type AlookInboxReadAllDomain = "mentions" | "channels" | "dms"
-
-function withInboxContextHeader(options?: AlookRequestOptions): AlookRequestOptions {
+function withInboxHeader(options?: AlookRequestOptions): AlookRequestOptions {
   const headers = new Headers(options?.headers)
   headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_CONTRACT_VERSION))
   headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
   return { ...options, headers }
 }
 
-export function createMeDomain(transport: AlookTransport) {
+export function createMeDomain(t: AlookTransport) {
   return {
-    getProfile: <T = CommunitySelfProfileRead>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/profile", options),
-
+    getProfile: <T = CommunitySelfProfileRead>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/profile`, opts),
     updateProfile: <T = CommunitySelfProfileRead>(
-      input: AlookUpdateProfileInput,
-      options?: AlookRequestOptions,
-    ) => transport.patch<T>("/api/community/users/me/profile", input, options),
-
-    uploadAvatar: (body: FormData, options?: AlookRequestOptions) =>
-      transport.post<{ url: string; avatarVersion: number }>("/api/community/users/me/avatar", body, options),
-
-    getDms: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/dms", options),
-
-    createGroupDm: <T = { conversation: unknown }>(
-      input: { memberIds: string[]; name?: string | null },
-      options?: AlookRequestOptions,
-    ) =>
-      transport.post<T>(
-        "/api/community/users/me/group-dms",
-        { memberIds: input.memberIds, name: input.name ?? null },
-        options,
-      ),
-
-    setDmPin: <T = { channelId: string; pinnedAt: string | null }>(
-      channelId: string,
-      pinned: boolean,
-      options?: AlookRequestOptions,
-    ) => {
-      const path = `/api/community/users/me/dms/${encodeURIComponent(channelId)}/pin`
-      return pinned ? transport.put<T>(path, undefined, options) : transport.delete<T>(path, options)
-    },
-
+      input: { name?: string; aboutMe?: string; statusEmoji?: string | null; statusText?: string | null }, opts?: AlookRequestOptions,
+    ) => t.patch<T>(`${BASE}/profile`, input, opts),
+    uploadAvatar: (body: FormData, opts?: AlookRequestOptions) =>
+      t.post<{ url: string; avatarVersion: number }>(`${BASE}/avatar`, body, opts),
+    getDms: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/dms`, opts),
+    createGroupDm: <T = { conversation: unknown }>(input: { memberIds: string[]; name?: string | null }, opts?: AlookRequestOptions) =>
+      t.post<T>(`${BASE}/group-dms`, { memberIds: input.memberIds, name: input.name ?? null }, opts),
+    setDmPin: <T = { channelId: string; pinnedAt: string | null }>(channelId: string, pinned: boolean, opts?: AlookRequestOptions) =>
+      pinned ? t.put<T>(`${BASE}/dms/${enc(channelId)}/pin`, undefined, opts) : t.delete<T>(`${BASE}/dms/${enc(channelId)}/pin`, opts),
     setThreadPin: <T = { channelId: string; pinnedAt: string | null }>(
-      channelId: string,
-      pinned: boolean,
-      options?: AlookRequestOptions,
-    ) => {
-      const path = `/api/community/users/me/threads/${encodeURIComponent(channelId)}/pin`
-      return pinned ? transport.put<T>(path, undefined, options) : transport.delete<T>(path, options)
+      channelId: string, pinned: boolean, opts?: AlookRequestOptions,
+    ) => (pinned
+      ? t.put<T>(`${BASE}/threads/${enc(channelId)}/pin`, undefined, opts)
+      : t.delete<T>(`${BASE}/threads/${enc(channelId)}/pin`, opts)),
+    getDmFollowingBots: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/dms/following-bots`, opts),
+    getServerFolders: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/server-folders`, opts),
+    commitServerRail: (commands: ServerRailCommand[], opts?: AlookRequestOptions) =>
+      t.patch<ServerRailCommitResponse>(`${BASE}/server-rail`, { commands }, opts),
+    getChannelDirectory: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/channel-directory`, opts),
+    getNotifications: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/notifications`, opts),
+    setNotificationSetting: (kind: "server" | "channel", id: string, level: string | null, opts?: AlookRequestOptions) => {
+      const path = `${BASE}/notifications/${kind}/${enc(id)}`
+      return level === null ? t.delete<void>(path, opts) : t.put<void>(path, { level }, opts)
     },
-
-    getDmFollowingBots: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/dms/following-bots", options),
-
-    getServerFolders: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/server-folders", options),
-
-    commitServerRail: (commands: ServerRailCommand[], options?: AlookRequestOptions) =>
-      transport.patch<ServerRailCommitResponse>("/api/community/users/me/server-rail", { commands }, options),
-
-    getChannelDirectory: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/channel-directory", options),
-
-    getNotifications: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/notifications", options),
-
-    setNotificationSetting: (
-      kind: "server" | "channel",
-      id: string,
-      level: string | null,
-      options?: AlookRequestOptions,
-    ) => {
-      const path = `/api/community/users/me/notifications/${kind}/${encodeURIComponent(id)}`
-      return level === null
-        ? transport.delete<void>(path, options)
-        : transport.put<void>(path, { level }, options)
-    },
-
     getAttention: <T = AccountAttentionSnapshot & { stale?: boolean }>(
-      params?: { includeReadState?: boolean; sinceReadRevision?: number },
-      options?: AlookRequestOptions,
+      params?: { includeReadState?: boolean; sinceReadRevision?: number }, opts?: AlookRequestOptions,
     ) => {
-      const query = params?.includeReadState
-        ? {
-            includeReadState: "1",
-            ...(typeof params.sinceReadRevision === "number" && params.sinceReadRevision > 0
-              ? { sinceReadRevision: params.sinceReadRevision }
-              : {}),
-          }
-        : undefined
-      return transport.get<T>("/api/community/users/me/attention", {
-        ...withInboxContextHeader(options),
-        ...(query ? { query } : {}),
-      })
+      const rev = typeof params?.sinceReadRevision === "number" && params.sinceReadRevision > 0 ? params.sinceReadRevision : undefined
+      const query = params?.includeReadState ? { includeReadState: "1", ...(rev ? { sinceReadRevision: rev } : {}) } : undefined
+      return t.get<T>(`${BASE}/attention`, { ...withInboxHeader(opts), ...(query ? { query } : {}) })
     },
-
-    getReadState: (params?: { sinceRevision?: number }, options?: AlookRequestOptions) => {
-      const query = typeof params?.sinceRevision === "number" && params.sinceRevision > 0
-        ? { sinceRevision: params.sinceRevision }
-        : undefined
-      return transport.get<AccountReadStateSnapshot>("/api/community/users/me/read-state", {
-        ...options,
-        ...(query ? { query } : {}),
-      })
+    getReadState: (params?: { sinceRevision?: number }, opts?: AlookRequestOptions) => {
+      const rev = typeof params?.sinceRevision === "number" && params.sinceRevision > 0 ? params.sinceRevision : undefined
+      return t.get<AccountReadStateSnapshot>(`${BASE}/read-state`, { ...opts, ...(rev ? { query: { sinceRevision: rev } } : {}) })
     },
-
-    getMarks: <T = unknown>(options?: AlookRequestOptions) =>
-      transport.get<T>("/api/community/users/me/marks", withInboxContextHeader(options)),
-
-    dismissInboxTodo: (messageId: string, options?: AlookRequestOptions) =>
-      transport.delete<{ revision: number }>(
-        `/api/community/users/me/inbox/todos/${encodeURIComponent(messageId)}`,
-        options,
-      ),
-
-    deleteInboxMention: (mentionId: string, options?: AlookRequestOptions) =>
-      transport.delete<{ revision: number }>(
-        `/api/community/users/me/inbox/mentions/${encodeURIComponent(mentionId)}`,
-        options,
-      ),
-
-    markAllInboxRead: (domain: AlookInboxReadAllDomain, options?: AlookRequestOptions) => {
-      const segment = domain === "channels" ? "unreads" : domain
-      return transport.post<{ revision: number }>(
-        `/api/community/users/me/inbox/${segment}/read-all`,
-        undefined,
-        options,
-      )
-    },
-
-    /** Cookie-session-only (`requireCookieHumanAuth`). Returns raw Response for custom OTP/401/429 handling. */
-    requestAccountDeletionCodeRaw: (options?: AlookRequestOptions) =>
-      transport.fetchRaw("/api/community/users/me/account-deletion/code", {
-        ...options,
-        method: "POST",
-        body: "{}",
-      }),
-
-    /** Cookie-session-only (`requireCookieHumanAuth`). Returns raw Response for custom OTP/202 handling. */
-    deleteAccountRaw: (otp: string, options?: AlookRequestOptions) =>
-      transport.fetchRaw("/api/community/users/me/account-deletion", {
-        ...options,
-        method: "POST",
-        body: JSON.stringify({ otp }),
-      }),
+    getMarks: <T = unknown>(opts?: AlookRequestOptions) => t.get<T>(`${BASE}/marks`, withInboxHeader(opts)),
+    dismissInboxTodo: (messageId: string, opts?: AlookRequestOptions) =>
+      t.delete<{ revision: number }>(`${BASE}/inbox/todos/${enc(messageId)}`, opts),
+    deleteInboxMention: (mentionId: string, opts?: AlookRequestOptions) =>
+      t.delete<{ revision: number }>(`${BASE}/inbox/mentions/${enc(mentionId)}`, opts),
+    markAllInboxRead: (domain: "mentions" | "channels" | "dms", opts?: AlookRequestOptions) =>
+      t.post<{ revision: number }>(`${BASE}/inbox/${domain === "channels" ? "unreads" : domain}/read-all`, undefined, opts),
+    requestAccountDeletionCodeRaw: (opts?: AlookRequestOptions) =>
+      t.fetchRaw(`${BASE}/account-deletion/code`, { ...opts, method: "POST", body: "{}" }),
+    deleteAccountRaw: (otp: string, opts?: AlookRequestOptions) =>
+      t.fetchRaw(`${BASE}/account-deletion`, { ...opts, method: "POST", body: JSON.stringify({ otp }) }),
   }
 }
 

@@ -1,34 +1,26 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
+import { describe, expect, it, vi } from "vitest"
 import { webSdk } from "./alook-sdk"
 
-const okHeaders = { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) }
+vi.mock("@/lib/api/client", () => ({ apiFetch: vi.fn(async () => ({ ok: true })) }))
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
-})
-
-describe("webSdk thin adapter", () => {
-  it("delegates GET/POST/PUT/PATCH/DELETE and query params through web transport", async () => {
-    const fetchMock = vi.fn(async () => Response.json({ ok: true }, { headers: okHeaders }))
-    vi.stubGlobal("fetch", fetchMock)
-
-    await webSdk.me.getProfile()
-    await webSdk.me.updateProfile({ name: "Ada" })
-    await webSdk.me.setDmPin("dm1", true)
-    await webSdk.me.setDmPin("dm1", false)
-    await webSdk.me.getReadState({ sinceRevision: 3 })
-    const form = new FormData()
-    await webSdk.me.uploadAvatar(form)
-    const raw = await webSdk.me.requestAccountDeletionCodeRaw()
-    expect(raw.status).toBe(200)
-    await webSdk.transport.put("/api/community/custom", "raw-text")
-    const rawResp = await webSdk.transport.fetchResponse("/api/community/bots")
-    expect(rawResp.status).toBe(200)
-    await webSdk.transport.request("/api/community/bots")
-
-    expect(fetchMock).toHaveBeenCalledTimes(10)
-    expect(fetchMock.mock.calls[4]?.[0]).toBe("/api/community/users/me/read-state?sinceRevision=3")
+describe("webSdk", () => {
+  it("delegates domain requests through apiFetch and raw fetches through cookie transport", async () => {
+    const { apiFetch } = await import("@/lib/api/client")
+    const mockFetch = vi.fn(async () => new Response("{}", { status: 200 }))
+    vi.stubGlobal("fetch", mockFetch)
+    try {
+      await webSdk.me.getProfile()
+      await webSdk.bots.listTasks()
+      await webSdk.machines.list("observations")
+      await webSdk.schedule.listEvents({ from: "2026-01-01", to: "2026-01-02" })
+      await webSdk.me.requestAccountDeletionCodeRaw()
+      expect(apiFetch).toHaveBeenCalledWith("/api/community/users/me/profile", undefined)
+      expect(apiFetch).toHaveBeenCalledWith("/api/community/bots/tasks", undefined)
+      expect(apiFetch).toHaveBeenCalledWith("/api/community/machines?view=observations", {})
+      expect(apiFetch).toHaveBeenCalledWith("/api/community/schedule/events?from=2026-01-01&to=2026-01-02", {})
+      expect(mockFetch).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

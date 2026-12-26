@@ -3,221 +3,85 @@ import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, COMMUNITY_INBOX_
 import { createAlookClient } from "./client"
 
 const okHeaders = { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) }
-
-function createRecordedClient() {
-  const calls: Array<{ url: string; method: string; headers: Headers; body: unknown }> = []
-  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input)
-    const method = (init?.method ?? "GET").toUpperCase()
-    const headers = new Headers(init?.headers)
-    calls.push({ url, method, headers, body: init?.body })
-    return Response.json({ ok: true }, { headers: okHeaders })
-  })
-  const client = createAlookClient({
-    baseUrl: "https://alook.test",
-    token: "aac_test",
-    fetch: fetchMock as unknown as typeof fetch,
-  })
-  return { client, calls }
-}
+const ORIGIN = "https://alook.test"
 
 describe("@alook/sdk client & 4 domain namespaces", () => {
-  it("routes all client.me endpoints with exact paths, methods, headers, and query params", async () => {
-    const { client, calls } = createRecordedClient()
+  it("routes all me, bots, machines, and schedule endpoints with exact paths and methods", async () => {
+    const calls: Array<{ sig: string; headers: Headers }> = []
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const m = (init?.method ?? "GET").toUpperCase()
+      calls.push({ sig: `${m} ${String(input).replace(`${ORIGIN}/api/community`, "")}`, headers: new Headers(init?.headers) })
+      return Response.json({ ok: true }, { headers: okHeaders })
+    })
+    const { me, bots, machines, schedule } = createAlookClient({ baseUrl: ORIGIN, token: "aac_test", fetch: fetchMock as never })
     const fd = new FormData()
-
-    await client.me.getProfile()
-    await client.me.updateProfile({ name: "Gus" })
-    await client.me.uploadAvatar(fd)
-    await client.me.getDms()
-    await client.me.createGroupDm({ memberIds: ["u1"] })
-    await client.me.setDmPin("dm/1", true)
-    await client.me.setDmPin("dm/1", false)
-    await client.me.setThreadPin("th1", true)
-    await client.me.setThreadPin("th1", false)
-    await client.me.getDmFollowingBots()
-    await client.me.getServerFolders()
-    await client.me.commitServerRail([])
-    await client.me.getChannelDirectory()
-    await client.me.getNotifications()
-    await client.me.setNotificationSetting("server", "s1", "mentions")
-    await client.me.setNotificationSetting("channel", "c1", null)
-    await client.me.getAttention({ includeReadState: true, sinceReadRevision: 4 })
-    await client.me.getAttention({ includeReadState: true })
-    await client.me.getAttention()
-    await client.me.getReadState({ sinceRevision: 7 })
-    await client.me.getReadState()
-    await client.me.getMarks()
-    await client.me.dismissInboxTodo("m1")
-    await client.me.deleteInboxMention("mn1")
-    await client.me.markAllInboxRead("mentions")
-    await client.me.markAllInboxRead("channels")
-    await client.me.markAllInboxRead("dms")
-    await client.me.requestAccountDeletionCodeRaw()
-    await client.me.deleteAccountRaw("123456")
-
-    expect(calls.map((c) => `${c.method} ${c.url.replace("https://alook.test", "")}`)).toEqual([
-      "GET /api/community/users/me/profile",
-      "PATCH /api/community/users/me/profile",
-      "POST /api/community/users/me/avatar",
-      "GET /api/community/users/me/dms",
-      "POST /api/community/users/me/group-dms",
-      "PUT /api/community/users/me/dms/dm%2F1/pin",
-      "DELETE /api/community/users/me/dms/dm%2F1/pin",
-      "PUT /api/community/users/me/threads/th1/pin",
-      "DELETE /api/community/users/me/threads/th1/pin",
-      "GET /api/community/users/me/dms/following-bots",
-      "GET /api/community/users/me/server-folders",
-      "PATCH /api/community/users/me/server-rail",
-      "GET /api/community/users/me/channel-directory",
-      "GET /api/community/users/me/notifications",
-      "PUT /api/community/users/me/notifications/server/s1",
-      "DELETE /api/community/users/me/notifications/channel/c1",
-      "GET /api/community/users/me/attention?includeReadState=1&sinceReadRevision=4",
-      "GET /api/community/users/me/attention?includeReadState=1",
-      "GET /api/community/users/me/attention",
-      "GET /api/community/users/me/read-state?sinceRevision=7",
-      "GET /api/community/users/me/read-state",
-      "GET /api/community/users/me/marks",
-      "DELETE /api/community/users/me/inbox/todos/m1",
-      "DELETE /api/community/users/me/inbox/mentions/mn1",
-      "POST /api/community/users/me/inbox/mentions/read-all",
-      "POST /api/community/users/me/inbox/unreads/read-all",
-      "POST /api/community/users/me/inbox/dms/read-all",
-      "POST /api/community/users/me/account-deletion/code",
-      "POST /api/community/users/me/account-deletion",
-    ])
+    const pairs: Array<[Promise<unknown>, string]> = [
+      [me.getProfile(), "GET /users/me/profile"], [me.updateProfile({ name: "G" }), "PATCH /users/me/profile"],
+      [me.uploadAvatar(fd), "POST /users/me/avatar"], [me.getDms(), "GET /users/me/dms"],
+      [me.createGroupDm({ memberIds: ["u1"] }), "POST /users/me/group-dms"],
+      [me.setDmPin("dm/1", true), "PUT /users/me/dms/dm%2F1/pin"], [me.setDmPin("dm/1", false), "DELETE /users/me/dms/dm%2F1/pin"],
+      [me.setThreadPin("t1", true), "PUT /users/me/threads/t1/pin"], [me.setThreadPin("t1", false), "DELETE /users/me/threads/t1/pin"],
+      [me.getDmFollowingBots(), "GET /users/me/dms/following-bots"], [me.getServerFolders(), "GET /users/me/server-folders"],
+      [me.commitServerRail([]), "PATCH /users/me/server-rail"], [me.getChannelDirectory(), "GET /users/me/channel-directory"],
+      [me.getNotifications(), "GET /users/me/notifications"],
+      [me.setNotificationSetting("server", "s1", "mentions"), "PUT /users/me/notifications/server/s1"],
+      [me.setNotificationSetting("channel", "c1", null), "DELETE /users/me/notifications/channel/c1"],
+      [me.getAttention({ includeReadState: true, sinceReadRevision: 4 }),
+        "GET /users/me/attention?includeReadState=1&sinceReadRevision=4"],
+      [me.getAttention({ includeReadState: true }), "GET /users/me/attention?includeReadState=1"],
+      [me.getAttention(), "GET /users/me/attention"],
+      [me.getReadState({ sinceRevision: 7 }), "GET /users/me/read-state?sinceRevision=7"],
+      [me.getReadState(), "GET /users/me/read-state"], [me.getMarks(), "GET /users/me/marks"],
+      [me.dismissInboxTodo("m1"), "DELETE /users/me/inbox/todos/m1"],
+      [me.deleteInboxMention("n1"), "DELETE /users/me/inbox/mentions/n1"],
+      [me.markAllInboxRead("mentions"), "POST /users/me/inbox/mentions/read-all"],
+      [me.markAllInboxRead("channels"), "POST /users/me/inbox/unreads/read-all"],
+      [me.markAllInboxRead("dms"), "POST /users/me/inbox/dms/read-all"],
+      [me.requestAccountDeletionCodeRaw(), "POST /users/me/account-deletion/code"],
+      [me.deleteAccountRaw("123456"), "POST /users/me/account-deletion"],
+      [bots.list(), "GET /bots"], [bots.getUsage(), "GET /bots/usage"],
+      [bots.create({ name: "B", machineId: "m1", runtime: "claude" }), "POST /bots"],
+      [bots.update("b1", { name: "B2" }), "PATCH /bots/b1"], [bots.setActive("b1", false), "PATCH /bots/b1/active"],
+      [bots.delete("b1"), "DELETE /bots/b1"], [bots.resetSession("b1"), "POST /bots/b1/reset-session"],
+      [bots.uploadAvatar("b1", fd), "POST /bots/b1/avatar"], [bots.listTasks(), "GET /bots/tasks"],
+      [bots.getTaskDetail("m1", { before: "c1" }), "GET /bots/tasks/m1?before=c1"], [bots.getTaskDetail("m1"), "GET /bots/tasks/m1"],
+      [bots.getAuditLog("b1", { limit: 10 }), "GET /bots/b1/audit-log?limit=10"], [bots.getAuditLog("b1"), "GET /bots/b1/audit-log"],
+      [bots.getMarks("b1"), "GET /bots/b1/marks"],
+      [bots.getNotificationSetting("b1", { kind: "server", id: "s1" }), "GET /bots/b1/notifications/server/s1"],
+      [bots.setNotificationSetting("b1", { kind: "channel", id: "c1" }, "all"), "PUT /bots/b1/notifications/channel/c1"],
+      [bots.setNotificationSetting("b1", { kind: "channel", id: "c1" }, null), "DELETE /bots/b1/notifications/channel/c1"],
+      [bots.listWebhooks("b1"), "GET /bots/b1/webhooks"],
+      [bots.createWebhook("b1", { provider: "github" } as never), "POST /bots/b1/webhooks"],
+      [bots.updateWebhook("b1", "w1", { enabled: true }), "PATCH /bots/b1/webhooks/w1"],
+      [bots.deleteWebhook("b1", "w1"), "DELETE /bots/b1/webhooks/w1"],
+      [bots.testWebhook("b1", "w1"), "POST /bots/b1/webhooks/w1/test"],
+      [bots.listWebhookDeliveries("b1", "w1"), "GET /bots/b1/webhooks/w1/deliveries"],
+      [bots.allowWebhookSender("b1", "w1", "s1"), "POST /bots/b1/webhooks/w1/allow-sender"],
+      [bots.startImQr("b1", "t1"), "POST /bots/b1/webhooks/t1/im-qr"], [bots.getImQrStatus("b1", "t1"), "GET /bots/b1/webhooks/t1/im-qr"],
+      [bots.connectEmailTrigger("b1", "t1", { accountEmail: "a@b.com", appPassword: "p" }), "POST /bots/b1/triggers/t1/email/connect"],
+      [bots.decideTriggerRequest("r1", { decision: "approve" }), "PATCH /bots/trigger-requests/r1"],
+      [bots.decideEmailApproval("b1", "a1", { decision: "approve", digest: "d" }), "POST /bots/b1/email-approvals/a1/decide"],
+      [bots.decideCreationRequest("c1", "approve"), "PATCH /bots/creation-requests/c1"],
+      [bots.createDiagnosticsReport("b1", "n1"), "POST /bots/b1/diagnostics"],
+      [bots.getDiagnosticsReport("dbr_1"), "GET /diagnostics/dbr_1"],
+      [bots.runPiiOperation("b1", "r1", { action: "list" }), "POST /bots/b1/pii"],
+      [machines.list(), "GET /machines?view=list"], [machines.list("observations"), "GET /machines?view=observations"],
+      [machines.get("m1"), "GET /machines/m1"], [machines.pair(), "POST /machines/pair"],
+      [machines.reconnect("m1"), "POST /machines/m1/reconnect"], [machines.delete("m1"), "DELETE /machines/m1"],
+      [machines.stop("m1"), "POST /machines/m1/stop"], [machines.refresh("m1"), "POST /machines/m1/refresh"],
+      [machines.resetAgents("m1"), "POST /machines/m1/reset-agents"], [machines.updateDaemon("m1"), "POST /machines/m1/update"],
+      [machines.updateRuntime("m1", "claude"), "POST /machines/m1/runtimes/claude/update"],
+      [machines.getLatestRuntimeVersions(), "GET /runtimes/latest-versions"],
+      [machines.discoverModels("m1", { requestId: "r1", runtimeId: "claude", refresh: true, wait: true }),
+        "POST /machines/m1/discover-models?wait=1"],
+      [machines.discoverModels("m1", { requestId: "r2", runtimeId: "claude" }), "POST /machines/m1/discover-models"],
+      [machines.runAccountsOperation("m1", "r3", { type: "list" }), "POST /machines/m1/accounts"],
+      [schedule.listEvents({ from: "2026-01-01", to: "2026-01-08" }), "GET /schedule/events?from=2026-01-01&to=2026-01-08"],
+    ]
+    await Promise.all(pairs.map(([p]) => p))
+    expect(calls.map((c) => c.sig)).toEqual(pairs.map(([, sig]) => sig))
     expect(calls[16]?.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER)).toBe("1")
     expect(calls[21]?.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER)).toBe("1")
-  })
-
-  it("routes all client.bots endpoints with exact paths and methods", async () => {
-    const { client, calls } = createRecordedClient()
-    const fd = new FormData()
-
-    await client.bots.list()
-    await client.bots.getUsage()
-    await client.bots.create({ name: "Bot", machineId: "m1", runtime: "claude" })
-    await client.bots.update("b1", { name: "Bot2" })
-    await client.bots.setActive("b1", false)
-    await client.bots.delete("b1")
-    await client.bots.resetSession("b1")
-    await client.bots.uploadAvatar("b1", fd)
-    await client.bots.listTasks()
-    await client.bots.getTaskDetail("msg1", { before: "cur1" })
-    await client.bots.getTaskDetail("msg1")
-    await client.bots.getAuditLog("b1", { limit: 10, kind: "text" })
-    await client.bots.getAuditLog("b1")
-    await client.bots.getMarks("b1")
-    await client.bots.getNotificationSetting("b1", { kind: "server", id: "s1" })
-    await client.bots.setNotificationSetting("b1", { kind: "channel", id: "c1" }, "all")
-    await client.bots.setNotificationSetting("b1", { kind: "channel", id: "c1" }, null)
-    await client.bots.listWebhooks("b1")
-    await client.bots.createWebhook("b1", { provider: "github", name: "gh", targetChannelId: "c1" } as never)
-    await client.bots.updateWebhook("b1", "wh1", { enabled: true })
-    await client.bots.deleteWebhook("b1", "wh1")
-    await client.bots.testWebhook("b1", "wh1")
-    await client.bots.listWebhookDeliveries("b1", "wh1")
-    await client.bots.allowWebhookSender("b1", "wh1", "sender1")
-    await client.bots.startImQr("b1", "tr1")
-    await client.bots.getImQrStatus("b1", "tr1")
-    await client.bots.connectEmailTrigger("b1", "tr1", { accountEmail: "a@b.com", appPassword: "pw" })
-    await client.bots.decideTriggerRequest("req1", { decision: "approve" })
-    await client.bots.decideEmailApproval("b1", "ap1", { decision: "approve", digest: "d", messageId: "m1" })
-    await client.bots.decideCreationRequest("cr1", "approve")
-    await client.bots.createDiagnosticsReport("b1", "nonce1")
-    await client.bots.getDiagnosticsReport("dbr_1")
-    await client.bots.runPiiOperation("b1", "r1", { action: "list" })
-
-    expect(calls.map((c) => `${c.method} ${c.url.replace("https://alook.test", "")}`)).toEqual([
-      "GET /api/community/bots",
-      "GET /api/community/bots/usage",
-      "POST /api/community/bots",
-      "PATCH /api/community/bots/b1",
-      "PATCH /api/community/bots/b1/active",
-      "DELETE /api/community/bots/b1",
-      "POST /api/community/bots/b1/reset-session",
-      "POST /api/community/bots/b1/avatar",
-      "GET /api/community/bots/tasks",
-      "GET /api/community/bots/tasks/msg1?before=cur1",
-      "GET /api/community/bots/tasks/msg1",
-      "GET /api/community/bots/b1/audit-log?limit=10&kind=text",
-      "GET /api/community/bots/b1/audit-log",
-      "GET /api/community/bots/b1/marks",
-      "GET /api/community/bots/b1/notifications/server/s1",
-      "PUT /api/community/bots/b1/notifications/channel/c1",
-      "DELETE /api/community/bots/b1/notifications/channel/c1",
-      "GET /api/community/bots/b1/webhooks",
-      "POST /api/community/bots/b1/webhooks",
-      "PATCH /api/community/bots/b1/webhooks/wh1",
-      "DELETE /api/community/bots/b1/webhooks/wh1",
-      "POST /api/community/bots/b1/webhooks/wh1/test",
-      "GET /api/community/bots/b1/webhooks/wh1/deliveries",
-      "POST /api/community/bots/b1/webhooks/wh1/allow-sender",
-      "POST /api/community/bots/b1/webhooks/tr1/im-qr",
-      "GET /api/community/bots/b1/webhooks/tr1/im-qr",
-      "POST /api/community/bots/b1/triggers/tr1/email/connect",
-      "PATCH /api/community/bots/trigger-requests/req1",
-      "POST /api/community/bots/b1/email-approvals/ap1/decide",
-      "PATCH /api/community/bots/creation-requests/cr1",
-      "POST /api/community/bots/b1/diagnostics",
-      "GET /api/community/diagnostics/dbr_1",
-      "POST /api/community/bots/b1/pii",
-    ])
-  })
-
-  it("routes all client.machines and client.schedule endpoints and creates streams", async () => {
-    const { client, calls } = createRecordedClient()
-
-    await client.machines.list()
-    await client.machines.list("observations")
-    await client.machines.get("m1")
-    await client.machines.pair()
-    await client.machines.reconnect("m1")
-    await client.machines.delete("m1")
-    await client.machines.stop("m1")
-    await client.machines.refresh("m1")
-    await client.machines.resetAgents("m1")
-    await client.machines.updateDaemon("m1")
-    await client.machines.updateRuntime("m1", "claude")
-    await client.machines.getLatestRuntimeVersions()
-    await client.machines.discoverModels("m1", { requestId: "r1", runtimeId: "claude", refresh: true, wait: true })
-    await client.machines.discoverModels("m1", { requestId: "r2", runtimeId: "claude" })
-    await client.machines.runAccountsOperation("m1", "r3", { type: "list" })
-    await client.schedule.listEvents({ from: "2026-01-01", to: "2026-01-08" })
-
-    expect(calls.map((c) => `${c.method} ${c.url.replace("https://alook.test", "")}`)).toEqual([
-      "GET /api/community/machines?view=list",
-      "GET /api/community/machines?view=observations",
-      "GET /api/community/machines/m1",
-      "POST /api/community/machines/pair",
-      "POST /api/community/machines/m1/reconnect",
-      "DELETE /api/community/machines/m1",
-      "POST /api/community/machines/m1/stop",
-      "POST /api/community/machines/m1/refresh",
-      "POST /api/community/machines/m1/reset-agents",
-      "POST /api/community/machines/m1/update",
-      "POST /api/community/machines/m1/runtimes/claude/update",
-      "GET /api/community/runtimes/latest-versions",
-      "POST /api/community/machines/m1/discover-models?wait=1",
-      "POST /api/community/machines/m1/discover-models",
-      "POST /api/community/machines/m1/accounts",
-      "GET /api/community/schedule/events?from=2026-01-01&to=2026-01-08",
-    ])
-
-    const stream = client.createStream({
-      WebSocket: class MockWs {
-        readyState = 0
-        close() {}
-      } as unknown as typeof WebSocket,
-    })
-    expect(stream.getState()).toBe("idle")
-    stream.connect()
-    await Promise.resolve()
-    expect(calls.some((c) => c.url.endsWith("/api/ws/token"))).toBe(true)
-    stream.disconnect()
-
-    const bareClient = createAlookClient()
-    expect(() => bareClient.createStream()).toThrow("Alook stream requires a baseUrl")
+    expect(createAlookClient().transport).toBeDefined()
   })
 })
