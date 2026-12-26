@@ -691,6 +691,7 @@
       "source": "src/web/src/app/(auth)/sign-in/sign-in-mobile-typewriter.tsx",
       "application": "Web",
       "candidates": [
+        "LazyTypewriterVisual",
         "SignInMobileTypewriter"
       ],
       "kind": "composition",

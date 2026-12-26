@@ -51,18 +51,42 @@ describe("SignInMobileTypewriter", () => {
     delete (window as Window & { DeviceMotionEvent?: unknown }).DeviceMotionEvent
   })
 
-  it("mounts TypewriterVisual only on mobile", () => {
+  it("mounts TypewriterVisual only on mobile", async () => {
     mockMatchMedia({ mobile: false })
     const desktop = render(createElement(SignInMobileTypewriter))
+    await act(async () => {
+      await Promise.resolve()
+    })
     expect(screen.queryByTestId("typewriter-visual-stub")).toBeNull()
     desktop.unmount()
 
     mockMatchMedia({ mobile: true })
     const mobile = render(createElement(SignInMobileTypewriter))
-    expect(screen.getByTestId("typewriter-visual-stub")).toBeVisible()
+    expect(await screen.findByTestId("typewriter-visual-stub")).toBeVisible()
     expect(screen.getByTestId("sign-in-mobile-typewriter")).toBeVisible()
     mobile.unmount()
     expect(screen.queryByTestId("typewriter-visual-stub")).toBeNull()
+  })
+
+  it("falls back to an empty stage when the decorative TypewriterVisual chunk fails to load", async () => {
+    mockMatchMedia({ mobile: true })
+    vi.resetModules()
+    vi.doMock("@/components/brand/typewriter-visual", () => {
+      throw new Error("ChunkLoadError")
+    })
+    try {
+      const { SignInMobileTypewriter: FreshSignInMobileTypewriter } = await import("./sign-in-mobile-typewriter")
+      render(createElement(FreshSignInMobileTypewriter))
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId("sign-in-mobile-typewriter")).toBeVisible()
+      expect(screen.queryByTestId("typewriter-visual-stub")).toBeNull()
+    } finally {
+      vi.doUnmock("@/components/brand/typewriter-visual")
+      vi.resetModules()
+    }
   })
 
   it("tilts with gyroscope orientation and shakes on accelerometer spikes before decaying to rest", () => {
