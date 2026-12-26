@@ -15,7 +15,7 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { CODEX_APPROVAL_POLICIES, CODEX_CONFIG_URL, CODEX_FALLBACK_CHOICES, CODEX_PRECEDENCE_LAYERS, CODEX_PRESETS, CODEX_REASONING_LEVELS, CODEX_SANDBOX_MODES, CODEX_VALIDATION_SAMPLES, DEFAULT_CODEX_CONFIG, autoFixCodexToml, buildCodexCliOverride, buildCodexEmbedCode, buildCodexToml, decodeCodexConfigFromHash, encodeCodexConfigToHash, getCodexFilePath, validateCodexToml, type CodexApprovalPolicy, type CodexTomlConfig, type CodexExtractedProfile, type CodexOs, type CodexReasoningEffort, type CodexSandboxMode, type CodexScope } from "@/lib/tools/codex-config-builder"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildCodexEmbedCode()
 const MODES = [{ id: "build", label: "Build" }, { id: "validate", label: "Validate & Fix" }, { id: "precedence", label: "Precedence & -c" }] as const
@@ -67,7 +67,9 @@ export function CodexConfigBuilderWorkbench() {
               <ToolStep step={2} title="Scope & Codex CLI safety" hint="OpenAI Codex CLI native settings — local CLI, separate from Alook room access.">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Tabs value={config.scope} onValueChange={(v) => updateConfig((p) => ({ ...p, scope: v as CodexScope }))} className="max-w-full">
-                    <TabsList aria-label="Codex config scope" className={TOOL_TABS_LIST_CLASS}>{SCOPE_TABS.map((s) => <TabsTrigger key={s.id} value={s.id} className="shrink-0 text-xs">{s.label}</TabsTrigger>)}</TabsList>
+                    <div className={TOOL_TABS_SCROLL_CLASS}>
+                      <TabsList size="sm" aria-label="Codex config scope" className={TOOL_TABS_LIST_CLASS}>{SCOPE_TABS.map((s) => <TabsTrigger key={s.id} value={s.id} className="shrink-0">{s.label}</TabsTrigger>)}</TabsList>
+                    </div>
                   </Tabs>
                   {config.scope === "global" ? (
                     <Select value={config.os} onValueChange={(v) => { if (v) updateConfig((p) => ({ ...p, os: v as CodexOs })) }}>
@@ -149,7 +151,7 @@ export function CodexConfigBuilderWorkbench() {
             presetItems={CODEX_VALIDATION_SAMPLES.map((s) => ({ id: s.id, label: s.label, description: s.description, selected: activeSampleId === s.id }))}
             onSelectPreset={(id) => { const s = CODEX_VALIDATION_SAMPLES.find((x) => x.id === id); if (s) { setRawToml(s.content); setValidateScope(s.scope); setActiveSampleId(s.id); setSplitProfiles([]) } }}
             extraToolbar={<Button type="button" variant="outline" size="sm" className={`${TOOL_ACTION_BTN} px-2.5 text-xs`} onClick={() => { setRawToml(generated.toml); setValidateScope(config.scope === "project" ? "project" : "global"); setActiveSampleId(null); setSplitProfiles([]) }}>Use builder TOML</Button>}
-            rightBadges={<Tabs value={validateScope} onValueChange={(v) => setValidateScope(v as "global" | "project")} className="max-w-full"><TabsList aria-label="Validation target scope" className={TOOL_TABS_LIST_CLASS}><TabsTrigger value="global" className="text-xs">Global</TabsTrigger><TabsTrigger value="project" className="text-xs">Project</TabsTrigger></TabsList></Tabs>}
+            rightBadges={<Tabs value={validateScope} onValueChange={(v) => setValidateScope(v as "global" | "project")} className="max-w-full"><div className={TOOL_TABS_SCROLL_CLASS}><TabsList size="sm" aria-label="Validation target scope" className={TOOL_TABS_LIST_CLASS}><TabsTrigger value="global">Global</TabsTrigger><TabsTrigger value="project">Project</TabsTrigger></TabsList></div></Tabs>}
             accept=".toml,.txt,text/plain" uploadAriaLabel="Upload config.toml file" uploadLabel="Upload .toml"
             inputId="codex-validate-input" inputLabel="Existing Codex config.toml" placeholder={'#:schema https://developers.openai.com/codex/config.schema.json\nmodel = "gpt-5.2-codex"'}
             value={rawToml} onChange={(next) => { setRawToml(next); setActiveSampleId(null) }} onClear={() => { setRawToml(""); setActiveSampleId(null); setSplitProfiles([]) }}

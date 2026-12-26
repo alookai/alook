@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   countSlideClicks, defaultSlideFontForTheme, normalizeSlideHexColor, parseSlidesDeck, serializeSlidesDeck,
@@ -251,10 +252,12 @@ export function AlookSlidesSheetSurface({
                     </div>
                   </div>
                   <div>
-                    <p className="mb-1.5 text-xs font-medium text-foreground">Font</p>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {SLIDE_FONTS.map((f) => <Button key={f} type="button" size="sm" variant={deck.font === f ? "default" : "outline"} onClick={() => commitDeck((p) => ({ ...p, font: f }))} className="h-7 text-xs capitalize">{f}</Button>)}
-                    </div>
+                    <p id={`${scopeId}-font-label`} className="mb-1.5 text-xs font-medium text-foreground">Font</p>
+                    <Tabs value={deck.font} onValueChange={(v) => { if (SLIDE_FONTS.includes(v as (typeof SLIDE_FONTS)[number])) commitDeck((p) => ({ ...p, font: v as (typeof SLIDE_FONTS)[number] })) }}>
+                      <TabsList size="sm" aria-labelledby={`${scopeId}-font-label`} className="grid w-full grid-cols-3">
+                        {SLIDE_FONTS.map((f) => <TabsTrigger key={f} value={f} className="capitalize">{f}</TabsTrigger>)}
+                      </TabsList>
+                    </Tabs>
                   </div>
                   <div>
                     <p className="mb-1.5 text-xs font-medium text-foreground">Accent</p>
@@ -267,10 +270,12 @@ export function AlookSlidesSheetSurface({
                     </div>
                   </div>
                   <div>
-                    <p className="mb-1.5 text-xs font-medium text-foreground">Slide tone</p>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {SLIDE_TONES.map((tone) => <Button key={tone} type="button" size="sm" variant={currentSlide.tone === tone ? "default" : "outline"} onClick={() => updateCurrentSlide({ tone })} className="h-7 text-xs capitalize">{tone}</Button>)}
-                    </div>
+                    <p id={`${scopeId}-tone-label`} className="mb-1.5 text-xs font-medium text-foreground">Slide tone</p>
+                    <Tabs value={currentSlide.tone} onValueChange={(v) => { if (SLIDE_TONES.includes(v as (typeof SLIDE_TONES)[number])) updateCurrentSlide({ tone: v as (typeof SLIDE_TONES)[number] }) }}>
+                      <TabsList size="sm" aria-labelledby={`${scopeId}-tone-label`} className="grid w-full grid-cols-3">
+                        {SLIDE_TONES.map((tone) => <TabsTrigger key={tone} value={tone} className="capitalize">{tone}</TabsTrigger>)}
+                      </TabsList>
+                    </Tabs>
                   </div>
                 </div>
               </PopoverContent>

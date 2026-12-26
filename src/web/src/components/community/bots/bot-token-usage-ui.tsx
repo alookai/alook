@@ -87,11 +87,11 @@ export function DetailMetricTabs({
 }) {
   return (
     <Tabs value={value} onValueChange={(next) => { if (next === "tokens" || next === "active_time") onChange(next) }}>
-      <TabsList className="w-fit shrink-0 p-0.5 group-data-horizontal/tabs:h-auto">
-        <TabsTrigger value="tokens" data-testid={metricTestId("tokens")} className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5">
+      <TabsList size="sm" className="shrink-0">
+        <TabsTrigger value="tokens" data-testid={metricTestId("tokens")}>
           Tokens
         </TabsTrigger>
-        <TabsTrigger value="active_time" data-testid={metricTestId("active_time")} className="min-h-10 px-3 text-xs sm:min-h-7 sm:px-2.5">
+        <TabsTrigger value="active_time" data-testid={metricTestId("active_time")}>
           Agent time
         </TabsTrigger>
       </TabsList>

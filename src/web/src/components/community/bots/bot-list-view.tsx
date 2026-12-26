@@ -6,7 +6,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { tid } from "@/lib/community/testids"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
@@ -176,8 +176,8 @@ export function renderBotListView(
             }}
             className="flex-1 gap-6"
           >
-            <TabsList aria-label="My Bots sections" className="w-fit shrink-0 scrollbar-none group-data-horizontal/tabs:h-auto">
-              <TabsTrigger value="manage" data-testid={tid.myBotsTab("manage")} className="min-h-11 px-4 sm:min-h-9">
+            <TabsList aria-label="My Bots sections" className="shrink-0">
+              <TabsTrigger value="manage" data-testid={tid.myBotsTab("manage")}>
                 <Bot aria-hidden="true" className="size-4" />
                 Manage
               </TabsTrigger>
@@ -192,7 +192,6 @@ export function renderBotListView(
                   preloadBotTokenUsagePanel()
                   controller.prefetchUsage?.()
                 }}
-                className="min-h-11 px-4 sm:min-h-9"
               >
                 <BarChart3 aria-hidden="true" className="size-4" />
                 Usage
@@ -218,30 +217,31 @@ export function renderBotListView(
                 return (
                   <>
                     {controller.bots.length > 1 && controller.setStatusFilter && (
-                      <div
-                        role="group"
-                        aria-label="Filter bots by status"
+                      <Tabs
+                        value={statusFilter}
+                        onValueChange={(value) => {
+                          if (value === "all" || value === "online" || value === "offline") {
+                            controller.setStatusFilter?.(value)
+                          }
+                        }}
                         data-slot="bot-status-filter"
-                        className="flex flex-wrap items-center gap-1.5"
+                        className="w-fit"
                       >
-                        {(
-                          [
-                            { id: "all", label: `All ${controller.bots.length}` },
-                            { id: "online", label: `Online ${onlineBots}` },
-                            { id: "offline", label: `Offline ${offlineBots}` },
-                          ] as const
-                        ).map((option) => (
-                          <button
-                            key={option.id}
-                            type="button"
-                            aria-pressed={statusFilter === option.id}
-                            onClick={() => controller.setStatusFilter?.(option.id)}
-                            className={`rounded-full border px-3 py-1 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${statusFilter === option.id ? "border-foreground/20 bg-foreground text-background" : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"}`}
-                          >
-                            {option.label}
-                          </button>
-                        ))}
-                      </div>
+                        <TabsList size="sm" aria-label="Filter bots by status">
+                          {(
+                            [
+                              { id: "all", label: "All", count: controller.bots.length },
+                              { id: "online", label: "Online", count: onlineBots },
+                              { id: "offline", label: "Offline", count: offlineBots },
+                            ] as const
+                          ).map((option) => (
+                            <TabsTrigger key={option.id} value={option.id} className="tabular-nums">
+                              <span>{option.label}</span>{" "}
+                              <TabsCount>{option.count}</TabsCount>
+                            </TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </Tabs>
                     )}
                     {filteredGroups.length === 0 ? (
                       <Card className="flex flex-col items-center justify-center gap-2 p-8 text-center">

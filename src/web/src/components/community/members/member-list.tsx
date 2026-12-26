@@ -31,7 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Input } from "@/components/ui/input"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { toastApiError } from "@/lib/api/client"
 import {
@@ -556,33 +556,34 @@ export function MemberList({
               className="gap-0"
             >
               <TabsList
+                size="sm"
                 aria-label="Channel posting access"
                 className={showNoAccessTab ? "grid w-full grid-cols-3" : "grid w-full grid-cols-2"}
               >
                 <TabsTrigger
                   value="can_post"
                   data-testid={tid.memberListTabCanPost}
-                  className="justify-center gap-1 text-xs tabular-nums"
+                  className="justify-center tabular-nums"
                 >
                   <span>Can post</span>
-                  <span className="text-muted-foreground">{canPostMembers.length}</span>
+                  <TabsCount>{canPostMembers.length}</TabsCount>
                 </TabsTrigger>
                 <TabsTrigger
                   value="read_only"
                   data-testid={tid.memberListTabReadOnly}
-                  className="justify-center gap-1 text-xs tabular-nums"
+                  className="justify-center tabular-nums"
                 >
                   <span>Read-only</span>
-                  <span className="text-muted-foreground">{readOnlyMembers.length}</span>
+                  <TabsCount>{readOnlyMembers.length}</TabsCount>
                 </TabsTrigger>
                 {showNoAccessTab && (
                   <TabsTrigger
                     value="no_access"
                     data-testid={tid.memberListTabNoAccess}
-                    className="justify-center gap-1 text-xs tabular-nums"
+                    className="justify-center tabular-nums"
                   >
                     <span>No access</span>
-                    <span className="text-muted-foreground">{noAccessMembers.length}</span>
+                    <TabsCount>{noAccessMembers.length}</TabsCount>
                   </TabsTrigger>
                 )}
               </TabsList>

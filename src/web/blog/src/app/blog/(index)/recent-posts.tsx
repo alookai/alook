@@ -99,10 +99,10 @@ export function RecentPosts({ posts, topics, hrefBase = "/blog", heading = "Rece
         <div
           ref={scrollerRef}
           data-testid="blog-topic-scroller"
-          className="thin-scrollbar scrollbar-none overflow-x-auto scroll-fade-x scroll-fade-6 scroll-px-4"
+          className="thin-scrollbar scrollbar-none overflow-x-auto scroll-fade-x scroll-fade-6 scroll-px-4 py-2 -my-2"
         >
           <Tabs value={selectedTopicId} onValueChange={(value) => selectTopic(String(value))} className={`${technostalgia.theme} w-max py-1`}>
-            <TabsList aria-label={filterLabel} className="overflow-visible max-sm:**:[[role=tab]]:px-2.5 max-sm:**:[[role=tab]]:text-xs">
+            <TabsList aria-label={filterLabel} className="w-max max-w-none overflow-visible max-sm:**:[[role=tab]]:px-2.5 max-sm:**:[[role=tab]]:text-xs">
               <TabsTrigger value={allTopicsId} ref={selectedTopicId === allTopicsId ? selectedRef : undefined}>All</TabsTrigger>
               {topics.map((topic) => (
                 <TabsTrigger key={topic.id} id={topic.id} value={topic.id} ref={selectedTopicId === topic.id ? selectedRef : undefined}>

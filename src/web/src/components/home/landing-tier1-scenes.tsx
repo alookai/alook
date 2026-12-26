@@ -235,9 +235,9 @@ function BotTriggersScene({
             />
           </header>
           <Tabs value="manage" className="gap-5">
-            <TabsList aria-label="My Bots sections" className="w-fit shrink-0 scrollbar-none group-data-horizontal/tabs:h-auto">
-              <TabsTrigger value="manage" className="min-h-9 px-4"><Bot aria-hidden="true" className="size-4" />Manage</TabsTrigger>
-              <TabsTrigger value="usage" className="min-h-9 px-4"><BarChart3 aria-hidden="true" className="size-4" />Usage</TabsTrigger>
+            <TabsList aria-label="My Bots sections" className="shrink-0">
+              <TabsTrigger value="manage"><Bot aria-hidden="true" className="size-4" />Manage</TabsTrigger>
+              <TabsTrigger value="usage"><BarChart3 aria-hidden="true" className="size-4" />Usage</TabsTrigger>
             </TabsList>
           </Tabs>
           <div className="flex flex-col gap-3">

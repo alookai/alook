@@ -2,10 +2,10 @@ export const SETTINGS_NAV_CLASS =
   "flex min-h-full min-w-0 items-center gap-1 px-3 pb-3 sm:flex-col sm:items-stretch sm:gap-2 sm:px-4 sm:pt-15 sm:pb-4"
 
 export const SETTINGS_TABS_LIST_CLASS =
-  "min-w-0 flex-1 flex-row justify-start gap-1 overflow-hidden p-0 group-data-horizontal/tabs:h-11 sm:w-full sm:flex-none sm:flex-col sm:group-data-horizontal/tabs:h-auto"
+  "min-w-0 flex-1 flex-row justify-start gap-1 sm:w-full sm:flex-none sm:flex-col"
 
 export const SETTINGS_TAB_CLASS =
-  "h-11 min-w-0 flex-1 justify-center gap-2 px-0 sm:h-9 sm:w-full sm:flex-none sm:justify-start sm:px-2"
+  "min-w-0 flex-1 justify-center gap-2 px-0 sm:h-9 sm:w-full sm:flex-none sm:justify-start sm:px-2"
 
 // Screen-reader name only: the visible nav starts with its first tab (Gus #2375).
 export const SETTINGS_NAV_LABEL_CLASS = "sr-only"

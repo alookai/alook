@@ -15065,15 +15065,21 @@
       "source": "src/storybook/stories/foundations/tabs.stories.tsx"
     },
     {
-      "id": "web-foundations-tabs--line",
+      "id": "web-foundations-tabs--small",
       "title": "Web/Foundations/Tabs",
-      "name": "Line",
+      "name": "Small",
       "source": "src/storybook/stories/foundations/tabs.stories.tsx"
     },
     {
       "id": "web-foundations-tabs--vertical",
       "title": "Web/Foundations/Tabs",
       "name": "Vertical",
+      "source": "src/storybook/stories/foundations/tabs.stories.tsx"
+    },
+    {
+      "id": "web-foundations-tabs--sizes-and-scroll-rail",
+      "title": "Web/Foundations/Tabs",
+      "name": "Sizes And Scroll Rail",
       "source": "src/storybook/stories/foundations/tabs.stories.tsx"
     },
     {

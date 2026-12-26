@@ -158,7 +158,7 @@ export function ServerSettingsTrust({
         onValueChange={(value) => setActiveTab(value as TrustTab)}
         className="w-full gap-6"
       >
-        <TabsList className="grid w-full grid-cols-3 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger
             value="access"
             data-testid={tid.serverTrustTabAccess}

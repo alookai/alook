@@ -1250,7 +1250,6 @@ export const InboxPopover = memo(function InboxPopover({
         )}
         <TabsList
           data-testid={tid.inboxTabList}
-          variant="default"
           className={cn(styles.headerTabs, "min-w-0 shrink")}
         >
           <TabsTrigger value="unreads">

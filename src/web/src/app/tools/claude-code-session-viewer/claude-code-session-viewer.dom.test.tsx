@@ -101,10 +101,10 @@ describe("ClaudeCodeSessionViewerPage", () => {
     })
     expect(Number(screen.getByTestId("redaction-count-custom").textContent)).toBeGreaterThanOrEqual(2)
 
-    fireEvent.click(screen.getByRole("button", { name: "Prompts" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Prompts" }))
     expect(screen.getAllByTestId("session-turn")).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole("button", { name: "All" }))
+    fireEvent.click(screen.getByRole("tab", { name: "All" }))
     expect(screen.getAllByTestId("session-turn")).toHaveLength(3)
 
     fireEvent.click(screen.getByTestId("session-samples-trigger"))

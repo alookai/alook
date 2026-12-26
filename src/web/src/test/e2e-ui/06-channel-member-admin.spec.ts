@@ -327,11 +327,11 @@ test.describe("channel & member admin", () => {
       expect(prefsRes.status()).toBe(200)
       expect((await prefsRes.json() as { memberOwnedBotIds: string[] }).memberOwnedBotIds).toEqual([inServerBotId])
 
-      await expect(page.getByRole("button", { name: "You", exact: true })).toBeVisible({ timeout: 15_000 })
-      await expect(page.getByRole("button", { name: inServerBotName, exact: true })).toBeVisible()
-      await expect(page.getByRole("button", { name: outsideBotName, exact: true })).toHaveCount(0)
+      await expect(page.getByRole("tab", { name: "You", exact: true })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole("tab", { name: inServerBotName, exact: true })).toBeVisible()
+      await expect(page.getByRole("tab", { name: outsideBotName, exact: true })).toHaveCount(0)
 
-      await page.getByRole("button", { name: inServerBotName, exact: true }).click()
+      await page.getByRole("tab", { name: inServerBotName, exact: true }).click()
       await expect(page.getByText(new RegExp(`Only affects when ${inServerBotName} wakes up`))).toBeVisible()
       const mentionsRadio = page.getByRole("radio", { name: /Only when @mentioned/i })
       await expect(mentionsRadio).not.toHaveAttribute("aria-disabled", "true", { timeout: 15_000 })
@@ -353,8 +353,8 @@ test.describe("channel & member admin", () => {
         { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
       )
       expect(removeRes.status()).toBe(204)
-      await expect(page.getByRole("button", { name: inServerBotName, exact: true })).toHaveCount(0, { timeout: 15_000 })
-      await expect(page.getByRole("button", { name: "You", exact: true })).toHaveCount(0)
+      await expect(page.getByRole("tab", { name: inServerBotName, exact: true })).toHaveCount(0, { timeout: 15_000 })
+      await expect(page.getByRole("tab", { name: "You", exact: true })).toHaveCount(0)
       await expect(page.getByText(/Only affects your personal alerts/i)).toBeVisible()
     } finally {
       await machine.close()

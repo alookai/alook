@@ -14,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { DEFAULT_GUARDRAILS_CONFIG, DEFAULT_MODES, GUARDRAILS_BUILDER_URL, GUARDRAIL_PRESETS, HOOK_TEMPLATES, SETTINGS_SCOPES, SIMULATOR_SAMPLES, SUBAGENT_TEMPLATES, VALIDATION_SAMPLES, buildGuardrailsEmbedCode, buildSettingsJson, buildSubagentMarkdown, decodeGuardrailsConfigFromHash, encodeGuardrailsConfigToHash, evaluateGuardrailCommand, validateSettingsJson, type GuardrailBucket, type GuardrailDefaultMode, type GuardrailsConfig, type SubagentConfig } from "@/lib/tools/claude-guardrails-builder"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildGuardrailsEmbedCode()
 const MODES = [{ id: "permissions", label: "Permissions" }, { id: "hooks", label: "Hooks" }, { id: "subagents", label: "Subagents" }] as const
@@ -110,11 +110,13 @@ export function ClaudeGuardrailsWorkbench() {
                 </Select>
               </div>
               <Tabs value={activeBucket} onValueChange={(v) => { if (v === "deny" || v === "ask" || v === "allow") setActiveBucket(v) }} className="max-w-full">
-                <TabsList aria-label="Rule bucket" className={TOOL_TABS_LIST_CLASS}>
-                  <TabsTrigger value="deny" className="text-xs">Deny ({config.deny.length})</TabsTrigger>
-                  <TabsTrigger value="ask" className="text-xs">Ask ({config.ask.length})</TabsTrigger>
-                  <TabsTrigger value="allow" className="text-xs">Allow ({config.allow.length})</TabsTrigger>
-                </TabsList>
+                <div className={TOOL_TABS_SCROLL_CLASS}>
+                  <TabsList size="sm" aria-label="Rule bucket" className={TOOL_TABS_LIST_CLASS}>
+                    <TabsTrigger value="deny">Deny ({config.deny.length})</TabsTrigger>
+                    <TabsTrigger value="ask">Ask ({config.ask.length})</TabsTrigger>
+                    <TabsTrigger value="allow">Allow ({config.allow.length})</TabsTrigger>
+                  </TabsList>
+                </div>
               </Tabs>
               <div className="flex flex-wrap gap-1.5">
                 {config[activeBucket].map((rule) => (
@@ -136,7 +138,9 @@ export function ClaudeGuardrailsWorkbench() {
         <div className="flex flex-col">
           <div className="border-b border-border bg-muted/15 px-4 py-2">
             <Tabs value={hookView} onValueChange={(v) => { if (v === "build" || v === "validate") setHookView(v) }} className="max-w-full">
-              <TabsList aria-label="Hooks mode" className={TOOL_TABS_LIST_CLASS}>{HOOK_VIEWS.map((v) => <TabsTrigger key={v.id} value={v.id}>{v.label}</TabsTrigger>)}</TabsList>
+              <div className={TOOL_TABS_SCROLL_CLASS}>
+                <TabsList aria-label="Hooks mode" className={TOOL_TABS_LIST_CLASS}>{HOOK_VIEWS.map((v) => <TabsTrigger key={v.id} value={v.id}>{v.label}</TabsTrigger>)}</TabsList>
+              </div>
             </Tabs>
           </div>
           {hookView === "build" ? (

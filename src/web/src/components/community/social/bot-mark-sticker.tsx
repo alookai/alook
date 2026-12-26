@@ -11,7 +11,7 @@ import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Avatar } from "../community-avatar"
 import { FollowingBotsWorkingIndicator } from "../channels/channel-following-bots"
 import { EmptyState } from "../empty-state"
@@ -316,20 +316,22 @@ export function BotMarkStickerView({
           className="flex min-h-0 flex-1 flex-col gap-0"
         >
           <div className={styles.tabBar}>
-            <TabsList className={styles.tabList}>
+            <TabsList size="sm">
               <TabsTrigger
                 value="tasks"
                 data-testid={tid.botMarkStickerTabTasks}
-                className="px-2 py-0 text-xs leading-normal tabular-nums"
+                className="tabular-nums"
               >
-                {orderedTasks.length > 0 ? `Parallel tasks ${orderedTasks.length}` : "Parallel tasks"}
+                <span>Parallel tasks</span>
+                {orderedTasks.length > 0 ? <TabsCount>{orderedTasks.length}</TabsCount> : null}
               </TabsTrigger>
               <TabsTrigger
                 value="marks"
                 data-testid={tid.botMarkStickerTabMarks}
-                className="px-2 py-0 text-xs leading-normal tabular-nums"
+                className="tabular-nums"
               >
-                {marks.length > 0 ? `Marks ${marks.length}` : "Marks"}
+                <span>Marks</span>
+                {marks.length > 0 ? <TabsCount>{marks.length}</TabsCount> : null}
               </TabsTrigger>
             </TabsList>
           </div>

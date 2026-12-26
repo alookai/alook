@@ -284,7 +284,7 @@ export const MobileLightManageAccountsSheet: Story = {
       await expect(node).not.toBeNull()
       return node!
     })
-    // Verify real Chromium mobile (< 640px) touch-target heights: SelectTrigger >= 44px and TabsList does not clip 44px TabsTrigger.
+    // Verify real Chromium mobile (< 640px) touch targets: SelectTrigger >= 44px; TabsTrigger keeps compact visual height and expands >= 44px via unclipped ::after.
     await expect(window.innerWidth).toBeLessThan(640)
     const selectTrigger = sheet.querySelector<HTMLElement>('[role="combobox"]')
     const tabList = sheet.querySelector<HTMLElement>('[role="tablist"]')
@@ -293,9 +293,23 @@ export const MobileLightManageAccountsSheet: Story = {
     await expect(tabList).not.toBeNull()
     await expect(firstTab).not.toBeNull()
     await expect(selectTrigger!.getBoundingClientRect().height).toBeGreaterThanOrEqual(44)
-    const tabHeight = firstTab!.getBoundingClientRect().height
-    await expect(tabHeight).toBeGreaterThanOrEqual(44)
-    await expect(tabList!.getBoundingClientRect().height).toBeGreaterThanOrEqual(tabHeight)
+    const tabRect = firstTab!.getBoundingClientRect()
+    await expect(tabRect.height).toBeLessThan(44)
+    await expect(tabList!.getBoundingClientRect().height).toBeLessThanOrEqual(34)
+    const scroller = tabList!.parentElement!
+    await expect(tabList!.getBoundingClientRect().width).toBeGreaterThanOrEqual(scroller.scrollWidth - 1)
+    const afterHeight = parseFloat(getComputedStyle(firstTab!, "::after").height)
+    await expect(afterHeight).toBeGreaterThanOrEqual(44)
+    const hitX = tabRect.left + tabRect.width / 2
+    await expect(document.elementFromPoint(hitX, tabRect.top - 6)?.closest('[role="tab"]')).toBe(firstTab)
+    await expect(document.elementFromPoint(hitX, tabRect.bottom + 6)?.closest('[role="tab"]')).toBe(firstTab)
+    const tabs = Array.from(sheet.querySelectorAll<HTMLElement>('[role="tab"]'))
+    const lastTab = tabs[tabs.length - 1]!
+    scroller.scrollLeft = scroller.scrollWidth
+    const lastRect = lastTab.getBoundingClientRect()
+    const lastHitX = lastRect.left + lastRect.width / 2
+    await expect(document.elementFromPoint(lastHitX, lastRect.top - 6)?.closest('[role="tab"]')).toBe(lastTab)
+    await expect(document.elementFromPoint(lastHitX, lastRect.bottom + 6)?.closest('[role="tab"]')).toBe(lastTab)
   },
 }
 

@@ -702,7 +702,7 @@
   background-color: var(--shimmer);
 }
 
-.theme [data-slot="tabs-list"]:not([data-variant="line"]) {
+.theme [data-slot="tabs-list"]:not([data-orientation="vertical"]) {
   height: auto !important;
   padding: 4px 6px 6px 4px !important;
   gap: 4px;
@@ -712,10 +712,10 @@
   box-shadow: none !important;
 }
 
-.theme [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-indicator"] { display: none !important; }
-.theme [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"] { height: auto !important; border-radius: 2px !important; }
+.theme [data-slot="tabs-list"]:not([data-orientation="vertical"]) [data-slot="tabs-indicator"] { display: none !important; }
+.theme [data-slot="tabs-list"]:not([data-orientation="vertical"]) [data-slot="tabs-trigger"] { height: auto !important; border-radius: 2px !important; }
 
-.theme [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"][data-active] {
+.theme [data-slot="tabs-list"]:not([data-orientation="vertical"]) [data-slot="tabs-trigger"][data-active] {
   border-radius: 2px !important;
   background: var(--shipmas-cream) !important;
   background-color: var(--shipmas-cream) !important;

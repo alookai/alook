@@ -322,9 +322,11 @@ export function renderGenUiNode(
       const isControlled = isSeg || (props.value !== undefined && props.value !== null)
       return (
         <Tabs key={key} value={isControlled ? asString(props.value, firstVal) : undefined} defaultValue={isControlled ? undefined : asString(props.defaultValue, firstVal)} onValueChange={strHandler(props.onChange)} className="max-w-full min-w-0">
-          <TabsList className="max-w-full flex-nowrap overflow-x-auto scrollbar-none max-sm:group-data-horizontal/tabs:h-10">
-            {items.map((opt) => <TabsTrigger key={opt.value} value={opt.value}>{opt.label}</TabsTrigger>)}
-          </TabsList>
+          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2">
+            <TabsList className="w-max max-w-none flex-nowrap">
+              {items.map((opt) => <TabsTrigger key={opt.value} value={opt.value}>{opt.label}</TabsTrigger>)}
+            </TabsList>
+          </div>
           {!isSeg && items.map((tab) => <TabsContent key={tab.value} value={tab.value} className="flex min-w-0 flex-col gap-3 pt-1">{(tab.children ?? []).map((c, j) => <Fragment key={j}>{renderGenUiNode(c, svgPrefix, j, budget)}</Fragment>)}</TabsContent>)}
         </Tabs>
       )

@@ -478,9 +478,9 @@ export function FriendsPage({
           {onBack && (
             <Button variant="ghost" size="icon-sm" onClick={onBack} className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden" aria-label="Back"><ChevronLeft className="size-5" /></Button>
           )}
-          <TabsList variant="line" className="group-data-horizontal/tabs:h-9">
-            <TabsTrigger value="all" className="h-full px-3.5">All</TabsTrigger>
-            <TabsTrigger value="new" className="h-full px-3.5">
+          <TabsList>
+            <TabsTrigger value="all" className="px-3.5">All</TabsTrigger>
+            <TabsTrigger value="new" className="px-3.5">
               <span className="inline-flex items-center gap-1.5">
                 <span>New</span>
                 {incomingCount && (
@@ -515,14 +515,11 @@ export function FriendsPage({
               data-slot="friends-presence-filter"
               className="w-fit"
             >
-              <TabsList
-                aria-label="Filter friends by status"
-                className="group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9"
-              >
-                <TabsTrigger value="all" className="h-9 px-3 text-xs tabular-nums sm:h-7">
+              <TabsList size="sm" aria-label="Filter friends by status">
+                <TabsTrigger value="all" className="px-3 tabular-nums">
                   All {friends.length}
                 </TabsTrigger>
-                <TabsTrigger value="online" className="h-9 gap-1.5 px-3 text-xs tabular-nums sm:h-7">
+                <TabsTrigger value="online" className="gap-1.5 px-3 tabular-nums">
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
                   Online {onlineCount}
                 </TabsTrigger>
