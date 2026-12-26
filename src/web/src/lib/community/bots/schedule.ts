@@ -307,29 +307,16 @@ export function scheduleSourceMessageQueryOptions(target: string | ScheduleSourc
     queryFn: async ({ client, signal }): Promise<ScheduleBoundMessage> => {
       const token = captureCommunityLiveSnapshotToken(client)
       if (normalized.channelId && normalized.seq != null) {
+        const query = { anchorSeq: normalized.seq, limit: 1 }
         const page = await loadCommunityRequest(
-          (origin) =>
-            webSdk.messages.list<MessagesReadPage>(
-              normalized.channelId!,
-              { anchorSeq: normalized.seq!, limit: 1 },
-              origin,
-            ),
-          token,
-          signal,
+          (o) => webSdk.messages.list<MessagesReadPage>(normalized.channelId!, query, o), token, signal,
         )
         const matched = (page.messages ?? []).find((message) => message.seq === normalized.seq)
-        if (!matched) {
-          throw new ApiError("Source message not found", 404)
-        }
-        return presentScheduleBoundMessage({
-          message: matched,
-          profiles: page.profiles ?? [],
-        })
+        if (!matched) throw new ApiError("Source message not found", 404)
+        return presentScheduleBoundMessage({ message: matched, profiles: page.profiles ?? [] })
       }
       const read = await loadCommunityRequest(
-        (origin) => webSdk.messages.get<CommunityMessageRead>(normalized.messageId, origin),
-        token,
-        signal,
+        (o) => webSdk.messages.get<CommunityMessageRead>(normalized.messageId, o), token, signal,
       )
       return presentScheduleBoundMessage(read)
     },

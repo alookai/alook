@@ -49,8 +49,7 @@ export function useResolveOrCreateInvite(serverId: string) {
       if (maxUses !== undefined) payload.maxUses = maxUses
       if (expiresAt !== undefined) payload.expiresAt = expiresAt
       const result = await origin.runWith(
-        original,
-        (opts) => webSdk.servers.createInvite<{ invite: ResolveInviteResult }>(serverId, payload, opts),
+        original, (o) => webSdk.servers.createInvite<{ invite: ResolveInviteResult }>(serverId, payload, o),
         { signal: assert.signal, assertActive: assert },
       )
       origin.assert(original); assert()
@@ -85,9 +84,7 @@ export function useRevokeInvite() {
       origin.assert(original); assertActive?.()
       const writes = resource?.state.dataUpdateCount
       await origin.runWith(
-        original,
-        (opts) => webSdk.invites.revoke(code, opts),
-        { signal: assertActive?.signal, assertActive },
+        original, (o) => webSdk.invites.revoke(code, o), { signal: assertActive?.signal, assertActive },
       )
       origin.assert(original); assertActive?.()
       await origin.registry!.retireAuxiliaryDisk([{ kind: "invite", id: code }])
