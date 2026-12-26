@@ -48,7 +48,10 @@ vi.mock("@/hooks/community/thread-opener-read-handoff", () => ({ useClaimThreadO
 vi.mock("@/components/community/messages/thread-opener", () => ({ ThreadOpener: () => null }))
 vi.mock("@/contexts/community/module-route", () => ({ useCommunityRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@/hooks/community/mutations", () => ({
-  useRenameChannel: () => ({ mutateAsync: vi.fn(async () => {}) }), useToggleReactionApi: () => vi.fn() }))
+  useDeleteChannel: () => ({ mutateAsync: vi.fn(async () => {}) }),
+  useRenameChannel: () => ({ mutateAsync: vi.fn(async () => {}) }),
+  useToggleReactionApi: () => vi.fn(),
+}))
 vi.mock("@/components/community/messages/composer/composer", async () => {
   const { forwardRef } = await import("react")
   return {

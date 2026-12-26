@@ -43,6 +43,7 @@ vi.mock("@/hooks/community/use-channel-message-feed", () => ({
   }),
 }))
 vi.mock("@/hooks/community/mutations", () => ({
+  useDeleteChannel: () => ({ mutateAsync: vi.fn() }),
   useRenameChannel: () => ({ mutateAsync: vi.fn() }),
   useToggleReactionApi: () => vi.fn(),
 }))

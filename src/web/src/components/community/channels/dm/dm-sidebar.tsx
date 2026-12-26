@@ -5,8 +5,6 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
-import { useSelector } from "@tanstack/react-store"
-import { createStore } from "@tanstack/store"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import type { BotCloneSummary } from "@alook/shared"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
@@ -21,7 +19,6 @@ import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
   useDmAttentionScopes,
   useDmChildThreadRows,
-  useOptionalCommunityDbRegistry,
   useRouteChannelProjection,
 } from "@/lib/community-db/projections"
 import type { ChannelRow } from "@/lib/community-db/schema"
@@ -37,7 +34,6 @@ import { ChannelRowFollowingBots } from "../channel-following-bots"
 import { BotWorkingBadgeView } from "../../social/bot-working-badge"
 import {
   DmSidebarBotTasksFolder,
-  isNavigableSidechatId,
   type BotSidechatRowItem,
 } from "./dm-sidebar-bot-tasks"
 import { BotTaskSpinner } from "./bot-task-spinner"
@@ -74,7 +70,6 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
-const absentChannelAccessStore = createStore({ channelAccessScopes: new Map<string, { revoked?: boolean }>() })
 
 function DmBotSidechatFolderWithActions({
   dmChannelId,
@@ -178,7 +173,6 @@ const DmSidebarRow = memo(function DmSidebarRow({
   onPickDm: (id: string) => void; onOpenSidechat: (id: string) => void; onTogglePinDm?: (dm: DM) => void
 }) {
   const queryClient = useContext(QueryClientContext)
-  const registry = useOptionalCommunityDbRegistry()
   const isGroup = dm.kind === "group_dm"
   const isPinned = Boolean(dm.pinnedAt)
   const [menuActivated, setMenuActivated] = useState(false)
@@ -190,23 +184,12 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const botBadgeState = useBotWorkingBadgeState(botPeerUserId)
   const showBotWorkingBadge = Boolean(botPeerUserId) && botBadgeState.isWorking
   const isOwnedBot = Boolean(botPeerUserId) && botBadgeState.ownedByViewer
-  const watchRevokedTasks = isOwnedBot && botBadgeState.tasks.length > 0 && Boolean(registry)
-  const channelAccessScopes = useSelector(
-    watchRevokedTasks ? registry!.runtime.ws : absentChannelAccessStore,
-    (state) => state.channelAccessScopes,
-  )
-  const liveTasks = useMemo(
-    () => (!watchRevokedTasks
-      ? botBadgeState.tasks
-      : botBadgeState.tasks.filter((task) => !isNavigableSidechatId(task.id) || !channelAccessScopes.get(task.id)?.revoked)),
-    [botBadgeState.tasks, channelAccessScopes, watchRevokedTasks],
-  )
   const activeIsChildOfThisDm = Boolean(
     isOwnedBot && activeDm && activeDm !== dm.id
-    && (activeRouteParentChannelId === dm.id || liveTasks.some((task) => task.id === activeDm)),
+    && (activeRouteParentChannelId === dm.id || botBadgeState.tasks.some((task) => task.id === activeDm)),
   )
   const canExpandTasks = isOwnedBot && (
-    liveTasks.length > 0 || Boolean(childThreads?.length) || Boolean(unreadChildIds?.size)
+    botBadgeState.tasks.length > 0 || Boolean(childThreads?.length) || Boolean(unreadChildIds?.size)
     || activeIsChildOfThisDm || Boolean(dm.hasSidechats)
   )
   const [tasksExpanded, setTasksExpanded] = useState(false)
@@ -328,8 +311,8 @@ const DmSidebarRow = memo(function DmSidebarRow({
 
   const botModelMeta = useCachedOwnedBotModelMeta(isTasksExpanded ? dm.userId : null, botBadgeState.botRuntime)
   const sidechatTasks = useMemo(
-    () => (isTasksExpanded ? mergeDmSidechatTasks(liveTasks, childThreads, unreadChildIds) : []),
-    [liveTasks, childThreads, isTasksExpanded, unreadChildIds],
+    () => (isTasksExpanded ? mergeDmSidechatTasks(botBadgeState.tasks, childThreads, unreadChildIds) : []),
+    [botBadgeState.tasks, childThreads, isTasksExpanded, unreadChildIds],
   )
   const activeSidechatId = activeDm && activeDm !== dm.id ? activeDm : null
   const tasksFolder = isTasksExpanded && dm.userId ? (
