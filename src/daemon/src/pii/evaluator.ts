@@ -233,7 +233,15 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
     send(res);
   });
   parentPort.postMessage({ ready: true });
-}).catch(() => parentPort.postMessage({ error: "PII_UNAVAILABLE" }));
+}).catch((err) => {
+  const code = err && typeof err === "object" && typeof err.code === "string" ? err.code : "";
+  const name = err && typeof err === "object" && typeof err.name === "string" ? err.name : "";
+  const msg = err && typeof err === "object" && typeof err.message === "string" ? err.message : "";
+  const safe = /^[A-Za-z0-9_.-]{1,64}$/;
+  const embedded = msg.match(/\b(ERR_[A-Z0-9_]{2,48}|E(?:NOENT|ACCES|PERM|ISDIR|NOTDIR|IO|NOMEM|AGAIN|BUSY))\b/);
+  const reason = safe.test(code) ? code : (embedded ? embedded[1] : (safe.test(name) ? name : "UNKNOWN"));
+  parentPort.postMessage({ error: "PII_UNAVAILABLE", reason });
+});
 `;
 
 type CompiledPlugin = { id: string; code: string };
@@ -275,11 +283,27 @@ export type PiiBatchOptions = {
 };
 export type PiiEvaluation = { triggers: { pluginId: string; triggered: boolean }[] };
 
+interface PiiRunnerLogger {
+  warn(message: string, fields?: Record<string, unknown>): void;
+}
+
 export interface PiiRunnerOptions {
   watchdogMs?: number;
   bootTimeoutMs?: number;
   queueTimeoutMs?: number;
   maxLowPriorityBatchSlice?: number;
+  log?: PiiRunnerLogger;
+}
+
+const SAFE_INIT_REASON_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+function extractSafeErrorReason(error: unknown): string {
+  if (typeof error === "string") return SAFE_INIT_REASON_RE.test(error) ? error : "UNKNOWN";
+  if (!error || typeof error !== "object") return "UNKNOWN";
+  const record = error as { code?: unknown; name?: unknown };
+  if (typeof record.code === "string" && SAFE_INIT_REASON_RE.test(record.code)) return record.code;
+  if (typeof record.name === "string" && SAFE_INIT_REASON_RE.test(record.name)) return record.name;
+  return "UNKNOWN";
 }
 
 const DEFAULT_WATCHDOG_MS = 2_000;
@@ -308,6 +332,7 @@ export class PiiRunner {
   private readonly bootTimeoutMs: number;
   private readonly queueTimeoutMs: number;
   private readonly maxLowPriorityBatchSlice: number;
+  private readonly log?: PiiRunnerLogger;
   private readonly highQueue: Array<() => Promise<void>> = [];
   private readonly lowQueue: Array<() => Promise<void>> = [];
   private idleResolvers: Array<() => void> = [];
@@ -317,6 +342,7 @@ export class PiiRunner {
     this.bootTimeoutMs = options?.bootTimeoutMs ?? DEFAULT_BOOT_TIMEOUT_MS;
     this.queueTimeoutMs = options?.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS;
     this.maxLowPriorityBatchSlice = Math.max(1, options?.maxLowPriorityBatchSlice ?? DEFAULT_LOW_PRIORITY_BATCH_SLICE);
+    this.log = options?.log;
   }
 
   evaluate(plugins: readonly CompiledPlugin[], text: string): Promise<boolean> {
@@ -577,7 +603,11 @@ export class PiiRunner {
           };
           worker.on("error", clear);
           worker.on("exit", clear);
-        } catch { reject(new PiiError("PII_UNAVAILABLE")); return; }
+        } catch (err) {
+          this.log?.warn("pii sandbox initialization failed", { reason: extractSafeErrorReason(err) });
+          reject(new PiiError("PII_UNAVAILABLE"));
+          return;
+        }
       }
       const current = worker;
       const taskId = ++this.sequence;
@@ -613,8 +643,10 @@ export class PiiRunner {
         }, milliseconds);
       };
       const start = () => { arm(this.watchdogMs); current.postMessage(buildRequest(taskId)); };
-      const onError = () => {
+      const onError = (detail?: unknown) => {
         if (!this.ready) {
+          const reason = typeof detail === "number" ? `EXIT_${detail}` : extractSafeErrorReason(detail);
+          this.log?.warn("pii sandbox initialization failed", { reason });
           finish(new PiiError("PII_UNAVAILABLE", undefined, {
             hint: "Local privacy filter sandbox exited before ready; retry in a moment.",
           }));
@@ -627,6 +659,7 @@ export class PiiRunner {
         ready?: boolean;
         active?: string;
         error?: string;
+        reason?: unknown;
         pluginId?: string;
         handled?: boolean;
         triggers?: PiiEvaluation["triggers"];
@@ -634,6 +667,7 @@ export class PiiRunner {
       }) => {
         if (message.ready) { this.ready = true; start(); }
         else if (!this.ready && message.error === "PII_UNAVAILABLE") {
+          this.log?.warn("pii sandbox initialization failed", { reason: extractSafeErrorReason(message.reason) });
           finish(new PiiError("PII_UNAVAILABLE", undefined, {
             hint: "Local privacy filter sandbox failed to initialize; retry in a moment.",
           }));

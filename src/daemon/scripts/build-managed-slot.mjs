@@ -185,24 +185,24 @@ function stageQuickJsAssets(daemonRequire, assetsDir, bunExecutable) {
     { cwd: DAEMON_ROOT, stdio: "pipe" },
   );
 
-  const variantEntry = daemonRequire.resolve("@jitl/quickjs-wasmfile-release-sync");
-  const variantDistDir = dirname(variantEntry);
-  execFileSync(
-    bunExecutable,
-    [
-      "build",
-      variantEntry,
-      "--outfile",
-      join(variantDir, "index.js"),
-      "--target",
-      "node",
-      "--format",
-      "cjs",
-      "--minify",
-    ],
-    { cwd: DAEMON_ROOT, stdio: "pipe" },
-  );
+  const variantDistDir = dirname(daemonRequire.resolve("@jitl/quickjs-wasmfile-release-sync"));
+  // Stage upstream CommonJS artifacts directly (emscripten-module.cjs resolves
+  // emscripten-module.wasm via runtime __dirname; bundling the package entry
+  // resolves the ESM emscripten-module.mjs export and bakes build-host file:///
+  // import.meta.url paths into the tarball).
+  copyFileSync(join(variantDistDir, "ffi.js"), join(variantDir, "ffi.js"));
+  copyFileSync(join(variantDistDir, "emscripten-module.cjs"), join(variantDir, "emscripten-module.cjs"));
   copyFileSync(join(variantDistDir, "emscripten-module.wasm"), join(variantDir, "emscripten-module.wasm"));
+  writeFileSync(
+    join(variantDir, "index.js"),
+    '"use strict";\n'
+      + "module.exports = {\n"
+      + '  type: "sync",\n'
+      + '  importFFI: () => Promise.resolve(require("./ffi.js").QuickJSFFI),\n'
+      + '  importModuleLoader: () => Promise.resolve(require("./emscripten-module.cjs")),\n'
+      + "};\n",
+    "utf8",
+  );
 }
 
 function stageJsquashWasmAssets(daemonRequire, assetsDir) {

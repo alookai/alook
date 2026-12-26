@@ -47,6 +47,21 @@ function inspectTarArchive(gzBytes) {
   return entries;
 }
 
+function assertPortableJsBundle(rootDir, currentDir = rootDir) {
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    const absPath = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      assertPortableJsBundle(rootDir, absPath);
+      continue;
+    }
+    if (!/\.(?:js|mjs|cjs)$/i.test(entry.name)) continue;
+    const text = readFileSync(absPath, "utf8");
+    const relPath = absPath.slice(rootDir.length + 1).replaceAll("\\", "/");
+    assert(!text.includes("file:///"), `Managed slot JS leaks build-host file:/// URL in ${relPath}`);
+    assert(!/node_modules[\\/]\.pnpm/.test(text), `Managed slot JS leaks pnpm store path in ${relPath}`);
+  }
+}
+
 export function runManagedSlotSmoke({ tarball, expectedVersion, requireMacosHelper = false }) {
   const tarballPath = resolve(tarball);
   assert(existsSync(tarballPath), `Managed slot tarball not found: ${tarballPath}`);
@@ -114,6 +129,15 @@ export function runManagedSlotSmoke({ tarball, expectedVersion, requireMacosHelp
 
     const quickJsPkg = JSON.parse(readFileSync(join(isolatedRoot, "dist/assets/quickjs/package.json"), "utf8"));
     assert.equal(quickJsPkg.type, "commonjs");
+    for (const relPath of [
+      "dist/assets/quickjs/variant/index.js",
+      "dist/assets/quickjs/variant/ffi.js",
+      "dist/assets/quickjs/variant/emscripten-module.cjs",
+      "dist/assets/quickjs/variant/emscripten-module.wasm",
+    ]) {
+      assert(statSync(join(isolatedRoot, relPath)).size > 0, `Missing QuickJS variant asset: ${relPath}`);
+    }
+    assertPortableJsBundle(isolatedRoot);
 
     for (const relPath of requiredComputerUseAssets) {
       const diskPath = join(isolatedRoot, relPath);
@@ -173,6 +197,7 @@ export function runManagedSlotSmoke({ tarball, expectedVersion, requireMacosHelp
       runtimeProbe,
       `
 import assert from "node:assert/strict";
+import { renameSync } from "node:fs";
 import {
   PiiRunner,
   compilePiiSource,
@@ -183,15 +208,37 @@ import {
   resizeRasterImage,
 } from "./dist/index.js";
 
+const code = compilePiiSource(
+  'export default function(text) { const needle = ["SECRET", "PII", "TOKEN"].join("_"); '
+  + "return text.indexOf(needle) !== -1; }",
+);
 const runner = new PiiRunner();
 try {
-  const code = compilePiiSource('export default function(text) { const needle = ["SECRET", "PII", "TOKEN"].join("_"); return text.indexOf(needle) !== -1; }');
   const blocked = await runner.evaluate([{ id: "smoke", code }], "contains SECRET_PII_TOKEN here");
   const clean = await runner.evaluate([{ id: "smoke", code }], "clean hello world");
   assert.equal(blocked, true);
   assert.equal(clean, false);
 } finally {
   await runner.close();
+}
+
+// Prove QuickJS loads emscripten-module.wasm from this unpacked slot (never a
+// build-host node_modules fallback) and emits a redacted init error code.
+const wasmPath = "./dist/assets/quickjs/variant/emscripten-module.wasm";
+const backupPath = wasmPath + ".bak";
+renameSync(wasmPath, backupPath);
+const warnings = [];
+const missingWasmRunner = new PiiRunner({ log: { warn: (message, fields) => warnings.push({ message, fields }) } });
+try {
+  await assert.rejects(
+    () => missingWasmRunner.evaluate([{ id: "smoke", code }], "hello"),
+    (err) => err && err.code === "PII_UNAVAILABLE",
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].fields?.reason, "ENOENT");
+} finally {
+  await missingWasmRunner.close();
+  renameSync(backupPath, wasmPath);
 }
 
 const width = 64;

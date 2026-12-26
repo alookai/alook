@@ -3,11 +3,13 @@ import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
 
 const state = vi.hoisted(() => ({
   fail: false,
+  failError: null as unknown,
   stall: false,
   malformed: false,
   holdFirst: false,
   noReady: false,
   exitBeforeReady: false,
+  initUnavailableReason: null as unknown,
   handledError: null as { error: string; pluginId: string } | null,
   unhandledError: null as { error: string; pluginId: string } | null,
   releaseHeld: null as (() => void) | null,
@@ -19,10 +21,13 @@ vi.mock("node:worker_threads", async () => {
   return { Worker: class extends EventEmitter {
     constructor() {
       super();
-      if (state.fail) throw new Error("PRIVATE_WORKER_FAILURE");
+      if (state.fail) throw (state.failError ?? new Error("PRIVATE_WORKER_FAILURE"));
       state.workers.push(this);
       if (state.exitBeforeReady) {
         queueMicrotask(() => this.emit("exit", 1));
+      } else if (state.initUnavailableReason !== null) {
+        const reason = state.initUnavailableReason;
+        queueMicrotask(() => this.emit("message", { error: "PII_UNAVAILABLE", reason }));
       } else if (!state.noReady) {
         queueMicrotask(() => this.emit("message", { ready: true }));
       }
@@ -80,11 +85,13 @@ const runners: PiiRunner[] = [];
 const plugins = [{ id: "fixture", code: "fixture" }];
 beforeEach(() => {
   state.fail = false;
+  state.failError = null;
   state.stall = false;
   state.malformed = false;
   state.holdFirst = false;
   state.noReady = false;
   state.exitBeforeReady = false;
+  state.initUnavailableReason = null;
   state.handledError = null;
   state.unhandledError = null;
   state.releaseHeld = null;
@@ -281,4 +288,47 @@ it("stops batch evaluation on first triggering window and preempts low-priority 
   state.releaseHeld?.();
   await Promise.all([p1, p2, p3]);
   expect(state.messages.map((m) => m.texts?.[0] ?? m.text)).toEqual(["low-1", "high-chat", "low-2"]);
+});
+
+it("logs redacted error codes without leaking paths or secrets on sandbox init failure", async () => {
+  const warn = vi.fn();
+  const runner = new PiiRunner({ log: { warn } });
+  runners.push(runner);
+
+  state.initUnavailableReason = "ERR_INVALID_FILE_URL_PATH";
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", {
+    reason: "ERR_INVALID_FILE_URL_PATH",
+  });
+
+  state.initUnavailableReason = "ENOENT: /Users/alice/secret.wasm";
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "UNKNOWN" });
+
+  state.initUnavailableReason = null;
+  state.exitBeforeReady = true;
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "EXIT_1" });
+
+  state.exitBeforeReady = false;
+  state.fail = true;
+  state.failError = Object.assign(new TypeError("secret path /Users/alice"), { code: "ERR_WORKER_PATH" });
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "ERR_WORKER_PATH" });
+
+  state.failError = new TypeError("secret path /Users/alice");
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "TypeError" });
+
+  state.failError = "non-object-throw";
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "non-object-throw" });
+
+  state.failError = { code: "bad space", name: "also bad" };
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "UNKNOWN" });
+
+  state.failError = 42;
+  await expect(runner.evaluate(plugins, "hello")).rejects.toMatchObject({ code: "PII_UNAVAILABLE" });
+  expect(warn).toHaveBeenLastCalledWith("pii sandbox initialization failed", { reason: "UNKNOWN" });
 });

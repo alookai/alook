@@ -85,7 +85,10 @@ export class PiiStore {
   private mutationVersion = 0;
   private inheritedCache: { key: string; pipeline: Pipeline } | null = null;
   constructor(private readonly directory: string, private readonly options?: PiiStoreOptions) {
-    this.runner = new PiiRunner(options?.runnerOptions);
+    this.runner = new PiiRunner({
+      ...options?.runnerOptions,
+      log: options?.runnerOptions?.log ?? options?.log,
+    });
   }
 
   close(): Promise<void> { return this.runner.close(); }
