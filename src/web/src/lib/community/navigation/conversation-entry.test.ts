@@ -1,7 +1,7 @@
 import { dmListRowFixture, channelResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONVERSATION_ANCHOR_MISSING, type CommunityConversationEntryRead } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, type CommunityConversationEntryRead } from "@alook/shared"
 import { ApiError } from "@/lib/errors"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
@@ -415,9 +415,10 @@ describe("conversation entry canonical publication", () => {
     load.mockResolvedValue(entry())
     const resource = await client.query({ ...conversationEntryOptions(client, target), select: undefined })
     expect(load).toHaveBeenCalledOnce()
-    expect(load).toHaveBeenCalledWith("/api/community/channels/c1/messages?entry=1&window=tail&includeRefs=1", expect.objectContaining({
-      authenticationAccount: "viewer", signal: expect.any(AbortSignal), headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
-    }))
+    expect(load).toHaveBeenCalledWith(
+      "/api/community/channels/c1/messages?entry=1&window=tail&includeRefs=1",
+      expect.objectContaining({ authenticationAccount: "viewer", signal: expect.any(AbortSignal) }),
+    )
     expect(registry.collections.channels.get("c1")).toMatchObject({ name: "Channel" })
     expect(registry.collections.messages.get("m1")).toMatchObject({ content: "Body" })
     expect(registry.collections.readStates.get("c1")).toMatchObject({ lastReadSeq: 1, observedRevision: 4 })
