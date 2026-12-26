@@ -77,11 +77,12 @@ function FlatTaskRow({
   const location = formatTaskLocationLabel(task, serverName)
   const botNames = formatTaskBotLabel(task.participants)
   const rowTooltip = [plainTitle, botNames, location, plainNote].filter(Boolean).join(" · ")
-  const waitingBlockers = isHold
+  const rawBlockers = isHold
     ? task.holdBy
     : task.status === "blocked"
       ? (isBlockedByYou ? task.blockedBy?.filter((b) => b.id !== viewerUserId) : task.blockedBy)
       : undefined
+  const waitingBlockers = rawBlockers?.filter((b) => b.name.trim().length > 0)
   const waitingLabel = formatTaskBlockerLabel(waitingBlockers)
   const waitingPrefix = isHold ? "Held by" : isBlockedByYou ? "Also waiting on" : "Waiting on"
   const statusSummary = waitingLabel
@@ -353,7 +354,13 @@ export function BotTasksOverview({
                             onClick={() =>
                               setExpandedGroups((prev) => new Set(prev).add(group.key))
                             }
-                            className="min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:py-1"
+                            className={cn(
+                              "min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium",
+                              "text-muted-foreground transition-colors",
+                              "hover:bg-sidebar-accent hover:text-foreground",
+                              "focus-visible:ring-2 focus-visible:ring-ring",
+                              "focus-visible:outline-none sm:min-h-7 sm:py-1",
+                            )}
                           >
                             Show {hidden} more
                           </button>

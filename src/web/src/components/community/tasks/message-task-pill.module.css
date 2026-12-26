@@ -98,7 +98,7 @@
 
 /* ── Tasks Overview Card (Technostalgia sibling of ActiveSessions Live card) ── */
 .overviewRoot {
-  --tb-amber-text: #b45309;
+  --tb-amber-text: #92400e;
   --tb-tab-bg: color-mix(in oklab, var(--foreground) 2.6%, transparent);
   --tb-tab-border: color-mix(in oklab, var(--tn-line, var(--border)) 58%, transparent);
   --tb-focal-bg: color-mix(in oklab, var(--tb-amber) 7%, transparent);
@@ -114,7 +114,7 @@
   --tb-tab-bg: color-mix(in oklab, var(--foreground) 3.2%, transparent);
   --tb-tab-border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --tb-focal-bg: rgb(245 158 11 / 0.085);
-  --tb-focal-hover-bg: rgb(245 158 11 / 0.14);
+  --tb-focal-hover-bg: rgb(245 158 11 / 0.11);
 }
 
 .overviewStatusDot {
