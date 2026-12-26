@@ -189,12 +189,11 @@ orchestration so it can run agents end-to-end:
     bodiless `UnreadNotice` (channel + latest seq, no message content) — the DAEMON
     (`AgentRouter`/`AgentProcessManager`), not the server, decides whether to spawn a
     process, notify an already-running one, or coalesce the notice for the next turn.
-  There is no in-process fixture standing in for the server: `wsControlServer.ts`
-  (server end) and `wsControlChannel.ts` (host end, injectable socket +
-  exponential-backoff reconnect + heartbeat) carry the `HostCommand` frames over
-  a real WebSocket (`ws://127.0.0.1` in local dev, a real `ws-do` URL in
-  production). A real server connection is the same `WsControlChannel` pointed
-  at a real URL — nothing upstream changes.
+  There is no in-process fixture standing in for the server: `ws-control-channel.ts`
+  (host end, injectable socket + exponential-backoff reconnect + heartbeat) carries
+  the `HostCommand` frames over a real WebSocket (`ws://127.0.0.1` in local dev,
+  a real `ws-do` URL in production). A real server connection is the same
+  `WsControlChannel` pointed at a real URL — nothing upstream changes.
 
 `tests/integration/daemon/control-plane.test.ts` wires a real `WsControlChannel`
 against a running `ws-do dev` server into a complete loop: seed a server/bot/
@@ -266,8 +265,8 @@ An acknowledgement or transport receipt is not proof that the model saw work.
 The credential proxy applies current operation capabilities, local PII filters
 and send alignment. CLI inbox pull reads and acknowledges through the current
 server contract. Published inbox projection/freshness helpers, progressState,
-notificationState and WsControlServer remain available for external package
-consumers; they are not the current wake or send orchestration path.
+and notificationState remain available for external package consumers; they are
+not the current wake or send orchestration path.
 
 ## Build & run
 
