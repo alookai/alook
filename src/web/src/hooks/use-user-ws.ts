@@ -1,10 +1,6 @@
 "use client"
 import { useCallback, useEffect, useRef } from "react"
-import {
-  ALOOK_STREAM_DEFAULTS,
-  createWebWsController,
-  type AlookStreamPhase,
-} from "@alook/sdk/internal/web-ws"
+import { ALOOK_STREAM_DEFAULTS, createWebWsController, type AlookStreamPhase } from "@alook/sdk/internal/web-ws"
 import type { CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "@alook/shared/community-contract"
 import { webSdk } from "@/lib/alook-sdk"
@@ -44,7 +40,6 @@ export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
 export const WS_ROOM_RENEW_INTERVAL_MS = ALOOK_STREAM_DEFAULTS.roomRenewIntervalMs
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
-
 export type UserWsConnectionPhase = AlookStreamPhase
 
 export type UseUserWsOptions = {
@@ -74,8 +69,8 @@ function createUserWsController(
   let wsPort = resolveLocalDefaultWsPort()
   let refetchUsed = false
   let currentOptions = initialOptions
-  const connectTelemetry = createWsConnectTelemetry()
-  let connectionValidationNeeded = isPageHidden()
+  const telemetry = createWsConnectTelemetry()
+  let validationNeeded = isPageHidden()
   let suspendedAt: number | null = null
   let frozen = false
   let nativeSuspended = false
@@ -86,23 +81,16 @@ function createUserWsController(
   let activityReporter: DesktopWsActivityReporter | null = null
 
   const isBackground = () => isPageHidden() || nativeSuspended
-
   const isOffline = () => {
     if (!isBrowserOffline()) return false
     offline = true
     return true
   }
-
-  const isConnectionPaused = () => isBackground() || isOffline() || frozen
-
-  const resolveInactivePhase = (
-    offlineFallback: "offline" | "reconnecting" = "reconnecting",
+  const isPaused = () => isBackground() || isOffline() || frozen
+  const inactivePhase = (
+    fallback: "offline" | "reconnecting" = "reconnecting",
   ): Exclude<UserWsConnectionPhase, "authenticated"> => (
-    isBackground() || frozen
-      ? "suspended"
-      : offlineFallback === "offline" || isOffline()
-        ? "offline"
-        : "reconnecting"
+    isBackground() || frozen ? "suspended" : fallback === "offline" || isOffline() ? "offline" : "reconnecting"
   )
 
   const stream = createWebWsController({
@@ -117,18 +105,14 @@ function createUserWsController(
     isOffline,
     isActive: () => isCurrentWsAccount(viewerUserId),
     stopOnCredentialError: () => viewerUserId !== undefined,
-    resolveInactivePhase: () => resolveInactivePhase(),
+    resolveInactivePhase: () => inactivePhase(),
     resolveCredentials: ({ hasAuthenticatedBefore, rejectedSessionTag }) => {
-      const currentSession = currentSdkWsSession(viewerUserId)
-      const canReuse = hasAuthenticatedBefore
+      const cur = currentSdkWsSession(viewerUserId)
+      const reuse = hasAuthenticatedBefore
         || !useLocalServices
         || Number(window.location.port) === resolveLocalDefaultWsPort(useLocalServices)
-      if (!canReuse || !currentSession || currentSession.session.id === rejectedSessionTag) return undefined
-      return {
-        userId: currentSession.user.id,
-        token: currentSession.session.token,
-        sessionTag: currentSession.session.id,
-      }
+      if (!reuse || !cur || cur.session.id === rejectedSessionTag) return undefined
+      return { userId: cur.user.id, token: cur.session.token, sessionTag: cur.session.id }
     },
     acceptCredentials: (creds) => {
       if (viewerUserId !== undefined && creds.userId !== viewerUserId) return false
@@ -136,11 +120,10 @@ function createUserWsController(
       return true
     },
     resolveUrl: (creds) => {
-      const resolvedPort = creds.wsPort ?? wsPort
-      const wsBaseUrl = useLocalServices
-        ? websocketUrl("user", { local: true, port: resolvedPort })
+      const base = useLocalServices
+        ? websocketUrl("user", { local: true, port: creds.wsPort ?? wsPort })
         : websocketUrl("user", { local: false, origin: location.origin })
-      return `${wsBaseUrl}?userId=${creds.userId}`
+      return `${base}?userId=${creds.userId}`
     },
     onMessage: (msg, assertCurrent, contract) => {
       const callback = onMessageRef.current
@@ -150,18 +133,14 @@ function createUserWsController(
       })
       return callback(msg as WsMessageIncoming, assertLatest, contract)
     },
-    onPhaseChange: (phase) => {
-      runLifecycleCallback("connection-state", () => currentOptions?.onConnectionStateChange?.(phase))
-    },
+    onPhaseChange: (phase) =>
+      runLifecycleCallback("connection-state", () => currentOptions?.onConnectionStateChange?.(phase)),
     onAuthenticated: ({ isReconnect, reconnectDurationMs }) => {
       reconcileOnlineManager()
       runLifecycleCallback("authenticated", currentOptions?.onAuthenticated)
       if (!stream.isAuthenticated()) return
-      if (isReconnect) {
-        runLifecycleCallback("reconnect", () => currentOptions?.onReconnect?.({ reconnectDurationMs }))
-      } else {
-        runLifecycleCallback("initial-authenticated", currentOptions?.onInitialAuthenticated)
-      }
+      if (isReconnect) runLifecycleCallback("reconnect", () => currentOptions?.onReconnect?.({ reconnectDurationMs }))
+      else runLifecycleCallback("initial-authenticated", currentOptions?.onInitialAuthenticated)
       if (stream.isAuthenticated()) activityReporter?.onAuthenticated()
     },
     onValidated: ({ reconnectDurationMs }) => {
@@ -172,9 +151,7 @@ function createUserWsController(
     },
     onDisconnect: () => runLifecycleCallback("disconnect", currentOptions?.onDisconnect),
     onSocketClosed: () => activityReporter?.onSocketClosed(),
-    onClose: ({ code }) => {
-      if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`)
-    },
+    onClose: ({ code }) => { if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`) },
     onCredentialRejected: () => {
       if (viewerUserId === undefined || refetchUsed) return
       refetchUsed = true
@@ -182,7 +159,7 @@ function createUserWsController(
         console.warn("[ws] session refetch failed")
       })
     },
-    onContractMismatch: (peerVersion) => requestBusinessSchemaUpdate(peerVersion),
+    onContractMismatch: requestBusinessSchemaUpdate,
     onDroppedFrame: ({ reason, frame, byteCount }) => reportDroppedFrame(reason, frame, byteCount),
     onError: (err, ctx) => {
       if (ctx.phase === "token") {
@@ -197,68 +174,66 @@ function createUserWsController(
     },
     onConnectAttemptStart: ({ generation, isReconnect }) => {
       suspendedAt = null
-      connectTelemetry.start(generation, isReconnect)
+      telemetry.start(generation, isReconnect)
     },
-    onConnectAttemptFinish: ({ generation, outcome, errorCode }) =>
-      connectTelemetry.finish(generation, outcome, errorCode),
-    onConnectAttemptClear: () => connectTelemetry.clear(),
+    onConnectAttemptFinish: ({ generation, outcome, errorCode }) => telemetry.finish(generation, outcome, errorCode),
+    onConnectAttemptClear: telemetry.clear,
     onPreAuthClose: ({ generation, protocolRejection, code }) =>
-      connectTelemetry.onPreAuthClose(generation, isBackground() || frozen || isOffline(), protocolRejection, code),
+      telemetry.onPreAuthClose(generation, isBackground() || frozen || isOffline(), protocolRejection, code),
   })
 
-  const suspendConnection = (retireSocket: boolean) => {
-    connectionValidationNeeded = true
+  const suspend = (retireSocket: boolean) => {
+    validationNeeded = true
     suspendedAt ??= Date.now()
     stream.pause({ retireSocket, phase: "suspended" })
   }
 
-  const suspendForOffline = () => {
+  const suspendOffline = () => {
     offline = true
     if (offlineCleanupApplied) return
     offlineCleanupApplied = true
-    connectionValidationNeeded = true
-    stream.pause({ markDisconnected: true, phase: resolveInactivePhase("offline") })
+    validationNeeded = true
+    stream.pause({ markDisconnected: true, phase: inactivePhase("offline") })
   }
 
-  const consumeOfflineRecoveryEdge = () => {
+  const consumeOfflineRecovery = () => {
     if (isBrowserOffline()) {
-      suspendForOffline()
+      suspendOffline()
       return false
     }
     if (!offline && !offlineCleanupApplied) return false
     offline = false
     offlineCleanupApplied = false
-    connectionValidationNeeded = true
+    validationNeeded = true
     reconcileOnlineManager()
     return true
   }
 
-  const requestForegroundRecovery = (
+  const recoverForeground = (
     trigger: CommunityWsLifecycleRecoveryTrigger,
     forceValidation: boolean,
     observedSuspendMs?: number,
   ) => {
-    consumeOfflineRecoveryEdge()
+    consumeOfflineRecovery()
     if (isOffline()) {
-      connectionValidationNeeded = true
-      stream.publishPhase(resolveInactivePhase("offline"))
+      validationNeeded = true
+      stream.publishPhase(inactivePhase("offline"))
       return
     }
     if (isBackground()) {
-      suspendConnection(false)
+      suspend(false)
       return
     }
 
     frozen = false
     const status = stream.getStatus()
-    if (!(forceValidation || connectionValidationNeeded) || status.isValidating) return
+    if (!(forceValidation || validationNeeded) || status.isValidating) return
 
     recordClientErrorBreadcrumb(`ws:fg:${trigger}`)
-    const sinceSuspendMs = suspendedAt === null ? 0 : Math.max(0, Date.now() - suspendedAt)
-    const suspendedDurationMs = Math.max(sinceSuspendMs, observedSuspendMs ?? 0)
-    const isLongSuspend = suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS
+    const sinceSuspend = suspendedAt === null ? 0 : Math.max(0, Date.now() - suspendedAt)
+    const isLongSuspend = Math.max(sinceSuspend, observedSuspendMs ?? 0) >= WS_LONG_SUSPEND_RECONNECT_MS
     const willReconnect = !status.hasPendingToken && status.isAuthenticated && isLongSuspend
-    if (trigger !== "focus" || connectionValidationNeeded) {
+    if (trigger !== "focus" || validationNeeded) {
       const cb = currentOptions?.onForeground
       runLifecycleCallback("foreground", cb ? () => cb(willReconnect ? { willReconnect: true } : undefined) : undefined)
     }
@@ -267,18 +242,20 @@ function createUserWsController(
 
     const next = stream.getStatus()
     if (next.isAuthenticated && !isLongSuspend) {
-      connectionValidationNeeded = false
+      validationNeeded = false
       stream.validateConnection()
       return
     }
     if (next.isAwaitingAuth) return
 
-    connectionValidationNeeded = false
+    validationNeeded = false
     stream.reconnect({ resetBackoff: isLongSuspend })
   }
 
-  const syncOptions = (next: UseUserWsOptions | undefined) => {
-    currentOptions = next
+  const recoverFromOfflineEdge = () => {
+    if (!consumeOfflineRecovery()) return false
+    if (!isBackground() && !frozen) recoverForeground("online", true)
+    return true
   }
 
   const syncViewer = (nextViewerUserId: string | null | undefined) => {
@@ -294,27 +271,20 @@ function createUserWsController(
     return authClient.$store.atoms.session.listen((current, previous) => {
       if (current.isPending || current.error) return
       const sameOwner = current.data?.user?.id === nextViewerUserId
-      const previousSession = previous?.data?.session
-      const session = current.data?.session
-      const changed = previousSession?.id !== session?.id || previousSession?.token !== session?.token
-      if (sameOwner && !changed) return
+      const prevSess = previous?.data?.session
+      const sess = current.data?.session
+      if (sameOwner && prevSess?.id === sess?.id && prevSess?.token === sess?.token) return
       if (sameOwner) {
         refetchUsed = false
         stream.resetCredentials()
         const s = stream.getStatus()
-        if (!previousSession && (s.hasActiveSocket || s.hasPendingToken)) return
+        if (!prevSess && (s.hasActiveSocket || s.hasPendingToken)) return
       } else {
         stream.resetCredentials({ stopped: true })
       }
       stream.invalidateAndRetire(true)
       if (sameOwner) stream.start()
     })
-  }
-
-  const tryRecoverFromOfflineEdge = () => {
-    if (!consumeOfflineRecoveryEdge()) return false
-    if (!isBackground() && !frozen) requestForegroundRecovery("online", true)
-    return true
   }
 
   const mountLifecycle = () => {
@@ -335,52 +305,44 @@ function createUserWsController(
       suspended: () => {
         nativeSuspended = true
         reporter.setBackground(true)
-        suspendConnection(false)
+        suspend(false)
       },
       resumed: () => {
         nativeSuspended = false
         reporter.setBackground(isBackground())
-        requestForegroundRecovery("resume", true)
+        recoverForeground("resume", true)
       },
     })
     stream.start()
 
-    const onVisibilityChange = () => {
-      reporter.setBackground(isBackground())
-      if (isBackground()) suspendConnection(false)
-      else requestForegroundRecovery("visibility", false)
-    }
-    const onFreeze = () => {
-      frozen = true
-      suspendConnection(true)
-    }
-    const onResume = () => requestForegroundRecovery("resume", true)
-    const onPageShow = (event: Event) => {
-      const persisted = (event as PageTransitionEvent)?.persisted
-      recordClientErrorBreadcrumb(persisted ? "vis:pageshow:bf" : "vis:pageshow")
-      requestForegroundRecovery("pageshow", Boolean(persisted))
-    }
-    const onWindowFocus = (event: Event) => {
-      if (event.target === window) requestForegroundRecovery("focus", true)
-    }
-    const onOnline = () => {
-      if (tryRecoverFromOfflineEdge() || isConnectionPaused() || stream.getStatus().hasPendingToken) return
-      if (!stream.isAuthenticated()) return
-      reconcileOnlineManager()
-      stream.validateConnection()
-    }
+    const docEvents: ReadonlyArray<readonly [string, EventListener]> = [
+      ["visibilitychange", () => {
+        reporter.setBackground(isBackground())
+        if (isBackground()) suspend(false)
+        else recoverForeground("visibility", false)
+      }],
+      ["freeze", () => {
+        frozen = true
+        suspend(true)
+      }],
+      ["resume", () => recoverForeground("resume", true)],
+    ]
+    const winEvents: ReadonlyArray<readonly [string, EventListener]> = [
+      ["pageshow", (event) => {
+        const persisted = (event as PageTransitionEvent)?.persisted
+        recordClientErrorBreadcrumb(persisted ? "vis:pageshow:bf" : "vis:pageshow")
+        recoverForeground("pageshow", Boolean(persisted))
+      }],
+      ["focus", (event) => { if (event.target === window) recoverForeground("focus", true) }],
+      ["online", () => {
+        if (recoverFromOfflineEdge() || isPaused() || stream.getStatus().hasPendingToken) return
+        if (!stream.isAuthenticated()) return
+        reconcileOnlineManager()
+        stream.validateConnection()
+      }],
+      ["offline", suspendOffline],
+    ]
     const toggle = (op: "addEventListener" | "removeEventListener") => {
-      const docEvents: ReadonlyArray<readonly [string, EventListener]> = [
-        ["visibilitychange", onVisibilityChange],
-        ["freeze", onFreeze],
-        ["resume", onResume],
-      ]
-      const winEvents: ReadonlyArray<readonly [string, EventListener]> = [
-        ["pageshow", onPageShow],
-        ["focus", onWindowFocus],
-        ["online", onOnline],
-        ["offline", suspendForOffline],
-      ]
       if (typeof document !== "undefined") for (const [t, fn] of docEvents) document[op](t, fn)
       if (typeof window !== "undefined") for (const [t, fn] of winEvents) window[op](t, fn)
     }
@@ -390,9 +352,10 @@ function createUserWsController(
       const now = Date.now()
       const elapsedMs = Math.max(0, now - lastSentinelTickAt)
       lastSentinelTickAt = now
-      if (tryRecoverFromOfflineEdge()) return
-      if (isBackground() || isOffline() || elapsedMs < WS_FOREGROUND_SUSPENSION_GAP_MS) return
-      requestForegroundRecovery("sentinel", true, elapsedMs)
+      if (recoverFromOfflineEdge()) return
+      if (!isBackground() && !isOffline() && elapsedMs >= WS_FOREGROUND_SUSPENSION_GAP_MS) {
+        recoverForeground("sentinel", true, elapsedMs)
+      }
     }, WS_FOREGROUND_SENTINEL_INTERVAL_MS)
 
     return () => {
@@ -408,20 +371,24 @@ function createUserWsController(
     }
   }
 
-  const reconnectNow = () => {
-    refetchUsed = false
-    consumeOfflineRecoveryEdge()
-    if (isOffline()) {
-      connectionValidationNeeded = true
-      stream.resetCredentials({ keepRejected: true })
-      stream.pause({ markDisconnected: true, phase: resolveInactivePhase("offline") })
-      return
-    }
-    if (!isBackground() && !frozen) connectionValidationNeeded = false
-    stream.reconnect({ keepRejectedCredential: true })
+  return {
+    syncOptions: (next: UseUserWsOptions | undefined) => { currentOptions = next },
+    syncViewer,
+    mountLifecycle,
+    send: stream.send,
+    reconnectNow: () => {
+      refetchUsed = false
+      consumeOfflineRecovery()
+      if (isOffline()) {
+        validationNeeded = true
+        stream.resetCredentials({ keepRejected: true })
+        stream.pause({ markDisconnected: true, phase: inactivePhase("offline") })
+        return
+      }
+      if (!isBackground() && !frozen) validationNeeded = false
+      stream.reconnect({ keepRejectedCredential: true })
+    },
   }
-
-  return { syncOptions, syncViewer, mountLifecycle, send: stream.send, reconnectNow }
 }
 
 export function useUserWs(
@@ -443,16 +410,9 @@ export function useUserWs(
   }, [onMessage, options])
 
   useEffect(() => controllerRef.current!.syncViewer(viewerUserId), [viewerUserId])
-
   useEffect(() => controllerRef.current!.mountLifecycle(), [viewerUserId])
 
-  const send = useCallback((msg: object) => {
-    controllerRef.current!.send(msg)
-  }, [])
-
-  const reconnectNow = useCallback(() => {
-    controllerRef.current!.reconnectNow()
-  }, [])
-
+  const send = useCallback((msg: object) => { controllerRef.current!.send(msg) }, [])
+  const reconnectNow = useCallback(() => { controllerRef.current!.reconnectNow() }, [])
   return { send, reconnectNow }
 }

@@ -142,24 +142,28 @@ const detachSocket = (ws: AlookStreamSocketLike) => {
 
 export function createStreamEngine(cfg: StreamEngineConfig) {
   const num = <K extends keyof typeof ALOOK_STREAM_DEFAULTS>(k: K) => cfg[k] ?? ALOOK_STREAM_DEFAULTS[k]
+  const timers: Record<"reconnect" | "token" | "connect", ReturnType<typeof setTimeout> | null> = {
+    reconnect: null,
+    token: null,
+    connect: null,
+  }
+  const intervals: Record<"ping" | "liveness", ReturnType<typeof setInterval> | null> = {
+    ping: null,
+    liveness: null,
+  }
 
   let socket: AlookStreamSocketLike | null = null
   let wsOpenCode = 1
   let wsConnectingCode = 0
   let reconnectDelay = num("reconnectInitMs")
   let lastPhase: AlookStreamPhase | null = null
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let pendingToken: { controller: AbortController; generation: number } | null = null
-  let tokenTimeout: ReturnType<typeof setTimeout> | null = null
-  let connectTimeout: ReturnType<typeof setTimeout> | null = null
   let connectStartedAt = 0
   let hasAuthenticatedBefore = false
   let authenticatedGeneration: number | null = null
   let disconnectedAt: number | null = null
   let lastMessageAt = 0
   let lastRoomRenewPingAt = 0
-  let pingInterval: ReturnType<typeof setInterval> | null = null
-  let livenessInterval: ReturnType<typeof setInterval> | null = null
   let connectionGeneration = 0
   let validation: {
     ws: AlookStreamSocketLike
@@ -183,10 +187,17 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     owns(ws, gen) && authenticatedGeneration === gen && ws.readyState === wsOpenCode
   )
 
-  const publishPhase = (phase: AlookStreamPhase) => {
-    if (lastPhase === phase) return
-    lastPhase = phase
-    cfg.onPhaseChange?.(phase)
+  const clearT = (k: keyof typeof timers) => {
+    if (timers[k] === null) return
+    clearTimeout(timers[k])
+    timers[k] = null
+  }
+
+  const stopHeartbeat = () => {
+    for (const k of ["ping", "liveness"] as const) {
+      if (intervals[k] !== null) clearInterval(intervals[k])
+      intervals[k] = null
+    }
   }
 
   const clearValidation = () => {
@@ -196,37 +207,16 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   }
 
   const abortPendingToken = () => {
-    if (pendingToken) {
-      pendingToken.controller.abort()
-      pendingToken = null
-    }
-    if (tokenTimeout !== null) {
-      clearTimeout(tokenTimeout)
-      tokenTimeout = null
-    }
+    if (pendingToken) pendingToken.controller.abort()
+    pendingToken = null
+    clearT("token")
   }
 
-  const stopHeartbeat = () => {
-    if (pingInterval !== null) {
-      clearInterval(pingInterval)
-      pingInterval = null
-    }
-    if (livenessInterval !== null) {
-      clearInterval(livenessInterval)
-      livenessInterval = null
-    }
-  }
-
-  const clearReconnectTimer = () => {
-    if (reconnectTimer === null) return
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-  }
-
-  const clearConnectTimeout = () => {
-    if (connectTimeout === null) return
-    clearTimeout(connectTimeout)
-    connectTimeout = null
+  const stopPending = () => {
+    clearValidation()
+    stopHeartbeat()
+    clearT("reconnect")
+    abortPendingToken()
   }
 
   const invalidateGeneration = () => {
@@ -234,11 +224,10 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     cfg.onConnectAttemptClear?.()
   }
 
-  const stopPending = () => {
-    clearValidation()
-    stopHeartbeat()
-    clearReconnectTimer()
-    abortPendingToken()
+  const publishPhase = (phase: AlookStreamPhase) => {
+    if (lastPhase === phase) return
+    lastPhase = phase
+    cfg.onPhaseChange?.(phase)
   }
 
   const retireSocket = (reportDisconnect: boolean) => {
@@ -250,7 +239,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     cfg.onSocketClosed?.()
     if (disconnected) disconnectedAt ??= Date.now()
     stopHeartbeat()
-    clearConnectTimeout()
+    clearT("connect")
     if (ws) {
       detachSocket(ws)
       ws.close()
@@ -268,12 +257,11 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     if (gen !== connectionGeneration || credentialStopped || !isActive() || isPaused()) return
     const maxMs = num("reconnectMaxMs")
     const windowMs = Math.min(reconnectDelay, maxMs)
-    const delayMs = Math.floor(Math.random() * windowMs)
     reconnectDelay = Math.min(windowMs * 2, maxMs)
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null
+    timers.reconnect = setTimeout(() => {
+      timers.reconnect = null
       if (gen === connectionGeneration && !isPaused()) void connect()
-    }, delayMs)
+    }, Math.floor(Math.random() * windowMs))
   }
 
   const recoverTimedOut = (ws: AlookStreamSocketLike, gen: number, immediate = false) => {
@@ -294,8 +282,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     stopHeartbeat()
     if (isPaused() || !ownsAuth(ws, gen)) return
     lastMessageAt = Date.now()
-
-    pingInterval = setInterval(() => {
+    intervals.ping = setInterval(() => {
       if (isPaused() || !ownsAuth(ws, gen)) return
       const now = Date.now()
       try {
@@ -309,8 +296,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         cfg.onError?.(err, { phase: "send" })
       }
     }, num("heartbeatIntervalMs"))
-
-    livenessInterval = setInterval(() => {
+    intervals.liveness = setInterval(() => {
       if (!isPaused() && ownsAuth(ws, gen) && Date.now() - lastMessageAt > num("livenessTimeoutMs")) {
         recoverTimedOut(ws, gen)
       }
@@ -407,22 +393,20 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       }
 
       if (parsed.kind === "connection.pong") {
-        if (
-          isUserWsConnectionPong(parsed.msg)
+        const matched = isUserWsConnectionPong(parsed.msg)
           && validation?.ws === ws
           && validation.generation === gen
           && validation.nonce === parsed.msg.nonce
           && authenticatedGeneration === gen
-        ) {
-          const prev = disconnectedAt
-          clearValidation()
-          publishPhase("authenticated")
-          if (isOffline() || !ownsAuth(ws, gen)) return
-          const ms = prev === null ? null : Math.max(0, Date.now() - prev)
-          if (prev !== null) disconnectedAt = null
-          cfg.onValidated?.({ reconnectDurationMs: ms })
-          if (!isOffline() && ownsAuth(ws, gen)) startHeartbeat(ws, gen)
-        }
+        if (!matched) return
+        const prev = disconnectedAt
+        clearValidation()
+        publishPhase("authenticated")
+        if (isOffline() || !ownsAuth(ws, gen)) return
+        const ms = prev === null ? null : Math.max(0, Date.now() - prev)
+        if (prev !== null) disconnectedAt = null
+        cfg.onValidated?.({ reconnectDurationMs: ms })
+        if (!isOffline() && ownsAuth(ws, gen)) startHeartbeat(ws, gen)
         return
       }
 
@@ -440,7 +424,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         communityContract = confirmed
         authenticatedGeneration = gen
         cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "ok" })
-        clearConnectTimeout()
+        clearT("connect")
         const isReconnect = hasAuthenticatedBefore
         hasAuthenticatedBefore = true
         const reconnectDurationMs = disconnectedAt === null ? 0 : Math.max(0, Date.now() - disconnectedAt)
@@ -476,22 +460,21 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       const assertCurrent = () => {
         if (isRetired()) throw new DOMException("Retired WebSocket admission", "AbortError")
       }
-      const onListenerErr = (err: unknown, isAsync: boolean) => {
+      const onErr = (err: unknown, isAsync: boolean) => {
         cfg.onError?.(err, { phase: "listener", async: isAsync, eventType: sanitizeEventType(msg.type), frame: msg })
       }
 
       if (check.isBatch || queue.size > 0) {
         queue.enqueue(async () => {
           if (!isRetired()) await cfg.onMessage?.(msg, assertCurrent, communityContract)
-        }, (err) => onListenerErr(err, true))
+        }, (err) => onErr(err, true))
         return
       }
-
       try {
         const res = cfg.onMessage?.(msg, undefined, communityContract)
-        if (isPromiseLike(res)) void Promise.resolve(res).catch((err) => onListenerErr(err, true))
+        if (isPromiseLike(res)) void Promise.resolve(res).catch((err) => onErr(err, true))
       } catch (err) {
-        onListenerErr(err, false)
+        onErr(err, false)
       }
     }
 
@@ -516,7 +499,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       }
 
       stopHeartbeat()
-      clearConnectTimeout()
+      clearT("connect")
       if (!wasAuthenticated) cfg.onPreAuthClose?.({ generation: gen, protocolRejection, code: event?.code })
       const credRejected = !wasAuthenticated
         && stopOnCredError()
@@ -558,7 +541,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     const gen = prevGen + 1
     connectionGeneration = gen
     cfg.onConnectAttemptStart?.({ generation: gen, isReconnect: hasAuthenticatedBefore })
-    clearReconnectTimer()
+    clearT("reconnect")
 
     const isStale = () => gen !== connectionGeneration || isOffline() || !isActive()
     let creds = cfg.resolveCredentials?.({ hasAuthenticatedBefore, rejectedSessionTag })
@@ -568,11 +551,11 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       const attempt = { controller, generation: gen }
       pendingToken = attempt
       let timedOut = false
-      tokenTimeout = setTimeout(() => {
+      timers.token = setTimeout(() => {
         if (pendingToken !== attempt) return
         timedOut = true
         pendingToken = null
-        tokenTimeout = null
+        timers.token = null
         controller.abort()
         cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "token_timeout" })
         scheduleReconnect(gen)
@@ -606,10 +589,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         return
       } finally {
         if (pendingToken === attempt) {
-          if (tokenTimeout !== null) {
-            clearTimeout(tokenTimeout)
-            tokenTimeout = null
-          }
+          clearT("token")
           pendingToken = null
         }
       }
@@ -623,8 +603,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       const Ctor = resolveWsCtor(cfg.WebSocket)
       wsOpenCode = Ctor.OPEN ?? 1
       wsConnectingCode = Ctor.CONNECTING ?? 0
-      const url = cfg.resolveUrl ? cfg.resolveUrl(creds) : deriveDefaultWsUrl(cfg.baseUrl ?? "", creds)
-      ws = new Ctor(url)
+      ws = new Ctor(cfg.resolveUrl ? cfg.resolveUrl(creds) : deriveDefaultWsUrl(cfg.baseUrl ?? "", creds))
     } catch (err) {
       if (gen !== connectionGeneration) return
       cfg.onError?.(err, { phase: "socket" })
@@ -635,7 +614,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
 
     socket = ws
     connectStartedAt = Date.now()
-    connectTimeout = setTimeout(() => {
+    timers.connect = setTimeout(() => {
       if (!owns(ws, gen)) return
       cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "connect_timeout" })
       recoverTimedOut(ws, gen)
@@ -653,78 +632,58 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   const invalidateAndRetire = (reportDisconnect = true) => {
     invalidateGeneration()
     stopPending()
-    clearConnectTimeout()
+    clearT("connect")
     retireSocket(reportDisconnect)
-  }
-
-  const pause = (options?: {
-    retireSocket?: boolean
-    markDisconnected?: boolean
-    phase?: Exclude<AlookStreamPhase, "authenticated">
-  }) => {
-    const retire = Boolean(options?.retireSocket)
-    const phase = options?.phase ?? inactivePhase()
-    if (options?.markDisconnected) {
-      stopPending()
-      if (socket && ownsAuth(socket, connectionGeneration)) {
-        disconnectedAt ??= Date.now()
-      } else {
-        invalidateGeneration()
-        retireSocket(true)
-      }
-      publishPhase(phase)
-      return
-    }
-    clearValidation()
-    stopHeartbeat()
-    clearReconnectTimer()
-    publishPhase(phase)
-    if (!retire && authenticatedGeneration === connectionGeneration && socket?.readyState === wsOpenCode) return
-    invalidateGeneration()
-    abortPendingToken()
-    retireSocket(retire)
-  }
-
-  const reconnect = (options?: {
-    resetBackoff?: boolean
-    keepRejectedCredential?: boolean
-    clearCredentialRetry?: boolean
-  }) => {
-    if (options?.clearCredentialRetry) resetCredentials()
-    else if (options?.keepRejectedCredential) resetCredentials({ keepRejected: true })
-    if (options?.resetBackoff) reconnectDelay = num("reconnectInitMs")
-    const gen = connectionGeneration
-    stopPending()
-    retireSocket(true)
-    if (gen !== connectionGeneration || !isActive()) return
-    if (isPaused()) {
-      connectionGeneration += 1
-      publishPhase(inactivePhase())
-      return
-    }
-    void connect()
-  }
-
-  const sendPayload = (data: object | string, requireAuth: boolean): boolean => {
-    if (isOffline() || !isActive() || socket?.readyState !== wsOpenCode) return false
-    if (requireAuth && authenticatedGeneration !== connectionGeneration) return false
-    const payload = typeof data === "string"
-      ? data
-      : JSON.stringify(isCommunityEventCandidate(data) ? { ...data, schemaVersion: COMMUNITY_CONTRACT_VERSION } : data)
-    try {
-      socket.send(payload)
-      return true
-    } catch (err) {
-      cfg.onError?.(err, { phase: "send" })
-      return false
-    }
   }
 
   return {
     start: () => { void connect() },
     close: () => invalidateAndRetire(false),
-    pause,
-    reconnect,
+    pause: (options?: {
+      retireSocket?: boolean
+      markDisconnected?: boolean
+      phase?: Exclude<AlookStreamPhase, "authenticated">
+    }) => {
+      const retire = Boolean(options?.retireSocket)
+      const phase = options?.phase ?? inactivePhase()
+      if (options?.markDisconnected) {
+        stopPending()
+        if (socket && ownsAuth(socket, connectionGeneration)) disconnectedAt ??= Date.now()
+        else {
+          invalidateGeneration()
+          retireSocket(true)
+        }
+        publishPhase(phase)
+        return
+      }
+      clearValidation()
+      stopHeartbeat()
+      clearT("reconnect")
+      publishPhase(phase)
+      if (!retire && authenticatedGeneration === connectionGeneration && socket?.readyState === wsOpenCode) return
+      invalidateGeneration()
+      abortPendingToken()
+      retireSocket(retire)
+    },
+    reconnect: (options?: {
+      resetBackoff?: boolean
+      keepRejectedCredential?: boolean
+      clearCredentialRetry?: boolean
+    }) => {
+      if (options?.clearCredentialRetry) resetCredentials()
+      else if (options?.keepRejectedCredential) resetCredentials({ keepRejected: true })
+      if (options?.resetBackoff) reconnectDelay = num("reconnectInitMs")
+      const gen = connectionGeneration
+      stopPending()
+      retireSocket(true)
+      if (gen !== connectionGeneration || !isActive()) return
+      if (isPaused()) {
+        connectionGeneration += 1
+        publishPhase(inactivePhase())
+        return
+      }
+      void connect()
+    },
     resetAccount: () => {
       resetCredentials()
       hasAuthenticatedBefore = false
@@ -737,7 +696,22 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     validateConnection: () => {
       if (socket && ownsAuth(socket, connectionGeneration)) validateSocket(socket, connectionGeneration)
     },
-    sendPayload,
+    sendPayload: (data: object | string, requireAuth: boolean): boolean => {
+      if (isOffline() || !isActive() || socket?.readyState !== wsOpenCode) return false
+      if (requireAuth && authenticatedGeneration !== connectionGeneration) return false
+      const payload = typeof data === "string"
+        ? data
+        : JSON.stringify(
+          isCommunityEventCandidate(data) ? { ...data, schemaVersion: COMMUNITY_CONTRACT_VERSION } : data,
+        )
+      try {
+        socket.send(payload)
+        return true
+      } catch (err) {
+        cfg.onError?.(err, { phase: "send" })
+        return false
+      }
+    },
     publishPhase,
     getPhase: () => lastPhase,
     isAuthenticated: () => Boolean(socket && ownsAuth(socket, connectionGeneration) && !isOffline()),
