@@ -239,7 +239,9 @@ async function uploadPageDirectory(
     ? await (await import("./page-cover.js")).preparePageCover(options.coverFile)
     : options.id
       ? null
-      : await (localPageCoverCapturerOverride ?? (await import("./page-local-preview.js")).captureLocalPagePreview)(directory);
+      : await (
+          localPageCoverCapturerOverride ?? (await import("./page-local-preview.js")).captureLocalPagePreview
+        )(directory, { preparedType: prepared.type });
   const uploaded = await api.attachmentUpload({ agentId: agent, file: { data: prepared.bytes, filename: "page.zip", contentType: "application/zip" } });
   const title = options.title?.trim() || undefined;
   const page = options.id

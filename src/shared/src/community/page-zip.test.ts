@@ -236,4 +236,33 @@ describe("page-zip canonical EOCD & contiguity validation", () => {
     expect(nested.files).toHaveLength(1);
     expect(extractPageZipEntry(outerZip, nested.files[0]!).equals(inner)).toBe(true);
   });
+
+  it("stores incompressible precompressed media without wasteful deflate while still compressing synthetic and container assets", () => {
+    const incompressible = new Uint8Array(32 * 1024);
+    let seed = 0x12345678;
+    for (let i = 0; i < incompressible.length; i += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      incompressible[i] = seed >>> 24;
+    }
+    const compressible = new Uint8Array(32 * 1024);
+    const hybridPdf = new Uint8Array(32 * 1024);
+    hybridPdf.set(incompressible.subarray(0, 4096), 14 * 1024);
+    const html = new TextEncoder().encode("<html><body>" + "hello world ".repeat(400) + "</body></html>");
+    const zip = createPageZip([
+      { path: "assets/photo.png", data: incompressible },
+      { path: "assets/blank.png", data: compressible },
+      { path: "assets/report.pdf", data: hybridPdf },
+      { path: "index.html", data: html },
+    ], "page");
+    const inspected = readPageZipEntries(zip);
+    const byPath = new Map(inspected.files.map((entry) => [entry.path, entry]));
+    expect(byPath.get("assets/photo.png")?.method).toBe(0);
+    expect(byPath.get("assets/blank.png")?.method).toBe(8);
+    expect(byPath.get("assets/report.pdf")?.method).toBe(8);
+    expect(byPath.get("index.html")?.method).toBe(8);
+    expect(extractPageZipEntry(zip, byPath.get("assets/photo.png")!).equals(Buffer.from(incompressible))).toBe(true);
+    expect(extractPageZipEntry(zip, byPath.get("assets/blank.png")!).equals(Buffer.from(compressible))).toBe(true);
+    expect(extractPageZipEntry(zip, byPath.get("assets/report.pdf")!).equals(Buffer.from(hybridPdf))).toBe(true);
+    expect(extractPageZipEntry(zip, byPath.get("index.html")!).equals(Buffer.from(html))).toBe(true);
+  });
 });

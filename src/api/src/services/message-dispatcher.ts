@@ -81,6 +81,11 @@ const isPerRecipientNoticeChannel = (ch: {
   parentChannelId?: string | null
 }) => ch.type === "dm" || (!ch.serverId && ch.type === "thread" && Boolean(ch.parentChannelId))
 
+const isSharedNoticeChannelRef = (
+  ch: { type?: string | null },
+  ref: string | null | undefined,
+): ref is string => ch.type !== "dm" && Boolean(ref && !ref.startsWith("/.dm/"))
+
 async function buildWakeCommandsForCandidates(
   db: Database,
   core: Omit<Pick<ApiCommittedMessageCore, "message" | "channel" | "attentionIds" | "authorResourceProfile">, "message"> & {
@@ -99,12 +104,25 @@ async function buildWakeCommandsForCandidates(
     return { byMachine, fallbackBotIds, channelRefFailed: false }
   }
   const attentionSet = new Set(core.attentionIds)
-  const perRecipientRef = isPerRecipientNoticeChannel(core.channel)
+  const useSharedChannelRef = !isPerRecipientNoticeChannel(core.channel) || Boolean(prefetchedChannelRefPromise)
+  const failChannelRefLookup = (err: unknown) => {
+    log.warn("committed_message_direct_wake_fallback", {
+      messageId: core.message.id,
+      reason: "channel_ref_lookup_failed",
+      botCount: candidates.length,
+      err: String(err),
+    })
+    return {
+      byMachine,
+      fallbackBotIds: candidates.map((candidate) => candidate.botUserId),
+      channelRefFailed: true,
+    }
+  }
 
   let sharedChannelRef: Awaited<
     ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>
   > = null
-  if (!perRecipientRef) {
+  if (useSharedChannelRef) {
     const outcome: SharedChannelRefOutcome | null = prefetchedChannelRefPromise
       ? await prefetchedChannelRefPromise
       : await withD1Retry(
@@ -119,31 +137,59 @@ async function buildWakeCommandsForCandidates(
           (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
           (err): SharedChannelRefOutcome => ({ ok: false, err }),
         )
-    if (outcome && !outcome.ok) {
-      log.warn("committed_message_direct_wake_fallback", {
-        messageId: core.message.id,
-        reason: "channel_ref_lookup_failed",
-        botCount: candidates.length,
-        err: String(outcome.err),
-      })
-      return {
-        byMachine,
-        fallbackBotIds: candidates.map((candidate) => candidate.botUserId),
-        channelRefFailed: true,
-      }
-    }
+    if (outcome && !outcome.ok) return failChannelRefLookup(outcome.err)
     sharedChannelRef = outcome?.ref ?? null
     if (!sharedChannelRef) return { byMachine, fallbackBotIds, channelRefFailed: false }
   }
 
-  for (const candidate of candidates) {
-    let channelRef = sharedChannelRef
-    if (perRecipientRef) {
-      if (core.channel.type === "dm" && core.authorResourceProfile?.name && core.authorResourceProfile.discriminator) {
-        channelRef = formatCanonicalRef({
+  let batchedPerRecipientRefs: Map<
+    string,
+    Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>>
+  > | null = null
+  const dmFastRef =
+    !useSharedChannelRef
+    && core.channel.type === "dm"
+    && core.authorResourceProfile?.name
+    && core.authorResourceProfile.discriminator
+      ? formatCanonicalRef({
           type: "dm",
           peerSegment: formatHandle(core.authorResourceProfile.name, core.authorResourceProfile.discriminator),
         })
+      : null
+
+  if (!useSharedChannelRef && !dmFastRef && candidates.length > 1) {
+    try {
+      batchedPerRecipientRefs = await withD1Retry(
+        () =>
+          queries.communityAgentInbox.resolveUnreadNoticeChannelsBatch(
+            db,
+            candidates.map((candidate) => ({
+              channelId: core.channel.id,
+              botUserId: candidate.botUserId,
+            })),
+          ),
+        { route: "message-dispatcher:wake-channel-ref" },
+      )
+    } catch (err) {
+      return failChannelRefLookup(err)
+    }
+  }
+
+  const resolvedCandidates: Array<{
+    candidate: ApiWakeCandidateRow
+    channelRef: NonNullable<typeof sharedChannelRef>
+  }> = []
+
+  for (const candidate of candidates) {
+    let channelRef = sharedChannelRef
+    if (!useSharedChannelRef) {
+      if (dmFastRef) {
+        channelRef = dmFastRef
+      } else if (batchedPerRecipientRefs) {
+        channelRef =
+          batchedPerRecipientRefs.get(
+            queries.communityAgentInbox.unreadNoticeChannelKey(core.channel.id, candidate.botUserId),
+          ) ?? null
       } else {
         try {
           channelRef = await withD1Retry(
@@ -169,25 +215,32 @@ async function buildWakeCommandsForCandidates(
       }
       if (!channelRef) continue
     }
+    resolvedCandidates.push({ candidate, channelRef: channelRef! })
+  }
 
-    const built = await buildUnreadWakeCommandFromResolved({
-      botUserId: candidate.botUserId,
-      name: candidate.name,
-      discriminator: candidate.discriminator,
-      ownerUserId: candidate.ownerUserId ?? null,
-      machineId: candidate.machineId,
-      runtime: candidate.runtime,
-      modelName: candidate.modelName ?? null,
-      reasoningEffort: candidate.reasoningEffort ?? null,
-      runtimeConfigRevision: candidate.runtimeConfigRevision ?? 0,
-      messageId: core.message.id,
-      channelId: core.channel.id,
-      channel: channelRef!,
-      seq: core.message.seq,
-      authorId: core.message.authorId,
-      isMention: attentionSet.has(candidate.botUserId),
-    })
+  const builtCommands = await Promise.all(
+    resolvedCandidates.map(({ candidate, channelRef }) =>
+      buildUnreadWakeCommandFromResolved({
+        botUserId: candidate.botUserId,
+        name: candidate.name,
+        discriminator: candidate.discriminator,
+        ownerUserId: candidate.ownerUserId ?? null,
+        machineId: candidate.machineId,
+        runtime: candidate.runtime,
+        modelName: candidate.modelName ?? null,
+        reasoningEffort: candidate.reasoningEffort ?? null,
+        runtimeConfigRevision: candidate.runtimeConfigRevision ?? 0,
+        messageId: core.message.id,
+        channelId: core.channel.id,
+        channel: channelRef,
+        seq: core.message.seq,
+        authorId: core.message.authorId,
+        isMention: attentionSet.has(candidate.botUserId),
+      }).then((built) => ({ candidate, built })),
+    ),
+  )
 
+  for (const { candidate, built } of builtCommands) {
     const group = byMachine.get(built.machineId) ?? []
     group.push({
       botUserId: candidate.botUserId,
@@ -298,10 +351,11 @@ function createCommittedMessageDispatchHandle(
   const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
   const sharedChannelRefPromise = corePromise.then(
     (core): Promise<SharedChannelRefOutcome | null> | null => {
-      if (isPerRecipientNoticeChannel(core.channel) || core.notificationUserIds.length === 0) return null
-      if (committed?.channelRef) {
+      if (core.notificationUserIds.length === 0) return null
+      if (isSharedNoticeChannelRef(core.channel, committed?.channelRef)) {
         return Promise.resolve({ ok: true, ref: committed.channelRef })
       }
+      if (isPerRecipientNoticeChannel(core.channel)) return null
       return withD1Retry(
         () =>
           queries.communityAgentInbox.resolveUnreadNoticeChannel(db, {
@@ -592,7 +646,7 @@ export async function buildLocalMachineWakeCommands(
       }
       if (eligible.length === 0) return []
       const resolvedRef =
-        localContext.channelRef
+        (isSharedNoticeChannelRef(localContext.channel, localContext.channelRef) ? localContext.channelRef : undefined)
         ?? (localContext.channel.type === "group_dm"
           ? formatCanonicalRef({ type: "group_dm", groupId: localContext.channel.id }) ?? undefined
           : undefined)

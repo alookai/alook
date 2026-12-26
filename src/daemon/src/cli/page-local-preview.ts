@@ -26,6 +26,7 @@ export interface LocalPagePreviewOptions {
   settleMs?: number;
   width?: number;
   height?: number;
+  preparedType?: "page";
 }
 
 export interface LocalSlidesCoverInput {
@@ -762,7 +763,7 @@ export async function captureLocalPagePreview(
   directory: string,
   options: LocalPagePreviewOptions = {},
 ): Promise<LocalPagePreviewResult> {
-  const prepared = await preparePageDirectory(directory);
+  const pageType = options.preparedType ?? (await preparePageDirectory(directory)).type;
   const browserPath = options.browserPath ?? findLocalBrowser();
   if (!browserPath) {
     throw new Error("No local Chrome, Chromium, or Edge browser found to render the Page preview. Install Chrome/Chromium, set ALOOK_PAGE_BROWSER_PATH, or pass --cover <image>.");
@@ -776,7 +777,7 @@ export async function captureLocalPagePreview(
   const rawPng = await captureStaticPageDirectory(absDir, browserPath, width, height, timeoutMs, settleMs);
 
   const normalized = await normalizeCoverBytes(rawPng, width, height);
-  return { ...normalized, type: prepared.type, width, height };
+  return { ...normalized, type: pageType, width, height };
 }
 
 const SLIDES_COVER_CSP = `default-src 'self' data: blob: 'unsafe-inline'; connect-src 'none'; frame-src 'none'; ${PREVIEW_CSP_HARDENING}`;

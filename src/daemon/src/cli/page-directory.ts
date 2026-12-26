@@ -21,52 +21,92 @@ export function isAllowedPageRelativePath(relPath: string): boolean {
   return archiveKeeps(normalized) && archiveKeeps(foldedName(normalized));
 }
 
+const PAGE_READ_CONCURRENCY = 32;
+const PAGE_READ_CHUNK_BYTES = 64 * 1024;
+
+interface PlannedPageFile {
+  readonly path: string;
+  readonly fullPath: string;
+  readonly expectedSize: number;
+}
+
+async function readPageFileBounded(fullPath: string, expectedSize: number, maxBytes: number): Promise<Uint8Array> {
+  const file = await open(fullPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let buf = Buffer.allocUnsafe(Math.min(Math.max(expectedSize, 1), maxBytes + 1));
+    while (true) {
+      const { bytesRead } = await file.read(buf, 0, buf.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) throw new Error("Page exceeds 32 MiB unpacked");
+      chunks.push(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+      buf = Buffer.allocUnsafe(PAGE_READ_CHUNK_BYTES);
+    }
+    const merged = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+    return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+  } finally {
+    await file.close();
+  }
+}
+
 export async function preparePageDirectory(directory: string) {
   const root = resolve(directory);
   if (!(await lstat(root)).isDirectory()) throw new Error("Page source must be a directory");
   let count = 0;
-  let expanded = 0;
+  let plannedExpanded = 0;
   const seen = new Set<string>();
-  const entries: PageZipInputEntry[] = [];
-  const byPath = new Map<string, Uint8Array>();
+  const plannedFiles: PlannedPageFile[] = [];
 
   const walk = async (relative: string): Promise<void> => {
     for (const name of (await readdir(join(root, relative))).sort()) {
-      const path = relative ? `${relative}/${name}` : name;
-      if (name.toLowerCase() === "node_modules" || !archiveKeeps(path) || !archiveKeeps(foldedName(path))) continue;
-      if (name.includes("\\")) throw new Error(`Invalid Page path: ${path}`);
-      const info = await lstat(join(root, path));
-      if (info.isSymbolicLink()) throw new Error(`Page files cannot be symbolic links: ${path}`);
+      const relPath = relative ? `${relative}/${name}` : name;
+      if (name.toLowerCase() === "node_modules" || !archiveKeeps(relPath) || !archiveKeeps(foldedName(relPath))) continue;
+      if (name.includes("\\")) throw new Error(`Invalid Page path: ${relPath}`);
+      const fullPath = join(root, relPath);
+      const info = await lstat(fullPath);
+      if (info.isSymbolicLink()) throw new Error(`Page files cannot be symbolic links: ${relPath}`);
       if (info.isDirectory()) {
-        await walk(path);
+        await walk(relPath);
         continue;
       }
-      if (!info.isFile()) throw new Error(`Page holds a non-file entry: ${path}`);
+      if (!info.isFile()) throw new Error(`Page holds a non-file entry: ${relPath}`);
       if (++count > PAGE_ARCHIVE_LIMITS.files) throw new Error("Page exceeds 2000 files");
-      const key = foldedName(path);
-      if (seen.has(key)) throw new Error(`Duplicate Page path after case/Unicode normalization: ${path}`);
+      const key = foldedName(relPath);
+      if (seen.has(key)) throw new Error(`Duplicate Page path after case/Unicode normalization: ${relPath}`);
       seen.add(key);
-      if (info.size > PAGE_ARCHIVE_LIMITS.expanded - expanded) throw new Error("Page exceeds 32 MiB unpacked");
-      const file = await open(join(root, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-      try {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        for await (const chunk of file.createReadStream({ autoClose: false })) {
-          size += chunk.length;
-          if (size > PAGE_ARCHIVE_LIMITS.expanded - expanded) throw new Error("Page exceeds 32 MiB unpacked");
-          chunks.push(chunk);
-        }
-        expanded += size;
-        const data = new Uint8Array(Buffer.concat(chunks));
-        entries.push({ path, data });
-        byPath.set(path, data);
-      } finally {
-        await file.close();
-      }
+      if (info.size > PAGE_ARCHIVE_LIMITS.expanded - plannedExpanded) throw new Error("Page exceeds 32 MiB unpacked");
+      plannedExpanded += info.size;
+      plannedFiles.push({ path: relPath, fullPath, expectedSize: info.size });
     }
   };
 
   await walk("");
+
+  const entries: PageZipInputEntry[] = new Array(plannedFiles.length);
+  const byPath = new Map<string, Uint8Array>();
+  let expanded = 0;
+  let nextIndex = 0;
+
+  const workerCount = Math.min(PAGE_READ_CONCURRENCY, plannedFiles.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < plannedFiles.length) {
+        const idx = nextIndex++;
+        const item = plannedFiles[idx]!;
+        const data = await readPageFileBounded(
+          item.fullPath,
+          item.expectedSize,
+          Math.max(0, PAGE_ARCHIVE_LIMITS.expanded - expanded),
+        );
+        expanded += data.byteLength;
+        if (expanded > PAGE_ARCHIVE_LIMITS.expanded) throw new Error("Page exceeds 32 MiB unpacked");
+        entries[idx] = { path: item.path, data };
+        byPath.set(item.path, data);
+      }
+    }),
+  );
 
   if (byPath.has(".artifact.json")) {
     let manifest: unknown;

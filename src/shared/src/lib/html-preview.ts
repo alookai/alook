@@ -97,7 +97,16 @@ export function replaceAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>
 export function selectAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>(
   spec: AttachmentMarkerSpec<T>,
 ): Map<string, T> {
-  if (!spec.attachments?.some((attachment) => attachment.id) || !spec.text.includes(`[${spec.label}]`)) return new Map()
+  const marker = `[${spec.label}]`
+  if (!spec.attachments?.length || !spec.text.includes(marker)) return new Map()
+  const hasEligibleToken = spec.attachments.some(
+    (attachment) =>
+      Boolean(attachment.id)
+      && spec.isMatch(attachment.name, attachment.contentType)
+      && (attachment.sizeBytes == null || attachment.sizeBytes <= spec.maxBytes)
+      && spec.text.includes(`${marker}(${attachment.id})`),
+  )
+  if (!hasEligibleToken) return new Map()
   const tree = previewMarkdownParser.runSync(previewMarkdownParser.parse(spec.text)) as Root
   return replaceAttachmentPreviewMarkers(tree, spec)
 }
