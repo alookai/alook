@@ -293,6 +293,7 @@ describe("mobile notification native adapter", () => {
       `/api/community/notifications/devices/${installationId}`,
       {
         method: "DELETE",
+        cache: "no-store",
         credentials: "same-origin",
         signal: undefined,
         headers: {
@@ -384,7 +385,10 @@ describe("mobile notification HTTP adapter", () => {
     await deleteMobileSystemNotificationRegistration(installationId, fetchImpl)
     expect(fetchImpl).toHaveBeenCalledWith(
       `/api/community/notifications/devices/${installationId}`,
-      { method: "DELETE", credentials: "same-origin", signal: undefined, headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } },
+      {
+        method: "DELETE", cache: "no-store", credentials: "same-origin", signal: undefined,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      },
     )
 
     await expect(postMobileSystemNotificationRegistration(

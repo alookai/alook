@@ -321,7 +321,10 @@ describe("Frameless sticker attachments and 1-click Save", () => {
       ),
     )
     await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_older"))).toBeVisible())
-    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+  "/api/community/memes",
+  expect.objectContaining({ signal: expect.any(AbortSignal) }),
+)
   })
 
   it("never offers Save pill, Save context menu, or Lightbox Save button for sent built-in Alook memes", async () => {

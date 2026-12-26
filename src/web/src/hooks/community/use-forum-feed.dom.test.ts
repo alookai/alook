@@ -110,6 +110,19 @@ describe("forumFeedPageQueryFn", () => {
     expect(params.get("cursor")).toBe("opaque cursor")
   })
 
+  it("omits empty tag and cursor strings instead of serializing ?tag=", async () => {
+    apiFetchMock.mockResolvedValue(
+      forumFeedScenarioFixture("forum_one", {
+        serverId: "server_1", parentType: "forum", threads: [], included: emptyIncluded, hasMore: false,
+      }),
+    )
+    await forumFeedPageQueryFn("forum_one", "", client)({ pageParam: "" })
+
+    const params = new URL(apiFetchMock.mock.calls[0]![0] as string, "http://localhost").searchParams
+    expect(params.has("tag")).toBe(false)
+    expect(params.has("cursor")).toBe(false)
+  })
+
   it.each([false, true])("publishes the archive feed with archived=%s", async (archived) => {
     apiFetchMock.mockResolvedValue(forumFeedScenarioFixture("forum_one", {
       serverId: "server_1", parentType: "forum",

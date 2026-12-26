@@ -24,6 +24,10 @@ const FORBIDDEN_STATIC_PACKAGES: readonly {
     reason: "Root barrel pulls zod/remark/micromark into `/`; import lightweight subpaths like @alook/shared/mode or @alook/shared/constants.",
   },
   {
+    specifier: "@alook/sdk",
+    reason: "Community SDK must stay isolated from `/`.",
+  },
+  {
     specifier: "@alook/shared/chat-markdown",
     reason: "Chat markdown pipeline must stay isolated from `/`.",
   },
@@ -70,7 +74,8 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
 ]
 
 // Baseline after PR #1631: 111 static internal modules (down from 319 on pre-fix main).
-const MAX_STATIC_INTERNAL_MODULES = 140
+// +1 for extracting zero-Zod lib/alook-sdk-keepalive.ts from lib/first-touch-attribution.ts (0 B landing JS growth).
+const MAX_STATIC_INTERNAL_MODULES = 141
 
 function toPosix(path: string): string {
   return path.split(sep).join("/")

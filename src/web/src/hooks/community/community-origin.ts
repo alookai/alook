@@ -3,7 +3,7 @@
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useMemo, useSyncExternalStore } from "react"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { beginCommunityProfileSeed } from "@/lib/community/social/profile-seed"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -79,15 +79,10 @@ export function useCommunityMutationOrigin() {
       throw error
     } finally { subscription.unsubscribe() }
   }
-  const request = <T,>(token: ReturnType<typeof begin>["token"], path: string, options?: ApiRequestOptions) =>
-    runWith<T>(token, (origin) => apiFetch<T>(path, { ...options, ...origin }), options)
-  return {
-    registry, begin, assert, assertOwner, request, runWith,
-    run: <T,>(
-      load: (options: ApiRequestOptions) => Promise<T>,
-      extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
-    ) => runWith(begin().token, load, extra),
-    fetch: <T,>(path: string, options?: ApiRequestOptions) => request<T>(begin().token, path, options),
-  }
+  const run = <T,>(
+    load: (options: ApiRequestOptions) => Promise<T>,
+    extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+  ) => runWith(begin().token, load, extra)
+  return { registry, begin, assert, assertOwner, runWith, run }
   }, [qc, registry])
 }

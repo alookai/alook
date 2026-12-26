@@ -12,7 +12,8 @@ import {
   type ChannelPostingPolicy,
   type CommunityRole,
 } from "@alook/shared"
-import { apiFetch, toastApiError } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import { toastApiError } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import type { Member } from "@/lib/community/models/people"
 
@@ -63,7 +64,7 @@ export function channelPermissionsQueryOptions(channelId: string) {
   return {
     queryKey: communityKeys.channelPermissions(channelId),
     queryFn: ({ signal }: { signal?: AbortSignal }) =>
-      apiFetch<ChannelPermissionsResponse>(`/api/community/channels/${channelId}/permissions`, { signal }),
+      webSdk.channels.getPermissions<ChannelPermissionsResponse>(channelId, { signal }),
     staleTime: 30_000,
   }
 }
@@ -184,26 +185,13 @@ function useChannelPermissionMutation(
   return useMutation({
     mutationFn: async (input: ChannelPermissionMutationInput) => {
       if (!channelId) throw new Error("missing channel id")
-      const path = `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`
-      if (input.permission === null) {
-        return apiFetch<{
-          ok: true
-          channelId: string
-          userId: string
-          permission: null
-          resultingPermission: ChannelPermission
-        }>(path, { method: "DELETE" })
-      }
-      return apiFetch<{
+      return webSdk.channels.setPermission<{
         ok: true
         channelId: string
         userId: string
-        permission: ChannelPermission
+        permission: ChannelPermission | null
         resultingPermission?: ChannelPermission
-      }>(path, {
-        method: "PUT",
-        body: JSON.stringify({ permission: input.permission }),
-      })
+      }>(channelId, input.userId, input.permission)
     },
     onMutate: async (input) => {
       if (!channelId) return { previous: undefined }

@@ -1,56 +1,36 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import {
-  loadWebLegacyFetchAllowlist,
-  MIGRATED_COMMUNITY_DOMAIN_RE,
-  validateWebSdkTransportContract,
-  WEB_SDK_EXEMPT_FILES,
-} from "./web-sdk-transport-contract"
+import { validateWebSdkTransportContract, WEB_SDK_EXEMPT_FILES } from "./web-sdk-transport-contract"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const has = (list: string[], needle: string) => list.some((v) => v.includes(needle))
 
 describe("web-sdk-transport-contract", () => {
-  it("forbids new raw community fetches and locks legacy allowlist counts in src/web/src", () => {
-    const report = validateWebSdkTransportContract(REPO_ROOT, loadWebLegacyFetchAllowlist(REPO_ROOT))
+  it("forbids all raw community fetches across src/web/src with zero allowlist exceptions", () => {
+    const report = validateWebSdkTransportContract(REPO_ROOT)
     expect(report.scannedFileCount).toBeGreaterThan(200)
     expect(report.violations).toEqual([])
     expect([...WEB_SDK_EXEMPT_FILES].sort()).toEqual([
+      "src/web/src/lib/alook-sdk-keepalive.ts",
       "src/web/src/lib/alook-sdk.ts",
       "src/web/src/lib/api/client.ts",
     ])
   })
 
-  it("rejects raw fetches, templates, migrated domains, and stale/loose caps", () => {
+  it("rejects raw fetches and template literals while exempting the two SDK transport adapters", () => {
     const { violations } = validateWebSdkTransportContract(REPO_ROOT, {
-      schemaVersion: 1,
-      policy: "test",
-      allowedCountsByFile: {
-        "src/web/src/lib/migrated.ts": 1,
-        "src/web/src/lib/stale.ts": 1,
-        "src/web/src/lib/tighten.ts": 2,
-      },
-    }, {
       "src/web/src/lib/new-raw.ts": 'export const f = () => fetch("/api/community/servers")',
       "src/web/src/lib/new-tpl.ts": "export const g = (id: string) => apiFetch(`/api/community/channels/${id}`)",
-      "src/web/src/lib/tighten.ts": 'export const h = () => apiFetch("/api/community/servers")',
-      "src/web/src/lib/migrated.ts": 'export const m = () => apiFetch("/api/community/bots")',
+      "src/web/src/lib/new-bot.ts": 'export const m = () => apiFetch("/api/community/bots")',
       "src/web/src/lib/alook-sdk.ts": 'export const ok = () => fetch("/api/community/bots")',
       "src/web/src/lib/api/client.ts": 'export const ok = () => fetch("/api/community/users/me/profile")',
     })
-    for (const msg of ["new-raw.ts", "new-tpl.ts", "Stale allowlist", "can be tightened", "Migrated domain"]) {
-      expect(has(violations, msg), msg).toBe(true)
-    }
+    for (const name of ["new-raw.ts", "new-tpl.ts", "new-bot.ts"]) expect(has(violations, name), name).toBe(true)
     expect(has(violations, "alook-sdk.ts") || has(violations, "client.ts")).toBe(false)
-    expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/users/me/profile")).toBe(true)
-    expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/runtimes/latest-versions")).toBe(true)
-    expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/diagnostics/dbr_1")).toBe(true)
-    expect(MIGRATED_COMMUNITY_DOMAIN_RE.test("/api/community/servers/s1")).toBe(false)
   })
 
   it("blocks concise arrows, transport escapes, aliases, destructuring, namespace, and Request/URL", () => {
-    const empty = { schemaVersion: 1, policy: "test", allowedCountsByFile: {} }
-    const { violations } = validateWebSdkTransportContract(REPO_ROOT, empty, {
+    const { violations } = validateWebSdkTransportContract(REPO_ROOT, {
       "src/web/src/lib/b1.ts": [
         "const raw = (u: string) => apiFetch(u)",
         'export const x = () => raw("/api/community/bots")',
@@ -89,8 +69,52 @@ describe("web-sdk-transport-contract", () => {
     for (const name of ["b1.ts", "b2.ts", "b3.ts", "b4.ts", "b5.ts", "b6.ts", "b7.ts", "b8.ts", "b9.ts"]) {
       expect(has(violations, name), name).toBe(true)
     }
-    for (const name of ["b1.ts", "b2.ts", "b4.ts", "b7.ts", "b8.ts", "b9.ts"]) {
-      expect(violations.some((v) => v.includes("Migrated domain") && v.includes(name)), name).toBe(true)
+  })
+
+  it("blocks template conditionals, call/apply/bind, sendBeacon/XHR, object URLs, and split strings", () => {
+    const { violations } = validateWebSdkTransportContract(REPO_ROOT, {
+      "src/web/src/lib/b10.ts":
+        'export const x = (c: boolean) => apiFetch(`${c ? "/api/health" : "/api/community/servers"}`)',
+      "src/web/src/lib/b11.ts": [
+        'const b = fetch.bind(globalThis)',
+        'export const x = () => [',
+        '  fetch.call(globalThis, "/api/community/servers"),',
+        '  apiFetch.apply(null, ["/api/community/bots"]),',
+        '  b("/api/community/channels"),',
+        '  fetch.bind(globalThis)("/api/community/friends"),',
+        "]",
+      ].join("\n"),
+      "src/web/src/lib/b12.ts": [
+        'export const x = (xhr: XMLHttpRequest) => {',
+        '  navigator.sendBeacon("/api/community/analytics/attribution")',
+        '  xhr.open("GET", "/api/community/servers")',
+        "}",
+      ].join("\n"),
+      "src/web/src/lib/b13.ts": [
+        'const u = { a: "/api/community/servers" }',
+        "export const x = () => apiFetch(u.a)",
+      ].join("\n"),
+      "src/web/src/lib/b14.ts": 'export const x = () => fetch("/api/" + "community" + "/servers")',
+      "src/web/src/lib/b15.ts": [
+        "const { transport: { get } } = webSdk",
+        'export const x = () => get("/api/community/servers")',
+      ].join("\n"),
+      "src/web/src/lib/b16.ts": [
+        'const path = "/api/community/servers"',
+        "const u = { path }",
+        "export const x = () => apiFetch(u.path)",
+      ].join("\n"),
+      "src/web/src/lib/b17.ts": [
+        "const a = (u: string) => b(u)",
+        "const b = (u: string) => apiFetch(u)",
+        'export const x = () => a("/api/community/servers")',
+      ].join("\n"),
+      "src/web/src/lib/b18.ts": 'export const x = () => Reflect.apply(fetch, globalThis, ["/api/community/servers"])',
+    })
+    for (const name of ["b10.ts", "b11.ts", "b12.ts", "b13.ts", "b14.ts", "b15.ts", "b16.ts", "b17.ts", "b18.ts"]) {
+      expect(has(violations, name), name).toBe(true)
     }
+    expect(violations.filter((v) => v.includes("b11.ts"))).toHaveLength(4)
+    expect(violations.filter((v) => v.includes("b12.ts"))).toHaveLength(2)
   })
 })

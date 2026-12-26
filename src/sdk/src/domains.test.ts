@@ -1,36 +1,7 @@
-import { describe, expect, it, vi } from "vitest"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, COMMUNITY_INBOX_CONTEXT_HEADER } from "@alook/shared"
+import { describe, expect, it } from "vitest"
+import { COMMUNITY_INBOX_CONTEXT_HEADER } from "@alook/shared/community-contract"
 import { createAlookClient } from "./client"
-
-const okHeaders = { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) }
-const ORIGIN = "https://alook.test"
-
-function createRecordedClient(token: string | undefined = "aac_test") {
-  const calls: Array<{ sig: string; headers: Headers; init?: RequestInit }> = []
-  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const m = (init?.method ?? "GET").toUpperCase()
-    calls.push({
-      sig: `${m} ${String(input).replace(`${ORIGIN}/api/community`, "")}`,
-      headers: new Headers(init?.headers),
-      init,
-    })
-    return Response.json({ ok: true }, { headers: okHeaders })
-  })
-  const client = createAlookClient({
-    baseUrl: ORIGIN,
-    ...(token !== undefined ? { token } : {}),
-    fetch: fetchMock as never,
-  })
-  return { client, calls }
-}
-
-async function expectRoutes(
-  pairs: Array<[Promise<unknown>, string]>,
-  calls: Array<{ sig: string }>,
-) {
-  await Promise.all(pairs.map(([p]) => p))
-  expect(calls.map((c) => c.sig)).toEqual(pairs.map(([, sig]) => sig))
-}
+import { createRecordedClient, expectRoutes } from "./domain-test-helpers"
 
 describe("@alook/sdk client & domains", () => {
   it("fails closed when token is empty instead of falling back to cookieAuth", async () => {

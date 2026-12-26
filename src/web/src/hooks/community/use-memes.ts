@@ -13,13 +13,13 @@ import {
   type CommunityMemeResource,
   type CommunityMemesListResponse,
 } from "@alook/shared"
-import { apiFetch, toastApiError } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import { toastApiError } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { prepareMemeUpload } from "@/lib/community/memes/meme-media"
 import { PERSIST_MAX_AGE_MS } from "@/lib/query-client"
 import { communityKeys } from "@/lib/query-keys"
 
-const MEMES_PATH = "/api/community/memes"
 const COLLECTED_KEY = [...communityKeys.memes(), "collected"] as const
 const MEMES_STALE_TIME_MS = 5 * 60 * 1000
 const MAX_WARMED_MEME_IMAGES = 64
@@ -76,7 +76,7 @@ function memesQueryOptions() {
   return {
     queryKey: communityKeys.memes(),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      apiFetch<CommunityMemesListResponse>(MEMES_PATH, { method: "GET", signal }),
+      webSdk.memes.list<CommunityMemesListResponse>({ signal }),
     staleTime: MEMES_STALE_TIME_MS,
     gcTime: PERSIST_MAX_AGE_MS,
     refetchOnWindowFocus: false,
@@ -140,7 +140,7 @@ export function useMemesPanel(enabled: boolean) {
       }
       if (prepared.width > 0) body.append("width", String(Math.round(prepared.width)))
       if (prepared.height > 0) body.append("height", String(Math.round(prepared.height)))
-      return apiFetch<CommunityMemeCreateResponse>(MEMES_PATH, { method: "POST", body })
+      return webSdk.memes.create<CommunityMemeCreateResponse>(body)
     },
     onSuccess: (data) => {
       if (data.meme) setMemes((list) => upsertMeme(list, data.meme))
@@ -150,7 +150,7 @@ export function useMemesPanel(enabled: boolean) {
   })
 
   const remove = useMutation({
-    mutationFn: (id: string) => apiFetch<CommunityMemeDeleteResponse>(`${MEMES_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    mutationFn: (id: string) => webSdk.memes.delete<CommunityMemeDeleteResponse>(id),
     onMutate: (id) => {
       const previous = queryClient.getQueryData<CommunityMemesListResponse>(memesKey)
       const previousCollected = queryClient.getQueryData<Record<string, string>>(COLLECTED_KEY)
@@ -197,7 +197,7 @@ export function useSaveAttachmentToMemes(attachmentId: string | undefined, attac
   const save = useCallback(() => {
     if (!attachmentId || !queryClient || isBuiltin || saving || saved) return
     setSaving(true)
-    void apiFetch<CommunityMemeCreateResponse>(MEMES_PATH, { method: "POST", body: JSON.stringify({ sourceAttachmentId: attachmentId }) })
+    void webSdk.memes.create<CommunityMemeCreateResponse>({ sourceAttachmentId: attachmentId })
       .then((data) => {
         if (data.meme) {
           queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: data.meme.id, [data.meme.attachmentId]: data.meme.id }))

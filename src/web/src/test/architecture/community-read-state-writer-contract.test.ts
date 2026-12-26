@@ -91,7 +91,11 @@ describe("human account read-state writer contract", () => {
 
   it("keeps the sole browser read transport in the account coordinator only", () => {
     const webSourceRoot = resolve(repositoryRoot, "src/web/src")
-    const transportPattern = /(?:\/api\/community\/channels\/\$\{[^}]+\}\/read(?!-)|["']\/api\/community\/channels\/["']\s*\+[^\n]+\+\s*["']\/read["'])/
+    const transportPattern = new RegExp([
+      String.raw`\/api\/community\/channels\/\$\{[^}]+\}\/read(?!-)`,
+      String.raw`["']\/api\/community\/channels\/["']\s*\+[^\n]+\+\s*["']\/read["']`,
+      String.raw`\bwebSdk\.channels\.advanceRead\b`,
+    ].join("|"))
     const owners = walkTypeScript(webSourceRoot)
       .filter((path) => !path.includes("/test/") && !path.endsWith(".test.ts"))
       .filter((path) => transportPattern.test(readFileSync(path, "utf8")))

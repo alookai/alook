@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from "react"
 import { useQuery,useQueryClient,type QueryFunctionContext,type UseQueryResult } from "@tanstack/react-query"
 import { CommunityAcceptedFriendsReadSchema } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
@@ -31,9 +31,9 @@ async function invitableFriendsQueryFn(serverId: string, context: QueryFunctionC
   await Promise.all([registry.collections.friendships.preload(), registry.collections.serverMemberships.preload()])
   const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
   assert()
-  const path = "/api/community/friends/accepted?excludeServerId=" + encodeURIComponent(serverId)
   const acceptedData = await loadAndSeedProfiles(
-    origin => apiFetch<unknown>(path, { ...origin, signal: context.signal }).then(data => CommunityAcceptedFriendsReadSchema.parse(data)),
+    (origin) => webSdk.friends.list("accepted", { excludeServerId: serverId }, { ...origin, signal: context.signal })
+      .then((data) => CommunityAcceptedFriendsReadSchema.parse(data)),
     data => {
       if (data.stale) throw new Error("stale D1 read")
       if (data.resources.viewerId !== registry.accountId) throw new Error("Friend profile account mismatch")

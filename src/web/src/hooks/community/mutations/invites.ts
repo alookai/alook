@@ -6,6 +6,7 @@ import type { ActiveViewGuard } from "@/lib/community/messages/message-send-inpu
 import { useCallback } from "react"
 
 import { useMutation, useQueryClient, QueryObserver, type Query } from "@tanstack/react-query"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
 import { invitesQueryFn, type InvitesResponse } from "../use-server-panels"
@@ -47,16 +48,9 @@ export function useResolveOrCreateInvite(serverId: string) {
       const payload: { maxUses?: number; expiresAt?: string } = {}
       if (maxUses !== undefined) payload.maxUses = maxUses
       if (expiresAt !== undefined) payload.expiresAt = expiresAt
-      const hasBody = Object.keys(payload).length > 0
-      const result = await origin.request<{ invite: ResolveInviteResult }>(
-        original,
-        "/api/community/servers/" + serverId + "/invites",
-        {
-          method: "POST",
-          signal: assert.signal,
-          assertActive: assert,
-          ...(hasBody ? { body: JSON.stringify(payload) } : {}),
-        },
+      const result = await origin.runWith(
+        original, (o) => webSdk.servers.createInvite<{ invite: ResolveInviteResult }>(serverId, payload, o),
+        { signal: assert.signal, assertActive: assert },
       )
       origin.assert(original); assert()
       if (resource && client.getQueryCache().find({ queryKey: options.queryKey, exact: true }) === resource) {
@@ -89,7 +83,9 @@ export function useRevokeInvite() {
       if (resource && client.getQueryCache().find({ queryKey: key, exact: true }) === resource) await client.cancelQueries({ queryKey: key, exact: true })
       origin.assert(original); assertActive?.()
       const writes = resource?.state.dataUpdateCount
-      await origin.request(original, "/api/community/invites/" + code, { method: "DELETE", signal: assertActive?.signal, assertActive })
+      await origin.runWith(
+        original, (o) => webSdk.invites.revoke(code, o), { signal: assertActive?.signal, assertActive },
+      )
       origin.assert(original); assertActive?.()
       await origin.registry!.retireAuxiliaryDisk([{ kind: "invite", id: code }])
       origin.assert(original); assertActive?.()

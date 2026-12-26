@@ -1,6 +1,7 @@
 "use client"
 
 import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, type CommunityFunnelAnalyticsEvent } from "@alook/shared"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import { readAnalyticsConsent } from "@/lib/analytics-consent"
 import { allowsProductAnalyticsPlatform, captureProductAnalytics } from "@/lib/product-analytics"
 import type { CommunityRuntime } from "@/stores/community/runtime"
@@ -134,13 +135,10 @@ function drainFunnelEvents(
         drain.rerun = false
         lastSucceeded = false
         assertCurrent()
-        const response = await fetch(scope === "legacy" ? "/api/community/analytics/funnel-events" : "/api/community/analytics/funnel-events?event=invited_human_joined", {
-          method: "POST",
-          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
-          cache: "no-store",
-          credentials: "same-origin",
-          signal: controller.signal,
-        })
+        const response = await webInternalTransport.postFunnelEvents(
+          scope === "legacy" ? undefined : "invited_human_joined",
+          { credentials: "same-origin", signal: controller.signal },
+        )
         assertCurrent()
         if (!response.ok || response.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) return
         const payload: unknown = await response.json()

@@ -238,7 +238,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     if (options?.signal?.aborted) throw abortErr()
   }
 
-  const prepare = (rawPath: string, options?: AlookRequestOptions) => {
+  const prepare = (rawPath: string, options?: AlookRequestOptions, defaultJsonContentType = true) => {
     const { assertActive: _a, onUnauthorized, authenticationAccount, idempotencyKey, query, ...req } = options ?? {}
     const path = withQuery(rawPath, query)
     const isCommunityPath = path.startsWith("/api/community/")
@@ -246,7 +246,10 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     const headers = new Headers(req.headers)
     if (isCommunityPath) headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_CONTRACT_VERSION))
     if (idempotencyKey && !headers.has(IDEMPOTENCY_KEY_HEADER)) headers.set(IDEMPOTENCY_KEY_HEADER, idempotencyKey)
-    if (!headers.has("Content-Type") && !isNonJsonBody(req.body)) headers.set("Content-Type", "application/json")
+    const needsJsonType = defaultJsonContentType || req.body !== undefined
+    if (!headers.has("Content-Type") && !isNonJsonBody(req.body) && needsJsonType) {
+      headers.set("Content-Type", "application/json")
+    }
     const init: RequestInit = { ...req, ...(isCommunityPath ? { cache: "no-store" as const } : {}), headers }
     if (auth) auth.apply(headers, init, { path, isCommunityPath, accountId: authenticationAccount })
     else if (isCommunityPath && authenticationAccount) headers.set(SESSION_ACCOUNT_HEADER, authenticationAccount)
@@ -258,7 +261,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
 
   const fetchRaw = async (rawPath: string, options?: AlookRequestOptions): Promise<Response> => {
     makeQualify(options)()
-    const p = prepare(rawPath, options)
+    const p = prepare(rawPath, options, false)
     const headers: Record<string, string> = {}
     p.headers.forEach((v, k) => {
       headers[CANONICAL_HEADERS[k.toLowerCase()] ?? k] = v

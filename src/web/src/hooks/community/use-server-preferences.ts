@@ -1,7 +1,7 @@
 "use client"
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { invalidateChannelAddableMembersForServer } from "./use-channel-members"
 import { useCommunityMutationOrigin } from "./community-origin"
@@ -36,11 +36,7 @@ export function useServerMyPreferences(
   return useQuery(
     {
       queryKey: communityKeys.serverMyPreferences(serverId ?? ""),
-      queryFn: async ({ signal }) =>
-        apiFetch<ServerMyPreferences>(
-          `/api/community/servers/${encodeURIComponent(serverId!)}/my-preferences`,
-          { signal },
-        ),
+      queryFn: ({ signal }) => webSdk.servers.getMyPreferences<ServerMyPreferences>(serverId!, { signal }),
       enabled: active,
       staleTime: options?.staleTime ?? 0,
     },
@@ -65,13 +61,9 @@ export function useUpdateServerMyPreferences() {
       if (hideMyBots !== undefined) {
         payload.hideMyBots = hideMyBots
       }
-      return origin.request<UpdateServerMyPreferencesResponse>(
+      return origin.runWith(
         token,
-        `/api/community/servers/${encodeURIComponent(serverId)}/my-preferences`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        },
+        (options) => webSdk.servers.updateMyPreferences<UpdateServerMyPreferencesResponse>(serverId, payload, options),
       )
     },
     onSuccess: (data) => {

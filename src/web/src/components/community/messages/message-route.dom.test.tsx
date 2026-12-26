@@ -11,17 +11,20 @@ import { normalizeCommunityHref } from "@/lib/community/navigation/community-rou
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 import { MessageRoute } from "./message-route"
-const api = vi.hoisted(()=>({read:vi.fn(), realBoundary:false}))
-vi.mock("@/lib/community/account-cache-lifecycle", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/community/account-cache-lifecycle")>(),
-  apiFetchCommunity: async (path:string, options:{assertActive?:()=>void}, ...rest: unknown[]) => {
+const api = vi.hoisted(() => ({ read: vi.fn(), realBoundary: false }))
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
+  apiFetch: async (path: string, options?: { assertActive?: () => void }) => {
     if (api.realBoundary) {
-      const actual = await importOriginal<typeof import("@/lib/community/account-cache-lifecycle")>()
-      return actual.apiFetchCommunity(path, options, rest[0] as Parameters<typeof actual.apiFetchCommunity>[2])
+      const actual = await importOriginal<typeof import("@/lib/api/client")>()
+      return actual.apiFetch(path, options)
     }
-    options.assertActive?.()
-    try { const result=await api.read(path); options.assertActive?.();return result }
-    catch(error){options.assertActive?.();throw error}
+    options?.assertActive?.()
+    try {
+      const result = await api.read(path)
+      options?.assertActive?.()
+      return result
+    } catch (error) { options?.assertActive?.(); throw error }
   },
 }))
 vi.mock("../shell/community-pending-frame",()=>({CommunityPendingFrame:()=>createElement("div",{role:"status"},"Loading")}))

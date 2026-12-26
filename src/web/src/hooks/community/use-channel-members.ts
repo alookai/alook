@@ -7,7 +7,8 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQuery, useQueryClient, type Query, type QueryClient, type QueryFunctionContext, type QueryKey, type UseQueryResult } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, pickMaskedBotStatus, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
@@ -151,13 +152,6 @@ export function invalidateChannelAddableMembersForServer(client: QueryClient, se
   }
 }
 
-function buildChannelMembersPath(channelId: string, dimension: "access" | "notify", opts?: { cursor?: string; q?: string }) {
-  const params = new URLSearchParams({ relation: dimension })
-  if (opts?.cursor) params.set("cursor", opts.cursor)
-  if (opts?.q) params.set("q", opts.q)
-  return "/api/community/channels/" + encodeURIComponent(channelId) + "/members?" + params.toString()
-}
-
 async function prepareMemberWindowFetch(
   client: QueryClient,
   channelId: string,
@@ -206,8 +200,9 @@ async function fetchChannelMembersPage(
       : undefined
   if (scopeId === undefined) throw new DOMException("Missing channel roster scope", "AbortError")
   const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
-  const response = await apiFetch<CommunityMembersRead>(
-    buildChannelMembersPath(channelId, relation, { cursor: opts?.cursor, q: opts?.q }),
+  const response = await webSdk.channels.listMembers<CommunityMembersRead>(
+    channelId,
+    { relation, ...(opts?.cursor ? { cursor: opts.cursor } : {}), ...(opts?.q ? { q: opts.q } : {}) },
     communityRequestOptions(client, token, signal, assert),
   )
   assert()
@@ -281,16 +276,15 @@ async function fetchAddableMembersPage(
   )
   const profileSnapshot = beginCommunityProfileSeed(registry)
   const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
-  const params = new URLSearchParams({ excludeChannelId: channelId, limit: String(MAX_MEMBERS_PAGE_SIZE) })
-  if (opts?.cursor) params.set("cursor", opts.cursor)
-  if (opts?.q) params.set("q", opts.q)
-  const path = "/api/community/servers/" + encodeURIComponent(serverId) + "/members" + (opts?.q ? "/search" : "") + "?" + params.toString()
-  const data = parseCommunityServerMembersRead(
-    await apiFetch<unknown>(path, communityRequestOptions(client, original, signal, assert)),
+  const raw = await webSdk.servers.listMembers(
     serverId,
-    registry.accountId!,
-    Boolean(opts?.q),
+    {
+      excludeChannelId: channelId, limit: MAX_MEMBERS_PAGE_SIZE,
+      cursor: opts?.cursor || undefined, q: opts?.q || undefined,
+    },
+    communityRequestOptions(client, original, signal, assert),
   )
+  const data = parseCommunityServerMembersRead(raw, serverId, registry.accountId!, Boolean(opts?.q))
   assert()
   const patches = data.members.map((member) =>
     patchProfilePreservingGlobalBot(
@@ -784,7 +778,13 @@ export function useChannelMemberCommand(channelId: string, kind: "add" | "remove
       let confirmed = false
       const persist = async () => {
         const endpoint = options?.endpoint ?? "members"
-        const path = "/api/community/channels/" + encodeURIComponent(channelId) + "/" + endpoint + (kind === "remove" ? "/" + encodeURIComponent(userId) : "")
+        const applyMembership = (reqOpts: ApiRequestOptions) => endpoint === "participants"
+          ? (kind === "remove"
+            ? webSdk.channels.removeParticipant(channelId, userId, reqOpts)
+            : webSdk.channels.addParticipant(channelId, userId, reqOpts))
+          : (kind === "remove"
+            ? webSdk.channels.removeMember(channelId, userId, reqOpts)
+            : webSdk.channels.addMember(channelId, userId, reqOpts))
         if (selfRetire) {
           const ownerController = new AbortController()
           const subscription = registry.runtime.lifecycle.subscribe(() => {
@@ -792,14 +792,17 @@ export function useChannelMemberCommand(channelId: string, kind: "add" | "remove
           })
           const requestSignal = AbortSignal.any([ownerController.signal, assertPostSelf.signal])
           try {
-            await apiFetch(path, { method: "DELETE", ...communityRequestOptions(client, original, requestSignal, assertPostSelf) })
+            await applyMembership(communityRequestOptions(client, original, requestSignal, assertPostSelf))
             assertPostSelf()
           } finally { subscription.unsubscribe() }
-          await completeCommunityPublication(client, () => setCanonicalCommunityChannelMember(client, channelId, userId, relation, false, { event: true }))
+          await completeCommunityPublication(
+            client,
+            () => setCanonicalCommunityChannelMember(client, channelId, userId, relation, false, { event: true }),
+          )
           confirmed = true
           return
         }
-        await origin.request(original, path, { method: kind === "remove" ? "DELETE" : "POST", signal: assert.signal, assertActive: assert, ...(kind === "add" ? { body: JSON.stringify({ userId }) } : {}) })
+        await origin.runWith(original, applyMembership, { signal: assert.signal, assertActive: assert })
         assert()
         confirmed = await completeCommunityPublication(client, () => setCanonicalCommunityChannelMember(client, channelId, userId, relation, kind === "add", { proof: { token: proof } }))
       }

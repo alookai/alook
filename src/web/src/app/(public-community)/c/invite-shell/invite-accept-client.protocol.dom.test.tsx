@@ -109,6 +109,7 @@ describe("actual public invite join caller", () => {
     render(<InviteAcceptClient token="invite" />)
     await join()
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION + 1))
+    expect(mocks.toast).toHaveBeenCalledWith("This page needs an update")
     expect(mocks.push).not.toHaveBeenCalled()
   })
 

@@ -4,8 +4,7 @@ import {
   normalizePublicLandingPage,
   sanitizeUtmValue,
 } from "@alook/shared/attribution-validation"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
+import { postFirstHumanMessage, postSignupAttribution } from "./alook-sdk-keepalive"
 
 export const FIRST_TOUCH_ATTRIBUTION_KEY = "alook:first-touch-v1"
 const FIRST_TOUCH_TTL_MS = 90 * 24 * 60 * 60 * 1000
@@ -23,19 +22,6 @@ export type FirstTouchRecord = {
 
 function safeStorage(): Storage | null {
   try { return typeof window === "undefined" ? null : window.localStorage } catch { return null }
-}
-
-async function postFunnelJson(path: string, payload: Record<string, unknown>): Promise<Response | null> {
-  if (typeof window === "undefined" || typeof fetch !== "function") return null
-  try {
-    return await fetch(path, {
-      method: "POST",
-      credentials: "same-origin",
-      keepalive: true,
-      headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
-      body: JSON.stringify(payload),
-    })
-  } catch { return null }
 }
 
 export function clearFirstTouchAttribution(): void {
@@ -99,7 +85,7 @@ export async function syncSignupAttribution(input: {
   const raw = input.signupMethod
   const signupMethod = raw === "email" || raw === "email_otp" || raw === "development_password"
     ? "email" : raw === "google" || raw === "github" || raw === "apple" ? raw : "unknown"
-  const res = await postFunnelJson("/api/community/analytics/attribution", {
+  const res = await postSignupAttribution({
     entrySource: input.nativeClient ?? input.entrySource,
     clientType: input.nativeClient ?? "web",
     signupMethod,
@@ -109,5 +95,5 @@ export async function syncSignupAttribution(input: {
 }
 
 export async function syncFirstHumanMessage(conversationType: "dm" | "channel" | "thread"): Promise<void> {
-  await postFunnelJson("/api/community/analytics/first-human-message", { conversationType })
+  await postFirstHumanMessage({ conversationType })
 }

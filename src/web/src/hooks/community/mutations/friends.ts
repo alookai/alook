@@ -8,6 +8,8 @@ import { reconcileAccountAttention } from "../use-account-attention"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
 import { applyCommunityDmBlockAccess, publishCommunityFriendBlock, publishCommunityFriendDecision, removeSettledCommunityFriendCommands } from "@/lib/community-db/sync"
+import { webSdk } from "@/lib/alook-sdk"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 
 export type SendFriendRequestArgs = { username?: string; userId?: string }
@@ -15,7 +17,14 @@ export type FriendActionArgs = { friendshipId: string }
 export type CancelBotFriendRequestArgs = { requestId: string }
 export type OwnerDecisionArgs = { friendshipId: string; decision: "approve" | "deny" }
 export type BlockUserArgs = { userId: string }
-type Command = { path: string; method: "POST" | "DELETE"; body?: string; friendshipId?: string; decision?: "accept" | "reject" | "remove"; userId?: string; blocked?: boolean; removeOptimistically?: boolean }
+type Command = {
+  send: (options: ApiRequestOptions) => Promise<void>
+  friendshipId?: string
+  decision?: "accept" | "reject" | "remove"
+  userId?: string
+  blocked?: boolean
+  removeOptimistically?: boolean
+}
 
 function useFriendCommand<Args extends object>(action: string, build: (args: Args) => Command) {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
@@ -37,7 +46,7 @@ function useFriendCommand<Args extends object>(action: string, build: (args: Arg
       origin.assert(original)
       const token = beginCommunityCommandRevision(queryClient, original)
       const persist = async () => {
-        await origin.request(token, command.path, { method: command.method, ...(command.body ? { body: command.body } : {}) })
+        await origin.runWith(token, (options) => command.send(options))
         if (command.friendshipId && command.decision) await completeCommunityPublication(queryClient, () => publishCommunityFriendDecision(queryClient, command.friendshipId!, command.decision!, { token }))
         if (command.userId && command.blocked !== undefined) await completeCommunityPublication(queryClient, () => publishCommunityFriendBlock(queryClient, command.userId!, command.blocked!, { token }))
       }
@@ -72,11 +81,32 @@ function useFriendCommand<Args extends object>(action: string, build: (args: Arg
   }, action === "block" ? (args) => origin.assertOwner(args.original) : undefined)
 }
 
-export function useSendFriendRequest() { return useFriendCommand<SendFriendRequestArgs>("send", ({ username, userId }) => ({ path: "/api/community/friends/request", method: "POST", body: JSON.stringify({ username, userId }) })) }
-export function useAcceptFriendRequest() { return useFriendCommand<FriendActionArgs>("accept", ({ friendshipId }) => ({ path: `/api/community/friends/${friendshipId}/accept`, method: "POST", friendshipId, decision: "accept" })) }
-export function useRejectFriendRequest() { return useFriendCommand<FriendActionArgs>("reject", ({ friendshipId }) => ({ path: `/api/community/friends/${friendshipId}/reject`, method: "POST", friendshipId, decision: "reject" })) }
-export function useRemoveFriend() { return useFriendCommand<FriendActionArgs>("remove", ({ friendshipId }) => ({ path: `/api/community/friends/${friendshipId}`, method: "DELETE", friendshipId, decision: "remove", removeOptimistically: true })) }
-export function useCancelBotFriendRequest() { return useFriendCommand<CancelBotFriendRequestArgs>("cancel", ({ requestId }) => ({ path: `/api/community/friends/${requestId}`, method: "DELETE", friendshipId: requestId, decision: "remove", removeOptimistically: true })) }
-export function useOwnerDecision() { return useFriendCommand<OwnerDecisionArgs>("owner-decision", ({ friendshipId, decision }) => ({ path: `/api/community/friends/${friendshipId}/owner-decision`, method: "POST", body: JSON.stringify({ decision }), friendshipId, ...(decision === "deny" ? { decision: "reject" as const } : {}) })) }
-export function useBlockUser() { return useFriendCommand<BlockUserArgs>("block", ({ userId }) => ({ path: `/api/community/users/${userId}/block`, method: "POST", userId, blocked: true })) }
-export function useUnblockUser() { return useFriendCommand<BlockUserArgs>("unblock", ({ userId }) => ({ path: `/api/community/users/${userId}/unblock`, method: "POST", userId, blocked: false })) }
+const decisionCmd = (friendshipId: string, decision: "accept" | "reject"): Command => ({
+  send: (o) => decision === "accept" ? webSdk.friends.accept(friendshipId, o) : webSdk.friends.reject(friendshipId, o),
+  friendshipId, decision,
+})
+const removeCmd = (friendshipId: string): Command => ({
+  send: (o) => webSdk.friends.remove(friendshipId, o), friendshipId, decision: "remove", removeOptimistically: true,
+})
+const blockCmd = (userId: string, blocked: boolean): Command => ({
+  send: (o) => blocked ? webSdk.users.block(userId, o) : webSdk.users.unblock(userId, o), userId, blocked,
+})
+
+export const useSendFriendRequest = () => useFriendCommand<SendFriendRequestArgs>(
+  "send", ({ username, userId }) => ({ send: (o) => webSdk.friends.sendRequest({ username, userId }, o) }),
+)
+export const useAcceptFriendRequest = () =>
+  useFriendCommand<FriendActionArgs>("accept", ({ friendshipId }) => decisionCmd(friendshipId, "accept"))
+export const useRejectFriendRequest = () =>
+  useFriendCommand<FriendActionArgs>("reject", ({ friendshipId }) => decisionCmd(friendshipId, "reject"))
+export const useRemoveFriend = () =>
+  useFriendCommand<FriendActionArgs>("remove", ({ friendshipId }) => removeCmd(friendshipId))
+export const useCancelBotFriendRequest = () =>
+  useFriendCommand<CancelBotFriendRequestArgs>("cancel", ({ requestId }) => removeCmd(requestId))
+export const useOwnerDecision = () =>
+  useFriendCommand<OwnerDecisionArgs>("owner-decision", ({ friendshipId, decision }) => ({
+    send: (o) => webSdk.friends.ownerDecision(friendshipId, decision, o),
+    friendshipId, ...(decision === "deny" ? { decision: "reject" as const } : {}),
+  }))
+export const useBlockUser = () => useFriendCommand<BlockUserArgs>("block", ({ userId }) => blockCmd(userId, true))
+export const useUnblockUser = () => useFriendCommand<BlockUserArgs>("unblock", ({ userId }) => blockCmd(userId, false))

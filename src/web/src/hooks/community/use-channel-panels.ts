@@ -1,13 +1,12 @@
 "use client"
-import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
+import { communityRequestOptions, loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
 import { useConversationPresentation } from "@/contexts/view-activity"
 import { useMemo } from "react"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 
 import { useMutationState, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query"
 
-import { apiFetch } from "@/lib/api/client"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import type { Thread, Msg } from "@/lib/community/models/message"
 import {
@@ -39,7 +38,9 @@ export type ThreadsResponse = {
 
 async function loadThreadResources(queryClient: QueryClient, channelId: string, proof: CommunityFreshQueryProof) {
   const options = communityRequestOptions(queryClient, proof.token, proof.signal)
-  const response = await apiFetch<CommunityThreadsRead>(`/api/community/channels/${channelId}/threads?include=parentMessage,firstMessage,tags,participants&archived=false`, options)
+  const response = await webSdk.channels.listThreads<CommunityThreadsRead>(
+    channelId, { include: "parentMessage,firstMessage,tags,participants", archived: false }, options,
+  )
   assertCommunityLiveSnapshotTokenCurrent(queryClient, proof.token, proof.signal)
   return normalizeThreadResources(channelId, response)
 }
@@ -118,9 +119,9 @@ export function useThreads(channelId: string | null, requested = true): UseQuery
 export const forumTagsQueryFn = (channelId: string, queryClient: QueryClient) =>
   async ({ signal }: { signal?: AbortSignal } = {}): Promise<ForumTagsSnapshot> => {
     const token = captureCommunityLiveSnapshotToken(queryClient, channelId)
-    const data = forumTagsReadSchema.parse(await apiFetchCommunity<unknown>(
-      `/api/community/channels/${channelId}/messages/tags`, signal ? { signal } : undefined, token,
-    ))
+    const data = forumTagsReadSchema.parse(
+      await loadCommunityRequest((o) => webSdk.channels.listMessageTags(channelId, o), token, signal),
+    )
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
     return { ...data, observed: true }
   }
@@ -154,9 +155,8 @@ const EMPTY_PIN_IDS: string[] = []
 export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>
   async ({ signal }: { signal?: AbortSignal } = {}): Promise<PinsWindowResponse> => {
     const publicationToken = captureCommunityLiveSnapshotToken(queryClient, channelId)
-    const data = await apiFetchCommunity<PinsResponse>(
-      `/api/community/channels/${channelId}/pins`,
-      signal ? { signal } : undefined, publicationToken,
+    const data = await loadCommunityRequest(
+      (o) => webSdk.channels.listPins<PinsResponse>(channelId, o), publicationToken, signal,
     )
     await publishCommunityResourceBundle(queryClient, data.resources, { token: publicationToken, signal }, data.pins.map(row => ({ id: row.id, channelId })))
     queryClient.removeQueries({ queryKey: communityKeys.pinnedIdsSeed(channelId), exact: true })

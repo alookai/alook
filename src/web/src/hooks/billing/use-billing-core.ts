@@ -7,6 +7,7 @@ import { isTauri } from "@alook/shared/mode"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { readTauriOpenUrl } from "@/lib/external-link"
 import { isAbortError } from "@/lib/errors"
+import { webSdk } from "@/lib/alook-sdk"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
@@ -28,7 +29,10 @@ type BillingAction =
 
 export type BillingOriginCapture = {
   assert: () => void
-  request: <T>(path: string, options?: ApiRequestOptions) => Promise<T>
+  run: <T>(
+    load: (options: ApiRequestOptions) => Promise<T>,
+    options?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+  ) => Promise<T>
 }
 
 export type BillingOriginAdapter = {
@@ -113,7 +117,7 @@ export function useBillingCore(
     subscribed: enabled,
     queryFn: async ({ signal }) => {
       const original = capture()
-      const summary = parseBillingSummary(await original.request<unknown>("/api/community/billing", { signal }))
+      const summary = parseBillingSummary(await original.run((o) => webSdk.billing.getSummary(o), { signal }))
       original.assert()
       return { ...summary, ...({ observed: true } satisfies DisplayReadProof) }
     },
@@ -207,13 +211,13 @@ export function useBillingCore(
     retry: false,
     mutationFn: async ({ action, original }: { action: BillingAction; original: Original }) => {
       original.assertView()
-      const requestRedirect = () => original.request<unknown>(`/api/community/billing/${action.kind}`, {
-        method: "POST",
-        assertActive: original.assertView,
-        ...(action.priceId
-          ? { body: JSON.stringify({ priceId: action.priceId, ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}) }) }
-          : {}),
-      })
+      const body = action.priceId ? {
+        priceId: action.priceId,
+        ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}),
+      } : undefined
+      const requestRedirect = () => original.run(
+        (o) => webSdk.billing.createSession(action.kind, body, o), { assertActive: original.assertView },
+      )
       const raw = action.kind === "portal"
         ? await measureAnalyticsOperation("billing.portal", requestRedirect, { surface: action.priceId ? "change_plan" : "manage" })
         : await requestRedirect()
@@ -278,7 +282,9 @@ export function useBillingCore(
       original.assertView()
       const resource = qc.getQueryCache().find({ queryKey: key, exact: true })
       const before = resource?.state.data
-      const summary = parseBillingSummary(await original.request<unknown>("/api/community/billing/cancel-change", { method: "POST", assertActive: original.assertView }))
+      const summary = parseBillingSummary(
+        await original.run((o) => webSdk.billing.cancelChange(o), { assertActive: original.assertView }),
+      )
       original.assert()
       if (resource && qc.getQueryCache().find({ queryKey: key, exact: true }) === resource) {
         qc.setQueryData(key, (current: unknown) => (current === before ? { ...summary, observed: false } : current))

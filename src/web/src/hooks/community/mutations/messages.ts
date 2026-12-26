@@ -255,12 +255,17 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
         origin.assert(token); (assertCommand ?? assertActive)?.()
         const result = await measureAnalyticsOperation(
           args.analyticsOperation ?? "message.send",
-          () => origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
-            method: "POST", signal, assertActive: assertCommand ?? assertActive,
-            body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,
+          () => origin.runWith(
+            token,
+            (options) => webSdk.messages.send<SendMessageResult>(scope.id, {
+              content,
+              replyToId: replyTo?.id ?? replyToId,
               mentionType: args.mentionType,
-              attachments: attachments?.map((attachment) => attachment.id), nonce }),
-          }),
+              attachments: attachments?.map((attachment) => attachment.id),
+              nonce,
+            }, options),
+            { signal, assertActive: assertCommand ?? assertActive },
+          ),
           { surface: scope.kind },
         )
         await publishPostedChannelMessage(queryClient, origin, token, scope.id, nonce ?? "", result, {
@@ -373,19 +378,11 @@ export function useSubmitInboxDecisionCard() {
       origin.assert(original)
       const result = await measureAnalyticsOperation(
         "decision_card.respond",
-        () => origin.request<SendMessageResult>(
-          original,
-          `/api/community/channels/${channelId}/messages`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              content,
-              replyToId: messageId,
-              nonce,
-              preserveReadState: true,
-            }),
-          },
-        ),
+        () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(
+          channelId,
+          { content, replyToId: messageId, nonce, preserveReadState: true },
+          options,
+        )),
         { surface: "inbox" },
       )
       await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)
@@ -488,7 +485,6 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         origin.assert(original)
         let uploadedIds: string[] | undefined
         if (attachments && attachments.length > 0) {
-          const uploadPath = `/api/community/channels/${encodeURIComponent(channelId)}/attachments`
           const uploads = await Promise.all(
             attachments.map((attachment) => (
               measureAnalyticsOperation(
@@ -501,7 +497,10 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
                     height: attachment.height,
                     ...(attachment.displayMode != null ? { displayMode: attachment.displayMode } : {}),
                   },
-                  (body) => origin.request<UploadFileResult>(original, uploadPath, { method: "POST", body }),
+                  (body) => origin.runWith(
+                    original,
+                    (options) => webSdk.channels.uploadAttachment<UploadFileResult>(channelId, body, options),
+                  ),
                 ),
                 { surface: "inbox" },
               )
@@ -512,20 +511,13 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         }
         const result = await measureAnalyticsOperation(
           "message.send",
-          () => origin.request<SendMessageResult>(
-            original,
-            `/api/community/channels/${encodeURIComponent(channelId)}/messages`,
-            {
-              method: "POST",
-              body: JSON.stringify({
-                content,
-                nonce,
-                ...(replyToId ? { replyToId } : {}),
-                ...(mentionType ? { mentionType } : {}),
-                ...(uploadedIds ? { attachments: uploadedIds } : {}),
-              }),
-            },
-          ),
+          () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(channelId, {
+            content,
+            nonce,
+            ...(replyToId ? { replyToId } : {}),
+            ...(mentionType ? { mentionType } : {}),
+            ...(uploadedIds ? { attachments: uploadedIds } : {}),
+          }, options)),
           { surface: "inbox" },
         )
         await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)
@@ -686,11 +678,13 @@ export function useCreateThread() {
       await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload()])
       origin.assert(token); args.assertActive?.()
       const body = args.messageId
-        ? { type: "thread", messageId: args.messageId, name: args.name }
-        : { type: "thread", parentChannelId: args.channelId, name: args.name }
-      const data = await origin.request<CreateThreadResult>(token, "/api/community/channels", {
-        method: "POST", signal: args.assertActive?.signal, assertActive: args.assertActive, body: JSON.stringify(body),
-      })
+        ? { type: "thread" as const, messageId: args.messageId, name: args.name }
+        : { type: "thread" as const, parentChannelId: args.channelId, name: args.name }
+      const data = await origin.runWith(
+        token,
+        (options) => webSdk.channels.create<CreateThreadResult>(body, options),
+        { signal: args.assertActive?.signal, assertActive: args.assertActive },
+      )
       origin.assert(token); args.assertActive?.()
       const channel = CommunityChannelResourceSchema.parse(data)
       if (
@@ -872,11 +866,7 @@ export function useDeleteMessage() {
     mutationFn: async ({ input, original }) => {
       origin.assert(original)
       input.assertActive?.()
-      await origin.request<void>(
-        original,
-        `/api/community/messages/${input.messageId}`,
-        { method: "DELETE" },
-      )
+      await origin.runWith(original, (options) => webSdk.messages.delete(input.messageId, options))
     },
     onSuccess: (_data, { input, original }) => {
       try { origin.assert(original) } catch { return }

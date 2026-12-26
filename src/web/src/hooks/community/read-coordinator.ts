@@ -5,7 +5,8 @@ import type { z } from "zod"
 import { createStore } from "@tanstack/react-store"
 import type { Mutation, QueryClient } from "@tanstack/react-query"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
@@ -353,9 +354,7 @@ class ReadCoordinator {
   }
 
   private sendRead(target: ReadTarget, request: ApiRequestOptions) {
-    return apiFetch<ReadMutationResponse>("/api/community/channels/" + encodeURIComponent(target.channelId) + "/read", {
-      ...request, method: "PUT", body: JSON.stringify({ lastReadMessageId: target.messageId }),
-    })
+    return webSdk.channels.advanceRead<ReadMutationResponse>(target.channelId, target.messageId, request)
   }
 
   waitForInFlightOwnReadIfContiguous(targetRevision: number): Promise<void> | null {

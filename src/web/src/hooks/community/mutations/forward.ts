@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { CommunityMessageResource } from "@alook/shared"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { resolveMessageConversationType } from "./messages"
 import { captureFirstHumanMessage } from "@/lib/product-analytics"
@@ -46,21 +47,20 @@ export function useForwardMessages() {
     }) => {
       origin.assert(original)
       assertActive?.()
-      const result = await origin.request<ForwardMessagesResult>(
+      const result = await origin.runWith(
         original,
-        "/api/community/messages/forward",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            sourceChannelId,
-            messageIds,
-            targetChannelId,
-            ...(comment?.trim() ? { comment: comment.trim() } : {}),
-            nonce,
-          }),
-          signal: assertActive?.signal,
-          assertActive,
-        },
+        (options) =>
+          webSdk.messages.forward<ForwardMessagesResult>(
+            {
+              sourceChannelId,
+              messageIds,
+              targetChannelId,
+              ...(comment?.trim() ? { comment: comment.trim() } : {}),
+              nonce,
+            },
+            options,
+          ),
+        { signal: assertActive?.signal, assertActive },
       )
       origin.assert(original)
       captureFirstHumanMessage(

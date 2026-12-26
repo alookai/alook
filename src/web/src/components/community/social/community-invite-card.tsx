@@ -4,7 +4,7 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useUiHandlers } from "@/stores/community"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { ServerIcon } from "../server-icon"
 import { communityKeys } from "@/lib/query-keys"
@@ -61,7 +61,8 @@ export function CommunityInviteCard({
       const auxiliaryReadEpoch = await original.registry?.captureAuxiliaryReadEpoch()
       assert()
       try {
-        const data = inviteInfoReadSchema.parse(await apiFetch<unknown>(`/api/community/invites/${encodeURIComponent(token)}/info`, communityRequestOptions(client, original, signal, assert)))
+        const raw = await webSdk.invites.getInfo(token, communityRequestOptions(client, original, signal, assert))
+        const data = inviteInfoReadSchema.parse(raw)
         assert()
         return { ...data, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
       } catch (error) {

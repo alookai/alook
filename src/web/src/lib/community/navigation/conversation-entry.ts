@@ -1,10 +1,17 @@
 import { completeCommunityPublication } from "@/lib/community-db/sync"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { isFailedMessageRepair, isMessageWindowRetained, reconcileConversationLanding } from "@/lib/community/messages/message-reconcile"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { hashKey, notifyManager, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, CommunityConversationEntryReadSchema, type CommunityChannelResource, type CommunityConversationEntryRead, type CommunityMessageResource, type CommunityMessageResources, type CommunityReadStateResource } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import type { MessagesListQuery } from "@alook/sdk"
+import {
+  CommunityConversationEntryReadSchema,
+  type CommunityChannelResource,
+  type CommunityConversationEntryRead,
+  type CommunityMessageResource,
+  type CommunityMessageResources,
+  type CommunityReadStateResource,
+} from "@alook/shared"
+import { webSdk } from "@/lib/alook-sdk"
 import { observeDesktopOnboardingSetupReplyMessages } from "@/lib/community/desktop-onboarding"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
@@ -634,19 +641,22 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         assertCommunityLiveSnapshotTokenCurrent(client, token, signal)
         if (!original || client.getQueryCache().get(original.queryHash) !== original) throw new DOMException("Replaced conversation entry", "AbortError")
       }
-      const search = new URLSearchParams({ entry: "1" })
-      if (target.anchorMessageId) search.set("anchor", target.anchorMessageId)
-      else if (target.anchorSeq != null) search.set("anchorSeq", String(target.anchorSeq))
-      else if (target.preferTail !== false) search.set("window", "tail")
-      if (target.newAfterSeq != null) search.set("newAfterSeq", String(target.newAfterSeq))
-      if (target.tag) search.set("tag", target.tag)
-      search.set("includeRefs", "1")
+      const query: MessagesListQuery = { entry: "1" }
+      if (target.anchorMessageId) query.anchor = target.anchorMessageId
+      else if (target.anchorSeq != null) query.anchorSeq = target.anchorSeq
+      else if (target.preferTail !== false) query.window = "tail"
+      if (target.newAfterSeq != null) query.newAfterSeq = target.newAfterSeq
+      if (target.tag) query.tag = target.tag
+      query.includeRefs = "1"
       if (original) inFlightEntryCutoffs.set(original, target.newAfterSeq ?? null)
       try {
-        const entry = await withConversationReadDeadline(signal, (readSignal) => apiFetch<CommunityConversationEntryRead>(
-          `/api/community/channels/${encodeURIComponent(target.channelId)}/messages?${search}`,
-          { ...communityRequestOptions(client, token, readSignal, assert), headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } },
-        ))
+        const entry = await withConversationReadDeadline(signal, (readSignal) =>
+          webSdk.messages.list<CommunityConversationEntryRead>(
+            target.channelId,
+            query,
+            communityRequestOptions(client, token, readSignal, assert),
+          ),
+        )
         assert()
         const publication = await publishConversationEntryResult(client, target, entry, { token, signal })
         const resource = publication.resource

@@ -1,14 +1,20 @@
 import { QueryClient } from "@tanstack/react-query"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { handleScheduleChanged } from "@/lib/community/ws/schedule-events"
 import { communityKeys } from "@/lib/query-keys"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { messageResourceFixture, singleMessageReadFixture } from "@/test/community-resource-fixtures"
 import {
   formatScheduleRecurrence,
   mapScheduleListResponse,
   presentScheduleBoundMessage,
+  scheduleSourceMessageQueryOptions,
   type ScheduleListResponseDto,
 } from "./schedule"
+
+const apiFetchMock = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetchMock(...args) }))
+beforeEach(() => { apiFetchMock.mockReset() })
 
 describe("schedule client mapping", () => {
   it("formats recurring rules into readable summaries", () => {
@@ -162,5 +168,20 @@ describe("schedule client mapping", () => {
     expect(presented.authorName).toBe("Gus")
     expect(presented.content).toBe("Yes! Include blockers and open PRs.")
     expect("replyTo" in presented).toBe(false)
+  })
+
+  it("loads schedule source message via anchorSeq list or direct message get", async () => {
+    const { client } = await createCommunityQueryOwner()
+    const msg = messageResourceFixture({ id: "msg_7", channelId: "ch_1", seq: 7, content: "Hello" })
+    apiFetchMock.mockResolvedValueOnce({ messages: [msg], profiles: singleMessageReadFixture(msg).profiles })
+    const bySeq = await client.query(
+      scheduleSourceMessageQueryOptions({ messageId: "msg_7", channelId: "ch_1", seq: 7 }),
+    )
+    expect(bySeq.content).toBe("Hello")
+    expect(apiFetchMock.mock.calls[0]?.[0]).toBe("/api/community/channels/ch_1/messages?anchorSeq=7&limit=1")
+    apiFetchMock.mockResolvedValueOnce(singleMessageReadFixture(msg))
+    const byId = await client.query(scheduleSourceMessageQueryOptions("msg_7"))
+    expect(byId.id).toBe("msg_7")
+    expect(apiFetchMock.mock.calls[1]?.[0]).toBe("/api/community/messages/msg_7")
   })
 })

@@ -1,7 +1,6 @@
 import { z } from "zod"
 import type { AlookDocPageKind, AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { normalizeAllowedOrigin } from "./open-artifact-policy"
@@ -169,15 +168,7 @@ export async function fetchPageViewerToken(
   pageId: string,
   options?: { signal?: AbortSignal; sourceMessageId?: string },
 ): Promise<PageViewerTokenResponse> {
-  const sourceMessageId = options?.sourceMessageId?.trim()
-  const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/viewer-token`,
-    {
-      method: "POST",
-      ...(sourceMessageId ? { body: JSON.stringify({ sourceMessageId }) } : {}),
-      signal: options?.signal,
-    },
-  )
+  const data = await webSdk.pages.getViewerToken(pageId, options?.sourceMessageId, { signal: options?.signal })
   return PageViewerTokenResponseSchema.parse(data)
 }
 
@@ -185,10 +176,7 @@ export async function fetchPageShareState(
   pageId: string,
   options?: { signal?: AbortSignal },
 ): Promise<PageShareState> {
-  const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/share`,
-    { method: "GET", signal: options?.signal },
-  )
+  const data = await webSdk.pages.getShare(pageId, { signal: options?.signal })
   return PageShareStateSchema.parse(data)
 }
 
@@ -197,14 +185,7 @@ export async function updatePageShareState(
   publicAccess: boolean,
   options?: { signal?: AbortSignal },
 ): Promise<PageShareState> {
-  const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/share`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ publicAccess }),
-      signal: options?.signal,
-    },
-  )
+  const data = await webSdk.pages.updateShare(pageId, publicAccess, { signal: options?.signal })
   return PageShareStateSchema.parse(data)
 }
 
@@ -274,9 +255,10 @@ export async function fetchDocContent(
     ? { "If-None-Match": etag.startsWith('"') || etag.startsWith('W/"') ? etag : `"${etag}"` }
     : undefined
   try {
-    const data = await apiFetch<unknown>(
-      `/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(options?.sourceMessageId)}`,
-      { method: "GET", ...(headers ? { headers } : {}), signal: options?.signal },
+    const data = await webSdk.pages.getDoc(
+      pageId,
+      options?.sourceMessageId,
+      { ...(headers ? { headers } : {}), signal: options?.signal },
     )
     return AlookDocPayloadSchema.parse(data)
   } catch (err) {
@@ -297,71 +279,42 @@ export async function saveDocContent(
   },
 ): Promise<AlookDocPayload> {
   const sourceMessageId = input.sourceMessageId?.trim()
-  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(sourceMessageId)}`, {
-    method: "PUT",
-    cache: "no-store",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
-    },
-    body: JSON.stringify({
+  const result = await webSdk.pages.saveDoc(
+    pageId,
+    {
       markdown: input.markdown,
       ...(input.title ? { title: input.title } : {}),
       ...(input.themeCss !== undefined ? { themeCss: input.themeCss } : {}),
       ifMatch: input.ifMatch,
-    }),
-    signal: input.signal,
-  })
-  const raw = await response.json().catch(() => null) as Record<string, unknown> | null
-  if (response.status === 409) {
-    const wrappedError = raw && typeof raw.error === "object" && raw.error !== null
-      ? raw.error as Record<string, unknown>
-      : null
-    const errorCode = typeof raw?.code === "string"
-      ? raw.code
-      : (typeof wrappedError?.code === "string" ? wrappedError.code : "")
-    if (errorCode === "DOC_ETAG_CONFLICT" || errorCode === "idempotency_conflict") {
-      const parsedSnapshot = AlookDocConflictSnapshotSchema.safeParse(raw?.current)
-      let currentSnapshot: AlookDocConflictSnapshot | undefined = parsedSnapshot.success
-        ? parsedSnapshot.data
-        : undefined
-      if (!currentSnapshot) {
-        try {
-          const latest = await fetchDocContent(pageId, {
-            signal: input.signal,
-            sourceMessageId,
-          })
-          currentSnapshot = {
-            title: latest.title,
-            markdown: latest.markdown,
-            ...(latest.themeCss ? { themeCss: latest.themeCss } : {}),
-            ...(latest.doc ? { doc: latest.doc } : {}),
-            ...(latest.headings ? { headings: latest.headings } : {}),
-            etag: latest.etag,
-            updatedAt: latest.updatedAt,
-            ...(latest.updatedBy ? { updatedBy: latest.updatedBy } : {}),
-          }
-        } catch {
-          currentSnapshot = undefined
+    },
+    sourceMessageId,
+    { signal: input.signal },
+  )
+  if (!result.ok) {
+    const parsedSnapshot = AlookDocConflictSnapshotSchema.safeParse(result.current)
+    let currentSnapshot: AlookDocConflictSnapshot | undefined = parsedSnapshot.success
+      ? parsedSnapshot.data
+      : undefined
+    if (!currentSnapshot) {
+      try {
+        const latest = await fetchDocContent(pageId, { signal: input.signal, sourceMessageId })
+        currentSnapshot = {
+          title: latest.title,
+          markdown: latest.markdown,
+          ...(latest.themeCss ? { themeCss: latest.themeCss } : {}),
+          ...(latest.doc ? { doc: latest.doc } : {}),
+          ...(latest.headings ? { headings: latest.headings } : {}),
+          etag: latest.etag,
+          updatedAt: latest.updatedAt,
+          ...(latest.updatedBy ? { updatedBy: latest.updatedBy } : {}),
         }
+      } catch {
+        currentSnapshot = undefined
       }
-      const message = typeof raw?.error === "string"
-        ? raw.error
-        : (typeof wrappedError?.message === "string" ? wrappedError.message : "Doc was modified by another writer")
-      throw new AlookDocConflictError(message, currentSnapshot)
     }
+    throw new AlookDocConflictError(result.message, currentSnapshot)
   }
-  if (!response.ok) {
-    const wrappedError = raw && typeof raw.error === "object" && raw.error !== null
-      ? raw.error as Record<string, unknown>
-      : null
-    const message = typeof raw?.error === "string"
-      ? raw.error
-      : (typeof wrappedError?.message === "string" ? wrappedError.message : `Failed to save doc (${response.status})`)
-    throw new ApiError(message, response.status)
-  }
-  return AlookDocPayloadSchema.parse(raw)
+  return AlookDocPayloadSchema.parse(result.data)
 }
 
 export async function uploadPageAsset(
@@ -369,22 +322,12 @@ export async function uploadPageAsset(
   file: Blob,
   options?: { sourceMessageId?: string; signal?: AbortSignal },
 ): Promise<z.infer<typeof UploadPageAssetResponseSchema>> {
-  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/assets${pageQuerySuffix(options?.sourceMessageId)}`, {
-    method: "POST",
-    cache: "no-store",
-    credentials: "include",
-    headers: {
-      "Content-Type": file.type || "application/octet-stream",
-      [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
-    },
-    body: file,
-    signal: options?.signal,
-  })
-  const raw = await response.json().catch(() => null) as Record<string, unknown> | null
-  if (!response.ok) {
-    const msg = typeof raw?.error === "string" ? raw.error : `Failed to upload image (${response.status})`
-    throw new ApiError(msg, response.status)
-  }
+  const raw = await webSdk.pages.uploadAsset(
+    pageId,
+    file,
+    options?.sourceMessageId,
+    { signal: options?.signal },
+  )
   return UploadPageAssetResponseSchema.parse(raw)
 }
 

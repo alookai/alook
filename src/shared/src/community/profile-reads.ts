@@ -57,6 +57,8 @@ const validatePage = (value: z.infer<typeof page>, ctx: z.RefinementCtx) => {
 }
 export const CommunityServerMembersReadSchema = page.extend({ total: z.number().int().nonnegative() }).superRefine(validatePage)
 export const CommunityServerMemberSearchReadSchema = page.superRefine(validatePage)
+export type CommunityServerMembersRead = z.infer<typeof CommunityServerMembersReadSchema>
+export type CommunityServerMemberSearchRead = z.infer<typeof CommunityServerMemberSearchReadSchema>
 
 export function parseCommunityServerMembersRead(value: unknown, serverId: string, viewerId: string, search: boolean): z.infer<typeof page> & { total?: number } {
   const result = (search ? CommunityServerMemberSearchReadSchema : CommunityServerMembersReadSchema).parse(value)

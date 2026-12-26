@@ -11,8 +11,9 @@ import {
   type QueryFunctionContext,
   type UseQueryResult,
 } from "@tanstack/react-query"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourcesSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
+import { CommunityMessageResourcesSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
 import { strippedProfileResourceSchema } from "@/lib/community-db/schema"
@@ -65,9 +66,8 @@ export const messageQueryFn = (
 ) => (context: QueryFunctionContext) => withConversationReadDeadline(context.signal, async readSignal => {
   if (context.client !== queryClient) throw new DOMException("Mismatched message query owner", "AbortError")
   const token = captureCommunityLiveSnapshotToken(queryClient, channelId)
-  const read = await apiFetchCommunity<CommunityMessageRead>(
-    `/api/community/messages/${messageId}`,
-    { signal: readSignal, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
+  const read = await loadCommunityRequest(
+    (o) => webSdk.messages.get<CommunityMessageRead>(messageId, o), token, readSignal,
   )
   const message = read.message
   const publishChannelId = message.channelId ?? channelId
@@ -119,9 +119,9 @@ export async function prefetchCommunityLatestMessage(queryClient: QueryClient, c
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey }).retry),
     networkMode: "always",
     queryFn: ({ signal }) => withConversationReadDeadline(signal, async (readSignal) => {
-      const page = await apiFetchCommunity<MessagesReadPage>(
-        `/api/community/channels/${channelId}/messages?limit=1`,
-        { signal: readSignal, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
+      const page = await loadCommunityRequest(
+        (o) => webSdk.messages.list<MessagesReadPage>(channelId, { limit: 1 }, o),
+        token, readSignal,
       )
       await publishCommunityMessages(queryClient, { channelId, messages: page.messages, relatedMessages: page.relatedMessages, profiles: page.profiles, proof: { token, signal: readSignal } })
       return page.messages[0]?.id ?? null

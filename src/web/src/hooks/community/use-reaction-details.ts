@@ -1,11 +1,11 @@
 "use client"
-import { apiFetchProfiles } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { parseCommunityReactionDetailsRead, type CommunityReactionDetailsRead, type CommunityReactionActorProfile } from "@alook/shared"
 import { createStore } from "@tanstack/react-store"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
 
 
@@ -38,10 +38,14 @@ const loadReactionDetails = async (queryClient: QueryClient, messageId: string, 
   const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
   assert()
   try {
-    const data = await apiFetchProfiles<ReactionDetailsEnvelope>(
-      `/api/community/messages/${messageId}/reactions`,
-      (data) => { assert(); return parseCommunityReactionDetailsRead(data, messageId, scope).actors.flatMap((actor) => actor.profile ? [communityUserProfilePatch(actor.userId, actor.profile)] : []) },
-      communityRequestOptions(queryClient, original, signal, assert), original.registry, original,
+    const data = await loadAndSeedProfiles<ReactionDetailsEnvelope>(
+      (o) => webSdk.messages.getReactions<ReactionDetailsEnvelope>(messageId, o),
+      (payload) => {
+        assert()
+        return parseCommunityReactionDetailsRead(payload, messageId, scope)
+          .actors.flatMap((actor) => (actor.profile ? [communityUserProfilePatch(actor.userId, actor.profile)] : []))
+      },
+      original.registry, signal, original, assert,
     )
     assert()
     return { messageId: data.messageId, scope: data.scope, actors: data.actors.map((actor) => ({ userId: actor.userId, profilePresent: !!actor.profile })),

@@ -5,6 +5,7 @@ import {
   type Options as ModernScreenshotOptions,
 } from "modern-screenshot"
 import { renderFaceSvg } from "@/lib/avatar/face"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import { BRAND_CJK_FONT_FAMILY, matchesUnicodeRange } from "@/lib/brand-cjk-font"
 import { syncShareStickerFrame } from "./share-sticker-frame"
 
@@ -264,24 +265,22 @@ function isOptionalMarkdownImage(image: HTMLImageElement): boolean {
   return imageKind(image) === "content" && image.getAttribute("data-streamdown") === "image"
 }
 
-function assetRequest(image: HTMLImageElement): { cacheKey: string; url: string; credentials: RequestCredentials } {
+function assetRequest(image: HTMLImageElement):
+  | { kind: "url"; cacheKey: string; url: string; credentials: RequestCredentials }
+  | { kind: "avatar"; cacheKey: string; identityId: string; credentials: RequestCredentials } {
   const source = imageSource(image)
   if (!source) throw new Error("Image source is missing")
-  if (source.startsWith("data:")) return { cacheKey: source, url: source, credentials: "omit" }
-
+  if (source.startsWith("data:")) return { kind: "url", cacheKey: source, url: source, credentials: "omit" }
   const sourceUrl = new URL(source, window.location.href)
   if (sourceUrl.origin === window.location.origin) {
-    return { cacheKey: sourceUrl.href, url: sourceUrl.href, credentials: "same-origin" }
+    return { kind: "url", cacheKey: sourceUrl.href, url: sourceUrl.href, credentials: "same-origin" }
   }
   if (imageKind(image) === "content") {
-    return { cacheKey: sourceUrl.href, url: sourceUrl.href, credentials: "omit" }
+    return { kind: "url", cacheKey: sourceUrl.href, url: sourceUrl.href, credentials: "omit" }
   }
-
-  const identityId = image.closest<HTMLElement>("[data-share-identity-id]")
-    ?.dataset.shareIdentityId
+  const identityId = image.closest<HTMLElement>("[data-share-identity-id]")?.dataset.shareIdentityId
   if (!identityId) throw new Error("External identity has no visible profile id")
-  const url = `/api/community/share-image/avatar/${encodeURIComponent(identityId)}`
-  return { cacheKey: `${url}:${sourceUrl.href}`, url, credentials: "same-origin" }
+  return { kind: "avatar", cacheKey: `avatar:${identityId}:${sourceUrl.href}`, identityId, credentials: "same-origin" }
 }
 
 function consumeAssetBytes(budget: ShareImageAssetBudget, byteLength: number): void {
@@ -899,15 +898,14 @@ async function resolveImage(
     if (cached) return await cached
     const pending = (async () => {
       const blob = await withDeadline("assets", timeoutMs, sessionSignal, async (fetchSignal) => {
-        if (request.url.startsWith("data:")) {
+        if (request.kind === "url" && request.url.startsWith("data:")) {
           consumeAssetBytes(budget, dataUrlByteLength(request.url))
           return dataUrlBlob(request.url, fetchSignal)
         }
-        const response = await fetchAsset(request.url, {
-          credentials: request.credentials,
-          redirect: "error",
-          signal: fetchSignal,
-        })
+        const fetchOpts = { credentials: request.credentials, redirect: "error" as const, signal: fetchSignal }
+        const response = request.kind === "avatar"
+          ? await webInternalTransport.fetchShareImageAvatar(request.identityId, fetchAsset, fetchOpts)
+          : await fetchAsset(request.url, fetchOpts)
         return readImageResponse(response, fetchSignal, budget)
       })
       return enqueueStaticize(() => withDeadline("assets", timeoutMs, sessionSignal, async (staticSignal) => {

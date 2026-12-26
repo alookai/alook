@@ -4,6 +4,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { COMMUNITY_BOT_ACTOR_HEADER, type CommunityCliChannelGroup } from "@alook/shared"
 import { extractRefServerHandle } from "@/lib/community/messages/channel-ref"
 import { communityKeys } from "@/lib/query-keys"
+import { webSdk } from "@/lib/alook-sdk"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { beginBotDirectoryRead, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
@@ -25,6 +27,7 @@ export function useBotMemberships(botId: string, open: boolean) {
   const queryKey = communityKeys.botMemberships(botId)
   const mutationKey = [...queryKey, "leave"]
   const pending = useIsMutating({ mutationKey }) > 0
+  const withBot = (o: ApiRequestOptions) => ({ ...o, headers: { ...o.headers, [COMMUNITY_BOT_ACTOR_HEADER]: botId } })
   type Data = BotReadProof & { servers: BotMembershipServer[]; groupDms: BotMembershipGroupDm[] }
   type LeaveIntent = { target: BotMembershipTarget; confirmation: Query; view: ReturnType<typeof source.capture> }
   const query = useQuery<Data>({
@@ -39,7 +42,10 @@ export function useBotMemberships(botId: string, open: boolean) {
       assert()
       let data: Memberships
       try {
-        data = await origin.fetch<Memberships>("/api/community/servers/channels", { signal: AbortSignal.any([signal, view.signal]), assertActive: assert, headers: { [COMMUNITY_BOT_ACTOR_HEADER]: botId } })
+        data = await origin.run(
+          (o) => webSdk.servers.listAllChannels<Memberships>(withBot(o)),
+          { signal: AbortSignal.any([signal, view.signal]), assertActive: assert },
+        )
         assert()
       } catch (error) {
         assert()
@@ -75,11 +81,12 @@ export function useBotMemberships(botId: string, open: boolean) {
       view()
       assertBotDirectoryCommandCurrent(client, confirmation)
       if (captureBotDirectoryCommand(client, queryKey) !== confirmation) throw new DOMException("Retired membership read", "AbortError")
-      const ref = encodeURIComponent(target.ref)
-      await origin.fetch<void>(target.kind === "server"
-        ? `/api/community/servers/resolve/leave?server=${ref}`
-        : `/api/community/channels/resolve/members/self?ref=${ref}`,
-      { method: target.kind === "server" ? "POST" : "DELETE", signal: view.signal, assertActive: view, headers: { [COMMUNITY_BOT_ACTOR_HEADER]: botId } })
+      await origin.run(
+        (o) => target.kind === "server"
+          ? webSdk.servers.leaveByRef(target.ref, withBot(o))
+          : webSdk.channels.leaveByRef(target.ref, withBot(o)),
+        { signal: view.signal, assertActive: view },
+      )
       view()
     },
     onSuccess: async (_, { target, confirmation, view }) => {

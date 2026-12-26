@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import type { CommunityMessageRead } from "@alook/shared"
 import type { ChannelMetadata } from "@/lib/community/channels/channel-metadata"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { retryConversationRead, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
@@ -43,15 +44,17 @@ export function MessageRoute({ messageId }: { messageId: string }) {
       }
       return withConversationReadDeadline(AbortSignal.any([signal, original.signal]), async (readSignal) => {
         assertCurrent()
-        const read = await apiFetchCommunity<CommunityMessageRead>(`/api/community/messages/${encodeURIComponent(messageId)}`,
-          { signal: readSignal, assertActive: assertCurrent }, account)
+        const read = await loadCommunityRequest(
+          (o) => webSdk.messages.get<CommunityMessageRead>(messageId, o), account, readSignal, assertCurrent,
+        )
         assertCurrent()
         const message = read.message
         if (message.id !== messageId || !message.channelId || !SAFE_ID.test(message.channelId)) throw new ApiError("Conversation unavailable", 404)
         const channel = captureCommunityLiveSnapshotToken(client, message.channelId)
         const assertChannel = () => { assertCurrent(); assertCommunityLiveSnapshotTokenCurrent(client, channel, readSignal) }
-        const metadata = await apiFetchCommunity<ChannelMetadata>(`/api/community/channels/${encodeURIComponent(message.channelId)}`,
-          { signal: readSignal, assertActive: assertChannel }, channel)
+        const metadata = await loadCommunityRequest(
+          (o) => webSdk.channels.get<ChannelMetadata>(message.channelId, o), channel, readSignal, assertChannel,
+        )
         assertChannel()
         if (metadata.id !== message.channelId || metadata.accessDecision?.canRead === false
           || metadata.archived && (metadata.type !== "thread" || !metadata.serverId || !metadata.parentChannelId

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityMessageReadSchema, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageReadSchema, type CommunityMessageResource } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
@@ -48,7 +48,7 @@ describe("background canonical message hydration", () => {
       prefetchCommunityLatestMessage(client, payload.channelId),
     ])
     expect(apiFetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/community/channels/channel-1/messages?limit=1"])
-    expect(new Headers(apiFetchMock.mock.calls[0][1].headers).get(COMMUNITY_CONTRACT_HEADER)).toBe(String(BUSINESS_SCHEMA_VERSION))
+    expect(apiFetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
     expect(registry.collections.messages.get(payload.id)).toMatchObject(payload)
     expect(client.getQueryData(communityKeys.channelLatestMessage(payload.channelId))).toBe(payload.id)
     expect(client.getQueryData(communityKeys.channelMessages(payload.channelId))).toBeUndefined()

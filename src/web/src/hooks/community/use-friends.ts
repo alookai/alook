@@ -7,7 +7,7 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { useQuery, keepPreviousData, type UseQueryResult } from "@tanstack/react-query"
 import { useMemo } from "react"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
@@ -56,18 +56,20 @@ export const friendsQueryFn = async (context: QueryFunctionContext) => {
   // bucket from its own sub-resource endpoint (friends/accepted · friends/blocked
   // · friends/pending) and compose the same triad. Same query key / cache grain
   // as before, so mutations still fire one invalidation.
-  const readBucket = <T extends { resources: CommunityResourceBundle; stale?: false } | { stale: true }>(path: string, schema: z.ZodType<T>) => loadAndSeedProfiles(
-    origin => apiFetch<unknown>(path, { ...origin, signal: context.signal }).then(data => schema.parse(data)),
-    data => {
+  const readBucket = <T extends { resources: CommunityResourceBundle; stale?: false } | { stale: true }>(
+    bucket: "accepted" | "blocked" | "pending", schema: z.ZodType<T>,
+  ) => loadAndSeedProfiles(
+    (o) => webSdk.friends.list(bucket, undefined, { ...o, signal: context.signal }).then((d) => schema.parse(d)),
+    (data) => {
       if (data.stale) throw new StaleReadError()
       if (data.resources.viewerId !== registry!.accountId) throw new Error("Friend profile account mismatch")
-      return data.resources.profiles.map(profile => communityUserProfilePatch(profile.id, profile))
+      return data.resources.profiles.map((profile) => communityUserProfilePatch(profile.id, profile))
     }, registry, context.signal, token,
   )
   const [acceptedData, blockedData, pendingData] = await Promise.all([
-    readBucket("/api/community/friends/accepted", CommunityAcceptedFriendsReadSchema),
-    readBucket("/api/community/friends/blocked", CommunityBlockedFriendsReadSchema),
-    readBucket("/api/community/friends/pending", CommunityPendingFriendsReadSchema),
+    readBucket("accepted", CommunityAcceptedFriendsReadSchema),
+    readBucket("blocked", CommunityBlockedFriendsReadSchema),
+    readBucket("pending", CommunityPendingFriendsReadSchema),
   ])
   if (acceptedData.stale || blockedData.stale || pendingData.stale) throw new StaleReadError()
   const rows = [
@@ -127,10 +129,8 @@ export type FriendsPresenceResponse = CommunityPresenceRead
 export const friendsPresenceQueryFn = (context: QueryFunctionContext) => {
   const registry = getCommunityDbRegistry(context.client)
   return loadAndSeedProfiles(
-    (origin) => apiFetch<unknown>(
-      "/api/community/friends/presence",
-      origin,
-    ).then(data => throwIfStale(CommunityPresenceReadSchema.parse(data))),
+    (origin) => webSdk.friends.getPresence(origin)
+      .then((data) => throwIfStale(CommunityPresenceReadSchema.parse(data))),
     data => presenceReadPatches(data, registry?.accountId),
     registry,
     context.signal,

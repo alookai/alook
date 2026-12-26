@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, type InfiniteData, type Query, type QueryKey, type QueryClient } from "@tanstack/react-query"
-import { apiFetch, toastApiError } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import { toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
@@ -67,13 +68,13 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     await registry.collections.serverMemberships.preload()
     const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
     assert()
-    const params = new URLSearchParams()
-    if (pageParam) params.set("cursor", pageParam)
-    if (search) params.set("q", search)
-    if (limit) params.set("limit", String(limit))
     const overlaySnapshot = registry.runtime.ws.actions.beginPresenceSnapshot()
-    const path = "/api/community/servers/" + serverId + "/members" + (search ? "/search" : "") + (params.size ? "?" + params : "")
-    const data = parseCommunityServerMembersRead(await apiFetch<unknown>(path, communityRequestOptions(client, token, signal, assert)), serverId, registry.accountId!, !!search)
+    const raw = await webSdk.servers.listMembers(
+      serverId,
+      { cursor: pageParam || undefined, q: search || undefined, limit: limit || undefined },
+      communityRequestOptions(client, token, signal, assert),
+    )
+    const data = parseCommunityServerMembersRead(raw, serverId, registry.accountId!, Boolean(search))
     assert()
     if (data.hasMore && !data.cursor) throw new Error("members page missing cursor")
     const patches = data.members.map((member) =>

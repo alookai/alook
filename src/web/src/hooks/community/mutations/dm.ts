@@ -35,12 +35,11 @@ export function useCreateOrGetDm() {
     mutationFn: async ({ userId, original, assertActive }) => {
       origin.assert(original); assertActive?.()
       const resources = queryClient.getQueryCache().findAll({ queryKey: communityKeys.dms() })
-      const result = await origin.request<CreateOrGetDmResult>(original, "/api/community/channels", {
-        method: "POST",
-        body: JSON.stringify({ type: "dm", userId }),
-        signal: assertActive?.signal,
-        assertActive,
-      })
+      const result = await origin.runWith(
+        original,
+        (options) => webSdk.channels.create<CreateOrGetDmResult>({ type: "dm", userId }, options),
+        { signal: assertActive?.signal, assertActive },
+      )
       origin.assert(original)
       for (const resource of resources) if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) void queryClient.invalidateQueries({ queryKey: resource.queryKey, exact: true }, { cancelRefetch: false })
       origin.assert(original)

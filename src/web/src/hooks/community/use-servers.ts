@@ -16,7 +16,7 @@ type UseQueryResult,
 import { useEffect, useMemo } from "react"
 import { createStore } from "@tanstack/store"
 import type { ServerRow } from "@/lib/community-db/schema"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { isServerOwner, type CommunityRole, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
@@ -73,7 +73,9 @@ export const serversQueryFn = async (
 ): Promise<ServersResponse> => {
   if (!context?.client) throw new DOMException("Missing server query owner", "AbortError")
   const token = captureCommunityLiveSnapshotToken(context.client)
-  const data = await apiFetch<{ servers: RawServerRow[] }>("/api/community/servers", communityRequestOptions(context.client, token, context.signal))
+  const data = await webSdk.servers.list<{ servers: RawServerRow[] }>(
+    communityRequestOptions(context.client, token, context.signal),
+  )
   const servers: NavigationServer[] = data.servers.map((s, position) => ({
     ...serverSchema.parse({
       id: s.id,
@@ -219,11 +221,10 @@ const serverQueryFn = (
 ) => async (): Promise<ServerDirectorySnapshot> => {
   const token = captureCommunityLiveSnapshotToken(queryClient)
   const options = communityRequestOptions(queryClient, token, signal)
-  const fetchResource = <T,>(path: string) => apiFetch<T>(path, options)
   const [server, categoryData, channelData] = await Promise.all([
     resolveServerIdentity(queryClient, serverId, signal),
-    fetchResource<{ categories: CommunityCategoryResource[] }>(`/api/community/servers/${serverId}/categories`),
-    fetchResource<{ channels: RawChannel[] }>(`/api/community/servers/${serverId}/channels`),
+    webSdk.servers.listCategories<{ categories: CommunityCategoryResource[] }>(serverId, options),
+    webSdk.servers.listChannels<{ channels: RawChannel[] }>(serverId, undefined, options),
   ])
   if (!server) throw new Error("server not found")
   return ServerDirectorySnapshotSchema.parse({

@@ -1,4 +1,8 @@
 import {
+  capturedOnMessage, capturedQueryClient, canonicalRegistry, cleanupCommunityWsHarness,
+  getCommunityApiFetchMock, messageCreate, mountHook, resetCommunityWsHarness, unreadBump,
+} from "../../../test/community-ws/test-harness"
+import {
   deriveCommunityDeliveryOperationId,
   encodeCommunityBrowserEventBatch,
   prepareCommunityDeliveryEvents,
@@ -9,7 +13,6 @@ import { captureCommunityLiveSnapshotToken, clearAttentionScopeOptimistically, p
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
-import { capturedOnMessage, capturedQueryClient, canonicalRegistry, cleanupCommunityWsHarness, getCommunityApiFetchMock, messageCreate, mountHook, resetCommunityWsHarness, unreadBump } from "../../../test/community-ws/test-harness"
 
 const at = "2026-10-27T00:00:00.000Z"
 function attention(seq: number, kind: "text" | "dm" | "child" = "text") {

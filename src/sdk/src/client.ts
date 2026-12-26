@@ -1,7 +1,17 @@
+import { createAutomationDomain } from "./domains/automation"
+import { createBillingDomain } from "./domains/billing"
 import { createBotsDomain } from "./domains/bots"
+import { createChannelsDomain } from "./domains/channels"
+import { createFriendsDomain } from "./domains/friends"
+import { createInvitesDomain } from "./domains/invites"
 import { createMachinesDomain } from "./domains/machines"
 import { createMeDomain } from "./domains/me"
+import { createMemesDomain } from "./domains/memes"
+import { createMessagesDomain } from "./domains/messages"
+import { createPagesDomain } from "./domains/pages"
 import { createScheduleDomain } from "./domains/schedule"
+import { createServersDomain } from "./domains/servers"
+import { createUsersDomain } from "./domains/users"
 import {
   cookieAuth,
   createAlookTransport,
@@ -29,6 +39,16 @@ export function createAlookClient(options: AlookClientOptions = {}) {
     bots: createBotsDomain(transport),
     machines: createMachinesDomain(transport),
     schedule: createScheduleDomain(transport),
+    servers: createServersDomain(transport),
+    channels: createChannelsDomain(transport),
+    messages: createMessagesDomain(transport),
+    friends: createFriendsDomain(transport),
+    users: createUsersDomain(transport),
+    pages: createPagesDomain(transport),
+    invites: createInvitesDomain(transport),
+    billing: createBillingDomain(transport),
+    memes: createMemesDomain(transport),
+    automation: createAutomationDomain(transport),
   }
 }
 

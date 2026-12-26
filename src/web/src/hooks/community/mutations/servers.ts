@@ -8,7 +8,7 @@ import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityServerRetirementKey } from "@/lib/community-db/message-access-scope"
 import { useQueryClient } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
@@ -33,12 +33,8 @@ export function useCreateServer() {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
   return useCommunityCommandMutation<CreateServerResult, Error, CreateServerArgs>(origin, {
-    mutationFn: async ({ name, original }) => {
-      return origin.request<CreateServerResult>(original, "/api/community/servers", {
-        method: "POST",
-        body: JSON.stringify({ name }),
-      })
-    },
+    mutationFn: async ({ name, original }) =>
+      origin.runWith(original, (options) => webSdk.servers.create<CreateServerResult>({ name }, options)),
     onSuccess: (_data, args) => {
 
       void queryClient.invalidateQueries({ queryKey: communityKeys.servers(), predicate: (query) => args.resources.includes(query) })
@@ -60,15 +56,16 @@ export function useJoinServer() {
         const segments = url.pathname.split("/").filter(Boolean)
         const inviteIdx = segments.indexOf("invite")
         if (inviteIdx !== -1 && segments[inviteIdx + 1]) {
-          token = segments[inviteIdx + 1]
+          try {
+            token = decodeURIComponent(segments[inviteIdx + 1])
+          } catch {
+            token = segments[inviteIdx + 1]
+          }
         }
       } catch {
         // Not a URL — raw token.
       }
-      return origin.request<JoinServerResult>(
-        original, `/api/community/invites/${token}/join`,
-        { method: "POST" },
-      )
+      return origin.runWith(original, (options) => webSdk.invites.join<JoinServerResult>(token, options))
     },
     onSuccess: (_data, args) => {
       void queryClient.invalidateQueries({ queryKey: communityKeys.servers(), predicate: (query) => args.resources.includes(query) })
@@ -111,7 +108,10 @@ export function useLeaveServer() {
       const token = beginCommunityCommandRevision(queryClient, original)
       const transaction = registry.dbClient.createTransaction({ mutationFn: async () => {
         try {
-          await apiFetch(`/api/community/servers/${args.serverId}/leave`, { method: "POST", ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)) })
+          await webSdk.servers.leave(
+            args.serverId,
+            communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)),
+          )
           origin.assert(token)
           await completeCommunityPublication(queryClient, () => publishCommunityServerMembershipRemoval(queryClient, args.serverId, { token, signal: undefined }))
         } catch (error) { origin.assert(token); throw error }
@@ -149,7 +149,10 @@ export function useDeleteServer(callbacks: DeleteServerCallbacks) {
       const token = beginCommunityCommandRevision(queryClient, original)
       const transaction = registry.dbClient.createTransaction({ mutationFn: async () => {
         try {
-          await apiFetch(`/api/community/servers/${args.serverId}`, { method: "DELETE", ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)) })
+          await webSdk.servers.delete(
+            args.serverId,
+            communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)),
+          )
           origin.assert(token)
           await completeCommunityPublication(queryClient, () => publishCommunityServerMembershipRemoval(queryClient, args.serverId, { token, signal: undefined }))
         } catch (error) { origin.assert(token); throw error }
@@ -207,18 +210,18 @@ export function useUpdateServer() {
       if (args.theme !== undefined) payload.theme = args.theme
       const persist = async () => {
         try {
-          const result = await apiFetch<{
+          const result = await webSdk.servers.update<{
             name?: string
             description?: string
             invitePolicy?: ServerPolicyScope
             privateChannelCreatePolicy?: ServerPolicyScope
             defaultNotificationLevel?: ServerDefaultNotificationLevel
             theme?: string | null
-          }>(`/api/community/servers/${args.serverId}`, {
-            method: "PATCH",
-            body: JSON.stringify(payload),
-            ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
-          })
+          }>(
+            args.serverId,
+            payload,
+            communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
+          )
           origin.assert(original)
           const confirmed = {
             ...(result.name !== undefined ? { name: result.name } : {}),
@@ -274,13 +277,10 @@ export function useTransferServerOwnership() {
       await registry?.ready
       origin.assert(original)
       const token = beginCommunityCommandRevision(queryClient, original)
-      const result = await apiFetch<TransferServerOwnershipResponse>(
-        `/api/community/servers/${args.serverId}/transfer-ownership`,
-        {
-          method: "POST",
-          body: JSON.stringify({ targetUserId: args.targetUserId }),
-          ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
-        },
+      const result = await webSdk.servers.transferOwnership<TransferServerOwnershipResponse>(
+        args.serverId,
+        args.targetUserId,
+        communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
       )
       origin.assert(original)
       await completeCommunityPublication(queryClient, () => {
@@ -332,10 +332,11 @@ export function useUploadServerIcon() {
       const formData = new FormData()
       formData.append("file", file)
       try {
-        const result = await apiFetch<UploadServerIconResult>(`/api/community/servers/${serverId}/icon`, {
-          method: "POST", body: formData,
-          ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)),
-        })
+        const result = await webSdk.servers.uploadIcon<UploadServerIconResult>(
+          serverId,
+          formData,
+          communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)),
+        )
         origin.assert(token)
         await completeCommunityPublication(queryClient, () => publishCommunityServerFields(queryClient, serverId, { icon: result.url }, { token, signal: undefined }))
         return result

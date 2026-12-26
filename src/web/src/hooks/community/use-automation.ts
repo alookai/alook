@@ -5,10 +5,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
 import type { AutomationAccessCodeCreate, AutomationAccessCodeUpdate, AutomationAccessCodeCreateResponse } from "@alook/shared"
 import { AccessCodeDisplaySchema } from "@/lib/community/navigation/display-window-persistence"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 
-const path = "/api/community/automation/access-codes"
 type Command = { kind: "create"; data: AutomationAccessCodeCreate } | { kind: "update"; id: string; data: AutomationAccessCodeUpdate } | { kind: "delete"; id: string }
 
 export function useAutomation(userId: string) {
@@ -27,7 +27,9 @@ export function useAutomation(userId: string) {
       }
       const auxiliaryReadEpoch = await origin.registry!.captureAuxiliaryReadEpoch()
       assert()
-      const data = AccessCodeDisplaySchema.parse(await origin.request(original, path, { signal, assertActive: assert }))
+      const data = AccessCodeDisplaySchema.parse(
+        await origin.runWith(original, (o) => webSdk.automation.listAccessCodes(o), { signal, assertActive: assert }),
+      )
       assert()
       return { ...data, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
     },
@@ -73,12 +75,15 @@ export function useAutomation(userId: string) {
       assert()
       if (action.kind !== "create" && !isCurrentRead(action.id)) throw new DOMException("Access-code read is not confirmed", "AbortError")
       const resource = client.getQueryCache().find({ queryKey, exact: true }), baseline = resource?.state.dataUpdateCount
-      const result = await origin.request<AutomationAccessCodeCreateResponse | undefined>(token,
-        action.kind === "create" ? path : `${path}/${encodeURIComponent(action.id)}`, {
-          method: action.kind === "create" ? "POST" : action.kind === "update" ? "PATCH" : "DELETE",
-          ...(action.kind === "delete" ? {} : { body: JSON.stringify(action.data) }),
-          signal: assert.signal, assertActive: assert,
-        })
+      const result = await origin.runWith<AutomationAccessCodeCreateResponse | undefined>(
+        token,
+        (o) => action.kind === "create"
+          ? webSdk.automation.createAccessCode<AutomationAccessCodeCreateResponse>(action.data, o)
+          : action.kind === "update"
+            ? webSdk.automation.updateAccessCode<AutomationAccessCodeCreateResponse>(action.id, action.data, o)
+            : webSdk.automation.deleteAccessCode(action.id, o).then(() => undefined),
+        { signal: assert.signal, assertActive: assert },
+      )
       assert()
       if (resource && client.getQueryCache().find({ queryKey, exact: true }) === resource) await client.cancelQueries({ queryKey, exact: true })
       assert()

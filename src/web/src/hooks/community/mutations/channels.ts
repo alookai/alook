@@ -8,7 +8,7 @@ import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { useQueryClient } from "@tanstack/react-query"
 import { nanoid } from "nanoid"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import {
   retireCommunityChannelReading, publishCommunityChannelPatch, publishCommunityChannelFields, publishCommunityCategoryFields,
@@ -131,19 +131,20 @@ export function useCreateChannel() {
           position, archived: false, muted: false, tags: [], pending: true, lastMessageAt: null }
         db.collections.channels.insert(pending)
       }, async (proof, options) => {
-        const result = await apiFetch<CreateChannelResult>("/api/community/channels", {
-          method: "POST",
-          body: JSON.stringify({
+        const result = await webSdk.channels.create<CreateChannelResult>(
+          {
             type: args.type,
             serverId: args.serverId,
             categoryId,
             name: args.name,
             ...(args.postingPolicy ? { postingPolicy: args.postingPolicy } : {}),
             ...(args.botDefaultPermission ? { botDefaultPermission: args.botDefaultPermission } : {}),
-            ...(args.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: args.defaultNotificationLevel } : {}),
-          }),
-          ...options,
-        })
+            ...(args.defaultNotificationLevel !== undefined
+              ? { defaultNotificationLevel: args.defaultNotificationLevel }
+              : {}),
+          },
+          options,
+        )
         origin.assert(proof.token)
         const channel = CommunityChannelResourceSchema.parse(result.channel)
         if (channel.serverId !== args.serverId || channel.type !== args.type || channel.categoryId !== categoryId) throw new Error("Created channel scope mismatch")
@@ -197,11 +198,8 @@ export function useRenameChannel() {
       if (args.defaultNotificationLevel !== undefined) payload.defaultNotificationLevel = args.defaultNotificationLevel
       const persist = async () => {
         try {
-          const result = await apiFetch<RenameChannelResult>(`/api/community/channels/${args.channelId}`, {
-            method: "PATCH",
-            body: JSON.stringify(payload),
-            ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
-          })
+          const opts = communityRequestOptions(queryClient, token, undefined, () => origin.assert(original))
+          const result = await webSdk.channels.update<RenameChannelResult>(args.channelId, payload, opts)
           origin.assert(original)
           const confirmedDefaultNotif = result.defaultNotificationLevel !== undefined
             ? result.defaultNotificationLevel
@@ -278,7 +276,7 @@ export function useDeleteChannel() {
     }, async (proof, options) => {
       await measureAnalyticsOperation(
         "channel.delete",
-        () => apiFetch(`/api/community/channels/${args.channelId}`, { method: "DELETE", ...options }),
+        () => webSdk.channels.delete(args.channelId, options),
         { surface: args.serverId === null ? "dm_sidechat" : "server_channel" },
       )
       origin.assert(proof.token)
@@ -317,7 +315,9 @@ export function useCreateCategory() {
         pending = { id, serverId: args.serverId, name: args.name.trim(), position, private: args.private === true, creatorId: db.accountId, pending: true }
         db.collections.categories.insert(pending)
       }, async (proof, options) => {
-        const result = await apiFetch<CreateCategoryResult>(`/api/community/servers/${args.serverId}/categories`, { method: "POST", body: JSON.stringify({ name: args.name, private: args.private }), ...options })
+        const result = await webSdk.servers.createCategory<CreateCategoryResult>(
+          args.serverId, { name: args.name, private: args.private }, options,
+        )
         origin.assert(proof.token)
         const category = CommunityCategoryResourceSchema.parse(result.category)
         if (category.serverId !== args.serverId) throw new Error("Created category scope mismatch")
@@ -343,7 +343,9 @@ export function useUpdateCategory() {
     mutationFn: (args) => persistTreeChange(origin, queryClient, args, (db) => {
       if (args.name !== undefined && db.collections.categories.has(args.categoryId)) db.collections.categories.update(args.categoryId, (row) => { row.name = args.name!.trim() })
     }, async (proof, options) => {
-      const result = await apiFetch<{ name?: string }>(`/api/community/servers/${args.serverId}/categories/${args.categoryId}`, { method: "PATCH", body: JSON.stringify({ name: args.name }), ...options })
+      const result = await webSdk.servers.updateCategory<{ name?: string }>(
+        args.serverId, args.categoryId, { name: args.name }, options,
+      )
       origin.assert(proof.token)
       if (args.name !== undefined) await completeCommunityPublication(queryClient, () => publishCommunityCategoryFields(queryClient, args.categoryId, { name: result?.name ?? args.name!.trim() }, proof))
     }),
@@ -360,7 +362,7 @@ export function useDeleteCategory() {
     mutationFn: (args) => persistTreeChange(origin, queryClient, args, (db) => {
       if (db.collections.categories.has(args.categoryId)) db.collections.categories.delete(args.categoryId)
     }, async (proof, options) => {
-      await apiFetch(`/api/community/servers/${args.serverId}/categories/${args.categoryId}`, { method: "DELETE", ...options })
+      await webSdk.servers.deleteCategory(args.serverId, args.categoryId, options)
       origin.assert(proof.token)
       await completeCommunityPublication(queryClient, () => publishCommunityDeletedCategory(queryClient, args.categoryId, proof))
     }),
@@ -377,7 +379,7 @@ export function useReorderCategories() {
     mutationFn: (args) => persistTreeChange(origin, queryClient, args, (db) => {
       args.categoryIds.forEach((id, position) => { if (db.collections.categories.get(id)?.serverId === args.serverId) db.collections.categories.update(id, (row) => { row.position = position }) })
     }, async (proof, options) => {
-      await apiFetch(`/api/community/servers/${args.serverId}/categories/reorder`, { method: "PATCH", body: JSON.stringify({ categoryIds: args.categoryIds }), ...options })
+      await webSdk.servers.reorderCategories(args.serverId, args.categoryIds, options)
       origin.assert(proof.token)
       await completeCommunityPublication(queryClient, () => {
         args.categoryIds.forEach((id, position) => publishCommunityCategoryFields(queryClient, id, { position }, proof))
@@ -396,7 +398,9 @@ export function useReorderChannels() {
     mutationFn: (args) => persistTreeChange(origin, queryClient, args, (db) => {
       args.channelIds.forEach((id, position) => { if (db.collections.channels.get(id)?.serverId === args.serverId) db.collections.channels.update(id, (row) => { row.position = position; if (args.move?.channelId === id) row.categoryId = args.move.categoryId }) })
     }, async (proof, options) => {
-      await apiFetch(`/api/community/servers/${args.serverId}/channels/reorder`, { method: "PATCH", body: JSON.stringify({ channelIds: args.channelIds, ...(args.move ? { move: args.move } : {}) }), ...options })
+      await webSdk.servers.reorderChannels(
+        args.serverId, { channelIds: args.channelIds, ...(args.move ? { move: args.move } : {}) }, options,
+      )
       origin.assert(proof.token)
       await completeCommunityPublication(queryClient, () => {
         args.channelIds.forEach((id, position) => publishCommunityChannelFields(queryClient, id, { position, ...(args.move?.channelId === id ? { categoryId: args.move.categoryId } : {}) }, proof))

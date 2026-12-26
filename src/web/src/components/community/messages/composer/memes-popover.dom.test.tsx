@@ -144,7 +144,10 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     )
 
     await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_1"))).toBeVisible())
-    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+  "/api/community/memes",
+  expect.objectContaining({ signal: expect.any(AbortSignal) }),
+)
     expect(view.queryByRole("tab")).toBeNull()
     expect(view.queryByRole("searchbox")).toBeNull()
     expect(view.queryByText("Alook")).toBeNull()
@@ -340,7 +343,10 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
         createElement(MemesPopoverContent, { onSelectMeme, onClose })),
     )
 
-    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" })))
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith(
+  "/api/community/memes",
+  expect.objectContaining({ signal: expect.any(AbortSignal) }),
+))
     expect(view.getByTestId(tid.memesGrid)).toBeVisible()
     const orderedIds = Array.from(view.getByTestId(tid.memesGrid).querySelectorAll<HTMLElement>('[data-testid^="community-meme-tile-"]'))
       .map((el) => el.dataset.testid)
@@ -646,7 +652,10 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     // Hovering the sticker trigger prefetches GET /api/community/memes
     fireEvent.pointerEnter(triggerView.getByTestId(tid.composerMemesTrigger))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
-    expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes", expect.objectContaining({ method: "GET" }))
+    expect(mocks.apiFetch).toHaveBeenCalledWith(
+  "/api/community/memes",
+  expect.objectContaining({ signal: expect.any(AbortSignal) }),
+)
     triggerView.unmount()
 
     // Opening the popover immediately renders cached memes + built-ins with 0 redundant fetches and eager first-screen imgs

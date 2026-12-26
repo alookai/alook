@@ -1,7 +1,5 @@
 import { queryOptions } from "@tanstack/react-query"
 import {
-  COMMUNITY_CONTRACT_HEADER,
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
   type CommunityMessageRead,
   type ScheduleActorSummary,
   type ScheduleEvent,
@@ -14,7 +12,7 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { webSdk } from "@/lib/alook-sdk"
-import { apiFetchCommunity, loadCommunityRequest } from "../account-cache-lifecycle"
+import { loadCommunityRequest } from "../account-cache-lifecycle"
 import { avatarInitial } from "../media/avatar"
 import { presentCanonicalMessage } from "../messages/message-wire"
 import { ApiError } from "@/lib/errors"
@@ -309,30 +307,16 @@ export function scheduleSourceMessageQueryOptions(target: string | ScheduleSourc
     queryFn: async ({ client, signal }): Promise<ScheduleBoundMessage> => {
       const token = captureCommunityLiveSnapshotToken(client)
       if (normalized.channelId && normalized.seq != null) {
-        const page = await apiFetchCommunity<MessagesReadPage>(
-          `/api/community/channels/${encodeURIComponent(normalized.channelId)}/messages?anchorSeq=${normalized.seq}&limit=1`,
-          {
-            signal,
-            headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
-          },
-          token,
+        const query = { anchorSeq: normalized.seq, limit: 1 }
+        const page = await loadCommunityRequest(
+          (o) => webSdk.messages.list<MessagesReadPage>(normalized.channelId!, query, o), token, signal,
         )
         const matched = (page.messages ?? []).find((message) => message.seq === normalized.seq)
-        if (!matched) {
-          throw new ApiError("Source message not found", 404)
-        }
-        return presentScheduleBoundMessage({
-          message: matched,
-          profiles: page.profiles ?? [],
-        })
+        if (!matched) throw new ApiError("Source message not found", 404)
+        return presentScheduleBoundMessage({ message: matched, profiles: page.profiles ?? [] })
       }
-      const read = await apiFetchCommunity<CommunityMessageRead>(
-        `/api/community/messages/${encodeURIComponent(normalized.messageId)}`,
-        {
-          signal,
-          headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
-        },
-        token,
+      const read = await loadCommunityRequest(
+        (o) => webSdk.messages.get<CommunityMessageRead>(normalized.messageId, o), token, signal,
       )
       return presentScheduleBoundMessage(read)
     },

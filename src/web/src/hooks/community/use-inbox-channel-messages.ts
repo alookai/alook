@@ -8,7 +8,7 @@ import { assertCommunitySnapshotTokenCurrent, captureCommunityLiveSnapshotToken 
 import { communityServerRetirementId, communityServerRetirementKey } from "@/lib/community-db/message-access-scope"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { isConversationAccessError, isConversationAnchorMissingError, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { isAbortError } from "@/lib/errors"
 import { messageWindowNewestSeq, messageWindowOptions, normalizeLeadingNewestTailParam, type MessageWindowData } from "@/lib/community/messages/message-window"
@@ -215,15 +215,17 @@ export function useMarkInboxChannelRead(dismissConversation?: RequestNativeConve
       const registry = original.registry
       const accountId = registry?.accountId
       if (!registry || !accountId) throw new DOMException("Missing Inbox account", "AbortError")
-      return origin.runWith(original, request => {
+      return origin.runWith(original, (request) => {
         const coordinator = getReadCoordinator(client, accountId)
         dismissInboxConversationIfCleared(registry, channelId, throughSeq, dismissConversation)
         return coordinator.markChannelRead(
           { channelId, seq: throughSeq },
           request,
           async () => {
-            const target = await withConversationReadDeadline(request.signal ?? undefined, signal => apiFetch<{ id: string }>(
-              `/api/community/channels/${encodeURIComponent(channelId)}/messages/seq/${throughSeq}`, { ...request, signal }))
+            const target = await withConversationReadDeadline(
+              request.signal ?? undefined,
+              (signal) => webSdk.messages.getBySeq<{ id: string }>(channelId, throughSeq, { ...request, signal }),
+            )
             if (typeof target.id !== "string" || !target.id) throw new Error("Missing unread message")
             return target.id
           },
