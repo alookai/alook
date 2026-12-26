@@ -1,14 +1,25 @@
 "use client"
 
-import { lazy, Suspense, useCallback, useEffect, useRef, type PointerEvent } from "react"
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  type ComponentProps,
+  type ComponentType,
+  type PointerEvent,
+} from "react"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import styles from "./sign-in-mobile-typewriter.module.css"
 
-const LazyTypewriterVisual = lazy(() =>
-  import("@/components/brand/typewriter-visual").then((module) => ({
-    default: module.TypewriterVisual,
-  })),
+type TypewriterVisualProps = ComponentProps<typeof import("@/components/brand/typewriter-visual").TypewriterVisual>
+
+const LazyTypewriterVisual = lazy<ComponentType<TypewriterVisualProps>>(() =>
+  import("@/components/brand/typewriter-visual")
+    .then((module): { default: ComponentType<TypewriterVisualProps> } => ({ default: module.TypewriterVisual }))
+    .catch(() => ({ default: () => null })),
 )
 
 type PermissionCapableEvent = {
