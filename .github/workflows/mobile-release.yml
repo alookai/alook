@@ -654,7 +654,7 @@ jobs:
 
   sync-release-manifest:
     needs: build-android
-    if: github.event_name == 'push' || inputs.publish_release == true
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)
     permissions:
       contents: read
       id-token: write
