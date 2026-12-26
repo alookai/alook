@@ -1031,10 +1031,20 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .theme aside[data-alook="channel-sidebar"] header [data-slot="button"],
+  .theme [data-channel-tree-row],
   .theme [data-channel-header-icon]:not([data-slot="skeleton"]),
+  .theme [data-slot="message-header-actions"] :is([data-slot="button"], button),
   .theme [data-slot="message-list-hero-icon"]:not([data-slot="skeleton"]),
+  .theme [data-slot="community-composer-base"] > [data-slot="button"][data-variant="ghost"],
+  .theme [data-slot="community-composer-base"] [data-slot="button"][data-composer-send-size] > [data-slot="composer-send-fill"],
+  .theme [data-slot="button"][data-variant="default"]:not([data-composer-send-size]),
+  .theme [data-slot="button"][data-variant="outline"],
+  .theme [data-slot="button"][data-variant="secondary"],
   .theme [data-alook="settings-header"] [data-slot="button"],
-  .theme [data-slot="dialog-close"][data-slot="dialog-close"] {
+  .theme [data-slot="dialog-close"][data-slot="dialog-close"],
+  .theme [data-message-reaction],
+  .easterEggIconBtn {
     transition: none;
   }
   .bulbTwinkle,
@@ -1042,6 +1052,7 @@
     animation: none;
   }
   .snowFlake {
-    animation-duration: 1.8s !important;
+    animation: none !important;
+    display: none;
   }
 }

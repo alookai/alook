@@ -31,7 +31,6 @@ const LEGACY_UNCOVERED_CSS_ANIMATIONS = [
   'src/app/globals.css :: [data-slot="sheet-content"][data-side="top"][data-open]',
   "src/app/pricing/pricing.module.css :: .studioPlan:focus-within .ticketBot",
   "src/app/pricing/pricing.module.css :: .studioPlan:hover .ticketBot",
-  "src/components/brand/shipmas.module.css :: .snowFlake",
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-1"]',
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-2"]',
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: .deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-3"]',
@@ -573,6 +572,7 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   return {
     animatedRuleCount: animatedEntries.length,
     transitionOverrideCount: overrides.filter((ov) => ov.kind.startsWith("transition")).length,
+    missingReduceBlock: motionEntries.length > 0 && overrides.length === 0,
     uncovered: [...uncoveredSet],
     losingTransitions: [...losingTransitionSet],
   }
@@ -765,5 +765,25 @@ describe("Reduced-motion CSS static contract", () => {
     `)
     expect(good.losingTransitions).toEqual([])
     expect(good.uncovered).toEqual([])
+  })
+
+  it("ensures every web stylesheet with non-opt-in CSS motion includes a prefers-reduced-motion: reduce override", () => {
+    const missingFiles = listCssFiles(SRC_ROOT)
+      .filter((filePath) => collectUncoveredCssAnimations(relFromSrc(filePath), readFileSync(filePath, "utf8")).missingReduceBlock)
+      .map(relFromSrc)
+    expect(missingFiles).toEqual([])
+    expect(collectUncoveredCssAnimations("bad.css", ".link { transition: opacity 150ms ease; }").missingReduceBlock).toBe(true)
+    expect(
+      collectUncoveredCssAnimations(
+        "opt-in.css",
+        "@media (prefers-reduced-motion: no-preference) { .card { animation: sway 300ms ease; } }",
+      ).missingReduceBlock,
+    ).toBe(false)
+    expect(
+      collectUncoveredCssAnimations(
+        "good.css",
+        ".link { transition: opacity 150ms ease; } @media (prefers-reduced-motion: reduce) { .link { transition: none; } }",
+      ).missingReduceBlock,
+    ).toBe(false)
   })
 })

@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { readdirSync, readFileSync } from "node:fs"
+import { relative, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { DEFAULT_THEME_PACK_ID, THEME_PACKS } from "../../../src/web/src/lib/theme/registry"
 
@@ -550,4 +550,344 @@ describe("theme pack architecture contract", () => {
     expect(syntheticRules.filter((r) => r.selector.includes("data-server-theme"))).toHaveLength(1)
     expect(syntheticRules.filter((r) => r.importantProperties.size > 0)).toHaveLength(1)
   })
+
+  it("enforces prefers-reduced-motion parity on every theme pack transition/animation rule and every web CSS file", () => {
+    const missingThemeSelectors = Object.entries(PACK_CSS_PATHS).flatMap(([packId, entry]) =>
+      entry.paths.flatMap((filePath) =>
+        findUncoveredReducedMotionRules(
+          `${packId}:${relative(repoRoot, filePath)}`,
+          readFileSync(filePath, "utf8"),
+        ),
+      ),
+    )
+    expect(missingThemeSelectors).toEqual([])
+
+    const webCssFiles = listCssFilesUnder(resolve(repoRoot, "src/web/src"))
+    const filesMissingReducedMotion = webCssFiles
+      .filter((filePath) => hasUnguardedCssMotionWithoutReduceBlock(readFileSync(filePath, "utf8")))
+      .map((filePath) => relative(repoRoot, filePath))
+    expect(filesMissingReducedMotion).toEqual([])
+  })
+
+  it("rejects synthetic missing, misordered, negated, or non-!important reduced-motion overrides while allowing opt-in motion", () => {
+    expect(
+      findUncoveredReducedMotionRules(
+        "fixture",
+        `
+          @media (prefers-reduced-motion: reduce) {
+            .alook-tn [data-slot="early"] { transition: none; }
+          }
+          .alook-tn [data-slot="early"] { transition: opacity 150ms ease; }
+          .alook-tn [data-slot="switch"] { transition: background-color 160ms ease-out; }
+          .alook-tn [data-slot="switch-thumb"] { transition: transform 150ms ease; }
+          .alook-tn [data-embedded-rail-server] > div { transition: transform 90ms ease-out; }
+          .alook-tn [data-slot="toast-btn"] { transition: transform 90ms ease-out !important; }
+          .alook-tn [data-slot="pulse"] { animation: pulse 1s infinite; }
+          @media (prefers-reduced-motion: no-preference) {
+            .alook-tn [data-slot="opt-in"] { transition: transform 150ms ease; animation: sway 300ms ease; }
+          }
+          @media not (prefers-reduced-motion: reduce) {
+            .alook-tn [data-slot="pulse"] { animation: none; }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .alook-tn [data-slot="switch-thumb"],
+            .alook-tn [data-slot="forward-rail-server"] > div,
+            .alook-tn [data-slot="toast-btn"] { transition: none; }
+          }
+        `,
+      ),
+    ).toEqual([
+      'fixture transition missing prefers-reduced-motion: reduce override: .alook-tn [data-slot="early"]',
+      'fixture transition missing prefers-reduced-motion: reduce override: .alook-tn [data-slot="switch"]',
+      'fixture transition missing prefers-reduced-motion: reduce override: .alook-tn [data-embedded-rail-server] > div',
+      'fixture transition missing prefers-reduced-motion: reduce override: .alook-tn [data-slot="toast-btn"]',
+      'fixture animation missing prefers-reduced-motion: reduce override: .alook-tn [data-slot="pulse"]',
+    ])
+
+    expect(
+      hasUnguardedCssMotionWithoutReduceBlock(`.link { transition: opacity 150ms ease; }`),
+    ).toBe(true)
+    expect(
+      hasUnguardedCssMotionWithoutReduceBlock(
+        `@media (prefers-reduced-motion: no-preference) { .card:hover { animation: sway 300ms ease; } }`,
+      ),
+    ).toBe(false)
+    expect(
+      hasUnguardedCssMotionWithoutReduceBlock(
+        `.link { transition: opacity 150ms ease; } @media (prefers-reduced-motion: reduce) { .link { transition: none; } }`,
+      ),
+    ).toBe(false)
+  })
 })
+
+type MotionKind = "transition" | "animation"
+
+interface MotionRuleEntry {
+  selector: string
+  kind: MotionKind
+  important: boolean
+  order: number
+  isReducedOverride: boolean
+}
+
+function isNonZeroMotionValue(kind: MotionKind, rawValue: string): boolean {
+  const value = rawValue.replace(/!important\s*$/i, "").trim().toLowerCase()
+  if (!value || value === "none" || value === "inherit" || value === "initial" || value === "unset") {
+    return false
+  }
+  if (kind === "transition" && /^0m?s(?:\s|$)/.test(value)) return false
+  return true
+}
+
+function isReducedMotionDisableDecl(
+  kind: MotionKind,
+  prop: string,
+  rawValue: string,
+): boolean {
+  const value = rawValue.replace(/!important\s*$/i, "").trim().toLowerCase()
+  if (kind === "transition") {
+    return (
+      (prop === "transition" && (value === "none" || /^0m?s\b/.test(value) || /^opacity\s+[^,]+$/.test(value)))
+      || (prop === "transition-duration" && /^0m?s$/.test(value))
+      || (prop === "transition-property" && value === "none")
+    )
+  }
+  return (
+    (prop === "animation" && value === "none")
+    || (prop === "animation-name" && value === "none")
+    || (prop === "animation-duration" && /^(?:0|0\.0+1)m?s$/.test(value))
+    || (prop === "display" && value === "none")
+  )
+}
+
+function expandSelectorAlternatives(selector: string): string[] {
+  const normalized = selector.replace(/\s+/g, " ").trim()
+  const match = /:(?:is|where)\(/.exec(normalized)
+  if (!match) return [normalized]
+  const start = match.index + match[0].length
+  let depth = 1
+  let quote: string | null = null
+  let i = start
+  while (i < normalized.length && depth > 0) {
+    const ch = normalized[i]!
+    if (quote) {
+      if (ch === "\\") {
+        i += 2
+        continue
+      }
+      if (ch === quote) quote = null
+    } else if (ch === '"' || ch === "'") quote = ch
+    else if (ch === "(") depth += 1
+    else if (ch === ")") depth -= 1
+    i += 1
+  }
+  if (depth !== 0) return [normalized]
+  const prefix = normalized.slice(0, match.index)
+  const inner = normalized.slice(start, i - 1)
+  const suffix = normalized.slice(i)
+  const parts = splitCssSelectorList(inner)
+  // Keep pseudo-class-only argument lists (e.g. :is(:disabled, [data-disabled])) intact when attached to a compound.
+  if (parts.length > 0 && parts.every((part) => /^[:[]/.test(part)) && /[^\s>~+]$/.test(prefix)) {
+    return expandSelectorAlternatives(`${prefix}${parts[0]!}${suffix}`)
+      .concat(parts.slice(1).flatMap((part) => expandSelectorAlternatives(`${prefix}${part}${suffix}`)))
+  }
+  return parts.flatMap((part) => expandSelectorAlternatives(`${prefix}${part}${suffix}`))
+}
+
+function canonicalizeMotionSelector(sel: string): string {
+  return sel
+    .replace(/\s+/g, " ")
+    .replace(/\[data-tn-mode="dark"\]\s+\.alook-tn(?::not\(\[data-tn-mode="light"\]\))?/g, ".alook-tn")
+    .replace(/\.alook-tn\[data-tn-mode="dark"\]/g, ".alook-tn")
+    .replace(/\s*>\s*/g, " > ")
+    .trim()
+}
+
+function stripOptionalStateQualifiers(sel: string): string {
+  return sel
+    .replace(/:not\([^)]*\)/g, "")
+    .replace(/:(?:hover|focus|focus-visible|active|disabled|enabled)/g, "")
+    .replace(/\[(?:aria-disabled|data-disabled|data-state|data-active)(?:="[^"]*")?\]/g, "")
+    .replace(/(\[data-variant)="[^"]*"\]/g, "$1]")
+    .replace(/(\[data-dot-phase)="[^"]*"\]/g, "$1]")
+    .replace(/(\[data-variant\]){2,}/g, "[data-variant]")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function reducedSelectorCoversBase(overrideSel: string, baseSel: string): boolean {
+  const ov = canonicalizeMotionSelector(overrideSel)
+  const base = canonicalizeMotionSelector(baseSel)
+  if (ov === base) return true
+  const ovBare = ov.replace(/^\.alook-tn\s+/, "")
+  const baseBare = base.replace(/^\.alook-tn\s+/, "")
+  if (ovBare === baseBare) return true
+  const ovRelaxed = stripOptionalStateQualifiers(ovBare)
+  const baseRelaxed = stripOptionalStateQualifiers(baseBare)
+  return ovRelaxed.length > 0 && ovRelaxed === baseRelaxed
+}
+
+function parseMotionRules(
+  css: string,
+  state = { inReduce: false, inNoPref: false, order: 0 },
+): MotionRuleEntry[] {
+  const cleaned = stripCssComments(css)
+  const entries: MotionRuleEntry[] = []
+  let index = 0
+  const length = cleaned.length
+
+  while (index < length) {
+    while (index < length && /\s/.test(cleaned[index]!)) index += 1
+    if (index >= length) break
+
+    const headerStart = index
+    let inString: string | null = null
+    let parenDepth = 0
+    while (index < length) {
+      const ch = cleaned[index]!
+      if (inString) {
+        if (ch === "\\" && index + 1 < length) {
+          index += 2
+          continue
+        }
+        if (ch === inString) inString = null
+        index += 1
+        continue
+      }
+      if (ch === '"' || ch === "'") {
+        inString = ch
+        index += 1
+        continue
+      }
+      if (ch === "(") parenDepth += 1
+      else if (ch === ")" && parenDepth > 0) parenDepth -= 1
+      else if ((ch === "{" || ch === ";") && parenDepth === 0) break
+      index += 1
+    }
+    if (index >= length) break
+    const header = cleaned.slice(headerStart, index).trim()
+    if (cleaned[index] === ";") {
+      index += 1
+      continue
+    }
+
+    const bodyStart = index + 1
+    let braceDepth = 1
+    index += 1
+    inString = null
+    while (index < length && braceDepth > 0) {
+      const ch = cleaned[index]!
+      if (inString) {
+        if (ch === "\\" && index + 1 < length) {
+          index += 2
+          continue
+        }
+        if (ch === inString) inString = null
+        index += 1
+        continue
+      }
+      if (ch === '"' || ch === "'") {
+        inString = ch
+        index += 1
+        continue
+      }
+      if (ch === "{") braceDepth += 1
+      else if (ch === "}") braceDepth -= 1
+      index += 1
+    }
+
+    const body = cleaned.slice(bodyStart, index - 1)
+    if (header.startsWith("@")) {
+      if (header.startsWith("@keyframes")) continue
+      const isNegatedMedia = /^@media\b[^,]*\bnot\b/i.test(header)
+      const isReduceMedia = !isNegatedMedia && /prefers-reduced-motion\s*:\s*reduce/i.test(header)
+      const isNoPrefMedia = !isNegatedMedia && /prefers-reduced-motion\s*:\s*no-preference/i.test(header)
+      entries.push(
+        ...parseMotionRules(body, {
+          inReduce: state.inReduce || isReduceMedia,
+          inNoPref: state.inNoPref || isNoPrefMedia,
+          order: state.order,
+        }),
+      )
+      state.order += 1000
+      continue
+    }
+
+    if (state.inNoPref) continue
+
+    state.order += 1
+    const ruleOrder = state.order
+    const expandedSelectors = splitCssSelectorList(header).flatMap(expandSelectorAlternatives)
+    for (const statement of body.split(";")) {
+      const colonIdx = statement.indexOf(":")
+      if (colonIdx === -1) continue
+      const prop = statement.slice(0, colonIdx).trim().toLowerCase()
+      const value = statement.slice(colonIdx + 1).trim()
+      const important = /!important\s*$/i.test(value)
+      if (state.inReduce) {
+        for (const kind of ["transition", "animation"] as const) {
+          if (isReducedMotionDisableDecl(kind, prop, value)) {
+            for (const selector of expandedSelectors) {
+              entries.push({ selector, kind, important, order: ruleOrder, isReducedOverride: true })
+            }
+          }
+        }
+      } else if (prop === "transition" || prop === "transition-duration") {
+        if (isNonZeroMotionValue("transition", value)) {
+          for (const selector of expandedSelectors) {
+            entries.push({ selector, kind: "transition", important, order: ruleOrder, isReducedOverride: false })
+          }
+        }
+      } else if (prop === "animation" || prop === "animation-name") {
+        if (isNonZeroMotionValue("animation", value)) {
+          for (const selector of expandedSelectors) {
+            entries.push({ selector, kind: "animation", important, order: ruleOrder, isReducedOverride: false })
+          }
+        }
+      }
+    }
+  }
+
+  return entries
+}
+
+function findUncoveredReducedMotionRules(label: string, css: string): string[] {
+  const entries = parseMotionRules(css)
+  const overrides = entries.filter((entry) => entry.isReducedOverride)
+  const violations: string[] = []
+  const seen = new Set<string>()
+  for (const base of entries) {
+    if (base.isReducedOverride) continue
+    const covered = overrides.some(
+      (ov) =>
+        ov.kind === base.kind
+        && ov.order > base.order
+        && (!base.important || ov.important)
+        && reducedSelectorCoversBase(ov.selector, base.selector),
+    )
+    if (!covered) {
+      const msg = `${label} ${base.kind} missing prefers-reduced-motion: reduce override: ${base.selector}`
+      if (!seen.has(msg)) {
+        seen.add(msg)
+        violations.push(msg)
+      }
+    }
+  }
+  return violations
+}
+
+function hasUnguardedCssMotionWithoutReduceBlock(css: string): boolean {
+  const entries = parseMotionRules(css)
+  const hasBaseMotion = entries.some((entry) => !entry.isReducedOverride)
+  if (!hasBaseMotion) return false
+  return !entries.some((entry) => entry.isReducedOverride)
+}
+
+function listCssFilesUnder(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = resolve(dir, entry.name)
+    if (entry.isDirectory()) listCssFilesUnder(full, out)
+    else if (entry.name.endsWith(".css")) out.push(full)
+  }
+  return out.sort()
+}

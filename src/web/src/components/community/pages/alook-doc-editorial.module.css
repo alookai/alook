@@ -704,3 +704,11 @@
   font-size: 11px;
   color: var(--muted-foreground);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .codeCopy,
+  .tocLink,
+  .bubbleButton {
+    transition: none;
+  }
+}

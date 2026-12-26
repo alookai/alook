@@ -239,7 +239,12 @@
 @media (min-width: 900px) {
   :scope > h2 > a::before { position: absolute; left: -2.6rem; top: 0.36em; margin: 0; }
 }
-@media (prefers-reduced-motion: reduce) { :scope > h2 > a::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  :scope .blog-code-copy,
+  :scope > h2 > a::before {
+    transition: none;
+  }
+}
 
 /* Lists: brand-blue indicator squares; ordered numbers in mono figures. */
 :scope > ul, :scope li > ul { list-style: none; }

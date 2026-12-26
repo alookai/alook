@@ -278,3 +278,11 @@
     font-size: 14px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .heroLink,
+  .inlineLink,
+  .releaseLink {
+    transition: none;
+  }
+}
