@@ -714,10 +714,3 @@ html[data-preview-root] .chat-placeholder-overlay {
 @container accessory-rail (max-width: 520px) {
   [data-slot="composer-accessory-trailing"][data-stack-when-squeezed="true"] { position: absolute; right: 0; bottom: calc(100% + 6px); height: 2rem; }
 }
-
-/* 1-frame transition suppression on intentional mode/style/preset switches so surfaces snap together. */
-html[data-theme-switching="true"] *,
-html[data-theme-switching="true"] *::before,
-html[data-theme-switching="true"] *::after {
-  transition-duration: 0s !important;
-}

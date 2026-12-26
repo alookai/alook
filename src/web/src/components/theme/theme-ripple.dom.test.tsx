@@ -1,0 +1,532 @@
+import { StrictMode } from "react"
+import { useTheme } from "next-themes"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { Logo } from "@/components/brand/logo"
+import { ThemeProvider } from "@/components/theme/theme-provider"
+import { ThemeToggle } from "@/components/theme/theme-toggle"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { loadThemeRipple } from "@/hooks/use-reduced-motion"
+import { THEME_MODE_ATTR, THEME_SWITCHING_ATTR } from "@/lib/theme/registry-core"
+import {
+  THEME_SYSTEM_MEDIA_QUERY,
+  resetThemeRippleStateForTest,
+  resolveEffectiveThemeMode,
+  resolveThemeRippleOrigin,
+  runThemeRippleTransition,
+  syncRootThemeMode,
+} from "@/lib/theme/theme-ripple"
+
+vi.mock("next/image", () => ({
+  default: ({ src, alt, width, height }: { src: string; alt: string; width: number; height: number }) => (
+    <img src={src} alt={alt} width={width} height={height} />
+  ),
+}))
+
+type ChangeListener = (event: MediaQueryListEvent) => void
+
+interface ControllableMql {
+  media: string
+  matches: boolean
+  onchange: ((ev: MediaQueryListEvent) => void) | null
+  addListener: ReturnType<typeof vi.fn>
+  removeListener: ReturnType<typeof vi.fn>
+  addEventListener: ReturnType<typeof vi.fn>
+  removeEventListener: ReturnType<typeof vi.fn>
+  dispatchEvent: ReturnType<typeof vi.fn>
+  legacyListeners: Set<ChangeListener>
+  eventListeners: Set<EventListenerOrEventListenerObject>
+  fireChange(nextMatches: boolean): void
+}
+
+function createControllableMql(media: string, initialMatches = false): ControllableMql {
+  const legacyListeners = new Set<ChangeListener>()
+  const eventListeners = new Set<EventListenerOrEventListenerObject>()
+  const mql: ControllableMql = {
+    media,
+    matches: initialMatches,
+    onchange: null,
+    legacyListeners,
+    eventListeners,
+    addListener: vi.fn((fn: ChangeListener | null) => {
+      if (fn) legacyListeners.add(fn)
+    }),
+    removeListener: vi.fn((fn: ChangeListener | null) => {
+      if (fn) legacyListeners.delete(fn)
+    }),
+    addEventListener: vi.fn((type: string, fn: EventListenerOrEventListenerObject | null) => {
+      if (type === "change" && fn) eventListeners.add(fn)
+    }),
+    removeEventListener: vi.fn((type: string, fn: EventListenerOrEventListenerObject | null) => {
+      if (type === "change" && fn) eventListeners.delete(fn)
+    }),
+    dispatchEvent: vi.fn(() => true),
+    fireChange(nextMatches: boolean) {
+      mql.matches = nextMatches
+      const event = { matches: nextMatches, media } as MediaQueryListEvent
+      for (const fn of [...legacyListeners]) fn(event)
+      for (const listener of [...eventListeners]) {
+        if (typeof listener === "function") listener(event)
+        else listener.handleEvent(event)
+      }
+    },
+  }
+  return mql
+}
+
+function resetRoot() {
+  document.documentElement.classList.remove("light", "dark")
+  document.documentElement.removeAttribute(THEME_MODE_ATTR)
+  document.documentElement.removeAttribute("data-tn-mode")
+  document.documentElement.style.colorScheme = ""
+  document.documentElement.style.backgroundColor = ""
+  resetThemeRippleStateForTest()
+}
+
+function mockVisibilityState(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: state,
+  })
+}
+
+let originalStartViewTransition: typeof document.startViewTransition
+let originalAnimate: typeof document.documentElement.animate
+let originalMatchMedia: typeof window.matchMedia
+let originalVisibilityDescriptor: PropertyDescriptor | undefined
+
+beforeEach(() => {
+  originalStartViewTransition = document.startViewTransition
+  originalAnimate = document.documentElement.animate
+  originalMatchMedia = window.matchMedia
+  originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, "visibilityState")
+  resetRoot()
+  window.localStorage.clear()
+  mockVisibilityState("visible")
+})
+
+afterEach(() => {
+  Object.defineProperty(document, "startViewTransition", {
+    configurable: true,
+    value: originalStartViewTransition,
+  })
+  Object.defineProperty(document.documentElement, "animate", {
+    configurable: true,
+    value: originalAnimate,
+  })
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: originalMatchMedia,
+  })
+  if (originalVisibilityDescriptor) {
+    Object.defineProperty(document, "visibilityState", originalVisibilityDescriptor)
+  } else {
+    Reflect.deleteProperty(document, "visibilityState")
+  }
+  resetRoot()
+  window.localStorage.clear()
+  vi.restoreAllMocks()
+})
+
+describe("theme ripple core helper", () => {
+  it("syncs <html> class, data-color-mode, data-tn-mode, colorScheme, inline bg, and guard inside startViewTransition callback", async () => {
+    document.documentElement.classList.add("light")
+    document.documentElement.setAttribute(THEME_MODE_ATTR, "light")
+    document.documentElement.setAttribute("data-tn-mode", "light")
+    document.documentElement.style.backgroundColor = "rgb(250, 246, 238)"
+
+    const animateMock = vi.fn()
+    let observedInCallback: Record<string, unknown> | null = null
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      cb()
+      observedInCallback = {
+        hasDark: document.documentElement.classList.contains("dark"),
+        hasLight: document.documentElement.classList.contains("light"),
+        colorMode: document.documentElement.getAttribute(THEME_MODE_ATTR),
+        tnMode: document.documentElement.getAttribute("data-tn-mode"),
+        colorScheme: document.documentElement.style.colorScheme,
+        inlineBg: document.documentElement.style.backgroundColor,
+        switching: document.documentElement.getAttribute(THEME_SWITCHING_ATTR),
+      }
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    })
+
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+
+    const apply = vi.fn()
+    runThemeRippleTransition({
+      nextMode: "dark",
+      currentMode: "light",
+      origin: { x: 120, y: 80 },
+      apply,
+    })
+
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(observedInCallback).toEqual({
+      hasDark: true,
+      hasLight: false,
+      colorMode: "dark",
+      tnMode: "dark",
+      colorScheme: "dark",
+      inlineBg: "",
+      switching: "true",
+    })
+
+    await Promise.resolve()
+    const expectedR = Math.hypot(
+      Math.max(120, window.innerWidth - 120),
+      Math.max(80, window.innerHeight - 80),
+    )
+    expect(animateMock).toHaveBeenCalledWith(
+      {
+        clipPath: [
+          "circle(0px at 120px 80px)",
+          `circle(${expectedR}px at 120px 80px)`,
+        ],
+      },
+      {
+        duration: 420,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        pseudoElement: "::view-transition-new(root)",
+      },
+    )
+  })
+
+  it("skips ripple for no-op mode, hidden tab, reduced motion, and missing startViewTransition", () => {
+    const startViewTransitionMock = vi.fn()
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    window.matchMedia = vi.fn((query: string) =>
+      createControllableMql(query, query === "(prefers-reduced-motion: reduce)"),
+    ) as unknown as typeof window.matchMedia
+
+    // 1. No-op (nextMode === currentMode)
+    const noopApply = vi.fn()
+    runThemeRippleTransition({ nextMode: "light", currentMode: "light", apply: noopApply })
+    expect(noopApply).toHaveBeenCalledTimes(1)
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+
+    // 2. Reduced motion
+    const reducedApply = vi.fn()
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: reducedApply })
+    expect(reducedApply).toHaveBeenCalledTimes(1)
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+    expect(document.documentElement.classList.contains("dark")).toBe(true)
+
+    // 3. Hidden tab (reduced motion off)
+    window.matchMedia = vi.fn((query: string) =>
+      createControllableMql(query, false),
+    ) as unknown as typeof window.matchMedia
+    mockVisibilityState("hidden")
+    const hiddenApply = vi.fn()
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: hiddenApply })
+    expect(hiddenApply).toHaveBeenCalledTimes(1)
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+    expect(document.documentElement.classList.contains("light")).toBe(true)
+
+    // 4. Missing startViewTransition
+    mockVisibilityState("visible")
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: undefined })
+    const unsupportedApply = vi.fn()
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: unsupportedApply })
+    expect(unsupportedApply).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains("dark")).toBe(true)
+
+    // resolveEffectiveThemeMode checks
+    expect(resolveEffectiveThemeMode("dark", false)).toBe("dark")
+    expect(resolveEffectiveThemeMode("light", true)).toBe("light")
+    expect(resolveEffectiveThemeMode("system", true)).toBe("dark")
+    expect(resolveEffectiveThemeMode("system", false)).toBe("light")
+  })
+
+  it("resolves origin from visible server-rail-home, skips hidden/off-screen rails, falls back to brand-logo then (24, 24)", () => {
+    const view = render(
+      <div>
+        <button type="button" data-slot="server-rail-home">Home</button>
+        <button type="button" data-slot="brand-logo">Brand</button>
+      </div>,
+    )
+    const railHome = view.container.querySelector<HTMLElement>('[data-slot="server-rail-home"]')!
+    const brandLogo = view.container.querySelector<HTMLElement>('[data-slot="brand-logo"]')!
+
+    vi.spyOn(railHome, "getBoundingClientRect").mockReturnValue({
+      left: 12,
+      top: 16,
+      width: 40,
+      height: 40,
+      right: 52,
+      bottom: 56,
+      x: 12,
+      y: 16,
+      toJSON: () => ({}),
+    })
+    vi.spyOn(brandLogo, "getBoundingClientRect").mockReturnValue({
+      left: 100,
+      top: 40,
+      width: 44,
+      height: 44,
+      right: 144,
+      bottom: 84,
+      x: 100,
+      y: 40,
+      toJSON: () => ({}),
+    })
+
+    // Visible server-rail-home takes priority
+    expect(resolveThemeRippleOrigin()).toEqual({ x: 32, y: 36 })
+
+    // visibility: hidden on rail falls back to visible brand-logo
+    railHome.style.visibility = "hidden"
+    expect(resolveThemeRippleOrigin()).toEqual({ x: 122, y: 62 })
+
+    // Off-screen rail also falls back to visible brand-logo
+    railHome.style.visibility = "visible"
+    vi.spyOn(railHome, "getBoundingClientRect").mockReturnValue({
+      left: 12,
+      top: window.innerHeight + 200,
+      width: 40,
+      height: 40,
+      right: 52,
+      bottom: window.innerHeight + 240,
+      x: 12,
+      y: window.innerHeight + 200,
+      toJSON: () => ({}),
+    })
+    expect(resolveThemeRippleOrigin()).toEqual({ x: 122, y: 62 })
+
+    // Hidden brand-logo falls back to top-left (24, 24)
+    brandLogo.setAttribute("aria-hidden", "true")
+    expect(resolveThemeRippleOrigin()).toEqual({ x: 24, y: 24 })
+    view.unmount()
+  })
+
+  it("cancels an in-flight transition cleanly when a rapid second switch fires", async () => {
+    let resolveFirstReady!: () => void
+    const firstSkip = vi.fn()
+    const secondSkip = vi.fn()
+    const animateMock = vi.fn()
+    let callCount = 0
+
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        callCount += 1
+        cb()
+        if (callCount === 1) {
+          return {
+            ready: new Promise<void>((resolve) => { resolveFirstReady = resolve }),
+            finished: Promise.resolve(),
+            updateCallbackDone: Promise.resolve(),
+            skipTransition: firstSkip,
+          } as unknown as ViewTransition
+        }
+        return {
+          ready: Promise.resolve(),
+          finished: Promise.resolve(),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: secondSkip,
+        } as unknown as ViewTransition
+      }),
+    })
+
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", origin: { x: 10, y: 10 }, apply: vi.fn() })
+    runThemeRippleTransition({ nextMode: "light", currentMode: "dark", origin: { x: 50, y: 60 }, apply: vi.fn() })
+
+    expect(firstSkip).toHaveBeenCalledTimes(1)
+    expect(secondSkip).not.toHaveBeenCalled()
+
+    resolveFirstReady()
+    await Promise.resolve()
+    await Promise.resolve()
+    // Only the latest (second) transition animates at (50, 60)
+    expect(animateMock).toHaveBeenCalledTimes(1)
+    expect(animateMock.mock.calls[0]?.[0]?.clipPath?.[0]).toBe("circle(0px at 50px 60px)")
+  })
+})
+
+describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () => {
+  it("runs click-origin and keyboard-center ripple on ThemeToggle and BrandLogo", async () => {
+    await loadThemeRipple()
+    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
+    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
+    window.matchMedia = vi.fn((query: string) =>
+      query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
+    ) as unknown as typeof window.matchMedia
+
+    const animateMock = vi.fn()
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      cb()
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    })
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+
+    const view = render(
+      <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="light" enableSystem>
+        <TooltipProvider>
+          <ThemeToggle />
+          <Logo iconOnly />
+        </TooltipProvider>
+      </ThemeProvider>,
+    )
+
+    // 1. ThemeToggle pointer click -> dark
+    const toggleBtn = screen.getByRole("button", { name: "Switch to dark theme" })
+    fireEvent.click(toggleBtn, { clientX: 300, clientY: 120 })
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains("dark")).toBe(true)
+    expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+    await Promise.resolve()
+    expect(animateMock.mock.calls[0]?.[0]?.clipPath?.[0]).toBe("circle(0px at 300px 120px)")
+
+    // 2. BrandLogo keyboard activation (clientX=0, clientY=0) -> light from button center
+    const logoBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="brand-logo"]')!
+    expect(logoBtn).toBeTruthy()
+    vi.spyOn(logoBtn, "getBoundingClientRect").mockReturnValue({
+      left: 40,
+      top: 50,
+      width: 44,
+      height: 44,
+      right: 84,
+      bottom: 94,
+      x: 40,
+      y: 50,
+      toJSON: () => ({}),
+    })
+    animateMock.mockClear()
+    startViewTransitionMock.mockClear()
+    fireEvent.click(logoBtn, { clientX: 0, clientY: 0 })
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains("light")).toBe(true)
+    expect(document.documentElement.getAttribute("data-tn-mode")).toBe("light")
+    await Promise.resolve()
+    expect(animateMock.mock.calls[0]?.[0]?.clipPath?.[0]).toBe("circle(0px at 62px 72px)")
+
+    view.unmount()
+  })
+
+  it("defers next-themes matchMedia mutation into startViewTransition on OS change, supports addEventListener, and restores window.matchMedia on unmount", async () => {
+    await loadThemeRipple()
+    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
+    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
+    const baseMatchMedia = vi.fn((query: string) =>
+      query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
+    ) as unknown as typeof window.matchMedia
+    window.matchMedia = baseMatchMedia
+
+    let deferredCallback: (() => void) | null = null
+    const animateMock = vi.fn()
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      deferredCallback = cb
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    })
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+
+    function ThemeInspector() {
+      const { theme, resolvedTheme, setTheme } = useTheme()
+      return (
+        <div>
+          <button type="button" data-slot="server-rail-home">Home</button>
+          <span data-testid="theme-state">{`${theme}:${resolvedTheme}`}</span>
+          <button type="button" onClick={() => setTheme("light")}>ForceLight</button>
+        </div>
+      )
+    }
+
+    const view = render(
+      <StrictMode>
+        <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="system" enableSystem>
+          <ThemeInspector />
+        </ThemeProvider>
+      </StrictMode>,
+    )
+
+    const railHome = view.container.querySelector<HTMLElement>('[data-slot="server-rail-home"]')!
+    vi.spyOn(railHome, "getBoundingClientRect").mockReturnValue({
+      left: 12,
+      top: 12,
+      width: 40,
+      height: 40,
+      right: 52,
+      bottom: 52,
+      x: 12,
+      y: 12,
+      toJSON: () => ({}),
+    })
+
+    // Initial mount must NOT trigger a view transition
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+    expect(document.documentElement.classList.contains("light")).toBe(true)
+    expect(screen.getByTestId("theme-state")).toHaveTextContent("system:light")
+
+    // OS switches Light -> Dark
+    act(() => {
+      colorMql.fireChange(true)
+    })
+
+    // CRITICAL RACE PROOF: startViewTransition is scheduled, and <html> is STILL "light" before callback runs!
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.classList.contains("light")).toBe(true)
+    expect(document.documentElement.classList.contains("dark")).toBe(false)
+    expect(document.documentElement.getAttribute("data-tn-mode")).toBe("light")
+
+    // Now Chromium finishes old snapshot capture and invokes the update callback
+    act(() => {
+      deferredCallback?.()
+    })
+    expect(document.documentElement.classList.contains("dark")).toBe(true)
+    expect(document.documentElement.getAttribute(THEME_MODE_ATTR)).toBe("dark")
+    expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
+    expect(document.documentElement.style.colorScheme).toBe("dark")
+    expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
+    expect(screen.getByTestId("theme-state")).toHaveTextContent("system:dark")
+
+    await Promise.resolve()
+    expect(animateMock.mock.calls[0]?.[0]?.clipPath?.[0]).toBe("circle(0px at 32px 32px)")
+
+    // Also verify wrapped addEventListener("change") / removeEventListener("change") cleanup
+    const extraMql = window.matchMedia(THEME_SYSTEM_MEDIA_QUERY)
+    const extraListener = vi.fn()
+    const beforeExtraCount = colorMql.eventListeners.size
+    extraMql.addEventListener("change", extraListener)
+    expect(colorMql.eventListeners.size).toBe(beforeExtraCount + 1)
+    extraMql.removeEventListener("change", extraListener)
+    expect(colorMql.eventListeners.size).toBe(beforeExtraCount)
+
+    // Explicit "light" theme must NOT start a view transition on OS change
+    startViewTransitionMock.mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "ForceLight" }))
+    syncRootThemeMode("light")
+    act(() => {
+      colorMql.fireChange(false)
+      colorMql.fireChange(true)
+    })
+    expect(startViewTransitionMock).not.toHaveBeenCalled()
+
+    // Unmount cleans up all next-themes listeners and restores window.matchMedia
+    view.unmount()
+    expect(colorMql.legacyListeners.size).toBe(0)
+    expect(colorMql.eventListeners.size).toBe(0)
+    expect(window.matchMedia).toBe(baseMatchMedia)
+  })
+})

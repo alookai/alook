@@ -2,6 +2,7 @@
 
 import { useTheme } from "next-themes";
 import Image from "next/image";
+import { toggleThemeRipple } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
 
 const sizes = {
@@ -21,14 +22,11 @@ export function Logo({
   const { icon, text } = sizes[size];
   const { resolvedTheme, setTheme } = useTheme();
 
-  const toggle = () => {
-    setTheme(resolvedTheme === "dark" ? "light" : "dark");
-  };
-
   return (
     <button
       type="button"
-      onClick={toggle}
+      data-slot="brand-logo"
+      onClick={(event) => toggleThemeRipple(resolvedTheme, setTheme, event)}
       aria-label={iconOnly ? "Toggle theme" : "Alook — Toggle theme"}
       className={cn(
         "alook-control-touch relative flex items-center gap-2 rounded-md cursor-pointer select-none outline-none transition-opacity hover:opacity-70 focus-visible:ring-2 focus-visible:ring-ring",
