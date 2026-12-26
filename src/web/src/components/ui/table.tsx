@@ -5,13 +5,19 @@ import { cn } from "@/lib/utils"
 import { ScrollArea } from "@/components/ui/scroll-area"
 
 function Table({
-  className, containerClassName, orientation = "horizontal", ...props
+  className, containerClassName, viewportClassName, orientation = "horizontal", ...props
 }: React.ComponentProps<"table"> & {
   containerClassName?: string
+  viewportClassName?: string
   orientation?: "horizontal" | "both"
 }) {
   return (
-    <ScrollArea orientation={orientation} data-slot="table-container" className={cn("relative w-full", containerClassName)}>
+    <ScrollArea
+      orientation={orientation}
+      data-slot="table-container"
+      className={cn("relative w-full", containerClassName)}
+      viewportClassName={viewportClassName}
+    >
       <table data-slot="table" className={cn("w-full caption-bottom text-sm", className)} {...props} />
     </ScrollArea>
   )

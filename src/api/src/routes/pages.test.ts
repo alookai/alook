@@ -905,10 +905,7 @@ describe("pages & public-pages routes", () => {
   it("creates, reads, and updates dashboard pages with KPI excerpt, CAS, and no markdown AST", async () => {
     const dashJson = JSON.stringify({
       datasets: {
-        rev: {
-          columns: [{ key: "m", label: "M" }, { key: "v", label: "MRR", type: "currency" }],
-          rows: [["Feb", 12500]],
-        },
+        rev: { columns: [{ key: "m", label: "M" }, { key: "v", label: "MRR", type: "currency" }], rows: [["Feb", 12500]] },
       },
       widgets: [{ id: "k1", type: "metric", title: "MRR", dataset: "rev", value: "v" }],
     })
@@ -929,7 +926,7 @@ describe("pages & public-pages routes", () => {
     })
     expect(createRes.status).toBe(201)
     const created = (await createRes.json()) as { id: string; type: string; excerpt?: string }
-    expect(created.type).toBe("dashboard")
+    expect(created).toMatchObject({ type: "dashboard" })
     expect(created.excerpt).toContain("MRR:")
 
     q.communityPage.getReadableResource.mockResolvedValue(
@@ -942,9 +939,7 @@ describe("pages & public-pages routes", () => {
     expect(readBody.doc).toBeUndefined()
 
     const putDoc = (body: Record<string, unknown>) => reqPage(`/${created.id}/doc`, {
-      method: "PUT",
-      headers: makeHumanHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(body),
+      method: "PUT", headers: makeHumanHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body),
     })
     expect((await putDoc({ markdown: "{bad", ifMatch: readBody.etag })).status).toBe(400)
     expect((await putDoc({ markdown: dashJson, ifMatch: readBody.etag })).status).toBe(200)
@@ -955,14 +950,11 @@ describe("pages & public-pages routes", () => {
     q.communityPage.getOwnedPage.mockResolvedValue(dashPage)
     q.communityPage.getReadablePage.mockResolvedValue(dashPage)
     q.communityPage.getReadableResource.mockResolvedValue(dashPage)
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
 
     expect((await reqPage("/page_dash_guard/cover", { headers: makeHumanHeaders() })).status).toBe(404)
-    mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
-    const imgInit = (method: "PUT" | "POST", headers: Record<string, string>) => ({
-      method,
-      headers: { ...headers, "Content-Type": "image/png" },
-      body: PNG_1X1,
-    })
+    const imgInit = (method: "PUT" | "POST", headers: Record<string, string>) =>
+      ({ method, headers: { ...headers, "Content-Type": "image/png" }, body: PNG_1X1 })
     expect((await reqPage("/page_dash_guard/cover", imgInit("PUT", makeBotHeaders()))).status).toBe(400)
     expect((await reqPage("/page_dash_guard/assets", imgInit("POST", makeHumanHeaders()))).status).toBe(400)
     expect((await reqPage("/page_dash_guard/doc", {

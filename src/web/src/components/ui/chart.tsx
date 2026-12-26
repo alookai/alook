@@ -79,7 +79,9 @@ function ChartTooltipContent({
   >) {
   const { config } = useChart()
   if (!active || !payload?.length) return null
-  const labelText = !hideLabel && typeof label === "string" ? (config[label]?.label ?? label) : null
+  const labelText = !hideLabel && typeof label === "string"
+    ? (Object.hasOwn(config, label) ? (config[label]?.label ?? label) : label)
+    : null
 
   return (
     <div

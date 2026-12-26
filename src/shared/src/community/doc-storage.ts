@@ -16,21 +16,18 @@ import {
 } from "./permissions"
 
 import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
+import type { AlookDocPageKind } from "./page"
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
 export const SLIDES_MAX_ASSETS = 200
 
-export function isMarkdownBackedPageType(type: string): type is "docs" | "slides" {
-  return type === "docs" || type === "slides"
-}
-
-export function isStatefulPageType(type: string): type is "page" | "dashboard" {
+function isStatefulPageType(type: string): type is "page" | "dashboard" {
   return type === "page" || type === "dashboard"
 }
 
-export function isDocBackedPageType(type: string): type is "docs" | "slides" | "dashboard" {
+export function isDocBackedPageType(type: string): type is AlookDocPageKind {
   return type === "docs" || type === "slides" || type === "dashboard"
 }
 
@@ -168,7 +165,7 @@ export async function writeDocToR2(
     title: string
     updatedBy: string
     ifMatch?: string
-    type?: "docs" | "slides" | "dashboard"
+    type?: AlookDocPageKind
   },
 ): Promise<
   | { ok: true; etag: string; excerpt?: string; updatedAt: string; updatedBy: string; title: string }

@@ -1052,30 +1052,14 @@ describe("Page ownership, bindings, and public share", () => {
 
   it("persists title renames via updatePageTitle for dashboard pages", async () => {
     const archive = await createAttachment(store.db, {
-      uploaderId: "bot",
-      r2Key: "attachments/dash.json",
-      filename: "dash.json",
-      contentType: "application/json",
-      size: 128,
+      uploaderId: "bot", r2Key: "attachments/dash.json", filename: "dash.json", contentType: "application/json", size: 128,
     });
     await createPage(store.db, {
-      id: "page-dash-rename",
-      artifactId: "dsh_rename_1",
-      archiveAttachmentId: archive.id,
-      ownerUserId: "owner",
-      botId: "bot",
-      type: "dashboard",
-      title: "Original Dashboard",
-      createdAt: "now",
+      id: "page-dash-rename", artifactId: "dsh_rename_1", archiveAttachmentId: archive.id,
+      ownerUserId: "owner", botId: "bot", type: "dashboard", title: "Original Dashboard", createdAt: "now",
     });
-
-    const updated = await updatePageTitle(store.db, "page-dash-rename", "Renamed Dashboard");
-    expect(updated).toEqual({
-      id: "page-dash-rename",
-      title: "Renamed Dashboard",
-      publicShareToken: null,
-    });
-    const stored = await getOwnedPage(store.db, "page-dash-rename", "owner");
-    expect(stored?.title).toBe("Renamed Dashboard");
+    expect(await updatePageTitle(store.db, "page-dash-rename", "Renamed Dashboard"))
+      .toEqual({ id: "page-dash-rename", title: "Renamed Dashboard", publicShareToken: null });
+    expect((await getOwnedPage(store.db, "page-dash-rename", "owner"))?.title).toBe("Renamed Dashboard");
   });
 });

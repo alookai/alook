@@ -1,3 +1,4 @@
+import type { AlookDocPageKind } from "@alook/shared";
 import type { Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
 import type {
@@ -46,7 +47,7 @@ async function uploadDocBackedFile(
   api: ServerApi,
   agent: string,
   filePath: string,
-  type: "docs" | "slides" | "dashboard",
+  type: AlookDocPageKind,
   options: { title?: string } = {},
 ) {
   const { lstat, readFile } = await import("node:fs/promises");
@@ -57,7 +58,6 @@ async function uploadDocBackedFile(
   if (type === "dashboard") {
     const stat = await lstat(full);
     if (stat.isSymbolicLink() || !stat.isFile()) throw new CliError("page upload: --dashboard must be a regular JSON file");
-    if (stat.size === 0) throw new CliError(`page upload: ${label} is empty`);
     if (stat.size > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
   }
   const bytes = new Uint8Array(await readFile(full));

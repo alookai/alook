@@ -43,10 +43,7 @@ function mockApi(handlers: { doc?: (u: string) => unknown; state?: (u: string) =
 const makeSurface = (id = "pg_dash_1", withShare = false) => (
   <AlookDashboardSheetSurface
     page={{ kind: "alook_page", id, type: "dashboard", title: "Q4 Pulse" }}
-    open
-    fullscreen={false}
-    onToggleFullscreen={vi.fn()}
-    onClose={vi.fn()}
+    open fullscreen={false} onToggleFullscreen={vi.fn()} onClose={vi.fn()}
     titleSlot={(t) => <span>{t}</span>}
     shareTrigger={(pid) => (withShare ? <button type="button" data-share={pid}>Share</button> : null)}
   />
@@ -80,7 +77,6 @@ describe("AlookDashboardSheetSurface", () => {
     renderCommunity(makeSurface("pg_dash_1", true))
     await waitFor(() => expect(screen.getByText("$150K")).toBeTruthy())
     expect(screen.getByRole("button", { name: "Share" })).toBeTruthy()
-
     const refreshBtn = screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement
     fireEvent.click(refreshBtn)
     await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1))
@@ -109,23 +105,21 @@ describe("AlookDashboardSheetSurface", () => {
     const view = renderCommunity(makeSurface("pg_dash_a"))
     await waitFor(() => expect(screen.getByText("$120K")).toBeTruthy())
     expect(screen.queryByText("$999K")).toBeNull()
-
     view.rerender(makeSurface("pg_dash_b"))
     await waitFor(() => expect(screen.getByText("$310K")).toBeTruthy())
   })
 
-  it("renders error state on invalid dashboard JSON and on doc fetch error", async () => {
+  it("renders error states and clears refresh spinner when POST /send fails", async () => {
     mockApi({ doc: () => makeDoc({ id: "pg_dash_bad", markdown: "{not-json" }) })
-    const view = renderCommunity(makeSurface("pg_dash_bad"))
+    const badView = renderCommunity(makeSurface("pg_dash_bad"))
     await waitFor(() => expect(screen.getByText("Could not display dashboard")).toBeTruthy())
-    view.unmount()
+    badView.unmount()
 
-    vi.spyOn(apiClient, "apiFetch").mockRejectedValue(new Error("Network down"))
-    renderCommunity(makeSurface("pg_dash_neterr"))
+    vi.spyOn(apiClient, "apiFetch").mockRejectedValueOnce(new Error("Network down"))
+    const errView = renderCommunity(makeSurface("pg_dash_neterr"))
     await waitFor(() => expect(screen.getByText("Could not open page")).toBeTruthy())
-  })
+    errView.unmount()
 
-  it("clears refresh spinner cleanly when POST /send fails", async () => {
     mockApi({
       doc: () => makeDoc({ id: "pg_dash_senderr" }),
       state: () => ({ version: 0, updatedAt: null, state: {} }),

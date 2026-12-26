@@ -18,8 +18,6 @@ const q = vi.hoisted(() => ({
 vi.mock("../../src/db/exports", () => ({ queries: q }));
 
 import {
-  isDocBackedPageType,
-  isStatefulPageType,
   resolveDocAccess,
   resolvePageCreatorBot,
   resolvePageInteractiveAccess,
@@ -48,9 +46,8 @@ const OWNER = { kind: "human" as const, userId: "owner_1" };
 const OWNER_BOT = { kind: "bot" as const, userId: "bot_1", ownerUserId: "owner_1" };
 const VIEWER = { kind: "human" as const, userId: "member_1" };
 
-describe("dashboard doc-storage predicates, validation, and access locks", () => {
+describe("dashboard doc-storage validation and access locks", () => {
   const db = {} as Database;
-
   beforeEach(() => {
     vi.resetAllMocks();
     mockCommAccessBatch.mockResolvedValue(new Map([["ch_1", { ok: true }]]));
@@ -65,47 +62,29 @@ describe("dashboard doc-storage predicates, validation, and access locks", () =>
     ]);
   });
 
-  it("classifies dashboard as both stateful and doc-backed", () => {
-    expect(isStatefulPageType("dashboard")).toBe(true);
-    expect(isStatefulPageType("page")).toBe(true);
-    expect(isStatefulPageType("docs")).toBe(false);
-    expect(isDocBackedPageType("dashboard")).toBe(true);
-    expect(isDocBackedPageType("docs")).toBe(true);
-    expect(isDocBackedPageType("slides")).toBe(true);
-    expect(isDocBackedPageType("page")).toBe(false);
-  });
-
   it("validates dashboard JSON in writeDocToR2, stores application/json, and computes KPI excerpt", async () => {
     const put = vi.fn(async () => ({ etag: "etag_dash_1" }));
     const bucket = { get: vi.fn(), head: vi.fn(), put, delete: vi.fn() } as unknown as DocStorageBucket;
-    const env = { COMMUNITY_MEDIA: bucket };
     const base = { pageId: "pg_dash_1", ownerUserId: "owner_1", updatedBy: "bot_1", type: "dashboard" as const };
-    expect(await writeDocToR2(env, { ...base, markdown: "{not-json", title: "Broken" })).toEqual({
-      ok: false, status: 400, error: "Dashboard file is not valid JSON.",
-    });
+    expect(await writeDocToR2({ COMMUNITY_MEDIA: bucket }, { ...base, markdown: "{not-json", title: "Broken" }))
+      .toEqual({ ok: false, status: 400, error: "Dashboard file is not valid JSON." });
     expect(put).not.toHaveBeenCalled();
-    const ok = await writeDocToR2(env, { ...base, markdown: VALID_DASH_JSON, title: "   " });
+    const ok = await writeDocToR2({ COMMUNITY_MEDIA: bucket }, { ...base, markdown: VALID_DASH_JSON, title: "   " });
     expect(ok.ok).toBe(true);
     if (!ok.ok) return;
     expect(ok.title).toBe("Untitled dashboard");
     expect(ok.excerpt).toContain("MRR:");
-    expect(put).toHaveBeenCalledWith(
-      "docs/pg_dash_1/content.md",
-      expect.any(Uint8Array),
-      expect.objectContaining({
-        httpMetadata: { contentType: "application/json; charset=utf-8" },
-        customMetadata: expect.objectContaining({ title: "Untitled dashboard", excerpt: ok.excerpt }),
-      }),
-    );
+    expect(put).toHaveBeenCalledWith("docs/pg_dash_1/content.md", expect.any(Uint8Array), expect.objectContaining({
+      httpMetadata: { contentType: "application/json; charset=utf-8" },
+      customMetadata: expect.objectContaining({ title: "Untitled dashboard", excerpt: ok.excerpt }),
+    }));
   });
 
   it("locks dashboard interactive state writes and doc edits strictly to owner and owner bot", async () => {
     const ownerInt = await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER, "msg_1");
-    expect(ownerInt?.canWrite).toBe(true);
-    expect(ownerInt?.canManageShare).toBe(true);
+    expect(ownerInt).toMatchObject({ canWrite: true, canManageShare: true });
     const botInt = await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER_BOT, "msg_1");
-    expect(botInt?.canWrite).toBe(true);
-    expect(botInt?.canManageShare).toBe(false);
+    expect(botInt).toMatchObject({ canWrite: true, canManageShare: false });
     const viewerInt = await resolvePageInteractiveAccess(db, "pg_dash_1", VIEWER, "msg_1");
     expect(viewerInt?.canWrite).toBe(false);
     expect(viewerInt?.writableChannels).toHaveLength(1);

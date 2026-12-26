@@ -3,6 +3,7 @@ import {
   ALOOK_DOC_MAX_BYTES,
   AlookPageEmbedSchema,
   deriveDocTitle,
+  type AlookDocPageKind,
 } from "../index"
 import { queries, type Database } from "../db/exports"
 import {
@@ -528,16 +529,39 @@ function isJsonAttachment(attachment: { contentType: string | null; filename: st
     || (mime === "text/plain" && attachment.filename.toLowerCase().endsWith(".json"))
 }
 
-async function registerDocBackedAttachment(
+const DOC_KIND_META: Record<AlookDocPageKind, {
+  label: string
+  source: string
+  missing: string
+  invalid: string
+  fallback: string
+  prefix: string
+}> = {
+  docs: {
+    label: "Doc", source: "Markdown file", missing: "Doc source file", fallback: "Untitled doc", prefix: "doc",
+    invalid: "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required",
+  },
+  slides: {
+    label: "Slides", source: "Slides source file", missing: "Slides source file", fallback: "Untitled deck", prefix: "sld",
+    invalid: "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required",
+  },
+  dashboard: {
+    label: "Dashboard", source: "Dashboard JSON file", missing: "Dashboard source file", fallback: "Untitled dashboard", prefix: "dsh",
+    invalid: "A UTF-8 Dashboard JSON file (<= 512 KiB) uploaded by this bot is required",
+  },
+}
+
+export async function registerDocBackedAttachment(
   db: Database,
   env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
   ownerUserId: string,
   botId: string,
   attachmentId: string,
-  kind: "docs" | "slides" | "dashboard",
+  kind: AlookDocPageKind,
   title?: string,
   options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
+  const kindMeta = DOC_KIND_META[kind]
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
   if (existing && existing.type === kind) {
@@ -548,26 +572,14 @@ async function registerDocBackedAttachment(
       ...(meta?.etag ? { etag: meta.etag } : {}),
     }
   }
-  if (!env.COMMUNITY_MEDIA) {
-    const label = kind === "slides" ? "Slides" : kind === "dashboard" ? "Dashboard" : "Doc"
-    return fail(503, `${label} storage unavailable`)
-  }
-  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
+  if (!env.COMMUNITY_MEDIA) return fail(503, `${kindMeta.label} storage unavailable`)
   const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
-    db,
-    attachmentId,
-    botId,
-    { ownUploadScope: requiredUploadScope },
+    db, attachmentId, botId, { ownUploadScope: options?.requiredUploadScope ?? "bot" },
   )
   if (!attachment || attachment.uploadScope === "remote_clone") {
-    const sourceLabel = kind === "slides"
-      ? "Slides source file"
-      : kind === "dashboard"
-        ? "Dashboard JSON file"
-        : "Markdown file"
     return fail(
       403,
-      `${sourceLabel} cannot be published from a 1:1 DM or is not accessible`,
+      `${kindMeta.source} cannot be published from a 1:1 DM or is not accessible`,
       "ATTACHMENT_FORWARD_FORBIDDEN",
       ATTACHMENT_REUPLOAD_HINT,
     )
@@ -575,25 +587,13 @@ async function registerDocBackedAttachment(
   const isZip = kind === "slides" && attachment.contentType === "application/zip"
   const isValid = kind === "dashboard" ? isJsonAttachment(attachment) : isMarkdownAttachment(attachment)
   const maxBytes = isZip ? SLIDES_ZIP_MAX_BYTES : ALOOK_DOC_MAX_BYTES
-  if ((!isValid && !isZip) || !attachment.size || attachment.size > maxBytes) {
-    const msg = kind === "slides"
-      ? "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required"
-      : kind === "dashboard"
-        ? "A UTF-8 Dashboard JSON file (<= 512 KiB) uploaded by this bot is required"
-        : "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required"
-    return fail(400, msg)
-  }
+  if ((!isValid && !isZip) || !attachment.size || attachment.size > maxBytes) return fail(400, kindMeta.invalid)
   const cap = await checkPageCapacity(db, ownerUserId)
   if (!cap.ok) return cap.failure
   const object = await env.COMMUNITY_MEDIA.get(attachment.r2Key)
   if (!object || object.size > maxBytes) {
     await object?.body?.cancel().catch(() => undefined)
-    const missingLabel = kind === "slides"
-      ? "Slides source file"
-      : kind === "dashboard"
-        ? "Dashboard source file"
-        : "Doc source file"
-    return fail(400, `${missingLabel} unavailable`)
+    return fail(400, `${kindMeta.missing} unavailable`)
   }
   let markdown: string
   let themeCss: string | undefined
@@ -611,8 +611,7 @@ async function registerDocBackedAttachment(
     await deleteDocFromR2(env, id).catch(() => {})
     if (kind === "slides") await deletePageAssetsFromR2(env, id).catch(() => {})
   }
-  const fallbackName = attachment.filename.replace(/\.(?:md|zip|json)$/i, "").trim()
-    || (kind === "slides" ? "Untitled deck" : kind === "dashboard" ? "Untitled dashboard" : "Untitled doc")
+  const fallbackName = attachment.filename.replace(/\.(?:md|zip|json)$/i, "").trim() || kindMeta.fallback
   const resolvedTitle = kind === "dashboard"
     ? (title?.trim() || fallbackName)
     : (title?.trim() || deriveDocTitle(markdown, fallbackName))
@@ -647,14 +646,19 @@ async function registerDocBackedAttachment(
   if (writeFailure) { await cleanup(); return fail(writeFailure.status, writeFailure.error) }
   const written = docWriteRef.value
   if (!written || !written.ok) { await cleanup(); return fail(500, "Failed to write page") }
-  const embed = AlookPageEmbedSchema.safeParse({ kind: "alook_page", id, type: kind, title: written.title, ...(written.excerpt ? { excerpt: written.excerpt } : {}) })
+  const embed = AlookPageEmbedSchema.safeParse({
+    kind: "alook_page",
+    id,
+    type: kind,
+    title: written.title,
+    ...(written.excerpt ? { excerpt: written.excerpt } : {}),
+  })
   if (!embed.success) { await cleanup(); return fail(400, "Invalid Page metadata") }
   let page
   try {
-    const prefix = kind === "slides" ? "sld" : kind === "dashboard" ? "dsh" : "doc"
     page = await queries.communityPage.createPage(db, {
       id,
-      artifactId: `${prefix}_${identity}`,
+      artifactId: `${kindMeta.prefix}_${identity}`,
       ownerUserId,
       botId,
       archiveAttachmentId: attachmentId,
@@ -691,18 +695,6 @@ export function registerSlidesAttachment(
   options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
   return registerDocBackedAttachment(db, env, ownerUserId, botId, attachmentId, "slides", title, options)
-}
-
-export function registerDashboardAttachment(
-  db: Database,
-  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
-  ownerUserId: string,
-  botId: string,
-  attachmentId: string,
-  title?: string,
-  options?: { requiredUploadScope?: PagePublishUploadScope },
-) {
-  return registerDocBackedAttachment(db, env, ownerUserId, botId, attachmentId, "dashboard", title, options)
 }
 
 export async function preparePagePublication(

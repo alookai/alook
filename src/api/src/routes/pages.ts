@@ -36,10 +36,8 @@ import {
 import { sniffStickerImage } from "@alook/shared/community-meme"
 import { pageCoverKey, readPageCoverBody } from "@alook/shared/page-cover"
 import {
-  registerDashboardAttachment,
-  registerDocAttachment,
+  registerDocBackedAttachment,
   registerPageArchive,
-  registerSlidesAttachment,
   updatePageArchive,
 } from "@alook/shared/page-publish"
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown"
@@ -259,23 +257,15 @@ export const pagesRoutes = new Hono<AppEnv>()
     const [body, bodyErr] = await parsePageJsonBody(c.req.raw, 2048, createPageBodySchema, "Invalid Page archive")
     if (bodyErr) return bodyErr
     const db = getPrimaryDb(c.env.DB)
-    const register = body.type === "dashboard"
-      ? registerDashboardAttachment
-      : body.type === "slides"
-        ? registerSlidesAttachment
-        : body.type === "docs"
-          ? registerDocAttachment
-          : registerPageArchive
     const startedAt = Date.now()
-    const result = await register(
-      db,
-      c.env,
-      agent.ownerUserId,
-      agent.userId,
-      body.archiveAttachmentId,
-      body.title,
-      { requiredUploadScope: "bot" },
-    )
+    const pubOpts = { requiredUploadScope: "bot" as const }
+    const result = body.type && isDocBackedPageType(body.type)
+      ? await registerDocBackedAttachment(
+          db, c.env, agent.ownerUserId, agent.userId, body.archiveAttachmentId, body.type, body.title, pubOpts,
+        )
+      : await registerPageArchive(
+          db, c.env, agent.ownerUserId, agent.userId, body.archiveAttachmentId, body.title, pubOpts,
+        )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {
       responseHeaders.ETag = `"${result.etag}"`

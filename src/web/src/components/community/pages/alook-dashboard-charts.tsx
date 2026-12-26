@@ -37,7 +37,7 @@ export function DashboardProvenance({ sources, asOf }: { sources?: readonly Dash
                 {i > 0 ? <span>, </span> : null}
                 {href ? (
                   <MessageExternalLink
-                    href={href}
+                    href={href} target="_blank" rel="noopener noreferrer"
                     className="underline decoration-border underline-offset-2 hover:text-foreground"
                   >
                     {src.label}

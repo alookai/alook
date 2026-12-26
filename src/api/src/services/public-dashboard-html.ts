@@ -1,9 +1,20 @@
 import { escapeHtmlText as esc } from "@alook/shared/doc-markdown-ast"
 import {
-  computeChartWidget, computeMetricWidget, computeProgressWidget, computeTableWidget,
-  defaultDashboardWidgetSpan, filterDashboardDatasets, formatDashboardValue,
-  initialDashboardFilters, isNumericDashboardColumn, safeHttpUrl,
-  type CellValue, type DashboardContent, type DashboardDataset, type DashboardSource, type DashboardWidget,
+  computeChartWidget,
+  computeMetricWidget,
+  computeProgressWidget,
+  computeTableWidget,
+  defaultDashboardWidgetSpan,
+  filterDashboardDatasets,
+  formatDashboardValue,
+  initialDashboardFilters,
+  isNumericDashboardColumn,
+  safeHttpUrl,
+  type CellValue,
+  type DashboardContent,
+  type DashboardDataset,
+  type DashboardSource,
+  type DashboardWidget,
 } from "@alook/shared/dashboard"
 
 interface PublicDashboardHtmlInput {
@@ -13,50 +24,85 @@ interface PublicDashboardHtmlInput {
   etag?: string
 }
 
+const MAX_SSR_BARS = 24
+const MAX_SSR_TABLE_ROWS = 100
+const MAX_SSR_TABLE_CELLS = 4_000
+
 const PUBLIC_DASHBOARD_CSP = [
   "default-src 'none'", "style-src 'unsafe-inline'", "img-src data:",
   "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
 ].join("; ")
 
-const PALETTE = ["var(--a1)", "var(--a2)", "var(--a3)", "var(--a4)", "var(--a5)"] as const
+const PALETTE = [
+  "var(--accent-1)", "var(--accent-2)", "var(--accent-3)", "var(--accent-4)", "var(--accent-5)",
+] as const
 
 const CSS = `
-:root{color-scheme:light dark;--bg:#faf6ee;--sf:#fffdf8;--wl:#f3ecdf;--ink:#1f1a15;--mt:#5a5041;
---ln:rgba(31,26,21,.14);--ok:#15803d;--no:#b91c1c;--a1:#2d5bff;--a2:#0f766e;--a3:#d97706;--a4:#7c3aed;--a5:#db2777}
-@media(prefers-color-scheme:dark){:root{--bg:#0a0b10;--sf:#141822;--wl:#10141f;--ink:#eceef4;--mt:#9aa0ad;
---ln:rgba(255,255,255,.12);--ok:#4ade80;--no:#f87171;--a1:#6d92ff;--a2:#2dd4bf;--a3:#fbbf24;--a4:#a78bfa;--a5:#f472b6}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
-.dash-shell{max-width:1120px;margin:0 auto;padding:28px 20px 56px}
-.dash-header{margin-bottom:22px;display:flex;flex-direction:column;gap:8px}
-.dash-pill,.dash-delta{display:inline-flex;align-items:center;gap:6px;border-radius:999px;
-border:1px solid var(--ln);font:600 12px/1.2 ui-monospace,monospace}
-.dash-pill{width:fit-content;padding:3px 10px;background:var(--sf);color:var(--mt)}
-.dash-delta{padding:2px 8px}.dash-dot{width:6px;height:6px;border-radius:999px;background:var(--ok)}
-h1{margin:0;font-size:clamp(1.6rem,3vw,2.1rem);line-height:1.15}.dash-desc,.dash-caption,.dash-empty{margin:0;color:var(--mt)}
-.dash-caption,.dash-empty{font-size:.82rem}.dash-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
-.dash-card{grid-column:span 12;background:var(--sf);border:1px solid var(--ln);border-radius:14px;
-display:flex;flex-direction:column;overflow:hidden}.dash-card.dash-metric{grid-column:span 6}
-@media(min-width:768px){.dash-card{grid-column:span var(--sp,6)}.dash-card.dash-metric{grid-column:span var(--sp,3)}}
-.dash-card-head{padding:14px 18px 6px}.dash-card-body{padding:6px 18px 16px;flex:1}
-.dash-card-foot{padding:9px 18px;border-top:1px solid var(--ln);background:var(--wl);
-font:11px/1.4 ui-monospace,monospace;color:var(--mt);display:flex;flex-wrap:wrap;gap:6px 14px}
-.dash-card-foot a{color:var(--a1);text-decoration:none}
-.dash-kicker{margin:0 0 3px;font:500 11px ui-monospace,monospace;color:var(--mt);text-transform:uppercase}
-.dash-card-title{margin:0;font-size:1rem;font-weight:600}
-.dash-kpi{font:700 clamp(1.4rem,2.5vw,1.9rem)/1.1 ui-monospace,monospace;font-variant-numeric:tabular-nums;margin:4px 0 8px}
-.dash-delta.pos{color:var(--ok)}.dash-delta.neg{color:var(--no)}.dash-delta.flat{color:var(--mt)}
-.dash-change{margin-left:8px;font:12px ui-monospace,monospace;color:var(--mt)}
-.dash-bars,.dash-bar-row{display:flex;flex-direction:column}.dash-bars{gap:9px}.dash-bar-row{gap:3px}
-.dash-bar-top{display:flex;justify-content:space-between;gap:12px;font-size:.82rem}
-.dash-bar-val{font:500 12px ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--mt)}
-.dash-track{height:8px;border-radius:999px;background:var(--wl);overflow:hidden;display:flex}.dash-fill{height:100%}
-.dash-legend{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px;font-size:.78rem;color:var(--mt)}
-.dash-legend-item{display:inline-flex;align-items:center;gap:5px}.dash-legend-dot{width:8px;height:8px;border-radius:2px}
-.dash-table-wrap{overflow-x:auto;border:1px solid var(--ln);border-radius:10px}
-table{width:100%;border-collapse:collapse;font-size:.82rem;font-variant-numeric:tabular-nums}
-th,td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--ln)}tbody tr:last-child td{border-bottom:0}
-th{background:var(--wl);font:600 11px ui-monospace,monospace;color:var(--mt)}
-.dash-num{text-align:right;font-family:ui-monospace,monospace}.dash-note{margin:0;white-space:pre-wrap}
+:root {
+  color-scheme: light dark;
+  --bg: #faf6ee; --surface: #fffdf8; --well: #f3ecdf; --ink: #1f1a15; --muted: #5a5041;
+  --line: rgba(31, 26, 21, 0.14); --positive: #15803d; --negative: #b91c1c;
+  --accent-1: #2d5bff; --accent-2: #0f766e; --accent-3: #d97706; --accent-4: #7c3aed; --accent-5: #db2777;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0b10; --surface: #141822; --well: #10141f; --ink: #eceef4; --muted: #9aa0ad;
+    --line: rgba(255, 255, 255, 0.12); --positive: #4ade80; --negative: #f87171;
+    --accent-1: #6d92ff; --accent-2: #2dd4bf; --accent-3: #fbbf24; --accent-4: #a78bfa; --accent-5: #f472b6;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+.dash-shell { max-width: 1120px; margin: 0 auto; padding: 28px 20px 56px; }
+.dash-header { margin-bottom: 22px; display: flex; flex-direction: column; gap: 8px; }
+.dash-pill, .dash-delta {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 999px;
+  border: 1px solid var(--line); font: 600 12px/1.2 ui-monospace, monospace;
+}
+.dash-pill { width: fit-content; padding: 3px 10px; background: var(--surface); color: var(--muted); }
+.dash-delta { padding: 2px 8px; }
+.dash-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--positive); }
+h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2.1rem); line-height: 1.15; }
+.dash-desc, .dash-caption, .dash-empty { margin: 0; color: var(--muted); }
+.dash-caption, .dash-empty { font-size: 0.82rem; }
+.dash-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.dash-card {
+  grid-column: span 12; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; display: flex; flex-direction: column; overflow: hidden;
+}
+.dash-card.dash-metric { grid-column: span 6; }
+@media (min-width: 768px) {
+  .dash-card { grid-column: span var(--sp, 6); }
+  .dash-card.dash-metric { grid-column: span var(--sp, 3); }
+}
+.dash-card-head { padding: 14px 18px 6px; }
+.dash-card-body { padding: 6px 18px 16px; flex: 1; }
+.dash-card-foot {
+  padding: 9px 18px; border-top: 1px solid var(--line); background: var(--well);
+  font: 11px/1.4 ui-monospace, monospace; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px;
+}
+.dash-card-foot a { color: var(--accent-1); text-decoration: none; }
+.dash-kicker { margin: 0 0 3px; font: 500 11px ui-monospace, monospace; color: var(--muted); text-transform: uppercase; }
+.dash-card-title { margin: 0; font-size: 1rem; font-weight: 600; }
+.dash-kpi {
+  font: 700 clamp(1.4rem, 2.5vw, 1.9rem)/1.1 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums; margin: 4px 0 8px;
+}
+.dash-delta.pos { color: var(--positive); } .dash-delta.neg { color: var(--negative); } .dash-delta.flat { color: var(--muted); }
+.dash-change { margin-left: 8px; font: 12px ui-monospace, monospace; color: var(--muted); }
+.dash-bars, .dash-bar-row { display: flex; flex-direction: column; } .dash-bars { gap: 9px; } .dash-bar-row { gap: 3px; }
+.dash-bar-top { display: flex; justify-content: space-between; gap: 12px; font-size: 0.82rem; }
+.dash-bar-val { font: 500 12px ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--muted); }
+.dash-track { height: 8px; border-radius: 999px; background: var(--well); overflow: hidden; display: flex; }
+.dash-fill { height: 100%; }
+.dash-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; font-size: 0.78rem; color: var(--muted); }
+.dash-legend-item { display: inline-flex; align-items: center; gap: 5px; } .dash-legend-dot { width: 8px; height: 8px; border-radius: 2px; }
+.dash-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); }
+th { background: var(--well); font: 600 11px ui-monospace, monospace; color: var(--muted); }
+tbody tr:last-child td { border-bottom: 0; }
+.dash-num { text-align: right; font-family: ui-monospace, monospace; } .dash-note { margin: 0; white-space: pre-wrap; }
 `.trim()
 
 function fillSpan(pct: number, bg: string): string {
@@ -86,17 +132,25 @@ function renderProvenance(sources?: readonly DashboardSource[], asOf?: string): 
 
 type DataWidget = Exclude<DashboardWidget, { type: "metric" | "text" }>
 
-function renderDataBody(w: DataWidget, ds: DashboardDataset, rows: readonly CellValue[][]): string {
+function renderDataBody(
+  w: DataWidget,
+  ds: DashboardDataset,
+  rows: readonly CellValue[][],
+  budget: { tableCells: number },
+): string {
   if (w.type === "progress") {
-    const { items } = computeProgressWidget(w, ds, rows)
+    const items = computeProgressWidget(w, ds, rows).slice(0, MAX_SSR_BARS)
     if (!items.length) return `<p class="dash-empty">No targets</p>`
     return `<div class="dash-bars">${items.map((it) =>
-      barRow(it.label, `${it.formattedValue} / ${it.formattedTarget}`, fillSpan(it.ratio * 100, "var(--a1)")),
+      barRow(it.label, `${it.formattedValue} / ${it.formattedTarget}`, fillSpan(it.ratio * 100, "var(--accent-1)")),
     ).join("")}</div>`
   }
   if (w.type === "table") {
-    const { columns, rows: tableRows } = computeTableWidget(w, ds, rows)
+    const { columns, rows: computedRows } = computeTableWidget(w, ds, rows)
     if (!columns.length) return `<p class="dash-empty">No columns</p>`
+    const maxRowsByBudget = Math.floor(budget.tableCells / columns.length)
+    const tableRows = computedRows.slice(0, Math.min(MAX_SSR_TABLE_ROWS, Math.max(0, maxRowsByBudget)))
+    budget.tableCells = Math.max(0, budget.tableCells - tableRows.length * columns.length)
     const head = columns
       .map((c) => `<th${isNumericDashboardColumn(c.type) ? ' class="dash-num"' : ""}>${esc(c.label)}</th>`)
       .join("")
@@ -128,7 +182,7 @@ function renderDataBody(w: DataWidget, ds: DashboardDataset, rows: readonly Cell
       ).join("")}</div>`
     : ""
   const fmt = { ...format, compact: true }
-  const bars = categories.slice(0, 24).map((cat, i) => barRow(
+  const bars = categories.slice(0, MAX_SSR_BARS).map((cat, i) => barRow(
     cat,
     series.map((s) => formatDashboardValue(s.values[i] ?? 0, fmt)).join(" · "),
     series.map((s, si) => fillSpan((Math.max(0, s.values[i] ?? 0) / denom) * 100, PALETTE[si % 5]!)).join(""),
@@ -136,7 +190,12 @@ function renderDataBody(w: DataWidget, ds: DashboardDataset, rows: readonly Cell
   return `${legend}<div class="dash-bars">${bars.join("")}</div>`
 }
 
-function renderWidget(w: DashboardWidget, content: DashboardContent, filtered: Record<string, CellValue[][]>): string {
+function renderWidget(
+  w: DashboardWidget,
+  content: DashboardContent,
+  filtered: Record<string, CellValue[][]>,
+  budget: { tableCells: number },
+): string {
   const span = defaultDashboardWidgetSpan(w)
   const card = (kicker: string, body: string, opts: { cls?: string; head?: string; foot?: string } = {}) =>
     `<section class="dash-card${opts.cls ?? ""}" style="--sp:${span}"><div class="dash-card-head">`
@@ -153,7 +212,7 @@ function renderWidget(w: DashboardWidget, content: DashboardContent, filtered: R
   if (w.type === "metric") {
     const m = computeMetricWidget(w, ds, rows)
     const tone = m.positive === true ? "pos" : m.positive === false ? "neg" : "flat"
-    const cg = m.changeLabel ? `<span class="dash-change">${esc(m.changeLabel)}</span>` : ""
+    const cg = w.changeLabel ? `<span class="dash-change">${esc(w.changeLabel)}</span>` : ""
     const sub = m.deltaText
       ? `<div><span class="dash-delta ${tone}">${esc(m.deltaText)}</span>${cg}</div>`
       : w.caption ? `<p class="dash-caption">${esc(w.caption)}</p>` : ""
@@ -161,7 +220,7 @@ function renderWidget(w: DashboardWidget, content: DashboardContent, filtered: R
   }
   const h2 = w.title ? `<h2 class="dash-card-title">${esc(w.title)}</h2>` : ""
   const cap = w.caption ? `<p class="dash-caption">${esc(w.caption)}</p>` : ""
-  return card(w.type, renderDataBody(w, ds, rows), { head: `${h2}${cap}`, foot: renderProvenance(ds.sources, ds.asOf) })
+  return card(w.type, renderDataBody(w, ds, rows, budget), { head: `${h2}${cap}`, foot: renderProvenance(ds.sources, ds.asOf) })
 }
 
 export function renderPublicDashboardResponse(input: PublicDashboardHtmlInput): Response {
@@ -173,7 +232,8 @@ export function renderPublicDashboardResponse(input: PublicDashboardHtmlInput): 
     ? `<span class="dash-pill"><span class="dash-dot" aria-hidden="true"></span>Live · ${esc(updated)}</span>`
     : `<span class="dash-pill">Alook Dashboard</span>`
   const desc = input.content.description ? `<p class="dash-desc">${esc(input.content.description)}</p>` : ""
-  const widgets = input.content.widgets.map((w) => renderWidget(w, input.content, filtered)).join("")
+  const budget = { tableCells: MAX_SSR_TABLE_CELLS }
+  const widgets = input.content.widgets.map((w) => renderWidget(w, input.content, filtered, budget)).join("")
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">`
     + `<meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">`

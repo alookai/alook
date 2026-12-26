@@ -70,7 +70,12 @@ describe("AlookDashboardView", () => {
     expect(screen.getAllByText("$180K").length).toBeGreaterThan(0)
     expect(screen.getByText("105ms")).toBeTruthy()
     expect(screen.getByText("NA beat target cleanly.")).toBeTruthy()
-    expect(screen.getAllByRole("link", { name: "Stripe" }).length).toBeGreaterThan(0)
+    const stripeLinks = screen.getAllByRole("link", { name: "Stripe" })
+    expect(stripeLinks.length).toBeGreaterThan(0)
+    expect(stripeLinks[0]?.getAttribute("target")).toBe("_blank")
+    expect(stripeLinks[0]?.getAttribute("rel")).toBe("noopener noreferrer")
+    const tableViewport = document.querySelector('[data-slot="table-container"] [data-slot="scroll-area-viewport"]')
+    expect(tableViewport?.className).toContain("max-h-95")
 
     fireEvent.click(screen.getByRole("tab", { name: "EU" }))
     expect(onFilterChange).toHaveBeenCalledWith("tabs")

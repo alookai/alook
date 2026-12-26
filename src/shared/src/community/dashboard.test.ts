@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DASHBOARD_FILTER_ALL, computeChartWidget, computeMetricWidget, computeProgressWidget, computeTableWidget,
-  defaultDashboardWidgetSpan, encodeDashboardCardExcerpt, filterDashboardDatasets, filterDashboardRows,
+  defaultDashboardWidgetSpan, encodeDashboardCardExcerpt, filterDashboardDatasets,
   formatDashboardValue, getDashboardFilterOptions, initialDashboardFilters, isNumericDashboardColumn,
   parseDashboardCardExcerpt, parseDashboardContent, resolveDashboardLiveContent, safeHttpUrl,
   type DashboardChartWidget, type DashboardContent, type DashboardMetricWidget, type DashboardTableWidget,
@@ -65,6 +65,7 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
       [{ ...BASE, widgets: [metricW("w1", "mrr", { dataset: "missing" })] }, "Unknown dataset"],
       [{ ...BASE, widgets: [metricW("w1", "mrr", { dataset: "toString" })] }, "Unknown dataset"],
       [{ ...BASE, datasets: { ...BASE.datasets, constructor: BASE.datasets.sales } }, "Forbidden dataset key"],
+      [{ ...BASE, filters: [{ id: "constructor", label: "Bad", field: "region" }] }, "Forbidden filter id"],
       [{ ...BASE, refresh: { prompt: "x".repeat(501) } }, "refresh.prompt"],
       [{ ...BASE, widgets: [metricW("w1", "mrr", { currency: "123" })] }, "Currency"],
       [{ ...BASE, widgets: [metricW("w1", "mrr", { currency: "$$$" })] }, "Currency"],
@@ -77,7 +78,7 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.error).toContain(expected);
     }
-    const protoRaw = '{"datasets":{"__proto__":{"columns":[{"key":"k","label":"K"}],"rows":[]}},'
+    const protoRaw = '{"datasets":{" __proto__ ":{"columns":[{"key":"k","label":"K"}],"rows":[]}},'
       + '"widgets":[{"id":"w","type":"text","text":"x"}]}';
     expect(parseDashboardContent(protoRaw).ok).toBe(false);
 
@@ -90,6 +91,7 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     type FmtArgs = Parameters<typeof formatDashboardValue>;
     const cases: Array<[FmtArgs[0], FmtArgs[1], string]> = [
       [null, undefined, "—"], [undefined, undefined, "—"], ["", undefined, "—"],
+      [Infinity, undefined, "—"], [Number.NaN, undefined, "—"], [-0, undefined, "0"],
       [true, undefined, "Yes"], [false, undefined, "No"], ["NA", undefined, "NA"],
       [0, { format: "currency", currency: "USD" }, "$0"],
       [180000, { format: "currency", currency: "USD", compact: true }, "$180K"],
@@ -113,15 +115,20 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     expect(initialDashboardFilters(BASE.filters)).toEqual({ region: DASHBOARD_FILTER_ALL, q: "" });
     expect(getDashboardFilterOptions(BASE.datasets, "region")).toEqual(["EU", "NA"]);
     const ds = BASE.datasets.sales!;
-    expect(filterDashboardRows(ds, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "" })).toHaveLength(4);
-    expect(filterDashboardRows(ds, BASE.filters, { region: "EU", q: "" })).toHaveLength(2);
-    expect(filterDashboardRows(ds, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "q2" })).toHaveLength(2);
-    expect(filterDashboardRows(ds, [{ id: "s", label: "Q", field: "quarter", type: "search" }], { s: "q1" })).toHaveLength(2);
+    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "" }).sales).toHaveLength(4);
+    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: "EU", q: "" }).sales).toHaveLength(2);
+    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "q2" }).sales).toHaveLength(2);
+    expect(
+      filterDashboardDatasets({ sales: ds }, [{ id: "s", label: "Q", field: "quarter", type: "search" }], { s: "q1" }).sales,
+    ).toHaveLength(2);
+    expect(
+      filterDashboardDatasets({ sales: ds }, [{ id: "toString", label: "R", field: "region", type: "select" }], {}).sales,
+    ).toHaveLength(4);
 
     const dsWithAll = { columns: [{ key: "tag", label: "Tag", type: "text" as const }], rows: [["all"], ["custom"]] };
     const f = [{ id: "tag", label: "Tag", field: "tag", type: "select" as const }];
-    expect(filterDashboardRows(dsWithAll, f, { tag: DASHBOARD_FILTER_ALL })).toHaveLength(2);
-    expect(filterDashboardRows(dsWithAll, f, { tag: "all" })).toEqual([["all"]]);
+    expect(filterDashboardDatasets({ t: dsWithAll }, f, { tag: DASHBOARD_FILTER_ALL }).t).toHaveLength(2);
+    expect(filterDashboardDatasets({ t: dsWithAll }, f, { tag: "all" }).t).toEqual([["all"]]);
     expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: "NA", q: "" }).sales).toHaveLength(2);
   });
 });
@@ -153,7 +160,7 @@ describe("dashboard pure TS computations", () => {
     const zeroDs = { columns: [{ key: "p", label: "P" }, { key: "v", label: "V", type: "number" as const }], rows: [["A", 0], ["B", 15]] };
     expect(computeMetricWidget(metricW("z", "v", { compare: "previous" }), zeroDs, zeroDs.rows).deltaText).toBe("+15");
     expect(computeMetricWidget(metricW("s", "mrr", { compare: "previous" }), ds, ds.rows.slice(0, 2)))
-      .toMatchObject({ value: 150000, delta: null });
+      .toMatchObject({ value: 150000, deltaText: null });
   });
 
   it("computes charts (with bounds caps), progress aggregation, and sortable tables", () => {
@@ -181,14 +188,18 @@ describe("dashboard pure TS computations", () => {
     const progress = computeProgressWidget(
       BASE.widgets[4] as Extract<DashboardContent["widgets"][number], { type: "progress" }>, sales, sales.rows,
     );
-    expect(progress.items[0]).toMatchObject({
+    expect(progress[0]).toMatchObject({
       label: "NA", value: 220000, target: 220000, formattedValue: "€220K", formattedTarget: "€220K",
     });
-    expect(progress.items[1]?.ratio).toBe(0);
+    expect(progress[1]?.ratio).toBe(0);
+    expect(computeProgressWidget(
+      { id: "p-cap", type: "progress", dataset: "wide", x: "x", value: "v", target: "v" }, wideDs, wideDs.rows,
+    )).toHaveLength(200);
 
     const table = computeTableWidget(BASE.widgets[5] as DashboardTableWidget, sales, sales.rows);
     expect(table.rows).toHaveLength(3);
     expect(table.rows[0]?.[2]).toBe(120000);
+    expect(computeTableWidget({ id: "t-cap", type: "table", dataset: "wide" }, wideDs, wideDs.rows).rows).toHaveLength(200);
     const asc = computeTableWidget(
       { id: "t2", type: "table", dataset: "sales", columns: ["region", "mrr", "unknown"] },
       sales, [...sales.rows, ["Q3", null, null, null, null, null, null]], { key: "region", direction: "asc" },

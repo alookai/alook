@@ -82,11 +82,8 @@ function InteractiveDashboardStory() {
   }
   return (
     <AlookDashboardView
-      title="Q4 Product Pulse"
-      content={Q4_PRODUCT_PULSE}
-      liveUpdatedLabel={updatedLabel}
-      refreshing={refreshing}
-      onRefresh={handleRefresh}
+      title="Q4 Product Pulse" content={Q4_PRODUCT_PULSE}
+      liveUpdatedLabel={updatedLabel} refreshing={refreshing} onRefresh={handleRefresh}
     />
   )
 }
@@ -95,9 +92,7 @@ function CardThemeColumn({ mode }: { mode: "light" | "dark" }) {
   return (
     <div
       className={`alook-tn ${mode === "dark" ? "dark " : ""}flex flex-col justify-center gap-4 p-8`}
-      data-theme-pack="technostalgia"
-      data-color-mode={mode}
-      data-tn-mode={mode}
+      data-theme-pack="technostalgia" data-color-mode={mode} data-tn-mode={mode}
       style={{ background: "var(--tn-paper)" }}
     >
       <p className="font-mono text-xs text-muted-foreground">

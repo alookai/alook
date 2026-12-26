@@ -49,8 +49,14 @@ function splitAccentTitle(title: string): [string, string] {
   return parts.length <= 1 ? ["", title] : [`${parts.slice(0, -1).join(" ")} `, parts[parts.length - 1]!]
 }
 
-function MetricCard({ widget, dataset, rows }: {
-  widget: DashboardMetricWidget; dataset: DashboardDataset; rows: readonly CellValue[][]
+function MetricCard({
+  widget,
+  dataset,
+  rows,
+}: {
+  widget: DashboardMetricWidget
+  dataset: DashboardDataset
+  rows: readonly CellValue[][]
 }) {
   const m = useMemo(() => computeMetricWidget(widget, dataset, rows), [widget, dataset, rows])
   const tone = m.positive === true
@@ -63,10 +69,7 @@ function MetricCard({ widget, dataset, rows }: {
         <p className="truncate font-mono text-xs text-muted-foreground">{widget.title ?? widget.value}</p>
       </CardHeader>
       <CardContent className="flex flex-col gap-2.5 px-4">
-        <span className={cn(
-          "truncate font-mono text-2xl font-bold leading-none tracking-tight",
-          "tabular-nums text-foreground sm:text-3xl",
-        )}>
+        <span className="truncate font-mono text-2xl font-bold leading-none tracking-tight tabular-nums text-foreground sm:text-3xl">
           {m.formattedValue}
         </span>
         {m.deltaText ? (
@@ -77,20 +80,22 @@ function MetricCard({ widget, dataset, rows }: {
                 <span>{m.deltaText}</span>
               </span>
             </Badge>
-            {m.changeLabel ? (
-              <span className="truncate font-mono text-xs text-muted-foreground">{m.changeLabel}</span>
-            ) : null}
+            {widget.changeLabel ? <span className="truncate font-mono text-xs text-muted-foreground">{widget.changeLabel}</span> : null}
           </div>
-        ) : widget.caption ? (
-          <span className="truncate text-xs text-muted-foreground">{widget.caption}</span>
-        ) : null}
+        ) : widget.caption ? <span className="truncate text-xs text-muted-foreground">{widget.caption}</span> : null}
       </CardContent>
     </Card>
   )
 }
 
-function TableCardBody({ widget, dataset, rows }: {
-  widget: DashboardTableWidget; dataset: DashboardDataset; rows: readonly CellValue[][]
+function TableCardBody({
+  widget,
+  dataset,
+  rows,
+}: {
+  widget: DashboardTableWidget
+  dataset: DashboardDataset
+  rows: readonly CellValue[][]
 }) {
   const [sort, setSort] = useState<{ key: string; direction: "asc" | "desc" } | null>(null)
   const computed = useMemo(() => computeTableWidget(widget, dataset, rows, sort), [widget, dataset, rows, sort])
@@ -101,10 +106,15 @@ function TableCardBody({ widget, dataset, rows }: {
     return { key, direction: cur?.key === key && cur.direction === "desc" ? "asc" : "desc" }
   })
   return (
-    <Table orientation="both" containerClassName="max-h-95 rounded-xl border border-border bg-background/60" className="text-xs">
+    <Table
+      orientation="both"
+      containerClassName="rounded-xl border border-border bg-background/60"
+      viewportClassName="max-h-95"
+      className="text-xs"
+    >
       <TableHeader className="sticky top-0 z-10 bg-(--tn-surface-2)">
         <TableRow className="hover:bg-transparent">
-          {computed.columns.map((col) => {
+          {computed.columns.map((col, colIdx) => {
             const num = isNumericDashboardColumn(col.type)
             const sorted = activeSort?.key === col.key
             const SortIcon = !sorted ? ListChevronsUpDown : activeSort.direction === "asc" ? ChevronUpIcon : ChevronDown
@@ -114,7 +124,10 @@ function TableCardBody({ widget, dataset, rows }: {
               num && "flex-row-reverse",
             )
             return (
-              <TableHead key={col.key} className={cn("h-9 px-3 font-mono text-xs text-muted-foreground", num && "text-right")}>
+              <TableHead
+                key={`${col.key}-${colIdx}`}
+                className={cn("h-9 px-3 font-mono text-xs text-muted-foreground", num && "text-right")}
+              >
                 <button type="button" onClick={() => toggleSort(col.key)} className={btnCls}>
                   <span>{col.label}</span>
                   <SortIcon className={cn("size-3 shrink-0", sorted ? "text-foreground" : "opacity-45")} aria-hidden="true" />
@@ -133,9 +146,9 @@ function TableCardBody({ widget, dataset, rows }: {
           </TableRow>
         ) : computed.rows.map((row, rIdx) => (
           <TableRow key={rIdx}>
-            {computed.columns.map((col) => (
+            {computed.columns.map((col, colIdx) => (
               <TableCell
-                key={col.key}
+                key={`${col.key}-${colIdx}`}
                 className={cn("px-3 py-2.5", isNumericDashboardColumn(col.type) && "text-right font-mono tabular-nums")}
               >
                 {formatDashboardValue(row[col.index], { format: col.type, currency: col.currency, unit: col.unit })}
@@ -166,9 +179,9 @@ function DashboardBody({
   const defaults = useMemo(() => initialDashboardFilters(content.filters), [content.filters])
   const [filterState, setFilterState] = useState<Record<string, string>>(defaults)
   const filterOptions = useMemo(() => {
-    const map: Record<string, string[]> = {}
+    const map = new Map<string, string[]>()
     for (const f of content.filters ?? []) {
-      if (f.type !== "search") map[f.id] = getDashboardFilterOptions(content.datasets, f.field)
+      if (f.type !== "search") map.set(f.id, getDashboardFilterOptions(content.datasets, f.field))
     }
     return map
   }, [content.datasets, content.filters])
@@ -200,7 +213,7 @@ function DashboardBody({
               </Badge>
             ) : null}
             <h1 className="font-heading text-3xl font-extrabold leading-none tracking-tight text-foreground sm:text-4xl">
-              {titleLead}
+              {titleLead ? <span>{titleLead}</span> : null}
               <span className="font-brand text-4xl font-bold tracking-normal text-primary sm:text-5xl">{titleAccent}</span>
             </h1>
             {content.description ? (
@@ -233,7 +246,7 @@ function DashboardBody({
                   </div>
                 )
               }
-              const options = filterOptions[f.id] ?? []
+              const options = filterOptions.get(f.id) ?? []
               const onFilterPick = (kind: "tabs" | "select") => (next: unknown) =>
                 updateFilter(f.id, String(next ?? DASHBOARD_FILTER_ALL), kind)
               return options.length <= 4 ? (
@@ -297,7 +310,7 @@ function DashboardBody({
                   </CardHeader>
                   <CardContent className="flex-1 px-5">
                     {widget.type === "progress" ? (
-                      <DashboardProgressList items={computeProgressWidget(widget, ds, rows).items} />
+                      <DashboardProgressList items={computeProgressWidget(widget, ds, rows)} />
                     ) : widget.type === "table" ? (
                       <TableCardBody widget={widget} dataset={ds} rows={rows} />
                     ) : (

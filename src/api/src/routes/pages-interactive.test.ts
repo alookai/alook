@@ -614,14 +614,9 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
   })
 
   it("allows owner and owner bot to write dashboard state but returns 403 for non-owner viewers", async () => {
-    const dashLinked = linkedPage({ id: "pg_dash_1", type: "dashboard", title: "KPI Pulse" })
-    q.communityPage.getReadablePage.mockResolvedValue(dashLinked)
+    q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ id: "pg_dash_1", type: "dashboard", title: "KPI Pulse" }))
     q.communityPage.getPageState.mockResolvedValue(null)
-    q.communityPage.writePageStateCas.mockResolvedValue({
-      version: 1,
-      updatedAt: "2026-12-26T00:01:00.000Z",
-      updatedBy: "owner_1",
-    })
+    q.communityPage.writePageStateCas.mockResolvedValue({ version: 1, updatedAt: "2026-12-26T00:01:00.000Z", updatedBy: "owner_1" })
     const stateUrl = "https://alook.ai/api/community/pages/pg_dash_1/state?sourceMessageId=msg_1"
     const putState = (headers: Record<string, string>, baseVersion: number, patch: Record<string, unknown>) =>
       app.request(stateUrl, {
@@ -633,44 +628,26 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     expect((await putState({ Cookie: humanCookie() }, 0, { asOf: "2026-12-26" })).status).toBe(200)
 
     mockResolveBotActor.mockResolvedValueOnce({
-      kind: "bot",
-      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+      kind: "bot", actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
     })
     q.communityPage.getPageState.mockResolvedValueOnce({ version: 1, stateJson: "{}" })
-    q.communityPage.writePageStateCas.mockResolvedValueOnce({
-      version: 2,
-      updatedAt: "2026-12-26T00:02:00.000Z",
-      updatedBy: "bot_1",
-    })
+    q.communityPage.writePageStateCas.mockResolvedValueOnce({ version: 2, updatedAt: "2026-12-26T00:02:00.000Z", updatedBy: "bot_1" })
     expect((await putState({ Authorization: "Bearer crk_bot_tok" }, 1, { asOf: "2026-12-26T00:02Z" })).status).toBe(200)
 
-    q.session.getSessionWithUserByToken.mockResolvedValue(
-      makeHumanSession({ userId: "member_1", email: "member@example.test" }),
-    )
-    const viewerGet = await app.request(
-      stateUrl,
-      { headers: contractHeaders({ Cookie: humanCookie("tok_member") }) },
-      env,
-    )
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "member_1", email: "member@example.test" }))
+    const viewerGet = await app.request(stateUrl, { headers: contractHeaders({ Cookie: humanCookie("tok_member") }) }, env)
     expect(viewerGet.status).toBe(200)
     await expect(viewerGet.json()).resolves.toMatchObject({ canWrite: false })
     expect((await putState({ Cookie: humanCookie("tok_member") }, 0, { tampered: true })).status).toBe(403)
   })
 
   it("allows authorized channel viewers to trigger dashboard refresh via POST /:id/send", async () => {
-    q.communityPage.getReadablePage.mockResolvedValue(
-      linkedPage({ id: "pg_dash_2", type: "dashboard", title: "KPI Pulse" }),
-    )
-    q.session.getSessionWithUserByToken.mockResolvedValue(
-      makeHumanSession({ userId: "member_1", email: "member@example.test" }),
-    )
+    q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ id: "pg_dash_2", type: "dashboard", title: "KPI Pulse" }))
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "member_1", email: "member@example.test" }))
     q.communityPage.getPageState.mockResolvedValueOnce({ version: 2, stateJson: "{}" })
-    q.communityBotPrivateInbox.enqueuePrivateInboxEvent.mockImplementationOnce(
-      async (_db: unknown, input: Record<string, unknown>) => ({
-        inserted: true,
-        event: { id: "bpi_dash_1", ...input },
-      }),
-    )
+    q.communityBotPrivateInbox.enqueuePrivateInboxEvent.mockImplementationOnce(async (_db: unknown, input: Record<string, unknown>) => ({
+      inserted: true, event: { id: "bpi_dash_1", ...input },
+    }))
     mockDispatchBotWebhookDelivery.mockResolvedValueOnce({ outcome: "dispatched", delivery: { id: "bpi_dash_1" } })
 
     const res = await app.request("https://alook.ai/api/community/pages/pg_dash_2/send?sourceMessageId=msg_1", {
@@ -687,17 +664,9 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
 
   it("rejects both public /state and /viewer-token for dashboards with 404", async () => {
     const token = "D".repeat(43)
-    q.communityPage.getPageByPublicShareToken.mockResolvedValue(
-      basePage({ id: "pg_dash_pub", type: "dashboard", publicShareToken: token }),
-    )
-    const stateRes = await app.request(`https://alook.ai/api/public/pages/${token}/state`, {}, env)
-    expect(stateRes.status).toBe(404)
+    q.communityPage.getPageByPublicShareToken.mockResolvedValue(basePage({ id: "pg_dash_pub", type: "dashboard", publicShareToken: token }))
+    expect((await app.request(`https://alook.ai/api/public/pages/${token}/state`, {}, env)).status).toBe(404)
     expect(q.communityPage.getPageState).not.toHaveBeenCalled()
-    const viewerRes = await app.request(
-      `https://alook.ai/api/public/pages/${token}/viewer-token`,
-      { method: "POST" },
-      env,
-    )
-    expect(viewerRes.status).toBe(404)
+    expect((await app.request(`https://alook.ai/api/public/pages/${token}/viewer-token`, { method: "POST" }, env)).status).toBe(404)
   })
 })

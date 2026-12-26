@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { queries } from "../db/exports";
 import { createPageZip } from "./page-zip";
 import {
-  registerDashboardAttachment,
+  registerDocBackedAttachment,
   registerPageArchive,
   registerSlidesAttachment,
   updatePageArchive,
@@ -737,18 +737,19 @@ describe("registerPageArchive", () => {
       ({ id, r2Key, filename: `${id}.json`, contentType: "application/json", size, uploadScope: "bot" });
 
     getAttach.mockResolvedValueOnce(att("att_ok", "att/ok.json", valid.byteLength) as never);
-    const created = await registerDashboardAttachment(
+    const created = await registerDocBackedAttachment(
       db,
       { COMMUNITY_MEDIA: bucket },
       "owner_1",
       "bot_1",
       "att_ok",
+      "dashboard",
       "Pulse",
     );
     expect(created).toMatchObject({ ok: true, page: { type: "dashboard", excerpt: expect.stringContaining("ARR:") } });
 
     getAttach.mockResolvedValueOnce(att("att_bad", "att/bad.json", bad.byteLength) as never);
-    expect(await registerDashboardAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_bad"))
+    expect(await registerDocBackedAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_bad", "dashboard"))
       .toMatchObject({ ok: false, status: 400 });
   });
 });

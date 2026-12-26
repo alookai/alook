@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
+import type { AlookDocPageKind, AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { apiFetch } from "@/lib/api/client"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
@@ -388,7 +388,7 @@ export async function uploadPageAsset(
 }
 
 export function describePageType(type?: string): {
-  kind: "page" | "docs" | "slides" | "dashboard"
+  kind: "page" | AlookDocPageKind
   label: string
 } {
   if (type === "docs") {
