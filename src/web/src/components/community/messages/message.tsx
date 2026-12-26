@@ -508,7 +508,12 @@ function useMessageRowView({
               <button
                 type="button"
                 {...avatarMention}
-                className="shrink-0 self-start rounded-full outline-none select-none [-webkit-touch-callout:none] [-webkit-user-drag:none] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                className={[
+                  "shrink-0 self-start rounded-full outline-none select-none",
+                  "[-webkit-touch-callout:none] [-webkit-user-drag:none]",
+                  "focus-visible:outline-2 focus-visible:outline-solid",
+                  "focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                ].join(" ")}
                 aria-label={onMentionAuthor
                   ? `Open ${authorName} profile; long press to mention`
                   : `Open ${authorName} profile`}

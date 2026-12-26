@@ -245,7 +245,7 @@ export function MessageBodyView({
         <HtmlPreviewAttachments.Provider value={selected}>
           <GenUiPreviewContext.Provider value={genUiContext}>
             <Streamdown
-              className="message-markdown-blocks"
+              className="message-markdown-blocks space-y-0"
               mode={streaming || useStaticHastCache ? "streaming" : "static"}
               parseIncompleteMarkdown={streaming}
               isAnimating={Boolean(streaming)}

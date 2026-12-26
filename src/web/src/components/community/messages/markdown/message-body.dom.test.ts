@@ -96,6 +96,7 @@ describe("MessageBody — theme contrast", () => {
     expect(richBody.className).toContain("text-base")
     expect(richBody.className).not.toContain("text-[15px]")
     const richBlocks = richView.container.querySelector<HTMLElement>(".message-markdown-blocks")!
+    expect(richBlocks.className).toContain("space-y-0")
     expect(richBlocks.className).not.toContain("flow-root")
     richView.unmount()
 

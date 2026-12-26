@@ -191,11 +191,11 @@ function PolicyRadioGroup<T extends string>({
           return (
             <FieldLabel
               key={option.value}
+              variant="option"
               data-selected={selected || undefined}
               data-testid={testIdFor(option.value)}
               className={cn(
-                "flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
-                selected ? "border-primary bg-primary/5" : "border-border/50 hover:border-foreground/20",
+                "items-start gap-2.5 p-2.5",
                 disabled && "pointer-events-none opacity-40",
               )}
             >

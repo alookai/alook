@@ -65,6 +65,15 @@ export function formatExpiryTime(iso: string, nowMs = Date.now()): string {
   return `on ${DATE_FMT.format(d)}`
 }
 
+export function formatInviteExpiry(
+  expiresAt: string | null | undefined,
+  nowMs?: number,
+): string {
+  if (!expiresAt) return "never expires"
+  const label = formatExpiryTime(expiresAt, nowMs)
+  return label === "expired" ? "expired" : `expires ${label}`
+}
+
 // How long the agent has been awake since it last refreshed its context (nap /
 // session reset), as a magnitude — "Awake 5m" / "Awake 17h" / "Awake 3d" (Gus
 // #672/#674: the awake concept reads clearer than "Refreshed X ago"). Unlike

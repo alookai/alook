@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest"
-import { formatAwakeDuration, formatExpiryTime, formatRelativeTime } from "./format-time"
+import {
+  formatAwakeDuration,
+  formatExpiryTime,
+  formatInviteExpiry,
+  formatRelativeTime,
+} from "./format-time"
 
 describe("formatExpiryTime", () => {
   const now = Date.parse("2026-12-10T12:00:00.000Z")
@@ -20,6 +25,13 @@ describe("formatExpiryTime", () => {
 
   it("returns original input string for invalid timestamps", () => {
     expect(formatExpiryTime("not-a-date", now)).toBe("not-a-date")
+  })
+
+  it("formats invite expiry labels for permanent, expired, and active links", () => {
+    expect(formatInviteExpiry(null, now)).toBe("never expires")
+    expect(formatInviteExpiry(undefined, now)).toBe("never expires")
+    expect(formatInviteExpiry("2026-12-10T11:59:59.000Z", now)).toBe("expired")
+    expect(formatInviteExpiry("2026-12-17T12:00:00.000Z", now)).toBe("expires in\u00A07d")
   })
 })
 

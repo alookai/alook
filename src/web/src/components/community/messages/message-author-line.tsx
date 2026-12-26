@@ -66,7 +66,12 @@ export function MessageAuthorLine({
           type="button"
           onClick={onAuthorClick}
           title={authorName}
-          className={cn(authorClassName, hasMetadata && "leading-snug", "rounded-xs outline-none hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
+          className={cn(
+            authorClassName,
+            hasMetadata && "leading-snug",
+            "-mx-1 -my-0.5 rounded-sm px-1 py-0.5 outline-none hover:underline",
+            "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          )}
           style={{ color }}
         >
           {authorName}

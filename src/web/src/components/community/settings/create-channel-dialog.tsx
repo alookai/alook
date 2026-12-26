@@ -275,10 +275,7 @@ export function CreateChannelDialog({
                     key={o.value}
                     variant="option"
                     data-selected={type === o.value || undefined}
-                    className={[
-                      "items-center gap-3 p-2",
-                      type === o.value && "bg-accent hover:bg-accent",
-                    ].filter(Boolean).join(" ")}
+                    className="items-center gap-3 p-2"
                   >
                     <RadioGroupItem value={o.value} />
                     <EntityIcon kind={o.value} className="size-4 shrink-0 text-muted-foreground" />
