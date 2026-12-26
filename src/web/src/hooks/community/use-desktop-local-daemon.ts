@@ -5,6 +5,7 @@ import { isDesktop, isPresenceOnline, isTauri } from "@alook/shared"
 import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collector"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { webSdk } from "@/lib/alook-sdk"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useMachines } from "@/hooks/community/use-machines"
@@ -817,10 +818,10 @@ export function useDesktopLocalReconnect({
         finish = beginLocalMachineReconnect(machineId)
         const token = origin.begin().token
         assert()
-        const { tokenId } = await origin.request<{ tokenId: string }>(
+        const { tokenId } = await origin.runWith(
           token,
-          `/api/community/machines/${machineId}/reconnect`,
-          { method: "POST", signal: assert.signal, assertActive: assert },
+          (options) => webSdk.machines.reconnect(machineId, options),
+          { signal: assert.signal, assertActive: assert },
         )
         assert()
         const result = await pairLocalDaemon(

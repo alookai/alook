@@ -61,7 +61,7 @@ export function renderBotListView(
       tooltip="How bots work"
       aria-label="How bots work"
       onClick={() => controller.setHelpOpen(true)}
-      className="text-muted-foreground hover:text-foreground max-sm:after:-inset-1.5"
+      className="text-muted-foreground hover:text-foreground"
     >
       <HelpCircle className="size-5" />
     </IconButton>

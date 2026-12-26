@@ -12,9 +12,10 @@ type UseQueryResult,
 import { isAbortError } from "@/lib/errors"
 
 import { apiFetch } from "@/lib/api/client"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
-import { COMMUNITY_INBOX_CONTEXT_HEADER, type CommunityResourceBundle } from "@alook/shared"
+import type { CommunityResourceBundle } from "@alook/shared"
 import type {
 InboxFriendRequest,
 InboxTodo,
@@ -370,9 +371,10 @@ type MarkedWindowResponse = { marked: Array<Omit<Marked, "m"> & { m: Pick<Marked
 const inboxMarkedQueryFn = (queryClient: QueryClient) =>
   async ({ signal }: { signal?: AbortSignal } = {}) => {
     const publicationToken = captureCommunityLiveSnapshotToken(queryClient)
-    const data = throwIfStale(await apiFetchCommunity<MarkedResponse & { stale?: boolean }>(
-      "/api/community/users/me/marks",
-      { signal, headers: { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" } }, publicationToken,
+    const data = throwIfStale(await loadCommunityRequest(
+      (options) => webSdk.me.getMarks<MarkedResponse & { stale?: boolean }>(options),
+      publicationToken,
+      signal,
     ))
     await publishCommunityResourceBundle(queryClient, data.resources, { token: publicationToken, signal }, data.marked.map(row => ({ id: row.m.id, channelId: row.channelId })))
     return { marked: data.marked.map((row) => ({ ...row, m: { id: row.m.id } })) }

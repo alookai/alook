@@ -63,7 +63,7 @@ jobs:
               + (
                 [.[].actions_caches[]
                   | select(
-                      (.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-|turbo-|tsc-buildinfo-|codeql-overlay-base-database-|node-cache-Linux-|node-cache-Windows-|setup-java-|v0-rust-|web-nm-v2-|prev-release-web-v1-)"))
+                      (.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-|turbo-|tsc-buildinfo-|codeql-overlay-base-database-|node-cache-Linux-|node-cache-Windows-|setup-java-|v0-rust-|web-nm-v2-|web-nm-v3-|prev-release-web-v1-)"))
                       and ((.key | test("^turbo-Linux-X64-app-packed-artifact-")) | not)
                     )
                   | . + {

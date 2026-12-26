@@ -1,6 +1,7 @@
-import { DEV_WS_DO_URL } from "@alook/shared"
+import { DEV_WS_DO_URL, signSdkWsTicket } from "@alook/shared"
 import { createLogger } from "@alook/shared/logger"
 import { Hono } from "hono"
+import { authenticateSdkBearerRequest } from "../middleware/auth"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { maybeBuildAnalyticsUidSetCookie } from "../services/session-auth"
 import { parseDevWsPort } from "../services/ws-do-client"
@@ -11,10 +12,34 @@ const log = createLogger({ service: "api-ws-token" })
 
 const PRIVATE_NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, max-age=0",
-  Vary: "Cookie",
+  Vary: "Cookie, Authorization",
 } as const
 
+function wsTokenJsonResponse(env: AppEnv["Bindings"], userId: string, token: string): Response {
+  const wsPort = parseDevWsPort(env.DEV_WS_DO_URL || DEV_WS_DO_URL)
+  return Response.json(
+    { userId, token, ...(wsPort ? { wsPort } : {}) },
+    { headers: PRIVATE_NO_STORE_HEADERS },
+  )
+}
+
 export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
+  const authHeader = c.req.raw.headers.get("Authorization")
+  if (authHeader !== null) {
+    const sdk = await authenticateSdkBearerRequest(c.req.raw, c.env, "sdk.read")
+    if (!sdk.ok) return sdk.response
+    const ticket = await signSdkWsTicket(
+      { userId: sdk.auth.userId, codeId: sdk.codeId, canWrite: sdk.canWrite },
+      c.env.ALOOK_INTERNAL_TOKEN,
+    )
+    if (!ticket) {
+      return Response.json(
+        { error: "ws ticket signing unavailable" },
+        { status: 503, headers: { ...PRIVATE_NO_STORE_HEADERS, "Retry-After": "1" } },
+      )
+    }
+    return wsTokenJsonResponse(c.env, sdk.auth.userId, ticket)
+  }
   const auth = getAuth(c.env)
   const authResponse = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
     auth.api.getSession({
@@ -58,16 +83,7 @@ export const wsTokenRoutes = new Hono<AppEnv>().get("/token", async (c) => {
     return response
   }
 
-  const wsPort = parseDevWsPort(c.env.DEV_WS_DO_URL || DEV_WS_DO_URL)
-
-  const response = Response.json(
-    {
-      userId: session.user.id,
-      token: session.session.token,
-      ...(wsPort ? { wsPort } : {}),
-    },
-    { headers: PRIVATE_NO_STORE_HEADERS },
-  )
+  const response = wsTokenJsonResponse(c.env, session.user.id, session.session.token)
   for (const cookie of authResponse.headers.getSetCookie()) {
     response.headers.append("Set-Cookie", cookie)
   }

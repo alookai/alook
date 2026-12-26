@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react"
 import { hashKey, useQueryClient, type QueryKey } from "@tanstack/react-query"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
@@ -11,7 +12,7 @@ type Settlement = "pending" | "success" | "failed"
 interface MachineCommandRpcConfig<TState, TOperation> {
   scopeKey: string
   queryKey: QueryKey
-  url: string
+  dispatch: (requestId: string, operation: TOperation, options: ApiRequestOptions) => Promise<unknown>
   active: boolean
   timeoutMs?: number
   canStart?: (current: TState | undefined, operation: TOperation) => boolean
@@ -85,12 +86,11 @@ export function useMachineCommandRpc<TState, TOperation>(
         })
         const timer = setTimeout(() => handleFail("timeout"), cfg.timeoutMs ?? 45_000)
         assert.signal.addEventListener("abort", handleAbort, { once: true })
-        void origin.request(token, cfg.url, {
-          method: "POST",
-          body: JSON.stringify({ requestId, operation }),
-          signal: assert.signal,
-          assertActive: assert,
-        }).catch((error: unknown) => {
+        void origin.runWith(
+          token,
+          (options) => cfg.dispatch(requestId, operation, options),
+          { signal: assert.signal, assertActive: assert },
+        ).catch((error: unknown) => {
           if (!isAbortError(error)) handleFail("request", error)
         })
       })

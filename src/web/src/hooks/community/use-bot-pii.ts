@@ -6,6 +6,7 @@ import { PII_TEXT_MAX_BYTES, utf8ByteLength, type PiiOperation, type PiiSnapshot
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
+import { webSdk } from "@/lib/alook-sdk"
 
 export type BotPiiState = {
   requestId: string
@@ -41,7 +42,8 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
   const run = useMachineCommandRpc<BotPiiState, PiiOperation>({
     scopeKey: `pii:${machineId}:${botId}`,
     queryKey: key,
-    url: `/api/community/bots/${encodeURIComponent(botId)}/pii`,
+    dispatch: (requestId, operation, options) =>
+      webSdk.bots.runPiiOperation(botId, requestId, operation, options),
     active: online && connected,
     canStart: (current) => current?.status !== "pending",
     onStart: (requestId, operation) => {

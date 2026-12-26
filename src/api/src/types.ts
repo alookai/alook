@@ -71,6 +71,7 @@ export type ApiCommunityActor =
       userId: string
       email: string
       isBot?: boolean
+      isSdk?: boolean
     }
   | {
       kind: "bot"

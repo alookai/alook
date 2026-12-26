@@ -284,7 +284,7 @@ export const MobileLightManageAccountsSheet: Story = {
       await expect(node).not.toBeNull()
       return node!
     })
-    // Verify real Chromium mobile (< 640px) touch targets: SelectTrigger >= 44px; TabsTrigger keeps compact visual height and expands >= 44px via unclipped ::after.
+    // Verify real Chromium mobile (< 640px) touch targets: SelectTrigger & TabsTrigger keep compact visual height and expand >= 44px via unclipped ::after.
     await expect(window.innerWidth).toBeLessThan(640)
     const selectTrigger = sheet.querySelector<HTMLElement>('[role="combobox"]')
     const tabList = sheet.querySelector<HTMLElement>('[role="tablist"]')
@@ -292,7 +292,12 @@ export const MobileLightManageAccountsSheet: Story = {
     await expect(selectTrigger).not.toBeNull()
     await expect(tabList).not.toBeNull()
     await expect(firstTab).not.toBeNull()
-    await expect(selectTrigger!.getBoundingClientRect().height).toBeGreaterThanOrEqual(44)
+    const selectRect = selectTrigger!.getBoundingClientRect()
+    const selectAfterHeight = parseFloat(getComputedStyle(selectTrigger!, "::after").height)
+    await expect(Math.max(selectRect.height, Number.isFinite(selectAfterHeight) ? selectAfterHeight : 0)).toBeGreaterThanOrEqual(44)
+    const selectHitX = selectRect.left + selectRect.width / 2
+    await expect(document.elementFromPoint(selectHitX, selectRect.top - 4)?.closest('[role="combobox"]')).toBe(selectTrigger)
+    await expect(document.elementFromPoint(selectHitX, selectRect.bottom + 4)?.closest('[role="combobox"]')).toBe(selectTrigger)
     const tabRect = firstTab!.getBoundingClientRect()
     await expect(tabRect.height).toBeLessThan(44)
     await expect(tabList!.getBoundingClientRect().height).toBeLessThanOrEqual(34)

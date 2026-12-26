@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "@alook/api": "workspace:*",
+    "@alook/sdk": "workspace:*",
     "@alook/shared": "workspace:*",
     "@base-ui/react": "^1.9.0",
     "@emoji-mart/data": "^1.2.1",

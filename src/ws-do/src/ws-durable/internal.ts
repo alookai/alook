@@ -19,6 +19,7 @@ export type ConnectionState =
     clientIpKey?: string
     sessionId?: string
     sessionValidUntil?: number
+    sdkReadOnly?: boolean
     name?: string
     discriminator?: string
     communityContract?: CommunityContract

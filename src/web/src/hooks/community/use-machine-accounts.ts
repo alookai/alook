@@ -23,6 +23,7 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
+import { webSdk } from "@/lib/alook-sdk"
 
 export function hasMachineAccountsCapability(capabilities: readonly string[] | undefined): boolean {
   return capabilities === undefined || capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY)
@@ -64,7 +65,8 @@ export function useMachineAccounts(
   const runRpc = useMachineCommandRpc<MachineAccountsCacheEntry, MachineAccountsOperation>({
     scopeKey: `machine-accounts:${machine.id}`,
     queryKey: key,
-    url: `/api/community/machines/${encodeURIComponent(machine.id)}/accounts`,
+    dispatch: (requestId, operation, options) =>
+      webSdk.machines.runAccountsOperation(machine.id, requestId, operation, options),
     active: canQuery,
     canStart: (current, op) => !current?.pendingRequestId || op.type === "login_cancel",
     onStart: (requestId, operation) => {

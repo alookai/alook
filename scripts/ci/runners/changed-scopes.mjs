@@ -48,7 +48,7 @@ const FRONTEND_ONLY_WEB_DIRECTORIES = [
 ]
 const DB_QUERY_SKIP_DIRECTORIES = [
   "src/app", "src/daemon", "src/desktop",
-  "src/page-host", "src/release-host", "src/ui-perf-check",
+  "src/page-host", "src/release-host", "src/sdk", "src/ui-perf-check",
   "src/videos", "src/web/blog",
   "src/web/src/test/e2e",
   "scripts/ui-perf-check",
@@ -63,6 +63,7 @@ const SCOPED_FIXTURE_CONTRACTS = {
   "scripts/ci/fixtures/exported-type-mirrors.json": "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
   "scripts/ci/fixtures/file-line-limit-ratchet.json": "scripts/ci/contracts/file-line-limit-contract.test.ts",
   "scripts/ci/fixtures/filename-convention-allowlist.json": "scripts/ci/contracts/filename-convention-contract.test.ts",
+  "scripts/ci/fixtures/web-legacy-fetch-allowlist.json": "scripts/ci/contracts/web-sdk-transport-contract.test.ts",
   "scripts/ci/fixtures/web-view-effect-ratchet.json": "scripts/ci/contracts/web-view-effect-contract.test.ts",
 }
 const RUST_SCOPED_FIXTURE_PATHS = new Set([

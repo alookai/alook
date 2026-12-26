@@ -8,6 +8,7 @@ export default defineConfig({
     fsModuleCachePath,
     projects: [
       "src/shared",
+      "src/sdk",
       "src/web",
       "src/web/vitest.contracts.config.mts",
       "src/web/vitest.tooling.config.mts",

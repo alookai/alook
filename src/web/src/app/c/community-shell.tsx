@@ -4,7 +4,7 @@ import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { isAbortError } from "@/lib/errors"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -131,7 +131,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         const measureBoot = !bootMeasuredRef.current
         bootMeasuredRef.current = true
         const loadProfile = () => loadAndSeedProfiles(
-          async origin => parseCommunitySelfProfileRead(await apiFetch<unknown>("/api/community/users/me/profile", { ...origin, signal: timeoutController.signal }), viewerId),
+          async (origin) => parseCommunitySelfProfileRead(
+            await webSdk.me.getProfile<unknown>({ ...origin, signal: timeoutController.signal }),
+            viewerId,
+          ),
           (profile) => [{
             id: profile.id,
             identityAbout: {

@@ -4,15 +4,13 @@ import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
   AccountAttentionSnapshotSchema,
-  COMMUNITY_CONTRACT_HEADER,
-  COMMUNITY_INBOX_CONTEXT_HEADER,
-  COMMUNITY_RESOURCE_CONTRACT_VERSION,
   type AccountAttentionSnapshot,
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import type { ApiRequestOptions } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import {
   useAttentionItems,
@@ -46,28 +44,16 @@ const attentionReadRetryDelay = (attemptIndex: number, error: Error) =>
     ? (error.reason === "revision" ? 0 : 50)
     : Math.min(1_000 * 2 ** attemptIndex, 30_000)
 
-function attentionRequestUrl(includeReadState: boolean, sinceReadRevision: number | undefined): string {
-  if (!includeReadState) return "/api/community/users/me/attention"
-  const params = new URLSearchParams({ includeReadState: "1" })
-  if (typeof sinceReadRevision === "number" && sinceReadRevision > 0) {
-    params.set("sinceReadRevision", String(sinceReadRevision))
-  }
-  return `/api/community/users/me/attention?${params.toString()}`
-}
-
 async function fetchAccountAttention(
   options: ApiRequestOptions,
   includeReadState: boolean,
   sinceReadRevision?: number,
 ): Promise<AccountAttentionSnapshot> {
-  const headers = new Headers(options.headers)
-  headers.set(COMMUNITY_CONTRACT_HEADER, String(COMMUNITY_RESOURCE_CONTRACT_VERSION))
-  headers.set(COMMUNITY_INBOX_CONTEXT_HEADER, "1")
   const response = await measureAnalyticsOperation(
     "attention.sync",
-    () => apiFetch<AccountAttentionSnapshot & { stale?: boolean }>(
-      attentionRequestUrl(includeReadState, sinceReadRevision),
-      { ...options, headers },
+    () => webSdk.me.getAttention<AccountAttentionSnapshot & { stale?: boolean }>(
+      { includeReadState, sinceReadRevision },
+      options,
     ),
     { surface: "inbox" },
   )

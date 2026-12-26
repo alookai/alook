@@ -6,7 +6,8 @@ import { useSelector } from "@tanstack/react-store"
 import { parseReleaseVersion } from "@alook/shared"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useMachines, type MachineSummary } from "@/hooks/community/use-machines"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import type { ApiRequestOptions } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
 import {
   beginMachineUpdates,
@@ -44,9 +45,8 @@ export async function requestMachineUpdate(machineId: string, options?: ApiReque
   const timeoutSignal = AbortSignal.timeout(MACHINE_UPDATE_REQUEST_TIMEOUT_MS)
   const signal = options?.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
   try {
-    await apiFetch<{ dispatched: true }>(`/api/community/machines/${machineId}/update`, {
+    await webSdk.machines.updateDaemon(machineId, {
       ...options,
-      method: "POST",
       signal,
     })
   } catch (error) {

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { toast } from "sonner"
+import { webSdk } from "@/lib/alook-sdk"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
@@ -199,10 +200,17 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       origin.assert(token)
       const key = communityKeys.machines()
       const original = captureMachinesPublication(queryClient)
-      await origin.request(token, `/api/community/machines/${id}${kind === "delete" ? "" : `/${kind}`}`, {
-        method: kind === "delete" ? "DELETE" : "POST",
-        assertActive: assert,
-      })
+      await origin.runWith(
+        token,
+        (options) => (
+          kind === "delete"
+            ? webSdk.machines.delete(id, options)
+            : kind === "stop"
+              ? webSdk.machines.stop(id, options)
+              : webSdk.machines.refresh(id, options)
+        ),
+        { assertActive: assert },
+      )
       origin.assert(token)
       if (kind === "delete") {
         latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
@@ -472,7 +480,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 tooltip="How machines work"
                 aria-label="How machines work"
                 onClick={() => setHelpOpen(true)}
-                className="text-muted-foreground hover:text-foreground max-sm:after:-inset-1.5"
+                className="text-muted-foreground hover:text-foreground"
               >
                 <HelpCircle className="size-5" />
               </IconButton>

@@ -10,3 +10,12 @@ export const Filled: Story = { args: { defaultValue: "design-review" } }
 export const Disabled: Story = { args: { disabled: true, defaultValue: "read-only-channel" } }
 export const Invalid: Story = { args: { "aria-invalid": true, defaultValue: "already-used" } }
 export const LongValue: Story = { args: { defaultValue: "a-very-long-channel-name-that-must-stay-within-the-input" } }
+export const Frameless: Story = { args: { variant: "frameless", defaultValue: "Untitled channel", "aria-label": "Frameless field" } }
+export const FramelessTitle: Story = {
+  args: {
+    variant: "frameless",
+    defaultValue: "Release notes",
+    "aria-label": "Frameless heading",
+    className: "text-2xl font-semibold tracking-tight",
+  },
+}

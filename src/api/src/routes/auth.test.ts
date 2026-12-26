@@ -1,3 +1,4 @@
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, verifySdkWsTicket } from "@alook/shared"
 import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
@@ -16,6 +17,7 @@ const mockFailExchange = vi.fn()
 const mockFinishExchange = vi.fn()
 const mockGetAttemptStatus = vi.fn()
 const mockEnrichUserAttribution = vi.fn()
+const mockAuthenticateSdkAccessCode = vi.fn()
 
 vi.mock("../services/db", () => makeMockDbServices())
 vi.mock("../services/better-auth", async () => {
@@ -38,10 +40,14 @@ vi.mock("@alook/shared/db", () =>
     productAnalytics: {
       enrichUserAttribution: (...args: unknown[]) => mockEnrichUserAttribution(...args),
     },
+    automation: {
+      authenticateSdkAccessCode: (...args: unknown[]) => mockAuthenticateSdkAccessCode(...args),
+    },
   }),
 )
 
 import { app } from "../app"
+import { resolveSdkRouteAccess } from "../middleware/auth"
 
 const testEnv = {
   DB: {} as D1Database,
@@ -241,7 +247,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(res.headers.getSetCookie()).toEqual(["better-auth.session_data=refreshed; Path=/; HttpOnly"])
     expect(getSession).toHaveBeenCalledWith(expect.objectContaining({ asResponse: true, query: { disableCookieCache: true } }))
     expect(res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
-    expect(res.headers.get("Vary")).toBe("Cookie")
+    expect(res.headers.get("Vary")).toBe("Cookie, Authorization")
 
     // RedTeam #1: even without ?refresh=1, disableCookieCache is enforced and 401 carries private no-store + Vary: Cookie
     getSession.mockResolvedValueOnce(new Response("null", { status: 200, headers: { "Content-Type": "application/json" } }))
@@ -262,7 +268,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(signOutRes.status).toBe(200)
     expect(signOutRes.headers.getSetCookie().some((c) => c.startsWith("__Secure-alook_analytics_uid=; Max-Age=0"))).toBe(true)
     expect(unauthRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
-    expect(unauthRes.headers.get("Vary")).toBe("Cookie")
+    expect(unauthRes.headers.get("Vary")).toBe("Cookie, Authorization")
     expect(getSession).toHaveBeenLastCalledWith(expect.objectContaining({ asResponse: true, query: { disableCookieCache: true } }))
   })
 
@@ -288,7 +294,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       expect(ba500Res.status).toBe(503)
       expect(ba500Res.headers.get("Retry-After")).toBe("1")
       expect(ba500Res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
-      expect(ba500Res.headers.get("Vary")).toBe("Cookie")
+      expect(ba500Res.headers.get("Vary")).toBe("Cookie, Authorization")
       await expect(ba500Res.json()).resolves.toEqual({ error: "session validation failed" })
       expect(cancel).toHaveBeenCalledOnce()
       expect(warnSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -318,7 +324,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
       const ba429Res = await app.request("https://alook.ai/api/ws/token", undefined, testEnv)
       expect(ba429Res.status).toBe(429)
       expect(ba429Res.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
-      expect(ba429Res.headers.get("Vary")).toBe("Cookie")
+      expect(ba429Res.headers.get("Vary")).toBe("Cookie, Authorization")
 
       warnSpy.mockClear()
       getSession.mockRejectedValueOnce(makeD1Error("d1_overloaded"))
@@ -750,5 +756,141 @@ describe("auth, native OAuth, and ws/token routes", () => {
     )
     expect(appleCb.status).toBe(200)
     expect(handler).toHaveBeenCalledTimes(2)
+  })
+
+  const sdkRecord = (overrides: { codeId?: string; canRead?: boolean; canWrite?: boolean } = {}) => ({
+    codeId: overrides.codeId ?? "code_rw",
+    userId: "user_1",
+    email: "alice@example.test",
+    name: "Alice",
+    discriminator: "0001",
+    expiresAt: null,
+    canRead: overrides.canRead ?? true,
+    canWrite: overrides.canWrite ?? true,
+  })
+  const sdkHeaders = {
+    Authorization: `Bearer aac_${"b".repeat(64)}`,
+    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+  }
+
+  it("mints signed wst1. WS tickets for Bearer aac_* and fails closed without secret, scope, or valid bearer", async () => {
+    const validCode = `aac_${"a".repeat(64)}`
+    const sdkEnv: ApiEnv = { ...testEnv, ALOOK_INTERNAL_TOKEN: "ws-ticket-secret" }
+    const reqToken = (auth: string, env: ApiEnv = sdkEnv) =>
+      app.request("https://alook.ai/api/ws/token", { headers: { Authorization: auth } }, env)
+
+    mockAuthenticateSdkAccessCode.mockResolvedValueOnce(sdkRecord())
+    const okRes = await reqToken(`Bearer ${validCode}`)
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("Vary")).toBe("Cookie, Authorization")
+    const okBody = (await okRes.json()) as { userId: string; token: string }
+    expect(okBody.userId).toBe("user_1")
+    expect(await verifySdkWsTicket(okBody.token, "ws-ticket-secret")).toMatchObject({
+      userId: "user_1",
+      codeId: "code_rw",
+      canWrite: true,
+    })
+
+    mockAuthenticateSdkAccessCode.mockResolvedValueOnce(sdkRecord())
+    expect((await reqToken(`Bearer ${validCode}`, { ...sdkEnv, ALOOK_INTERNAL_TOKEN: undefined })).status).toBe(503)
+    expect((await reqToken("Bearer crk_invalid")).status).toBe(401)
+    mockAuthenticateSdkAccessCode.mockResolvedValueOnce(sdkRecord({ codeId: "code_wo", canRead: false }))
+    expect((await reqToken(`Bearer ${validCode}`)).status).toBe(403)
+  })
+
+  it("enforces fail-closed SDK route boundary across registered app.routes and rejects encoding/traversal bypasses", () => {
+    const isForbiddenForSdk = (m: string, p: string) =>
+      ((p.startsWith("/api/community/machines")
+        || p.startsWith("/api/community/bots")
+        || p.startsWith("/api/community/servers")
+        || p.startsWith("/api/community/schedule")) && m !== "GET" && m !== "HEAD")
+      || /^\/api\/community\/bots\/[^/]+\/(?:audit-log|webhooks\/[^/]+\/(?:im-qr|deliveries))/.test(p)
+      || /^\/api\/community\/(?:automation|billing|analytics|diagnostics|notifications|invites)(?:\/|$)/.test(p)
+      || p.startsWith("/api/community/users/me/account-deletion")
+      || /^\/api\/community\/servers\/[^/]+\/invites(?:\/|$)/.test(p)
+      || /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+\/preview-token(?:\/|$)/.test(p)
+      || /^\/api\/community\/pages\/[^/]+\/(?:share|viewer-token|send)(?:\/|$)/.test(p)
+      || p.endsWith("/owner-decision")
+      || ((m === "DELETE" || m === "PATCH") && /^\/api\/community\/channels\/[^/]+$/.test(p))
+      || (
+        m !== "GET"
+        && m !== "HEAD"
+        && /^\/api\/community\/channels\/[^/]+\/(?:permissions|posters|members|participants)(?:\/|$)/.test(p)
+      )
+    const seen = new Set<string>()
+    for (const route of app.routes) {
+      if (route.method === "ALL" || !route.path.startsWith("/api/community/")) continue
+      const samplePath = route.path.replace(/:[^/]+/g, "sample-id")
+      if (isForbiddenForSdk(route.method, samplePath)) {
+        seen.add(`${route.method} ${route.path}`)
+        expect(resolveSdkRouteAccess(route.method, samplePath), `${route.method} ${route.path}`).toBeNull()
+      }
+    }
+    expect(seen.size).toBeGreaterThanOrEqual(55)
+
+    for (const [method, path] of [
+      ["POST", "/api/community/servers/s1/%74ransfer-ownership"],
+      ["POST", "/api/community/servers/s1/transfer-ownership/"],
+      ["POST", "/api/community/channels/%2e%2e/machines/pair"],
+      ["POST", "/api/community/channels/../machines/pair"],
+      ["GET", "/api/community/./users"],
+      ["POST", "/api/community/channels//c1/messages"],
+      ["GET", "/api/community/channels/%ZZ"],
+      ["GET", "/api/other/path"],
+    ] as const) {
+      expect(resolveSdkRouteAccess(method, path), `${method} ${path}`).toBeNull()
+    }
+    for (const batchPath of [
+      "/api/community/messages/batch",
+      "/api/community/messages/tags/batch",
+      "/api/community/channels/participants/batch",
+    ]) {
+      expect(resolveSdkRouteAccess("POST", batchPath)).toBe("sdk.read")
+    }
+  })
+
+  it("blocks high-privilege escalation, channel ACL, and secret endpoints with 403 over live HTTP", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/community/machines/pair"],
+      ["POST", "/api/community/machines/m1/reconnect"],
+      ["PATCH", "/api/community/bots/b1"],
+      ["GET", "/api/community/bots/b1/audit-log"],
+      ["GET", "/api/community/bots/b1/webhooks/w1/im-qr"],
+      ["PATCH", "/api/community/servers/s1"],
+      ["POST", "/api/community/servers/s1/onboard"],
+      ["GET", "/api/community/servers/s1/invites"],
+      ["DELETE", "/api/community/invites/tok1"],
+      ["PATCH", "/api/community/channels/c1"],
+      ["DELETE", "/api/community/channels/c1"],
+      ["POST", "/api/community/channels/c1/members"],
+      ["PUT", "/api/community/channels/c1/permissions/u2"],
+      ["POST", "/api/community/channels/c1/posters"],
+      ["POST", "/api/community/channels/c1/participants"],
+      ["POST", "/api/community/channels/c1/attachments/a1/preview-token"],
+      ["GET", "/api/community/pages/p1/share"],
+      ["PATCH", "/api/community/pages/p1/share"],
+      ["POST", "/api/community/pages/p1/viewer-token"],
+      ["POST", "/api/community/pages/p1/send"],
+    ] as const) {
+      const res = await app.request(`https://alook.ai${path}`, { method, headers: sdkHeaders }, testEnv)
+      expect(res.status, `${method} ${path}`).toBe(403)
+    }
+    expect(mockAuthenticateSdkAccessCode).not.toHaveBeenCalled()
+  })
+
+  it("rejects server channel creation (text, forum, default) for sdk.write over live HTTP", async () => {
+    mockAuthenticateSdkAccessCode.mockResolvedValue(sdkRecord())
+    for (const body of [
+      { serverId: "s1", name: "priv", type: "text" },
+      { serverId: "s1", name: "f", type: "forum" },
+      { serverId: "s1", name: "x" },
+    ]) {
+      const res = await app.request(
+        "https://alook.ai/api/community/channels",
+        { method: "POST", headers: { ...sdkHeaders, "Content-Type": "application/json" }, body: JSON.stringify(body) },
+        testEnv,
+      )
+      expect(res.status).toBe(403)
+    }
   })
 })

@@ -119,7 +119,7 @@ export function InboxInlineReply({
               if (errorMessage) setErrorMessage(null)
             }}
             onKeyDown={handleKeyDown}
-            className="block h-6 w-full truncate bg-transparent text-base leading-6 text-foreground placeholder:text-muted-foreground outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm sm:leading-6"
+            className="alook-touch-input block h-6 w-full truncate bg-transparent text-base leading-6 text-foreground placeholder:text-muted-foreground outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm sm:leading-6"
           />
         </div>
         <ComposerSendButton

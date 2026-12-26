@@ -574,7 +574,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const toggle = renderer.getByTestId(tid.dmBotTasksToggle("bot_evan"))
     expect(toggle).toHaveClass("px-0")
     expect(toggle).not.toHaveClass("-translate-y-1/2", "top-1/2")
-    expect(toggle.parentElement).toHaveClass("absolute", "inset-y-0", "right-1.5", "flex", "items-center")
+    expect(toggle.parentElement).toHaveClass("absolute", "inset-y-0", "right-2", "sm:right-1.5", "flex", "items-center")
 
     // Clicking the pinned indicator inside the row activates the DM without toggling tasks
     const pinnedBadge = renderer.getByTestId(tid.dmPinnedBadge("dm_evan"))

@@ -175,7 +175,7 @@ describe("production file line-limit ratchet contract", () => {
 })
 
 const STRICT_MULTILINE_BLOCK_ROOTS = [
-  "src/api/", "src/shared/", "src/db-query-check/", "src/ui-perf-check/",
+  "src/api/", "src/shared/", "src/sdk/", "src/db-query-check/", "src/ui-perf-check/",
   "src/desktop/", "src/ws-do/", "src/queue-worker/", "src/page-host/", "src/release-host/", "src/app/",
 ] as const
 

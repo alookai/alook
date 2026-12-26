@@ -254,7 +254,7 @@ export function BotTasksOverview({
             data-testid={RAIL_DOCK_TID.tasksClose}
             aria-label="Close tasks"
             tooltip="Close"
-            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
+            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
             onClick={onClose}
           >
             <X className="size-3.5" />

@@ -4,6 +4,7 @@ import type { ActiveViewGuard } from "@/lib/community/messages/message-send-inpu
 import { communityKeys } from "@/lib/query-keys"
 import { patchCanonicalCommunityChannel } from "@/lib/community-db/sync"
 import { useOptimisticChannelPinMutation } from "./channel-pin"
+import { webSdk } from "@/lib/alook-sdk"
 
 export type PinThreadArgs = {
   channelId: string
@@ -16,7 +17,7 @@ export type PinThreadArgs = {
 export function usePinThread() {
   return useOptimisticChannelPinMutation<PinThreadArgs>({
     mutationKey: ["community", "thread-pin"],
-    endpoint: (channelId) => `/api/community/users/me/threads/${channelId}/pin`,
+    persistPin: (channelId, pinned, options) => webSdk.me.setThreadPin(channelId, pinned, options),
     findRelatedQueries: (queryClient, registry, { channelId, serverId, parentChannelId }) => {
       const resolvedChannel = registry?.collections.channels.get(channelId)
       const resolvedServerId = serverId ?? resolvedChannel?.serverId ?? null

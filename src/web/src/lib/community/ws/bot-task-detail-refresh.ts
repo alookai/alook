@@ -1,7 +1,7 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { CommunityMessageAttachment, CommunityMessageResource } from "@alook/shared"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { projectMessageRichContent } from "@/lib/community/messages/message-wire"
 import type { BotTaskDetailResponse, TaskDetailMsg } from "@/lib/community/models/bot-task"
@@ -57,13 +57,12 @@ export async function fetchBotTaskDetailPage(
   signal?: AbortSignal,
   surface?: BotTaskDetailLoadSurface,
 ): Promise<BotTaskDetailResponse> {
-  const qs = pageParam ? `?before=${encodeURIComponent(pageParam)}` : ""
   const data = await measureAnalyticsOperation(
     "task_detail.load",
-    () => apiFetch<Omit<BotTaskDetailResponse, "sourceMessage" | "replies"> & {
+    () => webSdk.bots.getTaskDetail<Omit<BotTaskDetailResponse, "sourceMessage" | "replies"> & {
       sourceMessage: RawTaskDetailMessage
       replies: RawTaskDetailMessage[]
-    }>(`/api/community/bots/tasks/${encodeURIComponent(messageId)}${qs}`, { signal }),
+    }>(messageId, { before: pageParam }, { signal }),
     { surface: surface ?? (pageParam ? "older" : "initial") },
   )
   return {

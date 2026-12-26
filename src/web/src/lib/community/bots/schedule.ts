@@ -13,7 +13,8 @@ import {
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { apiFetchCommunity } from "../account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { apiFetchCommunity, loadCommunityRequest } from "../account-cache-lifecycle"
 import { avatarInitial } from "../media/avatar"
 import { presentCanonicalMessage } from "../messages/message-wire"
 import { ApiError } from "@/lib/errors"
@@ -263,14 +264,10 @@ export function scheduleEventsQueryOptions(params: {
     queryKey: communityKeys.scheduleEvents(params),
     queryFn: async ({ client, signal }): Promise<ScheduleListResponseDto> => {
       const token = captureCommunityLiveSnapshotToken(client)
-      const search = new URLSearchParams({
-        from: params.from,
-        to: params.to,
-      })
-      return apiFetchCommunity<ScheduleListResponseDto>(
-        `/api/community/schedule/events?${search.toString()}`,
-        { signal },
+      return loadCommunityRequest(
+        (options) => webSdk.schedule.listEvents({ from: params.from, to: params.to }, options),
         token,
+        signal,
       )
     },
   })

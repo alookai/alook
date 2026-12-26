@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 69 published slugs exactly once", () => {
+  it("covers all 72 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(69);
-    expect(new Set(slugs).size).toBe(69);
+    expect(slugs).toHaveLength(72);
+    expect(new Set(slugs).size).toBe(72);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -76,7 +76,9 @@ describe("blogTopics", () => {
         "opencode-alternatives",
         "t3-code-alternatives",
         "openhands-alternatives",
+        "google-jules-alternatives",
         "claude-cowork-alternatives",
+        "claude-dispatch-alternatives",
         "claude-duet-alternatives",
         "chatgpt-dots-alternatives",
         "chatgpt-group-chat-retired-alternatives",
@@ -95,6 +97,7 @@ describe("blogTopics", () => {
         "cursor-vs-claude-code",
         "claude-cowork-vs-claude-code",
         "claude-code-vs-codex",
+        "grok-build-vs-codex",
         "claude-code-vs-antigravity-cli",
         "antigravity-vs-cursor",
         "claude-code-vs-github-copilot",
@@ -164,6 +167,7 @@ describe("blogTopics", () => {
       "cursor-agent-teams": "Choose Cursor subagents, independent agents, or Projects for a task",
       "claude-cowork-vs-claude-code": "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff",
       "claude-code-vs-codex": "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage",
+      "grok-build-vs-codex": "Compare Grok Build and OpenAI Codex on offline/local execution, Git worktrees vs OS sandboxing, X weekly pools vs ChatGPT plans, and 6-person mixed-team cost",
       "claude-code-vs-antigravity-cli": "Compare Claude Code and Google Antigravity CLI (agy) by pricing, models, OS sandboxing, rules, and running both on one team",
       "antigravity-vs-cursor": "Compare Google Antigravity and Cursor (now Grok Build) by editor control, browser verification, models, quotas, and running both together",
       "claude-code-vs-github-copilot": "Choose Claude Code or GitHub Copilot by task, pricing limits, CLI workflow, and using both together",
@@ -207,8 +211,12 @@ describe("blogTopics", () => {
         "Compare active T3 Code alternatives across worktree IDEs, mobile agent managers, open CLIs, and $0/seat team IM rooms",
       "openhands-alternatives":
         "Compare active open-source and CLI OpenHands alternatives by multi-user team pricing, self-hosting overhead, and local CLI support",
+      "google-jules-alternatives":
+        "Export Google Jules data before Dec 31, 2026 and compare active Antigravity, cloud PR, self-hosted, and local team-room alternatives",
       "claude-cowork-alternatives":
         "Compare open-source, cross-platform, and team-ready Claude Cowork alternatives by local file privacy, model freedom, and pricing",
+      "claude-dispatch-alternatives":
+        "Replace retired Claude Dispatch with active phone-to-local-computer agents, recurring schedules, and shared team rooms",
       "claude-duet-alternatives":
         "Compare open-source, EEA/UK-accessible, and team-ready Claude Duet alternatives by local privacy, schedules, and pricing",
       "chatgpt-dots-alternatives":
@@ -308,7 +316,9 @@ describe("topic discovery", () => {
       "opencode-alternatives",
       "t3-code-alternatives",
       "openhands-alternatives",
+      "google-jules-alternatives",
       "claude-cowork-alternatives",
+      "claude-dispatch-alternatives",
       "claude-duet-alternatives",
       "chatgpt-dots-alternatives",
       "chatgpt-group-chat-retired-alternatives",

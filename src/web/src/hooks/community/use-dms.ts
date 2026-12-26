@@ -12,7 +12,7 @@ import {
 import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { isGroupDmConversationItem, parseCommunityDmsRead } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import type { DM } from "@/lib/community/models/people"
 import { useMemo } from "react"
 import { useDmProjection } from "@/lib/community-db/projections"
@@ -29,7 +29,7 @@ const loadDms = (context: QueryFunctionContext, token: ReturnType<typeof capture
   const registry = getCommunityDbRegistry(context.client)
   return loadAndSeedProfiles(
     async origin => {
-      const data = await apiFetch<unknown>("/api/community/users/me/dms", { ...origin, signal: context.signal })
+      const data = await webSdk.me.getDms<unknown>({ ...origin, signal: context.signal })
       if (!registry?.accountId) throw new DOMException("Missing DM viewer", "AbortError")
       return parseCommunityDmsRead(data, registry.accountId)
     },

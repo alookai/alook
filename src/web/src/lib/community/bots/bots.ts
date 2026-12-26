@@ -1,11 +1,11 @@
 import { queryOptions } from "@tanstack/react-query"
 import { parseCommunityBotsProfileRead, CommunityBotProfileSummarySchema, type CommunityBotsProfileRead } from "@alook/shared"
 import type { BotCapacitySummary, DailyUsageBreakdownEntry, DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import type { CommunityProfilePatch } from "../models/people"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
-import { apiFetchProfiles } from "../account-cache-lifecycle"
+import { loadAndSeedProfiles } from "../account-cache-lifecycle"
 import { retireBotDirectoryScopes } from "./bot-directory-lifecycle"
 
 export type BotUsageDay = {
@@ -87,13 +87,18 @@ export const botsOptions = () => queryOptions({
   queryFn: async ({ client, signal }): Promise<BotsResourceResponse> => {
     const registry = getCommunityDbRegistry(client)
     const previous = client.getQueryData<BotsResourceResponse>(communityKeys.bots())?.bots ?? []
-    const data = await apiFetchProfiles<BotsResponse>("/api/community/bots", data => {
-      const runtimeById = new Map(data.bots.map(bot => [bot.id, bot.runtime]))
-      return parseCommunityBotsProfileRead(data, registry!.accountId!).bots.map(bot => {
-        const patch = botProfilePatch({ ...bot, runtime: runtimeById.get(bot.id) })
-        return { ...patch, identityAbout: { ...patch.identityAbout, ownerUserId: bot.ownerUserId } }
-      })
-    }, { signal }, registry)
+    const data = await loadAndSeedProfiles<BotsResponse>(
+      (options) => webSdk.bots.list<BotsResponse>({ ...options, signal }),
+      data => {
+        const runtimeById = new Map(data.bots.map(bot => [bot.id, bot.runtime]))
+        return parseCommunityBotsProfileRead(data, registry!.accountId!).bots.map(bot => {
+          const patch = botProfilePatch({ ...bot, runtime: runtimeById.get(bot.id) })
+          return { ...patch, identityAbout: { ...patch.identityAbout, ownerUserId: bot.ownerUserId } }
+        })
+      },
+      registry,
+      signal,
+    )
     if (registry) {
       const present = new Set(data.bots.map(bot => bot.id))
       await retireBotDirectoryScopes(registry, previous.filter(bot => !present.has(bot.id)).map(bot => ({ kind: "bot", id: bot.id })))
@@ -117,6 +122,6 @@ export type BotUsageResponse = {
 
 export const botUsageOptions = () => queryOptions({
   queryKey: communityKeys.botUsage(),
-  queryFn: ({ signal }) => apiFetch<BotUsageResponse>("/api/community/bots/usage", { signal }),
+  queryFn: ({ signal }) => webSdk.bots.getUsage<BotUsageResponse>({ signal }),
   staleTime: 30_000,
 })

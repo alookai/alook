@@ -303,7 +303,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </span>
       </CommunityNavigationLink>
       {canExpandTasks && dm.userId && (
-        <span className="pointer-events-none absolute inset-y-0 right-1.5 z-10 flex items-center">
+        <span className="pointer-events-none absolute inset-y-0 right-2 z-10 flex items-center sm:right-1.5">
           <IconButton
             type="button" variant="ghost" size="icon-sm"
             data-slot="dm-bot-tasks-toggle" data-testid={tid.dmBotTasksToggle(dm.userId)}

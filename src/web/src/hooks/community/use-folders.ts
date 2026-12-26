@@ -8,7 +8,7 @@ import {
   type QueryFunctionContext,
   type UseQueryResult,
 } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import type { ServerRailEntry } from "@alook/shared"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -36,7 +36,9 @@ export const foldersQueryFn = async (
   context: QueryFunctionContext = {} as QueryFunctionContext,
 ): Promise<FoldersResponse> => {
   const token = captureCommunityLiveSnapshotToken(context.client)
-  const data = await apiFetch<{ folders: RawFolder[]; topOrder?: ServerRailEntry[] | null }>("/api/community/users/me/server-folders", communityRequestOptions(context.client, token, context.signal))
+  const data = await webSdk.me.getServerFolders<{ folders: RawFolder[]; topOrder?: ServerRailEntry[] | null }>(
+    communityRequestOptions(context.client, token, context.signal),
+  )
   const folders: CommunityFolder[] = data.folders.map((f) => ({
     id: f.id,
     name: f.name,

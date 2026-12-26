@@ -1,7 +1,7 @@
-import type { AccountReadStateSnapshot, CommunityInboxChanged } from "@alook/shared"
+import type { CommunityInboxChanged } from "@alook/shared"
 import { CancelledError, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { communityKeys } from "@/lib/query-keys"
 import { projectReadCoordinatorSnapshot } from "@/hooks/community/read-coordinator-snapshot-projection"
@@ -36,12 +36,12 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
       const original = queryClient.getQueryCache().find({ queryKey: communityKeys.accountReadStateSnapshot(), exact: true })
       const requestToken = beginCommunityCommandRevision(queryClient, token)
       const currentClock = token.registry?.collections.readStateClock.get("account")?.revision
-      const url = typeof currentClock === "number" && currentClock > 0
-        ? `/api/community/users/me/read-state?sinceRevision=${currentClock}`
-        : "/api/community/users/me/read-state"
       const snapshot = await measureAnalyticsOperation(
         "attention.sync",
-        () => apiFetch<AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal)),
+        () => webSdk.me.getReadState(
+          { sinceRevision: currentClock },
+          communityRequestOptions(queryClient, requestToken, signal),
+        ),
         { surface: "read_state" },
       )
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)

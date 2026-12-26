@@ -456,7 +456,7 @@ export function DecisionCard({
           enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
           onChange={(event) => updateOtherText(question.id, event.target.value)}
           onKeyDown={(event) => handleOtherKeyDown(question, entry, event)}
-          className="min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-medium leading-snug text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          className="alook-touch-input min-w-0 flex-1 border-0 bg-transparent p-0 text-sm font-medium leading-snug text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground disabled:cursor-not-allowed"
           autoFocus
         />
       </div>

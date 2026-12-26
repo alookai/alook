@@ -348,7 +348,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             data-testid={tid.inboxTrigger}
             className={cn(
               showUnreadButton
-                ? "relative size-9 rounded-full max-sm:mx-1 max-sm:after:absolute max-sm:after:-inset-1 max-sm:after:content-[''] sm:size-8.5"
+                ? "relative size-9 rounded-full max-sm:mx-1 sm:size-8.5"
                 : cn(
                   styles.target,
                   styles.actionTarget,
