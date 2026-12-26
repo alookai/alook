@@ -160,6 +160,22 @@ export function withBootTimeout<T>(promise: Promise<T>, timeoutMs: number, onTim
   })
 }
 
+export function waitForAbortableDelay(delayMs: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", onAbort)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve(true)
+    }, delayMs)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
 export async function runUnifiedCmtAutoPair({
   accountId, isCancelled, signal, onEligibilityEvaluated, onStarting, recordAutoPairResult, queryClient,
 }: {

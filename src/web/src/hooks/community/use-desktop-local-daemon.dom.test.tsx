@@ -21,8 +21,11 @@ import {
   isDesktopLocalDaemonSupported,
   isLocalMachineReconnecting,
   resetDesktopLocalDaemonForTest,
+  subscribeLocalDaemonState,
+  type LocalDaemonBusyReason,
   type LocalDaemonMachine,
 } from "@/lib/community/desktop-local-daemon"
+import { normalizeClientErrorEvent } from "@alook/shared/client-errors"
 import { resetDesktopRuntimeBootForTest } from "@/lib/community/desktop-runtime-boot"
 import { isOutdatedNativeError } from "@/lib/community/native-error"
 import { ApiError, CommunityApiError } from "@/lib/errors"
@@ -194,15 +197,18 @@ function BootHarness({
   accountId = "u_alice",
   onlineAccount = true,
   localStepTimeoutMs,
+  busyRecheckDelayMs,
 }: {
   accountId?: string
   onlineAccount?: boolean
   localStepTimeoutMs?: number
+  busyRecheckDelayMs?: number
 }) {
   const state = useDesktopRuntimeBoot({
     accountId,
     onlineAccount,
     localStepTimeoutMs,
+    busyRecheckDelayMs,
   })
   return (
     <div>
@@ -227,6 +233,7 @@ function renderBootHarness(props?: {
   accountId?: string
   onlineAccount?: boolean
   localStepTimeoutMs?: number
+  busyRecheckDelayMs?: number
 }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
@@ -236,7 +243,12 @@ function renderBootHarness(props?: {
   )
   return {
     ...view,
-    rerenderBoot: (nextProps?: { accountId?: string; onlineAccount?: boolean; localStepTimeoutMs?: number }) =>
+    rerenderBoot: (nextProps?: {
+      accountId?: string
+      onlineAccount?: boolean
+      localStepTimeoutMs?: number
+      busyRecheckDelayMs?: number
+    }) =>
       view.rerender(
         <QueryClientProvider client={qc}>
           <BootHarness {...nextProps} />
@@ -2521,7 +2533,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false })
       scenario.setup()
 
-      const view = renderBootHarness()
+      const view = renderBootHarness({ busyRecheckDelayMs: 1 })
       await waitFor(() => {
         expect(screen.getByTestId("phase")).toHaveTextContent("error")
         expect(screen.getByTestId("error-message")).toHaveTextContent("Check your connection and try again.")
@@ -2568,5 +2580,402 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       reason: "Automatic setup isn't available on this computer. Try restarting Alook or reconnect manually.",
     })
     view.unmount()
+  })
+
+  it("allowlists only the 5 busyReason values in normalizeLocalMachine and detects busyReason changes in localMachinesEqual", async () => {
+    const validReasons: LocalDaemonBusyReason[] = [
+      "pair_in_flight",
+      "coarse_lock",
+      "launch_lock",
+      "replace_lock",
+      "pid_unknown",
+    ]
+    const listener = vi.fn()
+    const unsubscribe = subscribeLocalDaemonState(listener)
+    try {
+      for (const reason of validReasons) {
+        mocks.tauriInvoke.mockResolvedValueOnce({
+          status: "known",
+          machines: [
+            {
+              machineId: "cm_norm00001",
+              ownerUserId: "u_alice",
+              running: false,
+              busy: true,
+              busyReason: reason,
+              hasLaunchRecord: true,
+            },
+          ],
+        })
+        const res = await discoverLocalDaemonMachines()
+        expect(res).toEqual({
+          status: "known",
+          machines: [
+            {
+              machineId: "cm_norm00001",
+              ownerUserId: "u_alice",
+              running: false,
+              busy: true,
+              busyReason: reason,
+              hasLaunchRecord: true,
+            },
+          ],
+        })
+      }
+      // Each distinct busyReason change notified subscribers (5 transitions).
+      expect(listener).toHaveBeenCalledTimes(5)
+
+      // Repeating identical busyReason must NOT notify subscribers.
+      mocks.tauriInvoke.mockResolvedValueOnce({
+        status: "known",
+        machines: [
+          {
+            machineId: "cm_norm00001",
+            ownerUserId: "u_alice",
+            running: false,
+            busy: true,
+            busyReason: "pid_unknown",
+            hasLaunchRecord: true,
+          },
+        ],
+      })
+      await discoverLocalDaemonMachines()
+      expect(listener).toHaveBeenCalledTimes(5)
+
+      // Unrecognized / PII-like busyReason is stripped (0-PII) and triggers equality change.
+      mocks.tauriInvoke.mockResolvedValueOnce({
+        status: "known",
+        machines: [
+          {
+            machineId: "cm_norm00001",
+            ownerUserId: "u_alice",
+            running: false,
+            busy: true,
+            busyReason: "/Users/alice/private.lock",
+            hasLaunchRecord: true,
+          },
+        ],
+      })
+      const stripped = await discoverLocalDaemonMachines()
+      expect(stripped).toEqual({
+        status: "known",
+        machines: [
+          {
+            machineId: "cm_norm00001",
+            ownerUserId: "u_alice",
+            running: false,
+            busy: true,
+            hasLaunchRecord: true,
+          },
+        ],
+      })
+      expect(getLocalDaemonStateSnapshot().localMachines[0]?.busyReason).toBeUndefined()
+      expect(listener).toHaveBeenCalledTimes(6)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("silently auto-rechecks transient owned.busy and recovers via Bridge v1 or cleared startLocalDaemon", async () => {
+    // 1) Busy on initial check -> Bridge becomes verified (external) on recheck #1 -> connected with 0 machine_busy errors.
+    let bridgeChecks = 0
+    mocks.refreshLocalBridgeStatus.mockImplementation(async () => {
+      bridgeChecks += 1
+      if (bridgeChecks === 1) return { ...UNAVAILABLE_BRIDGE }
+      return {
+        available: true,
+        machineId: "cm_local00001",
+        ownerUserId: "u_alice",
+        installSource: "external",
+      }
+    })
+    mockTauri(
+      {
+        daemon_local_machines: [makeLocalRecord({ busy: true, busyReason: "launch_lock" })],
+      },
+      { strict: (cmd) => `should not spawn daemon on bridge recovery: ${cmd}` },
+    )
+
+    const bridgeView = renderBootHarness({ busyRecheckDelayMs: 5 })
+    await waitForBootState({ blocking: false, phase: "ready", outcome: "connected", detail: "cm_local00001" })
+    expect(bridgeChecks).toBe(2)
+    expect(mocks.reportClientError).toHaveBeenCalledWith(
+      "Desktop reused running external daemon bridge",
+      expect.objectContaining({ kind: "external_bridge_reused", code: "external_bridge_reused" }),
+    )
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: "machine_busy" }),
+    )
+    bridgeView.unmount()
+
+    // 2) Busy on initial check + recheck #1 -> cleared on recheck #2 -> calls daemon_start_local and connects.
+    resetBootCase({ resetApi: true, resetTauri: true, clearReports: true })
+    mockBridgeUnavailable()
+    mocks.onlineAccount.current = false
+    let discoveryCalls = 0
+    mockTauri(
+      {
+        daemon_local_machines: () => {
+          discoveryCalls += 1
+          return discoveryCalls <= 2
+            ? [makeLocalRecord({ busy: true, busyReason: "coarse_lock" })]
+            : [makeLocalRecord({ busy: false })]
+        },
+        daemon_start_local: { status: "started", success: true, alreadyRunning: false, busy: false, message: "connected" },
+      },
+      { strict: true },
+    )
+
+    const clearView = renderBootHarness({ onlineAccount: false, busyRecheckDelayMs: 5 })
+    await waitForBootState({ blocking: false, phase: "ready", outcome: "connected", detail: "cm_local00001" })
+    expect(discoveryCalls).toBe(3)
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith(
+      "daemon_start_local",
+      expect.objectContaining({ machineId: "cm_local00001" }),
+    )
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: "machine_busy" }),
+    )
+    clearView.unmount()
+
+    // 3) Busy on initial check -> owned machine disappears on recheck #1 -> breaks out to auto-pair cleanly.
+    resetBootCase({ resetApi: true, resetTauri: true, clearReports: true })
+    mockBridgeUnavailable()
+    mocks.onlineAccount.current = true
+    let goneDiscoveryCalls = 0
+    mocks.apiFetch.mockResolvedValueOnce(pairTokenResponse("b"))
+    mockTauri(
+      {
+        daemon_local_machines: () => {
+          goneDiscoveryCalls += 1
+          return goneDiscoveryCalls === 1
+            ? [makeLocalRecord({ busy: true, busyReason: "replace_lock" })]
+            : []
+        },
+        daemon_auto_pair_eligibility: makeEligibility(),
+        daemon_pair: { status: "started", success: true, busy: false, message: "paired", machineId: "cm_repaired01" },
+      },
+      { strict: true },
+    )
+    const goneView = renderBootHarness({ onlineAccount: true, busyRecheckDelayMs: 5 })
+    await waitForBootState({ blocking: false, phase: "ready", outcome: "connected", detail: "cm_repaired01" })
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: "machine_busy" }),
+    )
+    goneView.unmount()
+  })
+
+  it("enforces default 2x 1500ms (3000ms cap) busy recheck and emits N-1-safe telemetry with final busyReason across all 5 reasons", async () => {
+    // 1) Real default 1500ms x 2 = 3000ms timing with fake timers + changing reason -> reports final reason.
+    vi.useFakeTimers()
+    try {
+      mockBridgeUnavailable()
+      let calls = 0
+      mockTauri({
+        daemon_local_machines: () => {
+          calls += 1
+          return [
+            makeLocalRecord({
+              busy: true,
+              busyReason: calls === 1 ? "launch_lock" : "pid_unknown",
+            }),
+          ]
+        },
+      })
+
+      const timedView = renderBootHarness()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(calls).toBe(1)
+      expect(screen.getByTestId("phase")).toHaveTextContent("checking")
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_499)
+      })
+      expect(calls).toBe(1)
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(calls).toBe(2)
+      expect(screen.getByTestId("phase")).toHaveTextContent("checking")
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_499)
+      })
+      expect(calls).toBe(2)
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(calls).toBe(3)
+      expect(screen.getByTestId("phase")).toHaveTextContent("error")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent('"reason":"machine_busy"')
+      expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
+      const [reportedMessage, reportedOptions] = mocks.reportClientError.mock.calls[0] as [
+        string,
+        { kind: "native_boot_failed"; code: string; boundary: string; state?: Record<string, unknown> },
+      ]
+      expect(reportedMessage).toBe("Desktop local daemon busy (machine_busy:pid_unknown)")
+      expect(reportedOptions).toMatchObject({
+        kind: "native_boot_failed",
+        code: "machine_busy",
+        boundary: "desktop_runtime_boot",
+        noStack: true,
+        breadcrumbs: [],
+        state: {
+          probeReason: "pid_unknown",
+          recoveryAttempt: 2,
+          elapsedMs: 3_000,
+        },
+      })
+      const normalized = normalizeClientErrorEvent({
+        platform: "desktop_macos",
+        kind: reportedOptions.kind,
+        boundary: reportedOptions.boundary,
+        code: reportedOptions.code,
+        message: reportedMessage,
+        state: reportedOptions.state,
+      })
+      expect(normalized.state).toEqual({
+        probeReason: "pid_unknown",
+        recoveryAttempt: 2,
+        elapsedMs: 3_000,
+      })
+      timedView.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // 2) All 5 busyReason values + omitted busyReason (legacy shell).
+    const reasons: Array<LocalDaemonBusyReason | undefined> = [
+      "pair_in_flight",
+      "coarse_lock",
+      "launch_lock",
+      "replace_lock",
+      "pid_unknown",
+      undefined,
+    ]
+    for (const reason of reasons) {
+      resetBootCase({ resetTauri: true, clearReports: true })
+      mockBridgeUnavailable()
+      mockTauri({
+        daemon_local_machines: [
+          makeLocalRecord({
+            busy: true,
+            ...(reason ? { busyReason: reason } : {}),
+          }),
+        ],
+      })
+      const view = renderBootHarness({ busyRecheckDelayMs: 1 })
+      await waitForBootState({ blocking: true, phase: "error", detail: '"reason":"machine_busy"' })
+      const expectedMessage = reason
+        ? `Desktop local daemon busy (machine_busy:${reason})`
+        : "Desktop local daemon busy (machine_busy)"
+      const [msg, opts] = mocks.reportClientError.mock.calls[0] as [
+        string,
+        { state?: { probeReason?: string; recoveryAttempt?: number; elapsedMs?: number } },
+      ]
+      expect(msg).toBe(expectedMessage)
+      expect(opts.state?.recoveryAttempt).toBe(2)
+      expect(typeof opts.state?.elapsedMs).toBe("number")
+      expect(opts.state?.elapsedMs).toBeGreaterThanOrEqual(0)
+      if (reason) {
+        expect(opts.state?.probeReason).toBe(reason)
+      } else {
+        expect(opts.state?.probeReason).toBeUndefined()
+      }
+      view.unmount()
+    }
+  })
+
+  it("cancels pending busy rechecks on unmount and account change with zero post-cancel calls or commits", async () => {
+    vi.useFakeTimers()
+    try {
+      // 1) Unmount mid-delay clears timer with zero post-cancel calls/reports.
+      mockBridgeUnavailable()
+      let discoveryCalls = 0
+      mockTauri({
+        daemon_local_machines: () => {
+          discoveryCalls += 1
+          return [makeLocalRecord({ busy: true, busyReason: "launch_lock" })]
+        },
+      })
+
+      const unmountView = renderBootHarness()
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(discoveryCalls).toBe(1)
+      const bridgeCallsBeforeUnmount = mocks.refreshLocalBridgeStatus.mock.calls.length
+      unmountView.unmount()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(discoveryCalls).toBe(1)
+      expect(mocks.refreshLocalBridgeStatus.mock.calls.length).toBe(bridgeCallsBeforeUnmount)
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      // 2) Account switch mid-delay aborts previous account's recheck cleanly and boots new account.
+      resetBootCase({ resetTauri: true, clearReports: true })
+      let switchDiscoveryCalls = 0
+      mocks.refreshLocalBridgeStatus.mockImplementation(async () => {
+        if (mocks.syncedAccount.current?.userId === "u_bob") {
+          return { available: true, machineId: "cm_bob000001", ownerUserId: "u_bob" }
+        }
+        return { ...UNAVAILABLE_BRIDGE }
+      })
+      mockTauri({
+        daemon_local_machines: () => {
+          switchDiscoveryCalls += 1
+          return [
+            makeLocalRecord({ machineId: "cm_alice0001", ownerUserId: "u_alice", busy: true, busyReason: "launch_lock" }),
+            makeLocalRecord({ machineId: "cm_bob000001", ownerUserId: "u_bob", running: true, busy: false }),
+          ]
+        },
+      })
+
+      const switchView = renderBootHarness({ accountId: "u_alice" })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(switchDiscoveryCalls).toBe(1)
+      expect(screen.getByTestId("phase")).toHaveTextContent("checking")
+
+      switchView.rerenderBoot({ accountId: "u_bob" })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+      expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent("cm_bob000001")
+      const callsAfterBobConnected = switchDiscoveryCalls
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(switchDiscoveryCalls).toBe(callsAfterBobConnected)
+      expect(screen.getByTestId("connection-outcome")).toHaveTextContent("connected")
+      expect(mocks.reportClientError).not.toHaveBeenCalled()
+      switchView.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

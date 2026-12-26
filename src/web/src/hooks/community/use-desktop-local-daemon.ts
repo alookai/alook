@@ -38,6 +38,7 @@ import {
   makeGenericBootErrorStage,
   makeOfflineBootErrorStage,
   runUnifiedCmtAutoPair,
+  waitForAbortableDelay,
   withBootTimeout,
   type DesktopRuntimeBootStateProjection,
   type LocalBootStage,
@@ -69,6 +70,8 @@ import { communityKeys } from "@/lib/query-keys"
  * settle cleanly before Web aborts a cold-boot pairing attempt.
  */
 export const LOCAL_BOOT_STEP_TIMEOUT_MS = 75_000
+const LOCAL_BUSY_RECHECK_MAX_ATTEMPTS = 2
+const LOCAL_BUSY_RECHECK_DELAY_MS = 1_500
 
 export type LocalReconnectOutcome =
   | { status: "started" }
@@ -124,10 +127,12 @@ export function useDesktopRuntimeBoot({
   accountId,
   onlineAccount = true,
   localStepTimeoutMs = LOCAL_BOOT_STEP_TIMEOUT_MS,
+  busyRecheckDelayMs = LOCAL_BUSY_RECHECK_DELAY_MS,
 }: {
   accountId: string
   onlineAccount?: boolean
   localStepTimeoutMs?: number
+  busyRecheckDelayMs?: number
 }): DesktopRuntimeBootState {
   const desktop = isTauri() && isDesktop()
   const queryClient = useQueryClient()
@@ -363,6 +368,8 @@ export function useDesktopRuntimeBoot({
         let knownMachines = discovery.machines
         let candidate = pickBestOwnedLocalMachine(knownMachines, accountId)
         let triedSiblingPass = false
+        let busyRecheckAttempts = 0
+        let busyRecheckStartedAt: number | null = null
 
         while (candidate) {
           const owned = candidate
@@ -389,10 +396,63 @@ export function useDesktopRuntimeBoot({
             return
           }
           if (owned.busy) {
-            commitSilentGenericBootError(
-              "machine_busy",
-              "Desktop local daemon busy (machine_busy)",
+            busyRecheckStartedAt ??= Date.now()
+            if (busyRecheckAttempts < LOCAL_BUSY_RECHECK_MAX_ATTEMPTS) {
+              busyRecheckAttempts += 1
+              const waited = await waitForAbortableDelay(busyRecheckDelayMs, stepController.signal)
+              if (!waited || isStepCancelled()) return
+              const [recheckedBridge, rediscovery] = await Promise.all([
+                refreshLocalBridgeStatus().catch(() => null),
+                discoverLocalDaemonMachines(),
+              ])
+              if (isStepCancelled()) return
+              if (isBridgeVerifiedForMachine(recheckedBridge, accountId)) {
+                if (isExternalBridgeInstallSource(recheckedBridge.installSource)) {
+                  reportExternalReuseOnce(recheckedBridge.machineId, Date.now() - checkStartedAt)
+                }
+                if (autoPairAttemptedRef.current.has(accountId)) {
+                  recordAutoPairedLocalMachine(accountId, recheckedBridge.machineId)
+                  void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
+                }
+                commitStage({ kind: "connected", machineId: recheckedBridge.machineId })
+                return
+              }
+              if (rediscovery.status === "unknown") {
+                if (
+                  rediscovery.reason === "incompatible_shell"
+                  || isDesktopRuntimeBootShellIncompatible()
+                ) {
+                  commitStage({ kind: "incompatible_shell" })
+                  return
+                }
+                commitStage(
+                  isBrowserOffline()
+                    ? makeOfflineBootErrorStage()
+                    : { kind: "discovery_unknown", reason: rediscovery.reason },
+                )
+                return
+              }
+              knownMachines = rediscovery.machines
+              candidate = pickBestOwnedLocalMachine(knownMachines, accountId)
+              continue
+            }
+            const busyReason = owned.busyReason ?? null
+            const elapsedMs = Math.min(86_400_000, Math.max(0, Math.round(Date.now() - busyRecheckStartedAt)))
+            reportDesktopBootClientError(
+              busyReason
+                ? `Desktop local daemon busy (machine_busy:${busyReason})`
+                : "Desktop local daemon busy (machine_busy)",
+              {
+                kind: "native_boot_failed",
+                code: "machine_busy",
+                state: {
+                  ...(busyReason ? { probeReason: busyReason } : {}),
+                  recoveryAttempt: busyRecheckAttempts,
+                  elapsedMs,
+                },
+              },
             )
+            commitStage(makeGenericBootErrorStage("machine_busy"))
             return
           }
           const syncedSnapshot = getSyncedDesktopAccountSnapshot()
@@ -696,6 +756,7 @@ export function useDesktopRuntimeBoot({
     }
   }, [
     accountId,
+    busyRecheckDelayMs,
     desktop,
     ensureAccountSynced,
     localStepTimeoutMs,
