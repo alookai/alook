@@ -367,7 +367,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
           ? "error"
           : "idle")
 
-    const isHuman = actor.kind === "human" && !actor.isSdk
+    const isHuman = actor.kind === "human"
     return Response.json(
       {
         triggerId: trigger.id,

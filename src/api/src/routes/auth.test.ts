@@ -758,19 +758,24 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(handler).toHaveBeenCalledTimes(2)
   })
 
+  const sdkRecord = (overrides: { codeId?: string; canRead?: boolean; canWrite?: boolean } = {}) => ({
+    codeId: overrides.codeId ?? "code_rw",
+    userId: "user_1",
+    email: "alice@example.test",
+    name: "Alice",
+    discriminator: "0001",
+    expiresAt: null,
+    canRead: overrides.canRead ?? true,
+    canWrite: overrides.canWrite ?? true,
+  })
+  const sdkHeaders = {
+    Authorization: `Bearer aac_${"b".repeat(64)}`,
+    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+  }
+
   it("mints signed wst1. WS tickets for Bearer aac_* and fails closed without secret, scope, or valid bearer", async () => {
     const validCode = `aac_${"a".repeat(64)}`
     const sdkEnv: ApiEnv = { ...testEnv, ALOOK_INTERNAL_TOKEN: "ws-ticket-secret" }
-    const sdkRecord = (overrides: { codeId?: string; canRead?: boolean; canWrite?: boolean } = {}) => ({
-      codeId: overrides.codeId ?? "code_rw",
-      userId: "user_1",
-      email: "alice@example.test",
-      name: "Alice",
-      discriminator: "0001",
-      expiresAt: null,
-      canRead: overrides.canRead ?? true,
-      canWrite: overrides.canWrite ?? true,
-    })
     const reqToken = (auth: string, env: ApiEnv = sdkEnv) =>
       app.request("https://alook.ai/api/ws/token", { headers: { Authorization: auth } }, env)
 
@@ -807,7 +812,11 @@ describe("auth, native OAuth, and ws/token routes", () => {
       || /^\/api\/community\/pages\/[^/]+\/(?:share|viewer-token|send)(?:\/|$)/.test(p)
       || p.endsWith("/owner-decision")
       || ((m === "DELETE" || m === "PATCH") && /^\/api\/community\/channels\/[^/]+$/.test(p))
-      || (m !== "GET" && m !== "HEAD" && /^\/api\/community\/channels\/[^/]+\/(?:permissions|posters|members|participants)(?:\/|$)/.test(p))
+      || (
+        m !== "GET"
+        && m !== "HEAD"
+        && /^\/api\/community\/channels\/[^/]+\/(?:permissions|posters|members|participants)(?:\/|$)/.test(p)
+      )
     const seen = new Set<string>()
     for (const route of app.routes) {
       if (route.method === "ALL" || !route.path.startsWith("/api/community/")) continue
@@ -840,11 +849,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
     }
   })
 
-  it("blocks high-privilege escalation, channel ACL/server-create, and secret endpoints with 403 over live HTTP", async () => {
-    const headers = {
-      Authorization: `Bearer aac_${"b".repeat(64)}`,
-      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-    }
+  it("blocks high-privilege escalation, channel ACL, and secret endpoints with 403 over live HTTP", async () => {
     for (const [method, path] of [
       ["POST", "/api/community/machines/pair"],
       ["POST", "/api/community/machines/m1/reconnect"],
@@ -867,21 +872,14 @@ describe("auth, native OAuth, and ws/token routes", () => {
       ["POST", "/api/community/pages/p1/viewer-token"],
       ["POST", "/api/community/pages/p1/send"],
     ] as const) {
-      expect((await app.request(`https://alook.ai${path}`, { method, headers }, testEnv)).status, `${method} ${path}`).toBe(403)
+      const res = await app.request(`https://alook.ai${path}`, { method, headers: sdkHeaders }, testEnv)
+      expect(res.status, `${method} ${path}`).toBe(403)
     }
     expect(mockAuthenticateSdkAccessCode).not.toHaveBeenCalled()
+  })
 
-    // POST /api/community/channels rejects server channel creation (text/forum/undefined) for sdk.write
-    mockAuthenticateSdkAccessCode.mockResolvedValue({
-      codeId: "code_rw",
-      userId: "user_1",
-      email: "alice@example.test",
-      name: "Alice",
-      discriminator: "0001",
-      expiresAt: null,
-      canRead: true,
-      canWrite: true,
-    })
+  it("rejects server channel creation (text, forum, default) for sdk.write over live HTTP", async () => {
+    mockAuthenticateSdkAccessCode.mockResolvedValue(sdkRecord())
     for (const body of [
       { serverId: "s1", name: "priv", type: "text" },
       { serverId: "s1", name: "f", type: "forum" },
@@ -889,7 +887,7 @@ describe("auth, native OAuth, and ws/token routes", () => {
     ]) {
       const res = await app.request(
         "https://alook.ai/api/community/channels",
-        { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) },
+        { method: "POST", headers: { ...sdkHeaders, "Content-Type": "application/json" }, body: JSON.stringify(body) },
         testEnv,
       )
       expect(res.status).toBe(403)
