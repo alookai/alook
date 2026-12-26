@@ -147,6 +147,7 @@ interface ApiResolvedMessageChannel {
   serverId: string | null
   parentChannelId: string | null
   parentMessageId: string | null
+  parentChannelType?: string | null
 }
 
 export type ApiResolveMessageRefResult =
@@ -156,6 +157,7 @@ export type ApiResolveMessageRefResult =
       channelId: string
       authorId?: string
       authorIsVisibleBot?: boolean
+      prevMark?: queries.communityMessageMark.MessageMarkRow | null
       channel?: ApiResolvedMessageChannel
     }
   | { ok: false; status: number; error: string }
@@ -164,7 +166,11 @@ export async function resolveMessageRefForBot(
   db: Database,
   userId: string,
   raw: unknown,
-  opts: { requireSurfaceAccess: boolean; visibilityForUserId?: string | null },
+  opts: {
+    requireSurfaceAccess: boolean
+    visibilityForUserId?: string | null
+    includeMarkForUserId?: string | null
+  },
 ): Promise<ApiResolveMessageRefResult> {
   const body = (raw ?? {}) as { channel?: unknown; seq?: unknown }
   const ref = typeof body.channel === "string" ? body.channel : ""
@@ -180,16 +186,24 @@ export async function resolveMessageRefForBot(
     db,
     { channelId },
     seq,
-    opts.visibilityForUserId ? { visibilityForUserId: opts.visibilityForUserId } : undefined,
+    opts.visibilityForUserId
+      ? {
+          visibilityForUserId: opts.visibilityForUserId,
+          markForUserId: opts.includeMarkForUserId,
+        }
+      : undefined,
   )
   if (!message) return { ok: false, status: 404, error: "message not found" }
   const ch = opts.requireSurfaceAccess ? resolved.value.access.channel : undefined
+  const parentChannelType =
+    resolved.value.access.surface === "channel" ? resolved.value.access.parentChannel?.type : undefined
   return {
     ok: true,
     messageId: message.id,
     channelId: message.channelId,
     ...(message.authorId !== undefined ? { authorId: message.authorId } : {}),
     ...(message.authorIsVisibleBot !== undefined ? { authorIsVisibleBot: Boolean(message.authorIsVisibleBot) } : {}),
+    ...(message.prevMark !== undefined ? { prevMark: message.prevMark } : {}),
     ...(ch
       ? {
           channel: {
@@ -198,6 +212,7 @@ export async function resolveMessageRefForBot(
             serverId: ch.serverId,
             parentChannelId: ch.parentChannelId,
             parentMessageId: ch.parentMessageId,
+            ...(parentChannelType ? { parentChannelType } : {}),
           },
         }
       : {}),

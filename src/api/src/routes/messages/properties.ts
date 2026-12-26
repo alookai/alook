@@ -165,11 +165,12 @@ async function resolveTarget(
   db: Database,
   userId: string,
   raw: unknown,
-  opts?: { visibilityForUserId?: string | null },
+  opts?: { visibilityForUserId?: string | null; includeMarkForUserId?: string | null },
 ) {
   const target = await resolveMessageRefForBot(db, userId, raw, {
     requireSurfaceAccess: true,
     ...(opts?.visibilityForUserId ? { visibilityForUserId: opts.visibilityForUserId } : {}),
+    ...(opts?.includeMarkForUserId ? { includeMarkForUserId: opts.includeMarkForUserId } : {}),
   })
   if (!target.ok) return target
 
@@ -193,6 +194,7 @@ async function resolveMarkFollowScope(
       serverId: string | null
       parentChannelId: string | null
       parentMessageId: string | null
+      parentChannelType?: string | null
     }
   },
   targetChannelRef: string,
@@ -237,7 +239,9 @@ async function resolveMarkFollowScope(
   let openerRef: string | null = null
   let inheritedParentMessageId: string | null = null
   if (target.channelType === "thread" && channelRow?.parentChannelId && channelRow.parentMessageId) {
-    const parentType = await queries.communityChannel.getChannelType(db, channelRow.parentChannelId)
+    const parentType =
+      target.channel?.parentChannelType
+      ?? (await queries.communityChannel.getChannelType(db, channelRow.parentChannelId))
     if (parentType === "forum") {
       forumOpenerMessageId = channelRow.parentMessageId
       openerRef = targetChannelRef.replace(/\/#(\d+)$/, "#$1")
@@ -308,22 +312,29 @@ async function syncMarkChannelFollow(
     scope: Awaited<ReturnType<typeof resolveMarkFollowScope>>
     resetBackoff: boolean
     loadBotProfile: BotProfileLoader
+    now?: string
+    prefetched?: {
+      activeMarks: queries.communityMessageMark.FollowingMarkRow[]
+      wasFollowing: boolean
+    }
   },
 ): Promise<ChannelFollowSyncDelta> {
   const { db } = fanoutDeps
-  const [activeMarks, wasFollowing] = await Promise.all([
-    queries.communityMessageMark.listFollowingMarksForUserInChannel(db, {
-      userId: args.botId,
-      channelId: args.scope.channelId,
-      forumOpenerMessageId: args.scope.forumOpenerMessageId,
-    }),
-    queries.communityBotFollow.hasBotChannelFollow(db, {
-      botId: args.botId,
-      channelId: args.scope.channelId,
-    }),
-  ])
+  const [activeMarks, wasFollowing] = args.prefetched
+    ? [args.prefetched.activeMarks, args.prefetched.wasFollowing]
+    : await Promise.all([
+        queries.communityMessageMark.listFollowingMarksForUserInChannel(db, {
+          userId: args.botId,
+          channelId: args.scope.channelId,
+          forumOpenerMessageId: args.scope.forumOpenerMessageId,
+        }),
+        queries.communityBotFollow.hasBotChannelFollow(db, {
+          botId: args.botId,
+          channelId: args.scope.channelId,
+        }),
+      ])
 
-  const now = new Date().toISOString()
+  const now = args.now ?? new Date().toISOString()
   if (activeMarks.length > 0) {
     await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
       botId: args.botId,
@@ -451,6 +462,10 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   const fanoutDeps = makeFanoutDeps(c, db)
   const target = await resolveTarget(db, agentActor.userId, raw, {
     visibilityForUserId: agentActor.ownerUserId,
+    includeMarkForUserId:
+      action === "set" && (raw as { property?: { type?: unknown } } | null)?.property?.type === "mark"
+        ? agentActor.userId
+        : undefined,
   })
   if (!target.ok) return Response.json({ error: target.error }, { status: target.status })
 
@@ -515,42 +530,21 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     ) {
       return c.json({ error: `mark note must be at most ${MAX_MARK_NOTE_BYTES} UTF-8 bytes` }, 400)
     }
-    const hasFollow = Object.hasOwn(parsed.property, "follow")
-    if (hasFollow && (action !== "set" || typeof parsed.property.follow !== "boolean")) {
-      return c.json(
-        {
-          error:
-            action === "set"
-              ? "mark follow must be a boolean"
-              : "follow is only supported when setting a mark",
-        },
-        400,
-      )
+    for (const field of ["follow", "blocked", "hold"] as const) {
+      if (Object.hasOwn(parsed.property, field) && (action !== "set" || typeof parsed.property[field] !== "boolean")) {
+        return c.json(
+          {
+            error:
+              action === "set"
+                ? `mark ${field} must be a boolean`
+                : `${field} is only supported when setting a mark`,
+          },
+          400,
+        )
+      }
     }
     const hasBlocked = Object.hasOwn(parsed.property, "blocked")
-    if (hasBlocked && (action !== "set" || typeof parsed.property.blocked !== "boolean")) {
-      return c.json(
-        {
-          error:
-            action === "set"
-              ? "mark blocked must be a boolean"
-              : "blocked is only supported when setting a mark",
-        },
-        400,
-      )
-    }
     const hasHold = Object.hasOwn(parsed.property, "hold")
-    if (hasHold && (action !== "set" || typeof parsed.property.hold !== "boolean")) {
-      return c.json(
-        {
-          error:
-            action === "set"
-              ? "mark hold must be a boolean"
-              : "hold is only supported when setting a mark",
-        },
-        400,
-      )
-    }
     const hasBlockedBy = Object.hasOwn(parsed.property, "blockedBy")
     if (hasBlockedBy && action !== "set") {
       return c.json({ error: "blockedBy is only supported when setting a mark" }, 400)
@@ -624,9 +618,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           ? parsedHoldBy
           : null
     const [prevMark, scope, eagerActorRows] = await Promise.all([
-      action === "set"
-        ? queries.communityMessageMark.getMessageMark(db, agentActor.userId, target.messageId)
-        : Promise.resolve(null),
+      action !== "set"
+        ? Promise.resolve(null)
+        : target.prevMark !== undefined
+          ? Promise.resolve(target.prevMark)
+          : queries.communityMessageMark.getMessageMark(db, agentActor.userId, target.messageId),
       resolveMarkFollowScope(db, target, raw.channel.trim(), raw.seq),
       eagerActorHandles
         ? lookupBlockedByHandleUsers(db, eagerActorHandles)
@@ -689,9 +685,10 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
       }
     }
 
-    const changedRow =
+    const now = new Date().toISOString()
+    const markInput =
       action === "set"
-        ? await queries.communityMessageMark.markMessage(db, {
+        ? {
             userId: agentActor.userId,
             channelId: target.channelId,
             messageId: target.messageId,
@@ -701,7 +698,21 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             ...(effectiveHold !== undefined ? { hold: effectiveHold } : {}),
             ...(resolvedBlockedByIds !== undefined ? { blockedBy: resolvedBlockedByIds } : {}),
             ...(resolvedHoldByIds !== undefined ? { holdBy: resolvedHoldByIds } : {}),
+          }
+        : undefined
+    const batched =
+      typeof db.batch === "function"
+        ? await queries.communityMessageMark.executeBatchedMarkMutation(db, {
+            botId: agentActor.userId,
+            messageId: target.messageId,
+            scope,
+            markInput: markInput ? { ...markInput, updatedAt: now } : undefined,
           })
+        : null
+    const changedRow = batched
+      ? batched.changedRow
+      : markInput
+        ? await queries.communityMessageMark.markMessage(db, markInput)
         : await queries.communityMessageMark.unmarkMessage(db, {
             userId: agentActor.userId,
             messageId: target.messageId,
@@ -736,6 +747,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           scope,
           resetBackoff: false,
           loadBotProfile,
+          now,
+          prefetched: batched ?? undefined,
         }),
         changed && ownerUserId && wasRelevant
           ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
@@ -746,7 +759,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
               kind: isHumanOrHiddenAuthor ? "done" : null,
               state: "done",
               note: finalNote,
-              at: new Date().toISOString(),
+              at: now,
             })
           : Promise.resolve(),
       ])
@@ -795,20 +808,27 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           state: isRelevant ? taskMutation.state : "done",
           note: taskMutation.note,
           blockedBy: isRelevant ? taskMutation.blockedBy : undefined,
-          at: knownMark?.updatedAt ?? new Date().toISOString(),
+          at: knownMark?.updatedAt ?? now,
         })
       : Promise.resolve()
+    const peersPromise = batched
+      ? Promise.resolve(batched.otherBotMarks)
+      : queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId])
+    const syncFollowFor = (markFollowing: boolean) =>
+      syncMarkChannelFollow(fanoutDeps, c, {
+        botId: agentActor.userId,
+        ownerUserId: agentActor.ownerUserId,
+        scope,
+        resetBackoff: markFollowing && (!prevMark || !prevMark.following),
+        loadBotProfile,
+        now,
+        prefetched: batched ?? undefined,
+      })
     const [peers, resolvedMark, follow, hydratedKnownBlockedBy, hydratedKnownHoldBy] = knownMark
       ? await Promise.all([
-          queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
+          peersPromise,
           Promise.resolve(knownMark),
-          syncMarkChannelFollow(fanoutDeps, c, {
-            botId: agentActor.userId,
-            ownerUserId: agentActor.ownerUserId,
-            scope,
-            resetBackoff: knownMark.following && (!prevMark || !prevMark.following),
-            loadBotProfile,
-          }),
+          syncFollowFor(knownMark.following),
           resolvedBlockedByHandles === undefined && knownMark.blocked && knownMark.blockedBy.length > 0
             ? resolveUserIdsToHandles(db, knownMark.blockedBy)
             : Promise.resolve<string[] | undefined>(undefined),
@@ -819,17 +839,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         ])
       : await (async () => {
           const [peerMap, mark] = await Promise.all([
-            queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId]),
+            peersPromise,
             queries.communityMessageMark.getMessageMarkWithBlockedByHandles(db, agentActor.userId, target.messageId),
             appendTaskEventPromise,
           ])
-          const syncFollow = await syncMarkChannelFollow(fanoutDeps, c, {
-            botId: agentActor.userId,
-            ownerUserId: agentActor.ownerUserId,
-            scope,
-            resetBackoff: Boolean(mark?.following) && (!prevMark || !prevMark.following),
-            loadBotProfile,
-          })
+          const syncFollow = await syncFollowFor(Boolean(mark?.following))
           return [peerMap, mark, syncFollow, mark?.blockedByHandles, mark?.holdByHandles] as const
         })()
     const following = resolvedMark ? resolvedMark.following : false

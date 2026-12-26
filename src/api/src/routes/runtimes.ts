@@ -2,6 +2,7 @@ import { getRuntimeLatestVersions } from "@alook/shared"
 import { Hono } from "hono"
 import { requireHumanAuth } from "../middleware/auth"
 import type { AppEnv } from "../types"
+import { tryGetExecutionCtx } from "./route-helpers"
 
 export const runtimesRoutes = new Hono<AppEnv>().get(
   "/latest-versions",
@@ -15,6 +16,8 @@ export const runtimesRoutes = new Hono<AppEnv>().get(
   requireHumanAuth(),
   async (c) => {
     if (c.get("humanAuth")!.user.isBot) return c.json({ error: "forbidden: bots cannot access human runtime metadata" }, 403)
-    return c.json(await getRuntimeLatestVersions({ kv: c.env.CACHE_KV }), 200)
+    const execCtx = tryGetExecutionCtx(c)
+    const waitUntil = execCtx ? (p: Promise<unknown>) => execCtx.waitUntil(p) : undefined
+    return c.json(await getRuntimeLatestVersions({ kv: c.env.CACHE_KV, waitUntil }), 200)
   },
 )

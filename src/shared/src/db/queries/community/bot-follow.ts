@@ -628,14 +628,13 @@ async function listProjectedSideThreadFollows(
           followUpdatedAt: sql<string>`coalesce(${communityMessageMark.updatedAt}, ${communityMessageMark.createdAt})`.as("projected_follow_updated_at"),
         })
         .from(communityMessageMark)
-        .innerJoin(
-          communityChannel,
-          and(eq(communityChannel.parentChannelId, communityMessageMark.channelId), eq(communityChannel.parentMessageId, communityMessageMark.messageId)),
-        )
+        .crossJoin(communityChannel)
         .where(and(
           inArray(communityMessageMark.userId, jsonTextSet(db, botIds)),
           eq(communityMessageMark.following, 1),
           inArray(communityMessageMark.channelId, batch),
+          eq(communityChannel.parentChannelId, communityMessageMark.channelId),
+          eq(communityChannel.parentMessageId, communityMessageMark.messageId),
           eq(communityChannel.type, "thread"),
           eq(communityChannel.archived, 0),
         )),

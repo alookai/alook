@@ -7,6 +7,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "../types"
 import {
+  makeExecutionCtx,
   makeHumanHeaders,
   makeHumanSession,
   makeMockDbServices,
@@ -98,6 +99,44 @@ describe("Runtime latest-versions & one-click runtime update API routes", () => 
           env,
         )
         expect(forbiddenRes.status).toBe(403)
+      }
+    })
+
+    it("serves stale CACHE_KV immediately and refreshes via executionCtx.waitUntil", async () => {
+      const kvStore = new Map<string, string>([
+        [
+          RUNTIME_LATEST_VERSIONS_KV_KEY,
+          JSON.stringify({
+            versions: { claude: "2.1.39" },
+            fetchedAt: "2026-12-26T09:00:00.000Z",
+            expiresAt: Date.now() - 60_000,
+          }),
+        ],
+      ])
+      const env = makeEnv({ kvStore })
+      const exec = makeExecutionCtx()
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        if (String(input).includes("claude-code")) return Response.json({ version: "2.1.48" })
+        return new Response("err", { status: 503 })
+      })
+      try {
+        const res = await app.fetch(
+          new Request("https://alook.ai/api/community/runtimes/latest-versions", {
+            headers: CONTRACT_HEADERS,
+          }),
+          env,
+          exec.ctx,
+        )
+        expect(res.status).toBe(200)
+        const body = (await res.json()) as { versions: Record<string, string | null> }
+        expect(body.versions.claude).toBe("2.1.39")
+        await exec.flush()
+        const updated = JSON.parse(kvStore.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!) as {
+          versions: Record<string, string | null>
+        }
+        expect(updated.versions.claude).toBe("2.1.48")
+      } finally {
+        fetchSpy.mockRestore()
       }
     })
   })

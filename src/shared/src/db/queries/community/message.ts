@@ -8,6 +8,7 @@ import {
   communityChannel,
   communityMessage,
   communityChannelMember,
+  communityMessageMark,
   communityMessageTag,
   communityServerMember,
   communityUserProfile,
@@ -17,6 +18,7 @@ import type { Database } from "../..";
 import { runBatch, runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { createAuthorVisibleBotPlan } from "./channel-readable-sql";
+import { mapMessageMarkRow, MESSAGE_MARK_COLUMNS, type MessageMarkRow } from "./mark";
 import { isNotSystemMessageSql } from "./system-message-sql";
 import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
 import type { CommunityMessagePosition } from "../../../community/resources";
@@ -454,34 +456,51 @@ export async function getMessageIdentityByChannelAndSeq(
   db: Database,
   target: { channelId: string },
   seq: number,
-  opts?: { visibilityForUserId?: string | null },
-): Promise<{ id: string; channelId: string; authorId: string; authorIsVisibleBot?: boolean } | null> {
+  opts?: { visibilityForUserId?: string | null; markForUserId?: string | null },
+): Promise<{
+  id: string;
+  channelId: string;
+  authorId: string;
+  authorIsVisibleBot?: boolean;
+  prevMark?: MessageMarkRow | null;
+} | null> {
   if (opts?.visibilityForUserId) {
     const authorVis = createAuthorVisibleBotPlan("msg_id_avb", opts.visibilityForUserId, { author: user });
-    const rows = await authorVis.apply(
-      db
-        .select({
-          id: communityMessage.id,
-          channelId: communityMessage.channelId,
-          authorId: communityMessage.authorId,
-          authorIsVisibleBot: authorVis.isVisibleBotSelect.as("author_is_visible_bot"),
-        })
-        .from(communityMessage)
-        .innerJoin(user, eq(communityMessage.authorId, user.id))
-        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId)),
-    )
-      .where(and(
+    const base = db
+      .select({
+        id: communityMessage.id,
+        channelId: communityMessage.channelId,
+        authorId: communityMessage.authorId,
+        authorIsVisibleBot: authorVis.isVisibleBotSelect.as("author_is_visible_bot"),
+        ...(opts.markForUserId ? { mark: MESSAGE_MARK_COLUMNS } : {}),
+      })
+      .from(communityMessage)
+      .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId));
+    const joined = opts.markForUserId
+      ? base.leftJoin(
+          communityMessageMark,
+          and(
+            eq(communityMessageMark.userId, opts.markForUserId),
+            eq(communityMessageMark.messageId, communityMessage.id),
+          ),
+        )
+      : base;
+    const [row] = await authorVis.apply(joined).where(
+      and(
         eq(communityMessage.channelId, target.channelId),
         eq(communityMessage.seq, seq),
         isNull(communityMessage.deletedAt),
-      ));
-    const row = rows[0];
+      ),
+    );
     if (!row) return null;
+    const markRow = "mark" in row ? row.mark : undefined;
     return {
       id: row.id,
       channelId: row.channelId,
       authorId: row.authorId,
       authorIsVisibleBot: Boolean(row.authorIsVisibleBot),
+      ...(opts.markForUserId ? { prevMark: markRow ? mapMessageMarkRow(markRow) : null } : {}),
     };
   }
   const rows = await db

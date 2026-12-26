@@ -731,4 +731,51 @@ describe("communityBotFollow queries (real migrations)", () => {
       sqlite.close()
     }
   })
+
+  it("drives projected side-thread follow query from idx_mark_user_following_channel without STAT4", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      const now = "2026-12-04T06:00:00.000Z"
+      for (let i = 0; i < 20; i += 1) {
+        sqlite
+          .prepare(
+            "INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at)"
+            + " VALUES (?, 'ch_pub', 'owner_1', 'hist', ?, ?)",
+          )
+          .run(`msg_hist_${i}`, i + 10, now)
+        sqlite
+          .prepare(
+            "INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at)"
+            + " VALUES (?, 'srv_1', 'ch_pub', ?, ?, 'thread', ?, ?)",
+          )
+          .run(`thr_hist_${i}`, `msg_hist_${i}`, `hist-${i}`, i % 2, now)
+      }
+      await markQueries.markMessage(db, { userId: "bot_1", channelId: "ch_pub", messageId: "msg_root", following: true })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", serverId: "srv_1", now })
+
+      const captured: Array<{ query: string; params: unknown[] }> = []
+      const loggedDb = drizzle(sqlite, {
+        logger: {
+          logQuery(query, params) {
+            captured.push({ query, params })
+          },
+        },
+      }) as unknown as Database
+      const rows = await q.listFollowingBotsForServer(loggedDb, "srv_1", "owner_1")
+      expect(rows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual(["ch_pub:bot_1", "ch_thread:bot_1"])
+
+      const projectedSql = captured.find((c) => c.query.includes("projected_follow_updated_at"))
+      expect(projectedSql).toBeDefined()
+      const plan = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${projectedSql!.query}`)
+        .all(...projectedSql!.params) as Array<{ detail: string }>
+      const details = plan.map((p) => p.detail)
+      expect(details.some((d) => d.includes("idx_mark_user_following_channel"))).toBe(true)
+      expect(details.some((d) => d.includes("uq_community_channel_parent_message"))).toBe(true)
+      expect(details.some((d) => d.includes("idx_channel_parent_activity"))).toBe(false)
+    } finally {
+      sqlite.close()
+    }
+  })
 })
