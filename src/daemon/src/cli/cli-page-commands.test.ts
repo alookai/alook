@@ -139,9 +139,9 @@ describe("CLI page state commands", () => {
   it("renders self-consistent help for page, page state, page state get, and page state set", async () => {
     for (const [argv, snippets] of [
       [["page", "-h"], ["state", "--dashboard", "@alook-rich-format.md"]],
-      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:"]],
+      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "no 8/9", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:", "--stdin"]],
       [["page", "read", "-h"], ["returns content, title, etag"]],
-      [["page", "write", "-h"], ["--dir", "--if-match", "returns content, title, etag", "preserves current title"]],
+      [["page", "write", "-h"], ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML title or derives Doc/Slides title from H1"]],
       [["page", "state", "-h"], ["--base-version", "never wake bots", "get", "set"]],
       [["page", "state", "get", "-h"], ["Returns:", '"version":0', '"canWrite":true']],
       [["page", "state", "set", "-h"], ["--base-version", "--patch", "--file", "--stdin", "--replace", "STATE_VERSION_CONFLICT", "current.version"]],
@@ -149,7 +149,8 @@ describe("CLI page state commands", () => {
       const cap = captureStdout();
       await main([...argv]);
       const help = cap.text();
-      for (const s of snippets) expect(help).toContain(s);
+      const normalized = help.replace(/\s+/g, " ");
+      for (const s of snippets) expect(normalized).toContain(s);
       if (argv[1] === "upload") {
         const optionsSection = help.split("Options:")[1]?.split("Dashboard JSON")[0] ?? "";
         expect(optionsSection).not.toContain("--id <id>");
@@ -270,6 +271,10 @@ describe("CLI page upload --dashboard", () => {
 
       expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--dir", htmlDir, "--if-match", '"v1"'])).error))
         .toContain("cannot be combined");
+      expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--dir", "   "])).error))
+        .toContain("--dir cannot be empty");
+      expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--dir", htmlDir, "--cover", "   "])).error))
+        .toContain("--cover cannot be empty");
       expect(String((await runCliJson(["page", "write", "--id", "page_html_1", "--if-match", '"v1"', "--cover", "c.png"])).error))
         .toContain("--cover is only supported with --dir");
     } finally {

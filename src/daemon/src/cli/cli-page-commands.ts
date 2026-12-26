@@ -313,11 +313,11 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "after",
       [
         "",
-        "Dashboard JSON (--dashboard, <= 512 KiB):",
+        "Dashboard JSON (--dashboard, <= 512 KiB): { description?, datasets: { <id>: { columns, rows, asOf? } }, filters?, widgets }",
         "  Columns: { key, label, type?: text|number|currency|percent|boolean, currency?: 3-letter ISO, unit? }",
         "    - percent uses points (114 -> 114.0%, not 1.14); multi-row percent widgets MUST set aggregate: \"avg\" (default is \"sum\").",
         "  Filters: [{ id, label, type?: select|search, field? }] (select requires field and filters datasets with that column; search filters all).",
-        "  Widgets (span?: 3|4|6|12; aggregate?: sum|avg|count):",
+        "  Widgets (span?: 3|4|6|12 on 12-col grid, no 8/9; aggregate?: sum|avg|count):",
         "    - metric: { id, type: \"metric\", dataset, value, compareBy?, changeLabel?, higherIsBetter?, title?, caption?, span?, aggregate? }",
         "      (compareBy groups rows in row order, displays last group, compares last 2 groups; percent delta renders as pp)",
         "    - bar|area|line|pie: { id, type, dataset, x, y: [col...], seriesBy?, stacked?, title?, caption?, span?, aggregate? } (seriesBy pivots y[0])",
@@ -332,7 +332,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
           + "\"widgets\":[{\"id\":\"m1\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"arr\",\"compareBy\":\"q\",\"title\":\"ARR\"},"
           + "{\"id\":\"m2\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"ndr\",\"aggregate\":\"avg\",\"compareBy\":\"q\",\"title\":\"NDR\"},"
           + "{\"id\":\"c1\",\"type\":\"bar\",\"dataset\":\"kpi\",\"x\":\"q\",\"y\":[\"arr\"],\"seriesBy\":\"reg\",\"title\":\"ARR by Region\"}]}",
-        "  Update via `page read --id <id>` (returns `content` + `etag`) then `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
+        "  Update via `page read --id <id>` (returns `content` + `etag`) then `page write --id <id> --if-match <etag> (--file <dashboard.json> | --stdin)`.",
       ].join("\n"),
     )
     .action(async function (this: Command) {
@@ -403,7 +403,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     pageCommand,
     "write",
     "update an existing Alook Page in place: Doc/Slides/Dashboard (--if-match <etag> + --file|--stdin; returns content, title, etag)"
-      + " or static HTML (--dir <dir> [--cover <image>]); omitting --title preserves current title",
+      + " or static HTML (--dir <dir> [--cover <image>]); omitting --title preserves Dashboard/HTML title or derives Doc/Slides title from H1",
   )
     .option("--id <id>", "required Page id")
     .option("--if-match <etag>", "required version lock from page read for Doc/Slides/Dashboard updates (prevents overwriting concurrent edits)")
@@ -411,18 +411,20 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard (mutually exclusive with --file and --dir)")
     .option("--dir <directory>", "static HTML directory (root index.html) to update a static HTML Page in place (mutually exclusive with --file, --stdin, and --if-match)")
     .option("--cover <image>", "optional 16:10 cover image override for --dir static HTML updates (preserved when omitted)")
-    .option("--title <title>", "optional updated display title (preserved when omitted)")
+    .option("--title <title>", "optional updated display title (omitting preserves Dashboard/HTML title or derives Doc/Slides title from H1)")
     .action(async function (this: Command) {
       const opts = this.opts();
-      const id = opts.id ? String(opts.id).trim() : "";
-      const dir = opts.dir ? String(opts.dir) : undefined;
-      const ifMatch = opts.ifMatch ? String(opts.ifMatch).trim() : "";
-      const title = opts.title ? String(opts.title).trim() : undefined;
-      const coverFile = opts.cover as string | undefined;
+      const id = opts.id !== undefined ? String(opts.id).trim() : "";
+      const dir = opts.dir !== undefined ? String(opts.dir).trim() : undefined;
+      const ifMatch = opts.ifMatch !== undefined ? String(opts.ifMatch).trim() : "";
+      const title = opts.title !== undefined ? String(opts.title).trim() || undefined : undefined;
+      const coverFile = opts.cover !== undefined ? String(opts.cover) : undefined;
       if (!id) throw new CliError("page write: --id is required");
+      if (opts.dir !== undefined && !dir) throw new CliError("page write: --dir cannot be empty");
+      if (opts.cover !== undefined && !coverFile?.trim()) throw new CliError("page write: --cover cannot be empty");
       const api = getApi();
-      if (dir) {
-        if (opts.file || opts.stdin || ifMatch) {
+      if (dir !== undefined) {
+        if (opts.file !== undefined || opts.stdin || opts.ifMatch !== undefined) {
           throw new CliError("page write: --dir cannot be combined with --file, --stdin, or --if-match");
         }
         printEnvelope({
@@ -435,7 +437,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
         });
         return;
       }
-      if (coverFile) throw new CliError("page write: --cover is only supported with --dir static HTML Pages");
+      if (coverFile !== undefined) throw new CliError("page write: --cover is only supported with --dir static HTML Pages");
       if (!ifMatch) throw new CliError("page write: --if-match <etag> is required");
       if (!api.pageDocWrite) throw new CliError("page write: not supported by current API client");
       const markdown = await readMarkdownInput(

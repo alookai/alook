@@ -12,7 +12,7 @@ import type {
   TokenUsageModelDelta,
 } from "@alook/agent-driver";
 import type { DaemonBot } from "../daemon/daemon-types.js";
-import { ALOOK_RICH_FORMAT_GUIDE_FILENAME } from "../drivers/workspace-guides.js";
+import { ALOOK_RICH_FORMAT_GUIDE_CONTENT, ALOOK_RICH_FORMAT_GUIDE_FILENAME } from "../drivers/workspace-guides.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { DaemonAgentSession } from "../manager/index.js";
 import { sanitizePathSegment } from "../util/security.js";
@@ -122,7 +122,7 @@ export function isNonResumeError(errOrText: unknown): boolean {
   return matchesErrorPattern(errOrText, NON_RESUME_ERROR_RE);
 }
 
-const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl", ALOOK_RICH_FORMAT_GUIDE_FILENAME]);
+const READONLY_SNAPSHOT_NAMES = new Set(["memory.md", "experiences", ".commits.jsonl"]);
 const SYMLINK_REFERENCE_NAMES = new Set([".context_timeline"]);
 
 export function cloneAgentWorkspaceDir(workspaceRootDir: string, agentId: string): string {
@@ -244,6 +244,14 @@ export function prepareCloneWorkspace(
     } catch {
       // Best-effort symlink.
     }
+  }
+  const guideDest = path.join(cloneDir, ALOOK_RICH_FORMAT_GUIDE_FILENAME);
+  cleanupCloneWorkspace(guideDest);
+  try {
+    fs.writeFileSync(guideDest, ALOOK_RICH_FORMAT_GUIDE_CONTENT, { encoding: "utf8", mode: 0o444 });
+    fs.chmodSync(guideDest, 0o444);
+  } catch {
+    // Best-effort read-only managed guide snapshot.
   }
   return cloneDir;
 }

@@ -247,14 +247,18 @@ describe("syncWorkspaceGuides", () => {
       }
     }
 
-    const mainDir = mkdtempSync(join(tmpdir(), "alook-clone-guide-main-"));
+    // Cold-start clone must receive fresh read-only alook-rich-format.md even when mainWorkingDirectory has never synced guides.
+    const emptyMainDir = mkdtempSync(join(tmpdir(), "alook-clone-guide-main-"));
     const cloneRoot = mkdtempSync(join(tmpdir(), "alook-clone-guide-root-"));
     try {
-      syncWorkspaceGuides(mainDir);
-      const cloneDir = prepareCloneWorkspace(cloneRoot, "agent_1", "Nova#1234#0001", mainDir);
-      expect(readFileSync(join(cloneDir, ALOOK_RICH_FORMAT_GUIDE_FILENAME), "utf8")).toBe(ALOOK_RICH_FORMAT_GUIDE_CONTENT);
+      const cloneDir = prepareCloneWorkspace(cloneRoot, "agent_1", "Nova#1234#0001", emptyMainDir);
+      const cloneGuidePath = join(cloneDir, ALOOK_RICH_FORMAT_GUIDE_FILENAME);
+      expect(readFileSync(cloneGuidePath, "utf8")).toBe(ALOOK_RICH_FORMAT_GUIDE_CONTENT);
+      if (process.platform !== "win32") {
+        expect(lstatSync(cloneGuidePath).mode & 0o222).toBe(0);
+      }
     } finally {
-      rmSync(mainDir, { recursive: true, force: true });
+      rmSync(emptyMainDir, { recursive: true, force: true });
       rmSync(cloneRoot, { recursive: true, force: true });
     }
   });
