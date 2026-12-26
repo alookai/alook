@@ -104,7 +104,37 @@ const navigation = new NavigationRoute(async options => {
       credentials: "same-origin",
       redirect: "manual",
     })
-    const response = await Promise.race([fetch(reloadRequest, { signal: controller.signal }), timeout])
+    const fetchNavigation = async (): Promise<Response> => {
+      const response = await fetch(reloadRequest, { signal: controller.signal })
+      if (
+        upgradeNavigation
+        && response.type !== "opaqueredirect"
+        && response.status >= 200
+        && response.status < 300
+        && response.status !== 204
+        && response.status !== 205
+      ) {
+        const onAbort = () => {
+          const body = response.body
+          if (body && !body.locked && typeof body.cancel === "function") {
+            void Promise.resolve(body.cancel()).catch(() => {})
+          }
+        }
+        controller.signal.addEventListener("abort", onAbort, { once: true })
+        try {
+          const body = await response.arrayBuffer()
+          return new Response(body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          })
+        } finally {
+          controller.signal.removeEventListener("abort", onAbort)
+        }
+      }
+      return response
+    }
+    const response = await Promise.race([fetchNavigation(), timeout])
     if (response.type === "opaqueredirect" || (response.status >= 200 && response.status < 400)) return response
     return await serwist.matchPrecache(shellUrl) ?? response
   } catch (error) {

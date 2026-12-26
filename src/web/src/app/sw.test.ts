@@ -609,6 +609,84 @@ describe("community shell navigation strategy", () => {
     expect(cachePut).not.toHaveBeenCalled()
   })
 
+  it("buffers 2xx upgradeNavigation HTML responses preserving status/headers and falls back when a streaming body stalls past 8s", async () => {
+    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+    let scenario: "ok" | "stalled-body" = "ok"
+    let rawResponse: Response | undefined
+    const arrayBufferSpy = vi.fn()
+    const { navigate } = await setupNavigationWorker(async (_input, init) => {
+      if (scenario === "stalled-body") {
+        const stalledStream = new ReadableStream<Uint8Array>({
+          start() {
+            // Never enqueues or closes until aborted.
+          },
+        })
+        const res = new Response(stalledStream, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        })
+        init?.signal?.addEventListener("abort", () => {
+          void stalledStream.cancel().catch(() => {})
+        }, { once: true })
+        return res
+      }
+      rawResponse = new Response("<main>buffered-upgrade-shell</main>", {
+        status: 200,
+        statusText: "OK",
+        headers: { "Content-Type": "text/html; charset=utf-8", "X-Alook-Shell": "v-next" },
+      })
+      const originalArrayBuffer = rawResponse.arrayBuffer.bind(rawResponse)
+      vi.spyOn(rawResponse, "arrayBuffer").mockImplementation(() => {
+        arrayBufferSpy()
+        return originalArrayBuffer()
+      })
+      return rawResponse
+    })
+
+    const upgradePath = `/c/me?__alook_schema_update=${BUSINESS_SCHEMA_VERSION + 1}:next-buffered`
+    const navOk = navigate(upgradePath, "default")
+    const buffered = await navOk.matched.route!.handler.handle({
+      url: navOk.url,
+      request: navOk.request,
+      event: navOk.event,
+      params: navOk.matched.params,
+    })
+    expect(arrayBufferSpy).toHaveBeenCalledTimes(1)
+    expect(buffered).not.toBe(rawResponse)
+    expect(buffered.status).toBe(200)
+    expect(buffered.statusText).toBe("OK")
+    expect(buffered.headers.get("content-type")).toBe("text/html; charset=utf-8")
+    expect(buffered.headers.get("x-alook-shell")).toBe("v-next")
+    expect(await buffered.text()).toBe("<main>buffered-upgrade-shell</main>")
+
+    vi.useFakeTimers()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      scenario = "stalled-body"
+      const navStalled = navigate(upgradePath, "default")
+      let settled = false
+      const pending = navStalled.matched.route!.handler.handle({
+        url: navStalled.url,
+        request: navStalled.request,
+        event: navStalled.event,
+        params: navStalled.matched.params,
+      }).finally(() => { settled = true })
+
+      await vi.advanceTimersByTimeAsync(7_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toBe(true)
+      expect(await (await pending).text()).toBe("<main>precached-shell</main>")
+      expect(unhandled).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      vi.useRealTimers()
+    }
+  })
+
   it("uses WebKit-safe non-navigate cache:no-store redirect:manual fetch on reload and no-cache, passes opaqueredirect through, and falls back on 4xx/5xx/offline/4s timeout", async () => {
     let mode: "online" | "slow-2.5s" | "offline" | "timeout" | "404" | "502" | "opaqueredirect" = "online"
     const opaqueRedirect = new Response(null, { status: 200 })

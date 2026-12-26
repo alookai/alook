@@ -322,6 +322,81 @@ describe("official public runtime strategies with artificial limits", () => {
     expect(network).toHaveBeenCalledTimes(2)
     expect(await entries.get(publicWorkerRuntimeCacheNames().fonts)?.get(req.url)?.clone().text()).toBe("new font")
   })
+
+  it("bounds hung ExpirationPlugin waitUntil promises in cachedResponseWillBeUsed and cacheDidUpdate at 3s", async () => {
+    vi.useFakeTimers()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const { strategy, network } = fixture()
+      network.mockImplementation(async () => response("chunk-bytes"))
+      const handler = strategy("assets")
+
+      // 1. Hung cacheDidUpdate (expireEntries never resolves) settles at 3,000ms
+      vi.spyOn(CacheExpiration.prototype, "expireEntries").mockImplementation(() => new Promise<void>(() => {}))
+      const missReq = request("/_next/static/chunks/hung-idb-miss.js")
+      const missEvent = new WorkerFetchEvent(missReq)
+      const [missResPromise, missDonePromise] = handler.handleAll({ request: missReq, event: missEvent as unknown as FetchEvent })
+      const missRes = await missResPromise
+      expect(await missRes.text()).toBe("chunk-bytes")
+      let missDoneSettled = false
+      void Promise.allSettled([missDonePromise, ...missEvent.pending]).then(() => { missDoneSettled = true })
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(missDoneSettled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(missDoneSettled).toBe(true)
+
+      // 2. Hung cachedResponseWillBeUsed waitUntil on a cache hit settles at 3,000ms
+      const hitReq = request("/_next/static/chunks/hung-idb-miss.js")
+      const hitEvent = new WorkerFetchEvent(hitReq)
+      const [hitResPromise, hitDonePromise] = handler.handleAll({ request: hitReq, event: hitEvent as unknown as FetchEvent })
+      const hitRes = await hitResPromise
+      expect(await hitRes.text()).toBe("chunk-bytes")
+      let hitDoneSettled = false
+      void Promise.allSettled([hitDonePromise, ...hitEvent.pending]).then(() => { hitDoneSettled = true })
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(hitDoneSettled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(hitDoneSettled).toBe(true)
+      expect(unhandled).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      vi.useRealTimers()
+    }
+  })
+
+  it("cancels unconsumed tee'd response bodies on 404 cacheWillUpdate rejection, cacheDidUpdate, and warmPublicAssets", async () => {
+    const { strategy, network, entries } = fixture()
+    const handler = strategy("assets")
+    const cancelSpy = vi.spyOn(ReadableStream.prototype, "cancel")
+
+    // 1. HTTP 404 chunk (cacheWillUpdate returns null) cancels uncached clone body while caller still reads response
+    network.mockImplementationOnce(async () => response("not-found-chunk", "application/javascript", undefined, 404))
+    cancelSpy.mockClear()
+    const notFoundRes = await read(handler, "/_next/static/chunks/missing-404.js")
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+    expect(await notFoundRes.text()).toBe("not-found-chunk")
+    expect(entries.get(publicWorkerRuntimeCacheNames().assets)?.has(`${origin}/_next/static/chunks/missing-404.js`) ?? false).toBe(false)
+
+    // 2. Valid CacheFirst miss cancels unconsumed cacheDidUpdate newResponse clone while keeping cached & caller bytes intact
+    network.mockImplementationOnce(async () => response("valid-chunk-bytes"))
+    cancelSpy.mockClear()
+    const validRes = await read(handler, "/_next/static/chunks/valid-cancel.js")
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+    expect(await validRes.text()).toBe("valid-chunk-bytes")
+    expect(await entries.get(publicWorkerRuntimeCacheNames().assets)?.get(`${origin}/_next/static/chunks/valid-cancel.js`)?.clone().text()).toBe("valid-chunk-bytes")
+
+    // 3. warmPublicAssets cancels both the unconsumed responsePromise body and cacheDidUpdate newResponse clone
+    network.mockImplementationOnce(async () => response("warmed-chunk-bytes"))
+    cancelSpy.mockClear()
+    const warmEvent = new WorkerFetchEvent(request("/_next/static/chunks/warm-cancel.js")) as unknown as ExtendableEvent
+    await warmPublicAssets(origin, ["/_next/static/chunks/warm-cancel.js"], handler, warmEvent, 1)
+    await Promise.allSettled((warmEvent as unknown as WorkerFetchEvent).pending)
+    expect(cancelSpy).toHaveBeenCalledTimes(2)
+    expect(await entries.get(publicWorkerRuntimeCacheNames().assets)?.get(`${origin}/_next/static/chunks/warm-cancel.js`)?.clone().text()).toBe("warmed-chunk-bytes")
+  })
 })
 
 describe("warmPublicAssets", () => {
