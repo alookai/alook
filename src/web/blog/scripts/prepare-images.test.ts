@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import sharp from "sharp";
+import sharp, { type Metadata as SharpMetadata } from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { prepareBlogImages } from "./prepare-images.mjs";
 
@@ -35,7 +35,7 @@ describe("Blog image preparation", () => {
       const source = join(root, "src/content/example.mdx");
       await writeFile(source, '<picture><source srcSet="/blog/example/hero.svg 1200w" /><img src="/blog/example/fallback.svg" alt="" /></picture>');
       expect(await prepareBlogImages(root)).toEqual({ "/blog/example/hero.svg": { width: 1200, height: 800 }, "/blog/example/fallback.svg": { width: 600, height: 400 } });
-      const probe = vi.spyOn(sharp.prototype, "metadata").mockResolvedValueOnce({} as sharp.Metadata);
+      const probe = vi.spyOn(sharp.prototype, "metadata").mockResolvedValueOnce({} as SharpMetadata);
       await expect(prepareBlogImages(root)).rejects.toThrow("Missing Blog image dimensions");
       probe.mockRestore();
       await writeFile(source, '![Unsafe](/blog/../private.png)');

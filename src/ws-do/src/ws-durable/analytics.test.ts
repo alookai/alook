@@ -101,7 +101,7 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
   it("caches platform/version on ready and records machine_telemetry, self_update, wake_ack, session.error, and heartbeat expiry", async () => {
     const writeDataPoint = vi.fn()
     const { durable, ws, env } = createConnectedMachineDO({ userId: "owner_1", machineId: "cm_1" })
-    ;(env as Record<string, unknown>).ANALYTICS = { writeDataPoint }
+    env.ANALYTICS = { writeDataPoint } as unknown as AnalyticsEngineDataset
 
     mockUpsertMachineByMachineId.mockResolvedValue({
       type: "ready",
@@ -161,7 +161,7 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
   it("records ws.auth rejection codes for user websockets", async () => {
     const writeDataPoint = vi.fn()
     const { durable, env, getWebSockets } = createDO()
-    ;(env as Record<string, unknown>).ANALYTICS = { writeDataPoint }
+    env.ANALYTICS = { writeDataPoint } as unknown as AnalyticsEngineDataset
     const ws1 = createMachineSocket({ type: "user", userId: "", targetUserId: "u_auth", authenticated: false })
     const ws2 = createMachineSocket({ type: "user", userId: "", targetUserId: "u_auth", authenticated: false })
     getWebSockets.mockReturnValue([ws1, ws2])
@@ -218,7 +218,7 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
       authenticated: true,
       remoteComputer: true,
     })
-    sockets.push(liveWs)
+    sockets.push(liveWs as unknown as WebSocket)
 
     const okReq = makeTunnelReq("req_ok")
     const okPromise = handleMachineControlFetch(ctx, okReq, new URL(okReq.url), hooks)

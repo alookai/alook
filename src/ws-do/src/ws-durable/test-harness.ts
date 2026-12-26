@@ -58,7 +58,8 @@ export class CFResponse {
 globalThis.Response = CFResponse as unknown as typeof Response
 
 // WebSocketPair — creates a paired (client, server) mock
-globalThis.WebSocketPair = class {
+const globalCf = globalThis as Record<string, unknown>
+globalCf.WebSocketPair = class {
   0: ReturnType<typeof createMockWebSocket>
   1: ReturnType<typeof createMockWebSocket>
   constructor() {
@@ -68,7 +69,7 @@ globalThis.WebSocketPair = class {
 } as unknown as typeof WebSocketPair
 
 // WebSocketRequestResponsePair — used for the ping/pong auto-response
-globalThis.WebSocketRequestResponsePair = class {
+globalCf.WebSocketRequestResponsePair = class {
   constructor(public request: string, public response: string) { }
 } as unknown as typeof WebSocketRequestResponsePair
 
@@ -90,7 +91,15 @@ vi.mock("cloudflare:workers", () => ({
 export const mockGetValidSession = vi.fn<(db: unknown, token: string) => Promise<string | null>>()
 export const mockGetValidSessionByIdForUser = vi.fn().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
 export const mockGetActiveSdkAccessCode = vi.fn().mockResolvedValue(null)
-export const mockGetValidSessionWithIdentity = vi.fn<(db: unknown, token: string) => Promise<{ userId: string; name: string; discriminator: string } | null>>()
+export const mockGetValidSessionWithIdentity = vi.fn<
+  (db: unknown, token: string) => Promise<{
+    userId: string
+    name: string
+    discriminator: string
+    sessionId?: string
+    expiresAt?: string
+  } | null>
+>()
 export const mockCreateDb = vi.fn().mockReturnValue({})
 export const mockHashCredential = vi.fn(async (bearer: string) => `hash:${bearer}`)
 export const mockFindCredentialByHash = vi.fn()
@@ -126,8 +135,16 @@ async function resolveChannelContentRecipientUserIdsMock(db: unknown, channelId:
   if (type === "dm") return mockListChannelMemberUserIds(db, channelId)
   return mockResolveScopeMemberUserIds(db, { scope: "channel", scopeId: channelId })
 }
-export const mockResolveChannelRecipientUserIds = vi.fn(resolveChannelContentRecipientUserIdsMock)
-export const mockWithD1Retry = vi.fn(async <T>(fn: () => Promise<T>, _opts?: unknown): Promise<T> => fn())
+type ChannelRecipientResolution =
+  | string[]
+  | { channelType: string; serverId: string | null; recipientUserIds: string[] }
+
+export const mockResolveChannelRecipientUserIds = vi.fn<
+  (db: unknown, channelId: string) => Promise<ChannelRecipientResolution>
+>(resolveChannelContentRecipientUserIdsMock)
+export const mockWithD1Retry = vi.fn(
+  async (fn: () => Promise<any>, _opts?: any): Promise<any> => fn(),
+)
 export const mockCreateOrGetDM = vi.fn<(db: unknown, data: { userId1: string; userId2: string }) => Promise<{ id: string }>>()
   .mockResolvedValue({ id: "dm_alert_1" })
 export const mockCreateMessage = vi.fn<(db: unknown, data: any) => Promise<{ id: string; seq: number; content: string; createdAt: string } | null>>()
@@ -153,7 +170,9 @@ export const mockIsBotOnline = vi.fn<(db: unknown, botUserId: string) => Promise
 export const mockGetBotPresenceStates = vi.fn<(db: unknown, userIds: string[]) => Promise<{ botUserIds: Set<string>; onlineBotUserIds: Set<string>; botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }> }>>().mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set(), botStatuses: [] })
 export const mockListServerBotPresenceAndStatuses = vi.fn<(db: unknown, serverId: string) => Promise<{ botUserIds: string[]; onlineBotUserIds: string[]; botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }> }>>().mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
 export const mockClearBotActivityPresetsOnDisconnect = vi.fn<(db: unknown, machineId: string) => Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>>().mockResolvedValue([])
-export const mockGetBotBinding = vi.fn<(db: unknown, botId: string) => Promise<{ machineId: string; runtime: string } | null>>().mockResolvedValue(null)
+export const mockGetBotBinding = vi.fn<
+  (db: unknown, botId: string) => Promise<{ machineId: string; runtime: string; isActive?: boolean } | null>
+>().mockResolvedValue(null)
 export const mockGetBotBindingWithOwner = vi.fn<(db: unknown, botId: string) => Promise<{ machineId: string; runtime: string; ownerUserId: string; name: string; discriminator: string; isActive?: boolean } | null>>().mockResolvedValue(null)
 export const mockInsertBotActivityEventAndPrune = vi.fn<(db: unknown, data: any, extraStatements?: unknown[]) => Promise<{ id: string; createdAt: string } | null>>().mockResolvedValue(null)
 export const mockInsertBotAuditSessionReset = vi.fn<(db: unknown, data: unknown) => Promise<{ id: string; createdAt: string } | null>>().mockResolvedValue(null)
@@ -471,16 +490,18 @@ vi.mock("@alook/shared/db", async () => {
         getReadableMessageChannelId: (...a: unknown[]) => mockGetReadableMessageChannelId(...a),
         getChannelForMember: (...a: any[]) => mockGetChannelForMember(...a),
         canUserWriteChannel: (...a: [unknown, string, string]) => mockCanUserWriteChannel(...a),
-        getChannelType: (...a: any[]) => mockGetChannelType(...a),
-        listChannelMemberUserIds: (...a: any[]) => mockListChannelMemberUserIds(...a),
+        getChannelType: (db: unknown, channelId: string) => mockGetChannelType(db, channelId),
+        listChannelMemberUserIds: (db: unknown, channelId: string) => mockListChannelMemberUserIds(db, channelId),
       },
       communityMembersResolver: {
-        resolveScopeMemberUserIds: (...a: any[]) => mockResolveScopeMemberUserIds(...a),
+        resolveScopeMemberUserIds: (db: unknown, opts: { scope: string; scopeId: string }) =>
+          mockResolveScopeMemberUserIds(db, opts),
         resolveChannelContentRecipientUserIds: (...a: [unknown, string]) =>
           mockResolveChannelRecipientUserIds(...a),
       },
       communityThread: {
-        listThreadParticipantUserIds: (...a: any[]) => mockListThreadParticipantUserIds(...a),
+        listThreadParticipantUserIds: (db: unknown, channelId: string) =>
+          mockListThreadParticipantUserIds(db, channelId),
         isThreadParticipant: (...a: [unknown, string, string]) => mockIsThreadParticipant(...a),
       },
       communityDm: {
@@ -509,11 +530,13 @@ vi.mock("@alook/shared/db", async () => {
         recordBotModelObservation: (...a: unknown[]) => mockRecordBotModelObservation(...a),
       },
       communityBotAuditLog: {
-        insertBotActivityEventAndPrune: (...a: any[]) => mockInsertBotActivityEventAndPrune(...a),
-        insertBotAuditSessionReset: (...a: any[]) => mockInsertBotAuditSessionReset(...a),
-        insertBotAuditNap: (...a: any[]) => mockInsertBotAuditNap(...a),
-        insertBotAuditModelChanged: (...a: any[]) => mockInsertBotAuditModelChanged(...a),
-        insertBotAuditProviderChanged: (...a: any[]) => mockInsertBotAuditProviderChanged(...a),
+        insertBotActivityEventAndPrune: (...a: [unknown, any, unknown[]?]) =>
+          mockInsertBotActivityEventAndPrune(...a),
+        insertBotAuditSessionReset: (db: unknown, data: unknown) => mockInsertBotAuditSessionReset(db, data),
+        insertBotAuditNap: (db: unknown, data: unknown) => mockInsertBotAuditNap(db, data),
+        insertBotAuditModelChanged: (db: unknown, data: unknown) => mockInsertBotAuditModelChanged(db, data),
+        insertBotAuditProviderChanged: (db: unknown, data: unknown) =>
+          mockInsertBotAuditProviderChanged(db, data),
       },
       communityBotTask: {
         hasOwnerBotTasks: (...a: [unknown, string, readonly string[], string]) => mockHasOwnerBotTasks(...a),
@@ -551,9 +574,9 @@ async function defaultRateLimitCheck(doName: string, req: Request): Promise<Resp
 export const mockRateLimitFetch = vi.fn(defaultRateLimitCheck)
 
 export function createDO() {
-  const { ctx, getWebSockets, storage, store } = createMockCtx()
+  const { ctx, acceptWebSocket, getWebSockets, storage, store } = createMockCtx()
   const stubGet = vi.fn().mockReturnValue({ fetch: mockStubFetch })
-  const env = {
+  const env: Env = {
     DB: {
       prepare: (sql: string) => mockD1Prepare(sql),
       batch: (statements: unknown[]) => mockD1Batch(statements),
@@ -561,6 +584,10 @@ export function createDO() {
     } as unknown as D1Database,
     WS_DO: {
       idFromName: vi.fn().mockReturnValue("mock-do-id"),
+      get: stubGet,
+    } as unknown as DurableObjectNamespace,
+    OWNER_SCHEDULE_DO: {
+      idFromName: vi.fn().mockReturnValue("mock-schedule-do-id"),
       get: stubGet,
     } as unknown as DurableObjectNamespace,
     RATE_LIMIT_DO: {
@@ -571,7 +598,7 @@ export function createDO() {
     } as unknown as DurableObjectNamespace,
   }
   const durable = new WebSocketDurableObject(ctx, env)
-  return { durable, ctx, getWebSockets, env, stubGet, storage, store }
+  return { durable, ctx, acceptWebSocket, getWebSockets, env, stubGet, storage, store }
 }
 
 export const flushAsyncWork = async () => {

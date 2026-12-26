@@ -21,6 +21,16 @@ const TS_BUILD_INFO_CACHE_PATTERN = /(?:^|\/)node_modules\/\.cache\/tsc\/[^/]+(?
 const OXLINT_COMMAND_PATTERN = /(?:^|[\s/\\])oxlint(?:\.(?:c|m)?js)?(?=\s|$)/
 const OXLINT_CONFIG_FLAG_PATTERN = /(?:^|\s)(?:-c|--config)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/g
 const TURBO_LINT_TASK_KEY_PATTERN = /^(.+)#(lint(?::.+)?)$/
+const TSC_COMMAND_PATTERN = /(?:^|[\s/\\])tsc(?:\.(?:c|m)?js)?(?=\s|$)/
+const TSC_PROJECT_FLAG_PATTERN = /(?:^|\s)(?:-p|--project)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/
+const TEST_EXCLUSION_PATTERN =
+  /(?:^|[/*])(?:\*\.test\.tsx?|test-harness(?:\.ts)?|__mocks__|test-runtime)(?:$|[/*])/
+const TEST_FILE_PATTERN = /\.test\.tsx?$/
+// Shrinking ratchet: cleared as follow-up PRs enable tsc on @alook/daemon and @alook/web main tests.
+const PENDING_TEST_EXCLUSION_TSCONFIGS = new Set([
+  "src/daemon/tsconfig.typecheck.json",
+  "src/web/tsconfig.json",
+])
 
 type TurboConfig = {
   tasks?: Record<string, { inputs?: string[] }>
@@ -341,6 +351,124 @@ function validateOxlintTurboInputs(root: string): {
   }
 }
 
+function readEffectiveExclude(configPath: string): string[] {
+  const visited = new Set<string>()
+  let current: string | null = resolve(configPath)
+  while (current && !visited.has(current)) {
+    visited.add(current)
+    const raw = ts.readConfigFile(current, ts.sys.readFile).config as
+      | { exclude?: unknown; extends?: unknown }
+      | undefined
+    if (Array.isArray(raw?.exclude)) {
+      return raw.exclude.filter((entry): entry is string => typeof entry === "string")
+    }
+    const base = typeof raw?.extends === "string"
+      ? raw.extends
+      : Array.isArray(raw?.extends) && typeof raw.extends[0] === "string"
+        ? raw.extends[0]
+        : null
+    if (!base || (!base.startsWith(".") && !isAbsolute(base))) break
+    const resolvedBase = resolve(dirname(current), base.endsWith(".json") ? base : `${base}.json`)
+    current = existsSync(resolvedBase) ? resolvedBase : null
+  }
+  return []
+}
+
+function collectTestFiles(dir: string, nestedRoots: ReadonlySet<string>): string[] {
+  if (!existsSync(dir)) return []
+  const found: string[] = []
+  const walk = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (EXCLUDED_DIRS.has(entry.name) || nestedRoots.has(resolve(full))) continue
+        walk(full)
+        continue
+      }
+      if (entry.isFile() && TEST_FILE_PATTERN.test(entry.name)) found.push(resolve(full))
+    }
+  }
+  walk(dir)
+  return found.sort()
+}
+
+function validateTypecheckTestCoverage(
+  root: string,
+  allowlist: ReadonlySet<string> = new Set(),
+): { checkedConfigs: string[]; violations: string[] } {
+  const pkgRoots = workspacePackageRoots(root).map((rel) => resolve(root, rel))
+  const pkgRootSet = new Set(pkgRoots)
+  const targets = new Map<string, { configPath: string; pkgDir: string }>()
+
+  for (const pkgDir of pkgRoots) {
+    const pkgJson = JSON.parse(readFileSync(resolve(pkgDir, "package.json"), "utf8")) as PackageJson
+    for (const [scriptName, scriptBody] of Object.entries(pkgJson.scripts ?? {})) {
+      if (scriptName !== "typecheck" && !scriptName.startsWith("typecheck:")) continue
+      for (const segment of scriptBody.split(/&&|\|\||[;|\n]/).map((s) => s.trim())) {
+        if (!TSC_COMMAND_PATTERN.test(segment)) continue
+        const match = segment.match(TSC_PROJECT_FLAG_PATTERN)
+        const configArg = match ? (match[1] ?? match[2] ?? match[3] ?? "tsconfig.json") : "tsconfig.json"
+        const configPath = resolve(pkgDir, configArg)
+        const relConfig = toPosix(relative(root, configPath))
+        if (!targets.has(relConfig)) targets.set(relConfig, { configPath, pkgDir })
+      }
+    }
+  }
+
+  const checkedConfigs = [...targets.keys()].sort()
+  const violations: string[] = []
+
+  for (const relConfig of checkedConfigs) {
+    const { configPath, pkgDir } = targets.get(relConfig)!
+    const configDir = dirname(configPath)
+    const configViolations: string[] = []
+    for (const pattern of readEffectiveExclude(configPath)) {
+      if (TEST_EXCLUSION_PATTERN.test(pattern)) {
+        configViolations.push(`${relConfig}: excludes test files via "${pattern}"`)
+      }
+    }
+
+    const readResult = ts.readConfigFile(configPath, ts.sys.readFile)
+    const parsed = ts.parseJsonConfigFileContent(
+      readResult.config,
+      ts.sys,
+      configDir,
+      undefined,
+      configPath,
+    )
+    const covered = new Set(parsed.fileNames.map((file) => resolve(file)))
+    const nestedRoots = new Set([...pkgRootSet].filter((dir) => dir !== configDir))
+    const scanDirs = configDir !== pkgDir
+      ? [configDir]
+      : [resolve(configDir, "src"), resolve(configDir, "test-runtime")]
+    for (const scanDir of scanDirs) {
+      for (const testFile of collectTestFiles(scanDir, nestedRoots)) {
+        if (!covered.has(testFile)) {
+          configViolations.push(
+            `${relConfig}: omits test file ${toPosix(relative(root, testFile))} from typecheck`,
+          )
+        }
+      }
+    }
+
+    if (allowlist.has(relConfig)) {
+      if (configViolations.length === 0) {
+        violations.push(`${relConfig}: stale entry in pending test-exclusion allowlist`)
+      }
+    } else {
+      violations.push(...configViolations)
+    }
+  }
+
+  for (const relConfig of [...allowlist].sort()) {
+    if (!targets.has(relConfig)) {
+      violations.push(`${relConfig}: unknown entry in pending test-exclusion allowlist`)
+    }
+  }
+
+  return { checkedConfigs, violations }
+}
+
 const tempRoots: string[] = []
 
 function createFixtureRoot(files: Record<string, string>): string {
@@ -544,6 +672,89 @@ describe("turbo.json #lint inputs vs .oxlintrc.json extends contract", () => {
     expect(result.violations).toEqual([
       'turbo.json root "lint" task inputs must include "$TURBO_ROOT$/.oxlintrc.ts.json"',
       '@fixture/app#lint: turbo.json root "lint" task effective inputs must include "$TURBO_ROOT$/.oxlintrc.ts.json" (required by oxlint config graph)',
+    ])
+  })
+})
+
+describe("typecheck tsconfig test-file coverage contract", () => {
+  it("forbids excluding or omitting test files in workspace typecheck tsconfigs outside the shrinking ratchet", () => {
+    const result = validateTypecheckTestCoverage(repositoryRoot, PENDING_TEST_EXCLUSION_TSCONFIGS)
+    expect(result.checkedConfigs).toEqual(
+      expect.arrayContaining([
+        "src/ws-do/tsconfig.typecheck.json",
+        "src/web/blog/tsconfig.json",
+        "src/web/auth/tsconfig.json",
+      ]),
+    )
+    expect(result.checkedConfigs.length).toBeGreaterThanOrEqual(14)
+    expect(result.violations).toEqual([])
+  })
+
+  it("rejects direct/inherited test exclusions, omitted tests via narrow include, and stale allowlist entries", () => {
+    const fixture = createFixtureRoot({
+      "pnpm-workspace.yaml": [
+        "packages:",
+        '  - "packages/direct-excl"',
+        '  - "packages/inherited-excl"',
+        '  - "packages/narrow-include"',
+        '  - "packages/clean-stale"',
+      ].join("\n"),
+      "packages/direct-excl/package.json": JSON.stringify({
+        name: "@fixture/direct-excl",
+        scripts: { typecheck: "tsc --noEmit -p tsconfig.typecheck.json" },
+      }),
+      "packages/direct-excl/tsconfig.typecheck.json": JSON.stringify({
+        include: ["src/**/*.ts"],
+        exclude: ["src/**/*.test.ts"],
+      }),
+      "packages/direct-excl/src/a.test.ts": "export {}\n",
+      "packages/inherited-excl/package.json": JSON.stringify({
+        name: "@fixture/inherited-excl",
+        scripts: { typecheck: "tsc --noEmit" },
+      }),
+      "packages/inherited-excl/tsconfig.base.json": JSON.stringify({
+        exclude: ["src/__mocks__"],
+      }),
+      "packages/inherited-excl/tsconfig.json": JSON.stringify({
+        extends: "./tsconfig.base.json",
+        include: ["src/**/*.ts"],
+      }),
+      "packages/inherited-excl/src/a.ts": "export {}\n",
+      "packages/narrow-include/package.json": JSON.stringify({
+        name: "@fixture/narrow-include",
+        scripts: { typecheck: "tsc --noEmit" },
+      }),
+      "packages/narrow-include/tsconfig.json": JSON.stringify({
+        include: ["src/index.ts"],
+        references: [{ path: "./tsconfig.lint-extra.json" }],
+      }),
+      "packages/narrow-include/tsconfig.lint-extra.json": JSON.stringify({
+        compilerOptions: { composite: true },
+        include: ["src/**/*.test.ts"],
+      }),
+      "packages/narrow-include/src/index.ts": "export {}\n",
+      "packages/narrow-include/src/index.test.ts": "export {}\n",
+      "packages/clean-stale/package.json": JSON.stringify({
+        name: "@fixture/clean-stale",
+        scripts: { typecheck: "tsc --noEmit" },
+      }),
+      "packages/clean-stale/tsconfig.json": JSON.stringify({
+        include: ["src/**/*.ts"],
+      }),
+      "packages/clean-stale/src/ok.test.ts": "export {}\n",
+    })
+
+    const result = validateTypecheckTestCoverage(
+      fixture,
+      new Set(["packages/clean-stale/tsconfig.json", "packages/missing/tsconfig.json"]),
+    )
+    expect(result.violations).toEqual([
+      'packages/clean-stale/tsconfig.json: stale entry in pending test-exclusion allowlist',
+      'packages/direct-excl/tsconfig.typecheck.json: excludes test files via "src/**/*.test.ts"',
+      'packages/direct-excl/tsconfig.typecheck.json: omits test file packages/direct-excl/src/a.test.ts from typecheck',
+      'packages/inherited-excl/tsconfig.json: excludes test files via "src/__mocks__"',
+      'packages/narrow-include/tsconfig.json: omits test file packages/narrow-include/src/index.test.ts from typecheck',
+      'packages/missing/tsconfig.json: unknown entry in pending test-exclusion allowlist',
     ])
   })
 })

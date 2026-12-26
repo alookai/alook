@@ -322,7 +322,7 @@ describe("Blog Worker entrypoint", () => {
 		{ label: "preview query param", url: "https://alook.ai/blog?preview=1", init: {} },
 		{ label: "draft query param", url: "https://alook.ai/blog?draft=1", init: {} },
 	])("strictly bypasses caches.default for $label while preserving all security headers", async ({ url, init }) => {
-		const response = await worker.fetch(new Request(url, init));
+		const response = await worker.fetch(new Request(url, init as RequestInit));
 		await flushWaitUntil();
 
 		expect(response.status).toBe(200);
@@ -647,7 +647,7 @@ describe("Blog Worker entrypoint", () => {
 	it("cancels cloned response body when caches.default.put rejects asynchronously", async () => {
 		mocks.buildId = "build-v1";
 		let cancelSpy: ReturnType<typeof vi.spyOn> | null = null;
-		fakeCache.put.mockImplementationOnce((_key: Request, res: Response) => {
+		fakeCache.put.mockImplementationOnce((_key: string | Request, res: Response) => {
 			if (res.body) {
 				cancelSpy = vi.spyOn(res.body, "cancel");
 			}

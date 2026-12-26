@@ -194,7 +194,9 @@ describe("deferred guide demos", () => {
     await user.click(screen.getByRole("button", { name: "Replay Connection" }));
     expect(timeline.restart).toHaveBeenCalledOnce();
     expect(timeline.active).toBe(true);
-    const windowOwners = windowAdd.mock.calls.filter(([type]) => type === "scroll" || type === "resize");
+    const windowOwners = windowAdd.mock.calls.filter(
+      ([type]) => String(type) === "scroll" || String(type) === "resize",
+    );
     const documentOwners = documentAdd.mock.calls.filter(([type]) => type === "visibilitychange");
     expect(windowOwners.length).toBeGreaterThan(0);
     expect(documentOwners.length).toBeGreaterThan(0);

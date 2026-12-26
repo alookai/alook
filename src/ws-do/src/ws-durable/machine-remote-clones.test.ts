@@ -5,8 +5,8 @@ const mockGetBotOwnedBy = vi.fn()
 const mockGetMachineByIdForUser = vi.fn()
 const mockGetActiveDoNamesForMachine = vi.fn()
 const mockTransitionEpoch = vi.fn()
-const mockReconcile = vi.fn(async () => [])
-const mockListBotsForMachine = vi.fn(async () => [])
+const mockReconcile = vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => [])
+const mockListBotsForMachine = vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => [])
 
 vi.mock("@alook/shared/db", () => ({
   createDb: () => ({}),
@@ -161,6 +161,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
       request: new Request("http://internal/community-machine/by-id/cm_B/tunnel", { method: "POST", body: "{}" }),
       env: makeEnv(Response.json({ error: "busy", code: "TOO_MANY_CONCURRENT_REQUESTS" }, { status: 503 })),
       url: new URL("http://internal/community-machine/by-id/cm_B/tunnel"),
+      traceId: "t_1",
       log: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() } as any,
     })
     expect(res?.status).toBe(503)
@@ -174,6 +175,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
       request: new Request("http://internal/community-machine/by-id/cm_B/tunnel", { method: "POST", body: "{}" }),
       env: makeEnv(Response.json({ error: "key mismatch", code: "E2EE_KEY_MISMATCH" }, { status: 409 })),
       url: new URL("http://internal/community-machine/by-id/cm_B/tunnel"),
+      traceId: "t_2",
       log: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() } as any,
     })
     expect(keyMismatch?.status).toBe(409)
@@ -200,6 +202,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
         },
       } as any,
       url: new URL("http://internal/community-machine/by-id/cm_B/tunnel"),
+      traceId: "t_3",
       log: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() } as any,
     })
     expect(timeoutRes?.status).toBe(504)
@@ -233,7 +236,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
     const p1 = handleMachineControlFetch(ctx1, new Request("http://internal/tunnel", {
       method: "POST",
       body: JSON.stringify({ type: "machine:tunnel_req", requestId: "stale_req", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: PUB_A, envelope: ENV }),
-    }), new URL("http://internal/tunnel"))
+    }), new URL("http://internal/tunnel"), hooks)
     await new Promise((r) => setTimeout(r, 10))
     mockTransitionEpoch.mockResolvedValueOnce({ type: "stale_epoch" })
     await handleReadyFrame(ctx1, {
@@ -247,7 +250,7 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
     const p2 = handleMachineControlFetch(ctx2, new Request("http://internal/tunnel", {
       method: "POST",
       body: JSON.stringify({ type: "machine:tunnel_req", requestId: "err_req", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: PUB_A, envelope: ENV }),
-    }), new URL("http://internal/tunnel"))
+    }), new URL("http://internal/tunnel"), hooks)
     await new Promise((r) => setTimeout(r, 10))
     await handleWebSocketError(ctx2, ws2 as any, new Error("socket boom"))
     expect((await p2)!.status).toBe(503)

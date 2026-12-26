@@ -86,8 +86,9 @@ describe("POST /presence/users bulk bot resolution", () => {
       log: createLogger({ service: "test" }),
     })
 
-    expect(response.status).toBe(200)
-    const body = await response.json() as { online: string[]; offline: string[] }
+    expect(response).not.toBeNull()
+    expect(response!.status).toBe(200)
+    const body = await response!.json() as { online: string[]; offline: string[] }
     expect(body.online).toHaveLength(40)
     expect(body.offline).toHaveLength(360)
     expect(botDoWakeups).toBe(0)

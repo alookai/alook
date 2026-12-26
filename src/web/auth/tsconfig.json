@@ -2,13 +2,13 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "allowJs": false,
+    "allowImportingTsExtensions": true,
     "incremental": true,
     "tsBuildInfoFile": "../node_modules/.cache/tsc/auth.tsbuildinfo",
     "lib": ["DOM", "ES2024"],
     "plugins": [],
     "types": ["node"]
   },
-  "include": ["index.ts"],
-  "exclude": ["node_modules", "**/*.test.ts", "test-runtime"],
-  "references": [{ "path": "./tsconfig.lint-extra.json" }]
+  "include": ["**/*.ts", "../cloudflare-env.d.ts", "../src/raw.d.ts"],
+  "exclude": ["node_modules"]
 }

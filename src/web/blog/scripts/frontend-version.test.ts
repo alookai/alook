@@ -21,7 +21,7 @@ function loadBuildConfigs(mode: string) {
   `], {
     cwd: fileURLToPath(new URL("../../", import.meta.url)),
     encoding: "utf8",
-    env: { ...process.env, NODE_ENV: mode },
+    env: { ...process.env, NODE_ENV: mode } as NodeJS.ProcessEnv,
   })
   const encoded = output.split("\n").find(line => line.startsWith("FRONTEND_BUILD_CONFIG="))!
   return JSON.parse(encoded.slice("FRONTEND_BUILD_CONFIG=".length)) as Array<{ env: Record<string, string>; assetPrefix?: string }>

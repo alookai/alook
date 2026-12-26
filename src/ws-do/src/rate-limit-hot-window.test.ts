@@ -30,7 +30,7 @@ function createMockDoState(initial?: { state?: unknown; automation?: number[]; a
   const waitUntilPromises: Promise<unknown>[] = []
   const counts = { get: 0, put: 0, delete: 0, deleteAll: 0, setAlarm: 0, deleteAlarm: 0, transaction: 0 }
 
-  const storage = {
+  const storage: Record<string, any> = {
     async get<T>(key: string): Promise<T | undefined> {
       counts.get += 1
       onGetEntered?.(key)
@@ -468,7 +468,7 @@ describe("RateLimitDurableObject", () => {
         stateGetGate.notifyEntered()
         await stateGetGate.gate
       }
-      return origGet<T>(key)
+      return origGet(key) as Promise<T | undefined>
     }
 
     const checkPromise = postCheck(limiter, { windowMs: 60_000, max: 3 })

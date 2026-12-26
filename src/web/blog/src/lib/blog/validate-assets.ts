@@ -31,7 +31,10 @@ const OPTIONAL_METADATA_FIELDS = ["dateModified", "image", "seoTitle"] as const;
 const ALLOWED_IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".svg", ".webp"]);
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
-export type BlogMetadata = Record<(typeof REQUIRED_METADATA_FIELDS)[number] | (typeof OPTIONAL_METADATA_FIELDS)[number], string> & { tags?: string[] };
+export type BlogMetadata =
+  Record<(typeof REQUIRED_METADATA_FIELDS)[number], string>
+  & Partial<Record<(typeof OPTIONAL_METADATA_FIELDS)[number], string>>
+  & { tags?: string[] };
 
 export function isDraftBlogPost(content: string): boolean {
   return readStaticBlogMetadata(content)?.draft === true;

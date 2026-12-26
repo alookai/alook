@@ -228,7 +228,11 @@ describe("WebSocketDurableObject", () => {
 
     async function requestFor(
       inputEvents: readonly unknown[] = events,
-      overrides: { operationId?: string; operationDigest?: string; contract?: number } = {},
+      overrides: {
+        operationId?: string
+        operationDigest?: string
+        contract?: typeof BUSINESS_SCHEMA_VERSION
+      } = {},
     ): Promise<Request> {
       const contract = overrides.contract ?? BUSINESS_SCHEMA_VERSION
       const prepared = await prepareCommunityDeliveryEvents(inputEvents, contract)
@@ -323,7 +327,7 @@ describe("WebSocketDurableObject", () => {
         present: false,
       })
       mockListReadableChannelsForUser.mockResolvedValueOnce([])
-      expect((await (await durable.fetch(request.clone())).json()).status).toBe("cancelled")
+      expect(((await (await durable.fetch(request.clone())).json()) as { status?: string }).status).toBe("cancelled")
       expect((await durable.fetch(request.clone())).status).toBe(200)
       expect(ws.send).toHaveBeenCalledTimes(3)
     })
@@ -1750,16 +1754,15 @@ describe("current socket frame version admission", () => {
     }
 
     function createLiveSocketDO(initialSockets: MockWebSocket[] = []) {
-      const { durable, ctx, getWebSockets } = createDO()
+      const { durable, acceptWebSocket, getWebSockets } = createDO()
       const liveSockets: MockWebSocket[] = [...initialSockets]
       getWebSockets.mockImplementation(() => liveSockets)
-      ctx.acceptWebSocket.mockImplementation((ws: WebSocket) => {
-        const mockWs = ws as unknown as MockWebSocket
-        mockWs.close.mockImplementation(() => {
-          const idx = liveSockets.indexOf(mockWs)
+      acceptWebSocket.mockImplementation((ws: MockWebSocket) => {
+        ws.close.mockImplementation(() => {
+          const idx = liveSockets.indexOf(ws)
           if (idx >= 0) liveSockets.splice(idx, 1)
         })
-        liveSockets.push(mockWs)
+        liveSockets.push(ws)
       })
       return { durable, liveSockets }
     }

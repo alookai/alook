@@ -879,7 +879,6 @@
         "src/web/blog/tsconfig.json",
         "src/web/blog/tsconfig.eslint.json",
         "src/web/auth/tsconfig.json",
-        "src/web/auth/tsconfig.lint-extra.json",
         "src/web/auth/tsconfig.eslint.json",
         "src/web/scripts/tsconfig.json",
         "src/web/readme-capture/tsconfig.json",
