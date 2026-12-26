@@ -347,7 +347,10 @@ describe("createAlookStream", () => {
       maxPendingAdmissions: 2,
       onDroppedFrame: dropped,
       onMessage: async (msg, assertCurrent) => {
-        if (msg.id === "b1") { await firstGate; assertCurrent?.() }
+        if (msg.id === "b1") {
+          await firstGate
+          assertCurrent?.()
+        }
         order.push(String(msg.id ?? msg.type))
       },
     })
