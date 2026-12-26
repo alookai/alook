@@ -18,6 +18,58 @@ import { ChannelFollowWatchdog } from "../daemon/channel-follow-watchdog";
 import { InboxAckBeaconStore } from "./inbox-ack-beacon-store";
 
 const REAL_KEY = "sk_real_SUPER_SECRET";
+const SEND_PATH = "/api/community/channels/resolve/messages";
+const PULL_PATH = "/api/community/users/me/inbox/pull";
+
+function makeSecretPii(
+  secret: string,
+  options: { redact?: boolean; throwOnMatch?: boolean; id?: string } = {},
+) {
+  const filter = { id: options.id ?? "pii_1", name: "secret" };
+  return {
+    hasEnabledFilters: () => true,
+    filterWithResult: vi.fn(async (_botId: string, text: string) => {
+      const hit = secret.length > 0 && text.includes(secret);
+      if (hit && options.throwOnMatch) {
+        throw Object.assign(new Error("blocked by pii"), { code: "PII_BLOCKED", status: 422 });
+      }
+      return {
+        text: hit && options.redact ? text.replaceAll(secret, "[REDACTED]") : text,
+        triggeredFilters: hit ? [filter] : [],
+      };
+    }),
+    filterBatchWithResult: async (_botId: string, texts: readonly string[]) => ({
+      texts: [...texts],
+      triggeredFilters: secret.length > 0 && texts.some((t) => t.includes(secret)) ? [filter] : [],
+    }),
+    local: vi.fn(async () => ({ filters: [], plugins: [] })),
+  };
+}
+
+async function createSettledBeaconProxy(
+  server: TestServer,
+  agentId: string,
+  options: { ackBeacons?: InboxAckBeaconStore; onObservationError?: (reason: string) => void } = {},
+) {
+  const ackBeacons = options.ackBeacons ?? new InboxAckBeaconStore();
+  const settled: Array<{ drained: boolean; emptyPull: boolean }> = [];
+  const ctx = await createTestProxy({
+    server,
+    agentId,
+    launchId: "l1",
+    proxyOptions: {
+      ackBeacons,
+      onInboxPullStart: () => ({ tok: 1 }),
+      onInboxPullSettled: (_id, _tok, meta) => {
+        settled.push({ drained: meta.drained, emptyPull: meta.emptyPull });
+      },
+      ...(options.onObservationError
+        ? { onInboxPullObservationError: (e) => options.onObservationError!(e.reason) }
+        : {}),
+    },
+  });
+  return { ...ctx, ackBeacons, settled };
+}
 
 interface SeenRequest {
   authorization?: string;
@@ -1271,13 +1323,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
         messageId: "wx_msg_1",
       },
     }));
-    const pii = {
-      filterWithResult: vi.fn(async (_agentId: string, text: string) => ({
-        text: text.replace("SECRET", "[REDACTED]"),
-        triggeredFilters: text.includes("SECRET") ? [{ id: "pii_1", name: "secret" }] : [],
-      })),
-      local: vi.fn(async () => ({ plugins: [] })),
-    };
+    const pii = makeSecretPii("SECRET", { redact: true });
     const { upstream, broker, proxy, reg } = await createTestProxy({
       upstream: {
         body: JSON.stringify({ state: "sent", externalRef: "ext_tg_123", platform: "telegram", messageId: "55" }),
@@ -1386,12 +1432,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       agentId: "agent-wx",
       proxyOptions: {
         onLocalExternalSend,
-        localServices: {
-          pii: {
-            filterWithResult: async (_botId, text) => ({ text, triggeredFilters: [] }),
-            local: async () => ({ filters: [] }),
-          },
-        },
+        localServices: { pii: makeSecretPii("") },
       },
     });
 
@@ -2193,12 +2234,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
 
     const ackBeacons = new InboxAckBeaconStore({ generateId: () => "p999" });
     ackBeacons.commitAccepted("bot-pii", "p999", [{ channel: "/Alook#5620/general", channelId: "ch_g", seq: 4 }]);
-    const piiProxy = {
-      filterWithResult: async (_botId: string, text: string) => ({
-        text,
-        triggeredFilters: text.includes("SECRET") ? [{ id: "custom.secret", name: "Secret" }] : [],
-      }),
-    } as never;
+    const piiProxy = makeSecretPii("SECRET", { id: "custom.secret" }) as never;
 
     const { broker, proxy, reg: sendOnly } = await createTestProxy({
       server,
@@ -2254,74 +2290,60 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
 
   it("handles onInboxPullSettled observation errors, null message entries without deadlock, undrained ackPulled:false peeks, and partial ackPulled failure (drained: false)", async () => {
     let mode: "bad_json" | "null_msg" | "peek_with_beacon" | "partial_ack_pulled" = "bad_json";
-    const server = await startTestServer((_req, res) => {
-      if (mode === "bad_json") {
-        sendJson(res, "{broken");
-        return;
-      }
-      if (mode === "null_msg") {
-        sendJson(res, { messages: [null], hasMore: false, markedCount: 0 });
-        return;
-      }
-      if (mode === "partial_ack_pulled") {
-        sendJson(res, {
-          messages: [
-            { seq: "#1", channel: "/Alook#5620/ch-a", sender: "@u#1", content: { text: "a" }, time: "2026-12-10T10:00:00Z" },
-            { seq: "#2", channel: "/Alook#5620/ch-b", sender: "@u#1", content: { text: "b" }, time: "2026-12-10T10:00:01Z" },
-          ],
-          hasMore: false,
-          markedCount: 0,
-          ackApplied: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 1 }],
-          ackFailed: [{ channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 2, code: "transient_error", error: "busy" }],
-        });
-        return;
-      }
-      sendJson(res, {
-        messages: [{ seq: "#2", channel: "/Alook#5620/new-name", sender: "@u#1", content: { text: "unacked" }, time: "2026-12-10T10:00:00Z" }],
+    const responses: Record<typeof mode, unknown> = {
+      bad_json: "{broken",
+      null_msg: { messages: [null], hasMore: false, markedCount: 0 },
+      partial_ack_pulled: {
+        messages: [
+          { seq: "#1", channel: "/Alook#5620/ch-a", sender: "@u#1", content: { text: "a" }, time: "2026-12-10T10:00:00Z" },
+          { seq: "#2", channel: "/Alook#5620/ch-b", sender: "@u#1", content: { text: "b" }, time: "2026-12-10T10:00:01Z" },
+        ],
+        hasMore: false,
+        markedCount: 0,
+        ackApplied: [{ channel: "/Alook#5620/ch-a", channelId: "ch_a", seq: 1 }],
+        ackFailed: [{ channel: "/Alook#5620/ch-b", channelId: "ch_b", seq: 2, code: "transient_error", error: "busy" }],
+      },
+      peek_with_beacon: {
+        messages: [
+          { seq: "#2", channel: "/Alook#5620/new-name", sender: "@u#1", content: { text: "unacked" }, time: "2026-12-10T10:00:00Z" },
+        ],
         hasMore: false,
         markedCount: 0,
         ackCursors: [{ channel: "/Alook#5620/new-name", channelId: "ch_r", seq: 2 }],
         ackApplied: [{ channel: "/Alook#5620/old-name", seq: 1 }],
-      });
-    });
+      },
+    };
+    const server = await startTestServer((_req, res) => sendJson(res, responses[mode]));
 
     const pullErrors: string[] = [];
-    const settledCalls: Array<{ drained: boolean }> = [];
     const ackBeacons = new InboxAckBeaconStore({ generateId: () => "r1" });
     ackBeacons.commitAccepted("bot-r8", "r1", [{ channel: "/Alook#5620/old-name", channelId: "ch_r", seq: 1 }]);
-    const { proxy, reg } = await createTestProxy({
-      server,
-      agentId: "bot-r8",
-      launchId: "l1",
-      proxyOptions: {
-        ackBeacons,
-        onInboxPullStart: () => ({ tok: 1 }),
-        onInboxPullSettled: (_id, _tok, meta) => { settledCalls.push({ drained: meta.drained }); },
-        onInboxPullObservationError: (e) => { pullErrors.push(e.reason); },
-      },
+    const { proxy, reg, settled } = await createSettledBeaconProxy(server, "bot-r8", {
+      ackBeacons,
+      onObservationError: (reason) => pullErrors.push(reason),
     });
 
     // 1. onInboxPullSettled wired WITHOUT onInboxPullResponse still reports onInboxPullObservationError!
-    await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: {} });
+    await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: {} });
     expect(pullErrors).toEqual(["invalid_json"]);
 
     // 2. {"messages":[null]} neither throws nor leaks PullSendAlignmentGuard lock!
     mode = "null_msg";
-    expect((await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: {} })).status).toBe(200);
+    expect((await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: {} })).status).toBe(200);
 
     // 3. ackPulled:false peek with --ack beacon sets drained:false (not falsely drained by old beacon)!
     mode = "peek_with_beacon";
-    await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: { ack: "r1", ackPulled: false } });
-    expect(settledCalls.at(-1)).toEqual({ drained: false });
+    await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: "r1", ackPulled: false } });
+    expect(settled.at(-1)).toMatchObject({ drained: false });
 
     // 4. Partial ackPulled failure (ch-a acked, ch-b failed) MUST emit drained: false!
     mode = "partial_ack_pulled";
-    await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: { ackPulled: true } });
-    expect(settledCalls.at(-1)).toEqual({ drained: false });
+    await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ackPulled: true } });
+    expect(settled.at(-1)).toMatchObject({ drained: false });
 
     // 5. Same-channel send blocked locally by 409 alignment guard returns 409!
     ackBeacons.commitAccepted("bot-r8", "r2", [{ channel: "/Alook#5620/new-name", channelId: "ch_r", seq: 2 }]);
-    const blockedRes = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages", {
+    const blockedRes = await proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
       body: { channel: "/Alook#5620/new-name", content: { text: "too fast" }, ack: "r2" },
     });
     expect(blockedRes.status).toBe(409);
@@ -2370,18 +2392,10 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       sendJson(res, chosen.body, chosen.status ?? 200);
     });
 
-    const settled: Array<{ drained: boolean; emptyPull: boolean }> = [];
-    const ackBeacons = new InboxAckBeaconStore();
-    const { broker, proxy, reg, closeProxy } = await createTestProxy({
+    const { broker, proxy, reg, closeProxy, ackBeacons, settled } = await createSettledBeaconProxy(
       server,
-      agentId: "bot-r5",
-      launchId: "l1",
-      proxyOptions: {
-        ackBeacons,
-        onInboxPullStart: () => ({ tok: 1 }),
-        onInboxPullSettled: (_id, _tok, meta) => { settled.push({ drained: meta.drained, emptyPull: meta.emptyPull }); },
-      },
-    });
+      "bot-r5",
+    );
     const headers = { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
 
     // 1. Renamed-channel beacon consumption on send --ack, empty inbox pull --ack, and terminal ackFailed (0 orphans!).
@@ -2390,9 +2404,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       ackBeacons.commitAccepted("bot-r5", "b1", [{ channel: "/Srv#1234/old", channelId: "ch_1", seq: 8 }]);
       ackBeacons.commitAccepted("bot-r5", "b2", [{ channel: "/Srv#1234/new", channelId: "ch_1", seq: 10 }]);
       upstreamMode = mode;
-      const endpoint = mode === "pull_empty_renamed_ok"
-        ? "/api/community/users/me/inbox/pull"
-        : "/api/community/channels/resolve/messages";
+      const endpoint = mode === "pull_empty_renamed_ok" ? PULL_PATH : SEND_PATH;
       const payload = mode === "pull_empty_renamed_ok"
         ? { ack: "b2", ackPulled: true }
         : { channel: "/Srv#1234/new", content: { text: "reply" }, ack: "b2" };
@@ -2402,17 +2414,15 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     }
 
     // 2. Omitted ackPulled defaults to false (drained: false), malformed [null] and missing hasMore emit drained: false!
-    upstreamMode = "pull_default_omitted_ack_pulled";
-    await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: {} });
-    expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
-
-    upstreamMode = "pull_malformed_msg";
-    await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: { ackPulled: true } });
-    expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
-
-    upstreamMode = "pull_missing_has_more";
-    await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", { body: { ackPulled: true } });
-    expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
+    for (const [mode, body] of [
+      ["pull_default_omitted_ack_pulled", {}],
+      ["pull_malformed_msg", { ackPulled: true }],
+      ["pull_missing_has_more", { ackPulled: true }],
+    ] as const) {
+      upstreamMode = mode;
+      await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body });
+      expect(settled.at(-1)).toEqual({ drained: false, emptyPull: false });
+    }
 
     // 3. Double-encoded /%2561pi/... and /%252e%252e/api/... MUST be rejected and NEVER reach upstream!
     const hitsBeforeBadPaths = upstreamHits.length;
@@ -2448,36 +2458,22 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     // 5. send --ack >256 KiB (413), unexpected state, and upstream 500 preserve beacons!
     ackBeacons.clearAgent("bot-r5");
     ackBeacons.commitAccepted("bot-r5", "k1", [{ channel: "/Srv#1234/keep", channelId: "ch_k", seq: 7 }]);
-    const tooBig = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages", {
-      body: { channel: "/Srv#1234/keep", content: { text: "x".repeat(300 * 1024) }, ack: "k1" },
-    });
-    expect(tooBig.status).toBe(413);
-    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
-
-    upstreamMode = "send_unexpected_state";
-    const weirdState = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages", {
-      body: { channel: "/Srv#1234/keep", content: { text: "ok" }, ack: "k1" },
-    });
-    expect(weirdState.status).toBe(200);
-    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
-
-    upstreamMode = "send_500";
-    const err500 = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages", {
-      body: { channel: "/Srv#1234/keep", content: { text: "ok" }, ack: "k1" },
-    });
-    expect(err500.status).toBe(500);
-    expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
+    for (const [mode, text, expectedStatus] of [
+      [upstreamMode, "x".repeat(300 * 1024), 413],
+      ["send_unexpected_state", "ok", 200],
+      ["send_500", "ok", 500],
+    ] as const) {
+      upstreamMode = mode;
+      const res = await proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
+        body: { channel: "/Srv#1234/keep", content: { text }, ack: "k1" },
+      });
+      expect(res.status).toBe(expectedStatus);
+      expect(ackBeacons.pendingCount("bot-r5")).toBe(1);
+    }
 
     // 6. piiProxy + send --ack: 422 PII block preserves beacon; clean --ask card consumes beacon!
     await closeProxy();
-    const pii = {
-      filterWithResult: vi.fn(async (_agentId: string, text: string) => {
-        if (text.includes("SECRET")) {
-          throw Object.assign(new Error("blocked by pii"), { code: "PII_BLOCKED", status: 422 });
-        }
-        return { text, triggeredFilters: [] };
-      }),
-    };
+    const pii = makeSecretPii("SECRET", { throwOnMatch: true });
     const piiProxy = await startCredentialProxy(broker, {
       ackBeacons,
       pii: pii as never,
@@ -2530,26 +2526,13 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       });
     });
 
-    const settled: Array<{ drained: boolean }> = [];
-    const ackBeacons = new InboxAckBeaconStore();
-    const { proxy, reg } = await createTestProxy({
-      server,
-      agentId: "bot-r11",
-      launchId: "l1",
-      proxyOptions: {
-        ackBeacons,
-        onInboxPullStart: () => ({ tok: 1 }),
-        onInboxPullSettled: (_id, _tok, meta) => { settled.push({ drained: meta.drained }); },
-      },
-    });
+    const { proxy, reg, ackBeacons, settled } = await createSettledBeaconProxy(server, "bot-r11");
 
     // 1. Pre-ack succeeds for ch_OLD#10, post-ack fails for ch_NEW#2 (same name) -> MUST emit drained: false!
     ackBeacons.commitAccepted("bot-r11", "b1", [{ channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 }]);
-    const pullRes = await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", {
-      body: { ack: "b1", ackPulled: true },
-    });
+    const pullRes = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: "b1", ackPulled: true } });
     expect(pullRes.status).toBe(200);
-    expect(settled.at(-1)).toEqual({ drained: false });
+    expect(settled.at(-1)).toMatchObject({ drained: false });
     expect(ackBeacons.pendingCount("bot-r11")).toBe(0);
 
     // 2. Ambiguous ch_OLD + ch_NEW sharing "/Srv#1/general" with legacy ID-less ackFailed -> MUST retain ch_NEW safely!
@@ -2558,7 +2541,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       { channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 },
       { channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2 },
     ]);
-    const sendRes = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages", {
+    const sendRes = await proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
       body: { channel: "/Srv#1/other", content: { text: "ok" }, ack: "b2" },
     });
     expect(sendRes.status).toBe(200);
@@ -2568,55 +2551,53 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
   });
 
   it("R8/R12 guards: ref-only /inbox/ack failure cannot wildcard-evict channelId beacon, legacy conflicting ackApplied reports drained:false, and fallback /inbox/ack with channelId advances alignment + consumes renamed beacon", async () => {
-    const settled: Array<{ drained: boolean }> = [];
     let mode: "ref_only_fail" | "conflict_idless_pull" | "fallback_ack_with_id" | "send_check" = "ref_only_fail";
-    const server = await startTestServer((req, res) => {
-      if (req.url === "/api/community/users/me/inbox/ack" && mode === "ref_only_fail") {
-        sendJson(res, {
+    const routeResponses: Record<typeof mode, { path: string; body: Record<string, unknown> }> = {
+      ref_only_fail: {
+        path: "/api/community/users/me/inbox/ack",
+        body: {
           ok: false,
           applied: [],
           failed: [{ channel: "/Srv#1/general", seq: 10, code: "unresolvable", error: "deleted" }],
-        });
-        return;
-      }
-      if (req.url === "/api/community/users/me/inbox/pull" && mode === "conflict_idless_pull") {
-        sendJson(res, {
-          messages: [{ channel: "/Srv#1/general", seq: "#2", sender: "@u#1", content: { text: "hi" }, time: "2026-12-10T00:00:00Z" }],
+        },
+      },
+      conflict_idless_pull: {
+        path: PULL_PATH,
+        body: {
+          messages: [
+            { channel: "/Srv#1/general", seq: "#2", sender: "@u#1", content: { text: "hi" }, time: "2026-12-10T00:00:00Z" },
+          ],
           ackCursors: [{ channel: "/Srv#1/general", channelId: "ch_NEW", seq: 2 }],
           // Legacy ID-less ackApplied colliding with sent pre-ack beacon for ch_OLD under same channel name.
           ackApplied: [{ channel: "/Srv#1/general", seq: 10 }],
           ackFailed: [],
           hasMore: false,
-        });
-        return;
-      }
-      if (req.url === "/api/community/users/me/inbox/ack" && mode === "fallback_ack_with_id") {
-        sendJson(res, {
+        },
+      },
+      fallback_ack_with_id: {
+        path: "/api/community/users/me/inbox/ack",
+        body: {
           ok: true,
           applied: [{ channel: "/Srv#1/general-renamed", channelId: "ch_REN", seq: 10 }],
           failed: [],
-        });
-        return;
-      }
-      if (req.url === "/api/community/channels/resolve/messages" && mode === "send_check") {
-        sendJson(res, { state: "sent", message: { channel: "/Srv#1/general-renamed", seq: "#11" } });
+        },
+      },
+      send_check: {
+        path: SEND_PATH,
+        body: { state: "sent", message: { channel: "/Srv#1/general-renamed", seq: "#11" } },
+      },
+    };
+    const server = await startTestServer((req, res) => {
+      const expected = routeResponses[mode];
+      if (req.url === expected.path) {
+        sendJson(res, expected.body);
         return;
       }
       res.writeHead(404);
       res.end();
     });
 
-    const ackBeacons = new InboxAckBeaconStore();
-    const { proxy, reg } = await createTestProxy({
-      server,
-      agentId: "bot-r12",
-      launchId: "l1",
-      proxyOptions: {
-        ackBeacons,
-        onInboxPullStart: () => ({ tok: 1 }),
-        onInboxPullSettled: (_id, _tok, meta) => { settled.push({ drained: meta.drained }); },
-      },
-    });
+    const { proxy, reg, ackBeacons, settled } = await createSettledBeaconProxy(server, "bot-r12");
 
     // 1. Ref-only POST /inbox/ack returning unresolvable WITHOUT channelId MUST NOT evict channelId-bearing beacon!
     ackBeacons.commitAccepted("bot-r12", "b1", [{ channel: "/Srv#1/general", channelId: "ch_REN", seq: 10 }]);
@@ -2631,11 +2612,9 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     // 2. Legacy ID-less ackApplied conflicting with sent pre-ack beacon (ch_OLD vs ackCursors ch_NEW) MUST report drained: false!
     mode = "conflict_idless_pull";
     ackBeacons.commitAccepted("bot-r12", "b2", [{ channel: "/Srv#1/general", channelId: "ch_OLD", seq: 10 }]);
-    const pullRes = await proxyRequest(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull", {
-      body: { ack: "b2", ackPulled: true },
-    });
+    const pullRes = await proxyRequest(proxy.url, reg.voucher, PULL_PATH, { body: { ack: "b2", ackPulled: true } });
     expect(pullRes.status).toBe(200);
-    expect(settled.at(-1)).toEqual({ drained: false });
+    expect(settled.at(-1)).toMatchObject({ drained: false });
 
     // 3. Fallback POST /inbox/ack carrying server channelId consumes renamed beacon AND advances pullSendAlignmentGuard!
     mode = "fallback_ack_with_id";
@@ -2646,7 +2625,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(ackBeacons.resolveCumulativeCursors("bot-r12", "b1")).toBeNull();
 
     mode = "send_check";
-    const sendRes = await proxyRequest(proxy.url, reg.voucher, "/api/community/channels/resolve/messages", {
+    const sendRes = await proxyRequest(proxy.url, reg.voucher, SEND_PATH, {
       body: { channel: "/Srv#1/general-renamed", content: { text: "aligned" } },
     });
     expect(sendRes.status).toBe(200);
@@ -2670,13 +2649,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       });
     });
 
-    const pii = {
-      filterWithResult: async (_botId: string, text: string) => ({
-        text: text.replace(/SECRET_TOKEN/g, "[REDACTED]"),
-        triggeredFilters: text.includes("SECRET_TOKEN") ? [{ id: "pii_1", name: "secret" }] : [],
-      }),
-      local: async () => ({ filters: [], plugins: [] }) as never,
-    };
+    const pii = makeSecretPii("SECRET_TOKEN", { redact: true }) as never;
     const { proxy, reg } = await createTestProxy({
       server,
       agentId: "agent-docs",
@@ -2755,27 +2728,18 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       }
       sendJson(res, { ok: true, id: "ext_1" }, 200);
     });
-    registerCleanup(() => upstream.close());
-
     const sentAgents: string[] = [];
     let throwInCallback = false;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-outbound-sent-"));
     registerCleanup(async () => fs.rmSync(dir, { recursive: true, force: true }));
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: dir });
-    const mainReg = broker.mint("bot_1", "launch_1", ["read", "send"], REAL_KEY);
-
-    const hasPii = (text: string) => (text.includes("BLOCK_PII") ? [{ id: "pii_1", name: "secret" }] : []);
-    const pii = {
-      hasEnabledFilters: () => true,
-      filterWithResult: async (_b: string, text: string) => ({ text, triggeredFilters: hasPii(text) }),
-      filterBatchWithResult: async (_b: string, texts: readonly string[]) => ({
-        texts: [...texts],
-        triggeredFilters: texts.some((t) => t.includes("BLOCK_PII")) ? [{ id: "pii_1", name: "secret" }] : [],
-      }),
-      local: async () => ({ filters: [] }),
-    };
     const fakeGmail = {
-      triggerConfig: { triggerId: "trig_1", accountEmail: "bot@example.test", enabled: true, sendPolicy: "allow_all", allowedRecipients: [] },
+      triggerConfig: {
+        triggerId: "trig_1",
+        accountEmail: "bot@example.test",
+        enabled: true,
+        sendPolicy: "allow_all",
+        allowedRecipients: [],
+      },
       outboundPolicy: "auto_send",
       getAccountEmail: () => "bot@example.test",
       resolveOutboundTarget: (i: { to?: string[]; cc?: string[]; bcc?: string[]; subject?: string }) => ({
@@ -2785,17 +2749,26 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       sendDirect: async () => ({ messageId: "gm_1", threadId: "th_1", accountEmail: "bot@example.test" }),
       createDraft: async () => ({ draftId: "dr_1", accountEmail: "bot@example.test" }),
     };
-    const proxy = await startCredentialProxy(broker, {
-      pii: pii as never,
-      imConnectorManager: { resolveGmailConnector: () => fakeGmail, listEmailAccounts: () => [], reportEmailOutboundDelivery: () => {} } as never,
-      localServices: { clones: { sendMessage: () => ({ msg_ref: "/.local/clones#1", seq: 1 }) } as never },
-      onLocalExternalSend: async () => ({ ok: true, response: { id: "wx_1" } as never }),
-      onOutboundMessageSent: (agentId) => {
-        sentAgents.push(agentId);
-        if (throwInCallback) throw new Error("observer exploded");
+    const { proxy, reg: mainReg } = await createTestProxy({
+      server: upstream,
+      brokerConfig: { voucherDir: dir },
+      agentId: "bot_1",
+      launchId: "launch_1",
+      proxyOptions: {
+        pii: makeSecretPii("BLOCK_PII") as never,
+        imConnectorManager: {
+          resolveGmailConnector: () => fakeGmail,
+          listEmailAccounts: () => [],
+          reportEmailOutboundDelivery: () => {},
+        } as never,
+        localServices: { clones: { sendMessage: () => ({ msg_ref: "/.local/clones#1", seq: 1 }) } as never },
+        onLocalExternalSend: async () => ({ ok: true, response: { id: "wx_1" } as never }),
+        onOutboundMessageSent: (agentId) => {
+          sentAgents.push(agentId);
+          if (throwInCallback) throw new Error("observer exploded");
+        },
       },
     });
-    registerCleanup(() => proxy.close());
 
     const post = (voucher: string, reqPath: string, body: unknown) => proxyRequest(proxy.url, voucher, reqPath, { body });
     const pullRes = await post(mainReg.voucher, "/api/community/users/me/inbox/pull", { max: 10 });

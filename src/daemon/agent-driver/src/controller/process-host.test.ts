@@ -57,8 +57,23 @@ function minimalCtx(): AdapterLaunchContext {
   });
 }
 
+const RPC_EXECUTION = {
+  lifetime: "session" as const,
+  transport: { kind: "stdio_rpc" as const, protocol: "test.rpc.v1" },
+  wakeStart: "immediate" as const,
+  terminalOwnership: "transport_request" as const,
+};
+
+const STREAM_EXECUTION = {
+  lifetime: "session" as const,
+  transport: { kind: "stdio_stream" as const, protocol: "test.stream.v1" },
+  wakeStart: "immediate" as const,
+  terminalOwnership: "vendor_message" as const,
+};
+
 function controllableDriver(
-  normalizeLine: ProcessAdapterPrimitives<string, BackendConfig>["normalizeLine"],
+  normalizeLine: ProcessAdapterPrimitives<string, BackendConfig>["normalizeLine"] = () => [],
+  overrides?: Partial<ProcessAdapterPrimitives<string, BackendConfig>>,
 ): {
   driver: ProcessAdapterPrimitives<string, BackendConfig>;
   stdout: PassThrough;
@@ -82,8 +97,22 @@ function controllableDriver(
     ...realSpawnDriver(),
     spawn: async () => ({ process: proc }),
     normalizeLine,
+    ...overrides,
   };
   return { driver, stdout, process: proc, kill };
+}
+
+function createGatedSpawnDriver(onRelease?: (proc: ChildProcess) => { process: ChildProcess }) {
+  const ctx = controllableDriver();
+  let releaseSpawn!: () => void;
+  const spawnGate = new Promise<void>((resolve) => { releaseSpawn = resolve; });
+  ctx.driver.spawn = async () => {
+    await spawnGate;
+    return onRelease ? onRelease(ctx.process) : { process: ctx.process };
+  };
+  const interrupt = vi.fn(async () => true);
+  ctx.driver.interrupt = interrupt;
+  return { ...ctx, releaseSpawn, interrupt };
 }
 
 afterEach(() => {
@@ -251,15 +280,7 @@ describe("ProcessLane prompt admission ownership", () => {
   });
 
   it("waits for a transport-owned turn receipt and returns that exact acknowledgement", async () => {
-    const { driver, stdout } = controllableDriver((line) => [JSON.parse(line)]);
-    Object.assign(driver, {
-      execution: {
-        lifetime: "session",
-        transport: { kind: "stdio_rpc", protocol: "test.rpc.v1" },
-        wakeStart: "immediate",
-        terminalOwnership: "transport_request",
-      },
-    });
+    const { driver, stdout } = controllableDriver((line) => [JSON.parse(line)], { execution: RPC_EXECUTION });
     const session = new ProcessLane(driver, minimalCtx());
     const observed: unknown[] = [];
     session.on("runtime_event", (event) => observed.push(event));
@@ -285,15 +306,7 @@ describe("ProcessLane prompt admission ownership", () => {
   });
 
   it("rejects a second root while authority is pending and settles transport errors", async () => {
-    const { driver, stdout } = controllableDriver((line) => [JSON.parse(line)]);
-    Object.assign(driver, {
-      execution: {
-        lifetime: "session",
-        transport: { kind: "stdio_rpc", protocol: "test.rpc.v1" },
-        wakeStart: "immediate",
-        terminalOwnership: "transport_request",
-      },
-    });
+    const { driver, stdout } = controllableDriver((line) => [JSON.parse(line)], { execution: RPC_EXECUTION });
     const session = new ProcessLane(driver, minimalCtx());
     const starting = session.start({ text: "go" });
     await Promise.resolve();
@@ -312,16 +325,7 @@ describe("ProcessLane prompt admission ownership", () => {
   });
 
   it("clears idle ownership when stdin throws synchronously", async () => {
-    const { driver, process: proc } = controllableDriver(() => []);
-    Object.assign(driver, {
-      execution: {
-        lifetime: "session",
-        transport: { kind: "stdio_stream", protocol: "test.stream.v1" },
-        wakeStart: "immediate",
-        terminalOwnership: "vendor_message",
-      },
-      encodeMessage: () => "encoded",
-    });
+    const { driver, process: proc } = controllableDriver(() => [], { execution: STREAM_EXECUTION, encodeMessage: () => "encoded" });
     const session = new ProcessLane(driver, minimalCtx());
     await session.start({ text: "go", terminalOwner: "owner-start" });
     vi.spyOn(proc.stdin!, "write").mockImplementation(() => {
@@ -332,16 +336,7 @@ describe("ProcessLane prompt admission ownership", () => {
   });
 
   it("handles async stdin EPIPE without crashing and settles pending prompt admission", async () => {
-    const { driver, process: proc } = controllableDriver(() => []);
-    Object.assign(driver, {
-      execution: {
-        lifetime: "session",
-        transport: { kind: "stdio_rpc", protocol: "test.rpc.v1" },
-        wakeStart: "immediate",
-        terminalOwnership: "transport_request",
-      },
-      encodeMessage: () => "encoded",
-    });
+    const { driver, process: proc } = controllableDriver(() => [], { execution: RPC_EXECUTION, encodeMessage: () => "encoded" });
     const session = new ProcessLane(driver, minimalCtx());
     const errors: unknown[] = [];
     session.on("error", (err) => errors.push(err));
@@ -371,16 +366,7 @@ describe("ProcessLane prompt admission ownership", () => {
   });
 
   it("absorbs async stdin EPIPE during active turns without an error listener, during stop (with or without reason), and after exit", async () => {
-    const { driver, process: proc } = controllableDriver(() => []);
-    Object.assign(driver, {
-      execution: {
-        lifetime: "session",
-        transport: { kind: "stdio_stream", protocol: "test.stream.v1" },
-        wakeStart: "immediate",
-        terminalOwnership: "vendor_message",
-      },
-      encodeMessage: () => "encoded",
-    });
+    const { driver, process: proc } = controllableDriver(() => [], { execution: STREAM_EXECUTION, encodeMessage: () => "encoded" });
     const session = new ProcessLane(driver, minimalCtx());
     await expect(session.start({ text: "go", terminalOwner: "owner-start" })).resolves.toMatchObject({ ok: true });
     await expect(session.send({ text: "steer", mode: "busy" })).resolves.toMatchObject({ ok: true, acceptedAs: "steer" });
@@ -403,7 +389,7 @@ describe("ProcessLane prompt admission ownership", () => {
     expect(errors).toEqual([]);
 
     // Explicit stop({ reason }) also suppresses subsequent stdin errors.
-    const { driver: reasonDriver, process: reasonProc } = controllableDriver(() => []);
+    const { driver: reasonDriver, process: reasonProc } = controllableDriver();
     const reasonSession = new ProcessLane(reasonDriver, minimalCtx());
     const reasonErrors: unknown[] = [];
     reasonSession.on("error", (err) => reasonErrors.push(err));
@@ -416,15 +402,7 @@ describe("ProcessLane prompt admission ownership", () => {
   it.each(["missing", "destroyed", "ended"] as const)(
     "rejects start when persistent runtime stdin is %s",
     async (state) => {
-      const { driver, process: proc } = controllableDriver(() => []);
-      Object.assign(driver, {
-        execution: {
-          lifetime: "session",
-          transport: { kind: "stdio_stream", protocol: "test.stream.v1" },
-          wakeStart: "immediate",
-          terminalOwnership: "vendor_message",
-        },
-      });
+      const { driver, process: proc } = controllableDriver(() => [], { execution: STREAM_EXECUTION });
       if (state === "missing") Object.assign(proc, { stdin: null });
       else if (state === "destroyed") proc.stdin?.destroy();
       else proc.stdin?.end();
@@ -441,15 +419,7 @@ describe("ProcessLane prompt admission ownership", () => {
   it.each(["missing", "destroyed", "ended"] as const)(
     "rejects idle prompts and busy steers when persistent runtime stdin becomes %s",
     async (state) => {
-      const { driver, process: proc } = controllableDriver(() => []);
-      Object.assign(driver, {
-        execution: {
-          lifetime: "session",
-          transport: { kind: "stdio_stream", protocol: "test.stream.v1" },
-          wakeStart: "immediate",
-          terminalOwnership: "vendor_message",
-        },
-      });
+      const { driver, process: proc } = controllableDriver(() => [], { execution: STREAM_EXECUTION });
       const session = new ProcessLane(driver, minimalCtx());
       await expect(session.start({ text: "go", terminalOwner: "owner-start" })).resolves.toMatchObject({ ok: true });
       if (state === "missing") Object.assign(proc, { stdin: null });
@@ -471,15 +441,7 @@ describe("ProcessLane prompt admission ownership", () => {
 
   it("times out a silent transport authority and stops the lane", async () => {
     vi.useFakeTimers();
-    const { driver, kill } = controllableDriver(() => []);
-    Object.assign(driver, {
-      execution: {
-        lifetime: "session",
-        transport: { kind: "stdio_rpc", protocol: "test.rpc.v1" },
-        wakeStart: "immediate",
-        terminalOwnership: "transport_request",
-      },
-    });
+    const { driver, kill } = controllableDriver(() => [], { execution: RPC_EXECUTION });
     const session = new ProcessLane(driver, minimalCtx(), { promptAdmissionTimeoutMs: 25 });
     const starting = session.start({ text: "go" });
     await Promise.resolve();
@@ -497,7 +459,7 @@ describe("ProcessLane prompt admission ownership", () => {
 
 describe("ProcessLane interrupt", () => {
   it("delegates to an adapter-native interrupt without signaling the process", async () => {
-    const { driver, kill } = controllableDriver(() => []);
+    const { driver, kill } = controllableDriver();
     const interrupt = vi.fn(async () => true);
     driver.interrupt = interrupt;
     const session = new ProcessLane(driver, minimalCtx());
@@ -512,15 +474,7 @@ describe("ProcessLane interrupt", () => {
   });
 
   it("delivers an interrupt that arrives while the process spawn is pending", async () => {
-    const { driver, process: proc, kill } = controllableDriver(() => []);
-    let releaseSpawn!: () => void;
-    const spawnGate = new Promise<void>((resolve) => { releaseSpawn = resolve; });
-    driver.spawn = async () => {
-      await spawnGate;
-      return { process: proc };
-    };
-    const interrupt = vi.fn(async () => true);
-    driver.interrupt = interrupt;
+    const { driver, process: proc, kill, releaseSpawn, interrupt } = createGatedSpawnDriver();
     const session = new ProcessLane(driver, minimalCtx());
 
     const starting = session.start({ text: "go" });
@@ -534,23 +488,14 @@ describe("ProcessLane interrupt", () => {
     await expect(secondInterrupt).resolves.toBe(true);
     await expect(starting).resolves.toMatchObject({ ok: true });
     expect(interrupt).toHaveBeenCalledOnce();
-    expect(interrupt).toHaveBeenCalledWith(
-      { requestId: "during-spawn", reason: "owner_request" },
-      proc,
-    );
+    expect(interrupt).toHaveBeenCalledWith({ requestId: "during-spawn", reason: "owner_request" }, proc);
     expect(kill).not.toHaveBeenCalled();
   });
 
   it("settles a pending interrupt when process spawn fails", async () => {
-    const { driver } = controllableDriver(() => []);
-    let releaseSpawn!: () => void;
-    const spawnGate = new Promise<void>((resolve) => { releaseSpawn = resolve; });
-    driver.spawn = async () => {
-      await spawnGate;
+    const { driver, releaseSpawn, interrupt } = createGatedSpawnDriver(() => {
       throw new Error("spawn failed");
-    };
-    const interrupt = vi.fn(async () => true);
-    driver.interrupt = interrupt;
+    });
     const session = new ProcessLane(driver, minimalCtx());
 
     const starting = session.start({ text: "go" });
@@ -564,15 +509,7 @@ describe("ProcessLane interrupt", () => {
   });
 
   it("settles every waiter false when the lane stops before process spawn", async () => {
-    const { driver, process: proc } = controllableDriver(() => []);
-    let releaseSpawn!: () => void;
-    const spawnGate = new Promise<void>((resolve) => { releaseSpawn = resolve; });
-    driver.spawn = async () => {
-      await spawnGate;
-      return { process: proc };
-    };
-    const interrupt = vi.fn(async () => true);
-    driver.interrupt = interrupt;
+    const { driver, releaseSpawn, interrupt } = createGatedSpawnDriver();
     const session = new ProcessLane(driver, minimalCtx());
 
     const starting = session.start({ text: "go" });

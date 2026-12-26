@@ -199,6 +199,18 @@ export async function updateRole(db: Database, memberId: string, role: string) {
   return rows[0] ?? null;
 }
 
+const BASE_MEMBER_COLUMNS = {
+  id: communityServerMember.id,
+  serverId: communityServerMember.serverId,
+  userId: communityServerMember.userId,
+  role: communityServerMember.role,
+  joinedAt: communityServerMember.joinedAt,
+  userName: user.name,
+  userEmail: user.email,
+  userImage: user.image,
+  userAvatarVersion: user.avatarVersion,
+};
+
 export async function listMembers(
   db: Database,
   serverId: string,
@@ -212,15 +224,7 @@ export async function listMembers(
   // projection is responsible for owner-scoped `isBot` gating.
   const query = db
     .select({
-      id: communityServerMember.id,
-      serverId: communityServerMember.serverId,
-      userId: communityServerMember.userId,
-      role: communityServerMember.role,
-      joinedAt: communityServerMember.joinedAt,
-      userName: user.name,
-      userEmail: user.email,
-      userImage: user.image,
-      userAvatarVersion: user.avatarVersion,
+      ...BASE_MEMBER_COLUMNS,
       userIsBot: user.isBot,
       userOwnerUserId: user.ownerUserId,
       discriminator: user.discriminator,
@@ -238,15 +242,7 @@ export async function listMembers(
 
 function detailedMemberColumns(ownerMember: ReturnType<typeof alias<typeof communityServerMember, string>>) {
   return {
-    id: communityServerMember.id,
-    serverId: communityServerMember.serverId,
-    userId: communityServerMember.userId,
-    role: communityServerMember.role,
-    joinedAt: communityServerMember.joinedAt,
-    userName: user.name,
-    userEmail: user.email,
-    userImage: user.image,
-    userAvatarVersion: user.avatarVersion,
+    ...BASE_MEMBER_COLUMNS,
     userIsBot: user.isBot,
     userOwnerUserId: user.ownerUserId,
     ownerHideMyBots: ownerMember.hideMyBots,
@@ -506,17 +502,7 @@ export async function getMemberById(
   opts: { serverId: string }
 ) {
   const rows = await db
-    .select({
-      id: communityServerMember.id,
-      serverId: communityServerMember.serverId,
-      userId: communityServerMember.userId,
-      role: communityServerMember.role,
-      joinedAt: communityServerMember.joinedAt,
-      userName: user.name,
-      userEmail: user.email,
-      userImage: user.image,
-      userAvatarVersion: user.avatarVersion,
-    })
+    .select(BASE_MEMBER_COLUMNS)
     .from(communityServerMember)
     .innerJoin(user, eq(communityServerMember.userId, user.id))
     .where(

@@ -1,7 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { DEFAULT_RELEASE_RETRY_DELAYS_MS } from "./release-retry.mjs"
+import {
+  DEFAULT_RELEASE_RETRY_DELAYS_MS,
+  defaultSleep,
+  fetchWithRetry,
+  requestGitHubOidcToken,
+} from "./release-retry.mjs"
 
 export const DEFAULT_REPOSITORY = "alookai/alook"
 export const DEFAULT_SYNC_ENDPOINT = "https://alook.ai/api/releases/sync"
@@ -88,40 +93,6 @@ export function compareVersions(a, b) {
     if (a[i] !== b[i]) return a[i] - b[i]
   }
   return 0
-}
-
-function isRetryableStatus(status) {
-  return status === 429 || (status >= 500 && status <= 599)
-}
-
-function defaultSleep(ms) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
-}
-
-async function fetchWithRetry(
-  url,
-  init,
-  { fetchFn = fetch, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS, sleepFn = defaultSleep, timeoutMs = FETCH_TIMEOUT_MS } = {},
-) {
-  let lastError
-  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-    try {
-      const response = await fetchFn(url, {
-        ...init,
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (response.ok || !isRetryableStatus(response.status) || attempt === retryDelaysMs.length) {
-        return response
-      }
-      await response.body?.cancel().catch(() => undefined)
-      lastError = new Error(`HTTP ${response.status} from ${url}`)
-    } catch (error) {
-      lastError = error
-      if (attempt === retryDelaysMs.length) throw error
-    }
-    await sleepFn(retryDelaysMs[attempt])
-  }
-  throw lastError
 }
 
 function releaseAssetUrl(asset, tag, repo) {
@@ -320,38 +291,13 @@ export async function buildReleaseManifest(
   }
 }
 
-export async function requestOidcToken({
-  requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
-  requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
-  audience = DEFAULT_OIDC_AUDIENCE,
-  fetchFn = fetch,
-  retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
-  sleepFn = defaultSleep,
-} = {}) {
-  if (!requestUrl || !requestToken) {
-    throw new Error("Missing ACTIONS_ID_TOKEN_REQUEST_URL or ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-  }
-  const url = new URL(requestUrl)
-  url.searchParams.set("audience", audience)
-  const response = await fetchWithRetry(
-    url.href,
-    {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${requestToken}`,
-        Accept: "application/json",
-      },
-    },
-    { fetchFn, retryDelaysMs, sleepFn },
-  )
-  if (!response.ok) {
-    throw new Error(`OIDC token request failed with HTTP ${response.status}`)
-  }
-  const body = await response.json()
-  if (!body || typeof body.value !== "string" || !body.value.trim()) {
-    throw new Error("OIDC token response did not contain a valid token value")
-  }
-  return body.value.trim()
+export async function requestOidcToken(options = {}) {
+  return requestGitHubOidcToken({
+    audience: DEFAULT_OIDC_AUDIENCE,
+    retryDelaysMs: DEFAULT_RETRY_DELAYS_MS,
+    timeoutMs: FETCH_TIMEOUT_MS,
+    ...options,
+  })
 }
 
 export async function pushReleaseManifest({

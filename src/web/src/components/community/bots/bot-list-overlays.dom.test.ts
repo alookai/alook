@@ -56,42 +56,10 @@ vi.mock("@/components/ui/alert-dialog", () => ({
 }))
 
 import { renderBotListOverlaySlots } from "./bot-list-overlays"
+import { makeBotListController } from "@/test/bot-list-fixtures"
 
-function controller(overrides: Partial<BotListController> = {}): BotListController {
-  const noop = vi.fn()
-  return {
-    bots: [],
-    askBotToCreate: noop,
-    startingBotChat: false,
-    createOpen: false,
-    setCreateOpen: noop,
-    helpOpen: false,
-    setHelpOpen: noop,
-    editingBot: null,
-    editOpen: false,
-    setEditOpen: noop,
-    activityBot: null,
-    activityOpen: false,
-    activityGeneration: 0,
-    onActivityOpenChange: noop,
-    onActivityOpenChangeComplete: noop,
-    openActivity: noop,
-    bugReportBot: null,
-    bugReportOpen: false,
-    setBugReportOpen: noop,
-    confirmDelete: null,
-    setConfirmDelete: noop,
-    confirmReset: null,
-    setConfirmReset: noop,
-    confirmResetMachine: null,
-    setConfirmResetMachine: noop,
-    machineName: () => "My Mac",
-    deleteConfirmedBot: noop,
-    resetConfirmedBot: noop,
-    resetConfirmedMachine: noop,
-    ...overrides,
-  } as BotListController
-}
+const controller = (overrides: Partial<BotListController> = {}): BotListController =>
+  makeBotListController({ machineName: () => "My Mac", ...overrides })
 
 describe("renderBotListOverlaySlots", () => {
   beforeEach(() => vi.clearAllMocks())

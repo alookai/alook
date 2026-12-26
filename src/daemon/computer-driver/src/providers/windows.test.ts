@@ -52,51 +52,33 @@ describe("Windows native provider", () => {
     const source = readFileSync(scriptPath, "utf8");
     const primSource = readFileSync(join(scriptPath, "..", "primitives.cs"), "utf8");
     const combinedSource = `${source}\n${primSource}`;
-    expect(combinedSource).toContain("CacheRequest");
-    expect(combinedSource).toContain("IsPassword");
-    expect(combinedSource).toContain("[REDACTED]");
-    expect(combinedSource).toContain("credentialuibroker");
-    expect(combinedSource).toContain("BLOCKED_APP_TOKENS");
-    expect(combinedSource).toContain("PrintWindow");
-    expect(combinedSource).toContain("IsLikelyBlank");
-    expect(combinedSource).toContain('"computer-driver-"');
-    expect(combinedSource).not.toContain('"alook-computer-"');
-    expect(combinedSource).toContain("GetWindowDC");
-    expect(combinedSource).toContain("IsIconic(hWnd)");
-    expect(combinedSource).toContain("g.ReleaseHdc(dst)");
-    expect(combinedSource).toContain("GetCursorPos");
-    expect(combinedSource).toContain("SetCursorPos");
-    expect(combinedSource).toContain("Thread.Sleep(25)");
-    expect(combinedSource).toContain("SetProcessDpiAwarenessContext");
-    expect(combinedSource).toContain("SetProcessDPIAware");
-    expect(combinedSource).toContain("AttachThreadInput");
-    expect(combinedSource).toContain("GetCurrentThreadId");
-    expect(combinedSource).toContain("BringWindowToTop");
-    expect(combinedSource).toContain("MAX_CACHED_WINDOWS = 32");
-    expect(combinedSource).toContain("WALK_DEADLINE_MS = 8000");
-    expect(combinedSource).toContain("_elementOrder");
-    expect(combinedSource).toContain("StreamReader([Console]::OpenStandardInput()");
-    expect(combinedSource).toContain("StreamWriter([Console]::OpenStandardOutput()");
-    expect(combinedSource).not.toContain("[Console]::InputEncoding");
-    expect(combinedSource).not.toContain("[Console]::OutputEncoding");
-    expect(combinedSource).not.toContain("System.Windows.Forms");
-    expect(combinedSource).toContain("ExcludeClipboardContentFromMonitorProcessing");
-    expect(combinedSource).toContain("CanIncludeInClipboardHistory");
-    expect(combinedSource).toContain("CanUploadToCloudClipboard");
-    expect(combinedSource).toContain("Clipboard Viewer Ignore");
-    expect(combinedSource).toContain("GlobalSize");
-    expect(combinedSource).toContain("IsZeroClipboardFlag");
-    expect(combinedSource).toContain("SaveScaledBitmap");
-    expect(combinedSource).toContain("BitBlt failed capturing display");
-    expect(combinedSource).toContain("TryInt");
-    expect(combinedSource).toContain("EnumDisplayMonitors");
-    expect(combinedSource).toContain("DrawSomBoxes");
-    expect(combinedSource).toContain("SetWindowPos");
-    expect(combinedSource).toContain("SendDrag");
-    expect(combinedSource).toContain("WindowFromPoint");
-    expect(combinedSource).toContain("GetAncestor");
-    expect(combinedSource).toContain("GetAncestor(hit, 3u)");
-    expect(combinedSource).toContain("IsAllowedSamePidPointerHit");
+    const requiredSnippets = [
+      "CacheRequest", "IsPassword", "[REDACTED]", "credentialuibroker", "BLOCKED_APP_TOKENS",
+      "PrintWindow", "IsLikelyBlank", '"computer-driver-"', "GetWindowDC", "IsIconic(hWnd)",
+      "g.ReleaseHdc(dst)", "GetCursorPos", "SetCursorPos", "Thread.Sleep(25)",
+      "SetProcessDpiAwarenessContext", "SetProcessDPIAware", "AttachThreadInput", "GetCurrentThreadId",
+      "BringWindowToTop", "MAX_CACHED_WINDOWS = 32", "WALK_DEADLINE_MS = 8000", "_elementOrder",
+      "StreamReader([Console]::OpenStandardInput()", "StreamWriter([Console]::OpenStandardOutput()",
+      "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+      "CanUploadToCloudClipboard", "Clipboard Viewer Ignore", "GlobalSize", "IsZeroClipboardFlag",
+      "SaveScaledBitmap", "BitBlt failed capturing display", "TryInt", "EnumDisplayMonitors",
+      "DrawSomBoxes", "SetWindowPos", "SendDrag", "WindowFromPoint", "GetAncestor",
+      "GetAncestor(hit, 3u)", "IsAllowedSamePidPointerHit", "#32768", "ComboLBox", "IsWindowCloaked",
+      "GetFinalPathNameByHandleW", "CanonicalizeWindowsPath", "IsPolicyException", "PolicyDetails",
+      "AssertPointerTargetAllowed", "AssertNoBlockedWindowOverlapsRect", "LaunchAppSafely",
+      "ValidateWindowsLaunchTarget", "UseShellExecute = false", '{ "cmdorctrl", 0x11 }',
+      '{ "forwarddelete", 0x2E }', '{ "-", 0xBD }', "IsExtendedVk", "SplitCombo", "TryRectCenter",
+      "if (kids == null)", 'bool semanticOk = string.Equals(btn, "left"', "UipiFail()",
+      "Password field requires foreground typing", 'route = "accessibility"',
+    ];
+    for (const snippet of requiredSnippets) expect(combinedSource).toContain(snippet);
+    const forbiddenSnippets = [
+      '"alook-computer-"', "[Console]::InputEncoding", "[Console]::OutputEncoding",
+      "System.Windows.Forms", "UseShellExecute = true", "kids.Count == 0) {",
+      '"uia_pattern"', '"uia_value"', '"uia_scroll"',
+    ];
+    for (const snippet of forbiddenSnippets) expect(combinedSource).not.toContain(snippet);
+
     expect(primSource).toContain("if (rootHwnd == targetHwnd) return rootPid == targetPid && insideMainBounds;");
     const hitProcIdx = primSource.indexOf("AssertProcAllowed(hitProc)");
     const rootProcIdx = primSource.indexOf("AssertProcAllowed(rootProc)");
@@ -104,34 +86,6 @@ describe("Windows native provider", () => {
     expect(hitProcIdx).toBeGreaterThan(-1);
     expect(rootProcIdx).toBeGreaterThan(hitProcIdx);
     expect(allowedHitCallIdx).toBeGreaterThan(rootProcIdx);
-    expect(combinedSource).toContain("#32768");
-    expect(combinedSource).toContain("ComboLBox");
-    expect(combinedSource).toContain("IsWindowCloaked");
-    expect(combinedSource).toContain("GetFinalPathNameByHandleW");
-    expect(combinedSource).toContain("CanonicalizeWindowsPath");
-    expect(combinedSource).toContain("IsPolicyException");
-    expect(combinedSource).toContain("PolicyDetails");
-    expect(combinedSource).toContain("AssertPointerTargetAllowed");
-    expect(combinedSource).toContain("AssertNoBlockedWindowOverlapsRect");
-    expect(combinedSource).toContain("LaunchAppSafely");
-    expect(combinedSource).toContain("ValidateWindowsLaunchTarget");
-    expect(combinedSource).toContain("UseShellExecute = false");
-    expect(combinedSource).not.toContain("UseShellExecute = true");
-    expect(combinedSource).toContain('{ "cmdorctrl", 0x11 }');
-    expect(combinedSource).toContain('{ "forwarddelete", 0x2E }');
-    expect(combinedSource).toContain('{ "-", 0xBD }');
-    expect(combinedSource).toContain("IsExtendedVk");
-    expect(combinedSource).toContain("SplitCombo");
-    expect(combinedSource).toContain("TryRectCenter");
-    expect(combinedSource).toContain("if (kids == null)");
-    expect(combinedSource).not.toContain("kids.Count == 0) {");
-    expect(combinedSource).toContain('bool semanticOk = string.Equals(btn, "left"');
-    expect(combinedSource).toContain("UipiFail()");
-    expect(combinedSource).toContain("Password field requires foreground typing");
-    expect(combinedSource).toContain('route = "accessibility"');
-    expect(combinedSource).not.toContain('"uia_pattern"');
-    expect(combinedSource).not.toContain('"uia_value"');
-    expect(combinedSource).not.toContain('"uia_scroll"');
     expect(source).toContain("param(");
     expect(source).toContain("[switch]$Serve");
 
@@ -401,43 +355,7 @@ if (process.platform === "win32") {
         .split(/\r?\n/)
         .filter((line) => line.trim().length > 0);
       expect(JSON.parse(probeLines[0]!)).toEqual({ ok: true, result: { ready: true } });
-      const parsed = JSON.parse(probeLines[probeLines.length - 1]!) as {
-        splitMinus: string[];
-        splitPlus: string[];
-        splitBarePlus: string[];
-        splitDoublePlus: boolean;
-        splitMalformed: boolean;
-        blockedFullPath: boolean;
-        secFullPath: boolean;
-        normalAllowed: boolean;
-        emptyRectRejected: boolean;
-        zeroRectRejected: boolean;
-        validRectOk: boolean;
-        validCenter: [number, number];
-        blankBlack: boolean;
-        nonBlankFalse: boolean;
-        inRectTrue: boolean;
-        inRectEdgeFalse: boolean;
-        overlapTrue: boolean;
-        overlapFalse: boolean;
-        launchExeOk: boolean;
-        launchLnkBad: boolean;
-        launchUrlBad: boolean;
-        launchProtoBad: boolean;
-        launchMsSettingsBad: boolean;
-        launchUncBad: boolean;
-        launchTraversalBad: boolean;
-        samePidMainInside: boolean;
-        samePidMainOutside: boolean;
-        crossProcChildInside: boolean;
-        crossProcChildOutside: boolean;
-        staleRootPidRejected: boolean;
-        samePidOwnedPopupOut: boolean;
-        samePidMenuOut: boolean;
-        samePidComboOut: boolean;
-        samePidSiblingRejected: boolean;
-        foreignPidRejected: boolean;
-      };
+      const parsed = JSON.parse(probeLines[probeLines.length - 1]!) as Record<string, unknown>;
       expect(parsed).toEqual({
         splitMinus: ["ctrl", "-"],
         splitPlus: ["ctrl", "+"],

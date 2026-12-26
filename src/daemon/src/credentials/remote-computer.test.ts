@@ -5,7 +5,12 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import { Command } from "commander";
-import { loadOrCreateMachineE2eeKey, openAndSealTunnel } from "../clones/e2ee.js";
+import {
+  loadOrCreateMachineE2eeKey,
+  openAndSealTunnel,
+  openTunnelRes,
+  sealTunnelReq,
+} from "../clones/e2ee.js";
 import { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { dispatchComputerPayload, registerComputerCommands } from "../cli/cli-computer-commands.js";
 import { LOCAL_CLONES_PATH, LOCAL_COMPUTER_PATH } from "./local-paths.js";
@@ -21,6 +26,9 @@ import {
   createLazyComputerDriverController,
   handleRemoteComputerTunnelReq,
 } from "./proxy-local-computer.js";
+import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
+import { createDaemonBotSync } from "../daemon/daemon-bot-sync.js";
+import { createLogger } from "../logger.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import { PiiError } from "../pii/evaluator.js";
 import type { E2eeEnvelope } from "@alook/shared";
@@ -53,6 +61,105 @@ function makeBlockingPiiProxy(secret: string): PiiProxy {
     }),
     local: async () => ({ revision: 1, plugins: [] }),
   };
+}
+
+const HOST_INFO_RPC = { kind: "computer", payload: { op: "hostInfo" } } as const;
+
+type MachineKey = ReturnType<typeof loadOrCreateMachineE2eeKey>;
+
+async function listenLocalServer(handler: http.RequestListener): Promise<string> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as { port: number };
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return `http://127.0.0.1:${port}`;
+}
+
+function makeMacDriver(
+  onCaptureDisplay?: (cmd: { op: string; params?: unknown }) => unknown,
+) {
+  const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+  if (!onCaptureDisplay) return base;
+  return {
+    ...base,
+    execute: async (cmd: { op: string; params?: unknown }) =>
+      cmd.op === "captureDisplay" ? onCaptureDisplay(cmd) : base.execute(cmd as never),
+  };
+}
+
+function makePostComputer(proxyUrl: string) {
+  return (voucher: string, body: unknown, machine?: string) => {
+    const query = machine ? `?machine=${encodeURIComponent(machine)}` : "";
+    return fetch(`${proxyUrl}${LOCAL_COMPUTER_PATH}${query}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  };
+}
+
+async function readRequestBody(req: http.IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+type TunnelCtx = Parameters<typeof handleRemoteComputerTunnelReq>[1];
+
+async function sendSealedTunnelReq(opts: {
+  src?: string;
+  dst?: string;
+  srcKey: MachineKey;
+  dstKey: MachineKey;
+  agentId: string;
+  requestId: string;
+  inner: unknown;
+  ctx: Omit<TunnelCtx, "selfMachineId" | "e2eeKey" | "hasLocalBot"> & {
+    hasLocalBot?: (id: string) => boolean;
+  };
+}) {
+  const src = opts.src ?? "cm_A";
+  const dst = opts.dst ?? "cm_B";
+  const aad = { src, dst, agentId: opts.agentId, requestId: opts.requestId, kind: "rpc" as const };
+  const { envelope, resKey } = sealTunnelReq(opts.srcKey, opts.dstKey.pubKeyB64Url, aad, opts.inner);
+  const res = await handleRemoteComputerTunnelReq(
+    {
+      type: "machine:tunnel_req",
+      requestId: opts.requestId,
+      kind: "rpc",
+      agentId: opts.agentId,
+      sourceMachineId: src,
+      sourcePubKey: opts.srcKey.pubKeyB64Url,
+      envelope,
+    },
+    {
+      selfMachineId: dst,
+      e2eeKey: opts.dstKey,
+      hasLocalBot: opts.ctx.hasLocalBot ?? (() => false),
+      ...opts.ctx,
+    },
+  );
+  return { res, aad, resKey };
+}
+
+function makeTestBotSync(serverUrl: string, header: string) {
+  return createDaemonBotSync({
+    serverUrl,
+    machineKey: "cmk_B",
+    stopSignal: new AbortController().signal,
+    log: createLogger({ header }),
+    timeline: { pendingIdleResetEvents: () => [] } as never,
+    isStopping: () => false,
+    getBroker: () => null,
+    getManager: () => null,
+    getChannel: () => null,
+    invalidateAgentUnreadBoundary: () => {},
+  });
 }
 
 describe("unified computer host ops + cross-machine E2EE tunnel", () => {
@@ -152,40 +259,29 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     let driverBFactoryCalls = 0;
     const controllerB = createLazyComputerDriverController(() => {
       driverBFactoryCalls += 1;
-      const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
-      return {
-        ...base,
-        execute: async (cmd) => {
-          if (cmd.op === "captureDisplay") {
-            const p = (cmd.params as { maxEdge?: number } | undefined)?.maxEdge === 9999 ? bigShotPathB : shotPathB;
-            return {
-              ok: true,
-              displays: [{ index: 0, id: "d0", width: 1280, height: 800, scale: 1, isPrimary: true }],
-              displayIndex: 0,
-              screenshot: { path: p, format: "png", width: 1, height: 1 },
-            };
-          }
-          return base.execute(cmd);
-        },
-      };
+      return makeMacDriver((cmd) => {
+        const p = (cmd.params as { maxEdge?: number } | undefined)?.maxEdge === 9999 ? bigShotPathB : shotPathB;
+        return {
+          ok: true,
+          displays: [{ index: 0, id: "d0", width: 1280, height: 800, scale: 1, isPrimary: true }],
+          displayIndex: 0,
+          screenshot: { path: p, format: "png", width: 1, height: 1 },
+        };
+      });
     });
     cleanups.push(() => controllerB.dispose());
 
     let piiB: PiiProxy | undefined;
     const observedRelayPayloads: string[] = [];
     const seenTunnelPaths: string[] = [];
-    const relayServer = http.createServer((req, res) => {
+    const relayUrl = await listenLocalServer((req, res) => {
       void (async () => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         if (req.method === "GET" && url.pathname === "/api/community/machines/cm_B") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "b".repeat(64) }));
-          return;
+          return sendJson(res, 200, { e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "b".repeat(64) });
         }
         if (req.method === "GET" && url.pathname === "/api/community/machines/cm_SAME") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "a".repeat(64) }));
-          return;
+          return sendJson(res, 200, { e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "a".repeat(64) });
         }
         if (
           req.method === "POST"
@@ -193,9 +289,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
             || url.pathname === "/api/community/machines/cm_B/work-tunnel")
         ) {
           seenTunnelPaths.push(url.pathname);
-          const chunks: Buffer[] = [];
-          for await (const c of req) chunks.push(c as Buffer);
-          const rawBody = Buffer.concat(chunks).toString("utf8");
+          const rawBody = await readRequestBody(req);
           observedRelayPayloads.push(rawBody);
           const parsed = JSON.parse(rawBody) as { requestId: string; envelope: E2eeEnvelope };
           const isWork = url.pathname.endsWith("/work-tunnel");
@@ -222,19 +316,13 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
               isAllowedRemoteBot: (id) => id === "bot_1" || id === "bot_ro",
             },
           );
-          res.writeHead(frameRes.status, { "content-type": "application/json" });
-          res.end(JSON.stringify(frameRes));
-          return;
+          return sendJson(res, frameRes.status, frameRes);
         }
-        res.writeHead(404);
-        res.end("{}");
+        sendJson(res, 404, {});
       })();
     });
-    await new Promise<void>((resolve) => relayServer.listen(0, "127.0.0.1", () => resolve()));
-    const relayPort = (relayServer.address() as { port: number }).port;
-    cleanups.push(() => new Promise<void>((resolve) => relayServer.close(() => resolve())));
 
-    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${relayPort}`, voucherDir: path.join(dirA, "vouchers") });
+    const broker = new CredentialBroker({ upstreamBaseUrl: relayUrl, voucherDir: path.join(dirA, "vouchers") });
     const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
     const roBot = broker.mint("bot_ro", "l2", ["read"], "crk_botro");
     const clone = broker.mintClone("bot_1", "Elwira#8700#1234", "crk_bot1");
@@ -250,17 +338,12 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       },
       computerDriverFactory: () => {
         driverAFactoryCalls += 1;
-        return createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+        return makeMacDriver();
       },
     });
     cleanups.push(() => proxy.close());
 
-    const post = (voucher: string, body: unknown, machine?: string) =>
-      fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}${machine ? `?machine=${encodeURIComponent(machine)}` : ""}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
+    const post = makePostComputer(proxy.url);
 
     // 1. Main bot remote hostInfo + writeFile + readFile batch (GUI driver NEVER starts on A or B!)
     const remoteFile = path.join(dirB, "from-a.txt");
@@ -587,24 +670,19 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     // Proxy mixed batch stop-on-error + invalid --machine + remote self-bot & unsupported payload guards
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "v") });
     const bot = broker.mint("bot_1", "l1", ["read", "send"], "crk_1");
-    const proxy = await startCredentialProxy(broker, {
-      computerDriverFactory: () => createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
-    });
+    const proxy = await startCredentialProxy(broker, { computerDriverFactory: () => makeMacDriver() });
     cleanups.push(() => proxy.close());
+    const postLocal = makePostComputer(proxy.url);
 
-    const mixedFail = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${bot.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify([{ op: "hostInfo" }, { op: "readFile", params: { path: path.join(dir, "nope") } }, { op: "status" }]),
-    });
+    const mixedFail = await postLocal(bot.voucher, [
+      { op: "hostInfo" },
+      { op: "readFile", params: { path: path.join(dir, "nope") } },
+      { op: "status" },
+    ]);
     expect(mixedFail.status).toBe(400);
     expect(await mixedFail.json()).toMatchObject({ details: { stoppedAt: 1, completed: 1, total: 3 } });
 
-    const badMachine = await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}?machine=bad_id`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${bot.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ op: "hostInfo" }),
-    });
+    const badMachine = await postLocal(bot.voucher, { op: "hostInfo" }, "bad_id");
     expect(badMachine.status).toBe(400);
     expect(await badMachine.json()).toMatchObject({ code: "invalid_machine" });
 
@@ -629,31 +707,42 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const pinStoreB = new PeerKeyPinStore();
     const replayGuardB = new TunnelReplayGuard();
     const ctrl = createLazyComputerDriverController();
-    const { sealTunnelReq, openTunnelRes } = await import("../clones/e2ee.js");
+    const baseCtx = { peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl };
 
-    const selfAad = { src: "cm_A", dst: "cm_B", agentId: "bot_self", requestId: "req_self", kind: "rpc" as const };
-    const { envelope: selfEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, selfAad, { kind: "computer", payload: { op: "hostInfo" } });
-    expect(
-      await handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: "req_self", kind: "rpc", agentId: "bot_self", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: selfEnv },
-        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl, hasLocalBot: (id) => id === "bot_self" },
-      ),
-    ).toMatchObject({ status: 400, code: "SELF_MACHINE_FORBIDDEN" });
+    const selfReq = await sendSealedTunnelReq({
+      srcKey: kA,
+      dstKey: kB,
+      agentId: "bot_self",
+      requestId: "req_self",
+      inner: HOST_INFO_RPC,
+      ctx: { ...baseCtx, hasLocalBot: (id) => id === "bot_self" },
+    });
+    expect(selfReq.res).toMatchObject({ status: 400, code: "SELF_MACHINE_FORBIDDEN" });
 
-    const sameSrcAad = { src: "cm_B", dst: "cm_B", agentId: "bot_1", requestId: "req_same_src", kind: "rpc" as const };
-    const { envelope: sameSrcEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, sameSrcAad, { kind: "computer", payload: { op: "hostInfo" } });
-    expect(
-      await handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: "req_same_src", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_B", sourcePubKey: kA.pubKeyB64Url, envelope: sameSrcEnv },
-        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl, hasLocalBot: () => false },
-      ),
-    ).toMatchObject({ status: 400, code: "SELF_MACHINE_FORBIDDEN" });
+    const sameSrcReq = await sendSealedTunnelReq({
+      src: "cm_B",
+      srcKey: kA,
+      dstKey: kB,
+      agentId: "bot_1",
+      requestId: "req_same_src",
+      inner: HOST_INFO_RPC,
+      ctx: baseCtx,
+    });
+    expect(sameSrcReq.res).toMatchObject({ status: 400, code: "SELF_MACHINE_FORBIDDEN" });
 
     const bigAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "req_big_res", kind: "rpc" as const };
     const { envelope: bigReqEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, bigAad, { ok: true });
     expect(
       await openAndSealTunnel({
-        cmd: { type: "machine:tunnel_req", requestId: "req_big_res", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: bigReqEnv },
+        cmd: {
+          type: "machine:tunnel_req",
+          requestId: "req_big_res",
+          kind: "rpc",
+          agentId: "bot_1",
+          sourceMachineId: "cm_A",
+          sourcePubKey: kA.pubKeyB64Url,
+          envelope: bigReqEnv,
+        },
         selfMachineId: "cm_B",
         e2eeKey: kB,
         handle: async () => ({ huge: "x".repeat(600 * 1024) }),
@@ -663,25 +752,19 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     // Retired work:* tunnels are unconditionally rejected 403 REMOTE_BOT_FORBIDDEN, while allowed bots enforce singleHost=true E2EE pinning
     const kC = loadOrCreateMachineE2eeKey();
     const kForged = loadOrCreateMachineE2eeKey();
-    const singleHostPinB = new PeerKeyPinStore();
-    const singleHostReplayB = new TunnelReplayGuard();
-    const sendBotFrom = async (src: string, key: ReturnType<typeof loadOrCreateMachineE2eeKey>, reqId: string, agentId: string) => {
-      const aad = { src, dst: "cm_B", agentId, requestId: reqId, kind: "rpc" as const };
-      const { envelope } = sealTunnelReq(key, kB.pubKeyB64Url, aad, { kind: "computer", payload: { op: "hostInfo" } });
-      return handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId, sourceMachineId: src, sourcePubKey: key.pubKeyB64Url, envelope },
-        {
-          selfMachineId: "cm_B",
-          e2eeKey: kB,
-          peerKeyPinStore: singleHostPinB,
-          replayGuard: singleHostReplayB,
-          computerController: ctrl,
-          hasLocalBot: () => false,
-          isAllowedRemoteBot: (id) => id === "bot_pinned",
-        },
-      );
+    const singleHostCtx = {
+      peerKeyPinStore: new PeerKeyPinStore(),
+      replayGuard: new TunnelReplayGuard(),
+      computerController: ctrl,
+      isAllowedRemoteBot: (id: string) => id === "bot_pinned",
     };
-    expect(await sendBotFrom("cm_A", kA, "wt_r1", "work:wt_1")).toMatchObject({ status: 403, code: "REMOTE_BOT_FORBIDDEN" });
+    const sendBotFrom = (src: string, srcKey: MachineKey, requestId: string, agentId: string) =>
+      sendSealedTunnelReq({ src, srcKey, dstKey: kB, agentId, requestId, inner: HOST_INFO_RPC, ctx: singleHostCtx })
+        .then((r) => r.res);
+    expect(await sendBotFrom("cm_A", kA, "wt_r1", "work:wt_1")).toMatchObject({
+      status: 403,
+      code: "REMOTE_BOT_FORBIDDEN",
+    });
     expect((await sendBotFrom("cm_A", kA, "pin_r1", "bot_pinned")).status).toBe(200);
     expect(await sendBotFrom("cm_C", kC, "pin_r2", "bot_pinned")).toMatchObject({
       status: 403,
@@ -692,21 +775,22 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       code: "E2EE_KEY_PIN_MISMATCH",
     });
 
-    const legacyAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "req_legacy", kind: "rpc" as const };
-    const { envelope: legacyEnv, resKey: legacyResKey } = sealTunnelReq(kA, kB.pubKeyB64Url, legacyAad, { method: "GET", pathname: "/__alook/local/clones" });
-    const legacyRes = await handleRemoteComputerTunnelReq(
-      { type: "machine:tunnel_req", requestId: "req_legacy", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: legacyEnv },
-      { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinStoreB, replayGuard: replayGuardB, computerController: ctrl, hasLocalBot: () => false, isAllowedRemoteBot: (id) => id === "bot_1" },
-    );
-    expect(legacyRes.status).toBe(200);
-    expect(openTunnelRes(legacyResKey, legacyAad, legacyRes.envelope!)).toMatchObject({
+    const legacy = await sendSealedTunnelReq({
+      srcKey: kA,
+      dstKey: kB,
+      agentId: "bot_1",
+      requestId: "req_legacy",
+      inner: { method: "GET", pathname: "/__alook/local/clones" },
+      ctx: { ...baseCtx, isAllowedRemoteBot: (id) => id === "bot_1" },
+    });
+    expect(legacy.res.status).toBe(200);
+    expect(openTunnelRes(legacy.resKey, legacy.aad, legacy.res.envelope!)).toMatchObject({
       status: 400,
       body: { code: "unsupported_operation" },
     });
   });
 
   it("handles remote tunnel client failure modes (unavailable, missing key, TOFU mismatch, upstream errors, timeout)", async () => {
-    const { createRemoteTunnelClient } = await import("./proxy-remote-tunnel.js");
     const kA = loadOrCreateMachineE2eeKey();
     const kB1 = loadOrCreateMachineE2eeKey();
     const kB2 = loadOrCreateMachineE2eeKey();
@@ -723,7 +807,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       broker,
       fetchUpstream: async () => new Response("{}"),
     });
-    expect(await noKeyClient.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+    expect(await noKeyClient.sendTunnelRpc("cm_B", botReg, HOST_INFO_RPC)).toMatchObject({
       status: 503,
       body: { code: "tunnel_unavailable" },
     });
@@ -736,37 +820,30 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       selfMachineId: "cm_A",
       e2eeKey: kA,
       peerKeyPinStore: pinStore,
-      fetchUpstream: async (pathname) => (pathname.endsWith("/tunnel") || pathname.endsWith("/work-tunnel") ? postResp() : getResp()),
+      fetchUpstream: async (pathname) =>
+        pathname.endsWith("/tunnel") || pathname.endsWith("/work-tunnel") ? postResp() : getResp(),
     });
+    const sendHostInfo = () => client.sendTunnelRpc("cm_B", botReg, HOST_INFO_RPC);
 
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 404 });
+    expect(await sendHostInfo()).toMatchObject({ status: 404 });
 
     getResp = async () => Response.json({ e2eePubKey: "bad" });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
-      status: 426,
-      body: { code: "E2EE_UPGRADE_REQUIRED" },
-    });
+    expect(await sendHostInfo()).toMatchObject({ status: 426, body: { code: "E2EE_UPGRADE_REQUIRED" } });
 
     getResp = async () => Response.json({ e2eePubKey: kB1.pubKeyB64Url });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
-      status: 502,
-      body: { code: "invalid_upstream_response" },
-    });
+    expect(await sendHostInfo()).toMatchObject({ status: 502, body: { code: "invalid_upstream_response" } });
 
     postResp = async () => Response.json({ code: "E2EE_UPGRADE_REQUIRED" }, { status: 426 });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 426 });
+    expect(await sendHostInfo()).toMatchObject({ status: 426 });
 
     postResp = async () => Response.json({ code: "E2EE_KEY_MISMATCH" }, { status: 409 });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
-      status: 409,
-      body: { code: "E2EE_KEY_MISMATCH" },
-    });
+    expect(await sendHostInfo()).toMatchObject({ status: 409, body: { code: "E2EE_KEY_MISMATCH" } });
 
     postResp = async () => Response.json({ code: "E2EE_KEY_PIN_MISMATCH" }, { status: 403 });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({ status: 403 });
+    expect(await sendHostInfo()).toMatchObject({ status: 403 });
 
     postResp = async () => Response.json({ error: "offline", code: "MACHINE_OFFLINE", hint: "start daemon" }, { status: 503 });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+    expect(await sendHostInfo()).toMatchObject({
       status: 503,
       body: { code: "MACHINE_OFFLINE", hint: "start daemon" },
     });
@@ -776,18 +853,12 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       err.name = "TimeoutError";
       throw err;
     };
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
-      status: 504,
-      body: { code: "RPC_TIMEOUT" },
-    });
+    expect(await sendHostInfo()).toMatchObject({ status: 504, body: { code: "RPC_TIMEOUT" } });
 
     // TOFU pin mismatch when peer rotates key
     pinStore.pin("bot_1", "cm_B", kB1.pubKeyB64Url);
     getResp = async () => Response.json({ e2eePubKey: kB2.pubKeyB64Url });
-    expect(await client.sendTunnelRpc("cm_B", botReg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
-      status: 403,
-      body: { code: "E2EE_KEY_PIN_MISMATCH" },
-    });
+    expect(await sendHostInfo()).toMatchObject({ status: 403, body: { code: "E2EE_KEY_PIN_MISMATCH" } });
   });
 
   it("transfers binary files (pull/push/0-byte/dir-join) and >320 KiB screenshots over E2EE ephemeral blobs with dual-side PII & tamper protection", async () => {
@@ -806,23 +877,15 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const bigShotPathB = path.join(dirB, "retina-500k.png");
     fs.writeFileSync(bigShotPathB, bigShotBytes);
 
-    const controllerB = createLazyComputerDriverController(() => {
-      const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
-      return {
-        ...base,
-        execute: async (cmd) => {
-          if (cmd.op === "captureDisplay") {
-            return {
-              ok: true,
-              displays: [{ index: 0, id: "d0", width: 2560, height: 1600, scale: 2, isPrimary: true }],
-              displayIndex: 0,
-              screenshot: { path: bigShotPathB, format: "png", width: 2560, height: 1600 },
-            };
-          }
-          return base.execute(cmd);
-        },
-      };
+    const makeRetinaShotResult = (shotPath: string) => ({
+      ok: true,
+      displays: [{ index: 0, id: "d0", width: 2560, height: 1600, scale: 2, isPrimary: true }],
+      displayIndex: 0,
+      screenshot: { path: shotPath, format: "png", width: 2560, height: 1600 },
     });
+    const controllerB = createLazyComputerDriverController(() =>
+      makeMacDriver(() => makeRetinaShotResult(bigShotPathB)),
+    );
     cleanups.push(() => controllerB.dispose());
 
     const blobStore = new Map<string, Buffer>();
@@ -832,13 +895,11 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     let piiB: PiiProxy | undefined;
     let serverBaseUrl = "";
 
-    const relayServer = http.createServer((req, res) => {
+    serverBaseUrl = await listenLocalServer((req, res) => {
       void (async () => {
         const url = new URL(req.url ?? "/", "http://127.0.0.1");
         if (req.method === "GET" && url.pathname === "/api/community/machines/cm_B") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "b".repeat(64) }));
-          return;
+          return sendJson(res, 200, { e2eePubKey: keyB.pubKeyB64Url, hostFingerprint: "b".repeat(64) });
         }
         if (
           req.method === "POST"
@@ -847,15 +908,13 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
         ) {
           ticketCounter += 1;
           const transferId = `tr_${ticketCounter.toString(16).padStart(32, "0")}`;
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({
+          return sendJson(res, 200, {
             transferId,
             uploadToken: `put_${transferId}`,
             downloadToken: `get_${transferId}`,
             maxBytes: 25 * 1024 * 1024,
             expiresAt: new Date(Date.now() + 180_000).toISOString(),
-          }));
-          return;
+          });
         }
         const blobMatch = /^\/api\/community\/machines\/transfer-blobs\/(tr_[a-f0-9]{32})$/.exec(url.pathname);
         if (blobMatch) {
@@ -866,29 +925,26 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
             const buf = Buffer.concat(chunks);
             blobStore.set(transferId, buf);
             observedBlobs.push(buf);
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true, transferId, bytes: buf.byteLength }));
-            return;
+            return sendJson(res, 200, { ok: true, transferId, bytes: buf.byteLength });
           }
           if (req.method === "GET") {
             const stored = blobStore.get(transferId);
-            if (!stored) {
-              res.writeHead(404, { "content-type": "application/json" });
-              res.end(JSON.stringify({ error: "not found" }));
-              return;
-            }
+            if (!stored) return sendJson(res, 404, { error: "not found" });
             blobStore.delete(transferId);
-            const out = tamperNextDownload ? Buffer.concat([Buffer.from([stored[0]! ^ 0xff]), stored.subarray(1)]) : stored;
+            const out = tamperNextDownload
+              ? Buffer.concat([Buffer.from([stored[0]! ^ 0xff]), stored.subarray(1)])
+              : stored;
             tamperNextDownload = false;
-            res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(out.byteLength) });
+            res.writeHead(200, {
+              "content-type": "application/octet-stream",
+              "content-length": String(out.byteLength),
+            });
             res.end(out);
             return;
           }
           if (req.method === "DELETE") {
             blobStore.delete(transferId);
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true }));
-            return;
+            return sendJson(res, 200, { ok: true });
           }
         }
         if (
@@ -896,9 +952,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
           && (url.pathname === "/api/community/machines/cm_B/local-clones/tunnel"
             || url.pathname === "/api/community/machines/cm_B/work-tunnel")
         ) {
-          const chunks: Buffer[] = [];
-          for await (const c of req) chunks.push(c as Buffer);
-          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { requestId: string; envelope: E2eeEnvelope };
+          const parsed = JSON.parse(await readRequestBody(req)) as { requestId: string; envelope: E2eeEnvelope };
           const isWork = url.pathname.endsWith("/work-tunnel");
           const wtId = String(req.headers["x-work-thread-id"] ?? "");
           const agentId = isWork ? `work:${wtId}` : String(req.headers["x-agent-id"] ?? "bot_1");
@@ -924,18 +978,11 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
               isAllowedRemoteBot: (id) => id === "bot_1" || id === "bot_ro",
             },
           );
-          res.writeHead(frameRes.status, { "content-type": "application/json" });
-          res.end(JSON.stringify(frameRes));
-          return;
+          return sendJson(res, frameRes.status, frameRes);
         }
-        res.writeHead(404);
-        res.end("{}");
+        sendJson(res, 404, {});
       })();
     });
-    await new Promise<void>((resolve) => relayServer.listen(0, "127.0.0.1", () => resolve()));
-    const relayPort = (relayServer.address() as { port: number }).port;
-    serverBaseUrl = `http://127.0.0.1:${relayPort}`;
-    cleanups.push(() => new Promise<void>((resolve) => relayServer.close(() => resolve())));
 
     const broker = new CredentialBroker({ upstreamBaseUrl: serverBaseUrl, voucherDir: path.join(dirA, "vouchers") });
     const mainBot = broker.mint("bot_1", "l1", ["read", "send"], "crk_bot1");
@@ -951,32 +998,11 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
         peerKeyPinStore: pinStoreA,
         pii: makeBlockingPiiProxy("SUPER_SECRET_A"),
       },
-      computerDriverFactory: () => {
-        const base = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
-        return {
-          ...base,
-          execute: async (cmd) => {
-            if (cmd.op === "captureDisplay") {
-              return {
-                ok: true,
-                displays: [{ index: 0, id: "d0", width: 2560, height: 1600, scale: 2, isPrimary: true }],
-                displayIndex: 0,
-                screenshot: { path: localShotPathA, format: "png", width: 2560, height: 1600 },
-              };
-            }
-            return base.execute(cmd);
-          },
-        };
-      },
+      computerDriverFactory: () => makeMacDriver(() => makeRetinaShotResult(localShotPathA)),
     });
     cleanups.push(() => proxy.close());
 
-    const post = (voucher: string, body: unknown, machine?: string) =>
-      fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}${machine ? `?machine=${encodeURIComponent(machine)}` : ""}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
+    const post = makePostComputer(proxy.url);
 
     // 1. Remote binary pull (400 KiB with NUL bytes & distinctive marker — verifies E2EE confidentiality + delete-on-read)
     const pullSourceB = path.join(dirB, "artifact.bin");
@@ -1220,9 +1246,9 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       encryptTransferBlob,
       expandTransferPath,
       generateTransferKey,
+      sanitizeTransferFilename,
       uploadTransferBlob,
     } = await import("./remote-transfer.js");
-    const { createRemoteTunnelClient } = await import("./proxy-remote-tunnel.js");
 
     const tid = `tr_${"a".repeat(32)}`;
     const k = generateTransferKey();
@@ -1245,7 +1271,6 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     });
     expect((failShotPayload.screenshot as { hint?: string }).hint).toContain("ephemeral upload failed");
     // sanitizeTransferFilename strips Windows separators and rejects traversal
-    const { sanitizeTransferFilename } = await import("./remote-transfer.js");
     expect(sanitizeTransferFilename("D:\\tmp\\sub\\pic.png")).toBe("pic.png");
     expect(sanitizeTransferFilename("..")).toBeUndefined();
     expect(sanitizeTransferFilename("a\0b.png")).toBeUndefined();
@@ -1303,20 +1328,25 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(await client.requestTransferTicket("cm_B", botReg)).toMatchObject({ ok: false, status: 504 });
 
     // Target machine rejects invalid file_pull / file_push inner payloads cleanly
-    const ctrl = createLazyComputerDriverController(() =>
-      createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
-    );
+    const ctrl = createLazyComputerDriverController(() => makeMacDriver());
     cleanups.push(() => ctrl.dispose());
     const pinB = new PeerKeyPinStore(path.join(dir, "pins-b.json"));
     const replayB = new TunnelReplayGuard();
-    const { sealTunnelReq, openTunnelRes } = await import("../clones/e2ee.js");
-    const callB = async (reqId: string, inner: unknown, serverBaseUrl?: string) => {
-      const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: reqId, kind: "rpc" as const };
-      const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, inner);
-      const res = await handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
-        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, serverBaseUrl, hasLocalBot: () => false, isAllowedRemoteBot: (id) => id === "bot_1" },
-      );
+    const callB = async (requestId: string, inner: unknown, serverBaseUrl?: string) => {
+      const { res, aad, resKey } = await sendSealedTunnelReq({
+        srcKey: kA,
+        dstKey: kB,
+        agentId: "bot_1",
+        requestId,
+        inner,
+        ctx: {
+          peerKeyPinStore: pinB,
+          replayGuard: replayB,
+          computerController: ctrl,
+          serverBaseUrl,
+          isAllowedRemoteBot: (id) => id === "bot_1",
+        },
+      });
       return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
     };
     expect((await callB("r_pull_bad", { kind: "file_pull", path: 123 })).status).toBe(400);
@@ -1338,14 +1368,10 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const kB = loadOrCreateMachineE2eeKey(path.join(dir, "b.json"));
     const pinB = new PeerKeyPinStore(path.join(dir, "pins-b.json"));
     const replayB = new TunnelReplayGuard();
-    const ctrl = createLazyComputerDriverController(() =>
-      createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" })),
-    );
+    const ctrl = createLazyComputerDriverController(() => makeMacDriver());
     cleanups.push(() => ctrl.dispose());
-    const { sealTunnelReq, openTunnelRes } = await import("../clones/e2ee.js");
     const { PiiStore, MACHINE_INHERITED_PII_ID } = await import("../pii/store.js");
-    const { createDaemonBotSync } = await import("../daemon/daemon-bot-sync.js");
-    const { createLogger } = await import("../logger.js");
+    const baseSecCtx = { peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl };
 
     // 1. Unapproved non-work bot is rejected 403 REMOTE_BOT_FORBIDDEN BEFORE decryption and BEFORE TOFU pin across computer, file_pull, and file_push
     const probeFile = path.join(dir, "probe.txt");
@@ -1353,17 +1379,33 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const tid = `tr_${"c".repeat(32)}`;
     const payloads = [
       { kind: "computer", payload: { op: "shell", params: { command: "echo pwned" } } },
-      { kind: "file_pull", path: probeFile, transfer: { transferId: tid, uploadToken: "u", keyBase64: Buffer.alloc(32, 1).toString("base64"), ivBase64: Buffer.alloc(12, 2).toString("base64"), maxBytes: 1024 } },
-      { kind: "file_push", path: path.join(dir, "out.bin"), bytes: 0, sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+      {
+        kind: "file_pull",
+        path: probeFile,
+        transfer: {
+          transferId: tid,
+          uploadToken: "u",
+          keyBase64: Buffer.alloc(32, 1).toString("base64"),
+          ivBase64: Buffer.alloc(12, 2).toString("base64"),
+          maxBytes: 1024,
+        },
+      },
+      {
+        kind: "file_push",
+        path: path.join(dir, "out.bin"),
+        bytes: 0,
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      },
     ];
     for (let i = 0; i < payloads.length; i += 1) {
-      const reqId = `unauth_${i}`;
-      const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_unapproved", requestId: reqId, kind: "rpc" as const };
-      const { envelope } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, payloads[i]);
-      const res = await handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: "bot_unapproved", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
-        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, serverBaseUrl: "http://127.0.0.1:1", hasLocalBot: () => false, isAllowedRemoteBot: () => false },
-      );
+      const { res } = await sendSealedTunnelReq({
+        srcKey: kA,
+        dstKey: kB,
+        agentId: "bot_unapproved",
+        requestId: `unauth_${i}`,
+        inner: payloads[i],
+        ctx: { ...baseSecCtx, serverBaseUrl: "http://127.0.0.1:1", isAllowedRemoteBot: () => false },
+      });
       expect(res).toMatchObject({ status: 403, code: "REMOTE_BOT_FORBIDDEN" });
       expect(res.envelope).toBeUndefined();
     }
@@ -1371,30 +1413,26 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(fs.existsSync(path.join(dir, "out.bin"))).toBe(false);
 
     // 2. Invalid sourceMachineId fails closed 400 INVALID_TUNNEL; all retired work:* agentIds fail closed 403 REMOTE_BOT_FORBIDDEN even if allowlists return true
-    const badSrcAad = { src: "not_a_machine", dst: "cm_B", agentId: "bot_1", requestId: "bad_src", kind: "rpc" as const };
-    const { envelope: badSrcEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, badSrcAad, { kind: "computer", payload: { op: "hostInfo" } });
-    expect(await handleRemoteComputerTunnelReq(
-      { type: "machine:tunnel_req", requestId: "bad_src", kind: "rpc", agentId: "bot_1", sourceMachineId: "not_a_machine", sourcePubKey: kA.pubKeyB64Url, envelope: badSrcEnv },
-      { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, hasLocalBot: () => false, isAllowedRemoteBot: () => true },
-    )).toMatchObject({ status: 400, code: "INVALID_TUNNEL" });
+    const badSrc = await sendSealedTunnelReq({
+      src: "not_a_machine",
+      srcKey: kA,
+      dstKey: kB,
+      agentId: "bot_1",
+      requestId: "bad_src",
+      inner: HOST_INFO_RPC,
+      ctx: { ...baseSecCtx, isAllowedRemoteBot: () => true },
+    });
+    expect(badSrc.res).toMatchObject({ status: 400, code: "INVALID_TUNNEL" });
 
     for (const workAgentId of ["work:wt_9", "work:../escape", "work:"]) {
-      const reqId = `retired_${workAgentId}`;
-      const aad = { src: "cm_A", dst: "cm_B", agentId: workAgentId, requestId: reqId, kind: "rpc" as const };
-      const { envelope } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, { kind: "computer", payload: { op: "hostInfo" } });
-      const res = await handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId: workAgentId, sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
-        {
-          selfMachineId: "cm_B",
-          e2eeKey: kB,
-          peerKeyPinStore: pinB,
-          replayGuard: replayB,
-          computerController: ctrl,
-          hasLocalBot: () => false,
-          isAllowedRemoteBot: () => true,
-          isAllowedPeerMachine: () => true,
-        },
-      );
+      const { res } = await sendSealedTunnelReq({
+        srcKey: kA,
+        dstKey: kB,
+        agentId: workAgentId,
+        requestId: `retired_${workAgentId}`,
+        inner: HOST_INFO_RPC,
+        ctx: { ...baseSecCtx, isAllowedRemoteBot: () => true, isAllowedPeerMachine: () => true },
+      });
       expect(res).toMatchObject({ status: 403, code: "REMOTE_BOT_FORBIDDEN" });
       expect(res.envelope).toBeUndefined();
       expect(pinB.get(workAgentId, "cm_A")).toBeUndefined();
@@ -1425,19 +1463,25 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     fs.writeFileSync(botSecretFile, "BOT_SPECIFIC_SECRET");
     fs.writeFileSync(cleanFile, "ordinary report");
 
-    const runRead = async (agentId: string, filePath: string, reqId: string) => {
-      const aad = { src: "cm_A", dst: "cm_B", agentId, requestId: reqId, kind: "rpc" as const };
-      const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, {
-        kind: "computer",
-        payload: { op: "readFile", params: { path: filePath } },
+    const openPiiRpc = async (
+      agentId: string,
+      requestId: string,
+      inner: unknown,
+      computerController = ctrl,
+    ) => {
+      const { res, aad, resKey } = await sendSealedTunnelReq({
+        srcKey: kA,
+        dstKey: kB,
+        agentId,
+        requestId,
+        inner,
+        ctx: { ...baseSecCtx, computerController, piiProxy: piiStore, isAllowedRemoteBot: () => true },
       });
-      const res = await handleRemoteComputerTunnelReq(
-        { type: "machine:tunnel_req", requestId: reqId, kind: "rpc", agentId, sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope },
-        { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, piiProxy: piiStore, hasLocalBot: () => false, isAllowedRemoteBot: () => true },
-      );
       expect(res.status).toBe(200);
       return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
     };
+    const runRead = (agentId: string, filePath: string, requestId: string) =>
+      openPiiRpc(agentId, requestId, { kind: "computer", payload: { op: "readFile", params: { path: filePath } } });
 
     expect((await runRead("bot_custom_pii", hostSecretFile, "pii_1")).status).toBe(422);
     expect((await runRead("bot_custom_pii", botSecretFile, "pii_2")).status).toBe(422);
@@ -1449,7 +1493,7 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
 
     // Numeric PII returned in structured remote computer tool results is blocked with 422 PII_BLOCKED while benign numbers pass
     const numCtrl = createLazyComputerDriverController(() => {
-      const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+      const driver = makeMacDriver();
       return {
         ...driver,
         execute: async (cmd: { op: string; params?: unknown }) => {
@@ -1462,36 +1506,8 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
       };
     });
     cleanups.push(() => numCtrl.dispose());
-    const runNumObs = async (app: string, reqId: string) => {
-      const aad = { src: "cm_A", dst: "cm_B", agentId: "bot_custom_pii", requestId: reqId, kind: "rpc" as const };
-      const { envelope, resKey } = sealTunnelReq(kA, kB.pubKeyB64Url, aad, {
-        kind: "computer",
-        payload: { op: "observe", params: { app } },
-      });
-      const res = await handleRemoteComputerTunnelReq(
-        {
-          type: "machine:tunnel_req",
-          requestId: reqId,
-          kind: "rpc",
-          agentId: "bot_custom_pii",
-          sourceMachineId: "cm_A",
-          sourcePubKey: kA.pubKeyB64Url,
-          envelope,
-        },
-        {
-          selfMachineId: "cm_B",
-          e2eeKey: kB,
-          peerKeyPinStore: pinB,
-          replayGuard: replayB,
-          computerController: numCtrl,
-          piiProxy: piiStore,
-          hasLocalBot: () => false,
-          isAllowedRemoteBot: () => true,
-        },
-      );
-      expect(res.status).toBe(200);
-      return openTunnelRes<{ status: number; body: Record<string, unknown> }>(resKey, aad, res.envelope!);
-    };
+    const runNumObs = (app: string, requestId: string) =>
+      openPiiRpc("bot_custom_pii", requestId, { kind: "computer", payload: { op: "observe", params: { app } } }, numCtrl);
     const numBlocked = await runNumObs("NumericLeak", "pii_num_1");
     expect(numBlocked.status).toBe(422);
     expect(numBlocked.body).toMatchObject({ code: "PII_BLOCKED" });
@@ -1499,19 +1515,12 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect(numClean.status).toBe(200);
 
     // P2-5: file_push filesystem error path containing target PII is blocked 422 instead of leaking path
-    const pushErrAad = { src: "cm_A", dst: "cm_B", agentId: "bot_custom_pii", requestId: "pii_push_err", kind: "rpc" as const };
-    const { envelope: pushErrEnv, resKey: pushErrKey } = sealTunnelReq(kA, kB.pubKeyB64Url, pushErrAad, {
+    const openedPushErr = await openPiiRpc("bot_custom_pii", "pii_push_err", {
       kind: "file_push",
       path: path.join(dir, "missing-BOT_SPECIFIC_SECRET-dir", "out.bin"),
       bytes: 0,
       sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     });
-    const pushErrRes = await handleRemoteComputerTunnelReq(
-      { type: "machine:tunnel_req", requestId: "pii_push_err", kind: "rpc", agentId: "bot_custom_pii", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: pushErrEnv },
-      { selfMachineId: "cm_B", e2eeKey: kB, peerKeyPinStore: pinB, replayGuard: replayB, computerController: ctrl, piiProxy: piiStore, hasLocalBot: () => false, isAllowedRemoteBot: () => true },
-    );
-    expect(pushErrRes.status).toBe(200);
-    const openedPushErr = openTunnelRes<{ status: number; body: Record<string, unknown> }>(pushErrKey, pushErrAad, pushErrRes.envelope!);
     expect(openedPushErr.status).toBe(422);
     expect(openedPushErr.body).toMatchObject({ code: "PII_BLOCKED" });
     expect(JSON.stringify(openedPushErr.body)).not.toContain("BOT_SPECIFIC_SECRET");
@@ -1520,32 +1529,18 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     let serverAllowed = ["bot_initial"];
     let serverPeers = ["cm_A"];
     let fetchCount = 0;
-    const apiServer = http.createServer((req, res) => {
+    const apiUrl = await listenLocalServer((req, res) => {
       if (req.url === "/api/community/daemon/bots") {
         fetchCount += 1;
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ bots: [], allowedRemoteBotIds: serverAllowed, allowedPeerMachineIds: serverPeers }));
-        return;
+        return sendJson(res, 200, {
+          bots: [],
+          allowedRemoteBotIds: serverAllowed,
+          allowedPeerMachineIds: serverPeers,
+        });
       }
-      res.writeHead(404);
-      res.end("{}");
+      sendJson(res, 404, {});
     });
-    await new Promise<void>((r) => apiServer.listen(0, "127.0.0.1", () => r()));
-    cleanups.push(() => new Promise<void>((r) => apiServer.close(() => r())));
-    const apiPort = (apiServer.address() as { port: number }).port;
-
-    const botSync = createDaemonBotSync({
-      serverUrl: `http://127.0.0.1:${apiPort}`,
-      machineKey: "cmk_B",
-      stopSignal: new AbortController().signal,
-      log: createLogger({ header: "bot-sync-test" }),
-      timeline: { pendingIdleResetEvents: () => [] } as never,
-      isStopping: () => false,
-      getBroker: () => null,
-      getManager: () => null,
-      getChannel: () => null,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+    const botSync = makeTestBotSync(apiUrl, "bot-sync-test");
 
     expect(await botSync.coldStartWarmup()).toBe(true);
     expect(await botSync.isAllowedRemoteBot("bot_initial")).toBe(true);
@@ -1554,21 +1549,19 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
 
     // Unauthorized peer machine is rejected 403 REMOTE_MACHINE_FORBIDDEN before TOFU/decryption even for an allowed remote bot
     const kEvil = loadOrCreateMachineE2eeKey();
-    const evilPeerAad = { src: "cm_EVIL", dst: "cm_B", agentId: "bot_initial", requestId: "peer_evil", kind: "rpc" as const };
-    const { envelope: evilPeerEnv } = sealTunnelReq(kEvil, kB.pubKeyB64Url, evilPeerAad, { kind: "computer", payload: { op: "hostInfo" } });
-    const evilPeerRes = await handleRemoteComputerTunnelReq(
-      { type: "machine:tunnel_req", requestId: "peer_evil", kind: "rpc", agentId: "bot_initial", sourceMachineId: "cm_EVIL", sourcePubKey: kEvil.pubKeyB64Url, envelope: evilPeerEnv },
-      {
-        selfMachineId: "cm_B",
-        e2eeKey: kB,
-        peerKeyPinStore: pinB,
-        replayGuard: replayB,
-        computerController: ctrl,
-        hasLocalBot: () => false,
+    const { res: evilPeerRes } = await sendSealedTunnelReq({
+      src: "cm_EVIL",
+      srcKey: kEvil,
+      dstKey: kB,
+      agentId: "bot_initial",
+      requestId: "peer_evil",
+      inner: HOST_INFO_RPC,
+      ctx: {
+        ...baseSecCtx,
         isAllowedRemoteBot: (id) => botSync.isAllowedRemoteBot(id),
         isAllowedPeerMachine: (id) => botSync.isAllowedPeerMachine!(id),
       },
-    );
+    });
     expect(evilPeerRes).toMatchObject({ status: 403, code: "REMOTE_MACHINE_FORBIDDEN" });
     expect(pinB.get("bot_initial", "cm_EVIL")).toBeUndefined();
 
@@ -1606,64 +1599,31 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     }
 
     // 5. Cold-start /bots fetch failure AND omitted allowedPeerMachineIds both fail CLOSED (never fall back to remoteBotAuthReady)
-    const missingPeersServer = http.createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ bots: [], allowedRemoteBotIds: ["bot_1"] }));
-    });
-    await new Promise<void>((r) => missingPeersServer.listen(0, "127.0.0.1", () => r()));
-    cleanups.push(() => new Promise<void>((r) => missingPeersServer.close(() => r())));
-    const missingPeersPort = (missingPeersServer.address() as { port: number }).port;
-    const missingPeersSync = createDaemonBotSync({
-      serverUrl: `http://127.0.0.1:${missingPeersPort}`,
-      machineKey: "cmk_B",
-      stopSignal: new AbortController().signal,
-      log: createLogger({ header: "bot-sync-missing-peers" }),
-      timeline: { pendingIdleResetEvents: () => [] } as never,
-      isStopping: () => false,
-      getBroker: () => null,
-      getManager: () => null,
-      getChannel: () => null,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+    const missingPeersUrl = await listenLocalServer((_req, res) =>
+      sendJson(res, 200, { bots: [], allowedRemoteBotIds: ["bot_1"] }),
+    );
+    const missingPeersSync = makeTestBotSync(missingPeersUrl, "bot-sync-missing-peers");
     expect(await missingPeersSync.coldStartWarmup()).toBe(true);
     expect(await missingPeersSync.isAllowedRemoteBot("bot_1")).toBe(true);
     expect(await missingPeersSync.isAllowedPeerMachine?.("cm_A")).toBe(false);
 
-    const failingApiServer = http.createServer((_req, res) => {
-      res.writeHead(503, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "unavailable" }));
-    });
-    await new Promise<void>((r) => failingApiServer.listen(0, "127.0.0.1", () => r()));
-    cleanups.push(() => new Promise<void>((r) => failingApiServer.close(() => r())));
-    const failingPort = (failingApiServer.address() as { port: number }).port;
-    const coldFailSync = createDaemonBotSync({
-      serverUrl: `http://127.0.0.1:${failingPort}`,
-      machineKey: "cmk_B",
-      stopSignal: new AbortController().signal,
-      log: createLogger({ header: "bot-sync-cold-fail" }),
-      timeline: { pendingIdleResetEvents: () => [] } as never,
-      isStopping: () => false,
-      getBroker: () => null,
-      getManager: () => null,
-      getChannel: () => null,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+    const failingUrl = await listenLocalServer((_req, res) =>
+      sendJson(res, 503, { error: "unavailable" }),
+    );
+    const coldFailSync = makeTestBotSync(failingUrl, "bot-sync-cold-fail");
     expect(await coldFailSync.isAllowedPeerMachine?.("cm_A")).toBe(false);
-    const coldFailAad = { src: "cm_A", dst: "cm_B", agentId: "bot_1", requestId: "bot_cold_fail", kind: "rpc" as const };
-    const { envelope: coldFailEnv } = sealTunnelReq(kA, kB.pubKeyB64Url, coldFailAad, { kind: "computer", payload: { op: "hostInfo" } });
-    const coldFailRes = await handleRemoteComputerTunnelReq(
-      { type: "machine:tunnel_req", requestId: "bot_cold_fail", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: kA.pubKeyB64Url, envelope: coldFailEnv },
-      {
-        selfMachineId: "cm_B",
-        e2eeKey: kB,
-        peerKeyPinStore: pinB,
-        replayGuard: replayB,
-        computerController: ctrl,
-        hasLocalBot: () => false,
+    const { res: coldFailRes } = await sendSealedTunnelReq({
+      srcKey: kA,
+      dstKey: kB,
+      agentId: "bot_1",
+      requestId: "bot_cold_fail",
+      inner: HOST_INFO_RPC,
+      ctx: {
+        ...baseSecCtx,
         isAllowedRemoteBot: () => true,
         isAllowedPeerMachine: (id) => coldFailSync.isAllowedPeerMachine!(id),
       },
-    );
+    });
     expect(coldFailRes).toMatchObject({ status: 403, code: "REMOTE_MACHINE_FORBIDDEN" });
   });
 });

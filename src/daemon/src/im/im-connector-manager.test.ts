@@ -9,6 +9,78 @@ import { decryptIlinkMedia, encryptIlinkMedia, parseIlinkAesKey } from "./wechat
 
 const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+const makeTextMsg = (id: string, from: string, ctx: string, text: string, ts = 1764330000000) => ({
+  message_id: id,
+  from_user_id: from,
+  message_type: 1,
+  context_token: ctx,
+  create_time_ms: ts,
+  item_list: [{ type: 1, text_item: { text } }],
+});
+
+const makeTrigger = (overrides: {
+  triggerId: string;
+  botId?: string;
+  provider?: "wechat" | "gmail";
+  name?: string;
+  accessPolicy?: "allowlist" | "anyone";
+  allowedSenders?: string[];
+  instruction?: string;
+}) => ({
+  botId: "bot_1",
+  provider: "wechat" as const,
+  name: "My WeChat",
+  enabled: true,
+  accessPolicy: "allowlist" as const,
+  allowedSenders: [] as string[],
+  instruction: "",
+  ...overrides,
+});
+
+function createIlinkFetch(opts: {
+  qrCode: string;
+  qrImg?: string;
+  onQrStatus?: (call: number) => Response | Promise<Response>;
+  confirmed?: Record<string, unknown>;
+  onGetUpdates: (call: number, init?: RequestInit) => Response | Promise<Response>;
+  onSendMessage?: (call: number, body: any) => Response | Promise<Response>;
+  onOther?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
+  onRequest?: (url: string, init?: RequestInit) => void;
+}) {
+  let qrCalls = 0;
+  let pollCalls = 0;
+  let sendCalls = 0;
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    opts.onRequest?.(url, init);
+    if (url.includes("/ilink/bot/get_bot_qrcode")) {
+      return jsonRes({
+        qrcode: opts.qrCode,
+        qrcode_img_content: opts.qrImg ?? `https://ilinkai.weixin.qq.com/qr/${opts.qrCode}`,
+      });
+    }
+    if (url.includes("/ilink/bot/get_qrcode_status")) {
+      qrCalls += 1;
+      if (opts.onQrStatus) return opts.onQrStatus(qrCalls);
+      return jsonRes({
+        status: "confirmed",
+        baseurl: "https://ilinkai.weixin.qq.com",
+        ...opts.confirmed,
+      });
+    }
+    if (url.includes("/ilink/bot/getupdates")) {
+      pollCalls += 1;
+      return opts.onGetUpdates(pollCalls, init);
+    }
+    if (url.includes("/ilink/bot/sendmessage") && opts.onSendMessage) {
+      sendCalls += 1;
+      return opts.onSendMessage(sendCalls, JSON.parse(String(init?.body)));
+    }
+    const extra = await opts.onOther?.(url, init);
+    return extra ?? new Response(`not found ${url}`, { status: 404 });
+  }) as typeof fetch;
+}
+
 describe("ImConnectorManager + WeChatIlinkAdapter", () => {
   let rootDir: string;
   let activeManagers: ImConnectorManager[];
@@ -23,18 +95,13 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     rmSync(rootDir, { recursive: true, force: true });
   });
 
-  async function startWechatTrigger(opts: {
-    triggerId: string;
-    requestId: string;
-    name?: string;
-    accessPolicy?: "allowlist" | "anyone";
-    allowedSenders?: string[];
-    instruction?: string;
-    fetchImpl: typeof fetch;
+  function createTestManager(opts: {
+    fetchImpl?: typeof fetch;
     onDeliverImEvent?: (botId: string, line: string) => Promise<void>;
     pollTimeoutMs?: number;
     inboundRetryDelayMs?: number;
-  }) {
+    disableEmailBackgroundLoop?: boolean;
+  } = {}) {
     const statuses: ImStatusFrame[] = [];
     const delivered: Array<{ botId: string; line: string }> = [];
     const reports: DaemonImDeliveryReport[] = [];
@@ -47,93 +114,84 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
       onReportDelivery: async (report) => {
         reports.push(report);
       },
-      fetchImpl: opts.fetchImpl,
+      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
       qrPollIntervalMs: 5,
       ...(opts.pollTimeoutMs !== undefined ? { pollTimeoutMs: opts.pollTimeoutMs } : {}),
       ...(opts.inboundRetryDelayMs !== undefined ? { inboundRetryDelayMs: opts.inboundRetryDelayMs } : {}),
+      ...(opts.disableEmailBackgroundLoop ? { disableEmailBackgroundLoop: true } : {}),
     });
     activeManagers.push(manager);
-    manager.syncTriggers([
-      {
+    return { manager, statuses, delivered, reports };
+  }
+
+  async function startWechatTrigger(opts: {
+    triggerId: string;
+    requestId: string;
+    name?: string;
+    accessPolicy?: "allowlist" | "anyone";
+    allowedSenders?: string[];
+    instruction?: string;
+    fetchImpl: typeof fetch;
+    onDeliverImEvent?: (botId: string, line: string) => Promise<void>;
+    pollTimeoutMs?: number;
+    inboundRetryDelayMs?: number;
+  }) {
+    const ctx = createTestManager(opts);
+    ctx.manager.syncTriggers([
+      makeTrigger({
         triggerId: opts.triggerId,
-        botId: "bot_1",
-        provider: "wechat",
         name: opts.name ?? "My WeChat",
-        enabled: true,
         accessPolicy: opts.accessPolicy ?? "anyone",
         allowedSenders: opts.allowedSenders ?? [],
         instruction: opts.instruction ?? "",
-      },
+      }),
     ]);
-    await manager.handleCommand({
+    await ctx.manager.handleCommand({
       type: "im:qr_start",
       requestId: opts.requestId,
       botId: "bot_1",
       triggerId: opts.triggerId,
       provider: "wechat",
     });
-    return { manager, statuses, delivered, reports };
+    return ctx;
   }
 
   it("runs QR login -> 0600 credential save -> getupdates inbound allow/block -> local ext_wx reply -> -14 session_expired", async () => {
-    let qrStatusCalls = 0;
-    let pollCalls = 0;
     const sentMessages: unknown[] = [];
-
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes("/ilink/bot/get_bot_qrcode")) {
-        return jsonRes({ qrcode: "qr_sess_1", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/abc" });
-      }
-      if (url.includes("/ilink/bot/get_qrcode_status")) {
-        qrStatusCalls += 1;
-        if (qrStatusCalls === 1) return jsonRes({ status: "scaned" });
-        return jsonRes({
-          status: "confirmed",
-          bot_token: "wx_secret_token_999",
-          ilink_bot_id: "mybot@im.bot",
-          baseurl: "https://ilinkai.weixin.qq.com",
-        });
-      }
-      if (url.includes("/ilink/bot/getupdates")) {
-        pollCalls += 1;
-        if (pollCalls === 1) {
+    const fetchImpl = createIlinkFetch({
+      qrCode: "qr_sess_1",
+      onQrStatus: (call) =>
+        call === 1
+          ? jsonRes({ status: "scaned" })
+          : jsonRes({
+            status: "confirmed",
+            bot_token: "wx_secret_token_999",
+            ilink_bot_id: "mybot@im.bot",
+            baseurl: "https://ilinkai.weixin.qq.com",
+          }),
+      onGetUpdates: async (call) => {
+        if (call === 1) {
           return jsonRes({
             ret: 0,
             get_updates_buf: "cursor_1",
             msgs: [
-              {
-                message_id: "m_blocked",
-                from_user_id: "stranger_wx",
-                message_type: 1,
-                context_token: "ctx_stranger",
-                create_time_ms: 1764330000000,
-                item_list: [{ type: 1, text_item: { text: "who is this" } }],
-              },
-              {
-                message_id: "m_allowed",
-                from_user_id: "gus_wx",
-                message_type: 1,
-                context_token: "ctx_secret_gus_1",
-                create_time_ms: 1764330005000,
-                item_list: [{ type: 1, text_item: { text: "deploy status?" } }],
-              },
+              makeTextMsg("m_blocked", "stranger_wx", "ctx_stranger", "who is this", 1764330000000),
+              makeTextMsg("m_allowed", "gus_wx", "ctx_secret_gus_1", "deploy status?", 1764330005000),
             ],
           });
         }
-        if (pollCalls === 2) {
+        if (call === 2) {
           // Wait briefly before returning session expired so sendExternalReply can run first.
           await new Promise((r) => setTimeout(r, 80));
           return jsonRes({ errcode: -14, errmsg: "session expired" });
         }
         return jsonRes({ ret: 0, get_updates_buf: "cursor_1", msgs: [] });
-      }
-      if (url.includes("/ilink/bot/sendmessage")) {
-        sentMessages.push(JSON.parse(String(init?.body)));
+      },
+      onSendMessage: (_call, body) => {
+        sentMessages.push(body);
         return jsonRes({ ret: 0 });
-      }
-      return new Response("not found", { status: 404 });
-    }) as typeof fetch;
+      },
+    });
 
     const { manager, statuses, delivered, reports } = await startWechatTrigger({
       triggerId: "bwh_wx_1",
@@ -161,11 +219,13 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(inboundLine).not.toContain("ctx_secret_gus_1");
     expect(inboundLine).not.toContain("wx_secret_token_999");
     const parsedInbound = JSON.parse(inboundLine);
-    expect(parsedInbound.kind).toBe("im");
-    expect(parsedInbound.platform).toBe("wechat");
+    expect(parsedInbound).toMatchObject({
+      kind: "im",
+      platform: "wechat",
+      sender: { id: "gus_wx", name: "gus_wx" },
+      text: "deploy status?",
+    });
     expect(parsedInbound.ref).toMatch(/^ext_wx_/);
-    expect(parsedInbound.sender).toEqual({ id: "gus_wx", name: "gus_wx" });
-    expect(parsedInbound.text).toBe("deploy status?");
 
     // Verify stranger was blocked and reported to History.
     expect(reports.some((r) => r.status === "blocked" && r.senderId === "stranger_wx")).toBe(true);
@@ -175,8 +235,10 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     const reply = await manager.sendExternalReply("bot_1", parsedInbound.ref, "All green!");
     expect(reply.ok).toBe(true);
     expect(sentMessages).toHaveLength(1);
-    expect((sentMessages[0] as any).msg.to_user_id).toBe("gus_wx");
-    expect((sentMessages[0] as any).msg.context_token).toBe("ctx_secret_gus_1");
+    expect((sentMessages[0] as any).msg).toMatchObject({
+      to_user_id: "gus_wx",
+      context_token: "ctx_secret_gus_1",
+    });
     expect((sentMessages[0] as any).msg.item_list[0].text_item.text).toBe("All green!");
 
     // Wait for -14 session_expired status emission.
@@ -190,53 +252,24 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
   });
 
   it("persists ilink_user_id from QR confirm and auto-allows the scanner even in allowlist mode", async () => {
-    let pollCalls = 0;
-
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/ilink/bot/get_bot_qrcode")) {
-        return jsonRes({ qrcode: "qr_owner_1", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/owner" });
-      }
-      if (url.includes("/ilink/bot/get_qrcode_status")) {
-        return jsonRes({
-          status: "confirmed",
-          bot_token: "wx_owner_token_1",
-          ilink_bot_id: "ownerbot@im.bot",
-          ilink_user_id: "scanner_gus_wx",
-          baseurl: "https://ilinkai.weixin.qq.com",
-        });
-      }
-      if (url.includes("/ilink/bot/getupdates")) {
-        pollCalls += 1;
-        if (pollCalls === 1) {
+    const fetchImpl = createIlinkFetch({
+      qrCode: "qr_owner_1",
+      confirmed: { bot_token: "wx_owner_token_1", ilink_bot_id: "ownerbot@im.bot", ilink_user_id: "scanner_gus_wx" },
+      onGetUpdates: async (call) => {
+        if (call === 1) {
           return jsonRes({
             ret: 0,
             get_updates_buf: "cursor_owner_1",
             msgs: [
-              {
-                message_id: "m_scanner",
-                from_user_id: "scanner_gus_wx",
-                message_type: 1,
-                context_token: "ctx_scanner_1",
-                create_time_ms: 1764330010000,
-                item_list: [{ type: 1, text_item: { text: "hello from scanner" } }],
-              },
-              {
-                message_id: "m_other",
-                from_user_id: "other_stranger_wx",
-                message_type: 1,
-                context_token: "ctx_other_1",
-                create_time_ms: 1764330011000,
-                item_list: [{ type: 1, text_item: { text: "hello from stranger" } }],
-              },
+              makeTextMsg("m_scanner", "scanner_gus_wx", "ctx_scanner_1", "hello from scanner", 1764330010000),
+              makeTextMsg("m_other", "other_stranger_wx", "ctx_other_1", "hello from stranger", 1764330011000),
             ],
           });
         }
         await new Promise((r) => setTimeout(r, 120));
         return jsonRes({ ret: 0, get_updates_buf: "cursor_owner_1", msgs: [] });
-      }
-      return new Response("not found", { status: 404 });
-    }) as typeof fetch;
+      },
+    });
 
     const { delivered, reports } = await startWechatTrigger({
       triggerId: "bwh_wx_owner",
@@ -267,28 +300,15 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(parseIlinkAesKey(Buffer.from(inboundKey.toString("hex"), "utf8").toString("base64"))).toEqual(inboundKey);
     expect(parseIlinkAesKey(inboundKey.toString("hex"))).toEqual(inboundKey);
 
-    let pollCalls = 0;
     const uploadedCiphertexts: Array<{ url: string; bytes: Buffer; aeskeyHex: string; mediaType: number }> = [];
     const uploadMetaByFileKey = new Map<string, { aeskeyHex: string; mediaType: number }>();
     const sentPayloads: any[] = [];
 
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes("/ilink/bot/get_bot_qrcode")) {
-        return jsonRes({ qrcode: "qr_media", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/m" });
-      }
-      if (url.includes("/ilink/bot/get_qrcode_status")) {
-        return jsonRes({
-          status: "confirmed",
-          bot_token: "wx_media_tok",
-          ilink_bot_id: "media@im.bot",
-          ilink_user_id: "gus_wx",
-          baseurl: "https://ilinkai.weixin.qq.com",
-        });
-      }
-      if (url.includes("/ilink/bot/getupdates")) {
-        pollCalls += 1;
-        if (pollCalls === 1) {
+    const fetchImpl = createIlinkFetch({
+      qrCode: "qr_media",
+      confirmed: { bot_token: "wx_media_tok", ilink_bot_id: "media@im.bot", ilink_user_id: "gus_wx" },
+      onGetUpdates: async (call) => {
+        if (call === 1) {
           return jsonRes({
             ret: 0,
             get_updates_buf: "cur_media_1",
@@ -302,9 +322,7 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
                 item_list: [
                   {
                     type: 2,
-                    image_item: {
-                      media: { encrypt_query_param: "enc_img_1", aes_key: inboundKey.toString("base64") },
-                    },
+                    image_item: { media: { encrypt_query_param: "enc_img_1", aes_key: inboundKey.toString("base64") } },
                   },
                   {
                     type: 4,
@@ -323,34 +341,36 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
         }
         await new Promise((r) => setTimeout(r, 120));
         return jsonRes({ ret: 0, get_updates_buf: "cur_media_1", msgs: [] });
-      }
-      if (url.includes("/c2c/download?encrypted_query_param=enc_img_1")) {
-        return new Response(new Uint8Array(inboundPhotoCipher), { status: 200 });
-      }
-      if (url.includes("/c2c/download?encrypted_query_param=enc_pdf_1")) {
-        return new Response(new Uint8Array(inboundPdfCipher), { status: 200 });
-      }
-      if (url.includes("/ilink/bot/getuploadurl")) {
-        const body = JSON.parse(String(init?.body)) as { aeskey: string; media_type: number; filekey: string };
-        uploadMetaByFileKey.set(body.filekey, { aeskeyHex: body.aeskey, mediaType: body.media_type });
-        return jsonRes({ ret: 0, upload_param: `up_param_${body.media_type}` });
-      }
-      if (url.includes("/c2c/upload?")) {
-        const bytes = Buffer.from(init?.body as Uint8Array);
-        const filekey = new URL(url).searchParams.get("filekey") ?? "";
-        const meta = uploadMetaByFileKey.get(filekey)!;
-        uploadedCiphertexts.push({ url, bytes, aeskeyHex: meta.aeskeyHex, mediaType: meta.mediaType });
-        return new Response("ok", {
-          status: 200,
-          headers: { "x-encrypted-param": meta.mediaType === 1 ? "dl_param_1" : "dl_param_2" },
-        });
-      }
-      if (url.includes("/ilink/bot/sendmessage")) {
-        sentPayloads.push(JSON.parse(String(init?.body)));
+      },
+      onSendMessage: (_call, body) => {
+        sentPayloads.push(body);
         return jsonRes({ ret: 0 });
-      }
-      return new Response(`unexpected ${url}`, { status: 404 });
-    }) as typeof fetch;
+      },
+      onOther: (url, init) => {
+        if (url.includes("/c2c/download?encrypted_query_param=enc_img_1")) {
+          return new Response(new Uint8Array(inboundPhotoCipher), { status: 200 });
+        }
+        if (url.includes("/c2c/download?encrypted_query_param=enc_pdf_1")) {
+          return new Response(new Uint8Array(inboundPdfCipher), { status: 200 });
+        }
+        if (url.includes("/ilink/bot/getuploadurl")) {
+          const body = JSON.parse(String(init?.body)) as { aeskey: string; media_type: number; filekey: string };
+          uploadMetaByFileKey.set(body.filekey, { aeskeyHex: body.aeskey, mediaType: body.media_type });
+          return jsonRes({ ret: 0, upload_param: `up_param_${body.media_type}` });
+        }
+        if (url.includes("/c2c/upload?")) {
+          const bytes = Buffer.from(init?.body as Uint8Array);
+          const filekey = new URL(url).searchParams.get("filekey") ?? "";
+          const meta = uploadMetaByFileKey.get(filekey)!;
+          uploadedCiphertexts.push({ url, bytes, aeskeyHex: meta.aeskeyHex, mediaType: meta.mediaType });
+          return new Response("ok", {
+            status: 200,
+            headers: { "x-encrypted-param": meta.mediaType === 1 ? "dl_param_1" : "dl_param_2" },
+          });
+        }
+        return undefined;
+      },
+    });
 
     const { manager, delivered } = await startWechatTrigger({
       triggerId: "bwh_wx_media",
@@ -395,12 +415,8 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(uploadedCiphertexts).toHaveLength(2);
     const pngUpload = uploadedCiphertexts.find((u) => u.mediaType === 1)!;
     const pdfUpload = uploadedCiphertexts.find((u) => u.mediaType === 3)!;
-    expect(
-      decryptIlinkMedia(pngUpload.bytes, Buffer.from(pngUpload.aeskeyHex, "hex")),
-    ).toEqual(Buffer.from(outPng));
-    expect(
-      decryptIlinkMedia(pdfUpload.bytes, Buffer.from(pdfUpload.aeskeyHex, "hex")),
-    ).toEqual(Buffer.from(outPdf));
+    expect(decryptIlinkMedia(pngUpload.bytes, Buffer.from(pngUpload.aeskeyHex, "hex"))).toEqual(Buffer.from(outPng));
+    expect(decryptIlinkMedia(pdfUpload.bytes, Buffer.from(pdfUpload.aeskeyHex, "hex"))).toEqual(Buffer.from(outPdf));
 
     // Verify 3 sendmessage calls: text item (type 1), image_item (type 2), file_item (type 4).
     expect(sentPayloads).toHaveLength(3);
@@ -415,10 +431,7 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
   it("sends Hermes-aligned iLink headers, follows scaned_but_redirect, defers cursor on delivery failure, deduplicates, and chunks/retries outbound sends", async () => {
     const delivered: Array<{ botId: string; line: string }> = [];
     const seenHeaders: Array<{ url: string; headers: Record<string, string>; body?: any }> = [];
-    let qrCalls = 0;
-    let pollCalls = 0;
     let deliveryAttempts = 0;
-    let sendCalls = 0;
     const sentPayloads: any[] = [];
 
     const quotedMsg = {
@@ -434,37 +447,32 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
       ],
     };
 
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      seenHeaders.push({
-        url,
-        headers: (init?.headers ?? {}) as Record<string, string>,
-        body: init?.body && typeof init.body === "string" ? JSON.parse(init.body) : undefined,
-      });
-
-      if (url.includes("/ilink/bot/get_bot_qrcode")) {
-        return jsonRes({ qrcode: "qr_redir_1", qrcode_img_content: "https://liteapp.weixin.qq.com/q/test" });
-      }
-      if (url.includes("/ilink/bot/get_qrcode_status")) {
-        qrCalls += 1;
-        if (qrCalls === 1) {
-          return jsonRes({ status: "scaned_but_redirect", redirect_host: "sz-ilink.weixin.qq.com" });
-        }
-        return jsonRes({
-          status: "confirmed",
-          bot_token: "wx_redir_tok",
-          ilink_bot_id: "bot_redir@im.bot",
-          ilink_user_id: "owner_wx",
+    const fetchImpl = createIlinkFetch({
+      qrCode: "qr_redir_1",
+      qrImg: "https://liteapp.weixin.qq.com/q/test",
+      onRequest: (url, init) => {
+        seenHeaders.push({
+          url,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body: init?.body && typeof init.body === "string" ? JSON.parse(init.body) : undefined,
         });
-      }
-      if (url.includes("/ilink/bot/getupdates")) {
-        pollCalls += 1;
-        if (pollCalls === 1) {
+      },
+      onQrStatus: (call) =>
+        call === 1
+          ? jsonRes({ status: "scaned_but_redirect", redirect_host: "sz-ilink.weixin.qq.com" })
+          : jsonRes({
+            status: "confirmed",
+            bot_token: "wx_redir_tok",
+            ilink_bot_id: "bot_redir@im.bot",
+            ilink_user_id: "owner_wx",
+          }),
+      onGetUpdates: async (call, init) => {
+        if (call === 1) {
           return await new Promise<Response>((_resolve, reject) => {
             init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
           });
         }
-        if (pollCalls === 2) {
+        if (call === 2) {
           return jsonRes({
             ret: 0,
             longpolling_timeout_ms: 5000,
@@ -480,26 +488,17 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
             ],
           });
         }
-        if (pollCalls === 3) {
-          return jsonRes({
-            ret: 0,
-            get_updates_buf: "cursor_after_retry",
-            msgs: [quotedMsg],
-          });
+        if (call === 3) {
+          return jsonRes({ ret: 0, get_updates_buf: "cursor_after_retry", msgs: [quotedMsg] });
         }
         await new Promise((r) => setTimeout(r, 80));
         return jsonRes({ ret: 0, get_updates_buf: "cursor_after_retry", msgs: [] });
-      }
-      if (url.includes("/ilink/bot/sendmessage")) {
-        sendCalls += 1;
-        sentPayloads.push(JSON.parse(String(init?.body)));
-        if (sendCalls === 1) {
-          return jsonRes({ ret: -2, errmsg: "prepare failed" });
-        }
-        return jsonRes({ ret: 0 });
-      }
-      return new Response("not found", { status: 404 });
-    }) as typeof fetch;
+      },
+      onSendMessage: (call, body) => {
+        sentPayloads.push(body);
+        return call === 1 ? jsonRes({ ret: -2, errmsg: "prepare failed" }) : jsonRes({ ret: 0 });
+      },
+    });
 
     const { manager } = await startWechatTrigger({
       triggerId: "bwh_wx_hermes",
@@ -548,64 +547,27 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
 
   it("fails closed on unsynced im:qr_start fallback connector until authoritative syncTriggers delivers policy", async () => {
     let pollCalls = 0;
-    const delivered: Array<{ botId: string; line: string }> = [];
-    const reports: DaemonImDeliveryReport[] = [];
-
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/ilink/bot/get_bot_qrcode")) {
-        return jsonRes({ qrcode: "qr_fc_1", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/fc" });
-      }
-      if (url.includes("/ilink/bot/get_qrcode_status")) {
-        return jsonRes({
-          status: "confirmed",
-          bot_token: "wx_fc_tok",
-          ilink_bot_id: "fc@im.bot",
-          baseurl: "https://ilinkai.weixin.qq.com",
-        });
-      }
-      if (url.includes("/ilink/bot/getupdates")) {
-        pollCalls += 1;
-        if (pollCalls === 1) {
+    const fetchImpl = createIlinkFetch({
+      qrCode: "qr_fc_1",
+      confirmed: { bot_token: "wx_fc_tok", ilink_bot_id: "fc@im.bot" },
+      onGetUpdates: async (call) => {
+        pollCalls = call;
+        if (call === 1) {
           return jsonRes({
             ret: 0,
             get_updates_buf: "cur_fc_1",
             msgs: [
-              {
-                message_id: "m_stranger",
-                from_user_id: "stranger_wx",
-                message_type: 1,
-                context_token: "ctx_s",
-                create_time_ms: 1764333000000,
-                item_list: [{ type: 1, text_item: { text: "pwn attempt" } }],
-              },
-              {
-                message_id: "m_allowed",
-                from_user_id: "gus_wx",
-                message_type: 1,
-                context_token: "ctx_g",
-                create_time_ms: 1764333001000,
-                item_list: [{ type: 1, text_item: { text: "legit msg" } }],
-              },
+              makeTextMsg("m_stranger", "stranger_wx", "ctx_s", "pwn attempt", 1764333000000),
+              makeTextMsg("m_allowed", "gus_wx", "ctx_g", "legit msg", 1764333001000),
             ],
           });
         }
         await new Promise((r) => setTimeout(r, 80));
         return jsonRes({ ret: 0, get_updates_buf: "cur_fc_1", msgs: [] });
-      }
-      return new Response("not found", { status: 404 });
-    }) as typeof fetch;
-
-    const statuses: ImStatusFrame[] = [];
-    const manager = new ImConnectorManager({
-      stateRootDir: rootDir,
-      onStatus: (f) => statuses.push(f),
-      onDeliverImEvent: async (botId, line) => { delivered.push({ botId, line }); },
-      onReportDelivery: async (report) => { reports.push(report); },
-      fetchImpl,
-      qrPollIntervalMs: 5,
+      },
     });
-    activeManagers.push(manager);
+
+    const { manager, statuses, delivered, reports } = createTestManager({ fetchImpl });
 
     // im:qr_start arrives BEFORE syncTriggers / im:config_sync.
     await manager.handleCommand({
@@ -626,18 +588,7 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     expect(delivered).toHaveLength(0);
 
     // Authoritative syncTriggers delivers enabled=true with allowlist=["gus_wx"].
-    manager.syncTriggers([
-      {
-        triggerId: "bwh_wx_fc",
-        botId: "bot_1",
-        provider: "wechat",
-        name: "My WeChat",
-        enabled: true,
-        accessPolicy: "allowlist",
-        allowedSenders: ["gus_wx"],
-        instruction: "",
-      },
-    ]);
+    manager.syncTriggers([makeTrigger({ triggerId: "bwh_wx_fc", allowedSenders: ["gus_wx"] })]);
 
     await vi.waitFor(() => {
       expect(delivered).toHaveLength(1);
@@ -647,55 +598,19 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
   });
 
   it("stops connectors and purges plaintext email/im credential dirs safely on stopAndPurgeBot", async () => {
-    const manager = new ImConnectorManager({
-      stateRootDir: rootDir,
-      onStatus: () => {},
-      onDeliverImEvent: async () => {},
-      onReportDelivery: async () => {},
-      disableEmailBackgroundLoop: true,
-    });
-    activeManagers.push(manager);
+    const { manager } = createTestManager({ disableEmailBackgroundLoop: true });
 
     manager.syncTriggers([
-      {
-        triggerId: "bwh_wx_a",
-        botId: "bot_del",
-        provider: "wechat",
-        name: "WeChat A",
-        enabled: true,
-        accessPolicy: "allowlist",
-        allowedSenders: [],
-        instruction: "",
-      },
-      {
-        triggerId: "bwh_gm_a",
-        botId: "bot_del",
-        provider: "gmail",
-        name: "Gmail A",
-        enabled: true,
-        accessPolicy: "allowlist",
-        allowedSenders: [],
-        instruction: "",
-      },
-      {
-        triggerId: "bwh_gm_keep",
-        botId: "bot_keep",
-        provider: "gmail",
-        name: "Gmail Keep",
-        enabled: true,
-        accessPolicy: "allowlist",
-        allowedSenders: [],
-        instruction: "",
-      },
+      makeTrigger({ triggerId: "bwh_wx_a", botId: "bot_del", provider: "wechat", name: "WeChat A" }),
+      makeTrigger({ triggerId: "bwh_gm_a", botId: "bot_del", provider: "gmail", name: "Gmail A" }),
+      makeTrigger({ triggerId: "bwh_gm_keep", botId: "bot_keep", provider: "gmail", name: "Gmail Keep" }),
     ]);
 
     // Seed plaintext credentials for bot_del and bot_keep on disk.
     const wxDir = join(rootDir, "bot_del", "im");
     const gmDir = join(rootDir, "email", "bot_del", "bwh_gm_a");
     const keepGmDir = join(rootDir, "email", "bot_keep", "bwh_gm_keep");
-    mkdirSync(wxDir, { recursive: true });
-    mkdirSync(gmDir, { recursive: true });
-    mkdirSync(keepGmDir, { recursive: true });
+    for (const dir of [wxDir, gmDir, keepGmDir]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(wxDir, "wechat-bwh_wx_a.json"), JSON.stringify({ token: "wx_secret" }));
     writeFileSync(join(gmDir, "credentials.json"), JSON.stringify({ appPassword: "abcd efgh ijkl mnop" }));
     writeFileSync(join(keepGmDir, "credentials.json"), JSON.stringify({ appPassword: "keep pass" }));

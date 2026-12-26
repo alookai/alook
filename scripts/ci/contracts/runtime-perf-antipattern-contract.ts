@@ -1,7 +1,13 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { basename, relative, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { basename, resolve } from "node:path"
 import ts from "typescript"
-import { scriptKindFor, toPosix } from "./ast-scan-helpers"
+import {
+  collectMatchingFiles,
+  DEFAULT_SCAN_SKIP_DIRS,
+  isProductionSourcePath,
+  lineOf as sourceLineOf,
+  scriptKindFor,
+} from "./ast-scan-helpers"
 
 export interface RuntimePerfAntipatternViolation {
   file: string
@@ -20,23 +26,11 @@ export interface RuntimePerfAntipatternReport {
 }
 
 const SKIPPED_DIRS = new Set([
-  "node_modules",
-  "dist",
-  "bundled",
-  ".next",
-  "out",
-  ".turbo",
-  ".wrangler",
-  ".render-deps",
-  "coverage",
-  ".git",
+  ...DEFAULT_SCAN_SKIP_DIRS,
   "scripts",
   "benchmark",
 ])
 
-const SOURCE_EXT_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
-const TEST_OR_DECL_RE = /\.(?:test|spec|stories)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/
-const TEST_DIR_RE = /(?:^|\/)(?:__tests__|__mocks__|test|tests|test-runtime|test-fixtures|test-utils)(?:\/|$)/
 const TRANSIENT_DEPRECATION_FIXTURE_RE =
   /^eslint-deprecation-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-\d+-(?:bad|ok)(?:\.config\.ts|\.test\.tsx|\.test\.ts|\.tsx|\.ts|\.mjs)$/
 const ZOD_DERIVATION_METHODS = new Set([
@@ -111,28 +105,11 @@ function isFunctionOrLoopNode(node: ts.Node): boolean {
 }
 
 function isProductionSource(relPath: string): boolean {
-  return (
-    SOURCE_EXT_RE.test(relPath)
-    && !TEST_OR_DECL_RE.test(relPath)
-    && !TEST_DIR_RE.test(relPath)
-    && !TRANSIENT_DEPRECATION_FIXTURE_RE.test(basename(relPath))
-  )
+  return isProductionSourcePath(relPath) && !TRANSIENT_DEPRECATION_FIXTURE_RE.test(basename(relPath))
 }
 
-function collectFiles(root: string, directory: string, out: string[] = []): string[] {
-  if (!existsSync(directory)) return out
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (SKIPPED_DIRS.has(entry.name)) continue
-      collectFiles(root, resolve(directory, entry.name), out)
-      continue
-    }
-    if (!entry.isFile()) continue
-    const relPath = toPosix(relative(root, resolve(directory, entry.name)))
-    if (isProductionSource(relPath)) out.push(relPath)
-  }
-  return out
-}
+const collectFiles = (root: string, directory: string): string[] =>
+  collectMatchingFiles(root, directory, isProductionSource, SKIPPED_DIRS)
 
 function isPropertyNamed(name: ts.PropertyName, target: string): boolean {
   return (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === target
@@ -152,7 +129,7 @@ export function findRuntimePerfAntipatternsInSource(
   if (!PREFILTER_RE.test(source)) return []
   const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
   const violations: RuntimePerfAntipatternViolation[] = []
-  const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+  const lineOf = (node: ts.Node) => sourceLineOf(sf, node)
 
   const topLevelFns = new Map<string, ts.Node>()
   for (const stmt of sf.statements) {

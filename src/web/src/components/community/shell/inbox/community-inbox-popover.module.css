@@ -50,21 +50,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.cardSurface {
-  background-color: var(--popover);
-  background-color: color-mix(in oklab, var(--popover), white 72%);
-}
-
-:global(.dark) .cardSurface {
-  background-color: var(--popover);
-  background-color: color-mix(in oklab, var(--popover), white 6%);
-}
-
-.cardSurface[data-slot="inbox-card-header"][data-expanded="false"]::before {
-  background-color: var(--accent);
-  background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 7%);
-}
-
 .floatingPill {
   background-color: var(--popover) !important;
   background-color: color-mix(in oklab, var(--popover), white 74%) !important;

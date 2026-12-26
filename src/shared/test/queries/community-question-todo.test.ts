@@ -4,11 +4,7 @@ import { getTableName } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { communityQuestionTodo } from "../../src/db/community-schema";
 import { createMigratedDb } from "../helpers/migrated-db";
-import {
-  buildDecisionCardEmbed,
-  DecisionCardInputSchema,
-  type DecisionCardAssignee,
-} from "../../src/community/decision-card";
+import { makeCardEmbeds } from "../helpers/community-fixtures";
 import {
   dismissQuestionTodoWithRevision,
   listPendingQuestionMessages,
@@ -28,26 +24,6 @@ const MIGRATION_0178 = readFileSync(
   new URL("../../../web/migrations/0178_d1_audit_20261225_indexes_and_todo_backfill.sql", import.meta.url),
   "utf8",
 );
-
-function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Pick option") {
-  const embed = buildDecisionCardEmbed(
-    DecisionCardInputSchema.parse({
-      summary,
-      questions: [
-        {
-          id: "q1",
-          question: "Continue?",
-          options: [
-            { id: "yes", label: "Yes" },
-            { id: "no", label: "No" },
-          ],
-        },
-      ],
-    }),
-    assignees,
-  );
-  return JSON.stringify([embed]);
-}
 
 function createSqliteAttentionDb(applyMigration = true) {
   const { sqlite, db } = createMigratedDb();
