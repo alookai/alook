@@ -1,10 +1,26 @@
 "use client"
 
-import { useCallback, useEffect, useRef, type PointerEvent } from "react"
-import { TypewriterVisual } from "@/components/brand/typewriter-visual"
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  type ComponentProps,
+  type ComponentType,
+  type PointerEvent,
+} from "react"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import styles from "./sign-in-mobile-typewriter.module.css"
+
+type TypewriterVisualProps = ComponentProps<typeof import("@/components/brand/typewriter-visual").TypewriterVisual>
+
+const LazyTypewriterVisual = lazy<ComponentType<TypewriterVisualProps>>(() =>
+  import("@/components/brand/typewriter-visual")
+    .then((module): { default: ComponentType<TypewriterVisualProps> } => ({ default: module.TypewriterVisual }))
+    .catch(() => ({ default: () => null })),
+)
 
 type PermissionCapableEvent = {
   requestPermission?: () => Promise<"granted" | "denied" | "default">
@@ -301,11 +317,13 @@ export function SignInMobileTypewriter() {
       )}
     >
       {isMobile ? (
-        <TypewriterVisual
-          animateEntrance={false}
-          blobScale={1.2}
-          className={styles.typewriter}
-        />
+        <Suspense fallback={null}>
+          <LazyTypewriterVisual
+            animateEntrance={false}
+            blobScale={1.2}
+            className={styles.typewriter}
+          />
+        </Suspense>
       ) : null}
     </div>
   )
