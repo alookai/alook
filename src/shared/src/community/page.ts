@@ -26,9 +26,13 @@ export const AlookDocUpdateSchema = z.strictObject({
 
 export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
 
-export type AlookPageKind = "page" | "docs" | "slides" | "dashboard";
-export type AlookDocPageKind = "docs" | "slides" | "dashboard";
-export type AlookPageCreateRequest = { archiveAttachmentId: string; type?: AlookPageKind; title?: string };
+type AlookPageKind = "page" | "docs" | "slides" | "dashboard";
+type AlookDocPageKind = "docs" | "slides" | "dashboard";
+export type AlookPageCreateRequest = {
+  archiveAttachmentId: string;
+  type?: AlookPageKind;
+  title?: string;
+};
 export type AlookDocPageWriteRequest = {
   id: string;
   markdown: string;

@@ -739,7 +739,6 @@ export * from "./community/bot-memory-update";
 export * from "./community/forward";
 export * from "./community/pii-redactions";
 export * from "./community/page";
-export * from "./community/dashboard";
 export * from "./models/model-observation";
 export * from "./community/schedule";
 export type { StoredScheduleEvent, StoredScheduleRun } from "./db/queries/community/schedule";

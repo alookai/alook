@@ -549,7 +549,8 @@ async function registerDocBackedAttachment(
     }
   }
   if (!env.COMMUNITY_MEDIA) {
-    return fail(503, kind === "slides" ? "Slides storage unavailable" : kind === "dashboard" ? "Dashboard storage unavailable" : "Doc storage unavailable")
+    const label = kind === "slides" ? "Slides" : kind === "dashboard" ? "Dashboard" : "Doc"
+    return fail(503, `${label} storage unavailable`)
   }
   const requiredUploadScope = options?.requiredUploadScope ?? "bot"
   const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
@@ -559,11 +560,14 @@ async function registerDocBackedAttachment(
     { ownUploadScope: requiredUploadScope },
   )
   if (!attachment || attachment.uploadScope === "remote_clone") {
+    const sourceLabel = kind === "slides"
+      ? "Slides source file"
+      : kind === "dashboard"
+        ? "Dashboard JSON file"
+        : "Markdown file"
     return fail(
       403,
-      kind === "slides"
-        ? "Slides source file cannot be published from a 1:1 DM or is not accessible"
-        : "Markdown file cannot be published from a 1:1 DM or is not accessible",
+      `${sourceLabel} cannot be published from a 1:1 DM or is not accessible`,
       "ATTACHMENT_FORWARD_FORBIDDEN",
       ATTACHMENT_REUPLOAD_HINT,
     )
@@ -584,7 +588,12 @@ async function registerDocBackedAttachment(
   const object = await env.COMMUNITY_MEDIA.get(attachment.r2Key)
   if (!object || object.size > maxBytes) {
     await object?.body?.cancel().catch(() => undefined)
-    return fail(400, kind === "slides" ? "Slides source file unavailable" : "Doc source file unavailable")
+    const missingLabel = kind === "slides"
+      ? "Slides source file"
+      : kind === "dashboard"
+        ? "Dashboard source file"
+        : "Doc source file"
+    return fail(400, `${missingLabel} unavailable`)
   }
   let markdown: string
   let themeCss: string | undefined

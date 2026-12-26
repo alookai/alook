@@ -382,7 +382,6 @@ export function OpenArtifactSheet({
         ) : displayedPage?.type === "dashboard" ? (
           <LazyAlookDashboardSheetSurface
             loadControl={{ active: open, dismiss: () => onOpenChange(false) }}
-            openNonce={displayedNonce}
             page={displayedPage}
             sourceMessageId={displayedSourceMessageId}
             open={open}

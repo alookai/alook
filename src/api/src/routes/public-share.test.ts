@@ -877,7 +877,13 @@ describe("GET /p/:token public share route", () => {
       updatedAt: "2026-12-26T05:00:00.000Z",
       stateJson: JSON.stringify({
         asOf: "2026-12-26",
-        datasets: { rev: { columns: revCols, rows: [["Feb", 9500, 10000]], sources: [{ label: "Stripe", url: "https://stripe.com" }] } },
+        datasets: {
+          rev: {
+            columns: revCols,
+            rows: [["Feb", 9500, 10000]],
+            sources: [{ label: "Stripe", url: "https://stripe.com" }],
+          },
+        },
       }),
     })
 
@@ -886,26 +892,31 @@ describe("GET /p/:token public share route", () => {
     expect(res.headers.get("etag")).toBe('"dash_etag_1:v4"')
     expect(res.headers.get("referrer-policy")).toBe("no-referrer")
     expect(res.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; "
+        + "base-uri 'none'; form-action 'none'",
     )
     const html = await res.text()
     expect(html).not.toContain("<script")
     expect(html).toContain("$9,500")
     expect(html).toContain("Healthy growth")
     expect(html).toContain("https://stripe.com")
-    const notMod = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": '"dash_etag_1:v4"' } }, env)
+    const notMod = await app.request(
+      `https://alook.page/p/${validToken}`,
+      { headers: { "If-None-Match": '"dash_etag_1:v4"' } },
+      env,
+    )
     expect(notMod.status).toBe(304)
     expect(getSpy).toHaveBeenCalledTimes(1)
   })
 
-  it("ignores stale liveState on public dashboard and escapes XSS and javascript: URLs", async () => {
+  it("ignores stale liveState on public dashboard, escapes XSS, and rejects javascript: URLs", async () => {
     const xssDash = JSON.stringify({
       description: "<img src=x onerror=alert(1)>",
       datasets: {
         d: {
           columns: [{ key: "k", label: "<b>Key</b>" }, { key: "v", label: "Val", type: "number" }],
           rows: [["<script>bad()</script>", 42]],
-          sources: [{ label: "BadLink", url: "javascript:alert(1)" }],
+          sources: [{ label: "PlainSource" }],
         },
       },
       widgets: [
@@ -918,7 +929,12 @@ describe("GET /p/:token public share route", () => {
       version: 2,
       updatedAt: "2026-12-25T00:00:00.000Z",
       stateJson: JSON.stringify({
-        datasets: { d: { columns: [{ key: "k", label: "K" }, { key: "v", label: "V", type: "number" }], rows: [["stale", 9999]] } },
+        datasets: {
+          d: {
+            columns: [{ key: "k", label: "K" }, { key: "v", label: "V", type: "number" }],
+            rows: [["stale", 9999]],
+          },
+        },
       }),
     })
     const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
@@ -928,7 +944,13 @@ describe("GET /p/:token public share route", () => {
     expect(html).not.toContain("9,999")
     expect(html).not.toContain("<script>bad()</script>")
     expect(html).not.toContain("<img src=x")
-    expect(html).not.toContain("javascript:alert(1)")
-    expect(html).toContain("<span>BadLink</span>")
+    expect(html).toContain("<span>PlainSource</span>")
+
+    const badUrlDash = JSON.stringify({
+      datasets: { d: { columns: [{ key: "k", label: "K" }], rows: [["x"]], sources: [{ label: "Bad", url: "javascript:alert(1)" }] } },
+      widgets: [{ id: "t1", type: "table", dataset: "d" }],
+    })
+    const badEnv = setupDashPublic(badUrlDash, "dash_bad_1", "2026-12-26T10:00:00.000Z").env
+    expect((await app.request(`https://alook.page/p/${validToken}`, {}, badEnv)).status).toBe(503)
   })
 })

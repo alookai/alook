@@ -111,7 +111,10 @@ function DashboardFallbackSvg() {
       ))}
       <rect x="20" y="84" width="280" height="96" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
       {[32, 48, 38, 58, 50, 66].map((h, i) => (
-        <rect key={i} x={44 + i * 38} y={166 - h} width="24" height={h} rx="4" fill={i % 3 === 1 ? "var(--tn-sage)" : i === 4 ? "var(--tn-amber)" : "var(--tn-blue)"} />
+        <rect
+          key={i} x={44 + i * 38} y={166 - h} width="24" height={h} rx="4"
+          fill={i % 3 === 1 ? "var(--tn-sage)" : i === 4 ? "var(--tn-amber)" : "var(--tn-blue)"}
+        />
       ))}
     </svg>
   )
@@ -124,27 +127,34 @@ function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
     <span
       data-dashboard-preview="true"
       className={cn(
-        "relative z-1 flex size-full flex-col justify-between gap-2 overflow-hidden px-2.5 pt-2.5 pb-2 text-left text-foreground",
+        "relative z-1 flex size-full flex-col justify-center overflow-hidden text-left text-foreground",
+        styles.dashPreview,
         tn.grid,
       )}
     >
-      <span className={cn("grid flex-1 content-start gap-2", kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
-        {kpis.map((kpi) => {
+      <span className={cn("grid gap-2", styles.dashGrid, kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
+        {kpis.map((kpi, idx) => {
           const tone = kpi.positive === true
-            ? "bg-(--approval-pass)/12 text-(--approval-pass)"
-            : kpi.positive === false
-              ? "bg-destructive/12 text-destructive"
-              : "bg-muted text-muted-foreground"
+            ? styles.dashTonePos
+            : kpi.positive === false ? styles.dashToneNeg : "bg-muted text-muted-foreground"
           const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
           return (
-            <span key={kpi.label} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5">
+            <span
+              key={`${kpi.label}-${idx}`}
+              className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2"
+            >
               <span className={cn("truncate font-mono text-muted-foreground", styles.dashTileLabel)}>{kpi.label}</span>
               <span className="flex items-baseline justify-between gap-1.5">
                 <span className="truncate font-mono text-sm font-bold leading-none tracking-tight tabular-nums text-foreground">
                   {kpi.formattedValue}
                 </span>
                 {kpi.deltaText ? (
-                  <span className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono font-semibold tabular-nums", styles.dashTileDelta, tone)}>
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono font-semibold tabular-nums",
+                      styles.dashTileDelta, tone,
+                    )}
+                  >
                     <Icon className="size-2 shrink-0" aria-hidden="true" />
                     <span>{kpi.deltaText}</span>
                   </span>
@@ -153,15 +163,6 @@ function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
             </span>
           )
         })}
-      </span>
-      <span className="flex h-7 items-end gap-1.5 px-0.5 opacity-90" aria-hidden="true">
-        {[34, 62, 46, 84, 66, 96].map((pct, i) => (
-          <i
-            key={i}
-            className="flex-1 rounded-t-xs"
-            style={{ height: `${pct}%`, background: i % 3 === 1 ? "var(--tn-sage)" : i === 3 ? "var(--tn-amber)" : "var(--tn-blue)" }}
-          />
-        ))}
       </span>
     </span>
   )

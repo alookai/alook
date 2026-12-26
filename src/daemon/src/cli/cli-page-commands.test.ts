@@ -176,7 +176,7 @@ async function withTempFile(name: string, content: string, fn: (file: string) =>
 async function runCliJson(argv: string[]) {
   const cap = captureStdout();
   try {
-    await main(argv);
+    await main(["--agent", "bot_1", ...argv]);
     return cap.json();
   } finally {
     cap.restore();
@@ -201,7 +201,11 @@ describe("CLI page upload --dashboard", () => {
       expect(attachmentUpload).toHaveBeenCalledWith(expect.objectContaining({
         file: expect.objectContaining({ filename: "kpi.json", contentType: "application/json" }),
       }));
-      expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "att_dash_1", type: "dashboard", title: "KPI Pulse" });
+      expect(pageCreate).toHaveBeenCalledWith({
+        archiveAttachmentId: "att_dash_1",
+        type: "dashboard",
+        title: "KPI Pulse",
+      });
       expect(out).toMatchObject({ success: { id: "page_dash_1", type: "dashboard", title: "KPI Pulse" } });
     });
   });
@@ -212,10 +216,12 @@ describe("CLI page upload --dashboard", () => {
     setApiForTesting({ attachmentUpload, pageCreate } as unknown as ServerApi);
 
     await withTempFile("broken.json", "{not-json", async (f) => {
-      expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error)).toContain("Dashboard file is not valid JSON.");
+      const res = await runCliJson(["page", "upload", "--dashboard", f]);
+      expect(String(res.error)).toContain("Dashboard file is not valid JSON.");
     });
     await withTempFile("bad.json", JSON.stringify({ datasets: {}, widgets: [] }), async (f) => {
-      expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error)).toContain("invalid dashboard JSON:");
+      const res = await runCliJson(["page", "upload", "--dashboard", f]);
+      expect(String(res.error)).toContain("invalid dashboard JSON:");
     });
     expect(attachmentUpload).not.toHaveBeenCalled();
     expect(pageCreate).not.toHaveBeenCalled();

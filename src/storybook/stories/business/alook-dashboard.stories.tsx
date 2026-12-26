@@ -13,13 +13,12 @@ const kpi = (id: string, title: string, value: string, extra?: Partial<Dashboard
 const Q4_PRODUCT_PULSE: DashboardContent = {
   description: "Weekly revenue, team retention, and regional pipeline health across core markets.",
   filters: [
-    { id: "region", label: "Region", field: "region", type: "select", default: "all" },
+    { id: "region", label: "Region", field: "region", type: "select" },
     { id: "search", label: "Search regions…", field: "*", type: "search" },
   ],
   refresh: { label: "Refresh", prompt: "Pull latest Q4 revenue and active team metrics." },
   datasets: {
     quarterly: {
-      title: "Quarterly Revenue",
       asOf: "Dec 26 · 13:15 UTC",
       sources: [{ label: "Stripe Ledger", url: "https://stripe.com" }, { label: "Telemetry" }],
       columns: [
@@ -48,17 +47,24 @@ const Q4_PRODUCT_PULSE: DashboardContent = {
     kpi("kpi-teams", "Active Teams", "teams"),
     kpi("kpi-churn", "Monthly Churn", "churn", { aggregate: "avg", higherIsBetter: false }),
     kpi("kpi-latency", "P95 Latency", "latency", { aggregate: "avg", higherIsBetter: false }),
-    { id: "chart-rev", type: "bar", title: "Revenue by Quarter", dataset: "quarterly", x: "quarter", y: ["recurring", "expansion"], stacked: true },
+    {
+      id: "chart-rev", type: "bar", title: "Revenue by Quarter", dataset: "quarterly",
+      x: "quarter", y: ["recurring", "expansion"], stacked: true,
+    },
     { id: "chart-teams", type: "area", title: "Active Teams Trend", dataset: "quarterly", x: "quarter", y: ["teams"], seriesBy: "region" },
     { id: "chart-goals", type: "progress", title: "Q4 Goal Attainment", dataset: "quarterly", x: "region", value: "mrr", target: "target" },
     { id: "chart-mix", type: "pie", title: "MRR Share by Region", dataset: "quarterly", x: "region", y: ["mrr"] },
     { id: "table-rev", type: "table", title: "Regional Breakdown", dataset: "quarterly", sortBy: { key: "mrr", direction: "desc" } },
-    { id: "note-exec", type: "text", title: "Executive Note", text: "North America cleared Q4 target early; final-week focus is APAC conversion and sub-100ms P95 latency." },
+    {
+      id: "note-exec", type: "text", title: "Executive Note",
+      text: "North America cleared Q4 target early; final-week focus is APAC conversion.",
+    },
   ],
 }
 
 const chatCard = (id: string, title: string, excerpt?: string): AlookPageEmbed =>
   ({ kind: "alook_page", id, type: "dashboard", title, excerpt })
+
 const CHAT_CARDS: AlookPageEmbed[] = [
   chatCard("storybook-dashboard-q4", "Q4 Product Pulse", encodeDashboardCardExcerpt(Q4_PRODUCT_PULSE)),
   chatCard("storybook-dashboard-fallback", "Ops Overview", "Weekly warehouse rollup synced every morning."),
@@ -74,7 +80,15 @@ function InteractiveDashboardStory() {
       setUpdatedLabel("Updated 1s ago")
     }, 600)
   }
-  return <AlookDashboardView title="Q4 Product Pulse" content={Q4_PRODUCT_PULSE} liveUpdatedLabel={updatedLabel} refreshing={refreshing} onRefresh={handleRefresh} />
+  return (
+    <AlookDashboardView
+      title="Q4 Product Pulse"
+      content={Q4_PRODUCT_PULSE}
+      liveUpdatedLabel={updatedLabel}
+      refreshing={refreshing}
+      onRefresh={handleRefresh}
+    />
+  )
 }
 
 function CardThemeColumn({ mode }: { mode: "light" | "dark" }) {
@@ -86,7 +100,9 @@ function CardThemeColumn({ mode }: { mode: "light" | "dark" }) {
       data-tn-mode={mode}
       style={{ background: "var(--tn-paper)" }}
     >
-      <p className="font-mono text-xs text-muted-foreground">In-Chat Dashboard Card · {mode === "dark" ? "Dark" : "Light"} (0ms KPI Excerpt)</p>
+      <p className="font-mono text-xs text-muted-foreground">
+        In-Chat Dashboard Card · {mode === "dark" ? "Dark" : "Light"} (0ms KPI Excerpt)
+      </p>
       {CHAT_CARDS.map((page) => <OpenArtifactCard key={page.id} page={page} />)}
     </div>
   )
@@ -105,5 +121,10 @@ type Story = StoryObj<typeof meta>
 export const ProductPulse: Story = { render: () => <InteractiveDashboardStory /> }
 export const ChatKpiCardLightAndDark: Story = {
   parameters: { isolatedThemeSurface: true },
-  render: () => <div className="grid min-h-screen grid-cols-1 sm:grid-cols-2"><CardThemeColumn mode="light" /><CardThemeColumn mode="dark" /></div>,
+  render: () => (
+    <div className="grid min-h-screen grid-cols-1 sm:grid-cols-2">
+      <CardThemeColumn mode="light" />
+      <CardThemeColumn mode="dark" />
+    </div>
+  ),
 }

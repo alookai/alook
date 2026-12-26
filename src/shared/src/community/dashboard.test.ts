@@ -1,24 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  computeChartWidget,
-  computeMetricWidget,
-  computeProgressWidget,
-  computeTableWidget,
-  DashboardContentSchema,
-  encodeDashboardCardExcerpt,
-  filterDashboardRows,
-  formatDashboardValue,
-  getDashboardFilterOptions,
-  initialDashboardFilters,
-  isDashboardStateFresh,
-  mergeDashboardLiveState,
-  parseDashboardCardExcerpt,
-  parseDashboardContent,
-  type DashboardChartWidget,
-  type DashboardContent,
-  type DashboardMetricWidget,
-  type DashboardProgressWidget,
-  type DashboardTableWidget,
+  DASHBOARD_FILTER_ALL, computeChartWidget, computeMetricWidget, computeProgressWidget, computeTableWidget,
+  defaultDashboardWidgetSpan, encodeDashboardCardExcerpt, filterDashboardDatasets, filterDashboardRows,
+  formatDashboardValue, getDashboardFilterOptions, initialDashboardFilters, isNumericDashboardColumn,
+  parseDashboardCardExcerpt, parseDashboardContent, resolveDashboardLiveContent, safeHttpUrl,
+  type DashboardChartWidget, type DashboardContent, type DashboardMetricWidget, type DashboardTableWidget,
 } from "./dashboard";
 
 const metricW = (id: string, value: string, extra?: Partial<DashboardMetricWidget>): DashboardMetricWidget =>
@@ -27,13 +13,12 @@ const metricW = (id: string, value: string, extra?: Partial<DashboardMetricWidge
 const BASE: DashboardContent = {
   description: "Weekly product and revenue telemetry.",
   filters: [
-    { id: "region", label: "Region", field: "region", type: "select", default: "all" },
+    { id: "region", label: "Region", field: "region", type: "select" },
     { id: "q", label: "Search", field: "*", type: "search" },
   ],
   refresh: { label: "Refresh", prompt: "Update weekly metrics" },
   datasets: {
     sales: {
-      title: "Quarterly Sales",
       asOf: "Dec 26 · 13:00 UTC",
       sources: [{ label: "Stripe", url: "https://stripe.com" }],
       columns: [
@@ -53,7 +38,9 @@ const BASE: DashboardContent = {
   },
   widgets: [
     metricW("m-mrr", "mrr", { title: "Total MRR", compare: "previous", compareField: "quarter", changeLabel: "vs Q1" }),
-    metricW("m-churn", "churn", { title: "Churn Rate", aggregate: "avg", compare: "previous", groupBy: "quarter", higherIsBetter: false }),
+    metricW("m-churn", "churn", {
+      title: "Churn Rate", aggregate: "avg", compare: "previous", compareField: "quarter", higherIsBetter: false,
+    }),
     metricW("m-lat", "latency", { title: "P95 Latency", aggregate: "avg", compare: "previous", higherIsBetter: false }),
     { id: "b-rev", type: "bar", title: "MRR by Quarter", dataset: "sales", x: "quarter", y: ["mrr"], seriesBy: "region", stacked: true },
     { id: "p-goals", type: "progress", title: "Goals", dataset: "sales", x: "region", value: "mrr", target: "target", currency: "EUR" },
@@ -62,44 +49,80 @@ const BASE: DashboardContent = {
   ],
 };
 
-describe("dashboard schema, formatting, and filtering", () => {
-  it("parses valid dashboard JSON and rejects unknown keys, duplicate ids, and bad dataset refs", () => {
+describe("dashboard schema, security guards, formatting, and filtering", () => {
+  it("parses valid JSON and rejects unknown keys, duplicates, prototype keys, bad URLs, and bounds", () => {
     expect(parseDashboardContent(JSON.stringify(BASE)).ok).toBe(true);
     expect(parseDashboardContent("{bad-json").ok).toBe(false);
-    expect(DashboardContentSchema.safeParse({ ...BASE, extra: true }).success).toBe(false);
+    expect(parseDashboardContent(JSON.stringify({ ...BASE, extra: true })).ok).toBe(false);
 
-    for (const [override, msg] of [
-      [{ filters: [{ id: "dup", label: "A", field: "region" }, { id: "dup", label: "B", field: "quarter" }] }, "Duplicate filter id"],
-      [{ widgets: [BASE.widgets[6]!, BASE.widgets[6]!] }, "Duplicate widget id"],
-      [{ widgets: [metricW("w1", "mrr", { dataset: "missing" })] }, "Unknown dataset"],
-    ] as const) {
-      const res = DashboardContentSchema.safeParse({ ...BASE, ...override });
-      expect(res.success).toBe(false);
-      expect(res.error?.issues[0]?.message).toContain(msg);
+    const salesWith = (url: string) => ({
+      ...BASE,
+      datasets: { sales: { ...BASE.datasets.sales!, sources: [{ label: "Bad", url }] } },
+    });
+    const cases: Array<[unknown, string]> = [
+      [{ ...BASE, filters: [{ id: "dup", label: "A", field: "region" }, { id: "dup", label: "B", field: "q" }] }, "Duplicate filter id"],
+      [{ ...BASE, widgets: [BASE.widgets[6]!, BASE.widgets[6]!] }, "Duplicate widget id"],
+      [{ ...BASE, widgets: [metricW("w1", "mrr", { dataset: "missing" })] }, "Unknown dataset"],
+      [{ ...BASE, widgets: [metricW("w1", "mrr", { dataset: "toString" })] }, "Unknown dataset"],
+      [{ ...BASE, datasets: { ...BASE.datasets, constructor: BASE.datasets.sales } }, "Forbidden dataset key"],
+      [{ ...BASE, refresh: { prompt: "x".repeat(501) } }, "refresh.prompt"],
+      [{ ...BASE, widgets: [metricW("w1", "mrr", { currency: "123" })] }, "Currency"],
+      [{ ...BASE, widgets: [metricW("w1", "mrr", { currency: "$$$" })] }, "Currency"],
+      [salesWith("javascript:alert(1)"), "http or https"],
+      [salesWith("data:text/html,hi"), "http or https"],
+      [{ ...BASE, widgets: Array.from({ length: 41 }, (_, i) => ({ id: `n${i}`, type: "text", text: "hi" })) }, "widgets"],
+    ];
+    for (const [payload, expected] of cases) {
+      const res = parseDashboardContent(JSON.stringify(payload));
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.error).toContain(expected);
     }
+    const protoRaw = '{"datasets":{"__proto__":{"columns":[{"key":"k","label":"K"}],"rows":[]}},'
+      + '"widgets":[{"id":"w","type":"text","text":"x"}]}';
+    expect(parseDashboardContent(protoRaw).ok).toBe(false);
+
+    const lowerCcy = parseDashboardContent(JSON.stringify({ ...BASE, widgets: [metricW("w1", "mrr", { currency: "eur" })] }));
+    expect(lowerCcy.ok).toBe(true);
+    if (lowerCcy.ok && lowerCcy.data.widgets[0]?.type === "metric") expect(lowerCcy.data.widgets[0].currency).toBe("EUR");
   });
 
-  it("formats numbers, currencies, percents, booleans, units, and empty cells accurately", () => {
-    for (const [val, opts, expected] of [
+  it("formats values safely without RangeError on compact+decimals or invalid currency", () => {
+    type FmtArgs = Parameters<typeof formatDashboardValue>;
+    const cases: Array<[FmtArgs[0], FmtArgs[1], string]> = [
       [null, undefined, "—"], [undefined, undefined, "—"], ["", undefined, "—"],
       [true, undefined, "Yes"], [false, undefined, "No"], ["NA", undefined, "NA"],
-      [0, { format: "currency" as const, currency: "USD" }, "$0"],
-      [180000, { format: "currency" as const, currency: "USD", compact: true }, "$180K"],
-      [0.245, { format: "percent" as const }, "24.5%"], [2.4, { format: "percent" as const }, "2.4%"],
-      [106, { format: "number" as const, unit: "ms" }, "106ms"],
-    ] as const) {
-      expect(formatDashboardValue(val, opts)).toBe(expected);
-    }
+      [0, { format: "currency", currency: "USD" }, "$0"],
+      [180000, { format: "currency", currency: "USD", compact: true }, "$180K"],
+      [25000, { format: "currency", currency: "USD", decimals: 2, compact: true }, "$25K"],
+      [1234, { format: "currency", currency: "$$$", decimals: 2 }, "1234.00"],
+      [0.245, { format: "percent" }, "24.5%"], [2.4, { format: "percent" }, "2.4%"],
+      [106, { format: "number", unit: "ms" }, "106ms"],
+    ];
+    for (const [val, opts, expected] of cases) expect(formatDashboardValue(val, opts)).toBe(expected);
+    expect(safeHttpUrl("https://alook.ai/a")).toBe("https://alook.ai/a");
+    expect(safeHttpUrl("javascript:alert(1)")).toBeNull();
+    expect(safeHttpUrl("ftp://files.test")).toBeNull();
+    expect(isNumericDashboardColumn("currency")).toBe(true);
+    expect(isNumericDashboardColumn("text")).toBe(false);
+    expect(defaultDashboardWidgetSpan(BASE.widgets[0]!)).toBe(3);
+    expect(defaultDashboardWidgetSpan(BASE.widgets[3]!)).toBe(6);
+    expect(defaultDashboardWidgetSpan(BASE.widgets[5]!)).toBe(12);
   });
 
-  it("initializes, discovers options, and filters cross-dataset rows", () => {
-    expect(initialDashboardFilters(BASE.filters)).toEqual({ region: "all", q: "" });
+  it("initializes, discovers options, filters rows, and distinguishes real 'all' values", () => {
+    expect(initialDashboardFilters(BASE.filters)).toEqual({ region: DASHBOARD_FILTER_ALL, q: "" });
     expect(getDashboardFilterOptions(BASE.datasets, "region")).toEqual(["EU", "NA"]);
     const ds = BASE.datasets.sales!;
-    expect(filterDashboardRows(ds, BASE.filters, { region: "all", q: "" })).toHaveLength(4);
+    expect(filterDashboardRows(ds, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "" })).toHaveLength(4);
     expect(filterDashboardRows(ds, BASE.filters, { region: "EU", q: "" })).toHaveLength(2);
-    expect(filterDashboardRows(ds, BASE.filters, { region: "all", q: "q2" })).toHaveLength(2);
+    expect(filterDashboardRows(ds, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "q2" })).toHaveLength(2);
     expect(filterDashboardRows(ds, [{ id: "s", label: "Q", field: "quarter", type: "search" }], { s: "q1" })).toHaveLength(2);
+
+    const dsWithAll = { columns: [{ key: "tag", label: "Tag", type: "text" as const }], rows: [["all"], ["custom"]] };
+    const f = [{ id: "tag", label: "Tag", field: "tag", type: "select" as const }];
+    expect(filterDashboardRows(dsWithAll, f, { tag: DASHBOARD_FILTER_ALL })).toHaveLength(2);
+    expect(filterDashboardRows(dsWithAll, f, { tag: "all" })).toEqual([["all"]]);
+    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: "NA", q: "" }).sales).toHaveLength(2);
   });
 });
 
@@ -125,28 +148,39 @@ describe("dashboard pure TS computations", () => {
       columns: [{ key: "p", label: "P" }, { key: "r", label: "R", type: "percent" as const }],
       rows: [["A", 0.2], ["B", 0.25]],
     };
-    const fracW = metricW("f", "r", { compare: "previous", higherIsBetter: false });
-    expect(computeMetricWidget(fracW, fracDs, fracDs.rows)).toMatchObject({ deltaText: "+5.0pp", positive: false });
-    const zeroDs = {
-      columns: [{ key: "p", label: "P" }, { key: "v", label: "V", type: "number" as const }],
-      rows: [["A", 0], ["B", 15]],
-    };
+    expect(computeMetricWidget(metricW("f", "r", { compare: "previous", higherIsBetter: false }), fracDs, fracDs.rows))
+      .toMatchObject({ deltaText: "+5.0pp", positive: false });
+    const zeroDs = { columns: [{ key: "p", label: "P" }, { key: "v", label: "V", type: "number" as const }], rows: [["A", 0], ["B", 15]] };
     expect(computeMetricWidget(metricW("z", "v", { compare: "previous" }), zeroDs, zeroDs.rows).deltaText).toBe("+15");
     expect(computeMetricWidget(metricW("s", "mrr", { compare: "previous" }), ds, ds.rows.slice(0, 2)))
       .toMatchObject({ value: 150000, delta: null });
   });
 
-  it("computes charts (seriesBy & multi-y), progress aggregation + format inheritance, and sortable tables", () => {
+  it("computes charts (with bounds caps), progress aggregation, and sortable tables", () => {
     const sales = BASE.datasets.sales!;
     expect(computeChartWidget(BASE.widgets[3] as DashboardChartWidget, sales, sales.rows)).toMatchObject({
       categories: ["Q1", "Q2"],
       series: [{ key: "NA", label: "NA", values: [100000, 120000] }, { key: "EU", label: "EU", values: [50000, 60000] }],
     });
-    const multiY = computeChartWidget({ id: "l", type: "line", dataset: "sales", x: "quarter", y: ["mrr", "latency"] }, sales, sales.rows);
+    const multiY = computeChartWidget(
+      { id: "l", type: "line", dataset: "sales", x: "quarter", y: ["mrr", "latency"] }, sales, sales.rows,
+    );
     expect(multiY.series.map((s) => s.label)).toEqual(["MRR", "Latency"]);
     expect(multiY.series[0]?.values).toEqual([150000, 180000]);
 
-    const progress = computeProgressWidget(BASE.widgets[4] as DashboardProgressWidget, sales, sales.rows);
+    const wideDs = {
+      columns: [{ key: "x", label: "X" }, { key: "s", label: "S" }, { key: "v", label: "V", type: "number" as const }],
+      rows: Array.from({ length: 260 }, (_, i) => [`c${i}`, `s${i % 30}`, i]),
+    };
+    const capped = computeChartWidget(
+      { id: "w", type: "bar", dataset: "wide", x: "x", y: ["v"], seriesBy: "s" }, wideDs, wideDs.rows,
+    );
+    expect(capped.categories).toHaveLength(200);
+    expect(capped.series).toHaveLength(20);
+
+    const progress = computeProgressWidget(
+      BASE.widgets[4] as Extract<DashboardContent["widgets"][number], { type: "progress" }>, sales, sales.rows,
+    );
     expect(progress.items[0]).toMatchObject({
       label: "NA", value: 220000, target: 220000, formattedValue: "€220K", formattedTarget: "€220K",
     });
@@ -157,9 +191,7 @@ describe("dashboard pure TS computations", () => {
     expect(table.rows[0]?.[2]).toBe(120000);
     const asc = computeTableWidget(
       { id: "t2", type: "table", dataset: "sales", columns: ["region", "mrr", "unknown"] },
-      sales,
-      [...sales.rows, ["Q3", null, null, null, null, null, null]],
-      { key: "region", direction: "asc" },
+      sales, [...sales.rows, ["Q3", null, null, null, null, null, null]], { key: "region", direction: "asc" },
     );
     expect(asc.columns.map((c) => c.key)).toEqual(["region", "mrr"]);
     expect(asc.rows[0]?.[1]).toBe("EU");
@@ -167,45 +199,35 @@ describe("dashboard pure TS computations", () => {
   });
 });
 
-describe("live state freshness, merge, and 0ms chat card excerpt", () => {
-  it("enforces Gate-0 #2 freshness and safely merges valid live datasets", () => {
+describe("live state resolution and 0ms chat card excerpt", () => {
+  it("enforces Gate-0 #2 freshness and safely merges valid live datasets while blocking prototype keys", () => {
     const docTs = "2026-12-26T12:00:00Z";
-    for (const [live, doc, ok] of [
-      [null, docTs, false],
-      [{ state: {}, version: 0, updatedAt: "2026-12-26T13:00:00Z" }, docTs, false],
-      [{ state: {}, version: 1, updatedAt: "2026-12-26T11:59:59Z" }, docTs, false],
-      [{ state: {}, version: 1, updatedAt: docTs }, docTs, true],
-      [{ state: {}, version: 1, updatedAt: null }, null, true],
-      [{ state: {}, version: 1, updatedAt: null }, docTs, false],
-    ] as const) {
-      expect(isDashboardStateFresh(live, doc)).toBe(ok);
-    }
-
-    const merged = mergeDashboardLiveState(BASE, {
-      asOf: "Dec 26 · 14:00 UTC",
-      datasets: {
-        sales: { ...BASE.datasets.sales!, asOf: undefined, rows: [["Q2", "NA", 250000, 1.5, 90, true, 200000]] },
-        invalid: { bad: true },
+    const freshLive = {
+      version: 2,
+      updatedAt: "2026-12-26T13:00:00Z",
+      state: {
+        asOf: "Dec 26 · 14:00 UTC",
+        datasets: {
+          sales: { rows: [["Q2", "NA", 250000, 1.5, 90, true, 200000]] },
+          constructor: { columns: [{ key: "k", label: "K" }], rows: [["bad"]] },
+          invalid: { bad: true },
+        },
       },
-    });
-    expect(merged.datasets.sales?.rows[0]?.[2]).toBe(250000);
-    expect(merged.datasets.sales?.asOf).toBe("Dec 26 · 14:00 UTC");
-    expect(merged.datasets.invalid).toBeUndefined();
-    const partial = mergeDashboardLiveState(BASE, {
-      asOf: "Dec 26 · 15:00 UTC",
-      datasets: { sales: { rows: [["Q3", "NA", 310000, 1.2, 82, true, 220000]] } },
-    });
-    expect(partial.datasets.sales?.columns).toEqual(BASE.datasets.sales?.columns);
-    expect(partial.datasets.sales?.rows[0]?.[2]).toBe(310000);
-    expect(partial.datasets.sales?.asOf).toBe("Dec 26 · 15:00 UTC");
-    expect(parseDashboardContent(JSON.stringify({ datasets: BASE.datasets }))).toEqual({
-      ok: false,
-      error: expect.stringMatching(/^widgets: /),
-    });
-    expect(mergeDashboardLiveState(BASE, null)).toBe(BASE);
+    };
+    expect(resolveDashboardLiveContent(BASE, null, docTs).content).toBe(BASE);
+    expect(resolveDashboardLiveContent(BASE, { ...freshLive, version: 0 }, docTs).content).toBe(BASE);
+    expect(resolveDashboardLiveContent(BASE, { ...freshLive, updatedAt: "2026-12-26T11:59:59Z" }, docTs).content).toBe(BASE);
+    expect(resolveDashboardLiveContent(BASE, { ...freshLive, updatedAt: null }, docTs).content).toBe(BASE);
+
+    const merged = resolveDashboardLiveContent(BASE, freshLive, docTs);
+    expect(merged.updatedAt).toBe("2026-12-26T13:00:00Z");
+    expect(merged.content.datasets.sales?.rows[0]?.[2]).toBe(250000);
+    expect(merged.content.datasets.sales?.asOf).toBe("Dec 26 · 14:00 UTC");
+    expect(merged.content.datasets.invalid).toBeUndefined();
+    expect(Object.hasOwn(merged.content.datasets, "constructor")).toBe(false);
   });
 
-  it("encodes and round-trips up to 4 KPIs within 240 chars and falls back gracefully on plain text", () => {
+  it("encodes and round-trips up to 4 KPIs within 240 chars and parses linearly", () => {
     const excerpt = encodeDashboardCardExcerpt(BASE);
     expect(excerpt!.length).toBeLessThanOrEqual(240);
     const parsed = parseDashboardCardExcerpt(excerpt);
@@ -219,9 +241,10 @@ describe("live state freshness, merge, and 0ms chat card excerpt", () => {
       { label: "NPS", formattedValue: "62", deltaText: "0.0%", deltaDirection: "flat", positive: undefined },
       { label: "Plain", formattedValue: "42" },
     ]);
+    expect(parseDashboardCardExcerpt(`Adversarial: ${"a ".repeat(2000)}`)).toHaveLength(1);
     expect(parseDashboardCardExcerpt("Plain narrative description with no KPIs")).toEqual([]);
     expect(parseDashboardCardExcerpt(undefined)).toEqual([]);
-    expect(encodeDashboardCardExcerpt({ description: "A".repeat(300), datasets: BASE.datasets, widgets: [BASE.widgets[6]!] }, 40))
-      .toBe(`${"A".repeat(39)}…`);
+    const longDesc = { description: "A".repeat(300), datasets: BASE.datasets, widgets: [BASE.widgets[6]!] };
+    expect(encodeDashboardCardExcerpt(longDesc, 40)).toBe(`${"A".repeat(39)}…`);
   });
 });

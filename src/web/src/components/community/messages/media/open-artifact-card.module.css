@@ -265,6 +265,24 @@
   line-height: 1;
 }
 
+.dashTonePos {
+  background: color-mix(in oklab, var(--approval-pass) 12%, transparent);
+  color: var(--approval-pass);
+}
+
+.dashToneNeg {
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+}
+
+.dashPreview {
+  padding: 0.625rem;
+}
+
+.dashGrid {
+  align-content: center;
+}
+
 .footer {
   position: relative;
   z-index: 2;

@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { apiFetch } from "@/lib/api/client"
-import { subscribePageStateUpdated } from "@/lib/community/media/open-artifact"
+import {
+  buildPageInteractiveUrl,
+  subscribePageStateUpdated,
+} from "@/lib/community/media/open-artifact"
 import { ApiError } from "@/lib/errors"
 
 const CH = "alook-page-v1"
@@ -12,8 +15,6 @@ type Snap = { state: Record<string, unknown>; version: number; updatedAt: string
 export interface PendingPageSend { reqId: string; text: string; pageId: string }
 
 const snap = (s: Snap): Snap => ({ state: s.state, version: s.version, updatedAt: s.updatedAt })
-const urlFor = (pageId: string, suffix: string, src?: string) =>
-  `/api/community/pages/${encodeURIComponent(pageId)}/${suffix}${src?.trim() ? `?sourceMessageId=${encodeURIComponent(src.trim())}` : ""}`
 
 export function usePageInteractiveBridge(opts: {
   iframeRef: React.RefObject<HTMLIFrameElement | null>; allowedOrigin: string | null; pageId: string | null
@@ -51,7 +52,10 @@ export function usePageInteractiveBridge(opts: {
     const ok = (id: string, result: unknown) => post({ id, ok: true, result })
     const err = (id: string, code: string, message: string, extra?: Record<string, unknown>) =>
       post({ id, ok: false, error: { code, message, ...extra } })
-    const getState = () => apiFetch<Snap>(urlFor(pageId, "state", sourceMessageId), { method: "GET" })
+    const getState = () => apiFetch<Snap>(
+      buildPageInteractiveUrl(pageId, "state", sourceMessageId),
+      { method: "GET" },
+    )
     const accept = (id: string, s: Snap) => {
       lastVerRef.current = Math.max(lastVerRef.current, s.version)
       ok(id, snap(s))
@@ -85,7 +89,10 @@ export function usePageInteractiveBridge(opts: {
         const body = params.replace === true
           ? { baseVersion, replace: true, ...(isRec(params.state) ? { state: params.state } : {}) }
           : { baseVersion, ...(isRec(params.patch) ? { patch: params.patch } : {}) }
-        void apiFetch<Snap>(urlFor(pageId, "state", sourceMessageId), { method: "PUT", body: JSON.stringify(body) }).then(
+        void apiFetch<Snap>(
+          buildPageInteractiveUrl(pageId, "state", sourceMessageId),
+          { method: "PUT", body: JSON.stringify(body) },
+        ).then(
           (s) => accept(id, s),
           async (e: unknown) => {
             if (e instanceof ApiError && e.status === 409) {
@@ -137,7 +144,10 @@ export function usePageInteractiveBridge(opts: {
     sendingRef.current = true
     setSending(true)
     try {
-      await apiFetch(urlFor(pageId, "send", sourceMessageId), { method: "POST", body: JSON.stringify({ text: cur.text }) })
+      await apiFetch(
+        buildPageInteractiveUrl(pageId, "send", sourceMessageId),
+        { method: "POST", body: JSON.stringify({ text: cur.text }) },
+      )
       setPending(null)
       post({ id: cur.reqId, ok: true, result: { sent: true, cancelled: false } })
       toast(botName ? `Sent to ${botName}` : "Update sent")

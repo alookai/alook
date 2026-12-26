@@ -11533,9 +11533,6 @@
       "candidates": [
         "ChartContainer",
         "ChartContext",
-        "ChartLegend",
-        "ChartLegendContent",
-        "ChartStyle",
         "ChartTooltip",
         "ChartTooltipContent"
       ],
@@ -11543,7 +11540,7 @@
       "examples": [
         {
           "story": "web-business-live-dashboard--product-pulse",
-          "region": "Official shadcn ChartContainer, ChartTooltip, and ChartLegend rendering Recharts bar, area, and donut charts"
+          "region": "Official shadcn ChartContainer and ChartTooltip rendering Recharts bar, area, and donut charts"
         }
       ],
       "reason": "Official shadcn base-nova chart primitive mounted inside AlookDashboardView charts."
@@ -11825,10 +11822,7 @@
       "application": "Web",
       "candidates": [
         "Progress",
-        "ProgressIndicator",
-        "ProgressLabel",
-        "ProgressTrack",
-        "ProgressValue"
+        "ProgressLabel"
       ],
       "kind": "composition",
       "examples": [
@@ -12140,9 +12134,7 @@
       "candidates": [
         "Table",
         "TableBody",
-        "TableCaption",
         "TableCell",
-        "TableFooter",
         "TableHead",
         "TableHeader",
         "TableRow"

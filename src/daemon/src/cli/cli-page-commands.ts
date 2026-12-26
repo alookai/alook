@@ -53,14 +53,14 @@ async function uploadDocBackedFile(
   const { basename, resolve } = await import("node:path");
   const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
   const full = type === "dashboard" ? resolve(filePath) : filePath;
+  const label = type === "dashboard" ? "dashboard JSON file" : type === "slides" ? "slides Markdown file" : "Markdown file";
   if (type === "dashboard") {
     const stat = await lstat(full);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      throw new CliError("page upload: --dashboard must be a regular JSON file");
-    }
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new CliError("page upload: --dashboard must be a regular JSON file");
+    if (stat.size === 0) throw new CliError(`page upload: ${label} is empty`);
+    if (stat.size > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
   }
   const bytes = new Uint8Array(await readFile(full));
-  const label = type === "dashboard" ? "dashboard JSON file" : type === "slides" ? "slides Markdown file" : "Markdown file";
   if (bytes.byteLength === 0) throw new CliError(`page upload: ${label} is empty`);
   if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) throw new CliError(`page upload: ${label} exceeds 512 KiB limit`);
   if (type === "dashboard") {
@@ -290,7 +290,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "Workflows (see @alook-rich-format.md):",
       "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
       "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
-      "  - Live Dashboard: `page upload --dashboard <dashboard.json>` -> `message send --target <ref> --page <id> --stdin`; push live updates via `page state set`; edit layout via `page read`/`page write`.",
+      "  - Live Dashboard: `page upload --dashboard <dashboard.json>` -> `message send --target <ref> --page <id>"
+        + " --stdin`; push live updates via `page state set`; edit layout via `page read`/`page write`.",
       "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
       "  - Interactive HTML Page state (<= 64 KiB JSON, live browser sync, 0 bot wakes): include `<script src=\"/_alook/sdk.js\"></script>` in `index.html`, then read/write via `page state get --id <id>` and `page state set --id <id> --base-version <n> --patch '<json>'`.",
     ].join("\n"),
@@ -306,7 +307,15 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  silentCommand(pageCommand, "upload", "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page in place), a Markdown Doc (--file <doc.md>, max 512 KiB), an Alook Slides deck (--slides <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or a Live Dashboard (--dashboard <dashboard.json>, max 512 KiB) and return its reusable Page id")
+  silentCommand(
+    pageCommand,
+    "upload",
+    "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked,"
+      + " 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page"
+      + " in place), a Markdown Doc (--file <doc.md>, max 512 KiB), an Alook Slides deck (--slides"
+      + " <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or a Live Dashboard (--dashboard"
+      + " <dashboard.json>, max 512 KiB) and return its reusable Page id",
+  )
     .option("--id <id>", "existing static HTML Page id to update in place (only supported with --dir)")
     .option("--dir <directory>", "directory containing root index.html and static assets")
     .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
@@ -319,23 +328,25 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       [
         "",
         "Dashboard JSON (--dashboard <file.json>, strict keys; rows align with columns):",
-        '  top-level: { description?, datasets, filters?, widgets, refresh?: { label?, prompt } }',
-        '  datasets.<key>: { title?, columns: [{ key, label, type?, currency?, unit? }],',
-        '    rows: [[cell, ...]], sources?: [{ label, url? }], asOf? }',
-        '  col.type: text|number|currency|percent|date|datetime|boolean|link',
-        '  agg: sum|avg|count|min|max|latest   fmt: number|currency|percent|text',
+        "  top-level: { description?, datasets, filters?, widgets, refresh?: { label?, prompt (<=500) } }",
+        "  datasets.<key>: { columns: [{ key, label, type?, currency?, unit? }],",
+        "    rows: [[cell, ...]], sources?: [{ label, url? }], asOf? }",
+        "  col.type: text|number|currency|percent|boolean   fmt: number|currency|percent",
+        "  agg: sum|avg|count|min|max|latest   url: http(s):// only",
         '  filters?: [{ id, label, field, type?: "select"|"search", default? }]',
-        '  widgets: [',
+        "  widgets: [",
         '    { id, type: "metric", dataset, value, aggregate?, compare?: "previous",',
-        '      higherIsBetter?, title?, format?, currency?, unit?, span?: 1..12 },',
-        '    { id, type: "bar"|"line"|"area"|"pie", dataset, x, y: [col],',
-        '      seriesBy?, stacked?, horizontal?, title?, span? },',
+        "      compareField?, changeLabel?, higherIsBetter?, title?, format?, currency?, unit?, span?: 1..12 },",
+        '    { id, type: "bar", dataset, x, y: [col], seriesBy?, stacked?, horizontal?, title?, span? },',
+        '    { id, type: "area", dataset, x, y: [col], seriesBy?, stacked?, title?, span? },',
+        '    { id, type: "line"|"pie", dataset, x, y: [col], seriesBy?, title?, span? },',
         '    { id, type: "progress", dataset, x, value, target, title?, span? },',
         '    { id, type: "table", dataset, columns?: [col], sortBy?: { key, direction?: "asc"|"desc" },',
-        '      limit?, title?, span? },',
+        "      limit?, title?, span? },",
         '    { id, type: "text", text, title?, span? }',
-        '  ]',
-        '  Live updates: `page state set --id <id> --base-version <n> --patch \'{"datasets":{"<key>":{"rows":[...]}},"asOf":"..."}\'`',
+        "  ]",
+        '  Live updates: `page state set --id <id> --base-version <n> --patch \'{"datasets":{"<key>":{"rows":[...]}},'
+          + '"asOf":"..."}\'`',
       ].join("\n"),
     )
     .action(async function (this: Command) {
@@ -356,7 +367,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
         throw new CliError("page upload: --cover is only supported for --dir HTML Pages and --slides decks");
       }
       if (id && !dir) {
-        throw new CliError("page upload: --id is only supported for --dir static HTML Pages (use `page write --if-match` for Docs/Slides/Dashboards)");
+        throw new CliError(
+          "page upload: --id is only supported for --dir static HTML Pages"
+            + " (use `page write --if-match` for Docs/Slides/Dashboards)",
+        );
       }
       const api = getApi();
       const agent = agentId(program.opts());
@@ -395,7 +409,11 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await api.pageDocRead({ id: String(id) }) });
     });
 
-  silentCommand(pageCommand, "write", "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)")
+  silentCommand(
+    pageCommand,
+    "write",
+    "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)",
+  )
     .option("--id <id>", "required Page id")
     .option("--if-match <etag>", "required current ETag from page read (prevents overwriting concurrent edits)")
     .option("--file <path>", "UTF-8 file to write (mutually exclusive with --stdin)")

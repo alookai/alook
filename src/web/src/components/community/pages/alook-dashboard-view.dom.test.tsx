@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import type { CellValue, DashboardContent, DashboardMetricWidget } from "@alook/shared/dashboard"
-import { ChartContainer, ChartLegendContent, ChartTooltipContent } from "@/components/ui/chart"
-import { Progress, ProgressValue } from "@/components/ui/progress"
-import { Table, TableCaption, TableCell, TableFooter, TableRow } from "@/components/ui/table"
 import { AlookDashboardView } from "./alook-dashboard-view"
 
 const metricW = (id: string, title: string, value: string, extra?: Partial<DashboardMetricWidget>): DashboardMetricWidget =>
@@ -12,7 +9,7 @@ const metricW = (id: string, title: string, value: string, extra?: Partial<Dashb
 const FIXTURE: DashboardContent = {
   description: "Weekly revenue and pipeline pulse.",
   filters: [
-    { id: "region", label: "Region", field: "region", type: "select", default: "all" },
+    { id: "region", label: "Region", field: "region", type: "select" },
     { id: "search", label: "Search accounts", field: "*", type: "search" },
   ],
   refresh: { label: "Refresh", prompt: "Pull latest numbers" },
@@ -62,7 +59,12 @@ describe("AlookDashboardView", () => {
   it("renders all 8 widget types, handles Tabs/Search/Clear filtering, table sorting, and Refresh", () => {
     const onRefresh = vi.fn()
     const onFilterChange = vi.fn()
-    render(<AlookDashboardView title="Q4 Product Pulse" content={FIXTURE} schemaKey="v1" onRefresh={onRefresh} onFilterChange={onFilterChange} />)
+    render(
+      <AlookDashboardView
+        title="Q4 Product Pulse" content={FIXTURE} schemaKey="v1"
+        onRefresh={onRefresh} onFilterChange={onFilterChange}
+      />,
+    )
     expect(screen.getByText("Q4 Product")).toBeTruthy()
     expect(screen.getByText("Pulse")).toBeTruthy()
     expect(screen.getAllByText("$180K").length).toBeGreaterThan(0)
@@ -95,46 +97,26 @@ describe("AlookDashboardView", () => {
     const view = render(<AlookDashboardView title="Pulse" content={FIXTURE} schemaKey="etag-1" />)
     fireEvent.click(screen.getByRole("tab", { name: "EU" }))
     expect(screen.getAllByText("$60K").length).toBeGreaterThan(0)
-    const updated = withRows([["Q1", "NA", 100000, 90000, 140], ["Q1", "EU", 50000, 60000, 150], ["Q2", "NA", 200000, 110000, 95], ["Q2", "EU", 75000, 70000, 105]])
+    const updated = withRows([
+      ["Q1", "NA", 100000, 90000, 140], ["Q1", "EU", 50000, 60000, 150],
+      ["Q2", "NA", 200000, 110000, 95], ["Q2", "EU", 75000, 70000, 105],
+    ])
     view.rerender(<AlookDashboardView title="Pulse" content={updated} schemaKey="etag-1" />)
     expect(screen.getAllByText("$75K").length).toBeGreaterThan(0)
     view.rerender(<AlookDashboardView title="Pulse" content={updated} schemaKey="etag-2" />)
     expect(screen.getAllByText("$275K").length).toBeGreaterThan(0)
   })
 
-  it("falls back to Select when a select filter has more than 4 options", () => {
+  it("falls back to Select for >4 options and isolates real 'all' values from synthetic All tab", () => {
     const many = withRows(["NA", "EU", "APAC", "LATAM", "MEA"].map((r) => ["Q1", r, 10, 10, 10]))
-    render(<AlookDashboardView title="Global Pulse" content={many} />)
+    const view = render(<AlookDashboardView title="Global Pulse" content={many} />)
     expect(screen.getByRole("combobox", { name: "Region" })).toBeTruthy()
-  })
+    view.unmount()
 
-  it("exercises shadcn chart tooltip/legend, progress value, and table footer/caption primitives", () => {
-    const config = {
-      mrr: { label: "MRR", color: "var(--tn-blue)" },
-      target: { label: "Target", theme: { light: "var(--tn-sage)", dark: "var(--tn-sage)" } },
-    }
-    const item = (key: string, value: number, color: string) => ({
-      graphicalItemId: `bar-${key}`, dataKey: key, name: key, value, color, payload: { [key]: value },
-    })
-    const payload = [item("mrr", 120000, "var(--tn-blue)"), item("target", 100000, "var(--tn-sage)")]
-    render(
-      <div>
-        <ChartContainer config={config}>
-          <div>
-            <ChartTooltipContent active label="Q2" payload={payload} />
-            <ChartTooltipContent active indicator="dashed" label="Q2" payload={[payload[0]!]} labelFormatter={(v) => `Quarter ${String(v)}`} />
-            <ChartLegendContent payload={[{ dataKey: "mrr", value: "mrr", color: "var(--tn-blue)" }]} />
-          </div>
-        </ChartContainer>
-        <Progress value={75}><ProgressValue /></Progress>
-        <Table>
-          <TableCaption>Summary caption</TableCaption>
-          <TableFooter><TableRow><TableCell>Total</TableCell></TableRow></TableFooter>
-        </Table>
-      </div>,
-    )
-    expect(screen.getByText("Quarter Q2")).toBeTruthy()
-    expect(screen.getByText("Summary caption")).toBeTruthy()
-    expect(screen.getByText("Total")).toBeTruthy()
+    const withLiteralAll = withRows([["Q1", "all", 40000, 30000, 80], ["Q1", "NA", 60000, 50000, 90]])
+    render(<AlookDashboardView title="Literal All" content={withLiteralAll} />)
+    expect(screen.getAllByText("$100K").length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole("tab", { name: "all" }))
+    expect(screen.getAllByText("$40K").length).toBeGreaterThan(0)
   })
 })

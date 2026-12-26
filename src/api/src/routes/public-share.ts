@@ -1,5 +1,5 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
-import { isDashboardStateFresh, mergeDashboardLiveState, parseDashboardContent } from "@alook/shared/dashboard"
+import { parseDashboardContent, resolveDashboardLiveContent } from "@alook/shared/dashboard"
 import { queries } from "@alook/shared/db"
 import {
   buildSlideCompositeEtag,
@@ -145,13 +145,17 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
       if (!parsedDash.ok) return renderPublicPageUnavailableResponse(503)
       const docUpdatedAt = stored.updatedAt ?? page.createdAt
       const liveEnv = stateRow
-        ? { state: parseStoredPageState(stateRow.stateJson), version: stateRow.version, updatedAt: stateRow.updatedAt ?? null }
+        ? {
+            state: parseStoredPageState(stateRow.stateJson),
+            version: stateRow.version,
+            updatedAt: stateRow.updatedAt ?? null,
+          }
         : null
-      const freshLive = isDashboardStateFresh(liveEnv, docUpdatedAt) ? liveEnv : null
+      const resolved = resolveDashboardLiveContent(parsedDash.data, liveEnv, docUpdatedAt)
       response = renderPublicDashboardResponse({
         title: page.title,
-        content: freshLive ? mergeDashboardLiveState(parsedDash.data, freshLive.state) : parsedDash.data,
-        updatedAt: freshLive?.updatedAt ?? docUpdatedAt,
+        content: resolved.content,
+        updatedAt: resolved.updatedAt,
         etag: storedEtag,
       })
     } else {

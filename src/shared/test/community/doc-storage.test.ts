@@ -77,7 +77,8 @@ describe("dashboard doc-storage predicates, validation, and access locks", () =>
 
   it("validates dashboard JSON in writeDocToR2, stores application/json, and computes KPI excerpt", async () => {
     const put = vi.fn(async () => ({ etag: "etag_dash_1" }));
-    const env = { COMMUNITY_MEDIA: { get: vi.fn(), head: vi.fn(), put, delete: vi.fn() } as unknown as DocStorageBucket };
+    const bucket = { get: vi.fn(), head: vi.fn(), put, delete: vi.fn() } as unknown as DocStorageBucket;
+    const env = { COMMUNITY_MEDIA: bucket };
     const base = { pageId: "pg_dash_1", ownerUserId: "owner_1", updatedBy: "bot_1", type: "dashboard" as const };
     expect(await writeDocToR2(env, { ...base, markdown: "{not-json", title: "Broken" })).toEqual({
       ok: false, status: 400, error: "Dashboard file is not valid JSON.",

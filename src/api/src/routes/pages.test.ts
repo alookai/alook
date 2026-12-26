@@ -904,7 +904,12 @@ describe("pages & public-pages routes", () => {
 
   it("creates, reads, and updates dashboard pages with KPI excerpt, CAS, and no markdown AST", async () => {
     const dashJson = JSON.stringify({
-      datasets: { rev: { columns: [{ key: "m", label: "M" }, { key: "v", label: "MRR", type: "currency" }], rows: [["Feb", 12500]] } },
+      datasets: {
+        rev: {
+          columns: [{ key: "m", label: "M" }, { key: "v", label: "MRR", type: "currency" }],
+          rows: [["Feb", 12500]],
+        },
+      },
       widgets: [{ id: "k1", type: "metric", title: "MRR", dataset: "rev", value: "v" }],
     })
     await env.COMMUNITY_MEDIA.put("att/dash.json", dashJson, { httpMetadata: { contentType: "application/json" } })
@@ -927,7 +932,9 @@ describe("pages & public-pages routes", () => {
     expect(created.type).toBe("dashboard")
     expect(created.excerpt).toContain("MRR:")
 
-    q.communityPage.getReadableResource.mockResolvedValue(makePageRecord({ id: created.id, type: "dashboard", title: "KPI Pulse" }))
+    q.communityPage.getReadableResource.mockResolvedValue(
+      makePageRecord({ id: created.id, type: "dashboard", title: "KPI Pulse" }),
+    )
     const readRes = await reqPage(`/${created.id}/doc`, { headers: makeHumanHeaders() })
     expect(readRes.status).toBe(200)
     const readBody = (await readRes.json()) as { type: string; etag: string; doc?: unknown }

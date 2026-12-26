@@ -165,6 +165,14 @@ export function buildPageCoverUrl(pageId: string, sourceMessageId?: string): str
   return `/api/community/pages/${encodeURIComponent(pageId)}/cover${pageQuerySuffix(sourceMessageId)}`
 }
 
+export function buildPageInteractiveUrl(
+  pageId: string,
+  suffix: "state" | "send",
+  sourceMessageId?: string,
+): string {
+  return `/api/community/pages/${encodeURIComponent(pageId)}/${suffix}${pageQuerySuffix(sourceMessageId)}`
+}
+
 export async function fetchPageViewerToken(
   pageId: string,
   options?: { signal?: AbortSignal; sourceMessageId?: string },
