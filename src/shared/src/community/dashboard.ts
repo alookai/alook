@@ -3,15 +3,11 @@ import { ALOOK_DOC_EXCERPT_MAX_CHARS } from "./page";
 
 const str = z.string().trim().min(1);
 const ccy = z.string().trim().length(3).optional();
-export const CellValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
-export type CellValue = z.infer<typeof CellValueSchema>;
-
 const ColType = z.enum(["text", "number", "currency", "percent", "date", "datetime", "boolean", "link"]);
 const AggType = z.enum(["sum", "avg", "count", "min", "max", "latest"]);
 const FmtType = z.enum(["number", "currency", "percent", "text"]);
-export type DashboardColumnType = z.infer<typeof ColType>;
-export type DashboardAggregate = z.infer<typeof AggType>;
-export type DashboardFormat = z.infer<typeof FmtType>;
+export const CellValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+export type CellValue = z.infer<typeof CellValueSchema>;
 
 export const DashboardDatasetSchema = z.strictObject({
   title: str.optional(),
@@ -21,11 +17,7 @@ export const DashboardDatasetSchema = z.strictObject({
   asOf: str.optional(),
 });
 export const DashboardFilterSchema = z.strictObject({
-  id: str,
-  label: str,
-  field: str,
-  type: z.enum(["select", "search"]).optional(),
-  default: z.string().optional(),
+  id: str, label: str, field: str, type: z.enum(["select", "search"]).optional(), default: z.string().optional(),
 });
 export type DashboardDataset = z.infer<typeof DashboardDatasetSchema>;
 export type DashboardColumn = DashboardDataset["columns"][number];
@@ -34,52 +26,21 @@ export type DashboardFilter = z.infer<typeof DashboardFilterSchema>;
 
 const baseW = { id: str, title: str.optional(), caption: str.optional(), span: z.number().int().min(1).max(12).optional() };
 const fmtW = { format: FmtType.optional(), currency: ccy, decimals: z.number().int().min(0).max(4).optional(), unit: str.optional() };
+const dsW = { ...baseW, ...fmtW, dataset: str, aggregate: AggType.optional() };
 const chartSchema = <T extends "bar" | "line" | "area" | "pie">(type: T) => z.strictObject({
-  ...baseW,
-  ...fmtW,
-  type: z.literal(type),
-  dataset: str,
-  x: str,
-  y: z.array(str).min(1),
-  seriesBy: str.optional(),
-  aggregate: AggType.optional(),
-  stacked: z.boolean().optional(),
-  horizontal: z.boolean().optional(),
+  ...dsW, type: z.literal(type), x: str, y: z.array(str).min(1),
+  seriesBy: str.optional(), stacked: z.boolean().optional(), horizontal: z.boolean().optional(),
 });
 
 export const DashboardWidgetSchema = z.discriminatedUnion("type", [
   z.strictObject({
-    ...baseW,
-    ...fmtW,
-    type: z.literal("metric"),
-    dataset: str,
-    value: str,
-    aggregate: AggType.optional(),
-    compare: z.literal("previous").optional(),
-    groupBy: str.optional(),
-    compareField: str.optional(),
-    changeLabel: str.optional(),
-    higherIsBetter: z.boolean().optional(),
+    ...dsW, type: z.literal("metric"), value: str, compare: z.literal("previous").optional(),
+    groupBy: str.optional(), compareField: str.optional(), changeLabel: str.optional(), higherIsBetter: z.boolean().optional(),
   }),
-  chartSchema("bar"),
-  chartSchema("line"),
-  chartSchema("area"),
-  chartSchema("pie"),
+  chartSchema("bar"), chartSchema("line"), chartSchema("area"), chartSchema("pie"),
+  z.strictObject({ ...dsW, type: z.literal("progress"), x: str, value: str, target: str }),
   z.strictObject({
-    ...baseW,
-    ...fmtW,
-    type: z.literal("progress"),
-    dataset: str,
-    x: str,
-    value: str,
-    target: str,
-    aggregate: AggType.optional(),
-  }),
-  z.strictObject({
-    ...baseW,
-    type: z.literal("table"),
-    dataset: str,
-    columns: z.array(str).optional(),
+    ...baseW, type: z.literal("table"), dataset: str, columns: z.array(str).optional(),
     sortBy: z.strictObject({ key: str, direction: z.enum(["asc", "desc"]).optional() }).optional(),
     limit: z.number().int().min(1).max(500).optional(),
   }),
@@ -94,15 +55,16 @@ export const DashboardContentSchema = z.strictObject({
   widgets: z.array(DashboardWidgetSchema).min(1),
   refresh: z.strictObject({ label: str.optional(), prompt: str }).optional(),
 }).superRefine((data, ctx) => {
-  const fIds = new Set<string>();
-  for (const [i, f] of (data.filters ?? []).entries()) {
-    if (fIds.has(f.id)) ctx.addIssue({ code: "custom", path: ["filters", i, "id"], message: `Duplicate filter id "${f.id}"` });
-    fIds.add(f.id);
-  }
-  const wIds = new Set<string>();
+  const checkDup = (items: ReadonlyArray<{ id: string }>, key: "filters" | "widgets", label: string) => {
+    const seen = new Set<string>();
+    for (const [i, item] of items.entries()) {
+      if (seen.has(item.id)) ctx.addIssue({ code: "custom", path: [key, i, "id"], message: `Duplicate ${label} id "${item.id}"` });
+      seen.add(item.id);
+    }
+  };
+  checkDup(data.filters ?? [], "filters", "filter");
+  checkDup(data.widgets, "widgets", "widget");
   for (const [i, w] of data.widgets.entries()) {
-    if (wIds.has(w.id)) ctx.addIssue({ code: "custom", path: ["widgets", i, "id"], message: `Duplicate widget id "${w.id}"` });
-    wIds.add(w.id);
     if ("dataset" in w && !(w.dataset in data.datasets)) {
       ctx.addIssue({ code: "custom", path: ["widgets", i, "dataset"], message: `Unknown dataset "${w.dataset}"` });
     }
@@ -113,7 +75,10 @@ export type DashboardMetricWidget = Extract<DashboardWidget, { type: "metric" }>
 export type DashboardChartWidget = Extract<DashboardWidget, { type: "bar" | "line" | "area" | "pie" }>;
 export type DashboardProgressWidget = Extract<DashboardWidget, { type: "progress" }>;
 export type DashboardTableWidget = Extract<DashboardWidget, { type: "table" }>;
-export type DashboardFormatOptions = { format?: DashboardFormat | DashboardColumnType; currency?: string; decimals?: number; unit?: string; compact?: boolean };
+export type DashboardFormatOptions = {
+  format?: z.infer<typeof FmtType> | z.infer<typeof ColType>;
+  currency?: string; decimals?: number; unit?: string; compact?: boolean;
+};
 
 export function parseDashboardContent(raw: string): { ok: true; data: DashboardContent } | { ok: false; error: string } {
   let json: unknown;
@@ -123,14 +88,19 @@ export function parseDashboardContent(raw: string): { ok: true; data: DashboardC
     return { ok: false, error: "Dashboard file is not valid JSON." };
   }
   const parsed = DashboardContentSchema.safeParse(json);
-  return parsed.success ? { ok: true, data: parsed.data } : { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid dashboard schema." };
+  if (parsed.success) return { ok: true, data: parsed.data };
+  const issue = parsed.error.issues[0];
+  const path = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+  return { ok: false, error: `${path}${issue?.message ?? "Invalid dashboard schema."}` };
 }
 
 const colIdx = (ds: DashboardDataset, key: string) => ds.columns.findIndex((c) => c.key === key);
-const toNum = (v: CellValue | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
-const colNums = (rows: readonly CellValue[][], idx: number) => rows.map((r) => toNum(r[idx])).filter((n): n is number => n !== null);
+const toNum = (v: CellValue | undefined) =>
+  typeof v === "number" && Number.isFinite(v) ? v
+    : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
 
-function aggNums(nums: readonly number[], agg: DashboardAggregate = "sum"): number {
+function aggCol(rows: readonly CellValue[][], idx: number, agg: z.infer<typeof AggType> = "sum"): number {
+  const nums = rows.map((r) => toNum(r[idx])).filter((n): n is number => n !== null);
   if (!nums.length) return 0;
   if (agg === "count") return nums.length;
   if (agg === "latest") return nums[nums.length - 1] ?? 0;
@@ -140,7 +110,7 @@ function aggNums(nums: readonly number[], agg: DashboardAggregate = "sum"): numb
   return agg === "avg" ? sum / nums.length : sum;
 }
 
-function resolveFmt(w: { format?: DashboardFormat; currency?: string; decimals?: number; unit?: string }, col?: DashboardColumn): DashboardFormatOptions {
+function resolveFmt(w: { format?: z.infer<typeof FmtType>; currency?: string; decimals?: number; unit?: string }, col?: DashboardColumn): DashboardFormatOptions {
   const cf = col?.type === "currency" || col?.type === "percent" || col?.type === "number" ? col.type : undefined;
   return { format: w.format ?? cf ?? "number", currency: w.currency ?? col?.currency, decimals: w.decimals, unit: w.unit ?? col?.unit };
 }
@@ -172,6 +142,7 @@ export function formatDashboardValue(value: CellValue | undefined, opts: Dashboa
   }).format(value);
   return opts.unit ? `${formatted}${opts.unit}` : formatted;
 }
+const fmtCompact = (v: number, fmt: DashboardFormatOptions) => formatDashboardValue(v, { ...fmt, compact: true });
 
 export function initialDashboardFilters(filters?: readonly DashboardFilter[]): Record<string, string> {
   return Object.fromEntries((filters ?? []).map((f) => [f.id, f.default ?? (f.type === "search" ? "" : "all")]));
@@ -203,7 +174,7 @@ export function computeMetricWidget(w: DashboardMetricWidget, ds: DashboardDatas
   const vIdx = colIdx(ds, w.value);
   const fmt = resolveFmt(w, ds.columns[vIdx]);
   const agg = w.aggregate ?? "sum";
-  let value = aggNums(colNums(rows, vIdx), agg);
+  let value = aggCol(rows, vIdx, agg);
   let prev: number | null = null;
   let delta: number | null = null;
   let deltaPct: number | null = null;
@@ -211,11 +182,11 @@ export function computeMetricWidget(w: DashboardMetricWidget, ds: DashboardDatas
     const gIdx = colIdx(ds, w.compareField ?? w.groupBy ?? ds.columns[0]?.key ?? "");
     const groups = gIdx >= 0 ? [...groupRows(rows, gIdx).values()] : [];
     if (groups.length >= 2) {
-      prev = aggNums(colNums(groups[groups.length - 2]!, vIdx), agg);
-      value = aggNums(colNums(groups[groups.length - 1]!, vIdx), agg);
+      prev = aggCol(groups[groups.length - 2]!, vIdx, agg);
+      value = aggCol(groups[groups.length - 1]!, vIdx, agg);
       delta = value - prev;
       deltaPct = prev !== 0 ? (delta / Math.abs(prev)) * 100 : null;
-    } else if (groups.length === 1) value = aggNums(colNums(groups[0]!, vIdx), agg);
+    } else if (groups.length === 1) value = aggCol(groups[0]!, vIdx, agg);
   }
   const direction: "up" | "down" | "flat" = delta === null || Math.abs(delta) < 1e-9 ? "flat" : delta > 0 ? "up" : "down";
   const positive = direction === "flat" ? undefined : (w.higherIsBetter ?? true) ? direction === "up" : direction === "down";
@@ -223,22 +194,12 @@ export function computeMetricWidget(w: DashboardMetricWidget, ds: DashboardDatas
   const deltaText = delta === null ? null
     : fmt.format === "percent" ? `${delta > 0 ? "+" : ""}${(delta * pctScale).toFixed(1)}pp`
       : deltaPct !== null ? `${delta > 0 ? "+" : ""}${deltaPct.toFixed(1)}%`
-        : `${delta > 0 ? "+" : ""}${formatDashboardValue(delta, { ...fmt, compact: true })}`;
-  return {
-    value,
-    formattedValue: formatDashboardValue(value, { ...fmt, compact: true }),
-    delta,
-    deltaPct,
-    deltaText,
-    direction,
-    positive,
-    changeLabel: w.changeLabel,
-  };
+        : `${delta > 0 ? "+" : ""}${fmtCompact(delta, fmt)}`;
+  return { value, formattedValue: fmtCompact(value, fmt), delta, deltaPct, deltaText, direction, positive, changeLabel: w.changeLabel };
 }
 
 export function computeChartWidget(w: DashboardChartWidget, ds: DashboardDataset, rows: readonly CellValue[][]) {
-  const xIdx = colIdx(ds, w.x);
-  const y0Idx = colIdx(ds, w.y[0]!);
+  const [xIdx, y0Idx] = [colIdx(ds, w.x), colIdx(ds, w.y[0]!)];
   const format = resolveFmt(w, ds.columns[y0Idx]);
   const agg = w.aggregate ?? "sum";
   const byX = groupRows(rows, xIdx);
@@ -246,32 +207,31 @@ export function computeChartWidget(w: DashboardChartWidget, ds: DashboardDataset
   const series = w.seriesBy
     ? [...groupRows(rows, colIdx(ds, w.seriesBy)).entries()].map(([name, sRows]) => {
       const sByX = groupRows(sRows, xIdx);
-      return { key: name, label: name, values: categories.map((c) => aggNums(colNums(sByX.get(c) ?? [], y0Idx), agg)) };
+      return { key: name, label: name, values: categories.map((c) => aggCol(sByX.get(c) ?? [], y0Idx, agg)) };
     })
     : w.y.map((yKey) => {
       const yIdx = colIdx(ds, yKey);
-      return { key: yKey, label: ds.columns[yIdx]?.label ?? yKey, values: categories.map((c) => aggNums(colNums(byX.get(c) ?? [], yIdx), agg)) };
+      return {
+        key: yKey,
+        label: ds.columns[yIdx]?.label ?? yKey,
+        values: categories.map((c) => aggCol(byX.get(c) ?? [], yIdx, agg)),
+      };
     });
   return { categories, series, format };
 }
 export type ComputedChartData = ReturnType<typeof computeChartWidget>;
 
 export function computeProgressWidget(w: DashboardProgressWidget, ds: DashboardDataset, rows: readonly CellValue[][]) {
-  const xIdx = colIdx(ds, w.x);
-  const vIdx = colIdx(ds, w.value);
-  const tIdx = colIdx(ds, w.target);
+  const [xIdx, vIdx, tIdx] = [colIdx(ds, w.x), colIdx(ds, w.value), colIdx(ds, w.target)];
   const format = resolveFmt(w, ds.columns[vIdx]);
   const agg = w.aggregate ?? "sum";
   const items = [...groupRows(rows, xIdx).entries()].map(([label, grp]) => {
-    const value = aggNums(colNums(grp, vIdx), agg);
-    const target = aggNums(colNums(grp, tIdx), agg);
+    const [value, target] = [aggCol(grp, vIdx, agg), aggCol(grp, tIdx, agg)];
     return {
-      label,
-      value,
-      target,
+      label, value, target,
       ratio: target > 0 ? Math.min(Math.max(value / target, 0), 1.5) : 0,
-      formattedValue: formatDashboardValue(value, { ...format, compact: true }),
-      formattedTarget: formatDashboardValue(target, { ...format, compact: true }),
+      formattedValue: fmtCompact(value, format),
+      formattedTarget: fmtCompact(target, format),
     };
   });
   return { items, format };
@@ -285,18 +245,19 @@ export function computeTableWidget(
   sortOverride?: { key: string; direction: "asc" | "desc" } | null,
 ) {
   const keys = w.columns?.length ? w.columns : ds.columns.map((c) => c.key);
-  const columns = keys.map((k) => {
-    const index = colIdx(ds, k);
-    return index >= 0 ? { ...ds.columns[index]!, index } : null;
-  }).filter((c): c is DashboardColumn & { index: number } => c !== null);
+  const columns = keys
+    .map((k) => {
+      const index = colIdx(ds, k);
+      return index >= 0 ? { ...ds.columns[index]!, index } : null;
+    })
+    .filter((c): c is DashboardColumn & { index: number } => c !== null);
   const sort = sortOverride ?? (w.sortBy ? { key: w.sortBy.key, direction: w.sortBy.direction ?? "desc" } : null);
   const sorted = [...rows];
   const sIdx = sort ? colIdx(ds, sort.key) : -1;
   if (sort && sIdx >= 0) {
     const dir = sort.direction === "asc" ? 1 : -1;
     sorted.sort((a, b) => {
-      const av = a[sIdx];
-      const bv = b[sIdx];
+      const [av, bv] = [a[sIdx], b[sIdx]];
       if (av === bv) return 0;
       if (av === null || av === undefined) return 1;
       if (bv === null || bv === undefined) return -1;
@@ -306,21 +267,13 @@ export function computeTableWidget(
   return { columns, rows: w.limit ? sorted.slice(0, w.limit) : sorted };
 }
 
-export interface DashboardLiveStateEnvelope {
-  state: Record<string, unknown>;
-  version: number;
-  updatedAt: string | null;
-}
+export interface DashboardLiveStateEnvelope { state: Record<string, unknown>; version: number; updatedAt: string | null }
 
-export function isDashboardStateFresh(
-  liveState: DashboardLiveStateEnvelope | null | undefined,
-  docUpdatedAt?: string | null,
-): boolean {
+export function isDashboardStateFresh(liveState: DashboardLiveStateEnvelope | null | undefined, docUpdatedAt?: string | null): boolean {
   if (!liveState || liveState.version <= 0) return false;
   if (!docUpdatedAt) return true;
   if (!liveState.updatedAt) return false;
-  const stateMs = Date.parse(liveState.updatedAt);
-  const docMs = Date.parse(docUpdatedAt);
+  const [stateMs, docMs] = [Date.parse(liveState.updatedAt), Date.parse(docUpdatedAt)];
   return Number.isFinite(stateMs) && Number.isFinite(docMs) ? stateMs >= docMs : liveState.updatedAt >= docUpdatedAt;
 }
 
@@ -330,19 +283,22 @@ export function mergeDashboardLiveState(base: DashboardContent, liveState?: Reco
   const next = { ...base.datasets };
   const asOf = typeof liveState?.asOf === "string" ? liveState.asOf : undefined;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    const parsed = DashboardDatasetSchema.safeParse(v);
+    const existing = base.datasets[k];
+    const candidate = existing && v && typeof v === "object" && !Array.isArray(v)
+      ? {
+          ...(existing.title ? { title: existing.title } : {}),
+          columns: existing.columns,
+          ...(existing.sources ? { sources: existing.sources } : {}),
+          ...(v as Record<string, unknown>),
+        }
+      : v;
+    const parsed = DashboardDatasetSchema.safeParse(candidate);
     if (parsed.success) next[k] = asOf && !parsed.data.asOf ? { ...parsed.data, asOf } : parsed.data;
   }
   return { ...base, datasets: next };
 }
 
-export type DashboardCardKpi = {
-  label: string;
-  formattedValue: string;
-  deltaText?: string;
-  deltaDirection?: "up" | "down" | "flat";
-  positive?: boolean;
-};
+export type DashboardCardKpi = { label: string; formattedValue: string; deltaText?: string; deltaDirection?: "up" | "down" | "flat"; positive?: boolean };
 
 const GLYPH_META: Record<string, { dir: "up" | "down" | "flat"; positive?: boolean }> = {
   "▲": { dir: "up", positive: true },
@@ -376,8 +332,7 @@ export function parseDashboardCardExcerpt(excerpt?: string): DashboardCardKpi[] 
   for (const raw of excerpt.split(" · ")) {
     const colon = raw.indexOf(":");
     if (colon <= 0) continue;
-    const label = raw.slice(0, colon).trim();
-    const rest = raw.slice(colon + 1).trim();
+    const [label, rest] = [raw.slice(0, colon).trim(), raw.slice(colon + 1).trim()];
     if (!label || !rest) continue;
     const match = rest.match(/^(.+?)\s+([▲△▽▼•])(\S+)$/);
     if (match) {

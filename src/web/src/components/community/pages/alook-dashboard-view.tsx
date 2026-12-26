@@ -34,46 +34,34 @@ const WIDE_SPANS = [
   "", "@3xl:col-span-1", "@3xl:col-span-2", "@3xl:col-span-3", "@3xl:col-span-4", "@3xl:col-span-5", "@3xl:col-span-6",
   "@3xl:col-span-7", "@3xl:col-span-8", "@3xl:col-span-9", "@3xl:col-span-10", "@3xl:col-span-11", "@3xl:col-span-12",
 ] as const
-
 const spanFor = (w: DashboardWidget) =>
   `${w.type === "metric" ? "col-span-6" : "col-span-12"} ${WIDE_SPANS[w.span ?? (w.type === "metric" ? 3 : w.type === "table" || w.type === "text" ? 12 : 6)] ?? "@3xl:col-span-12"}`
-
+const KICKERS: Record<string, string> = {
+  area: "Area · Trend", line: "Line · Trend", pie: "Donut · Share",
+  progress: "Progress · Targets", table: "Table · Sortable", text: "Note",
+}
 const widgetKicker = (w: DashboardWidget) =>
-  w.type === "bar" ? (w.stacked ? "Bar · Stacked" : w.horizontal ? "Bar · Ranked" : "Bar · Grouped")
-    : w.type === "area" ? "Area · Trend"
-      : w.type === "line" ? "Line · Trend"
-        : w.type === "pie" ? "Donut · Share"
-          : w.type === "progress" ? "Progress · Targets"
-            : w.type === "table" ? "Table · Sortable" : "Note"
+  w.type === "bar" ? (w.stacked ? "Bar · Stacked" : w.horizontal ? "Bar · Ranked" : "Bar · Grouped") : (KICKERS[w.type] ?? "Note")
+const isNumericCol = (type?: string) => type === "number" || type === "currency" || type === "percent"
 
 function splitAccentTitle(title: string): [string, string] {
   const parts = title.trim().split(/\s+/)
-  if (parts.length <= 1) return ["", title]
-  const last = parts.pop()!
-  return [`${parts.join(" ")} `, last]
+  return parts.length <= 1 ? ["", title] : [`${parts.slice(0, -1).join(" ")} `, parts[parts.length - 1]!]
 }
 
 function MetricCard({ widget, dataset, rows }: { widget: DashboardMetricWidget; dataset: DashboardDataset; rows: readonly CellValue[][] }) {
   const m = useMemo(() => computeMetricWidget(widget, dataset, rows), [widget, dataset, rows])
   const tone = m.positive === true ? "text-(--approval-pass)" : m.positive === false ? "text-destructive" : "text-muted-foreground"
   const Icon = m.direction === "up" ? TrendingUp : m.direction === "down" ? TrendingDown : MinusIcon
-
   return (
     <Card size="sm" className="h-full justify-between gap-3 py-4">
-      <CardHeader className="px-4">
-        <p className="truncate font-mono text-xs text-muted-foreground">{widget.title ?? widget.value}</p>
-      </CardHeader>
+      <CardHeader className="px-4"><p className="truncate font-mono text-xs text-muted-foreground">{widget.title ?? widget.value}</p></CardHeader>
       <CardContent className="flex flex-col gap-2.5 px-4">
-        <span className="truncate font-mono text-2xl font-bold leading-none tracking-tight tabular-nums text-foreground sm:text-3xl">
-          {m.formattedValue}
-        </span>
+        <span className="truncate font-mono text-2xl font-bold leading-none tracking-tight tabular-nums text-foreground sm:text-3xl">{m.formattedValue}</span>
         {m.deltaText ? (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Badge variant="outline" className="font-mono text-xs tabular-nums">
-              <span className={cn("inline-flex items-center gap-1", tone)}>
-                <Icon className="size-3 shrink-0" aria-hidden="true" />
-                <span>{m.deltaText}</span>
-              </span>
+              <span className={cn("inline-flex items-center gap-1", tone)}><Icon className="size-3 shrink-0" aria-hidden="true" /><span>{m.deltaText}</span></span>
             </Badge>
             {m.changeLabel ? <span className="truncate font-mono text-xs text-muted-foreground">{m.changeLabel}</span> : null}
           </div>
@@ -91,26 +79,22 @@ function TableCardBody({ widget, dataset, rows }: { widget: DashboardTableWidget
     const cur = prev ?? activeSort
     return { key, direction: cur?.key === key && cur.direction === "desc" ? "asc" : "desc" }
   })
-
   return (
     <ScrollArea orientation="both" className="max-h-95 rounded-xl border border-border bg-background/60">
       <Table className="text-xs">
         <TableHeader className="sticky top-0 z-10 bg-(--tn-surface-2)">
           <TableRow className="hover:bg-transparent">
             {computed.columns.map((col) => {
-              const num = col.type === "number" || col.type === "currency" || col.type === "percent"
+              const num = isNumericCol(col.type)
               const sorted = activeSort?.key === col.key
               const SortIcon = !sorted ? ListChevronsUpDown : activeSort.direction === "asc" ? ChevronUpIcon : ChevronDown
+              const btnCls = cn(
+                "inline-flex items-center gap-1 rounded-sm font-mono text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                num && "flex-row-reverse",
+              )
               return (
                 <TableHead key={col.key} className={cn("h-9 px-3 font-mono text-xs text-muted-foreground", num && "text-right")}>
-                  <button
-                    type="button"
-                    onClick={() => toggleSort(col.key)}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-sm font-mono text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      num && "flex-row-reverse",
-                    )}
-                  >
+                  <button type="button" onClick={() => toggleSort(col.key)} className={btnCls}>
                     <span>{col.label}</span>
                     <SortIcon className={cn("size-3 shrink-0", sorted ? "text-foreground" : "opacity-45")} aria-hidden="true" />
                   </button>
@@ -121,19 +105,14 @@ function TableCardBody({ widget, dataset, rows }: { widget: DashboardTableWidget
         </TableHeader>
         <TableBody>
           {!computed.rows.length ? (
-            <TableRow>
-              <TableCell colSpan={Math.max(computed.columns.length, 1)} className="py-8 text-center font-mono text-xs text-muted-foreground">No matching rows</TableCell>
-            </TableRow>
+            <TableRow><TableCell colSpan={Math.max(computed.columns.length, 1)} className="py-8 text-center font-mono text-xs text-muted-foreground">No matching rows</TableCell></TableRow>
           ) : computed.rows.map((row, rIdx) => (
             <TableRow key={rIdx}>
-              {computed.columns.map((col) => {
-                const num = col.type === "number" || col.type === "currency" || col.type === "percent"
-                return (
-                  <TableCell key={col.key} className={cn("px-3 py-2.5", num && "text-right font-mono tabular-nums")}>
-                    {formatDashboardValue(row[col.index], { format: col.type, currency: col.currency, unit: col.unit })}
-                  </TableCell>
-                )
-              })}
+              {computed.columns.map((col) => (
+                <TableCell key={col.key} className={cn("px-3 py-2.5", isNumericCol(col.type) && "text-right font-mono tabular-nums")}>
+                  {formatDashboardValue(row[col.index], { format: col.type, currency: col.currency, unit: col.unit })}
+                </TableCell>
+              ))}
             </TableRow>
           ))}
         </TableBody>
@@ -163,7 +142,6 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
   const filteredDatasets = useMemo(() => Object.fromEntries(
     Object.entries(content.datasets).map(([k, ds]) => [k, filterDashboardRows(ds, content.filters, filterState)]),
   ), [content.datasets, content.filters, filterState])
-
   const hasActiveFilters = (content.filters ?? []).some((f) => (filterState[f.id] ?? "") !== (defaults[f.id] ?? ""))
   const freshness = liveUpdatedLabel ?? Object.values(content.datasets).find((d) => d.asOf)?.asOf
   const [titleLead, titleAccent] = splitAccentTitle(title)
@@ -171,7 +149,7 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
     setFilterState((prev) => ({ ...prev, [id]: val }))
     onFilterChange?.(kind)
   }
-  const resetFilters = () => {
+  const clearFilters = () => {
     setFilterState(defaults)
     onFilterChange?.("clear")
   }
@@ -194,12 +172,10 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
             {content.description ? <p className="max-w-[60ch] text-sm leading-relaxed text-muted-foreground sm:text-base">{content.description}</p> : null}
           </div>
           {content.refresh && onRefresh ? (
-            <div className="shrink-0">
-              <Button type="button" variant="default" size="sm" disabled={refreshing} onClick={onRefresh} className="h-11 sm:h-9">
-                <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
-                <span>{content.refresh.label ?? "Refresh"}</span>
-              </Button>
-            </div>
+            <Button type="button" variant="default" size="sm" disabled={refreshing} onClick={onRefresh} className="h-11 shrink-0 sm:h-9">
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden="true" />
+              <span>{content.refresh.label ?? "Refresh"}</span>
+            </Button>
           ) : null}
         </header>
 
@@ -216,17 +192,14 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
                 )
               }
               const options = filterOptions[f.id] ?? []
-              if (options.length <= 4) {
-                return (
-                  <Tabs key={f.id} value={val} onValueChange={(next) => updateFilter(f.id, String(next ?? "all"), "tabs")} className="max-w-full">
-                    <TabsList aria-label={f.label}>
-                      <TabsTrigger value="all">All</TabsTrigger>
-                      {options.map((opt) => <TabsTrigger key={opt} value={opt}>{opt}</TabsTrigger>)}
-                    </TabsList>
-                  </Tabs>
-                )
-              }
-              return (
+              return options.length <= 4 ? (
+                <Tabs key={f.id} value={val} onValueChange={(next) => updateFilter(f.id, String(next ?? "all"), "tabs")} className="max-w-full">
+                  <TabsList aria-label={f.label}>
+                    <TabsTrigger value="all">All</TabsTrigger>
+                    {options.map((opt) => <TabsTrigger key={opt} value={opt}>{opt}</TabsTrigger>)}
+                  </TabsList>
+                </Tabs>
+              ) : (
                 <Select key={f.id} value={val} onValueChange={(next) => updateFilter(f.id, String(next ?? "all"), "select")}>
                   <SelectTrigger aria-label={f.label} className="min-w-36 data-[size=default]:h-11 sm:data-[size=default]:h-9">
                     <SelectValue>{`${f.label}: ${val === "all" ? "All" : val}`}</SelectValue>
@@ -239,27 +212,23 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
               )
             })}
             {hasActiveFilters ? (
-              <Button type="button" variant="ghost" size="sm" onClick={resetFilters} className="h-11 text-muted-foreground sm:h-9">
-                Clear filters
-              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={clearFilters} className="h-11 text-muted-foreground sm:h-9">Clear filters</Button>
             ) : null}
           </div>
         ) : null}
 
         <div className="grid grid-cols-12 gap-4 sm:gap-5">
           {content.widgets.map((widget) => {
-            const span = spanFor(widget)
+            const cls = cn("min-w-0", spanFor(widget))
             if (widget.type === "text") {
               return (
-                <div key={widget.id} className={cn("min-w-0", span)}>
+                <div key={widget.id} className={cls}>
                   <Card className={cn("gap-2.5 bg-(--tn-surface-2) py-5", tn.paper)}>
                     <CardHeader className="px-5">
                       <span className="font-brand text-xl font-bold leading-none text-primary">Takeaway</span>
                       {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     </CardHeader>
-                    <CardContent className="px-5">
-                      <p className="max-w-[65ch] text-sm leading-relaxed text-foreground/90">{widget.text}</p>
-                    </CardContent>
+                    <CardContent className="px-5"><p className="max-w-[65ch] text-sm leading-relaxed text-foreground/90">{widget.text}</p></CardContent>
                   </Card>
                 </div>
               )
@@ -267,9 +236,9 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
             const ds = content.datasets[widget.dataset]
             if (!ds) return null
             const rows = filteredDatasets[widget.dataset] ?? ds.rows
-            if (widget.type === "metric") return <div key={widget.id} className={cn("min-w-0", span)}><MetricCard widget={widget} dataset={ds} rows={rows} /></div>
+            if (widget.type === "metric") return <div key={widget.id} className={cls}><MetricCard widget={widget} dataset={ds} rows={rows} /></div>
             return (
-              <div key={widget.id} className={cn("min-w-0", span)}>
+              <div key={widget.id} className={cls}>
                 <Card className="h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
                   <CardHeader className="px-5">
                     <p className="font-mono text-xs text-muted-foreground">{widgetKicker(widget)}</p>
@@ -277,18 +246,14 @@ function DashboardBody({ title, content, liveUpdatedLabel, refreshing, onRefresh
                     {widget.caption ? <CardDescription className="text-xs">{widget.caption}</CardDescription> : null}
                   </CardHeader>
                   <CardContent className="flex-1 px-5">
-                    {widget.type === "progress" ? (
-                      <DashboardProgressList items={computeProgressWidget(widget, ds, rows).items} />
-                    ) : widget.type === "table" ? (
-                      <TableCardBody widget={widget} dataset={ds} rows={rows} />
-                    ) : (
-                      <DashboardChartBody widget={widget} data={computeChartWidget(widget, ds, rows)} />
-                    )}
+                    {widget.type === "progress"
+                      ? <DashboardProgressList items={computeProgressWidget(widget, ds, rows).items} />
+                      : widget.type === "table"
+                        ? <TableCardBody widget={widget} dataset={ds} rows={rows} />
+                        : <DashboardChartBody widget={widget} data={computeChartWidget(widget, ds, rows)} />}
                   </CardContent>
                   {ds.sources?.length || ds.asOf ? (
-                    <CardFooter className="bg-muted/35 px-5 py-3">
-                      <DashboardProvenance sources={ds.sources} asOf={ds.asOf} />
-                    </CardFooter>
+                    <CardFooter className="bg-muted/35 px-5 py-3"><DashboardProvenance sources={ds.sources} asOf={ds.asOf} /></CardFooter>
                   ) : null}
                 </Card>
               </div>

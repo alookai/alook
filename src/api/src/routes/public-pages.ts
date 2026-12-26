@@ -1,5 +1,6 @@
 import { AlookPagePublicTokenSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { isStatefulPageType } from "@alook/shared/doc-storage"
 import { Hono } from "hono"
 import { getDb, getPrimaryDb } from "../services/db"
 import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer"
@@ -22,7 +23,9 @@ export const publicPagesRoutes = new Hono<AppEnv>()
     if (!rate.allowed) return Response.json({ error: "Too many requests" }, { status: 429, headers: { ...PUBLIC_VIEWER_HEADERS, "Retry-After": String(rate.retryAfterSec) } })
     const db = getDb(c.env.DB)
     const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
-    if (!page || !page.publicShareToken || page.type !== "page") return Response.json({ error: "Page not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
+    if (!page || !page.publicShareToken || !isStatefulPageType(page.type)) {
+      return Response.json({ error: "Page not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
+    }
     const row = await queries.communityPage.getPageState(db, page.id)
     return Response.json({ state: parseStoredPageState(row?.stateJson), version: row?.version ?? 0, updatedAt: row?.updatedAt ?? null }, { headers: PUBLIC_VIEWER_HEADERS })
   })

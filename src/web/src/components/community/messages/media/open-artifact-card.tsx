@@ -21,6 +21,8 @@ import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { preloadAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
+import tn from "@/components/brand/technostalgia-community"
+import { cn } from "@/lib/utils"
 import { LazyOpenArtifactSheet, preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
@@ -100,12 +102,13 @@ function SlidesFallbackSvg() {
 function DashboardFallbackSvg() {
   return (
     <svg viewBox="0 0 320 200" fill="none" aria-hidden="true" data-fallback-kind="dashboard" className={styles.fallbackSvg}>
-      <rect x="20" y="18" width="134" height="54" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
-      <rect x="32" y="32" width="54" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
-      <rect x="32" y="46" width="76" height="12" rx="3" fill="var(--oa-svg-ink)" />
-      <rect x="166" y="18" width="134" height="54" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
-      <rect x="178" y="32" width="60" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
-      <rect x="178" y="46" width="68" height="12" rx="3" fill="var(--tn-sage)" />
+      {[20, 166].map((x, idx) => (
+        <g key={x}>
+          <rect x={x} y="18" width="134" height="54" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
+          <rect x={x + 12} y="32" width="56" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+          <rect x={x + 12} y="46" width="72" height="12" rx="3" fill={idx === 0 ? "var(--oa-svg-ink)" : "var(--tn-sage)"} />
+        </g>
+      ))}
       <rect x="20" y="84" width="280" height="96" rx="10" fill="var(--oa-svg-surface)" stroke="var(--oa-svg-line)" />
       {[32, 48, 38, 58, 50, 66].map((h, i) => (
         <rect key={i} x={44 + i * 38} y={166 - h} width="24" height={h} rx="4" fill={i % 3 === 1 ? "var(--tn-sage)" : i === 4 ? "var(--tn-amber)" : "var(--tn-blue)"} />
@@ -118,22 +121,30 @@ function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
   const kpis = parseDashboardCardExcerpt(excerpt)
   if (!kpis.length) return <DashboardFallbackSvg />
   return (
-    <span className={styles.dashPreview} data-dashboard-preview="true">
-      <span className={styles.dashGrid} data-single={kpis.length === 1 ? "true" : undefined}>
+    <span
+      data-dashboard-preview="true"
+      className={cn(
+        "relative z-1 flex size-full flex-col justify-between gap-2 overflow-hidden px-2.5 pt-2.5 pb-2 text-left text-foreground",
+        tn.grid,
+      )}
+    >
+      <span className={cn("grid flex-1 content-start gap-2", kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
         {kpis.map((kpi) => {
           const tone = kpi.positive === true
-            ? styles.dashDeltaPos
+            ? "bg-(--approval-pass)/12 text-(--approval-pass)"
             : kpi.positive === false
-              ? styles.dashDeltaNeg
-              : styles.dashDeltaNeutral
+              ? "bg-destructive/12 text-destructive"
+              : "bg-muted text-muted-foreground"
           const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
           return (
-            <span key={kpi.label} className={styles.dashTile}>
-              <span className={styles.dashTileLabel}>{kpi.label}</span>
-              <span className={styles.dashValRow}>
-                <span className={styles.dashValue}>{kpi.formattedValue}</span>
+            <span key={kpi.label} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5">
+              <span className={cn("truncate font-mono text-muted-foreground", styles.dashTileLabel)}>{kpi.label}</span>
+              <span className="flex items-baseline justify-between gap-1.5">
+                <span className="truncate font-mono text-sm font-bold leading-none tracking-tight tabular-nums text-foreground">
+                  {kpi.formattedValue}
+                </span>
                 {kpi.deltaText ? (
-                  <span className={`${styles.dashTileDelta} ${tone}`}>
+                  <span className={cn("inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono font-semibold tabular-nums", styles.dashTileDelta, tone)}>
                     <Icon className="size-2 shrink-0" aria-hidden="true" />
                     <span>{kpi.deltaText}</span>
                   </span>
@@ -143,9 +154,13 @@ function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
           )
         })}
       </span>
-      <span className={styles.dashBars} aria-hidden="true">
+      <span className="flex h-7 items-end gap-1.5 px-0.5 opacity-90" aria-hidden="true">
         {[34, 62, 46, 84, 66, 96].map((pct, i) => (
-          <i key={i} className={styles.dashBar} style={{ height: `${pct}%`, background: i % 3 === 1 ? "var(--tn-sage)" : i === 3 ? "var(--tn-amber)" : "var(--tn-blue)" }} />
+          <i
+            key={i}
+            className="flex-1 rounded-t-xs"
+            style={{ height: `${pct}%`, background: i % 3 === 1 ? "var(--tn-sage)" : i === 3 ? "var(--tn-amber)" : "var(--tn-blue)" }}
+          />
         ))}
       </span>
     </span>

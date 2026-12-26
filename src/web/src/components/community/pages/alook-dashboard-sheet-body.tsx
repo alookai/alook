@@ -16,26 +16,14 @@ function formatLiveUpdated(updatedAt?: string | null): string | undefined {
   if (!updatedAt) return undefined
   const ms = Date.parse(updatedAt)
   if (!Number.isFinite(ms)) return updatedAt
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(new Date(ms)) + " UTC"
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC",
+  })
+  return `${fmt.format(new Date(ms))} UTC`
 }
 
 export function AlookDashboardSheetSurface({
-  openNonce: _openNonce,
-  page,
-  sourceMessageId,
-  open,
-  fullscreen,
-  onToggleFullscreen,
-  onClose,
-  titleSlot,
-  shareTrigger,
+  page, sourceMessageId, open, fullscreen, onToggleFullscreen, onClose, titleSlot, shareTrigger,
 }: {
   openNonce: number
   page: AlookPageOpenTarget | null
@@ -50,7 +38,6 @@ export function AlookDashboardSheetSurface({
   const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open)
   const doc = docQuery.data ?? null
   const displayTitle = doc?.title ?? page?.title ?? "Dashboard"
-
   const parsed = useMemo(() => (doc ? parseDashboardContent(doc.markdown) : null), [doc])
   const parseError = parsed && !parsed.ok ? parsed.error : null
   const fetchError = docQuery.isError && !doc ? classifyPageViewerError(docQuery.error) : null
@@ -61,26 +48,23 @@ export function AlookDashboardSheetSurface({
   })
 
   const { liveState, refreshing, triggerRefresh } = useDashboardLiveState({
-    pageId: page?.id ?? null,
-    sourceMessageId,
-    enabled: open && Boolean(parsed?.ok),
+    pageId: page?.id ?? null, sourceMessageId, enabled: open && Boolean(parsed?.ok),
   })
-
   const freshLiveState = isDashboardStateFresh(liveState, doc?.updatedAt) ? liveState : null
-  const mergedContent = useMemo(() => {
-    if (!parsed?.ok) return null
-    return freshLiveState ? mergeDashboardLiveState(parsed.data, freshLiveState.state) : parsed.data
-  }, [freshLiveState, parsed])
-
-  const liveUpdatedLabel = formatLiveUpdated(freshLiveState?.updatedAt ?? doc?.updatedAt)
+  const mergedContent = useMemo(
+    () => (parsed?.ok ? (freshLiveState ? mergeDashboardLiveState(parsed.data, freshLiveState.state) : parsed.data) : null),
+    [freshLiveState, parsed],
+  )
   const refreshPrompt = mergedContent?.refresh?.prompt
   const handleRefresh = useCallback(() => {
     if (refreshPrompt) void triggerRefresh(refreshPrompt)
   }, [refreshPrompt, triggerRefresh])
-
   const handleFilterChange = useCallback((kind: DashboardFilterChangeKind) => {
     trackAnalyticsEvent({ kind: "interaction", name: "dashboard.filter", surface: "dashboard", target: kind })
   }, [])
+  const activeError = fetchError ?? (parseError
+    ? { kind: "error" as const, title: "Could not display dashboard", description: parseError, retryable: true }
+    : null)
 
   return (
     <>
@@ -92,31 +76,16 @@ export function AlookDashboardSheetSurface({
         closeTooltip="Close dashboard"
         leading={page && doc?.canManageShare ? shareTrigger(page.id) : undefined}
       />
-
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
-        {docQuery.isPending && !doc ? (
-          <PageLoadingOverlay compact label="Opening Dashboard…" testId={tid.openArtifactStatus} />
-        ) : null}
-
-        {fetchError ? (
-          <ArtifactErrorState error={fetchError} onRetry={() => { void docQuery.refetch() }} onClose={onClose} />
-        ) : null}
-
-        {parseError ? (
-          <ArtifactErrorState
-            error={{ kind: "error", title: "Could not display dashboard", description: parseError, retryable: true }}
-            onRetry={() => { void docQuery.refetch() }}
-            onClose={onClose}
-          />
-        ) : null}
-
+        {docQuery.isPending && !doc ? <PageLoadingOverlay compact label="Opening Dashboard…" testId={tid.openArtifactStatus} /> : null}
+        {activeError ? <ArtifactErrorState error={activeError} onRetry={() => { void docQuery.refetch() }} onClose={onClose} /> : null}
         {mergedContent && doc ? (
           <ScrollArea className="min-h-0 flex-1">
             <AlookDashboardView
               title={displayTitle}
               content={mergedContent}
               schemaKey={doc.etag}
-              liveUpdatedLabel={liveUpdatedLabel}
+              liveUpdatedLabel={formatLiveUpdated(freshLiveState?.updatedAt ?? doc.updatedAt)}
               refreshing={refreshing}
               onRefresh={refreshPrompt ? handleRefresh : undefined}
               onFilterChange={handleFilterChange}

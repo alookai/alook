@@ -137,7 +137,8 @@ describe("CLI page state commands", () => {
 
   it("renders self-consistent help for page, page state, page state get, and page state set", async () => {
     for (const [argv, snippets] of [
-      [["page", "-h"], ["state", "page state get", "/_alook/sdk.js"]],
+      [["page", "-h"], ["state", "page state get", "/_alook/sdk.js", "--dashboard"]],
+      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON"]],
       [["page", "state", "-h"], ["--base-version", "never wake bots", "get", "set"]],
       [["page", "state", "get", "-h"], ["Returns:", '"version":0', '"canWrite":true']],
       [["page", "state", "set", "-h"], ["--base-version", "--patch", "--file", "--stdin", "--replace", "STATE_VERSION_CONFLICT", "current.version"]],
@@ -148,5 +149,89 @@ describe("CLI page state commands", () => {
       for (const s of snippets) expect(help).toContain(s);
       cap.restore();
     }
+  });
+});
+
+const VALID_DASHBOARD_JSON = JSON.stringify({
+  datasets: {
+    kpi: {
+      columns: [{ key: "month", label: "Month" }, { key: "mrr", label: "MRR", type: "currency" }],
+      rows: [["Feb", 12500]],
+    },
+  },
+  widgets: [{ id: "m1", type: "metric", title: "MRR", dataset: "kpi", value: "mrr" }],
+});
+
+async function withTempFile(name: string, content: string, fn: (file: string) => Promise<void>) {
+  const dir = await fsp.mkdtemp(join(tmpdir(), "alook-dash-cli-"));
+  try {
+    const file = join(dir, name);
+    await fsp.writeFile(file, content, "utf8");
+    await fn(file);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function runCliJson(argv: string[]) {
+  const cap = captureStdout();
+  try {
+    await main(argv);
+    return cap.json();
+  } finally {
+    cap.restore();
+  }
+}
+
+describe("CLI page upload --dashboard", () => {
+  afterEach(() => {
+    setApiForTesting(null);
+    vi.restoreAllMocks();
+  });
+
+  it("uploads a valid dashboard JSON file with contentType application/json", async () => {
+    const attachmentUpload = vi.fn(async () => ({ id: "att_dash_1" }));
+    const pageCreate = vi.fn(async () => ({
+      kind: "alook_page" as const, id: "page_dash_1", type: "dashboard", title: "KPI Pulse", excerpt: "MRR: $12.5K",
+    }));
+    setApiForTesting({ attachmentUpload, pageCreate } as unknown as ServerApi);
+
+    await withTempFile("kpi.json", VALID_DASHBOARD_JSON, async (dashFile) => {
+      const out = await runCliJson(["page", "upload", "--dashboard", dashFile, "--title", "KPI Pulse"]);
+      expect(attachmentUpload).toHaveBeenCalledWith(expect.objectContaining({
+        file: expect.objectContaining({ filename: "kpi.json", contentType: "application/json" }),
+      }));
+      expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "att_dash_1", type: "dashboard", title: "KPI Pulse" });
+      expect(out).toMatchObject({ success: { id: "page_dash_1", type: "dashboard", title: "KPI Pulse" } });
+    });
+  });
+
+  it("rejects invalid JSON and invalid dashboard schema before uploading", async () => {
+    const attachmentUpload = vi.fn();
+    const pageCreate = vi.fn();
+    setApiForTesting({ attachmentUpload, pageCreate } as unknown as ServerApi);
+
+    await withTempFile("broken.json", "{not-json", async (f) => {
+      expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error)).toContain("Dashboard file is not valid JSON.");
+    });
+    await withTempFile("bad.json", JSON.stringify({ datasets: {}, widgets: [] }), async (f) => {
+      expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error)).toContain("invalid dashboard JSON:");
+    });
+    expect(attachmentUpload).not.toHaveBeenCalled();
+    expect(pageCreate).not.toHaveBeenCalled();
+  });
+
+  it("rejects --dashboard combined with mutually exclusive flags", async () => {
+    const attachmentUpload = vi.fn();
+    setApiForTesting({ attachmentUpload } as unknown as ServerApi);
+    for (const [argv, expected] of [
+      [["page", "upload", "--dashboard", "a.json", "--file", "b.md"], "pass exactly one of"],
+      [["page", "upload", "--dashboard", "a.json", "--slides", "s.md"], "pass exactly one of"],
+      [["page", "upload", "--dashboard", "a.json", "--cover", "c.png"], "--cover is only supported"],
+      [["page", "upload", "--dashboard", "a.json", "--id", "pg_1"], "--id is only supported"],
+    ] as const) {
+      expect(String((await runCliJson([...argv])).error)).toContain(expected);
+    }
+    expect(attachmentUpload).not.toHaveBeenCalled();
   });
 });

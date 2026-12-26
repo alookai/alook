@@ -8,16 +8,10 @@ import { apiFetch } from "@/lib/api/client"
 import { subscribePageStateUpdated } from "@/lib/community/media/open-artifact"
 
 const REFRESH_TIMEOUT_MS = 20_000
-
 const pageEndpoint = (pageId: string, suffix: "state" | "send", sourceMessageId?: string) =>
   `/api/community/pages/${encodeURIComponent(pageId)}/${suffix}${sourceMessageId?.trim() ? `?sourceMessageId=${encodeURIComponent(sourceMessageId.trim())}` : ""}`
 
-export function useDashboardLiveState({
-  pageId,
-  sourceMessageId,
-  enabled,
-  readOnly = false,
-}: {
+export function useDashboardLiveState({ pageId, sourceMessageId, enabled, readOnly = false }: {
   pageId: string | null
   sourceMessageId?: string
   enabled: boolean
@@ -29,14 +23,15 @@ export function useDashboardLiveState({
   const refreshBaseVerRef = useRef<number | null>(null)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  const clearTimer = useCallback(() => {
+    if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current)
+    refreshTimerRef.current = null
+  }, [])
   const clearRefreshPending = useCallback(() => {
     refreshBaseVerRef.current = null
-    if (refreshTimerRef.current !== null) {
-      clearTimeout(refreshTimerRef.current)
-      refreshTimerRef.current = null
-    }
+    clearTimer()
     setRefreshing(false)
-  }, [])
+  }, [clearTimer])
 
   useEffect(() => {
     if (!enabled || !pageId) {
@@ -47,22 +42,16 @@ export function useDashboardLiveState({
     const loadState = async () => {
       try {
         const snap = await apiFetch<DashboardLiveStateEnvelope>(pageEndpoint(pageId, "state", sourceMessageId), { method: "GET" })
-        if (cancelled) return
-        if (snap.version > lastVerRef.current) {
-          lastVerRef.current = snap.version
-          setLiveState(snap)
-          if (refreshBaseVerRef.current !== null && snap.version > refreshBaseVerRef.current) {
-            clearRefreshPending()
-          }
-        }
+        if (cancelled || snap.version <= lastVerRef.current) return
+        lastVerRef.current = snap.version
+        setLiveState(snap)
+        if (refreshBaseVerRef.current !== null && snap.version > refreshBaseVerRef.current) clearRefreshPending()
       } catch {
         // Optional live state fetch; base dashboard JSON still renders cleanly.
       }
     }
     void loadState()
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void loadState()
-    }
+    const onVisibility = () => { if (document.visibilityState === "visible") void loadState() }
     const unsub = subscribePageStateUpdated((ev) => {
       if (ev === null || (ev.pageId === pageId && ev.version > lastVerRef.current)) void loadState()
     })
@@ -71,49 +60,32 @@ export function useDashboardLiveState({
       cancelled = true
       unsub()
       document.removeEventListener("visibilitychange", onVisibility)
-      if (refreshTimerRef.current !== null) {
-        clearTimeout(refreshTimerRef.current)
-        refreshTimerRef.current = null
-      }
+      clearTimer()
     }
-  }, [clearRefreshPending, enabled, pageId, sourceMessageId])
+  }, [clearRefreshPending, clearTimer, enabled, pageId, sourceMessageId])
 
   const triggerRefresh = useCallback(async (prompt: string) => {
-    if (!pageId || readOnly || refreshing) return
     const text = prompt.trim()
-    if (!text) return
+    if (!pageId || readOnly || refreshing || !text) return
     const startedAt = analyticsNowMs()
     refreshBaseVerRef.current = Math.max(0, lastVerRef.current)
     setRefreshing(true)
-    if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current)
+    clearTimer()
     refreshTimerRef.current = setTimeout(clearRefreshPending, REFRESH_TIMEOUT_MS)
+    const emit = (outcome: "ok" | "error" | "cancelled" | "timeout", errorCode?: string) => trackAnalyticsEvent({
+      kind: "operation", name: "dashboard.refresh", surface: "dashboard", outcome,
+      ...(errorCode ? { errorCode } : {}), durationMs: Math.max(0, analyticsNowMs() - startedAt),
+    })
     try {
-      await apiFetch(pageEndpoint(pageId, "send", sourceMessageId), {
-        method: "POST",
-        body: JSON.stringify({ text }),
-      })
-      trackAnalyticsEvent({
-        kind: "operation",
-        name: "dashboard.refresh",
-        surface: "dashboard",
-        outcome: "ok",
-        durationMs: Math.max(0, analyticsNowMs() - startedAt),
-      })
+      await apiFetch(pageEndpoint(pageId, "send", sourceMessageId), { method: "POST", body: JSON.stringify({ text }) })
+      emit("ok")
     } catch (error) {
       clearRefreshPending()
       const { outcome, errorCode } = classifyOperationError(error)
-      trackAnalyticsEvent({
-        kind: "operation",
-        name: "dashboard.refresh",
-        surface: "dashboard",
-        outcome,
-        errorCode,
-        durationMs: Math.max(0, analyticsNowMs() - startedAt),
-      })
+      emit(outcome, errorCode)
       toast.error(error instanceof Error ? error.message : "Could not refresh dashboard")
     }
-  }, [clearRefreshPending, pageId, readOnly, refreshing, sourceMessageId])
+  }, [clearRefreshPending, clearTimer, pageId, readOnly, refreshing, sourceMessageId])
 
-  const scopedLiveState = enabled && pageId ? liveState : null
-  return { liveState: scopedLiveState, refreshing, triggerRefresh }
+  return { liveState: enabled && pageId ? liveState : null, refreshing, triggerRefresh }
 }

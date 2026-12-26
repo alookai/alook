@@ -37,10 +37,17 @@ const q = vi.hoisted(() => ({
     getReadablePage: vi.fn(),
     getReadableResource: vi.fn(),
     listReadablePageChannels: vi.fn(),
+    createPage: vi.fn(),
+    updatePageTitle: vi.fn(),
     deleteOwnedPage: vi.fn(),
     updateOwnedStaticPage: vi.fn(),
     getPageByPublicShareToken: vi.fn(),
     setPagePublicShareToken: vi.fn(),
+  },
+  productPlan: {
+    getPageCapacitySummary: vi.fn(),
+    isPageEntitlementLimitError: vi.fn(() => false),
+    ProductEntitlementUnavailableError: class extends Error {},
   },
   communityAttachment: {
     getOwnedAttachmentById: vi.fn(),
@@ -893,5 +900,68 @@ describe("pages & public-pages routes", () => {
     expect(order.indexOf("owned:start")).toBeGreaterThanOrEqual(0)
     expect(order.indexOf("pageHost:start")).toBeGreaterThanOrEqual(0)
     expect(order.indexOf("creatorBot:start")).toBeGreaterThanOrEqual(0)
+  })
+
+  it("creates, reads, and updates dashboard pages with KPI excerpt, CAS, and no markdown AST", async () => {
+    const dashJson = JSON.stringify({
+      datasets: { rev: { columns: [{ key: "m", label: "M" }, { key: "v", label: "MRR", type: "currency" }], rows: [["Feb", 12500]] } },
+      widgets: [{ id: "k1", type: "metric", title: "MRR", dataset: "rev", value: "v" }],
+    })
+    await env.COMMUNITY_MEDIA.put("att/dash.json", dashJson, { httpMetadata: { contentType: "application/json" } })
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    q.communityAttachment.getBotAttachableAttachmentById.mockResolvedValueOnce({
+      id: "att_d1", r2Key: "att/dash.json", filename: "pulse.json", contentType: "application/json",
+      size: Buffer.byteLength(dashJson), uploadScope: "bot",
+    })
+    q.productPlan.getPageCapacitySummary.mockResolvedValueOnce({ ownedCount: 0, limit: 20 })
+    q.communityPage.createPage.mockImplementationOnce(async (_db: unknown, row: unknown) => row)
+
+    const createRes = await reqPage("", {
+      method: "POST",
+      headers: makeBotHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ archiveAttachmentId: "att_d1", type: "dashboard", title: "KPI Pulse" }),
+    })
+    expect(createRes.status).toBe(201)
+    const created = (await createRes.json()) as { id: string; type: string; excerpt?: string }
+    expect(created.type).toBe("dashboard")
+    expect(created.excerpt).toContain("MRR:")
+
+    q.communityPage.getReadableResource.mockResolvedValue(makePageRecord({ id: created.id, type: "dashboard", title: "KPI Pulse" }))
+    const readRes = await reqPage(`/${created.id}/doc`, { headers: makeHumanHeaders() })
+    expect(readRes.status).toBe(200)
+    const readBody = (await readRes.json()) as { type: string; etag: string; doc?: unknown }
+    expect(readBody.type).toBe("dashboard")
+    expect(readBody.doc).toBeUndefined()
+
+    const putDoc = (body: Record<string, unknown>) => reqPage(`/${created.id}/doc`, {
+      method: "PUT",
+      headers: makeHumanHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    })
+    expect((await putDoc({ markdown: "{bad", ifMatch: readBody.etag })).status).toBe(400)
+    expect((await putDoc({ markdown: dashJson, ifMatch: readBody.etag })).status).toBe(200)
+  })
+
+  it("rejects cover, asset, and themeCss mutations on dashboard pages", async () => {
+    const dashPage = makePageRecord({ id: "page_dash_guard", type: "dashboard", title: "Dash" })
+    q.communityPage.getOwnedPage.mockResolvedValue(dashPage)
+    q.communityPage.getReadablePage.mockResolvedValue(dashPage)
+    q.communityPage.getReadableResource.mockResolvedValue(dashPage)
+
+    expect((await reqPage("/page_dash_guard/cover", { headers: makeHumanHeaders() })).status).toBe(404)
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+    const imgInit = (method: "PUT" | "POST", headers: Record<string, string>) => ({
+      method,
+      headers: { ...headers, "Content-Type": "image/png" },
+      body: PNG_1X1,
+    })
+    expect((await reqPage("/page_dash_guard/cover", imgInit("PUT", makeBotHeaders()))).status).toBe(400)
+    expect((await reqPage("/page_dash_guard/assets", imgInit("POST", makeHumanHeaders()))).status).toBe(400)
+    expect((await reqPage("/page_dash_guard/doc", {
+      method: "PUT",
+      headers: makeHumanHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ markdown: "{}", ifMatch: "v1", themeCss: "body{}" }),
+    })).status).toBe(400)
   })
 })

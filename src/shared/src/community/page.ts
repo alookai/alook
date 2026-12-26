@@ -26,6 +26,30 @@ export const AlookDocUpdateSchema = z.strictObject({
 
 export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
 
+export type AlookPageKind = "page" | "docs" | "slides" | "dashboard";
+export type AlookDocPageKind = "docs" | "slides" | "dashboard";
+export type AlookPageCreateRequest = { archiveAttachmentId: string; type?: AlookPageKind; title?: string };
+export type AlookDocPageWriteRequest = {
+  id: string;
+  markdown: string;
+  ifMatch: string;
+  title?: string;
+  themeCss?: string | null;
+};
+export type AlookDocPageResult = {
+  id: string;
+  type: AlookDocPageKind;
+  title: string;
+  markdown: string;
+  themeCss?: string;
+  etag: string;
+  excerpt?: string;
+  updatedAt: string;
+  updatedBy?: string;
+  canEdit: boolean;
+  canManageShare: boolean;
+};
+
 function forEachNormalizedLine(text: string, visit: (line: string) => boolean | void): void {
   const len = text.length;
   let pos = 0;

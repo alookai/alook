@@ -35,7 +35,6 @@ import { EmptyState } from "@/components/community/empty-state"
 import { ComposerSendButton } from "@/components/community/messages/composer/composer-send-button"
 import { DecisionCard } from "@/components/community/messages/decision-card"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
-import { encodeDashboardCardExcerpt, type DashboardContent } from "@alook/shared/dashboard"
 import { ScheduleBotDot, ScheduleRecurrenceBadge, ScheduleRunStatusBadge } from "@/components/community/schedule/schedule-status"
 import { InboxInlineReply } from "@/components/community/shell/inbox/inbox-inline-reply"
 import { ProfileCard, type ProfileFriendAction } from "@/components/community/social/profile-card"
@@ -75,9 +74,6 @@ const HomepageFaqList = lazy(() =>
 const PaperStickerSpecimen = lazy(() =>
   import("./paper-sticker-specimen").then((mod) => ({ default: mod.PaperStickerSpecimen })),
 )
-const LazyAlookDashboardSpecimen = lazy(() =>
-  import("@/components/community/pages/alook-dashboard-view").then((mod) => ({ default: mod.AlookDashboardView })),
-)
 
 const SPECIMEN_CALENDAR_DATE = new Date(2026, 11, 1)
 
@@ -105,73 +101,6 @@ const SPECIMEN_OPEN_ARTIFACT = {
   id: "bv-page-1",
   type: "docs",
   title: "Unified Theme Architecture Spec",
-}
-
-const SPECIMEN_DASHBOARD_CONTENT: DashboardContent = {
-  description: "Live product metrics powered by declarative datasets and pure TypeScript math.",
-  datasets: {
-    pulse: {
-      asOf: "Dec 26 · 13:15 UTC",
-      columns: [
-        { key: "quarter", label: "Quarter", type: "text" },
-        { key: "mrr", label: "MRR", type: "currency", currency: "USD" },
-        { key: "teams", label: "Active Teams", type: "number" },
-        { key: "churn", label: "Monthly Churn", type: "percent" },
-      ],
-      rows: [
-        ["Q1", 112000, 940, 2.6],
-        ["Q2", 136000, 1110, 2.3],
-        ["Q3", 164000, 1310, 2.1],
-        ["Q4", 184200, 1420, 1.8],
-      ],
-      sources: [{ label: "Billing Ledger" }],
-    },
-  },
-  widgets: [
-    {
-      id: "mrr",
-      type: "metric",
-      title: "Monthly Recurring",
-      dataset: "pulse",
-      value: "mrr",
-      compare: "previous",
-      compareField: "quarter",
-      changeLabel: "vs Q3",
-      span: 4,
-    },
-    {
-      id: "teams",
-      type: "metric",
-      title: "Active Teams",
-      dataset: "pulse",
-      value: "teams",
-      compare: "previous",
-      compareField: "quarter",
-      changeLabel: "vs Q3",
-      span: 4,
-    },
-    {
-      id: "churn",
-      type: "metric",
-      title: "Monthly Churn",
-      dataset: "pulse",
-      value: "churn",
-      compare: "previous",
-      compareField: "quarter",
-      higherIsBetter: false,
-      changeLabel: "vs Q3",
-      span: 4,
-    },
-    { id: "mrr-bar", type: "bar", title: "MRR Trajectory", dataset: "pulse", x: "quarter", y: ["mrr"], span: 12 },
-  ],
-}
-
-const SPECIMEN_DASHBOARD_ARTIFACT = {
-  kind: "alook_page" as const,
-  id: "bv-dashboard-1",
-  type: "dashboard",
-  title: "Q4 Product Pulse",
-  excerpt: encodeDashboardCardExcerpt(SPECIMEN_DASHBOARD_CONTENT),
 }
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
@@ -658,18 +587,10 @@ export function BrandVisual() {
                   <ScheduleRecurrenceBadge recurrence={{ recurring: true, label: "Every weekday" }} />
                 </div>
                 <DecisionCard card={SPECIMEN_DECISION_CARD} messageId="bv-decision-msg" />
-                <div className="flex flex-wrap gap-3">
-                  <OpenArtifactCard page={SPECIMEN_OPEN_ARTIFACT} />
-                  <OpenArtifactCard page={SPECIMEN_DASHBOARD_ARTIFACT} />
-                </div>
+                <OpenArtifactCard page={SPECIMEN_OPEN_ARTIFACT} />
               </div>
             </Panel>
           </div>
-          <Panel label="Live Dashboard · Technostalgia Hardware" className="p-0">
-            <Suspense fallback={null}>
-              <LazyAlookDashboardSpecimen title="Q4 Product Pulse" content={SPECIMEN_DASHBOARD_CONTENT} />
-            </Suspense>
-          </Panel>
         </Section>
 
         <Section title="Status">

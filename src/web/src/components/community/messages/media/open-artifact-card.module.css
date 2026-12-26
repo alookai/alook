@@ -255,118 +255,14 @@
   background: linear-gradient(to bottom, transparent, var(--background));
 }
 
-.dashPreview {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  height: 100%;
-  padding: 10px 10px 8px;
-  background-color: var(--tn-paper, var(--background));
-  background-image: var(--tn-paper-grid-image, none);
-  background-size: 140px 140px, 20px 20px, 20px 20px;
-  color: var(--foreground);
-  text-align: left;
-  overflow: hidden;
-}
-
 .dashTileLabel {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-dm-mono), ui-monospace, monospace;
   font-size: 9.5px;
   line-height: 1.2;
-  color: var(--muted-foreground);
 }
 
 .dashTileDelta {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 2px;
-  border-radius: 999px;
-  padding: 2px 6px;
-  font-family: var(--font-dm-mono), ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
   font-size: 9px;
-  font-weight: 600;
   line-height: 1;
-}
-
-.dashGrid {
-  display: grid;
-  flex: 1;
-  align-content: start;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.dashGrid[data-single="true"] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.dashTile {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 4px;
-  border-radius: 8px;
-  border: 1px solid var(--tn-line, var(--border));
-  background: var(--tn-surface, var(--card));
-  padding: 6px 10px;
-}
-
-.dashValRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.dashValue {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-dm-mono), ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1;
-  color: var(--foreground);
-}
-
-.dashDeltaPos {
-  background: color-mix(in oklab, var(--approval-pass) 12%, transparent);
-  color: var(--approval-pass);
-}
-
-.dashDeltaNeg {
-  background: color-mix(in oklab, var(--destructive) 12%, transparent);
-  color: var(--destructive);
-}
-
-.dashDeltaNeutral {
-  background: var(--muted);
-  color: var(--muted-foreground);
-}
-
-.dashBars {
-  display: flex;
-  height: 28px;
-  align-items: flex-end;
-  gap: 6px;
-  padding-inline: 2px;
-  opacity: 0.9;
-}
-
-.dashBar {
-  flex: 1;
-  border-radius: 2px 2px 0 0;
 }
 
 .footer {

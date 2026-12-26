@@ -232,27 +232,19 @@ describe("OpenArtifactCard", () => {
     const onOpen = vi.fn()
     const onPrefetch = vi.fn()
     const dashWithKpis = {
-      kind: "alook_page" as const,
-      id: "pg_dash_kpi",
-      type: "dashboard",
-      title: "Q4 Product Pulse",
+      kind: "alook_page" as const, id: "pg_dash_kpi", type: "dashboard", title: "Q4 Product Pulse",
       excerpt: "Total MRR: $225K ▲+17.0% · Churn: 1.8% ▽-0.3pp",
     }
     const dashFallback = {
-      kind: "alook_page" as const,
-      id: "pg_dash_fallback",
-      type: "dashboard",
-      title: "Ops Overview",
+      kind: "alook_page" as const, id: "pg_dash_fallback", type: "dashboard", title: "Ops Overview",
       excerpt: "Plain description without KPI pairs.",
     }
-
     render(
       <div>
         <OpenArtifactCard page={dashWithKpis} sourceMessageId="msg_dash_1" onOpen={onOpen} onPrefetch={onPrefetch} />
         <OpenArtifactCard page={dashFallback} onOpen={onOpen} />
       </div>,
     )
-
     const kpiBtn = screen.getByTestId(tid.openArtifactCard("pg_dash_kpi"))
     expect(kpiBtn.getAttribute("data-page-type")).toBe("dashboard")
     expect(kpiBtn.getAttribute("data-has-cover")).toBe("false")

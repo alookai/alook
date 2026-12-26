@@ -1,7 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { queries } from "../db/exports";
 import { createPageZip } from "./page-zip";
-import { registerPageArchive, registerSlidesAttachment, updatePageArchive, type PagePublishMediaBucket } from "./page-publish";
+import {
+  registerDashboardAttachment,
+  registerPageArchive,
+  registerSlidesAttachment,
+  updatePageArchive,
+  type PagePublishMediaBucket,
+} from "./page-publish";
 
 const PNG_1X1 = new Uint8Array(
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64"),
@@ -713,5 +719,29 @@ describe("registerPageArchive", () => {
     );
     expect(updateRejected).toMatchObject({ ok: false, status: 403, code: "ATTACHMENT_FORWARD_FORBIDDEN" });
     expect(hostFetch).not.toHaveBeenCalled();
+  });
+
+  it("registers a valid dashboard attachment with KPI excerpt and rejects invalid JSON", async () => {
+    vi.restoreAllMocks();
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValue(null as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary").mockResolvedValue({ ownedCount: 0, limit: 20 } as never);
+    vi.spyOn(queries.communityPage, "createPage").mockResolvedValue({ id: "page_dash" } as never);
+    const valid = new TextEncoder().encode(JSON.stringify({
+      datasets: { kpi: { columns: [{ key: "v", label: "ARR", type: "currency" }], rows: [[50000]] } },
+      widgets: [{ id: "m1", type: "metric", title: "ARR", dataset: "kpi", value: "v" }],
+    }));
+    const bad = new TextEncoder().encode("{not-json");
+    const { bucket } = makeMemoryBucket({ "att/ok.json": valid, "att/bad.json": bad });
+    const getAttach = vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById");
+    const att = (id: string, r2Key: string, size: number) =>
+      ({ id, r2Key, filename: `${id}.json`, contentType: "application/json", size, uploadScope: "bot" });
+
+    getAttach.mockResolvedValueOnce(att("att_ok", "att/ok.json", valid.byteLength) as never);
+    const created = await registerDashboardAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_ok", "Pulse");
+    expect(created).toMatchObject({ ok: true, page: { type: "dashboard", excerpt: expect.stringContaining("ARR:") } });
+
+    getAttach.mockResolvedValueOnce(att("att_bad", "att/bad.json", bad.byteLength) as never);
+    expect(await registerDashboardAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_bad"))
+      .toMatchObject({ ok: false, status: 400 });
   });
 });

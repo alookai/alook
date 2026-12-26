@@ -9,6 +9,7 @@ import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 
 const mocks = vi.hoisted(() => ({
   byToken: vi.fn(),
+  getPageState: vi.fn(),
   rate: vi.fn(),
 }))
 
@@ -20,6 +21,7 @@ vi.mock("@alook/shared/db", () =>
   mockSharedDbQueries({
     communityPage: {
       getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args),
+      getPageState: (...args: unknown[]) => mocks.getPageState(...args),
     },
   }),
 )
@@ -833,5 +835,100 @@ describe("GET /p/:token public share route", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  const setupDashPublic = (json: string, etag: string, updatedAt: string, title = "Revenue Pulse") => {
+    const rec = { etag, httpEtag: `"${etag}"`, customMetadata: { updatedAt }, text: async () => json }
+    const getSpy = vi.fn(async (k: string) => (k === "docs/page_dash/content.md" ? rec : null))
+    const headSpy = vi.fn(async (k: string) => (k === "docs/page_dash/content.md" ? rec : null))
+    mocks.byToken.mockResolvedValue({
+      id: "page_dash", artifactId: "dsh_public", ownerUserId: "owner", publicShareToken: validToken,
+      type: "dashboard", title, createdAt: updatedAt,
+    })
+    return {
+      getSpy,
+      env: makeEnv({
+        ALOOK_PAGE_HOST: undefined,
+        COMMUNITY_MEDIA: { head: headSpy, get: getSpy } as unknown as R2Bucket,
+      }),
+    }
+  }
+
+  it("renders public dashboard SSR HTML with merged fresh liveState, strict CSP, and composite ETag 304", async () => {
+    const revCols = [
+      { key: "month", label: "Month", type: "text" },
+      { key: "mrr", label: "MRR", type: "currency", currency: "USD" },
+      { key: "target", label: "Target", type: "currency", currency: "USD" },
+    ]
+    const baseDash = JSON.stringify({
+      description: "Weekly pulse",
+      datasets: { rev: { columns: revCols, rows: [["Jan", 1000, 2000]], asOf: "2026-12-20" } },
+      widgets: [
+        { id: "m1", type: "metric", title: "MRR", dataset: "rev", value: "mrr" },
+        { id: "c1", type: "bar", title: "By Month", dataset: "rev", x: "month", y: ["mrr"] },
+        { id: "p1", type: "progress", title: "Goal", dataset: "rev", x: "month", value: "mrr", target: "target" },
+        { id: "t1", type: "table", title: "Detail", dataset: "rev" },
+        { id: "n1", type: "text", title: "Note", text: "Healthy growth" },
+      ],
+    })
+    const { env, getSpy } = setupDashPublic(baseDash, "dash_etag_1", "2026-12-20T00:00:00.000Z")
+    mocks.getPageState.mockResolvedValue({
+      version: 4,
+      updatedAt: "2026-12-26T05:00:00.000Z",
+      stateJson: JSON.stringify({
+        asOf: "2026-12-26",
+        datasets: { rev: { columns: revCols, rows: [["Feb", 9500, 10000]], sources: [{ label: "Stripe", url: "https://stripe.com" }] } },
+      }),
+    })
+
+    const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+    expect(res.status).toBe(200)
+    expect(res.headers.get("etag")).toBe('"dash_etag_1:v4"')
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(res.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'",
+    )
+    const html = await res.text()
+    expect(html).not.toContain("<script")
+    expect(html).toContain("$9,500")
+    expect(html).toContain("Healthy growth")
+    expect(html).toContain("https://stripe.com")
+    const notMod = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": '"dash_etag_1:v4"' } }, env)
+    expect(notMod.status).toBe(304)
+    expect(getSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("ignores stale liveState on public dashboard and escapes XSS and javascript: URLs", async () => {
+    const xssDash = JSON.stringify({
+      description: "<img src=x onerror=alert(1)>",
+      datasets: {
+        d: {
+          columns: [{ key: "k", label: "<b>Key</b>" }, { key: "v", label: "Val", type: "number" }],
+          rows: [["<script>bad()</script>", 42]],
+          sources: [{ label: "BadLink", url: "javascript:alert(1)" }],
+        },
+      },
+      widgets: [
+        { id: "m1", type: "metric", title: "<svg onload=1>", dataset: "d", value: "v" },
+        { id: "t1", type: "table", title: "Rows", dataset: "d" },
+      ],
+    })
+    const { env } = setupDashPublic(xssDash, "dash_xss_1", "2026-12-26T10:00:00.000Z", 'Dash "<script>"')
+    mocks.getPageState.mockResolvedValue({
+      version: 2,
+      updatedAt: "2026-12-25T00:00:00.000Z",
+      stateJson: JSON.stringify({
+        datasets: { d: { columns: [{ key: "k", label: "K" }, { key: "v", label: "V", type: "number" }], rows: [["stale", 9999]] } },
+      }),
+    })
+    const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).toContain("42")
+    expect(html).not.toContain("9,999")
+    expect(html).not.toContain("<script>bad()</script>")
+    expect(html).not.toContain("<img src=x")
+    expect(html).not.toContain("javascript:alert(1)")
+    expect(html).toContain("<span>BadLink</span>")
   })
 })
