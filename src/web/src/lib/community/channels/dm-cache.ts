@@ -54,7 +54,7 @@ export function exitDeletedBotChatTarget({
   focusedDesktop: boolean
   startingPath: string | null
   startingSlot: string | null
-  tabActions: Pick<DesktopTabNavigationBridge, "closeTab" | "closeActiveTab" | "ownsTab" | "focusedSlots"> | null
+  tabActions: Pick<DesktopTabNavigationBridge, "closeTab" | "closeActiveTab" | "ownsTab"> | null
   liveActiveDmId?: string | null
   onFallbackNavigate: () => void
 }): void {
@@ -65,10 +65,6 @@ export function exitDeletedBotChatTarget({
   if (focusedDesktop) {
     const tabId = parseDesktopSlotTabId(startingSlot)
     if (tabId && tabActions?.ownsTab && !tabActions.ownsTab(tabId, targetPath)) return
-    if (startingSlot && tabActions?.focusedSlots
-      && !tabActions.focusedSlots.some((slot) => slot.slotId === startingSlot && slot.routeKey === targetPath)) {
-      return
-    }
     if (closeDesktopSlotTab(startingSlot, tabActions)) return
   }
   onFallbackNavigate()

@@ -202,6 +202,7 @@ export function DmRoute({
   const focusedDesktop = desktopSlot !== null && breakpoint === "desktop"
   const tabActions = useOptionalDesktopTabActions()
   const openInTab = tabActions?.openInTab
+  const closeActiveTab = tabActions?.closeActiveTab
   const navigation = routeFrame?.navigation ?? null
   const search = targetHref !== undefined
     ? (targetHref.split("?")[1] ?? "")
@@ -286,10 +287,7 @@ export function DmRoute({
 
   const navigateParent = useCallback(() => {
     if (!parentGroupDmId) return
-    if (focusedDesktop) {
-      closeDesktopSlotTab(desktopSlot, tabActions)
-      return
-    }
+    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     if (breakpoint === "mobile") {
       const goBackMobile = runtime.ui.get().uiHandlers.goBackMobile
       if (goBackMobile) return goBackMobile(mobileThreadBackTarget)
@@ -300,17 +298,14 @@ export function DmRoute({
     runtime.ui.get().uiHandlers.cancelPendingNavigation?.()
     ;(navigation?.push ?? router.push)(parentDmPath)
   }, [
-    breakpoint, desktopSlot, focusedDesktop, mobileThreadBackTarget,
-    navigation, parentDmPath, parentGroupDmId, router, runtime, tabActions,
+    breakpoint, closeActiveTab, focusedDesktop, mobileThreadBackTarget,
+    navigation, parentDmPath, parentGroupDmId, router, runtime,
   ])
 
   const exitGroup = useCallback(() => {
-    if (focusedDesktop) {
-      closeDesktopSlotTab(desktopSlot, tabActions)
-      return
-    }
+    if (focusedDesktop) { closeActiveTab?.({ force: true }); return }
     router.replace(ME_ROOT)
-  }, [desktopSlot, focusedDesktop, router, tabActions])
+  }, [closeActiveTab, focusedDesktop, router])
 
   const wrapMobilePage = (content: ReactNode, parentPath = ME_ROOT) => (
     routeFrame ? <MobilePage active parentPath={parentPath}>{content}</MobilePage> : content

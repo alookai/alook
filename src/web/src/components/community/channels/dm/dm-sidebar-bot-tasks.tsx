@@ -147,8 +147,6 @@ export function DmSidebarBotTasksFolder({
     />
   ) : null
 
-  if (!showFolderList) return deleteDialog
-
   const folderId = testIds?.folder ?? tid.dmBotTasksFolder(botId)
   const hasOverflow = tasks.length > DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT
   const activeInOverflow = Boolean(
@@ -160,14 +158,16 @@ export function DmSidebarBotTasksFolder({
   const parentDisplayModel = formatSessionModelLabel(fallbackModelProvider, fallbackModelLabel)
 
   return (
-    <div
-      id={folderId}
-      data-slot="dm-bot-tasks-folder"
-      data-testid={folderId}
-      role="region"
-      aria-label="Chats"
-      className={cn(styles.folder, className)}
-    >
+    <>
+      {showFolderList ? (
+        <div
+          id={folderId}
+          data-slot="dm-bot-tasks-folder"
+          data-testid={folderId}
+          role="region"
+          aria-label="Chats"
+          className={cn(styles.folder, className)}
+        >
       <ul data-slot="dm-bot-tasks-list" className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
@@ -268,7 +268,9 @@ export function DmSidebarBotTasksFolder({
           {showAll ? "Show fewer" : "Show more"}
         </button>
       )}
+        </div>
+      ) : null}
       {deleteDialog}
-    </div>
+    </>
   )
 }
