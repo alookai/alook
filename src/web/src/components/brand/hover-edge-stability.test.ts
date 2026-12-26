@@ -142,6 +142,7 @@ describe("hover-edge stability CSS contracts", () => {
       expect(baselineTransition![1]).toContain(sel)
     }
     expect(baselineActive![1]).toContain('[data-slot="server-rail-home"]')
+    expect(baselineActive![1]).toContain('[role="slider"]')
     expect(baseCss).toMatch(
       /\.alook-tn\s+\[data-slot="kbd"\]:active\s*\{[^}]*transform:\s*translateY\(2px\)[^}]*box-shadow:\s*0 0 0 var\(--tn-plastic-side\)/,
     )

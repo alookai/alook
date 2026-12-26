@@ -16,6 +16,7 @@
     "./community-cli-contract": "./src/community/cli-contract.ts",
     "./community-local-clones-ref": "./src/community/local-clones-ref.ts",
     "./community-contract": "./src/community/contract.ts",
+    "./user-ws-validation": "./src/contracts/user-ws-validation.ts",
     "./community-forum-sidebar": "./src/community/forum-sidebar.ts",
     "./community-machine-resources": "./src/community/machine-resources.ts",
     "./community-profile-reads": "./src/community/profile-reads.ts",

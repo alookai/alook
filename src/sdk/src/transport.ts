@@ -117,7 +117,7 @@ const serializeBody = (body: unknown): BodyInit | undefined =>
 export function bindTransportMethods(
   request: <T>(path: string, options?: AlookRequestOptions) => Promise<T>,
   fetchRaw: (path: string, options?: AlookRequestOptions) => Promise<Response>,
-  config?: { omitDefaultGetMethod?: boolean },
+  config?: { omitDefaultGetMethod?: boolean; baseUrl?: string },
 ) {
   const invoke = <T>(path: string, opts?: AlookRequestOptions): Promise<T> => {
     if (!opts?.query) return request<T>(path, opts)
@@ -132,6 +132,7 @@ export function bindTransportMethods(
     return invoke<T>(path, opts.method !== undefined ? { ...opts, method: "GET" } : opts)
   }
   return {
+    baseUrl: config?.baseUrl ?? "",
     fetchRaw,
     request: invoke,
     get,
@@ -386,5 +387,5 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     }
   }
 
-  return bindTransportMethods(request, fetchRaw)
+  return bindTransportMethods(request, fetchRaw, { baseUrl })
 }

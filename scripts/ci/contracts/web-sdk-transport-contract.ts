@@ -9,8 +9,9 @@ export const WEB_SDK_EXEMPT_FILES = new Set([
   "src/web/src/lib/api/client.ts",
 ])
 
-const COMMUNITY_API_RE = /\/api\/community(?:\/|$)/
+const FORBIDDEN_API_RE = /\/api\/(?:community(?:\/|$)|ws\/token(?:$|[/?#]))/
 const DIRECT = new Set(["fetch", "apiFetch"])
+const WS_CTOR = "WebSocket"
 const MEMBER = new Set([
   "fetch", "apiFetch", "fetchRaw", "fetchResponse", "sendBeacon", "get", "post", "put", "patch", "delete",
 ])
@@ -28,6 +29,28 @@ function memberAccess(expr: ts.Expression) {
 }
 
 const isFetchName = (name: string) => MEMBER.has(name) || name === "request" || name === "open"
+
+function isWsTarget(
+  expr: ts.Expression,
+  aliases: ReadonlyMap<string, string>,
+  wsAliases: ReadonlySet<string>,
+): boolean {
+  const n = unwrap(expr)
+  if (ts.isIdentifier(n)) return n.text === WS_CTOR || wsAliases.has(n.text) || aliases.get(n.text) === WS_CTOR
+  if (ts.isCallExpression(n)) {
+    const m = memberAccess(unwrap(n.expression))
+    return m?.name === "bind" ? isWsTarget(m.recv, aliases, wsAliases) : false
+  }
+  const m = memberAccess(n)
+  return Boolean(m && m.name === WS_CTOR)
+}
+
+function isReflectRef(expr: ts.Expression): boolean {
+  const n = unwrap(expr)
+  if (ts.isIdentifier(n)) return n.text === "Reflect"
+  const m = memberAccess(n)
+  return Boolean(m && m.name === "Reflect")
+}
 
 function directFetchTarget(expr: ts.Expression, aliases: ReadonlyMap<string, string>): string | null {
   const n = unwrap(expr)
@@ -107,6 +130,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
   if (WEB_SDK_EXEMPT_FILES.has(file)) return []
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
   const aliases = new Map(collectImportAliases(sf))
+  const wsAliases = new Set<string>()
   const consts = new Map<string, ts.Expression>()
   const fnRets = new Map<string, ts.Expression[]>()
   const helpers = new Map<string, number>()
@@ -146,13 +170,18 @@ export function scanFileCommunityFetches(file: string, source: string) {
         continue
       }
       if (!ts.isIdentifier(el.name)) continue
+      if (el.initializer && isWsTarget(el.initializer, aliases, wsAliases)) {
+        wsAliases.add(el.name.text)
+        continue
+      }
       const defTarget = el.initializer ? directFetchTarget(el.initializer, aliases) : null
       if (defTarget) {
         aliases.set(el.name.text, defTarget)
         continue
       }
       const prop = el.propertyName ? propKeyName(el.propertyName) : el.name.text
-      if (prop && isFetchName(prop)) aliases.set(el.name.text, prop)
+      if (prop === WS_CTOR) wsAliases.add(el.name.text)
+      else if (prop && isFetchName(prop)) aliases.set(el.name.text, prop)
     }
   }
 
@@ -162,7 +191,8 @@ export function scanFileCommunityFetches(file: string, source: string) {
       else if (ts.isIdentifier(n.name) && n.initializer) {
         const init = unwrap(n.initializer)
         const target = directFetchTarget(init, aliases)
-        if (target) aliases.set(n.name.text, target)
+        if (isWsTarget(init, aliases, wsAliases)) wsAliases.add(n.name.text)
+        else if (target) aliases.set(n.name.text, target)
         else if (ts.isVariableDeclaration(n)) {
           if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
             scannedFns.push({ name: n.name.text, params: init.parameters, body: init.body })
@@ -232,11 +262,37 @@ export function scanFileCommunityFetches(file: string, source: string) {
       : []
   }
 
-  const sites: Array<{ file: string; line: number; callee: string; urlSample: string }> = []
+  const sites: Array<{ file: string; line: number; callee: string; urlSample: string; kind: "fetch" | "ws" }> = []
   const visit = (n: ts.Node) => {
+    if (ts.isClassLike(n) && n.heritageClauses) {
+      for (const h of n.heritageClauses) {
+        if (h.token !== ts.SyntaxKind.ExtendsKeyword) continue
+        for (const t of h.types) {
+          if (isWsTarget(t.expression, aliases, wsAliases)) {
+            sites.push({
+              file,
+              line: lineOf(sf, t),
+              callee: `extends ${t.expression.getText()}`,
+              urlSample: "WebSocket",
+              kind: "ws",
+            })
+          }
+        }
+      }
+    }
+    if (ts.isNewExpression(n) && isWsTarget(n.expression, aliases, wsAliases)) {
+      sites.push({
+        file, line: lineOf(sf, n), callee: `new ${n.expression.getText()}`, urlSample: "WebSocket", kind: "ws",
+      })
+    }
     if (ts.isCallExpression(n)) {
-      const m = extractUrlArgs(n, aliases, helpers)
       const u = unwrap(n.expression)
+      const rc = memberAccess(u)
+      if (rc?.name === "construct" && isReflectRef(rc.recv)
+        && n.arguments[0] && isWsTarget(n.arguments[0], aliases, wsAliases)) {
+        sites.push({ file, line: lineOf(sf, n), callee: "Reflect.construct", urlSample: "WebSocket", kind: "ws" })
+      }
+      const m = extractUrlArgs(n, aliases, helpers)
       const callee = ts.isIdentifier(u) ? u.text : null
       const cb = callee ? cbHelpers.get(callee) : undefined
       const exprs = m ? [...m.args] : []
@@ -254,8 +310,10 @@ export function scanFileCommunityFetches(file: string, source: string) {
           }
         }
       }
-      const hit = exprs.flatMap((e) => str(e)).find((c) => COMMUNITY_API_RE.test(c))
-      if (hit) sites.push({ file, line: lineOf(sf, n), callee: m?.callee ?? callee ?? "call", urlSample: hit })
+      const hit = exprs.flatMap((e) => str(e)).find((c) => FORBIDDEN_API_RE.test(c))
+      if (hit) {
+        sites.push({ file, line: lineOf(sf, n), callee: m?.callee ?? callee ?? "call", urlSample: hit, kind: "fetch" })
+      }
     }
     ts.forEachChild(n, visit)
   }
@@ -274,7 +332,10 @@ export function validateWebSdkTransportContract(
   for (const { file, source } of entries) {
     if (!isWebProdFile(file)) continue
     for (const s of scanFileCommunityFetches(file, source)) {
-      violations.push(`${s.file}:${s.line}: forbidden raw community fetch via ${s.callee} (${s.urlSample})`)
+      const label = s.kind === "ws"
+        ? `forbidden raw WebSocket via ${s.callee}`
+        : `forbidden raw community fetch via ${s.callee} (${s.urlSample})`
+      violations.push(`${s.file}:${s.line}: ${label}`)
     }
   }
   return { scannedFileCount: entries.length, violations: violations.sort(compareCodePoint) }

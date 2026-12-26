@@ -1,6 +1,5 @@
 import { toBase64Url } from "../lib/base64url"
 import {
-  COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   decodeCommunityBrowserEvent,
   type CommunityBrowserEventEnvelope,
   encodeCommunityBrowserEvent,
@@ -9,24 +8,29 @@ import {
   isWellFormedUnicode,
   type CommunityWsEvent,
 } from "./ws-events"
-import { MESSAGE_DELIVERY_MAX_EVENTS_PER_USER } from "./message-delivery"
 import {
+  COMMUNITY_BROWSER_EVENT_BATCH_ENVELOPE_BYTES,
+  COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES,
   COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
   COMMUNITY_CONTRACT_VERSION,
   communityBrowserEventBatchType,
+  isCommunityBrowserEventBatchCandidate,
+  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   type CommunityContract,
 } from "./contract"
 
-export { COMMUNITY_BROWSER_EVENT_BATCH_TYPE, communityBrowserEventBatchType }
+export {
+  COMMUNITY_BROWSER_EVENT_BATCH_ENVELOPE_BYTES,
+  COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES,
+  COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
+  communityBrowserEventBatchType,
+  isCommunityBrowserEventBatchCandidate,
+}
 
 export const COMMUNITY_DELIVERY_OPERATION_ID_PREFIX = "message:" as const
 export const COMMUNITY_DELIVERY_OPERATION_ID_HEADER = "x-alook-community-operation-id" as const
 export const COMMUNITY_DELIVERY_OPERATION_ID_BYTES = 51
 export const COMMUNITY_DELIVERY_DIGEST_HEX_LENGTH = 64
-export const COMMUNITY_BROWSER_EVENT_BATCH_ENVELOPE_BYTES = 1_024
-export const COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES =
-  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER * COMMUNITY_BROWSER_EVENT_MAX_BYTES
-  + COMMUNITY_BROWSER_EVENT_BATCH_ENVELOPE_BYTES
 
 const OPERATION_ID_RE = /^message:[A-Za-z0-9_-]{43}$/
 const DIGEST_RE = /^[0-9a-f]{64}$/
@@ -354,12 +358,6 @@ export function encodePreparedCommunityBrowserEventBatch(input: {
     events: input.prepared.envelopes,
   }
   return { ok: true, batch, body, byteLength, childBodies: input.prepared.bodies }
-}
-
-export function isCommunityBrowserEventBatchCandidate(
-  value: unknown,
-): value is Record<string, unknown> & { type: `community:events.batch${string}` } {
-  return isRecord(value) && typeof value.type === "string" && value.type.startsWith(COMMUNITY_BROWSER_EVENT_BATCH_TYPE)
 }
 
 export function decodeCommunityBrowserEventBatch(

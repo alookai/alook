@@ -3,7 +3,12 @@ import { MachineAccountsErrorSchema, MachineAccountsEventSchema, MachineAccounts
 import { BotDaemonImProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
 import { DaemonUpdateStatusCodeSchema, DaemonUpdateStatusPhaseSchema } from "../contracts/machine-update-contract"
 import { z } from "zod"
-import { COMMUNITY_CONTRACT_VERSION } from "./contract"
+import {
+  COMMUNITY_BROWSER_EVENT_MAX_BYTES,
+  COMMUNITY_CONTRACT_VERSION,
+  isCommunityEventCandidate,
+  type CommunityBrowserEventFailureReason,
+} from "./contract"
 import { CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
 import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
@@ -799,23 +804,12 @@ void exactCommunityEventTypes
 
 const COMMUNITY_EVENT_TYPES: ReadonlySet<string> = new Set(Object.values(WS_EVENTS))
 
-export const COMMUNITY_BROWSER_EVENT_MAX_BYTES = 65_536
+export { COMMUNITY_BROWSER_EVENT_MAX_BYTES, isCommunityEventCandidate }
+export type { CommunityBrowserEventFailureReason }
+
 export const COMMUNITY_USER_TARGET_MAX_BYTES = 128
 export const COMMUNITY_USER_TARGET_PATH_PREFIX = "u:"
 export const COMMUNITY_BULK_BODY_MAX_BYTES = 837_347
-
-export type CommunityBrowserEventFailureReason =
-  | "oversized"
-  | "invalid-json"
-  | "non-object"
-  | "missing-type"
-  | "wrong-family"
-  | "unknown-community-type"
-  | "invalid-payload"
-  | "invalid-target"
-  | "too-many-targets"
-  | "pre-auth-frame"
-  | "duplicate-auth-ok"
 
 export type CommunityBrowserEventDecodeResult<Event = CommunityWsEvent> =
   | { ok: true; event: Event }
@@ -854,10 +848,6 @@ export function utf8ByteLength(value: string): number {
 
 export function isCommunityEventType(value: unknown): value is CommunityWsEvent["type"] {
   return typeof value === "string" && COMMUNITY_EVENT_TYPES.has(value)
-}
-
-export function isCommunityEventCandidate(value: unknown): value is Record<string, unknown> & { type: `community:${string}` } {
-  return isRecord(value) && typeof value.type === "string" && value.type.startsWith("community:")
 }
 
 export function isWellFormedUnicode(value: string): boolean {
