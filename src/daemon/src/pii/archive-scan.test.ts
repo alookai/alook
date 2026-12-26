@@ -1990,12 +1990,83 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       { name: "a.pdf", data: Buffer.from("%PDF-1.7\n\n", "latin1") },
       { name: "b.bin", data: splitPdfTail },
     ]);
-    await expectPiiErrorCode(uploadTar("split-pdf.tar", splitTwoEntryPdfTar), "PII_BLOCKED");
+    await expectPiiErrorCode(uploadTar("split-pdf.tar", splitTwoEntryPdfTar), "PII_ARCHIVE_UNSCANNABLE");
     const zeroFirstPdfTar = buildTar([
       { name: "dir/", typeflag: "5", data: Buffer.alloc(0) },
       { name: "%PDF-1.7\n", data: splitPdfTail },
     ]);
     await expectPiiErrorCode(uploadTar("zero-pdf.tar", zeroFirstPdfTar), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 7b. R3 P1-1: Real FlateDecode PDF + HTML/binary/2nd PDF passes; PDF continuation in Entry 2 fails closed
+    const cleanFlate = deflateSync(Buffer.from("BT (clean report) Tj ET", "utf8"));
+    const realCleanPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode /Length ${cleanFlate.byteLength} >>\nstream\n`, "latin1"),
+      cleanFlate,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n", "latin1"),
+    ]);
+    const pdfPlusHtmlTar = buildTar([
+      { name: "report.pdf", data: realCleanPdf },
+      { name: "index.html", data: Buffer.from("<html><body><p>(unclosed paren</p></body></html>", "utf8") },
+      { name: "blob.png", data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x3c, 0x28, 0x00, 0x01]) },
+      { name: "appendix.pdf", data: realCleanPdf },
+    ]);
+    await expect(uploadTar("pdf-html.tar", pdfPlusHtmlTar)).resolves.toBeDefined();
+    const pdfPlusContinuationTar = buildTar([
+      { name: "report.pdf", data: realCleanPdf },
+      { name: "extra.bin", data: splitPdfTail },
+      { name: "appendix.pdf", data: realCleanPdf },
+    ]);
+    await expectPiiErrorCode(uploadTar("pdf-cont.tar", pdfPlusContinuationTar), "PII_ARCHIVE_UNSCANNABLE");
+    const pdfPlusTailContTar = buildTar([
+      { name: "report.pdf", data: realCleanPdf },
+      { name: "extra.bin", data: splitPdfTail },
+    ]);
+    await expectPiiErrorCode(uploadTar("pdf-tail-cont.tar", pdfPlusTailContTar), "PII_ARCHIVE_UNSCANNABLE");
+
+    // 7c. R3 P0-1: Offset-0 ZIP+TAR polyglot (TAR #1 in ZIP localExtra, secret.gz in TAR #2) -> PII_BLOCKED
+    const tarEntry2 = makeTarEntry({ name: "secret.gz", data: secretGz });
+    const zipTarData = Buffer.concat([tarEntry2.subarray(4), Buffer.alloc(1024, 0)]);
+    const zipTarExtra = Buffer.alloc(485, 0);
+    zipTarExtra.write("0000644\0", 100 - 31, 8, "ascii");
+    zipTarExtra.write("0000000\0", 108 - 31, 8, "ascii");
+    zipTarExtra.write("0000000\0", 116 - 31, 8, "ascii");
+    zipTarExtra.write("00000000000\0", 124 - 31, 12, "ascii");
+    zipTarExtra.write("00000000000\0", 136 - 31, 12, "ascii");
+    zipTarExtra.fill(0x20, 148 - 31, 156 - 31);
+    zipTarExtra[156 - 31] = 0x30;
+    zipTarExtra.write("ustar\0", 257 - 31, 6, "ascii");
+    zipTarExtra.write("00", 263 - 31, 2, "ascii");
+    tarEntry2.subarray(0, 4).copy(zipTarExtra, 512 - 31);
+    const zipTarPoly = buildSingleEntryZip({ name: "a", localExtra: zipTarExtra, payload: zipTarData });
+    let zipTarSum = 0;
+    for (let i = 0; i < 512; i += 1) zipTarSum += zipTarPoly[i]!;
+    zipTarPoly.write(`${zipTarSum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    await expectPiiErrorCode(uploadTar("poly.zip", zipTarPoly, "application/zip"), "PII_BLOCKED");
+
+    // 7d. R3 P0-2 Bypass A (Dual-CD non-zero baseOffset) & Bypass B (Multiple-EOCD masking) -> PII_ARCHIVE_UNSCANNABLE
+    const cleanTinyZip = buildSingleEntryZip({ name: "c.txt", payload: Buffer.from("clean", "utf8") });
+    const tinyCdOff = cleanTinyZip.readUInt32LE(cleanTinyZip.byteLength - 6);
+    const tinyCdLen = cleanTinyZip.readUInt32LE(cleanTinyZip.byteLength - 10);
+    const dualCdPayload = Buffer.concat([
+      cdSlice,
+      Buffer.alloc(cdAbsOffset - cdSlice.byteLength - tinyCdOff, 0),
+      cleanTinyZip.subarray(0, tinyCdOff + tinyCdLen),
+      Buffer.from(cleanTinyZip.subarray(cleanTinyZip.byteLength - 22)),
+    ]);
+    dualCdPayload.writeUInt32LE(cdAbsOffset, dualCdPayload.byteLength - 6);
+    dualCdPayload.writeUInt32LE(cdSlice.byteLength, dualCdPayload.byteLength - 10);
+    const dualCdTar = Buffer.concat([
+      e1Blocks,
+      makeTarEntry({ name: "p2.bin", data: dualCdPayload }),
+    ]);
+    await expectPiiErrorCode(uploadTar("dual-cd.tar", dualCdTar), "PII_ARCHIVE_UNSCANNABLE");
+    const multiEocdTar = Buffer.concat([
+      e1Blocks,
+      makeTarEntry({ name: "p2.bin", data: Buffer.concat([cdSlice, eocdSlice, Buffer.from([0])]) }),
+      makeTarEntry({ name: "p3.zip", data: cleanTinyZip }),
+      Buffer.alloc(1024, 0),
+    ]);
+    await expectPiiErrorCode(uploadTar("multi-eocd.tar", multiEocdTar), "PII_ARCHIVE_UNSCANNABLE");
 
     // 8. R2 P1-1 & P1-2: byte-length PAX, chained 'x'+'L', corrupt/global/sparse, 512B zero-step, .tgz RFC5987
     const paxNewlineVal = "comment=ok\n10 size=0\n";

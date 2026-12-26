@@ -136,21 +136,21 @@ function hasPdfTrailerEncrypt(buf: Buffer): boolean {
   return false;
 }
 
+export function hasPdfContinuationStructure(bytes: Uint8Array): boolean {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (hasPdfTrailerEncrypt(buf)) return true;
+  const hasStreamOrDirective =
+    buf.includes("stream")
+    || buf.includes("/Filter")
+    || buf.includes("/Encrypt")
+    || (buf.includes("<<") && buf.includes("/#"));
+  return hasStreamOrDirective && hasPdfObjHeader(buf);
+}
+
 export function hasPreamblePdfMagic(bytes: Uint8Array): boolean {
   const preamblePdfOffset = findPdfHeaderOffset(bytes, 1024);
   if (preamblePdfOffset <= 0) return false;
-  const tail = Buffer.from(
-    bytes.buffer,
-    bytes.byteOffset + preamblePdfOffset,
-    bytes.byteLength - preamblePdfOffset,
-  );
-  if (hasPdfTrailerEncrypt(tail)) return true;
-  const hasStreamOrDirective =
-    tail.includes("stream")
-    || tail.includes("/Filter")
-    || tail.includes("/Encrypt")
-    || (tail.includes("<<") && tail.includes("/#"));
-  return hasStreamOrDirective && hasPdfObjHeader(tail);
+  return hasPdfContinuationStructure(bytes.subarray(preamblePdfOffset));
 }
 
 const PDF_ESCAPE_BYTE: Readonly<Record<number, number>> = {

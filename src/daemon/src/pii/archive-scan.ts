@@ -6,6 +6,7 @@ import {
   ARCHIVE_MAX_TOTAL_BYTES,
   findPdfHeaderAtStart,
   findPdfHeaderOffset,
+  hasPdfContinuationStructure,
   hasPreamblePdfMagic,
   hasPrefixAt,
   isPdfVersionAt,
@@ -170,6 +171,7 @@ export function detectArchiveKinds(
 
   const leadingKind = detectLeadingMagicKind(bytes);
   add(leadingKind);
+  if (isTarHeaderBlock(bytes, 0)) add("tar");
   add(archiveKindFromFilename(filename));
   add(archiveKindFromFilename(altFilename));
 
@@ -580,36 +582,87 @@ async function scanTarArchive(
     }
     offset = nextOffset;
   }
+  assertNoTarPdfPolyglot(bytes, regularSpans);
+  assertNoTarZipPolyglot(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), regularSpans);
+}
 
-  // Close TAR+PDF polyglots (header-smuggled %PDF-, size=0 entry2 header at 512, or split body across entries)
-  if (hasPreamblePdfMagic(bytes)) {
-    const pdfAt = findPdfHeaderOffset(bytes, 1024);
-    if (pdfAt !== 512 || regularSpans[0]?.start !== 512) {
-      throw unscannableArchiveError("TAR archive contains PDF polyglot header");
-    }
-    await scanPdfDocument(bytes.subarray(512), depth + 1, state, callbacks);
+function isPlausibleZipEocdAt(buf: Buffer, pos: number): boolean {
+  const diskNum = buf.readUInt16LE(pos + 4);
+  const cdStartDisk = buf.readUInt16LE(pos + 6);
+  const diskEntries = buf.readUInt16LE(pos + 8);
+  const totalEntries = buf.readUInt16LE(pos + 10);
+  const cdSize = buf.readUInt32LE(pos + 12);
+  const cdOffset = buf.readUInt32LE(pos + 16);
+  if (diskNum !== 0 || cdStartDisk !== 0 || diskEntries !== totalEntries || cdOffset + cdSize > pos) {
+    return false;
   }
+  if (totalEntries === 0) return cdSize === 0;
+  const directValid = cdOffset + 46 <= pos && buf.readUInt32LE(cdOffset) === CENTRAL_DIR_HEADER_SIG;
+  const shiftedCd = pos - cdSize;
+  const shiftedValid =
+    shiftedCd >= cdOffset
+    && shiftedCd + 46 <= pos
+    && buf.readUInt32LE(shiftedCd) === CENTRAL_DIR_HEADER_SIG;
+  return directValid || shiftedValid;
+}
 
-  // Close TAR+ZIP polyglots (split LFH/CD/EOCD across entries or outside any single scanned regular entry)
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const eocdOffset = findEocdOffset(buf);
-  if (eocdOffset >= 0) {
-    const cdSize = buf.readUInt32LE(eocdOffset + 12);
-    const cdOffset = buf.readUInt32LE(eocdOffset + 16);
-    const enclosing = regularSpans.find((s) => eocdOffset >= s.start && eocdOffset + 22 <= s.end);
-    const outerCdBeforeEnclosing =
-      enclosing !== undefined
-      && cdOffset < enclosing.start
-      && cdOffset + 46 <= eocdOffset
-      && buf.readUInt32LE(cdOffset) === CENTRAL_DIR_HEADER_SIG;
-    if (
-      !enclosing
-      || eocdOffset - cdSize < enclosing.start
-      || outerCdBeforeEnclosing
-      || findEocdOffset(buf.subarray(enclosing.start, enclosing.end)) < 0
-    ) {
+function assertNoTarZipPolyglot(
+  buf: Buffer,
+  regularSpans: readonly { start: number; end: number }[],
+): void {
+  const minOffset = Math.max(0, buf.length - 22 - 65535);
+  for (
+    let pos = buf.indexOf(EOCD_SIG_BYTES, minOffset);
+    pos >= 0 && pos <= buf.length - 22;
+    pos = buf.indexOf(EOCD_SIG_BYTES, pos + 1)
+  ) {
+    const commentLen = buf.readUInt16LE(pos + 20);
+    if (pos + 22 + commentLen > buf.length) continue;
+    if (pos >= 20 && buf.readUInt32LE(pos - 20) === ZIP64_EOCD_LOCATOR_SIG) {
       throw unscannableArchiveError("TAR archive contains split ZIP polyglot");
     }
+    if (!isPlausibleZipEocdAt(buf, pos)) continue;
+    const cdSize = buf.readUInt32LE(pos + 12);
+    const cdOffset = buf.readUInt32LE(pos + 16);
+    const enclosing = regularSpans.find((s) => pos >= s.start && pos + 22 + commentLen <= s.end);
+    const innerEocd = enclosing ? findEocdOffset(buf.subarray(enclosing.start, enclosing.end)) : -1;
+    const exactZeroSfx = enclosing !== undefined && enclosing.start + cdOffset + cdSize === pos;
+    const directOuterCdCollision =
+      cdOffset !== pos - cdSize
+      && cdOffset + 46 <= pos
+      && buf.readUInt32LE(cdOffset) === CENTRAL_DIR_HEADER_SIG;
+    if (!enclosing || innerEocd !== pos - enclosing.start || !exactZeroSfx || directOuterCdCollision) {
+      throw unscannableArchiveError("TAR archive contains split ZIP polyglot");
+    }
+  }
+}
+
+function assertNoTarPdfPolyglot(
+  bytes: Uint8Array,
+  regularSpans: readonly { start: number; end: number }[],
+): void {
+  if (!hasPreamblePdfMagic(bytes)) return;
+  const pdfAt = findPdfHeaderOffset(bytes, 1024);
+  const first = regularSpans[0];
+  if (pdfAt !== 512 || first?.start !== 512) {
+    throw unscannableArchiveError("TAR archive contains PDF polyglot header");
+  }
+  const firstBuf = Buffer.from(bytes.buffer, bytes.byteOffset + 512, first.end - 512);
+  if (!firstBuf.includes("%%EOF")) {
+    throw unscannableArchiveError("TAR archive contains split PDF polyglot");
+  }
+  let cursor = first.end;
+  for (let i = 1; i < regularSpans.length; i += 1) {
+    const span = regularSpans[i]!;
+    if (findPdfHeaderAtStart(bytes.subarray(span.start, span.end)) >= 0) {
+      if (hasPdfContinuationStructure(bytes.subarray(cursor, span.start))) {
+        throw unscannableArchiveError("TAR archive contains split PDF polyglot");
+      }
+      cursor = span.end;
+    }
+  }
+  if (hasPdfContinuationStructure(bytes.subarray(cursor))) {
+    throw unscannableArchiveError("TAR archive contains split PDF polyglot");
   }
 }
 
