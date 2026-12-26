@@ -456,22 +456,17 @@ export async function executeUpdateBotWebhook(
     }
   }
   if (meta.category === "im" && meta.transport === "cloud_webhook") {
-    if (body.regeneratePairingCode === true) {
-      issuePairingCode(nextConfig)
-      hasConfig = true
-    } else if (nextConfig.accessPolicy === "anyone" || nextConfig.allowedSenders.length > 0) {
+    const canPair =
+      nextConfig.accessPolicy === "allowlist" && nextConfig.allowedSenders.length === 0
+    if (!canPair) {
       if (nextConfig.pairingCode || nextConfig.pairingExpiresAtMs) {
         nextConfig.pairingCode = null
         nextConfig.pairingExpiresAtMs = null
         hasConfig = true
       }
-    } else if (
-      hasConfig
-      && nextConfig.accessPolicy === "allowlist"
-      && nextConfig.allowedSenders.length === 0
-      && !nextConfig.pairingCode
-    ) {
+    } else if (body.regeneratePairingCode === true || (hasConfig && !nextConfig.pairingCode)) {
       issuePairingCode(nextConfig)
+      hasConfig = true
     }
   }
 
@@ -642,6 +637,25 @@ export async function executeUpdateBotWebhook(
       }
     : undefined
 
+  const accessNarrowed =
+    meta.category === "im"
+    && meta.transport === "cloud_webhook"
+    && (
+      (existing.config.accessPolicy === "anyone" && nextConfig.accessPolicy === "allowlist")
+      || (
+        nextConfig.accessPolicy === "allowlist"
+        && existing.config.allowedSenders.some((sender) => {
+          const norm = sender.trim().replace(/^@/, "").toLowerCase()
+          return (
+            norm.length > 0
+            && !nextConfig.allowedSenders.some(
+              (next) => next.trim().replace(/^@/, "").toLowerCase() === norm,
+            )
+          )
+        })
+      )
+    )
+
   const updated = await queries.communityBotWebhook.updateBotWebhook(
     db,
     ownerUserId,
@@ -665,6 +679,10 @@ export async function executeUpdateBotWebhook(
     },
   )
   if (!updated) return { ok: false, status: 404, error: "webhook not found" }
+
+  if (accessNarrowed) {
+    await queries.communityBotWebhook.deleteBotImReplyRefsByTrigger(db, webhookId)
+  }
 
   await syncBotTriggerToMachine(env, bot.id, bot.machineId, updated)
 

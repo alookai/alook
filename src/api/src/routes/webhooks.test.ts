@@ -894,6 +894,12 @@ describe("POST /api/webhooks/bot/:token", () => {
         expect.anything(),
         expect.objectContaining({ uploadScope: "im_inbound" }),
       )
+      const upsertCall = mockUpsertBotImReplyRef.mock.calls.at(-1)?.[1] as { targetJson?: string }
+      expect(JSON.parse(upsertCall.targetJson ?? "{}")).toMatchObject({
+        platform: "slack",
+        channel: "D12345",
+        senderId: "U_SENDER",
+      })
 
       // 2. Feishu: CACHE_KV auth failure short-circuits (1 auth call); missing CACHE_KV skips pre-warm (3 auth calls, not 4)
       const baseFsEnv = makeMediaEnv(7)

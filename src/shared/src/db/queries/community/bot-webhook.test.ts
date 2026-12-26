@@ -19,6 +19,7 @@ import {
   createBotWebhook,
   createBotWebhookDelivery,
   createEmailSendApprovalDmCard,
+  deleteBotImReplyRefsByTrigger,
   deleteBotWebhook,
   getBotImReplyRef,
   getBotWebhookById,
@@ -763,5 +764,65 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(
       pendingPrunePlan.some((row) => row.detail.includes("idx_community_bot_private_inbox_bot_pending")),
     ).toBe(true)
+  })
+
+  it("revokes only target trigger replyRefs via deleteBotImReplyRefsByTrigger using trigger index", async () => {
+    const nowMs = 1_700_000_000_000
+    const wh1 = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Slack A",
+      provider: "slack",
+      category: "im",
+      transport: "cloud_webhook",
+      tokenHash: "hash_sl_a",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "",
+      nowMs,
+    })
+    const wh2 = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Slack B",
+      provider: "slack",
+      category: "im",
+      transport: "cloud_webhook",
+      tokenHash: "hash_sl_b",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "",
+      nowMs,
+    })
+    expect(wh1.ok && wh2.ok).toBe(true)
+    if (!wh1.ok || !wh2.ok) return
+
+    await upsertBotImReplyRef(db, {
+      botUserId: "bot_1",
+      ref: "ext_sl_a1",
+      ownerUserId: "owner_1",
+      triggerId: wh1.webhook.id,
+      platform: "slack",
+      targetJson: JSON.stringify({ platform: "slack", channel: "D1", senderId: "U1" }),
+      nowMs,
+    })
+    await upsertBotImReplyRef(db, {
+      botUserId: "bot_1",
+      ref: "ext_sl_b1",
+      ownerUserId: "owner_1",
+      triggerId: wh2.webhook.id,
+      platform: "slack",
+      targetJson: JSON.stringify({ platform: "slack", channel: "D2", senderId: "U2" }),
+      nowMs,
+    })
+
+    await deleteBotImReplyRefsByTrigger(db, wh1.webhook.id)
+    expect(await getBotImReplyRef(db, "bot_1", "ext_sl_a1")).toBeNull()
+    expect((await getBotImReplyRef(db, "bot_1", "ext_sl_b1"))?.triggerId).toBe(wh2.webhook.id)
+
+    const plan = sqlite.prepare(
+      `EXPLAIN QUERY PLAN DELETE FROM community_bot_im_reply_ref WHERE trigger_id = ?`,
+    ).all(wh1.webhook.id) as Array<{ detail: string }>
+    expect(plan.some((r) => r.detail.includes("idx_community_bot_im_reply_ref_trigger"))).toBe(true)
   })
 })

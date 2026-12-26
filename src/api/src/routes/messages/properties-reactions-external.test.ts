@@ -879,4 +879,47 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
       return Response.json({ code: 400, msg: "send rejected" }, { status: 400 })
     }) as unknown as typeof fetch, "")).toEqual({ ok: false, error: "send rejected" })
   })
+
+  it("blocks /external-send with 403 when target sender is no longer allowed by trigger access policy", async () => {
+    const credsEnc = await encryptCredsForTest("test-encryption-key-material", {
+      platform: "slack",
+      botToken: "xoxb-test",
+    })
+    q.communityBotWebhook.getBotImReplyRef.mockResolvedValueOnce({
+      ref: "ext_sl_revoked",
+      ownerUserId: "human_1",
+      triggerId: "wh_sl_1",
+      platform: "slack",
+      targetJson: JSON.stringify({
+        platform: "slack",
+        channel: "D123",
+        senderId: "U_REVOKED",
+        senderUsername: "revoked_user",
+      }),
+      expiresAtMs: Date.now() + 60_000,
+    })
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({
+      id: "wh_sl_1",
+      ownerUserId: "human_1",
+      enabled: true,
+      provider: "slack",
+      config: { accessPolicy: "allowlist", allowedSenders: ["U_OWNER"], requireMentionInGroups: true },
+      outboundCredsEnc: credsEnc,
+    })
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    try {
+      const env = makeApiEnv(SECRET, { overrides: { ENCRYPTION_KEY: "test-encryption-key-material" } })
+      const res = await req.bot("POST", "/api/community/messages/external-send", {
+        env,
+        body: { externalRef: "ext_sl_revoked", text: "sensitive reply" },
+      })
+      expect(res.status).toBe(403)
+      await expect(res.json()).resolves.toMatchObject({
+        error: "IM recipient is no longer allowed by access policy",
+      })
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })
