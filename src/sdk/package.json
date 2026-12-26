@@ -10,6 +10,7 @@
     "./errors": "./src/errors.ts",
     "./read-target": "./src/read-target.ts",
     "./read-response": "./src/read-response.ts",
+    "./state": "./src/state.ts",
     "./stream": "./src/stream.ts",
     "./internal/web-ws": "./src/internal-web-ws.ts",
     "./transport": "./src/transport.ts"

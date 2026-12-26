@@ -76,6 +76,7 @@ export default defineProject({
         bindings: {
           TEST_MIGRATIONS: migrations,
           BETTER_AUTH_SECRET: "api-runtime-test-secret",
+          ALOOK_INTERNAL_TOKEN: "api-runtime-internal-token-32bytes",
           ALOOK_PAGE_ORIGIN: "https://alook.page",
           ALOOK_PAGE_SERVICE_KEY: "runtime-page-service-key-32bytes-ok",
           ENCRYPTION_KEY: "api-runtime-encryption-key",

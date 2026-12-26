@@ -30,7 +30,11 @@ export type AlookRequestOptions = RequestInit & {
 }
 
 export type AlookAuthAdapter = {
-  apply(headers: Headers, init: RequestInit, ctx: { path: string; isCommunityPath: boolean; accountId?: string }): void
+  apply(
+    headers: Headers,
+    init: RequestInit & { credentials?: "include" | "omit" | "same-origin" },
+    ctx: { path: string; isCommunityPath: boolean; accountId?: string },
+  ): void
 }
 
 export type AlookCommunityReadDecoder = (

@@ -12,6 +12,7 @@ import { createPagesDomain } from "./domains/pages"
 import { createScheduleDomain } from "./domains/schedule"
 import { createServersDomain } from "./domains/servers"
 import { createUsersDomain } from "./domains/users"
+import { createAlookState, type AlookStateOptions } from "./state"
 import { createAlookStream, type AlookClientStreamOptions } from "./stream"
 import {
   cookieAuth,
@@ -34,7 +35,7 @@ export function createAlookClient(options: AlookClientOptions = {}) {
     fetch: options.fetch,
     hooks: options.hooks,
   })
-  return {
+  const client = {
     transport,
     me: createMeDomain(transport),
     bots: createBotsDomain(transport),
@@ -52,6 +53,10 @@ export function createAlookClient(options: AlookClientOptions = {}) {
     automation: createAutomationDomain(transport),
     createStream: (streamOptions: AlookClientStreamOptions = {}) =>
       createAlookStream({ ...streamOptions, transport }),
+  }
+  return {
+    ...client,
+    createState: (stateOptions: AlookStateOptions = {}) => createAlookState(client, stateOptions),
   }
 }
 
