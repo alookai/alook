@@ -1,5 +1,5 @@
-import type { AlookDocPageKind } from "@alook/shared";
-import type { Command } from "commander";
+import type { AlookDocPageKind, AlookDocPageResult } from "@alook/shared";
+import { Option, type Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
 import type {
   LocalPagePreviewOptions,
@@ -101,6 +101,11 @@ async function resolveSlidesCover(
   return preview.captureLocalSlidesPreview(input);
 }
 
+function formatPageDocResult(result: AlookDocPageResult): Record<string, unknown> {
+  const { markdown, ...rest } = result;
+  return { ...rest, content: markdown };
+}
+
 async function uploadCoverWithRollback(
   api: ServerApi,
   pageId: string,
@@ -111,7 +116,7 @@ async function uploadCoverWithRollback(
     await withTransientMutationRetry(() => api.pageCover({ id: pageId, data: cover.data, contentType: cover.contentType }));
   } catch (error) {
     if (opts.isUpdate) {
-      throw new CliError(`${opts.kind} ${pageId} was updated; cover upload failed: ${(error as Error).message}. Retry with page upload --id ${pageId} --dir <dir> --cover <image>.`);
+      throw new CliError(`${opts.kind} ${pageId} was updated; cover upload failed: ${(error as Error).message}. Retry with page write --id ${pageId} --dir <dir> --cover <image>.`);
     }
     const rolledBack = await api.pageDelete({ id: pageId }).then(() => true, () => false);
     if (rolledBack) {
@@ -225,7 +230,7 @@ async function readMarkdownInput(opts: { file?: string; stdin?: boolean }, stdin
   const filePath = typeof opts.file === "string" && opts.file.trim().length > 0 ? opts.file : undefined;
   const stdinSelected = Boolean(opts.stdin);
   if (Boolean(filePath) === stdinSelected) {
-    throw new CliError(`${commandName}: pass exactly one of --file <path.md> or --stdin`);
+    throw new CliError(`${commandName}: pass exactly one of --file <path> or --stdin`);
   }
   const value = await readLiteralInput({
     command: commandName,
@@ -242,10 +247,10 @@ async function uploadPageDirectory(
   api: ServerApi,
   agent: string,
   directory: string,
-  options: { id?: string; coverFile?: string; title?: string } = {},
+  options: { id?: string; coverFile?: string; title?: string; command?: string } = {},
 ) {
   if (options.id && !api.pageUpdate) {
-    throw new CliError("page upload --id: not supported by current API client");
+    throw new CliError(`${options.command ?? "page write --id"}: not supported by current API client`);
   }
   const { preparePageDirectory } = await import("./page-directory.js");
   const prepared = await preparePageDirectory(directory);
@@ -276,19 +281,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const pageCommand = silentCommand(
     program,
     "page",
-    "preview, upload, read, write, manage shared state, list, or delete Alook Pages and Markdown Docs (preview|upload|read|write|state|list|delete)",
+    "preview, upload, read, write, manage shared state, list, or delete Alook Pages (Docs, Slides, Dashboards, and static HTML) (preview|upload|read|write|state|list|delete)",
   ).addHelpText(
     "after",
-    [
-      "",
-      "Workflows (see @alook-rich-format.md):",
-      "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
-      "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
-      "  - Live Dashboard: `page upload --dashboard <dashboard.json>` -> `message send --target <ref> --page <id>"
-        + " --stdin`; update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
-      "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
-      "  - Interactive HTML Page state (<= 64 KiB JSON, live browser sync, 0 bot wakes): include `<script src=\"/_alook/sdk.js\"></script>` in `index.html`, then read/write via `page state get --id <id>` and `page state set --id <id> --base-version <n> --patch '<json>'`.",
-    ].join("\n"),
+    "\nRun `page <subcommand> -h` for flags and schemas, or see @alook-rich-format.md for workflows.",
   );
 
   silentCommand(pageCommand, "preview", "render a local static HTML Page directory (requiring root index.html) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
@@ -304,23 +300,40 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "upload",
-    "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked,"
-      + " 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page"
-      + " in place), a Markdown Doc (--file <doc.md>, max 512 KiB), an Alook Slides deck (--slides"
-      + " <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or a Live Dashboard (--dashboard"
-      + " <dashboard.json>, max 512 KiB) and return its reusable Page id",
+    "create a new Alook Page (--file Doc | --slides Slides | --dashboard Dashboard | --dir static HTML) and return its reusable Page id",
   )
-    .option("--id <id>", "existing static HTML Page id to update in place (only supported with --dir)")
-    .option("--dir <directory>", "directory containing root index.html and static assets")
-    .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
-    .option("--slides <path>", "UTF-8 slides.md file (<= 512 KiB) or directory with slides.md + assets/* to create Alook Slides")
-    .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create a live Alook Dashboard")
-    .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>; preserved on --id update when omitted)")
-    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages and --slides decks (PNG, JPEG or WebP, max 2 MiB; auto-captured when omitted; preserved on --id update when omitted)")
+    .addOption(new Option("--id <id>", "deprecated alias for page write --id --dir").hideHelp())
+    .option("--dir <directory>", "static HTML directory with root index.html (<= 16 MiB compressed, 32 MiB unpacked, 2,000 files)")
+    .option("--file <path>", "UTF-8 Markdown file (.md, <= 512 KiB) to create an Alook Doc")
+    .option("--slides <path>", "UTF-8 slides.md (<= 512 KiB) or directory with slides.md + optional theme.css (<= 64 KiB) + assets/*")
+    .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create an Alook Dashboard")
+    .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename)")
+    .option("--cover <image>", "optional 16:10 cover override for --dir HTML Pages and --slides decks (PNG/JPEG/WebP, <= 2 MiB; auto-captured when omitted)")
     .addHelpText(
       "after",
-      "\nDashboard JSON (--dashboard): { description?, datasets: { <k>: { columns, rows, asOf? } }, filters?, widgets }."
-        + " Update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
+      [
+        "",
+        "Dashboard JSON (--dashboard, <= 512 KiB): { description?, datasets: { <id>: { columns, rows, asOf? } }, filters?, widgets }",
+        "  Columns: { key, label, type?: text|number|currency|percent|boolean, currency?: 3-letter ISO, unit? }",
+        "    - percent uses points (114 -> 114.0%, not 1.14); multi-row percent widgets MUST set aggregate: \"avg\" (default is \"sum\").",
+        "  Filters: [{ id, label, type?: select|search, field? }] (select requires field and filters datasets with that column; search filters all).",
+        "  Widgets (span?: 3|4|6|12 on 12-col grid, no 8/9; aggregate?: sum|avg|count):",
+        "    - metric: { id, type: \"metric\", dataset, value, compareBy?, changeLabel?, higherIsBetter?, title?, caption?, span?, aggregate? }",
+        "      (compareBy groups rows in row order, displays last group, compares last 2 groups; percent delta renders as pp)",
+        "    - bar|area|line|pie: { id, type, dataset, x, y: [col...], seriesBy?, stacked?, title?, caption?, span?, aggregate? } (seriesBy pivots y[0])",
+        "    - progress: { id, type: \"progress\", dataset, x, value, target, title?, caption?, span?, aggregate? }",
+        "    - table: { id, type: \"table\", dataset, columns?: [key...], sortBy?: { key, direction?: asc|desc }, title?, caption?, span? }",
+        "    - text: { id, type: \"text\", text, title?, span? }",
+        "  Example:",
+        "    {\"description\":\"Q4 pulse\",\"datasets\":{\"kpi\":{\"columns\":[{\"key\":\"q\",\"label\":\"Q\"},{\"key\":\"arr\",\"label\":\"ARR\",\"type\":\"currency\"},"
+          + "{\"key\":\"ndr\",\"label\":\"NDR\",\"type\":\"percent\"},{\"key\":\"reg\",\"label\":\"Region\"}],"
+          + "\"rows\":[[\"Q3\",1200000,111,\"NA\"],[\"Q4\",1420000,114,\"NA\"]]}},"
+          + "\"filters\":[{\"id\":\"reg\",\"label\":\"Region\",\"type\":\"select\",\"field\":\"reg\"}],"
+          + "\"widgets\":[{\"id\":\"m1\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"arr\",\"compareBy\":\"q\",\"title\":\"ARR\"},"
+          + "{\"id\":\"m2\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"ndr\",\"aggregate\":\"avg\",\"compareBy\":\"q\",\"title\":\"NDR\"},"
+          + "{\"id\":\"c1\",\"type\":\"bar\",\"dataset\":\"kpi\",\"x\":\"q\",\"y\":[\"arr\"],\"seriesBy\":\"reg\",\"title\":\"ARR by Region\"}]}",
+        "  Update via `page read --id <id>` (returns `content` + `etag`) then `page write --id <id> --if-match <etag> (--file <dashboard.json> | --stdin)`.",
+      ].join("\n"),
     )
     .action(async function (this: Command) {
       const opts = this.opts();
@@ -342,7 +355,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (id && !dir) {
         throw new CliError(
           "page upload: --id is only supported for --dir static HTML Pages"
-            + " (use `page write --if-match` for Docs/Slides/Dashboards)",
+            + " (use `page write --id <id>` to update any Page in place)",
         );
       }
       const api = getApi();
@@ -355,7 +368,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
           ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
           : file
             ? await uploadDocBackedFile(api, agent, file, "docs", { title })
-            : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title });
+            : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title, command: "page upload --id" });
       printEnvelope({ success: result });
     });
 
@@ -372,47 +385,79 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await uploadPageAssetFile(getApi(), id, file) });
     });
 
-  silentCommand(pageCommand, "read", "read a Doc, Slides, or Dashboard Page's current content and ETag by Page id")
+  silentCommand(
+    pageCommand,
+    "read",
+    "read a Doc, Slides, or Dashboard Page's current content and version lock (returns content, title, etag)",
+  )
     .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
       const id = this.opts().id;
       if (!id) throw new CliError("page read: --id is required");
       const api = getApi();
       if (!api.pageDocRead) throw new CliError("page read: not supported by current API client");
-      printEnvelope({ success: await api.pageDocRead({ id: String(id) }) });
+      printEnvelope({ success: formatPageDocResult(await api.pageDocRead({ id: String(id) })) });
     });
 
-  silentCommand(pageCommand, "write", "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)")
+  silentCommand(
+    pageCommand,
+    "write",
+    "update an existing Alook Page in place: Doc/Slides/Dashboard (--if-match <etag> + --file|--stdin; returns content, title, etag)"
+      + " or static HTML (--dir <dir> [--cover <image>]); omitting --title preserves Dashboard/HTML title or derives Doc/Slides title from H1",
+  )
     .option("--id <id>", "required Page id")
-    .option("--if-match <etag>", "required current ETag from page read (prevents overwriting concurrent edits)")
-    .option("--file <path>", "UTF-8 file to write (mutually exclusive with --stdin)")
-    .option("--stdin", "read UTF-8 content from non-TTY stdin (mutually exclusive with --file)")
-    .option("--title <title>", "optional updated display title")
+    .option("--if-match <etag>", "required version lock from page read for Doc/Slides/Dashboard updates (prevents overwriting concurrent edits)")
+    .option("--file <path>", "UTF-8 file to write for Doc/Slides/Dashboard (mutually exclusive with --stdin and --dir)")
+    .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard (mutually exclusive with --file and --dir)")
+    .option("--dir <directory>", "static HTML directory (root index.html) to update a static HTML Page in place (mutually exclusive with --file, --stdin, and --if-match)")
+    .option("--cover <image>", "optional 16:10 cover image override for --dir static HTML updates (preserved when omitted)")
+    .option("--title <title>", "optional updated display title (omitting preserves Dashboard/HTML title or derives Doc/Slides title from H1)")
     .action(async function (this: Command) {
       const opts = this.opts();
-      const id = opts.id ? String(opts.id) : "";
-      const ifMatch = opts.ifMatch ? String(opts.ifMatch).trim() : "";
+      const id = opts.id !== undefined ? String(opts.id).trim() : "";
+      const dir = opts.dir !== undefined ? String(opts.dir).trim() : undefined;
+      const ifMatch = opts.ifMatch !== undefined ? String(opts.ifMatch).trim() : "";
+      const title = opts.title !== undefined ? String(opts.title).trim() || undefined : undefined;
+      const coverFile = opts.cover !== undefined ? String(opts.cover) : undefined;
       if (!id) throw new CliError("page write: --id is required");
-      if (!ifMatch) throw new CliError("page write: --if-match <etag> is required");
+      if (opts.dir !== undefined && !dir) throw new CliError("page write: --dir cannot be empty");
+      if (opts.cover !== undefined && !coverFile?.trim()) throw new CliError("page write: --cover cannot be empty");
       const api = getApi();
+      if (dir !== undefined) {
+        if (opts.file !== undefined || opts.stdin || opts.ifMatch !== undefined) {
+          throw new CliError("page write: --dir cannot be combined with --file, --stdin, or --if-match");
+        }
+        printEnvelope({
+          success: await uploadPageDirectory(api, agentId(program.opts()), dir, {
+            id,
+            coverFile,
+            title,
+            command: "page write --id",
+          }),
+        });
+        return;
+      }
+      if (coverFile !== undefined) throw new CliError("page write: --cover is only supported with --dir static HTML Pages");
+      if (!ifMatch) throw new CliError("page write: --if-match <etag> is required");
       if (!api.pageDocWrite) throw new CliError("page write: not supported by current API client");
       const markdown = await readMarkdownInput(
         { file: opts.file as string | undefined, stdin: Boolean(opts.stdin) },
         stdin,
         "page write",
       );
-      const title = opts.title ? String(opts.title).trim() : undefined;
       printEnvelope({
-        success: await api.pageDocWrite({
-          id,
-          markdown,
-          ifMatch,
-          ...(title ? { title } : {}),
-        }),
+        success: formatPageDocResult(
+          await api.pageDocWrite({
+            id,
+            markdown,
+            ifMatch,
+            ...(title ? { title } : {}),
+          }),
+        ),
       });
     });
 
-  silentCommand(pageCommand, "list", "list static HTML Pages owned by this household, including unused uploads; return the total and message counts")
+  silentCommand(pageCommand, "list", "list Alook Pages (Docs, Slides, Dashboards, and static HTML) owned by this household, including unused uploads; return the total and message counts")
     .option("--limit <n>", "page size, 1..100 (default 50)").option("--cursor <cursor>", "nextCursor from the previous result")
     .action(async function (this: Command) {
       const opts = this.opts();

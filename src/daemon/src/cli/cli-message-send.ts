@@ -302,7 +302,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     if (uiFile) throw new CliError("message send: cannot combine --page with --ui");
     const value = String(opts.page);
     if (!/^page_[A-Za-z0-9_-]{1,123}$/.test(value)) {
-      throw new CliError("message send: --page requires a Page id from page upload --dir <dir>");
+      throw new CliError("message send: --page requires a Page id from page upload");
     }
     page = { id: value };
   }
@@ -369,7 +369,7 @@ export function registerMessageSendCommand(message: Command, program: Command, s
   silentCommand(
     message,
     "send",
-    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), an interactive UI card (--ui <file>), a decision card (--ask, max 8 KiB JSON), an Alook Page/Doc (--page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
+    "send plain text (max 1 KiB Alook / 4 KiB IM / 64 KiB email / 256 KiB /.local/* via --stdin), an interactive UI card (--ui <file>), a decision card (--ask, max 8 KiB JSON), an Alook Page (Doc/Slides/Dashboard/HTML, --page), attachments (-a), or an external IM/email reply (--external-ref); pass --ack <id> to align in one step",
   )
     .option("--target <ref>", "destination conversation ref without trailing #N (e.g. /demo#1234/general, /demo#1234/general/#10, /.dm/alice#0001, /.group/<id>, or /.local/clones/#1)")
     .option(
@@ -379,7 +379,7 @@ export function registerMessageSendCommand(message: Command, program: Command, s
     .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB Alook, 4 KiB IM, 64 KiB email, 8 KiB JSON with --ask, or 256 KiB in /.local/*)")
     .option(
       "--page <id>",
-      "attach or forward an uploaded Alook Page or Markdown Doc by id across channels without re-uploading",
+      "attach or forward an uploaded Alook Page (Doc, Slides, Dashboard, or static HTML) by id across channels without re-uploading",
     )
     .option(
       "--ui <file>",

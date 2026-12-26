@@ -8,6 +8,7 @@ import {
   deriveDocTitle,
   pageCoverContentType,
   readBoundedJsonRequest,
+  ALOOK_DOC_PAGE_KINDS,
   type AlookDocPageKind,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
@@ -94,7 +95,7 @@ async function parsePageJsonBody<T>(
 
 const createPageBodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),
-  type: z.enum(["page", "docs", "slides", "dashboard"]).optional(),
+  type: z.enum(["page", ...ALOOK_DOC_PAGE_KINDS]).optional(),
   title: z.string().trim().min(1).max(256).optional(),
 })
 

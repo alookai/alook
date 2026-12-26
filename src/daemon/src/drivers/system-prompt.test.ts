@@ -188,7 +188,7 @@ describe("buildCliSystemPrompt", () => {
       clone: { cloneHandle: "Nova#7392#0261", parentHandle: "Nova#7392", purpose: "Investigate issue" },
     });
     expect(cloneRendered).toContain("no 1 KiB body cap");
-    expect(cloneRendered).toContain("channel history --around");
+    expect(cloneRendered).toContain("channel history --channel <ref> --around");
     expect(cloneRendered).toContain("message mark list");
     expect(cloneRendered).toContain(".context_timeline/");
     expect(cloneRendered).toContain("clone list");
@@ -229,7 +229,8 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables");
     expect(mainRendered).toContain("**Inline HTML** for custom SVG/canvas");
     expect(mainRendered).toContain("for trade-offs or tuning numbers, prefer `--ui <file.jsx>` with `alook.sendReply`");
-    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Slides/shareable URLs, or Docs");
+    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Dashboards, Slides/shareable URLs, or Docs");
+    expect(mainRendered).toContain("Page, Dashboard, Slides, or Doc");
   });
 
   it("surfaces parallel clone orchestration, owner-requested backend/model switching, and cross-machine execution in Guides & capabilities without nudging multi-backend unprompted", () => {
@@ -237,7 +238,7 @@ describe("buildCliSystemPrompt", () => {
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("Parallel background work under one bot or owner-requested backend/model switch");
-    expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE)");
+    expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`)");
     expect(guidesSection).not.toContain("Workbench");
     expect(guidesSection).toContain("platform machine -h");
     expect(mainRendered).toContain("page preview|upload|asset|read|write|state|list|delete");
