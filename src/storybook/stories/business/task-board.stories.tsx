@@ -518,11 +518,13 @@ export const MobileTasksCardDark: Story = {
 
     const byYou = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked_by_you"]')!
     const blocked = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked"]')!
-    const firstRow = popover.querySelector<HTMLElement>('[data-slot="overview-task-row"]')!
+    const rows = [...popover.querySelectorAll<HTMLElement>('[data-slot="overview-task-row"]')]
+    const firstRow = rows[0]!
     const byYouRect = byYou.getBoundingClientRect()
     const rowRect = firstRow.getBoundingClientRect()
     await expect(byYouRect.height).toBeGreaterThanOrEqual(44)
     await expect(byYouRect.bottom).toBeLessThanOrEqual(rowRect.top + 0.5)
+    await expect(rowRect.bottom).toBeLessThanOrEqual(rows[1]!.getBoundingClientRect().top + 0.5)
     const rowTopHit = document.elementFromPoint(rowRect.left + 24, rowRect.top + 2)
     await expect(rowTopHit?.closest('[data-slot="overview-task-row"]')).toBe(firstRow)
 
@@ -545,6 +547,7 @@ export const MobileTasksCardDark: Story = {
     blocked.click()
     await waitFor(async () => {
       await expect(byYou.getAttribute("aria-expanded")).toBe("true")
+      await expect(blocked.getAttribute("aria-expanded")).toBe("true")
     })
   },
 }

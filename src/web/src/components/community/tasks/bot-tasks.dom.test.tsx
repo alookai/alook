@@ -573,7 +573,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           }),
           title: "Approve release checklist · Mira +1 · Studio / release-ops",
           aria: "Mira +1, Approve release checklist, Waiting on you, Studio / release-ops",
-          text: ["Waiting on you", "Studio / release-ops"], avatars: 2, fallbackGlyph: false,
+          text: ["Waiting on you", "Studio / release-ops"], avatars: 2, fallbackGlyph: false, fallbackStatus: true,
         },
         {
           task: makeTask({
@@ -583,7 +583,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           }),
           title: "Verify staging webhook secret · Studio / ops-alerts",
           aria: "Verify staging webhook secret, Blocked, Studio / ops-alerts",
-          text: ["Blocked", "Studio / ops-alerts"], avatars: 0, fallbackGlyph: true,
+          text: ["Blocked", "Studio / ops-alerts"], avatars: 0, fallbackGlyph: true, fallbackStatus: true,
         },
         {
           task: makeTask({
@@ -592,7 +592,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           }),
           title: "Refresh cache headers · Alex · Studio / media-perf · Benchmarking edge latency",
           aria: "Alex, Refresh cache headers, Running, Benchmarking edge latency, Studio / media-perf",
-          text: ["Benchmarking edge latency", "Studio / media-perf"], avatars: 1, fallbackGlyph: false,
+          text: ["Benchmarking edge latency", "Studio / media-perf"], avatars: 1, fallbackGlyph: false, fallbackStatus: false,
         },
       ]
       const compactView = render(
@@ -611,6 +611,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           expect(row.textContent).toContain(snippet)
         }
         expect(row.querySelector('[data-slot="overview-task-waiting-on"]')).toBeNull()
+        expect(Boolean(row.querySelector('[data-fallback="true"]:not([data-slot="overview-task-avatar"])'))).toBe(
+          c.fallbackStatus,
+        )
         const av = row.querySelector('[data-slot="overview-task-avatar"]')!
         expect(av.querySelectorAll('[data-slot="avatar"]')).toHaveLength(c.avatars)
         expect(Boolean(av.querySelector('[data-task-status-glyph="blocked"]'))).toBe(c.fallbackGlyph)

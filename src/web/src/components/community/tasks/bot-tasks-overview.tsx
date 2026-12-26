@@ -35,14 +35,11 @@ import { TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const MAX_VISIBLE_ROWS = 5
 
-const OVERVIEW_GROUPS: Record<
-  BotTaskOverviewGroupKey,
-  { label: string; tone: "focal" | "blocked" | "running" | "hold"; fallback: string }
-> = {
-  blocked_by_you: { label: "Blocked by you", tone: "focal", fallback: "Waiting on you" },
-  blocked: { label: "Blocked", tone: "blocked", fallback: "Blocked" },
-  running: { label: "Running", tone: "running", fallback: "Working…" },
-  hold: { label: "On hold", tone: "hold", fallback: "On hold" },
+const OVERVIEW_GROUPS: Record<BotTaskOverviewGroupKey, { label: string; fallback: string }> = {
+  blocked_by_you: { label: "Blocked by you", fallback: "Waiting on you" },
+  blocked: { label: "Blocked", fallback: "Blocked" },
+  running: { label: "Running", fallback: "Working…" },
+  hold: { label: "On hold", fallback: "On hold" },
 }
 
 function compactTime(iso: string): string {
@@ -126,11 +123,11 @@ function FlatTaskRow({
         )}
       </span>
 
-      <div className={styles.overviewRowBody}>
-        <div className={styles.overviewRowTitleLine}>
-          <div className={styles.overviewRowTitle}>
+      <span className={styles.overviewRowBody}>
+        <span className={styles.overviewRowTitleLine}>
+          <span className={styles.overviewRowTitle}>
             <InlineMarkdown text={cleanTitle} />
-          </div>
+          </span>
           <time
             dateTime={task.updatedAt}
             className={styles.overviewRowTime}
@@ -138,9 +135,9 @@ function FlatTaskRow({
           >
             {compactTime(task.updatedAt)}
           </time>
-        </div>
+        </span>
 
-        <div className={styles.overviewRowStatusLine}>
+        <span className={styles.overviewRowStatusLine}>
           <TaskStatusGlyph
             status={task.status}
             size="sm"
@@ -158,6 +155,7 @@ function FlatTaskRow({
             />
           ) : (
             <span
+              data-fallback={!cleanNote ? "true" : undefined}
               className={cn(
                 styles.overviewRowStatusText,
                 isBlockedByYou ? "text-foreground/85" : "text-muted-foreground",
@@ -169,68 +167,9 @@ function FlatTaskRow({
 
           <span aria-hidden="true" className={styles.overviewRowSep}>·</span>
           <span className={styles.overviewRowLocation}>{location}</span>
-        </div>
-      </div>
+        </span>
+      </span>
     </button>
-  )
-}
-
-type TaskRowsListProps = {
-  tasks: readonly BotTask[]
-  groupKey: BotTaskOverviewGroupKey
-  viewerUserId?: string | null
-  serverNameFor: (task: BotTask) => string | undefined
-  expanded: boolean
-  isPreview: boolean
-  onToggleShowAll: (key: BotTaskOverviewGroupKey) => void
-  onSelectTask: (task: BotTask) => void
-}
-
-function TaskRowsList({
-  tasks,
-  groupKey,
-  viewerUserId,
-  serverNameFor,
-  expanded,
-  isPreview,
-  onToggleShowAll,
-  onSelectTask,
-}: TaskRowsListProps) {
-  const visible = expanded ? tasks : tasks.slice(0, MAX_VISIBLE_ROWS)
-  const hidden = tasks.length - visible.length
-  return (
-    <div className="flex flex-col gap-0.5">
-      {visible.map((t) => (
-        <FlatTaskRow
-          key={`${groupKey}:${t.id}`}
-          task={t}
-          groupKey={groupKey}
-          viewerUserId={viewerUserId}
-          serverName={serverNameFor(t)}
-          onSelect={() => {
-            if (!isPreview) {
-              trackAnalyticsEvent({
-                kind: "interaction",
-                name: "tasks_overview.open_task",
-                surface: "tasks_card",
-                target: groupKey,
-              })
-            }
-            onSelectTask(t)
-          }}
-        />
-      ))}
-      {hidden > 0 && (
-        <button
-          type="button"
-          data-testid={`overview-show-more-${groupKey}`}
-          onClick={() => onToggleShowAll(groupKey)}
-          className="min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:py-1"
-        >
-          Show {hidden} more
-        </button>
-      )}
-    </div>
   )
 }
 
@@ -272,13 +211,6 @@ export function BotTasksOverview({
   )
   const showSectionHeaders = nonEmptyGroups.some((g) => g.key !== "running")
   const hasActiveNonHold = nonEmptyGroups.some((g) => g.key !== "hold")
-
-  const expandGroup = (key: BotTaskOverviewGroupKey) =>
-    setExpandedGroups((prev) => {
-      const next = new Set(prev)
-      next.add(key)
-      return next
-    })
 
   const toggleGroupVisibility = (key: BotTaskOverviewGroupKey, currentlyExpanded: boolean) => {
     const nextExpanded = !currentlyExpanded
@@ -336,7 +268,7 @@ export function BotTasksOverview({
           aria-label="Bot tasks"
           className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
         >
-          <ScrollAreaContent className="flex flex-col p-1.5">
+          <ScrollAreaContent className="flex flex-col gap-1 p-1.5">
             {nonEmptyGroups.length === 0 ? (
               <div
                 data-slot="bot-tasks-overview-empty"
@@ -347,79 +279,90 @@ export function BotTasksOverview({
                 </p>
               </div>
             ) : (
-              <div className="flex flex-col gap-1">
-                {nonEmptyGroups.map((group) => {
-                  const meta = OVERVIEW_GROUPS[group.key]
-                  const defaultExpanded = group.key === "hold" ? !hasActiveNonHold : true
-                  const isGroupExpanded = showSectionHeaders
-                    ? (toggledGroups[group.key] ?? defaultExpanded)
-                    : true
-                  const listId = `${groupListIdPrefix}-${group.key}`
-                  return (
-                    <section
-                      key={group.key}
-                      data-slot="overview-status-group"
-                      data-task-group={group.key}
-                      aria-label={meta.label}
-                      className="flex flex-col gap-0.5"
-                    >
-                      {showSectionHeaders && (
-                        <button
-                          type="button"
-                          data-slot="overview-group-toggle"
-                          data-testid={`overview-group-toggle-${group.key}`}
-                          aria-expanded={isGroupExpanded}
-                          aria-controls={isGroupExpanded ? listId : undefined}
-                          onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
-                          className={styles.overviewGroupToggle}
-                        >
-                          <span className={styles.overviewGroupToggleBar}>
-                            <span className={styles.overviewGroupLabelWrap}>
-                              <span
-                                aria-hidden="true"
-                                data-dot-tone={meta.tone}
-                                className={styles.overviewStatusDot}
-                              />
-                              <span
-                                data-slot="overview-group-heading"
-                                data-group-tone={meta.tone}
-                                className={styles.overviewGroupTitle}
-                              >
-                                {meta.label}
-                              </span>
-                            </span>
-                            <span className={styles.overviewGroupTrailing}>
-                              <span data-group-tone={meta.tone} className={styles.overviewGroupCount}>
-                                {group.tasks.length}
-                              </span>
-                              <span aria-hidden="true" className={styles.overviewGroupChevronWrap}>
-                                <ChevronRight
-                                  data-expanded={isGroupExpanded ? "true" : undefined}
-                                  className={styles.overviewGroupChevron}
-                                />
-                              </span>
-                            </span>
+              nonEmptyGroups.map((group) => {
+                const meta = OVERVIEW_GROUPS[group.key]
+                const defaultExpanded = group.key === "hold" ? !hasActiveNonHold : true
+                const isGroupExpanded = showSectionHeaders
+                  ? (toggledGroups[group.key] ?? defaultExpanded)
+                  : true
+                const listId = `${groupListIdPrefix}-${group.key}`
+                const visible = expandedGroups.has(group.key)
+                  ? group.tasks
+                  : group.tasks.slice(0, MAX_VISIBLE_ROWS)
+                const hidden = group.tasks.length - visible.length
+                return (
+                  <section
+                    key={group.key}
+                    data-slot="overview-status-group"
+                    data-task-group={group.key}
+                    aria-label={meta.label}
+                    className="flex flex-col gap-0.5"
+                  >
+                    {showSectionHeaders && (
+                      <button
+                        type="button"
+                        data-slot="overview-group-toggle"
+                        data-testid={`overview-group-toggle-${group.key}`}
+                        aria-expanded={isGroupExpanded}
+                        aria-controls={isGroupExpanded ? listId : undefined}
+                        onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
+                        className={styles.overviewGroupToggle}
+                      >
+                        <span className={styles.overviewGroupToggleBar}>
+                          <span aria-hidden="true" className={styles.overviewStatusDot} />
+                          <span
+                            data-slot="overview-group-heading"
+                            className={styles.overviewGroupTitle}
+                          >
+                            {meta.label}
                           </span>
-                        </button>
-                      )}
-                      {isGroupExpanded && (
-                        <div id={showSectionHeaders ? listId : undefined}>
-                          <TaskRowsList
-                            tasks={group.tasks}
+                          <span className={styles.overviewGroupCount}>{group.tasks.length}</span>
+                          <ChevronRight aria-hidden="true" className={styles.overviewGroupChevron} />
+                        </span>
+                      </button>
+                    )}
+                    {isGroupExpanded && (
+                      <div
+                        id={showSectionHeaders ? listId : undefined}
+                        className="flex flex-col gap-0.5"
+                      >
+                        {visible.map((t) => (
+                          <FlatTaskRow
+                            key={`${group.key}:${t.id}`}
+                            task={t}
                             groupKey={group.key}
                             viewerUserId={resolvedViewerId}
-                            serverNameFor={serverNameFor}
-                            expanded={expandedGroups.has(group.key)}
-                            isPreview={isPreview}
-                            onToggleShowAll={expandGroup}
-                            onSelectTask={onSelectTask}
+                            serverName={serverNameFor(t)}
+                            onSelect={() => {
+                              if (!isPreview) {
+                                trackAnalyticsEvent({
+                                  kind: "interaction",
+                                  name: "tasks_overview.open_task",
+                                  surface: "tasks_card",
+                                  target: group.key,
+                                })
+                              }
+                              onSelectTask(t)
+                            }}
                           />
-                        </div>
-                      )}
-                    </section>
-                  )
-                })}
-              </div>
+                        ))}
+                        {hidden > 0 && (
+                          <button
+                            type="button"
+                            data-testid={`overview-show-more-${group.key}`}
+                            onClick={() =>
+                              setExpandedGroups((prev) => new Set(prev).add(group.key))
+                            }
+                            className="min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:py-1"
+                          >
+                            Show {hidden} more
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })
             )}
           </ScrollAreaContent>
         </ScrollAreaViewport>

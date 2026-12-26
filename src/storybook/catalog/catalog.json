@@ -8056,8 +8056,7 @@
       "application": "Web",
       "candidates": [
         "BotTasksOverview",
-        "FlatTaskRow",
-        "TaskRowsList"
+        "FlatTaskRow"
       ],
       "kind": "composition",
       "examples": [
