@@ -15,10 +15,14 @@ import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/commu
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ingestMessages } from "@/lib/community-db/sync"
 
-const apiFetchMock = vi.fn(), toastMock = vi.fn()
+const apiFetchMock = vi.fn(), toastMock = vi.fn(), clearNativeNotificationsMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
   toastApiError: (error: unknown, fallback: string) => toastMock(error instanceof Error && error.message ? error.message : fallback),
+}))
+vi.mock("@/hooks/community/use-native-system-notifications", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/community/use-native-system-notifications")>(),
+  clearNativeSystemNotificationsForViewer: (...args: unknown[]) => clearNativeNotificationsMock(...args),
 }))
 vi.mock("sonner", () => ({ toast: Object.assign((...args: unknown[]) => toastMock(...args), { error: (...args: unknown[]) => toastMock(...args), success: (...args: unknown[]) => toastMock(...args) }) }))
 let capturedQc: QueryClient, canonicalRegistry: CommunityDbRegistry
@@ -149,7 +153,9 @@ async function seedParent(type: "forum" | "text", parentId = "forum_1") {
   capturedQc.setQueryData(communityKeys.server("s1"), "s1")
 }
 beforeEach(async () => {
-  apiFetchMock.mockReset(); toastMock.mockReset()
+  apiFetchMock.mockReset()
+  toastMock.mockReset()
+  clearNativeNotificationsMock.mockReset().mockResolvedValue(undefined)
   capturedQc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   canonicalRegistry = createCommunityDbRegistry(capturedQc, "u_me")
   await canonicalRegistry.preload()
@@ -800,6 +806,7 @@ describe("useMarkAllInboxRead", () => {
     apiFetchMock.mockReturnValue(new Promise((resolve) => { release = resolve }))
     const pending = startMutation(undefined)
     await waitFor(() => expect(canonicalRegistry.collections.attentionScopes.get("ch_1")).toBeUndefined())
+    expect(clearNativeNotificationsMock).toHaveBeenCalledExactlyOnceWith("u_me")
     await vi.waitFor(() => {
       expect(canonicalRegistry!.collections.attentionScopes.get("ch_1")).toBeUndefined()
       expect(canonicalRegistry!.collections.attentionItems.get("mention:men_1")).toBeUndefined()
@@ -807,6 +814,7 @@ describe("useMarkAllInboxRead", () => {
     })
     apiFetchMock.mockResolvedValue(attentionScenarioFixture({ scopes: [], items: [], limit: 100, truncated: false }))
     await act(async () => { release({ revision: 2 }); await pending })
+    expect(clearNativeNotificationsMock).toHaveBeenCalledExactlyOnceWith("u_me")
   })
 
   it("reconciles the canonical attention and read-state snapshots after success", async () => {
@@ -907,6 +915,7 @@ describe("useMarkAllInboxRead", () => {
       .rejects.toThrow("account read-all failed")
 
     expect(canonicalRegistry!.collections.attentionScopes.get("channel")).toBeDefined()
+    expect(clearNativeNotificationsMock).toHaveBeenCalledExactlyOnceWith("u_me")
     expect(toastMock).toHaveBeenCalledWith("account read-all failed")
   })
 
@@ -963,7 +972,30 @@ describe("useMarkAllInboxRead", () => {
     canonicalRegistry.runtime.lifecycle.setState((state) => ({ ...state, active: false, generation: state.generation + 1 }))
     await expect(runMutation(undefined)).rejects.toMatchObject({ name: "AbortError" })
     expect(apiFetchMock).not.toHaveBeenCalled()
+    expect(clearNativeNotificationsMock).not.toHaveBeenCalled()
     expect(toastMock).not.toHaveBeenCalled()
+  })
+
+  it("skips optimistic native clear when the account switches before preload finishes", async () => {
+    const mod = await loadMod()
+    let releasePreload!: () => void
+    const preloadSpy = vi.spyOn(canonicalRegistry.collections.attentionScopes, "preload")
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { releasePreload = resolve }))
+    try {
+      mountHook(() => mod.useMarkAllInboxRead())
+      const pending = startMutation(undefined)
+      await waitFor(() => expect(releasePreload).toBeTypeOf("function"))
+      act(() => {
+        canonicalRegistry.runtime.ws.actions.activateProfileAccount("u_other")
+        releasePreload()
+      })
+      const result = await pending
+      expect(result).toMatchObject({ name: "AbortError" })
+      expect(clearNativeNotificationsMock).not.toHaveBeenCalled()
+      expect(apiFetchMock).not.toHaveBeenCalled()
+    } finally {
+      preloadSpy.mockRestore()
+    }
   })
 
   it("retries the same existing domain mutations after a transient failure", async () => {
@@ -1762,8 +1794,173 @@ describe("useReplyInboxChannel", () => {
     expect(canonicalRegistry.collections.attentionScopes.get("ch_1")).toBeUndefined()
     expect(canonicalRegistry.collections.attentionItems.get("mention:m_5")).toBeUndefined()
     expect(canonicalRegistry.collections.attentionItems.get("question:m_q1")).toBeDefined()
-    expect(dismissConversation).toHaveBeenCalledWith("u_me", { kind: "server", serverId: "s_1", channelId: "ch_1" })
+    expect(dismissConversation).toHaveBeenCalledExactlyOnceWith("u_me", { kind: "server", serverId: "s_1", channelId: "ch_1" })
     expect(toastMock).toHaveBeenCalledWith("Reply sent")
+  })
+
+  it("dismisses server and direct-thread notifications optimistically before POST resolves without double-dismissing", async () => {
+    const mod = await loadMod()
+    await installCanonicalRegistry()
+    const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
+    const { canonicalChannelRow } = await import("@/lib/community-db/schema")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const canonical = makeMentionQuestionScenario("ch_1", "m_5", "m_q1")
+    ingestAttentionSnapshot(canonicalRegistry!, canonical)
+    await writeCommunityCollectionRows(canonicalRegistry, "channels", [
+      ...canonicalRegistry.collections.channels.values(),
+      canonicalChannelRow(channelResourceFixture({
+        id: "dm_thread_1",
+        type: "thread",
+        serverId: null,
+        parentChannelId: "dm_parent",
+        parentMessageId: "m_open",
+        name: "Side thread",
+      })),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(canonicalRegistry, "attentionScopes", [
+      ...canonicalRegistry.collections.attentionScopes.values(),
+      {
+        scopeId: "dm_thread_1", channelId: "dm_thread_1", serverId: null, parentChannelId: "dm_parent",
+        ordinaryUnread: true, lastUnreadSeq: 3, lastAttentionSeq: 3, attentionCount: 1,
+      },
+    ], (row) => row.scopeId)
+
+    let resolveServer: ((value: unknown) => void) | undefined
+    let resolveDirectThread: ((value: unknown) => void) | undefined
+    apiFetchMock.mockImplementation((path: string) => {
+      if (path === "/api/community/channels/ch_1/messages") {
+        return new Promise((resolve) => { resolveServer = resolve })
+      }
+      if (path === "/api/community/channels/dm_thread_1/messages") {
+        return new Promise((resolve) => { resolveDirectThread = resolve })
+      }
+      return Promise.resolve({
+        revision: 10,
+        readStates: [],
+        scopes: [],
+        items: [],
+        limit: 100,
+        truncated: false,
+        included: attentionIncluded(),
+      })
+    })
+
+    const dismissConversation = vi.fn()
+    mountHook(() => mod.useReplyInboxChannel(dismissConversation))
+
+    const serverPending = startMutation({ channelId: "ch_1", content: "Server reply", nonce: "nonce-srv-opt" })
+    try {
+      await waitFor(() => expect(resolveServer).toBeTypeOf("function"))
+      expect(dismissConversation).toHaveBeenCalledExactlyOnceWith("u_me", { kind: "server", serverId: "s_1", channelId: "ch_1" })
+      await act(async () => {
+        resolveServer?.(postedEnvelope("m_srv_6", 6, "ch_1", { content: "Server reply", clientNonce: "nonce-srv-opt" }))
+        await serverPending
+      })
+      expect(dismissConversation).toHaveBeenCalledTimes(1)
+    } finally {
+      resolveServer?.(postedEnvelope("m_srv_6", 6, "ch_1", { content: "Server reply", clientNonce: "nonce-srv-opt" }))
+      await serverPending
+    }
+
+    const threadPending = startMutation({ channelId: "dm_thread_1", content: "Thread reply", nonce: "nonce-thr-opt" })
+    try {
+      await waitFor(() => expect(resolveDirectThread).toBeTypeOf("function"))
+      expect(dismissConversation).toHaveBeenNthCalledWith(2, "u_me", { kind: "dm", channelId: "dm_thread_1" })
+      await act(async () => {
+        resolveDirectThread?.(postedEnvelope("m_thr_4", 4, "dm_thread_1", { content: "Thread reply", clientNonce: "nonce-thr-opt" }))
+        await threadPending
+      })
+      expect(dismissConversation).toHaveBeenCalledTimes(2)
+    } finally {
+      resolveDirectThread?.(postedEnvelope("m_thr_4", 4, "dm_thread_1", { content: "Thread reply", clientNonce: "nonce-thr-opt" }))
+      await threadPending
+    }
+  })
+
+  it("re-dismisses on reply success only for intervening unreads up to data.seq and preserves newer unreads", async () => {
+    const mod = await loadMod()
+    await installCanonicalRegistry()
+    const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    ingestAttentionSnapshot(canonicalRegistry!, makeMentionQuestionScenario("ch_1", "m_5", "m_q1"))
+
+    let resolveIntervening!: (value: unknown) => void
+    let resolveNewer!: (value: unknown) => void
+    apiFetchMock.mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/api/community/channels/ch_1/messages") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { nonce?: string }
+        if (body.nonce === "nonce-intervening") return new Promise((resolve) => { resolveIntervening = resolve })
+        if (body.nonce === "nonce-newer") return new Promise((resolve) => { resolveNewer = resolve })
+      }
+      return Promise.resolve({
+        revision: 12,
+        readStates: [],
+        scopes: [],
+        items: [],
+        limit: 100,
+        truncated: false,
+        included: attentionIncluded(),
+      })
+    })
+
+    const dismissConversation = vi.fn()
+    mountHook(() => mod.useReplyInboxChannel(dismissConversation))
+
+    const firstPending = startMutation({ channelId: "ch_1", content: "Reply 1", nonce: "nonce-intervening" })
+    await waitFor(() => expect(resolveIntervening).toBeTypeOf("function"))
+    expect(dismissConversation).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await writeCommunityCollectionRows(canonicalRegistry, "attentionScopes", [{
+        scopeId: "ch_1", channelId: "ch_1", serverId: "s_1", parentChannelId: null,
+        ordinaryUnread: true, lastUnreadSeq: 6, lastAttentionSeq: 6, attentionCount: 1,
+      }], (row) => row.scopeId)
+      resolveIntervening(postedEnvelope("m_reply_7", 7, "ch_1", { content: "Reply 1", clientNonce: "nonce-intervening" }))
+      await firstPending
+    })
+    expect(dismissConversation).toHaveBeenCalledTimes(2)
+
+    await writeCommunityCollectionRows(canonicalRegistry, "attentionScopes", [{
+      scopeId: "ch_1", channelId: "ch_1", serverId: "s_1", parentChannelId: null,
+      ordinaryUnread: true, lastUnreadSeq: 8, lastAttentionSeq: 8, attentionCount: 1,
+    }], (row) => row.scopeId)
+    const secondPending = startMutation({ channelId: "ch_1", content: "Reply 2", nonce: "nonce-newer" })
+    await waitFor(() => expect(resolveNewer).toBeTypeOf("function"))
+    expect(dismissConversation).toHaveBeenCalledTimes(3)
+    await act(async () => {
+      await writeCommunityCollectionRows(canonicalRegistry, "attentionScopes", [{
+        scopeId: "ch_1", channelId: "ch_1", serverId: "s_1", parentChannelId: null,
+        ordinaryUnread: true, lastUnreadSeq: 10, lastAttentionSeq: 10, attentionCount: 1,
+      }], (row) => row.scopeId)
+      resolveNewer(postedEnvelope("m_reply_9", 9, "ch_1", { content: "Reply 2", clientNonce: "nonce-newer" }))
+      await secondPending
+    })
+    expect(dismissConversation).toHaveBeenCalledTimes(3)
+  })
+
+  it("skips optimistic reply dismissal when the account switches before preload finishes", async () => {
+    const mod = await loadMod()
+    await installCanonicalRegistry()
+    const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
+    ingestAttentionSnapshot(canonicalRegistry!, makeMentionQuestionScenario("ch_1", "m_5", "m_q1"))
+    let releasePreload!: () => void
+    const preloadSpy = vi.spyOn(canonicalRegistry.collections.attentionScopes, "preload")
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { releasePreload = resolve }))
+    try {
+      const dismissConversation = vi.fn()
+      mountHook(() => mod.useReplyInboxChannel(dismissConversation))
+      const pending = startMutation({ channelId: "ch_1", content: "Stale reply", nonce: "nonce-preload-abort" })
+      await waitFor(() => expect(releasePreload).toBeTypeOf("function"))
+      act(() => {
+        canonicalRegistry.runtime.ws.actions.activateProfileAccount("u_other")
+        releasePreload()
+      })
+      const result = await pending
+      expect(result).toMatchObject({ name: "AbortError" })
+      expect(dismissConversation).not.toHaveBeenCalled()
+      expect(apiFetchMock).not.toHaveBeenCalled()
+    } finally {
+      preloadSpy.mockRestore()
+    }
   })
 
   it("supports mutate() and ignores stale account origin on success", async () => {
