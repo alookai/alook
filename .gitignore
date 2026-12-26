@@ -30,6 +30,7 @@ src/videos/**/out/
 .impeccable.md
 .playwright-mcp/
 src/daemon/LICENSE
+src/sdk/LICENSE
 .superpowers/
 
 src/web/blog/public/blog/_generated/

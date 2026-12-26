@@ -268,7 +268,7 @@ const githubReleasesLib = readFileSync(
 const syncReleasesWorkflow = normalizeWorkflow(
   readFileSync(resolve(workflowRoot, "sync-releases.yml"), "utf8"),
 )
-const publishWorkflows = ["publish-app.yml", "publish-daemon.yml"]
+const publishWorkflows = ["publish-app.yml", "publish-daemon.yml", "publish-sdk.yml"]
   .map((name) => normalizeWorkflow(readFileSync(resolve(workflowRoot, name), "utf8")))
 const publishDaemonWorkflow = normalizeWorkflow(
   readFileSync(resolve(workflowRoot, "publish-daemon.yml"), "utf8"),
@@ -3289,6 +3289,7 @@ describe("Release upgrade gate contract", () => {
     for (const [name, source] of [
       ["publish-app.yml", publishWorkflows[0]],
       ["publish-daemon.yml", publishWorkflows[1]],
+      ["publish-sdk.yml", publishWorkflows[2]],
     ] as const) {
       const pub = yaml.parse(source).jobs.publish
       expect(pub.permissions?.checks, name).toBe("read")

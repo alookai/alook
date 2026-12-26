@@ -703,6 +703,38 @@
         "WS_*"
       ]
     },
+    "@alook/sdk#build": {
+      "dependsOn": [
+        "^source"
+      ],
+      "outputs": [
+        "dist/**",
+        "LICENSE"
+      ],
+      "env": [
+        "ALOOK_TASK_BUN"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs"
+      ]
+    },
+    "@alook/sdk#test": {
+      "dependsOn": [
+        "^source",
+        "build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/scripts/ci/vitest-isolate-cleanup.mjs"
+      ],
+      "outputs": []
+    },
     "@alook/agent-driver#test": {
       "dependsOn": [
         "build"

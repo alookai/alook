@@ -1,9 +1,35 @@
 {
   "name": "@alook/sdk",
   "version": "0.1.124",
+  "description": "Official TypeScript/JavaScript SDK for Alook — REST control plane and live WebSocket streams.",
+  "license": "Apache-2.0",
+  "homepage": "https://alook.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alookai/alook.git",
+    "directory": "src/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/alookai/alook/issues"
+  },
+  "keywords": [
+    "alook",
+    "sdk",
+    "api",
+    "websocket",
+    "ai",
+    "agents"
+  ],
   "type": "module",
-  "private": true,
   "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
@@ -14,16 +40,52 @@
     "./internal/web-ws": "./src/internal-web-ws.ts",
     "./transport": "./src/transport.ts"
   },
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      },
+      "./client": {
+        "types": "./dist/client.d.ts",
+        "import": "./dist/client.js"
+      },
+      "./errors": {
+        "types": "./dist/errors.d.ts",
+        "import": "./dist/errors.js"
+      },
+      "./read-target": {
+        "types": "./dist/read-target.d.ts",
+        "import": "./dist/read-target.js"
+      },
+      "./read-response": {
+        "types": "./dist/read-response.d.ts",
+        "import": "./dist/read-response.js"
+      },
+      "./stream": {
+        "types": "./dist/stream.d.ts",
+        "import": "./dist/stream.js"
+      },
+      "./transport": {
+        "types": "./dist/transport.d.ts",
+        "import": "./dist/transport.js"
+      }
+    }
+  },
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "verify:packed": "node scripts/verify-packed.mjs",
     "knip": "knip",
     "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "@alook/shared": "workspace:*"
-  },
   "devDependencies": {
+    "@alook/shared": "workspace:*",
     "@types/node": "^25.9.4",
     "knip": "^6.32.2",
     "typescript": "^6.0.3",

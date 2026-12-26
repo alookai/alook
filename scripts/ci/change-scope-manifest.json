@@ -215,7 +215,7 @@
       "name": "@alook/sdk",
       "root": "src/sdk",
       "static": true,
-      "build": false,
+      "build": true,
       "knip": true,
       "unit_root": "src/sdk",
       "coverage_roots": [
