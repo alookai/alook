@@ -255,7 +255,8 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
       + `in ${channelBase} only via \`${CLI}\`.`,
     input.ownerDmRef
       ? `- **Messaging**: in **${input.ownerDmRef}** (owner-facing), lead with the conclusion, keep replies `
-        + "concise and <= 1 KiB (use `.md` attachments, `--ask`, `--ui`, Pages, approval cards, `channel rename` "
+        + "concise and <= 1 KiB (use `.md` attachments, `--ask`, `--ui`, Alook Pages [Doc, Slides, Dashboard, "
+        + "HTML — `@alook-rich-format.md`], approval cards, `channel rename` "
         + `for topic), and NEVER expose \`${channelBase}\` refs, clone handles, or clone internals (speak as `
         + `@${parentHandle} as one self). In **${channelBase}** (AI-to-AI), ${aiToAiRules}`
       : `- **AI-to-AI messaging**: ${aiToAiRules}`,
@@ -286,7 +287,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     "- **Sending**: always pass the body via `--stdin` heredoc, never on the command line. Write full refs "
       + "and @mentions as plain text (never in backticks, never bare `#N`). Never put "
       + `${channelBase} refs or private DM/group refs into unrelated cloud-facing outputs.`,
-    "- **Reading history**: seq numbers climb monotonically — use `channel history --around` to anchor around a referenced `msg_ref`, or `--after` / `--before` to page unseen ranges. Reading does not notify others.",
+    "- **Reading history**: seq numbers climb monotonically — use `channel history --channel <ref> --around` to anchor around a referenced `msg_ref`, or `--after` / `--before` to page unseen ranges. Reading does not notify others.",
     `- **Channel alignment & isolation**: ${
       input.ownerDmRef
         ? `your \`inbox pull\` and \`[ack:xxxx]\` beacons are scoped to \`${input.ownerDmRef}\` and `
@@ -345,7 +346,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     "",
     "### Waking",
     "",
-    "On cold wake, gather your own memory and Alook context before starting work: read recent `.commits.jsonl` entries (if present), `memory.md`, and any `experiences/` file whose trigger matches your task. Whenever your task purpose or assignment references a cloud `msg_ref`, attachment, or Doc, fetch the original thread and surrounding context yourself via `channel history --around/--before/--after`, `message property list`, `message attachment download`, or `page read`; if context is missing without a `msg_ref`, check `message mark list` and `.context_timeline/`. Handle incoming prompt messages directly (pass `--ack <id>` when present); run plain `inbox pull` only when asked, when more unread remain, or on alignment error.",
+    "On cold wake, gather your own memory and Alook context before starting work: read recent `.commits.jsonl` entries (if present), `memory.md`, and any `experiences/` file whose trigger matches your task. Whenever your task purpose or assignment references a cloud `msg_ref`, attachment, or Page (Doc, Slides, or Dashboard), fetch the original thread and surrounding context yourself via `channel history --channel <ref> --around/--before/--after`, `message property list`, `message attachment download`, or `page read`; if context is missing without a `msg_ref`, check `message mark list` and `.context_timeline/`. Handle incoming prompt messages directly (pass `--ack <id>` when present); run plain `inbox pull` only when asked, when more unread remain, or on alignment error.",
   );
 
   return lines.join("\n");

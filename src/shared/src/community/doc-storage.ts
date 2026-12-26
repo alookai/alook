@@ -16,7 +16,7 @@ import {
 } from "./permissions"
 
 import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
-import type { AlookDocPageKind } from "./page"
+import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind } from "./page"
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
@@ -24,7 +24,7 @@ export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
 export const SLIDES_MAX_ASSETS = 200
 
 export function isDocBackedPageType(type: string): type is AlookDocPageKind {
-  return type === "docs" || type === "slides" || type === "dashboard"
+  return (ALOOK_DOC_PAGE_KINDS as readonly string[]).includes(type)
 }
 
 export interface StoredDocContent {

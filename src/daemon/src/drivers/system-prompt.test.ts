@@ -188,7 +188,7 @@ describe("buildCliSystemPrompt", () => {
       clone: { cloneHandle: "Nova#7392#0261", parentHandle: "Nova#7392", purpose: "Investigate issue" },
     });
     expect(cloneRendered).toContain("no 1 KiB body cap");
-    expect(cloneRendered).toContain("channel history --around");
+    expect(cloneRendered).toContain("channel history --channel <ref> --around");
     expect(cloneRendered).toContain("message mark list");
     expect(cloneRendered).toContain(".context_timeline/");
     expect(cloneRendered).toContain("clone list");

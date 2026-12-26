@@ -1,5 +1,5 @@
-import type { AlookDocPageKind } from "@alook/shared";
-import type { Command } from "commander";
+import type { AlookDocPageKind, AlookDocPageResult } from "@alook/shared";
+import { Option, type Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
 import type {
   LocalPagePreviewOptions,
@@ -101,6 +101,11 @@ async function resolveSlidesCover(
   return preview.captureLocalSlidesPreview(input);
 }
 
+function formatPageDocResult(result: AlookDocPageResult): Record<string, unknown> {
+  const { markdown, ...rest } = result;
+  return { ...rest, content: markdown };
+}
+
 async function uploadCoverWithRollback(
   api: ServerApi,
   pageId: string,
@@ -111,7 +116,7 @@ async function uploadCoverWithRollback(
     await withTransientMutationRetry(() => api.pageCover({ id: pageId, data: cover.data, contentType: cover.contentType }));
   } catch (error) {
     if (opts.isUpdate) {
-      throw new CliError(`${opts.kind} ${pageId} was updated; cover upload failed: ${(error as Error).message}. Retry with page upload --id ${pageId} --dir <dir> --cover <image>.`);
+      throw new CliError(`${opts.kind} ${pageId} was updated; cover upload failed: ${(error as Error).message}. Retry with page write --id ${pageId} --dir <dir> --cover <image>.`);
     }
     const rolledBack = await api.pageDelete({ id: pageId }).then(() => true, () => false);
     if (rolledBack) {
@@ -225,7 +230,7 @@ async function readMarkdownInput(opts: { file?: string; stdin?: boolean }, stdin
   const filePath = typeof opts.file === "string" && opts.file.trim().length > 0 ? opts.file : undefined;
   const stdinSelected = Boolean(opts.stdin);
   if (Boolean(filePath) === stdinSelected) {
-    throw new CliError(`${commandName}: pass exactly one of --file <path.md> or --stdin`);
+    throw new CliError(`${commandName}: pass exactly one of --file <path> or --stdin`);
   }
   const value = await readLiteralInput({
     command: commandName,
@@ -242,10 +247,10 @@ async function uploadPageDirectory(
   api: ServerApi,
   agent: string,
   directory: string,
-  options: { id?: string; coverFile?: string; title?: string } = {},
+  options: { id?: string; coverFile?: string; title?: string; command?: string } = {},
 ) {
   if (options.id && !api.pageUpdate) {
-    throw new CliError("page upload --id: not supported by current API client");
+    throw new CliError(`${options.command ?? "page write --id"}: not supported by current API client`);
   }
   const { preparePageDirectory } = await import("./page-directory.js");
   const prepared = await preparePageDirectory(directory);
@@ -295,34 +300,39 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "upload",
-    "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked,"
-      + " 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page"
-      + " in place), a Markdown Doc (--file <doc.md>, max 512 KiB), an Alook Slides deck (--slides"
-      + " <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or an Alook Dashboard (--dashboard"
-      + " <dashboard.json>, max 512 KiB) and return its reusable Page id",
+    "create a new Alook Page (--file Doc | --slides Slides | --dashboard Dashboard | --dir static HTML) and return its reusable Page id",
   )
-    .option("--id <id>", "existing static HTML Page id to update in place (only supported with --dir)")
-    .option("--dir <directory>", "directory containing root index.html and static assets")
-    .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
-    .option("--slides <path>", "UTF-8 slides.md file (<= 512 KiB) or directory with slides.md + assets/* to create Alook Slides")
+    .addOption(new Option("--id <id>", "deprecated alias for page write --id --dir").hideHelp())
+    .option("--dir <directory>", "static HTML directory with root index.html (<= 16 MiB compressed, 32 MiB unpacked, 2,000 files)")
+    .option("--file <path>", "UTF-8 Markdown file (.md, <= 512 KiB) to create an Alook Doc")
+    .option("--slides <path>", "UTF-8 slides.md (<= 512 KiB) or directory with slides.md + optional theme.css (<= 64 KiB) + assets/*")
     .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create an Alook Dashboard")
-    .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename; preserved on --id update when omitted)")
-    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages and --slides decks (PNG, JPEG or WebP, max 2 MiB; auto-captured when omitted; preserved on --id update when omitted)")
+    .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename)")
+    .option("--cover <image>", "optional 16:10 cover override for --dir HTML Pages and --slides decks (PNG/JPEG/WebP, <= 2 MiB; auto-captured when omitted)")
     .addHelpText(
       "after",
       [
         "",
         "Dashboard JSON (--dashboard, <= 512 KiB):",
-        "  { description?, datasets: { <id>: { columns: [{ key, label, type?: text|number|currency|percent (points e.g. 114 -> 114.0%)|boolean, currency?: 3-letter ISO, unit? }], rows: [[...]], asOf? } },",
-        "    filters?: [{ id, label, type?: select|search, field? (required for select; select filters datasets with that column, search filters all datasets) }],",
-        "    widgets: [",
-        "      { id, type: metric, dataset, value, title?, caption?, span?: 3|4|6|12, aggregate?: sum|avg|count, compareBy? (period col; compares last 2 groups in row order), changeLabel?, higherIsBetter? },",
-        "      { id, type: bar|area|line|pie, dataset, x, y: [col...], seriesBy?, stacked?, title?, caption?, span?, aggregate? },",
-        "      { id, type: progress, dataset, x, value, target, title?, caption?, span?, aggregate? },",
-        "      { id, type: table, dataset, columns?: [key...], sortBy?: { key, direction?: asc|desc }, title?, caption?, span? },",
-        "      { id, type: text, text, title?, span? }",
-        "    ] }",
-        "  Update via `page read --id <id>` (returns JSON in `markdown` + `etag`) then `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
+        "  Columns: { key, label, type?: text|number|currency|percent|boolean, currency?: 3-letter ISO, unit? }",
+        "    - percent uses points (114 -> 114.0%, not 1.14); multi-row percent widgets MUST set aggregate: \"avg\" (default is \"sum\").",
+        "  Filters: [{ id, label, type?: select|search, field? }] (select requires field and filters datasets with that column; search filters all).",
+        "  Widgets (span?: 3|4|6|12; aggregate?: sum|avg|count):",
+        "    - metric: { id, type: \"metric\", dataset, value, compareBy?, changeLabel?, higherIsBetter?, title?, caption?, span?, aggregate? }",
+        "      (compareBy groups rows in row order, displays last group, compares last 2 groups; percent delta renders as pp)",
+        "    - bar|area|line|pie: { id, type, dataset, x, y: [col...], seriesBy?, stacked?, title?, caption?, span?, aggregate? } (seriesBy pivots y[0])",
+        "    - progress: { id, type: \"progress\", dataset, x, value, target, title?, caption?, span?, aggregate? }",
+        "    - table: { id, type: \"table\", dataset, columns?: [key...], sortBy?: { key, direction?: asc|desc }, title?, caption?, span? }",
+        "    - text: { id, type: \"text\", text, title?, span? }",
+        "  Example:",
+        "    {\"description\":\"Q4 pulse\",\"datasets\":{\"kpi\":{\"columns\":[{\"key\":\"q\",\"label\":\"Q\"},{\"key\":\"arr\",\"label\":\"ARR\",\"type\":\"currency\"},"
+          + "{\"key\":\"ndr\",\"label\":\"NDR\",\"type\":\"percent\"},{\"key\":\"reg\",\"label\":\"Region\"}],"
+          + "\"rows\":[[\"Q3\",1200000,111,\"NA\"],[\"Q4\",1420000,114,\"NA\"]]}},"
+          + "\"filters\":[{\"id\":\"reg\",\"label\":\"Region\",\"type\":\"select\",\"field\":\"reg\"}],"
+          + "\"widgets\":[{\"id\":\"m1\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"arr\",\"compareBy\":\"q\",\"title\":\"ARR\"},"
+          + "{\"id\":\"m2\",\"type\":\"metric\",\"dataset\":\"kpi\",\"value\":\"ndr\",\"aggregate\":\"avg\",\"compareBy\":\"q\",\"title\":\"NDR\"},"
+          + "{\"id\":\"c1\",\"type\":\"bar\",\"dataset\":\"kpi\",\"x\":\"q\",\"y\":[\"arr\"],\"seriesBy\":\"reg\",\"title\":\"ARR by Region\"}]}",
+        "  Update via `page read --id <id>` (returns `content` + `etag`) then `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
       ].join("\n"),
     )
     .action(async function (this: Command) {
@@ -345,7 +355,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (id && !dir) {
         throw new CliError(
           "page upload: --id is only supported for --dir static HTML Pages"
-            + " (use `page write --if-match` for Docs/Slides/Dashboards)",
+            + " (use `page write --id <id>` to update any Page in place)",
         );
       }
       const api = getApi();
@@ -358,7 +368,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
           ? await uploadSlidesSource(api, agent, slides, { title, coverFile })
           : file
             ? await uploadDocBackedFile(api, agent, file, "docs", { title })
-            : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title });
+            : await uploadPageDirectory(api, agent, dir!, { id, coverFile, title, command: "page upload --id" });
       printEnvelope({ success: result });
     });
 
@@ -375,43 +385,73 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await uploadPageAssetFile(getApi(), id, file) });
     });
 
-  silentCommand(pageCommand, "read", "read a Doc, Slides, or Dashboard Page's current content and ETag by Page id")
+  silentCommand(
+    pageCommand,
+    "read",
+    "read a Doc, Slides, or Dashboard Page's current content and version lock (returns content, title, etag)",
+  )
     .option("--id <id>", "required Page id")
     .action(async function (this: Command) {
       const id = this.opts().id;
       if (!id) throw new CliError("page read: --id is required");
       const api = getApi();
       if (!api.pageDocRead) throw new CliError("page read: not supported by current API client");
-      printEnvelope({ success: await api.pageDocRead({ id: String(id) }) });
+      printEnvelope({ success: formatPageDocResult(await api.pageDocRead({ id: String(id) })) });
     });
 
-  silentCommand(pageCommand, "write", "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)")
+  silentCommand(
+    pageCommand,
+    "write",
+    "update an existing Alook Page in place: Doc/Slides/Dashboard (--if-match <etag> + --file|--stdin; returns content, title, etag)"
+      + " or static HTML (--dir <dir> [--cover <image>]); omitting --title preserves current title",
+  )
     .option("--id <id>", "required Page id")
-    .option("--if-match <etag>", "required current ETag from page read (prevents overwriting concurrent edits)")
-    .option("--file <path>", "UTF-8 file to write (mutually exclusive with --stdin)")
-    .option("--stdin", "read UTF-8 content from non-TTY stdin (mutually exclusive with --file)")
-    .option("--title <title>", "optional updated display title")
+    .option("--if-match <etag>", "required version lock from page read for Doc/Slides/Dashboard updates (prevents overwriting concurrent edits)")
+    .option("--file <path>", "UTF-8 file to write for Doc/Slides/Dashboard (mutually exclusive with --stdin and --dir)")
+    .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard (mutually exclusive with --file and --dir)")
+    .option("--dir <directory>", "static HTML directory (root index.html) to update a static HTML Page in place (mutually exclusive with --file, --stdin, and --if-match)")
+    .option("--cover <image>", "optional 16:10 cover image override for --dir static HTML updates (preserved when omitted)")
+    .option("--title <title>", "optional updated display title (preserved when omitted)")
     .action(async function (this: Command) {
       const opts = this.opts();
-      const id = opts.id ? String(opts.id) : "";
+      const id = opts.id ? String(opts.id).trim() : "";
+      const dir = opts.dir ? String(opts.dir) : undefined;
       const ifMatch = opts.ifMatch ? String(opts.ifMatch).trim() : "";
+      const title = opts.title ? String(opts.title).trim() : undefined;
+      const coverFile = opts.cover as string | undefined;
       if (!id) throw new CliError("page write: --id is required");
-      if (!ifMatch) throw new CliError("page write: --if-match <etag> is required");
       const api = getApi();
+      if (dir) {
+        if (opts.file || opts.stdin || ifMatch) {
+          throw new CliError("page write: --dir cannot be combined with --file, --stdin, or --if-match");
+        }
+        printEnvelope({
+          success: await uploadPageDirectory(api, agentId(program.opts()), dir, {
+            id,
+            coverFile,
+            title,
+            command: "page write --id",
+          }),
+        });
+        return;
+      }
+      if (coverFile) throw new CliError("page write: --cover is only supported with --dir static HTML Pages");
+      if (!ifMatch) throw new CliError("page write: --if-match <etag> is required");
       if (!api.pageDocWrite) throw new CliError("page write: not supported by current API client");
       const markdown = await readMarkdownInput(
         { file: opts.file as string | undefined, stdin: Boolean(opts.stdin) },
         stdin,
         "page write",
       );
-      const title = opts.title ? String(opts.title).trim() : undefined;
       printEnvelope({
-        success: await api.pageDocWrite({
-          id,
-          markdown,
-          ifMatch,
-          ...(title ? { title } : {}),
-        }),
+        success: formatPageDocResult(
+          await api.pageDocWrite({
+            id,
+            markdown,
+            ifMatch,
+            ...(title ? { title } : {}),
+          }),
+        ),
       });
     });
 

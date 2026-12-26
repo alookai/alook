@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind } from "@alook/shared";
 import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import { registerCommunityCommands } from "../cli/cli-community-commands.js";
+import { registerPageCommands } from "../cli/cli-page-commands.js";
+import { prepareCloneWorkspace } from "../clones/workspace.js";
 import { buildCliSystemPrompt } from "./system-prompt.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
@@ -169,32 +171,48 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Custom living boards updated in place");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Collaborative Markdown Docs that humans edit online");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --id <page_id> --dir <dir>");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page write --id <page_id> --dir <dir>");
   });
 
-  it("covers every AlookDocPageKind in both system-prompt.ts and alook-rich-format.md without internal implementation jargon", () => {
-    const prompt = buildCliSystemPrompt({
-      runtimeContext: {
-        agentId: "agent_1",
-        serverId: "srv_1",
-        computerId: "comp_1",
-        computerName: "Box",
-        hostname: "box.local",
-        os: "darwin",
-        daemonVersion: "0.61.1",
-        workspacePath: "/ws",
-      },
-    });
-    const kindChecks: Record<AlookDocPageKind, { promptPattern: RegExp; guideFlag: string }> = {
-      docs: { promptPattern: /\bdocs?\b/i, guideFlag: "page upload --file" },
-      slides: { promptPattern: /\bslides\b/i, guideFlag: "page upload --slides" },
-      dashboard: { promptPattern: /\bdashboards?\b/i, guideFlag: "page upload --dashboard" },
+  it("covers every AlookDocPageKind across system-prompt, bound clone, alook-rich-format.md, and page upload -h without internal jargon", () => {
+    const mainPrompt = buildCliSystemPrompt({});
+    const boundClone = buildCliSystemPrompt(
+      { agentName: "Nova", ownerHandle: "@alice#0001" },
+      { clone: { cloneHandle: "Nova#1234#0001", parentHandle: "Nova#1234", purpose: "Task", ownerDmRef: "/.dm/alice#0001/#1" } },
+    );
+    const unboundClone = buildCliSystemPrompt(
+      { agentName: "Nova", ownerHandle: "@alice#0001" },
+      { clone: { cloneHandle: "Nova#1234#0001", parentHandle: "Nova#1234", purpose: "Task" } },
+    );
+
+    const program = new Command();
+    registerPageCommands(program, process.stdin);
+    const uploadCmd = program.commands.find((c) => c.name() === "page")?.commands.find((c) => c.name() === "upload");
+    expect(uploadCmd).toBeDefined();
+    let uploadHelp = "";
+    uploadCmd!.configureOutput({ writeOut: (chunk) => { uploadHelp += chunk; } });
+    uploadCmd!.outputHelp();
+
+    // Scope system-prompt checks to the Alook Page surface sentence & capabilities row (never false-matching @alook-doc.md).
+    const pageSurfaceLine = mainPrompt.split("\n").find((l) => l.includes("reserve **Alook Page**")) ?? "";
+    const capabilitiesLine = mainPrompt.split("\n").find((l) => l.includes("@alook-rich-format.md` + `page -h`")) ?? "";
+    const boundMessagingLine = boundClone.split("\n").find((l) => l.startsWith("- **Messaging**:")) ?? "";
+
+    const kindChecks: Record<AlookDocPageKind, { labelPattern: RegExp; uploadFlag: string }> = {
+      docs: { labelPattern: /\bdocs?\b/i, uploadFlag: "--file" },
+      slides: { labelPattern: /\bslides\b/i, uploadFlag: "--slides" },
+      dashboard: { labelPattern: /\bdashboards?\b/i, uploadFlag: "--dashboard" },
     };
     for (const kind of ALOOK_DOC_PAGE_KINDS) {
       const check = kindChecks[kind];
-      expect(prompt, `system-prompt.ts must mention ${kind}`).toMatch(check.promptPattern);
-      expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `alook-rich-format.md must document ${kind}`).toContain(check.guideFlag);
+      expect(pageSurfaceLine, `system-prompt Alook Page sentence must mention ${kind}`).toMatch(check.labelPattern);
+      expect(capabilitiesLine, `system-prompt capabilities row must mention ${kind}`).toMatch(check.labelPattern);
+      expect(boundMessagingLine, `bound clone messaging must mention ${kind}`).toMatch(check.labelPattern);
+      expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `alook-rich-format.md must document ${kind}`).toContain(`page upload ${check.uploadFlag}`);
+      expect(uploadHelp, `page upload -h must document ${kind}`).toContain(check.uploadFlag);
     }
+    expect(boundMessagingLine).toContain("@alook-rich-format.md");
+    expect(unboundClone).not.toContain("alook-rich-format.md");
 
     const bannedImplNoise = [
       "Tiptap",
@@ -209,10 +227,35 @@ describe("syncWorkspaceGuides", () => {
       "native React surface",
       "zero iframe",
       "E2EE",
+      "8-char id",
+      "16-letter App Password",
+      "same OS user",
+      "guardrail rather than an OS sandbox",
     ];
-    for (const noise of bannedImplNoise) {
-      expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `rich-format guide should omit ${noise}`).not.toContain(noise);
-      expect(prompt, `system prompt should omit ${noise}`).not.toContain(noise);
+    const allSurfaces = [
+      ["system-prompt (main)", mainPrompt],
+      ["system-prompt (bound clone)", boundClone],
+      ["system-prompt (unbound clone)", unboundClone],
+      ["alook-rich-format.md", ALOOK_RICH_FORMAT_GUIDE_CONTENT],
+      ["alook-doc.md", ALOOK_DOC_GUIDE_CONTENT],
+      ["alook-local-clones.md", ALOOK_LOCAL_CLONES_GUIDE_CONTENT],
+      ["alook-memory.md", ALOOK_MEMORY_GUIDE_CONTENT],
+    ] as const;
+    for (const [surfaceName, text] of allSurfaces) {
+      for (const noise of bannedImplNoise) {
+        expect(text, `${surfaceName} should omit ${noise}`).not.toContain(noise);
+      }
+    }
+
+    const mainDir = mkdtempSync(join(tmpdir(), "alook-clone-guide-main-"));
+    const cloneRoot = mkdtempSync(join(tmpdir(), "alook-clone-guide-root-"));
+    try {
+      syncWorkspaceGuides(mainDir);
+      const cloneDir = prepareCloneWorkspace(cloneRoot, "agent_1", "Nova#1234#0001", mainDir);
+      expect(readFileSync(join(cloneDir, ALOOK_RICH_FORMAT_GUIDE_FILENAME), "utf8")).toBe(ALOOK_RICH_FORMAT_GUIDE_CONTENT);
+    } finally {
+      rmSync(mainDir, { recursive: true, force: true });
+      rmSync(cloneRoot, { recursive: true, force: true });
     }
   });
 
