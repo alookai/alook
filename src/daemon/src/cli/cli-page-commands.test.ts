@@ -137,8 +137,8 @@ describe("CLI page state commands", () => {
 
   it("renders self-consistent help for page, page state, page state get, and page state set", async () => {
     for (const [argv, snippets] of [
-      [["page", "-h"], ["state", "page state get", "/_alook/sdk.js", "--dashboard"]],
-      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON"]],
+      [["page", "-h"], ["state", "--dashboard", "@alook-rich-format.md"]],
+      [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "percent (points", "compareBy"]],
       [["page", "state", "-h"], ["--base-version", "never wake bots", "get", "set"]],
       [["page", "state", "get", "-h"], ["Returns:", '"version":0', '"canWrite":true']],
       [["page", "state", "set", "-h"], ["--base-version", "--patch", "--file", "--stdin", "--replace", "STATE_VERSION_CONFLICT", "current.version"]],

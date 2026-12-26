@@ -276,19 +276,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const pageCommand = silentCommand(
     program,
     "page",
-    "preview, upload, read, write, manage shared state, list, or delete Alook Pages and Markdown Docs (preview|upload|read|write|state|list|delete)",
+    "preview, upload, read, write, manage shared state, list, or delete Alook Pages (Docs, Slides, Dashboards, and static HTML) (preview|upload|read|write|state|list|delete)",
   ).addHelpText(
     "after",
-    [
-      "",
-      "Workflows (see @alook-rich-format.md):",
-      "  - Markdown Doc: `page upload --file <doc.md>` -> `message send --target <ref> --page <id> --stdin`; edit via `page read --id <id>` then `page write --id <id> --if-match <etag>`.",
-      "  - Alook Slides: `page upload --slides <slides.md|dir>` -> `message send --target <ref> --page <id> --stdin`; add images via `page asset upload --id <id> --file <img>`; edit via `page read`/`page write`.",
-      "  - Live Dashboard: `page upload --dashboard <dashboard.json>` -> `message send --target <ref> --page <id>"
-        + " --stdin`; update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
-      "  - Static HTML Page: `page preview --dir <dir> --out preview.png` -> inspect screenshot -> `page upload --dir <dir> --cover preview.png` -> `message send --target <ref> --page <id> --stdin`; update in place via `page upload --id <id> --dir <dir> [--title <title>] [--cover <image>]`.",
-      "  - Interactive HTML Page state (<= 64 KiB JSON, live browser sync, 0 bot wakes): include `<script src=\"/_alook/sdk.js\"></script>` in `index.html`, then read/write via `page state get --id <id>` and `page state set --id <id> --base-version <n> --patch '<json>'`.",
-    ].join("\n"),
+    "\nRun `page <subcommand> -h` for flags and schemas, or see @alook-rich-format.md for workflows.",
   );
 
   silentCommand(pageCommand, "preview", "render a local static HTML Page directory (requiring root index.html) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
@@ -307,20 +298,32 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     "upload a static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked,"
       + " 2,000 files; auto-captures 16:10 cover or uses --cover; pass --id <id> to update an existing HTML Page"
       + " in place), a Markdown Doc (--file <doc.md>, max 512 KiB), an Alook Slides deck (--slides"
-      + " <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or a Live Dashboard (--dashboard"
+      + " <slides.md|dir>, optional theme.css <= 64 KiB + assets/*), or an Alook Dashboard (--dashboard"
       + " <dashboard.json>, max 512 KiB) and return its reusable Page id",
   )
     .option("--id <id>", "existing static HTML Page id to update in place (only supported with --dir)")
     .option("--dir <directory>", "directory containing root index.html and static assets")
     .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md file (<= 512 KiB) or directory with slides.md + assets/* to create Alook Slides")
-    .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create a live Alook Dashboard")
-    .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>; preserved on --id update when omitted)")
+    .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create an Alook Dashboard")
+    .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename; preserved on --id update when omitted)")
     .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages and --slides decks (PNG, JPEG or WebP, max 2 MiB; auto-captured when omitted; preserved on --id update when omitted)")
     .addHelpText(
       "after",
-      "\nDashboard JSON (--dashboard): { description?, datasets: { <k>: { columns, rows, asOf? } }, filters?, widgets }."
-        + " Update via `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
+      [
+        "",
+        "Dashboard JSON (--dashboard, <= 512 KiB):",
+        "  { description?, datasets: { <id>: { columns: [{ key, label, type?: text|number|currency|percent (points e.g. 114 -> 114.0%)|boolean, currency?: 3-letter ISO, unit? }], rows: [[...]], asOf? } },",
+        "    filters?: [{ id, label, type?: select|search, field? (required for select; select filters datasets with that column, search filters all datasets) }],",
+        "    widgets: [",
+        "      { id, type: metric, dataset, value, title?, caption?, span?: 3|4|6|12, aggregate?: sum|avg|count, compareBy? (period col; compares last 2 groups in row order), changeLabel?, higherIsBetter? },",
+        "      { id, type: bar|area|line|pie, dataset, x, y: [col...], seriesBy?, stacked?, title?, caption?, span?, aggregate? },",
+        "      { id, type: progress, dataset, x, value, target, title?, caption?, span?, aggregate? },",
+        "      { id, type: table, dataset, columns?: [key...], sortBy?: { key, direction?: asc|desc }, title?, caption?, span? },",
+        "      { id, type: text, text, title?, span? }",
+        "    ] }",
+        "  Update via `page read --id <id>` (returns JSON in `markdown` + `etag`) then `page write --id <id> --if-match <etag> --file <dashboard.json>`.",
+      ].join("\n"),
     )
     .action(async function (this: Command) {
       const opts = this.opts();
@@ -412,7 +415,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       });
     });
 
-  silentCommand(pageCommand, "list", "list static HTML Pages owned by this household, including unused uploads; return the total and message counts")
+  silentCommand(pageCommand, "list", "list Alook Pages (Docs, Slides, Dashboards, and static HTML) owned by this household, including unused uploads; return the total and message counts")
     .option("--limit <n>", "page size, 1..100 (default 50)").option("--cursor <cursor>", "nextCursor from the previous result")
     .action(async function (this: Command) {
       const opts = this.opts();

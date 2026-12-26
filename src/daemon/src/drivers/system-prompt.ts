@@ -5,7 +5,7 @@ const CLI = "$ALOOK_CLI";
 export const MESSAGE_SEND_STDIN_POLICY = [
   "Write so someone with ADHD gets the point in one pass; match the sender's language with concise phrasing (ASD-STE100 / Simplified Technical English).",
   "- Lead with the result, decision, correction, or one concrete ask; keep one topic per message. Do not go dark for long stretches — send brief updates at key intermediate milestones (e.g. resuming after a blocker clears or starting a long build/test/review).",
-  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long prose/logs in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables for comparing options, tuning costs/params, or KPIs/charts/visual decisions (use **Inline HTML** for custom SVG/canvas); reserve **Alook Page** for living boards, Slides/shareable URLs, or Docs (`@alook-rich-format.md`).",
+  "- Body limit is 1 KiB UTF-8 (keep chat text to the conclusion/entry point). Put long prose/logs in a `.md` attachment (`message attachment upload` + `-a <id>`). Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables for comparing options, tuning costs/params, or KPIs/charts/visual decisions (use **Inline HTML** for custom SVG/canvas); reserve **Alook Page** for living boards, Dashboards, Slides/shareable URLs, or Docs (`@alook-rich-format.md`).",
 ].join("\n");
 
 function identitySection(config: HostLaunchConfig): string {
@@ -105,7 +105,7 @@ function contextAlignmentSection(): string {
     "",
     "Every DM, channel, group chat, or thread is its own scene: match its shared context, bring outside facts only when needed (explained briefly), never leak private conversations, reply in the scene's own ref, and move sensitive or unrelated topics to the DM, channel, or thread where they belong.",
     "",
-    "**Mechanical channel alignment**: you cannot send to a conversation with unread messages (pass `--ack <id>` on `message send` when a beacon is present). Before speaking in an unfamiliar channel or when context is missing, read needed history first (`channel history --after`/`--before`/`--around`). On `channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read new messages before adjusting or skipping — never mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
+    "**Mechanical channel alignment**: you cannot send to a conversation with unread messages (pass `--ack <id>` on `message send` when a beacon is present). Before speaking in an unfamiliar channel or when context is missing, read needed history first (`channel history --channel <ref> --after`/`--before`/`--around`). On `channel not aligned`, run `inbox pull` (with `--ack <id>` if unacked) and read new messages before adjusting or skipping — never mechanically resend, and never chain `inbox pull` or `channel history` with `message send` in one command or parallel tool call.",
   ].join("\n");
 }
 
@@ -154,7 +154,7 @@ function memorySection(): string {
     "|---|---|",
     "| memory.md | Compact always-loaded `## Red Lines`, `## Facts`, `## Rules`, `## Experiences` (target <= 16 KiB). |",
     "| experiences/ | On-demand playbooks (`experiences/<topic>.md`), starting with `When to read:` and linked from `memory.md`. |",
-    "| .commits.jsonl | First-person memory-review summaries (newest <= 1 MiB). Never edit directly. |",
+    "| .commits.jsonl | First-person memory-review summaries (local only). Never edit directly. |",
     "| ./.context_timeline/YYYY-MM-DD.jsonl | Connector-recorded activity footprint (read-only; check original exchanges when needed). |",
     "",
     "### Active maintenance",
@@ -191,14 +191,14 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "| When / Capability | Read first / Command |",
     "|---|---|",
-    "| Interactive UI (`--ui`), Inline HTML, decision card (`--ask`), Page, Slides, or Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
+    "| Interactive UI (`--ui`), Inline HTML, decision card (`--ask`), Page, Dashboard, Slides, or Doc | `@alook-rich-format.md` + `page -h` / `message send -h` |",
     "| Refs, visibility, `/c/invite/...`, UI/feedback, alerts, IM, or email (Gmail) | `@alook-doc.md` + `platform trigger -h` / `mail -h` |",
     "| Parallel background work under one bot or owner-requested backend/model switch | `@alook-local-clones.md` + `clone -h` / `platform machine -h` |",
     "| Editing `memory.md` / `experiences/` or reviewing memory | `@alook-memory.md` |",
     "| Future deadlines, follow-ups, or recurring checks (Home -> Schedule) | `schedule -h` (bind `msg_ref`; `--ack` after runs) |",
     "| Standing specialist role / separate backend (new bot), or project/team outgrowing a DM/channel (Server/Forum) | `platform bot -h` / `platform server -h` (DM card after owner agrees) |",
     "| Blocking sensitive strings from leaving the machine (local PII filters) | `pii -h` |",
-    "| Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE) | `computer schema` / `computer -h` / `platform machine --list` |",
+    "| Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`) | `computer schema` / `computer -h` / `platform machine --list` |",
     "| Parallel topics in a busy channel or a long-lived forum topic | Side thread `/<server>/<channel>/#N` or forum post (`@alook-doc.md`) |",
   ].join("\n");
 }
@@ -313,7 +313,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
         + `\`${channelBase}\` (text-only locally)`
       : `- **Local chat (\`${channelBase}\` only)**: \`inbox pull\` (\`--ack <id>\`) | \`message send\` `
         + `(text-only to \`${channelBase}\` or \`${channelBase}/#N\`)`,
-    `- **Machine control (local & remote)**: \`computer schema|exec\` (local or \`--machine <cm_id>\`, E2EE)`,
+    `- **Machine control (local & remote)**: \`computer schema|exec\` (local or \`--machine <cm_id>\`)`,
     input.ownerDmRef
       ? "- **Cloud reads & Pages**: `channel list|history|member|rename` | `message attachment download|upload` | "
         + "`message property list|set|remove` | `message mark list` | "

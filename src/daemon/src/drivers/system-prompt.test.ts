@@ -229,7 +229,8 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables");
     expect(mainRendered).toContain("**Inline HTML** for custom SVG/canvas");
     expect(mainRendered).toContain("for trade-offs or tuning numbers, prefer `--ui <file.jsx>` with `alook.sendReply`");
-    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Slides/shareable URLs, or Docs");
+    expect(mainRendered).toContain("reserve **Alook Page** for living boards, Dashboards, Slides/shareable URLs, or Docs");
+    expect(mainRendered).toContain("Page, Dashboard, Slides, or Doc");
   });
 
   it("surfaces parallel clone orchestration, owner-requested backend/model switching, and cross-machine execution in Guides & capabilities without nudging multi-backend unprompted", () => {
@@ -237,7 +238,7 @@ describe("buildCliSystemPrompt", () => {
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("Parallel background work under one bot or owner-requested backend/model switch");
-    expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`, E2EE)");
+    expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`)");
     expect(guidesSection).not.toContain("Workbench");
     expect(guidesSection).toContain("platform machine -h");
     expect(mainRendered).toContain("page preview|upload|asset|read|write|state|list|delete");

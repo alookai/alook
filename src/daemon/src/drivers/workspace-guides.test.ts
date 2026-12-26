@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
+import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind } from "@alook/shared";
 import { GENUI_PREVIEW_RULES, INLINE_HTML_PREVIEW_RULES } from "@alook/shared/html-preview-rules";
 import { registerCommunityCommands } from "../cli/cli-community-commands.js";
+import { buildCliSystemPrompt } from "./system-prompt.js";
 import {
   ALOOK_DOC_GUIDE_CONTENT,
   ALOOK_DOC_GUIDE_FILENAME,
@@ -162,11 +164,56 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(GENUI_PREVIEW_RULES);
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("--ui <file.jsx>");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("alook.sendReply");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("@layer alook-base");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Living dashboards/boards updated in place");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Alook Page — Dashboard");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --dashboard <dashboard.json>");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Custom living boards updated in place");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Collaborative Markdown Docs that humans edit online");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --id <page_id> --dir <dir>");
+  });
+
+  it("covers every AlookDocPageKind in both system-prompt.ts and alook-rich-format.md without internal implementation jargon", () => {
+    const prompt = buildCliSystemPrompt({
+      runtimeContext: {
+        agentId: "agent_1",
+        serverId: "srv_1",
+        computerId: "comp_1",
+        computerName: "Box",
+        hostname: "box.local",
+        os: "darwin",
+        daemonVersion: "0.61.1",
+        workspacePath: "/ws",
+      },
+    });
+    const kindChecks: Record<AlookDocPageKind, { promptPattern: RegExp; guideFlag: string }> = {
+      docs: { promptPattern: /\bdocs?\b/i, guideFlag: "page upload --file" },
+      slides: { promptPattern: /\bslides\b/i, guideFlag: "page upload --slides" },
+      dashboard: { promptPattern: /\bdashboards?\b/i, guideFlag: "page upload --dashboard" },
+    };
+    for (const kind of ALOOK_DOC_PAGE_KINDS) {
+      const check = kindChecks[kind];
+      expect(prompt, `system-prompt.ts must mention ${kind}`).toMatch(check.promptPattern);
+      expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `alook-rich-format.md must document ${kind}`).toContain(check.guideFlag);
+    }
+
+    const bannedImplNoise = [
+      "Tiptap",
+      "@layer alook-base",
+      "DM Sans",
+      "Caveat",
+      "Technostalgia",
+      "50,000-step",
+      "connect-src",
+      "HTTP `422`",
+      "80–2000px",
+      "native React surface",
+      "zero iframe",
+      "E2EE",
+    ];
+    for (const noise of bannedImplNoise) {
+      expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT, `rich-format guide should omit ${noise}`).not.toContain(noise);
+      expect(prompt, `system prompt should omit ${noise}`).not.toContain(noise);
+    }
   });
 
   it("replaces symlinked or oversized managed guides without hanging and skips unsafe legacy guides", () => {
