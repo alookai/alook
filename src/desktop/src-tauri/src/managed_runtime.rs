@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tar::{Archive, EntryType};
@@ -32,6 +32,11 @@ pub(crate) const NODE_MAX_SINGLE_FILE_BYTES: u64 = 160 * 1024 * 1024;
 pub(crate) const NODE_MAX_ENTRIES: usize = 8_192;
 
 const MAX_REDIRECT_HOPS: usize = 2;
+const SMALL_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_DOWNLOAD_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_DOWNLOAD_IDLE_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_DOWNLOAD_SOURCE_TOTAL_CAP: Duration = Duration::from_secs(600);
+const DEFAULT_DOWNLOAD_MAX_RESUMES_PER_SOURCE: u8 = 3;
 const LOCK_STALE_CORRUPT_AGE: Duration = Duration::from_secs(15);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_CURRENT_JSON_BYTES: u64 = 64 * 1024;
@@ -1272,154 +1277,666 @@ pub(crate) struct VerifiedDownloadSpec<'a> {
     pub(crate) allow_localhost_http: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DownloadPolicy {
+    pub(crate) header_timeout: Duration,
+    pub(crate) idle_read_timeout: Duration,
+    pub(crate) source_total_cap: Duration,
+    pub(crate) max_resumes_per_source: u8,
+}
+
+impl Default for DownloadPolicy {
+    fn default() -> Self {
+        Self {
+            header_timeout: DEFAULT_DOWNLOAD_HEADER_TIMEOUT,
+            idle_read_timeout: DEFAULT_DOWNLOAD_IDLE_READ_TIMEOUT,
+            source_total_cap: DEFAULT_DOWNLOAD_SOURCE_TOTAL_CAP,
+            max_resumes_per_source: DEFAULT_DOWNLOAD_MAX_RESUMES_PER_SOURCE,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DownloadSubstage {
+    HeaderTimeout,
+    IdleTimeout,
+    TotalTimeout,
+    Connect,
+    Redirect,
+    HttpStatus(u16),
+    StreamRead,
+    StreamTruncated,
+    SizeCap,
+    Sha256Mismatch,
+    MinisignFailed,
+    Io,
+}
+
+impl DownloadSubstage {
+    pub(crate) fn as_summary_token(self) -> String {
+        match self {
+            Self::HeaderTimeout => "header_timeout".to_string(),
+            Self::IdleTimeout => "idle_timeout".to_string(),
+            Self::TotalTimeout => "total_timeout".to_string(),
+            Self::Connect => "connect".to_string(),
+            Self::Redirect => "redirect".to_string(),
+            Self::HttpStatus(code) => format!("http_{code}"),
+            Self::StreamRead => "stream_read_failed".to_string(),
+            Self::StreamTruncated => "stream_truncated".to_string(),
+            Self::SizeCap => "size_cap".to_string(),
+            Self::Sha256Mismatch => "sha256_mismatch".to_string(),
+            Self::MinisignFailed => "minisign_failed".to_string(),
+            Self::Io => "io_error".to_string(),
+        }
+    }
+
+    pub(crate) fn is_verification_failure(self) -> bool {
+        matches!(self, Self::Sha256Mismatch | Self::MinisignFailed)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SourceAttemptTelemetry {
+    pub(crate) label: &'static str,
+    pub(crate) substage: DownloadSubstage,
+    pub(crate) elapsed_ms: u64,
+    pub(crate) received_bytes: u64,
+    pub(crate) retries: u8,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DownloadFailure {
+    pub(crate) message: String,
+    pub(crate) failed_url: Option<String>,
+    pub(crate) final_substage: DownloadSubstage,
+    pub(crate) attempts: Vec<SourceAttemptTelemetry>,
+}
+
+impl DownloadFailure {
+    pub(crate) fn is_verification_failure(&self) -> bool {
+        self.final_substage.is_verification_failure()
+    }
+
+    pub(crate) fn format_dl_summary(&self) -> String {
+        self.attempts
+            .iter()
+            .map(|a| {
+                format!(
+                    "{}:{}/{}ms/{}B/r{}",
+                    a.label,
+                    a.substage.as_summary_token(),
+                    a.elapsed_ms,
+                    a.received_bytes,
+                    a.retries
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+impl std::fmt::Display for DownloadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+struct SingleSourceFailure {
+    substage: DownloadSubstage,
+    message: String,
+    elapsed_ms: u64,
+    received_bytes: u64,
+    retries: u8,
+}
+
+fn remaining_step_budget(source_deadline: Instant, step_timeout: Duration) -> Option<Duration> {
+    let now = Instant::now();
+    if now >= source_deadline {
+        return None;
+    }
+    Some(source_deadline.saturating_duration_since(now).min(step_timeout))
+}
+
+fn parse_strong_etag(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let raw = headers.get(reqwest::header::ETAG)?.to_str().ok()?.trim();
+    if raw.starts_with("W/") || raw.starts_with("w/") {
+        return None;
+    }
+    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+fn parse_last_modified(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let raw = headers
+        .get(reqwest::header::LAST_MODIFIED)?
+        .to_str()
+        .ok()?
+        .trim();
+    (!raw.is_empty()).then(|| raw.to_string())
+}
+
+fn has_non_identity_content_encoding(headers: &reqwest::header::HeaderMap) -> bool {
+    for val in headers.get_all(reqwest::header::CONTENT_ENCODING) {
+        let Ok(raw) = val.to_str() else {
+            return true;
+        };
+        for token in raw.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+            if !token.eq_ignore_ascii_case("identity") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_content_range(header_val: &str) -> Result<(u64, u64, u64), String> {
+    let trimmed = header_val.trim();
+    if trimmed.len() < 6 || !trimmed[..6].eq_ignore_ascii_case("bytes ") {
+        return Err(format!("unsupported Content-Range unit: {trimmed}"));
+    }
+    let rest = trimmed[6..].trim();
+    let Some((range_part, total_part)) = rest.split_once('/') else {
+        return Err(format!("malformed Content-Range: {trimmed}"));
+    };
+    if total_part.trim() == "*" {
+        return Err("Content-Range unknown total (*) rejected".to_string());
+    }
+    let total = total_part
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("invalid Content-Range total: {trimmed}"))?;
+    let Some((start_part, end_part)) = range_part.split_once('-') else {
+        return Err(format!("malformed Content-Range bounds: {trimmed}"));
+    };
+    let start = start_part
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("invalid Content-Range start: {trimmed}"))?;
+    let end = end_part
+        .trim()
+        .parse::<u64>()
+        .map_err(|_| format!("invalid Content-Range end: {trimmed}"))?;
+    if start > end || end >= total {
+        return Err(format!("out-of-bounds Content-Range: {trimmed}"));
+    }
+    Ok((start, end, total))
+}
+
+fn reset_temp_file(temp: &mut NamedTempFile) -> Result<(), (DownloadSubstage, String)> {
+    temp.as_file_mut()
+        .set_len(0)
+        .and_then(|()| temp.as_file_mut().seek(SeekFrom::Start(0)).map(|_| ()))
+        .map_err(|err| {
+            (
+                DownloadSubstage::Io,
+                format!("failed resetting download temp file: {err}"),
+            )
+        })
+}
+
+async fn verify_synced_download_file(
+    temp: NamedTempFile,
+    expected_sha256: String,
+    minisign: Option<PreparedStreamVerifier>,
+    final_url: String,
+) -> Result<NamedTempFile, (DownloadSubstage, String)> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut temp = temp;
+        temp.as_file()
+            .sync_all()
+            .map_err(|err| (DownloadSubstage::Io, format!("failed syncing downloaded file: {err}")))?;
+        temp.as_file_mut()
+            .seek(SeekFrom::Start(0))
+            .map_err(|err| (DownloadSubstage::Io, format!("failed rewinding downloaded file: {err}")))?;
+
+        let mut sha = Sha256::new();
+        let mut sig_stream = match minisign.as_ref() {
+            Some(verifier) => Some(
+                verifier
+                    .start_stream()
+                    .map_err(|err| (DownloadSubstage::MinisignFailed, err))?,
+            ),
+            None => None,
+        };
+        let mut buf = [0u8; 32 * 1024];
+        loop {
+            let n = temp
+                .as_file_mut()
+                .read(&mut buf)
+                .map_err(|err| (DownloadSubstage::Io, format!("failed reading downloaded file for verify: {err}")))?;
+            if n == 0 {
+                break;
+            }
+            sha.update(&buf[..n]);
+            if let Some(stream) = sig_stream.as_mut() {
+                stream.update(&buf[..n]);
+            }
+        }
+        let digest = sha.finalize();
+        let mut actual_hex = String::with_capacity(64);
+        for b in digest {
+            use std::fmt::Write;
+            let _ = write!(&mut actual_hex, "{b:02x}");
+        }
+        if actual_hex != expected_sha256 {
+            return Err((
+                DownloadSubstage::Sha256Mismatch,
+                format!(
+                    "SHA-256 mismatch for {final_url}: expected {expected_sha256}, got {actual_hex}"
+                ),
+            ));
+        }
+        if let Some(mut stream) = sig_stream {
+            stream
+                .finalize()
+                .map_err(|err| {
+                    (
+                        DownloadSubstage::MinisignFailed,
+                        format!("Minisign stream verification failed: {err}"),
+                    )
+                })?;
+        }
+        Ok(temp)
+    })
+    .await
+    .map_err(|err| {
+        (
+            DownloadSubstage::Io,
+            format!("download sync task failed: {err}"),
+        )
+    })?
+}
+
 /// Download a verified file and emit cumulative per-attempt written bytes plus optional
 /// `Content-Length` through `on_progress`. Resets to `0` before any fallback URL attempt.
 pub(crate) async fn download_verified_file_with_progress<F>(
     client: &reqwest::Client,
     spec: &VerifiedDownloadSpec<'_>,
     on_progress: &mut F,
-) -> Result<NamedTempFile, String>
+) -> Result<NamedTempFile, DownloadFailure>
+where
+    F: FnMut(u64, Option<u64>) + Send,
+{
+    download_verified_file_with_policy(client, spec, DownloadPolicy::default(), on_progress).await
+}
+
+pub(crate) async fn download_verified_file_with_policy<F>(
+    client: &reqwest::Client,
+    spec: &VerifiedDownloadSpec<'_>,
+    policy: DownloadPolicy,
+    on_progress: &mut F,
+) -> Result<NamedTempFile, DownloadFailure>
 where
     F: FnMut(u64, Option<u64>) + Send,
 {
     if !is_valid_sha256_hex(spec.expected_sha256) {
-        return Err("expected_sha256 must be 64 lowercase hex characters".to_string());
+        return Err(DownloadFailure {
+            message: "expected_sha256 must be 64 lowercase hex characters".to_string(),
+            failed_url: Some(spec.primary_url.to_string()),
+            final_substage: DownloadSubstage::Sha256Mismatch,
+            attempts: Vec::new(),
+        });
     }
-    ensure_private_dir(spec.dest_dir)?;
+    if let Err(err) = ensure_private_dir(spec.dest_dir) {
+        return Err(DownloadFailure {
+            message: err,
+            failed_url: Some(spec.primary_url.to_string()),
+            final_substage: DownloadSubstage::Io,
+            attempts: Vec::new(),
+        });
+    }
 
-    let mut urls = vec![spec.primary_url];
+    let mut sources: Vec<(&'static str, &str)> = vec![("p", spec.primary_url)];
     if let Some(fb) = spec.fallback_url {
-        urls.push(fb);
+        sources.push(("f", fb));
     }
 
-    let mut last_err = String::from("no download URLs provided");
-    for (attempt_idx, url) in urls.into_iter().enumerate() {
-        if attempt_idx > 0 {
+    let mut attempts = Vec::with_capacity(sources.len());
+    let mut last_message = String::from("no download URLs provided");
+    let mut last_url = Some(spec.primary_url.to_string());
+    let mut last_substage = DownloadSubstage::Connect;
+
+    for (idx, (label, url)) in sources.into_iter().enumerate() {
+        if idx > 0 {
             on_progress(0, None);
         }
-        match download_single_verified_url(client, url, spec, on_progress).await {
+        match download_single_verified_url(client, url, spec, policy, on_progress).await {
             Ok(file) => return Ok(file),
-            Err(err) => {
-                last_err = err;
+            Err(fail) => {
+                last_message = fail.message;
+                last_url = Some(url.to_string());
+                last_substage = fail.substage;
+                attempts.push(SourceAttemptTelemetry {
+                    label,
+                    substage: fail.substage,
+                    elapsed_ms: fail.elapsed_ms,
+                    received_bytes: fail.received_bytes,
+                    retries: fail.retries,
+                });
             }
         }
     }
-    Err(last_err)
+    Err(DownloadFailure {
+        message: last_message,
+        failed_url: last_url,
+        final_substage: last_substage,
+        attempts,
+    })
+}
+
+struct DownloadTransferState {
+    temp: NamedTempFile,
+    started: Instant,
+    deadline: Instant,
+    written: u64,
+    total_received: u64,
+    expected_total: Option<u64>,
+    strong_etag: Option<String>,
+    if_range_validator: Option<String>,
+    resumes_used: u8,
+}
+
+impl DownloadTransferState {
+    fn new(dest_dir: &Path, total_cap: Duration) -> Result<Self, SingleSourceFailure> {
+        let started = Instant::now();
+        let temp = NamedTempFile::new_in(dest_dir).map_err(|err| SingleSourceFailure {
+            substage: DownloadSubstage::Io,
+            message: format!("failed creating download temp file: {err}"),
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            received_bytes: 0,
+            retries: 0,
+        })?;
+        Ok(Self {
+            temp,
+            started,
+            deadline: started + total_cap,
+            written: 0,
+            total_received: 0,
+            expected_total: None,
+            strong_etag: None,
+            if_range_validator: None,
+            resumes_used: 0,
+        })
+    }
+
+    fn fail(&self, substage: DownloadSubstage, message: impl Into<String>) -> SingleSourceFailure {
+        SingleSourceFailure {
+            substage,
+            message: message.into(),
+            elapsed_ms: self.started.elapsed().as_millis() as u64,
+            received_bytes: self.total_received,
+            retries: self.resumes_used,
+        }
+    }
+
+    fn reset(&mut self, on_progress: &mut impl FnMut(u64, Option<u64>)) -> Result<(), SingleSourceFailure> {
+        reset_temp_file(&mut self.temp).map_err(|(sub, msg)| self.fail(sub, msg))?;
+        self.written = 0;
+        self.expected_total = None;
+        self.strong_etag = None;
+        self.if_range_validator = None;
+        on_progress(0, None);
+        Ok(())
+    }
+
+    fn validate_partial(&self, headers: &reqwest::header::HeaderMap, max_bytes: u64) -> Result<(u64, u64), String> {
+        if has_non_identity_content_encoding(headers) {
+            return Err("206 response carried non-identity Content-Encoding".to_string());
+        }
+        let raw_cr = headers
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| "206 response missing Content-Range header".to_string())?;
+        let (start, end, total) = parse_content_range(raw_cr)?;
+        if start != self.written {
+            return Err(format!("206 Content-Range start ({start}) != written ({})", self.written));
+        }
+        if total > max_bytes {
+            return Err(format!("206 Content-Range total ({total}) exceeds byte cap ({max_bytes})"));
+        }
+        if let Some(exp) = self.expected_total {
+            if exp != total {
+                return Err(format!("206 Content-Range total ({total}) != expected ({exp})"));
+            }
+        }
+        if let (Some(expected_tag), Some(raw_tag)) =
+            (self.strong_etag.as_deref(), headers.get(reqwest::header::ETAG))
+        {
+            let tag_str = raw_tag.to_str().map_err(|_| "206 ETag header not valid UTF-8".to_string())?.trim();
+            if tag_str != expected_tag {
+                return Err("206 ETag mismatch against initial response".to_string());
+            }
+        }
+        Ok((end + 1, total))
+    }
 }
 
 async fn download_single_verified_url<F>(
     client: &reqwest::Client,
     initial_url: &str,
     spec: &VerifiedDownloadSpec<'_>,
+    policy: DownloadPolicy,
     on_progress: &mut F,
-) -> Result<NamedTempFile, String>
+) -> Result<NamedTempFile, SingleSourceFailure>
 where
     F: FnMut(u64, Option<u64>) + Send,
 {
-    let mut current_url =
-        validate_allowed_release_url(initial_url, spec.allow_localhost_http)?;
-    let mut response = None;
+    let mut st = DownloadTransferState::new(spec.dest_dir, policy.source_total_cap)?;
 
-    for hop in 0..=MAX_REDIRECT_HOPS {
-        let resp = client
-            .get(current_url.clone())
-            .send()
-            .await
-            .map_err(|err| format!("download request failed for {current_url}: {err}"))?;
-        let status = resp.status();
-        if status.is_redirection() {
-            if hop >= MAX_REDIRECT_HOPS {
-                return Err(format!("too many redirects downloading {initial_url}"));
+    let final_url_str = 'attempt: loop {
+        let mut current_url = validate_allowed_release_url(initial_url, spec.allow_localhost_http)
+            .map_err(|err| st.fail(DownloadSubstage::Redirect, err))?;
+        let want_range = st.written > 0;
+        let mut response = None;
+
+        for hop in 0..=MAX_REDIRECT_HOPS {
+            let Some(step_budget) = remaining_step_budget(st.deadline, policy.header_timeout) else {
+                return Err(st.fail(DownloadSubstage::TotalTimeout, format!("download total_timeout for {current_url}")));
+            };
+            let mut req = client.get(current_url.clone());
+            if want_range {
+                req = req.header(reqwest::header::RANGE, format!("bytes={}-", st.written));
+                if let Some(ref validator) = st.if_range_validator {
+                    req = req.header(reqwest::header::IF_RANGE, validator.as_str());
+                }
             }
-            let loc = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| "redirect response missing Location header".to_string())?;
-            let resolved = current_url
-                .join(loc)
-                .map_err(|err| format!("invalid redirect Location '{loc}': {err}"))?;
-            current_url =
-                validate_allowed_redirect_url(resolved.as_str(), spec.allow_localhost_http)?;
-            continue;
+            let resp = match tokio::time::timeout(step_budget, req.send()).await {
+                Ok(Ok(resp)) => resp,
+                Ok(Err(err)) => {
+                    if want_range && st.resumes_used < policy.max_resumes_per_source {
+                        st.resumes_used += 1;
+                        continue 'attempt;
+                    }
+                    return Err(st.fail(DownloadSubstage::Connect, format!("download error sending request for {current_url}: {err}")));
+                }
+                Err(_) => {
+                    let hit_total = Instant::now() >= st.deadline;
+                    if !hit_total && want_range && st.resumes_used < policy.max_resumes_per_source {
+                        st.resumes_used += 1;
+                        continue 'attempt;
+                    }
+                    let (sub, tag) = if hit_total {
+                        (DownloadSubstage::TotalTimeout, "total_timeout")
+                    } else {
+                        (DownloadSubstage::HeaderTimeout, "header_timeout")
+                    };
+                    return Err(st.fail(sub, format!("download {tag} for {current_url}")));
+                }
+            };
+            let status = resp.status();
+            if status.is_redirection() {
+                if hop >= MAX_REDIRECT_HOPS {
+                    return Err(st.fail(DownloadSubstage::Redirect, format!("too many redirects downloading {initial_url}")));
+                }
+                let loc = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| st.fail(DownloadSubstage::Redirect, "redirect response missing Location header"))?;
+                let resolved = current_url
+                    .join(loc)
+                    .map_err(|err| st.fail(DownloadSubstage::Redirect, format!("invalid redirect Location '{loc}': {err}")))?;
+                current_url = validate_allowed_redirect_url(resolved.as_str(), spec.allow_localhost_http)
+                    .map_err(|err| st.fail(DownloadSubstage::Redirect, err))?;
+                continue;
+            }
+            response = Some(resp);
+            break;
         }
-        if !status.is_success() {
-            return Err(format!(
-                "download failed for {current_url}: HTTP {}",
-                status.as_u16()
-            ));
-        }
-        response = Some(resp);
-        break;
-    }
 
-    let mut resp = response.ok_or_else(|| "redirect loop exhausted".to_string())?;
-    let content_length = resp.content_length();
-    if let Some(len) = content_length {
-        if len > spec.max_bytes {
-            return Err(format!(
-                "download Content-Length ({len}) exceeds byte cap ({})",
-                spec.max_bytes
-            ));
-        }
-    }
+        let mut resp = response.ok_or_else(|| st.fail(DownloadSubstage::Redirect, "redirect loop exhausted"))?;
+        let status = resp.status();
+        let response_end_exclusive: Option<u64>;
 
-    let mut temp = NamedTempFile::new_in(spec.dest_dir)
-        .map_err(|err| format!("failed creating download temp file: {err}"))?;
-    let mut sha = Sha256::new();
-    let mut sig_stream = match spec.minisign {
-        Some(verifier) => Some(verifier.start_stream()?),
-        None => None,
+        if status == reqwest::StatusCode::OK {
+            let content_len = resp.content_length();
+            if content_len.is_some_and(|len| len > spec.max_bytes) {
+                return Err(st.fail(
+                    DownloadSubstage::SizeCap,
+                    format!("download Content-Length ({}) exceeds byte cap ({})", content_len.unwrap_or(0), spec.max_bytes),
+                ));
+            }
+            if st.written > 0 {
+                reset_temp_file(&mut st.temp).map_err(|(sub, msg)| st.fail(sub, msg))?;
+                st.written = 0;
+                on_progress(0, content_len);
+            }
+            st.expected_total = content_len;
+            st.strong_etag = parse_strong_etag(resp.headers());
+            st.if_range_validator = st.strong_etag.clone().or_else(|| parse_last_modified(resp.headers()));
+            response_end_exclusive = content_len;
+        } else if status == reqwest::StatusCode::PARTIAL_CONTENT && want_range {
+            match st.validate_partial(resp.headers(), spec.max_bytes) {
+                Ok((end_excl, total)) => {
+                    st.expected_total = Some(total);
+                    response_end_exclusive = Some(end_excl);
+                }
+                Err(reason) => {
+                    if reason.contains("byte cap") {
+                        return Err(st.fail(DownloadSubstage::SizeCap, reason));
+                    }
+                    st.reset(on_progress)?;
+                    if st.resumes_used < policy.max_resumes_per_source {
+                        st.resumes_used += 1;
+                        continue 'attempt;
+                    }
+                    return Err(st.fail(DownloadSubstage::StreamRead, format!("download stream_read_failed for {current_url}: {reason}")));
+                }
+            }
+        } else if want_range
+            && matches!(status, reqwest::StatusCode::PRECONDITION_FAILED | reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
+        {
+            st.reset(on_progress)?;
+            if st.resumes_used < policy.max_resumes_per_source {
+                st.resumes_used += 1;
+                continue 'attempt;
+            }
+            return Err(st.fail(DownloadSubstage::HttpStatus(status.as_u16()), format!("download failed for {current_url}: HTTP {}", status.as_u16())));
+        } else {
+            return Err(st.fail(DownloadSubstage::HttpStatus(status.as_u16()), format!("download failed for {current_url}: HTTP {}", status.as_u16())));
+        }
+
+        loop {
+            let Some(step_budget) = remaining_step_budget(st.deadline, policy.idle_read_timeout) else {
+                return Err(st.fail(DownloadSubstage::TotalTimeout, format!("download total_timeout for {current_url}")));
+            };
+            match tokio::time::timeout(step_budget, resp.chunk()).await {
+                Err(_) => {
+                    let hit_total = Instant::now() >= st.deadline;
+                    if !hit_total && st.written > 0 && st.resumes_used < policy.max_resumes_per_source {
+                        st.resumes_used += 1;
+                        continue 'attempt;
+                    }
+                    let (sub, tag) = if hit_total {
+                        (DownloadSubstage::TotalTimeout, "total_timeout")
+                    } else {
+                        (DownloadSubstage::IdleTimeout, "idle_timeout")
+                    };
+                    return Err(st.fail(sub, format!("download {tag} for {current_url}")));
+                }
+                Ok(Err(err)) => {
+                    if st.written > 0 && st.resumes_used < policy.max_resumes_per_source {
+                        st.resumes_used += 1;
+                        continue 'attempt;
+                    }
+                    return Err(st.fail(DownloadSubstage::StreamRead, format!("download stream_read_failed for {current_url}: {err}")));
+                }
+                Ok(Ok(Some(chunk))) => {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    let next_written = st.written.checked_add(chunk.len() as u64)
+                        .ok_or_else(|| st.fail(DownloadSubstage::SizeCap, "download byte counter overflow"))?;
+                    if next_written > spec.max_bytes {
+                        return Err(st.fail(DownloadSubstage::SizeCap, format!("download exceeded byte cap ({})", spec.max_bytes)));
+                    }
+                    if let Some(end_excl) = response_end_exclusive {
+                        if next_written > end_excl {
+                            if want_range && st.resumes_used < policy.max_resumes_per_source {
+                                st.reset(on_progress)?;
+                                st.resumes_used += 1;
+                                continue 'attempt;
+                            }
+                            return Err(st.fail(
+                                DownloadSubstage::StreamRead,
+                                format!("download stream_read_failed for {current_url}: exceeded declared range end ({end_excl})"),
+                            ));
+                        }
+                    }
+                    st.temp.write_all(&chunk)
+                        .map_err(|err| st.fail(DownloadSubstage::Io, format!("failed writing download chunk: {err}")))?;
+                    st.written = next_written;
+                    st.total_received = st.total_received.saturating_add(chunk.len() as u64);
+                    on_progress(st.written, st.expected_total.map(|len| len.max(st.written)));
+                }
+                Ok(Ok(None)) => {
+                    let expected_end = response_end_exclusive.or(st.expected_total);
+                    if let Some(target) = expected_end.filter(|&t| st.written < t) {
+                        if st.written > 0 && st.resumes_used < policy.max_resumes_per_source {
+                            st.resumes_used += 1;
+                            continue 'attempt;
+                        }
+                        return Err(st.fail(
+                            DownloadSubstage::StreamTruncated,
+                            format!("download stream_truncated for {current_url}: wrote {} of {target} bytes", st.written),
+                        ));
+                    }
+                    if let Some(total) = st.expected_total.filter(|&t| st.written < t) {
+                        if st.resumes_used < policy.max_resumes_per_source {
+                            st.resumes_used += 1;
+                            continue 'attempt;
+                        }
+                        return Err(st.fail(
+                            DownloadSubstage::StreamTruncated,
+                            format!("download stream_truncated for {current_url}: wrote {} of {total} bytes", st.written),
+                        ));
+                    }
+                    break 'attempt current_url.to_string();
+                }
+            }
+        }
     };
 
-    let mut written = 0u64;
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|err| format!("stream error downloading {current_url}: {err}"))?
-    {
-        written = written
-            .checked_add(chunk.len() as u64)
-            .ok_or_else(|| "download byte counter overflow".to_string())?;
-        if written > spec.max_bytes {
-            return Err(format!("download exceeded byte cap ({})", spec.max_bytes));
-        }
-        sha.update(&chunk);
-        if let Some(stream) = sig_stream.as_mut() {
-            stream.update(&chunk);
-        }
-        temp.write_all(&chunk)
-            .map_err(|err| format!("failed writing download chunk: {err}"))?;
-        let reported_total = content_length.map(|len| len.max(written));
-        on_progress(written, reported_total);
-    }
-    let temp = tauri::async_runtime::spawn_blocking(move || {
-        temp.as_file()
-            .sync_all()
-            .map_err(|err| format!("failed syncing downloaded file: {err}"))?;
-        Ok::<NamedTempFile, String>(temp)
-    })
+    let elapsed_started = st.started;
+    let total_received = st.total_received;
+    let resumes_used = st.resumes_used;
+    verify_synced_download_file(
+        st.temp,
+        spec.expected_sha256.to_string(),
+        spec.minisign.cloned(),
+        final_url_str,
+    )
     .await
-    .map_err(|err| format!("download sync task failed: {err}"))??;
-
-    let digest = sha.finalize();
-    let mut actual_hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(&mut actual_hex, "{b:02x}");
-    }
-    if actual_hex != spec.expected_sha256 {
-        return Err(format!(
-            "SHA-256 mismatch for {current_url}: expected {}, got {actual_hex}",
-            spec.expected_sha256
-        ));
-    }
-    if let Some(mut stream) = sig_stream {
-        stream
-            .finalize()
-            .map_err(|err| format!("Minisign stream verification failed: {err}"))?;
-    }
-    Ok(temp)
+    .map_err(|(substage, message)| SingleSourceFailure {
+        substage,
+        message,
+        elapsed_ms: elapsed_started.elapsed().as_millis() as u64,
+        received_bytes: total_received,
+        retries: resumes_used,
+    })
 }
 
 /// Fetch a small release metadata or signature file (`manifest*.json`, `.minisig`) while
@@ -1430,56 +1947,83 @@ pub(crate) async fn fetch_small_text(
     max_bytes: usize,
     allow_localhost_http: bool,
 ) -> Result<Vec<u8>, String> {
-    let mut current_url = validate_allowed_release_url(initial_url, allow_localhost_http)?;
-    let mut response = None;
+    fetch_small_text_with_timeout(
+        client,
+        initial_url,
+        max_bytes,
+        allow_localhost_http,
+        SMALL_FETCH_TIMEOUT,
+    )
+    .await
+}
 
-    for hop in 0..=MAX_REDIRECT_HOPS {
-        let resp = client
-            .get(current_url.clone())
-            .send()
-            .await
-            .map_err(|err| format!("failed fetching {current_url}: {err}"))?;
-        let status = resp.status();
-        if status.is_redirection() {
-            if hop >= MAX_REDIRECT_HOPS {
-                return Err(format!("too many redirects fetching {initial_url}"));
+async fn fetch_small_text_with_timeout(
+    client: &reqwest::Client,
+    initial_url: &str,
+    max_bytes: usize,
+    allow_localhost_http: bool,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    tokio::time::timeout(timeout, async move {
+        let mut current_url = validate_allowed_release_url(initial_url, allow_localhost_http)?;
+        let mut response = None;
+
+        for hop in 0..=MAX_REDIRECT_HOPS {
+            let resp = client
+                .get(current_url.clone())
+                .send()
+                .await
+                .map_err(|err| format!("failed fetching {current_url}: {err}"))?;
+            let status = resp.status();
+            if status.is_redirection() {
+                if hop >= MAX_REDIRECT_HOPS {
+                    return Err(format!("too many redirects fetching {initial_url}"));
+                }
+                let loc = resp
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| "redirect response missing Location header".to_string())?;
+                let resolved = current_url
+                    .join(loc)
+                    .map_err(|err| format!("invalid redirect Location '{loc}': {err}"))?;
+                current_url =
+                    validate_allowed_redirect_url(resolved.as_str(), allow_localhost_http)?;
+                continue;
             }
-            let loc = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| "redirect response missing Location header".to_string())?;
-            let resolved = current_url
-                .join(loc)
-                .map_err(|err| format!("invalid redirect Location '{loc}': {err}"))?;
-            current_url = validate_allowed_redirect_url(resolved.as_str(), allow_localhost_http)?;
-            continue;
+            if !status.is_success() {
+                return Err(format!("HTTP {} fetching {current_url}", status.as_u16()));
+            }
+            response = Some(resp);
+            break;
         }
-        if !status.is_success() {
-            return Err(format!("HTTP {} fetching {current_url}", status.as_u16()));
-        }
-        response = Some(resp);
-        break;
-    }
 
-    let mut resp = response.ok_or_else(|| "redirect loop exhausted".to_string())?;
-    if let Some(len) = resp.content_length() {
-        if len > max_bytes as u64 {
-            return Err(format!("response exceeded {max_bytes} bytes: {current_url}"));
+        let mut resp = response.ok_or_else(|| "redirect loop exhausted".to_string())?;
+        if let Some(len) = resp.content_length() {
+            if len > max_bytes as u64 {
+                return Err(format!("response exceeded {max_bytes} bytes: {current_url}"));
+            }
         }
-    }
-    let mut out = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|err| format!("stream error fetching {current_url}: {err}"))?
-    {
-        if out.len() + chunk.len() > max_bytes {
-            return Err(format!("response exceeded {max_bytes} bytes: {current_url}"));
+        let mut out = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|err| format!("stream error fetching {current_url}: {err}"))?
+        {
+            if out.len() + chunk.len() > max_bytes {
+                return Err(format!("response exceeded {max_bytes} bytes: {current_url}"));
+            }
+            out.extend_from_slice(&chunk);
         }
-        out.extend_from_slice(&chunk);
-    }
-    Ok(out)
+        Ok(out)
+    })
+    .await
+    .map_err(|_| {
+        format!(
+            "timed out fetching {initial_url} after {}ms",
+            timeout.as_millis()
+        )
+    })?
 }
 
 pub(crate) fn build_no_redirect_http_client() -> Result<reqwest::Client, String> {
@@ -1490,7 +2034,6 @@ pub(crate) fn build_no_redirect_http_client() -> Result<reqwest::Client, String>
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(120))
         .build()
         .map_err(|err| format!("failed constructing HTTP client: {err}"))
 }
@@ -2653,5 +3196,506 @@ mod tests {
         assert_ne!(unix_open_flags(true), unix_open_flags(false));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    async fn read_http_request_head(sock: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < 8192 {
+            let n = sock.read(&mut tmp).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    }
+
+    fn sha256_bytes_hex(bytes: &[u8]) -> String {
+        let mut h = Sha256::new();
+        h.update(bytes);
+        let mut out = String::with_capacity(64);
+        for b in h.finalize() {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "{b:02x}");
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn download_slow_steady_stream_succeeds_while_stalled_stream_hits_idle_timeout() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let root = make_temp_root("dl-slow-vs-stall");
+        let payload = vec![0x5a_u8; 3072];
+        let expected_sha = sha256_bytes_hex(&payload);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_payload = payload.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let body = server_payload.clone();
+                tokio::spawn(async move {
+                    let req = read_http_request_head(&mut sock).await;
+                    let first = req.lines().next().unwrap_or("");
+                    if first.starts_with("GET /slow ") {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        for chunk in body.chunks(512) {
+                            let _ = sock.write_all(chunk).await;
+                            let _ = sock.flush().await;
+                            tokio::time::sleep(Duration::from_millis(55)).await;
+                        }
+                    } else if first.starts_with("GET /stall ") {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        let _ = sock.write_all(&body[..256]).await;
+                        let _ = sock.flush().await;
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                });
+            }
+        });
+
+        let client = build_no_redirect_http_client().unwrap();
+        let policy = DownloadPolicy {
+            header_timeout: Duration::from_millis(250),
+            idle_read_timeout: Duration::from_millis(140),
+            source_total_cap: Duration::from_secs(3),
+            max_resumes_per_source: 0,
+        };
+
+        // 6 chunks * 55ms = ~330ms (> 2x idle_read_timeout of 140ms) succeeds cleanly.
+        let slow_url = format!("http://{addr}/slow");
+        let file = download_verified_file_with_policy(
+            &client,
+            &VerifiedDownloadSpec {
+                primary_url: &slow_url,
+                fallback_url: None,
+                dest_dir: &root,
+                max_bytes: 1024 * 1024,
+                expected_sha256: &expected_sha,
+                minisign: None,
+                allow_localhost_http: true,
+            },
+            policy,
+            &mut |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(fs::read(file.path()).unwrap(), payload);
+
+        // Stalled stream aborts at idle_read_timeout with structured IdleTimeout telemetry.
+        let stall_url = format!("http://{addr}/stall");
+        let started = Instant::now();
+        let err = download_verified_file_with_policy(
+            &client,
+            &VerifiedDownloadSpec {
+                primary_url: &stall_url,
+                fallback_url: None,
+                dest_dir: &root,
+                max_bytes: 1024 * 1024,
+                expected_sha256: &expected_sha,
+                minisign: None,
+                allow_localhost_http: true,
+            },
+            policy,
+            &mut |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(err.final_substage, DownloadSubstage::IdleTimeout);
+        assert!(!err.is_verification_failure());
+        assert!(err.format_dl_summary().starts_with("p:idle_timeout/"));
+        assert!(err.format_dl_summary().contains("/256B/r0"));
+
+        server.abort();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn download_range_resume_with_if_range_and_minisign_verifies_full_disk_file() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        const K1_PUB: &str = "RWQSEhISEhISEtBKsjJ0K7SrOhNovUYV5ObQIkq3GgFrr4UgozLJd4c3";
+        const SAMPLE_PAYLOAD: &[u8] = b"alook-managed-slot-test-payload";
+        const TARBALL_SIG_K1: &str = "untrusted comment: signature from test key\nRUQSEhISEhISEl5zb6ZB5spyrQUtfAZX/2SE560Z0JSV8nWvnSldWYz3ODen7IUG2NenBb3bb73294TDQBGHdeJDhfEsFBOMswY=\ntrusted comment: timestamp:1798000100\tfile:alook-daemon-0.1.120.tar.gz\tversion:0.1.120\nAn7trrV7dNMr5vKzuEuhbyJxtXLM3RC1dBIMgF9mSsSsvHAqIBz/RYpjUIgE8Gt7TeVF7Run1d8lIDv6Wj22BA==\n";
+
+        let root = make_temp_root("dl-range-minisign");
+        let expected_sha = sha256_bytes_hex(SAMPLE_PAYLOAD);
+        let verifier = PreparedStreamVerifier::new(
+            TARBALL_SIG_K1,
+            &[K1_PUB],
+            Some("alook-daemon-0.1.120.tar.gz"),
+            Some("0.1.120"),
+        )
+        .unwrap();
+
+        let seen_headers = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = Arc::clone(&seen_headers);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            for attempt in 0..3usize {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let req = read_http_request_head(&mut sock).await;
+                seen_clone.lock().unwrap().push(req);
+                let total = SAMPLE_PAYLOAD.len();
+                match attempt {
+                    0 => {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nETag: \"strong-v1\"\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                        );
+                        sock.write_all(hdr.as_bytes()).await.unwrap();
+                        sock.write_all(&SAMPLE_PAYLOAD[..10]).await.unwrap();
+                    }
+                    1 => {
+                        // Sub-range 206 (10..20) forces a second Range resume and tests Content-Range total reporting.
+                        let slice = &SAMPLE_PAYLOAD[10..20];
+                        let hdr = format!(
+                            "HTTP/1.1 206 Partial Content\r\nETag: \"strong-v1\"\r\nContent-Range: bytes 10-19/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            slice.len()
+                        );
+                        sock.write_all(hdr.as_bytes()).await.unwrap();
+                        sock.write_all(slice).await.unwrap();
+                    }
+                    _ => {
+                        let slice = &SAMPLE_PAYLOAD[20..];
+                        let hdr = format!(
+                            "HTTP/1.1 206 Partial Content\r\nETag: \"strong-v1\"\r\nContent-Range: bytes 20-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            total - 1,
+                            slice.len()
+                        );
+                        sock.write_all(hdr.as_bytes()).await.unwrap();
+                        sock.write_all(slice).await.unwrap();
+                    }
+                }
+            }
+        });
+
+        let client = build_no_redirect_http_client().unwrap();
+        let url = format!("http://{addr}/alook-daemon-0.1.120.tar.gz");
+        let mut progress = Vec::<(u64, Option<u64>)>::new();
+        let file = download_verified_file_with_policy(
+            &client,
+            &VerifiedDownloadSpec {
+                primary_url: &url,
+                fallback_url: None,
+                dest_dir: &root,
+                max_bytes: 1024 * 1024,
+                expected_sha256: &expected_sha,
+                minisign: Some(&verifier),
+                allow_localhost_http: true,
+            },
+            DownloadPolicy {
+                header_timeout: Duration::from_secs(2),
+                idle_read_timeout: Duration::from_secs(2),
+                source_total_cap: Duration::from_secs(5),
+                max_resumes_per_source: 3,
+            },
+            &mut |written, total| progress.push((written, total)),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+
+        assert_eq!(fs::read(file.path()).unwrap(), SAMPLE_PAYLOAD);
+        let reqs = seen_headers.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+        let r1 = reqs[1].to_ascii_lowercase();
+        assert!(r1.contains("range: bytes=10-"), "missing Range header: {}", reqs[1]);
+        assert!(r1.contains("if-range: \"strong-v1\""), "missing If-Range header: {}", reqs[1]);
+        let r2 = reqs[2].to_ascii_lowercase();
+        assert!(r2.contains("range: bytes=20-"), "missing 2nd Range header: {}", reqs[2]);
+        // Progress totals during 206 responses MUST use Content-Range total (31), never slice Content-Length (10 or 11).
+        let expected_len = SAMPLE_PAYLOAD.len() as u64;
+        assert!(progress.iter().all(|&(_, total)| total == Some(expected_len)), "unexpected totals: {progress:?}");
+        assert_eq!(progress.last(), Some(&(expected_len, Some(expected_len))));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn download_resets_safely_on_200_412_416_and_invalid_206_responses() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let root = make_temp_root("dl-range-resets");
+        let payload = vec![0x3c_u8; 2048];
+        let expected_sha = sha256_bytes_hex(&payload);
+        let client = build_no_redirect_http_client().unwrap();
+        let policy = DownloadPolicy {
+            header_timeout: Duration::from_secs(2),
+            idle_read_timeout: Duration::from_secs(2),
+            source_total_cap: Duration::from_secs(5),
+            max_resumes_per_source: 3,
+        };
+
+        // 5 scenarios on resume: server ignores Range (200), 412, 416, 206 unknown total (*), 206 non-identity Content-Encoding.
+        let scenarios = [
+            "200_ignore_range",
+            "412_precondition",
+            "416_unsatisfiable",
+            "206_unknown_total",
+            "206_gzip_encoding",
+        ];
+
+        for scenario in scenarios {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let body = payload.clone();
+            let mode = scenario;
+
+            let server = tokio::spawn(async move {
+                let mut req_idx = 0usize;
+                loop {
+                    let Ok((mut sock, _)) = listener.accept().await else { break };
+                    let req = read_http_request_head(&mut sock).await;
+                    let total = body.len();
+                    if req_idx == 0 {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                        );
+                        sock.write_all(hdr.as_bytes()).await.unwrap();
+                        sock.write_all(&body[..512]).await.unwrap();
+                    } else if req_idx == 1 {
+                        assert!(req.to_ascii_lowercase().contains("range: bytes=512-"), "expected Range on {mode}");
+                        match mode {
+                            "200_ignore_range" => {
+                                let hdr = format!(
+                                    "HTTP/1.1 200 OK\r\nETag: \"v2\"\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                                );
+                                sock.write_all(hdr.as_bytes()).await.unwrap();
+                                sock.write_all(&body).await.unwrap();
+                                break;
+                            }
+                            "412_precondition" => {
+                                sock.write_all(b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                            }
+                            "416_unsatisfiable" => {
+                                sock.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                            }
+                            "206_unknown_total" => {
+                                let hdr = format!(
+                                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 512-{}/*\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    total - 1,
+                                    total - 512
+                                );
+                                sock.write_all(hdr.as_bytes()).await.unwrap();
+                            }
+                            "206_gzip_encoding" => {
+                                let hdr = format!(
+                                    "HTTP/1.1 206 Partial Content\r\nContent-Encoding: gzip\r\nContent-Range: bytes 512-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    total - 1,
+                                    total - 512
+                                );
+                                sock.write_all(hdr.as_bytes()).await.unwrap();
+                            }
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        // After 412/416/invalid-206 reset, next request MUST be clean GET from byte 0 (no Range).
+                        assert!(!req.to_ascii_lowercase().contains("\r\nrange:"), "stale Range header on {mode}: {req}");
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n"
+                        );
+                        sock.write_all(hdr.as_bytes()).await.unwrap();
+                        sock.write_all(&body).await.unwrap();
+                        break;
+                    }
+                    req_idx += 1;
+                }
+            });
+
+            let url = format!("http://{addr}/node-v22.24.0.tar.gz");
+            let file = download_verified_file_with_policy(
+                &client,
+                &VerifiedDownloadSpec {
+                    primary_url: &url,
+                    fallback_url: None,
+                    dest_dir: &root,
+                    max_bytes: 1024 * 1024,
+                    expected_sha256: &expected_sha,
+                    minisign: None,
+                    allow_localhost_http: true,
+                },
+                policy,
+                &mut |_, _| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("scenario {scenario} failed: {e}"));
+            server.await.unwrap();
+            assert_eq!(fs::read(file.path()).unwrap(), payload, "payload mismatch on {scenario}");
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn download_rejects_corrupted_resumed_bytes_and_records_dual_source_telemetry() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let root = make_temp_root("dl-corrupt-and-dual-telem");
+        let payload = vec![0x77_u8; 2048];
+        let expected_sha = sha256_bytes_hex(&payload);
+        let client = build_no_redirect_http_client().unwrap();
+        let policy = DownloadPolicy {
+            header_timeout: Duration::from_millis(250),
+            idle_read_timeout: Duration::from_millis(140),
+            source_total_cap: Duration::from_secs(3),
+            max_resumes_per_source: 2,
+        };
+
+        // 1) Corrupted resumed half is caught by post-sync full-file disk SHA-256 verification.
+        let listener1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr1 = listener1.local_addr().unwrap();
+        let body1 = payload.clone();
+        let srv1 = tokio::spawn(async move {
+            for attempt in 0..2usize {
+                let (mut sock, _) = listener1.accept().await.unwrap();
+                let _ = read_http_request_head(&mut sock).await;
+                if attempt == 0 {
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nETag: \"c1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body1.len()
+                    );
+                    sock.write_all(hdr.as_bytes()).await.unwrap();
+                    sock.write_all(&body1[..1024]).await.unwrap();
+                } else {
+                    let mut bad_tail = body1[1024..].to_vec();
+                    bad_tail[0] ^= 0xff;
+                    let hdr = format!(
+                        "HTTP/1.1 206 Partial Content\r\nETag: \"c1\"\r\nContent-Range: bytes 1024-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body1.len() - 1,
+                        body1.len(),
+                        bad_tail.len()
+                    );
+                    sock.write_all(hdr.as_bytes()).await.unwrap();
+                    sock.write_all(&bad_tail).await.unwrap();
+                }
+            }
+        });
+        let corrupt_url = format!("http://{addr1}/corrupt.tar.gz");
+        let corrupt_err = download_verified_file_with_policy(
+            &client,
+            &VerifiedDownloadSpec {
+                primary_url: &corrupt_url,
+                fallback_url: None,
+                dest_dir: &root,
+                max_bytes: 1024 * 1024,
+                expected_sha256: &expected_sha,
+                minisign: None,
+                allow_localhost_http: true,
+            },
+            policy,
+            &mut |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        srv1.await.unwrap();
+        assert_eq!(corrupt_err.final_substage, DownloadSubstage::Sha256Mismatch);
+        assert!(corrupt_err.is_verification_failure());
+
+        // 2) Primary 503 + fallback idle timeout reports both p: and f: entries in format_dl_summary().
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let body2 = payload.clone();
+        let srv2 = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener2.accept().await else { break };
+                let body = body2.clone();
+                tokio::spawn(async move {
+                    let req = read_http_request_head(&mut sock).await;
+                    if req.starts_with("GET /primary.tar.gz ") {
+                        let _ = sock.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    } else {
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = sock.write_all(hdr.as_bytes()).await;
+                        let _ = sock.flush().await;
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                });
+            }
+        });
+        let primary_url = format!("http://{addr2}/primary.tar.gz");
+        let fallback_url = format!("http://{addr2}/fallback.tar.gz");
+        let dual_err = download_verified_file_with_policy(
+            &client,
+            &VerifiedDownloadSpec {
+                primary_url: &primary_url,
+                fallback_url: Some(&fallback_url),
+                dest_dir: &root,
+                max_bytes: 1024 * 1024,
+                expected_sha256: &expected_sha,
+                minisign: None,
+                allow_localhost_http: true,
+            },
+            policy,
+            &mut |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        srv2.abort();
+        assert_eq!(dual_err.final_substage, DownloadSubstage::IdleTimeout);
+        assert_eq!(dual_err.failed_url.as_deref(), Some(fallback_url.as_str()));
+        let summary = dual_err.format_dl_summary();
+        assert!(summary.contains("p:http_503/") && summary.contains(",f:idle_timeout/"), "unexpected summary: {summary}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn fetch_small_text_enforces_whole_call_timeout_on_trickle_stream() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let _ = read_http_request_head(&mut sock).await;
+                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n").await;
+                for _ in 0..50 {
+                    if sock.write_all(b"x").await.is_err() {
+                        break;
+                    }
+                    let _ = sock.flush().await;
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                }
+            }
+        });
+
+        let client = build_no_redirect_http_client().unwrap();
+        let started = Instant::now();
+        let err = fetch_small_text_with_timeout(
+            &client,
+            &format!("http://{addr}/manifest.json"),
+            4096,
+            true,
+            Duration::from_millis(180),
+        )
+        .await
+        .unwrap_err();
+        server.abort();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(err.contains("timed out fetching"), "unexpected err: {err}");
     }
 }
