@@ -30,11 +30,26 @@ function memberAccess(expr: ts.Expression) {
 
 const isFetchName = (name: string) => MEMBER.has(name) || name === "request" || name === "open"
 
-function isWsTarget(expr: ts.Expression, wsAliases: ReadonlySet<string>): boolean {
+function isWsTarget(
+  expr: ts.Expression,
+  aliases: ReadonlyMap<string, string>,
+  wsAliases: ReadonlySet<string>,
+): boolean {
   const n = unwrap(expr)
-  if (ts.isIdentifier(n)) return n.text === WS_CTOR || wsAliases.has(n.text)
+  if (ts.isIdentifier(n)) return n.text === WS_CTOR || wsAliases.has(n.text) || aliases.get(n.text) === WS_CTOR
+  if (ts.isCallExpression(n)) {
+    const m = memberAccess(unwrap(n.expression))
+    return m?.name === "bind" ? isWsTarget(m.recv, aliases, wsAliases) : false
+  }
   const m = memberAccess(n)
   return Boolean(m && m.name === WS_CTOR)
+}
+
+function isReflectRef(expr: ts.Expression): boolean {
+  const n = unwrap(expr)
+  if (ts.isIdentifier(n)) return n.text === "Reflect"
+  const m = memberAccess(n)
+  return Boolean(m && m.name === "Reflect")
 }
 
 function directFetchTarget(expr: ts.Expression, aliases: ReadonlyMap<string, string>): string | null {
@@ -155,7 +170,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
         continue
       }
       if (!ts.isIdentifier(el.name)) continue
-      if (el.initializer && isWsTarget(el.initializer, wsAliases)) {
+      if (el.initializer && isWsTarget(el.initializer, aliases, wsAliases)) {
         wsAliases.add(el.name.text)
         continue
       }
@@ -176,7 +191,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
       else if (ts.isIdentifier(n.name) && n.initializer) {
         const init = unwrap(n.initializer)
         const target = directFetchTarget(init, aliases)
-        if (isWsTarget(init, wsAliases)) wsAliases.add(n.name.text)
+        if (isWsTarget(init, aliases, wsAliases)) wsAliases.add(n.name.text)
         else if (target) aliases.set(n.name.text, target)
         else if (ts.isVariableDeclaration(n)) {
           if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
@@ -249,7 +264,23 @@ export function scanFileCommunityFetches(file: string, source: string) {
 
   const sites: Array<{ file: string; line: number; callee: string; urlSample: string; kind: "fetch" | "ws" }> = []
   const visit = (n: ts.Node) => {
-    if (ts.isNewExpression(n) && isWsTarget(n.expression, wsAliases)) {
+    if (ts.isClassLike(n) && n.heritageClauses) {
+      for (const h of n.heritageClauses) {
+        if (h.token !== ts.SyntaxKind.ExtendsKeyword) continue
+        for (const t of h.types) {
+          if (isWsTarget(t.expression, aliases, wsAliases)) {
+            sites.push({
+              file,
+              line: lineOf(sf, t),
+              callee: `extends ${t.expression.getText()}`,
+              urlSample: "WebSocket",
+              kind: "ws",
+            })
+          }
+        }
+      }
+    }
+    if (ts.isNewExpression(n) && isWsTarget(n.expression, aliases, wsAliases)) {
       sites.push({
         file, line: lineOf(sf, n), callee: `new ${n.expression.getText()}`, urlSample: "WebSocket", kind: "ws",
       })
@@ -257,8 +288,8 @@ export function scanFileCommunityFetches(file: string, source: string) {
     if (ts.isCallExpression(n)) {
       const u = unwrap(n.expression)
       const rc = memberAccess(u)
-      if (rc?.name === "construct" && ts.isIdentifier(rc.recv) && rc.recv.text === "Reflect"
-        && n.arguments[0] && isWsTarget(n.arguments[0], wsAliases)) {
+      if (rc?.name === "construct" && isReflectRef(rc.recv)
+        && n.arguments[0] && isWsTarget(n.arguments[0], aliases, wsAliases)) {
         sites.push({ file, line: lineOf(sf, n), callee: "Reflect.construct", urlSample: "WebSocket", kind: "ws" })
       }
       const m = extractUrlArgs(n, aliases, helpers)

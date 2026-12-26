@@ -11,13 +11,11 @@ import {
 import {
   COMMUNITY_BROWSER_EVENT_BATCH_ENVELOPE_BYTES,
   COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES,
-  isCommunityBrowserEventBatchCandidate,
-  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
-} from "./ws-frame-guards"
-import {
   COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
   COMMUNITY_CONTRACT_VERSION,
   communityBrowserEventBatchType,
+  isCommunityBrowserEventBatchCandidate,
+  MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   type CommunityContract,
 } from "./contract"
 

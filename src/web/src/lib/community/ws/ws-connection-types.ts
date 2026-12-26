@@ -1,4 +1,4 @@
-export { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED } from "@alook/shared/community-ws-frame"
+export { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED } from "@alook/shared/community-contract"
 
 export type CommunityWsSubscription = {
   channelId?: string

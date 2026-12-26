@@ -1,9 +1,13 @@
 "use client"
 import { useCallback, useEffect, useRef } from "react"
-import { createAlookStream, type AlookStreamMessageListener, type AlookStreamPhase } from "@alook/sdk/stream"
-import { cookieAuth, createAlookTransport } from "@alook/sdk/transport"
+import {
+  ALOOK_STREAM_DEFAULTS,
+  createWebWsController,
+  type AlookStreamPhase,
+} from "@alook/sdk/internal/web-ws"
 import type { CommunityWsEvent } from "@alook/shared"
-import type { CommunityContract } from "@alook/shared/community-contract"
+import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "@alook/shared/community-contract"
+import { webSdk } from "@/lib/alook-sdk"
 import { authClient } from "@/lib/auth-client"
 import { requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
@@ -31,14 +35,13 @@ import {
 } from "./use-user-ws-helpers"
 
 const useLocalServices = isLocalServiceEnvironment()
-const wsTokenTransport = createAlookTransport({ baseUrl: "", auth: cookieAuth() })
 
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
-export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = 2_500
+export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = ALOOK_STREAM_DEFAULTS.validationTimeoutMs
 export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
-export const WS_ROOM_RENEW_INTERVAL_MS = 10 * 60 * 1000
+export const WS_ROOM_RENEW_INTERVAL_MS = ALOOK_STREAM_DEFAULTS.roomRenewIntervalMs
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
 
@@ -102,31 +105,29 @@ function createUserWsController(
         : "reconnecting"
   )
 
-  const stream = createAlookStream({
-    transport: wsTokenTransport,
-    communityContract: initialOptions?.communityContract,
+  const stream = createWebWsController({
+    transport: webSdk.transport,
+    getCommunityContract: () => currentOptions?.communityContract ?? COMMUNITY_CONTRACT_VERSION,
     clientKind: resolveUserWsClientKind,
     tokenTimeoutMs: WS_TOKEN_TIMEOUT_MS,
     connectTimeoutMs: WS_CONNECTION_VALIDATION_TIMEOUT_MS,
-    validationTimeoutMs: WS_FOREGROUND_VALIDATION_TIMEOUT_MS,
     reconnectInitMs: WS_RECONNECT_INIT,
     reconnectMaxMs: WS_RECONNECT_MAX,
-    roomRenewIntervalMs: WS_ROOM_RENEW_INTERVAL_MS,
     isPaused: () => isBackground() || frozen,
     isOffline,
     isActive: () => isCurrentWsAccount(viewerUserId),
     stopOnCredentialError: () => viewerUserId !== undefined,
     resolveInactivePhase: () => resolveInactivePhase(),
-    resolveCredentials: ({ hasAuthenticatedBefore, rejectedCredentialId }) => {
+    resolveCredentials: ({ hasAuthenticatedBefore, rejectedSessionTag }) => {
       const currentSession = currentSdkWsSession(viewerUserId)
       const canReuse = hasAuthenticatedBefore
         || !useLocalServices
         || Number(window.location.port) === resolveLocalDefaultWsPort(useLocalServices)
-      if (!canReuse || !currentSession || currentSession.session.id === rejectedCredentialId) return undefined
+      if (!canReuse || !currentSession || currentSession.session.id === rejectedSessionTag) return undefined
       return {
         userId: currentSession.user.id,
         token: currentSession.session.token,
-        credentialId: currentSession.session.id,
+        sessionTag: currentSession.session.id,
       }
     },
     acceptCredentials: (creds) => {
@@ -141,7 +142,14 @@ function createUserWsController(
         : websocketUrl("user", { local: false, origin: location.origin })
       return `${wsBaseUrl}?userId=${creds.userId}`
     },
-    getOnMessage: () => onMessageRef.current as AlookStreamMessageListener,
+    onMessage: (msg, assertCurrent, contract) => {
+      const callback = onMessageRef.current
+      const assertLatest = assertCurrent && (() => {
+        assertCurrent()
+        if (callback !== onMessageRef.current) throw new DOMException("Retired WebSocket admission", "AbortError")
+      })
+      return callback(msg as WsMessageIncoming, assertLatest, contract)
+    },
     onPhaseChange: (phase) => {
       runLifecycleCallback("connection-state", () => currentOptions?.onConnectionStateChange?.(phase))
     },
@@ -154,8 +162,7 @@ function createUserWsController(
       } else {
         runLifecycleCallback("initial-authenticated", currentOptions?.onInitialAuthenticated)
       }
-      if (!stream.isAuthenticated()) return
-      activityReporter?.onAuthenticated()
+      if (stream.isAuthenticated()) activityReporter?.onAuthenticated()
     },
     onValidated: ({ reconnectDurationMs }) => {
       reconcileOnlineManager()
@@ -163,16 +170,12 @@ function createUserWsController(
         runLifecycleCallback("reconnect", () => currentOptions?.onReconnect?.({ reconnectDurationMs }))
       }
     },
-    onDisconnect: () => {
-      activityReporter?.onSocketClosed()
-      runLifecycleCallback("disconnect", currentOptions?.onDisconnect)
-    },
-    onClose: ({ code, wasAuthenticated }) => {
+    onDisconnect: () => runLifecycleCallback("disconnect", currentOptions?.onDisconnect),
+    onSocketClosed: () => activityReporter?.onSocketClosed(),
+    onClose: ({ code }) => {
       if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`)
-      if (wasAuthenticated) activityReporter?.onSocketClosed()
     },
     onCredentialRejected: () => {
-      activityReporter?.onSocketClosed()
       if (viewerUserId === undefined || refetchUsed) return
       refetchUsed = true
       void authClient.$store.atoms.session.get().refetch({ query: { disableCookieCache: true } }).catch(() => {
@@ -181,7 +184,21 @@ function createUserWsController(
     },
     onContractMismatch: (peerVersion) => requestBusinessSchemaUpdate(peerVersion),
     onDroppedFrame: ({ reason, frame, byteCount }) => reportDroppedFrame(reason, frame, byteCount),
-    onConnectAttemptStart: ({ generation, isReconnect }) => connectTelemetry.start(generation, isReconnect),
+    onError: (err, ctx) => {
+      if (ctx.phase === "token") {
+        if (ctx.status !== undefined) console.warn("[ws] token fetch failed:", ctx.status)
+        else console.warn("[ws] token fetch error:", err)
+      } else if (ctx.phase === "socket") {
+        console.warn("[ws] WebSocket creation failed:", err)
+      } else if (ctx.phase === "listener") {
+        if (ctx.async) reportDroppedFrame("invalid-payload", ctx.frame)
+        else console.warn("[ws] message callback threw", { type: ctx.eventType ?? "unknown" })
+      }
+    },
+    onConnectAttemptStart: ({ generation, isReconnect }) => {
+      suspendedAt = null
+      connectTelemetry.start(generation, isReconnect)
+    },
     onConnectAttemptFinish: ({ generation, outcome, errorCode }) =>
       connectTelemetry.finish(generation, outcome, errorCode),
     onConnectAttemptClear: () => connectTelemetry.clear(),
@@ -192,7 +209,6 @@ function createUserWsController(
   const suspendConnection = (retireSocket: boolean) => {
     connectionValidationNeeded = true
     suspendedAt ??= Date.now()
-    if (retireSocket) activityReporter?.onSocketClosed()
     stream.pause({ retireSocket, phase: "suspended" })
   }
 
@@ -258,13 +274,11 @@ function createUserWsController(
     if (next.isAwaitingAuth) return
 
     connectionValidationNeeded = false
-    activityReporter?.onSocketClosed()
     stream.reconnect({ resetBackoff: isLongSuspend })
   }
 
   const syncOptions = (next: UseUserWsOptions | undefined) => {
     currentOptions = next
-    stream.setOptions({ communityContract: next?.communityContract })
   }
 
   const syncViewer = (nextViewerUserId: string | null | undefined) => {
@@ -274,7 +288,7 @@ function createUserWsController(
       refetchUsed = false
       wsPort = resolveLocalDefaultWsPort()
       suspendedAt = null
-      stream.reset()
+      stream.resetAccount()
     }
     if (!nextViewerUserId) return
     return authClient.$store.atoms.session.listen((current, previous) => {
@@ -286,13 +300,12 @@ function createUserWsController(
       if (sameOwner && !changed) return
       if (sameOwner) {
         refetchUsed = false
-        stream.resetCredentialState()
+        stream.resetCredentials()
         const s = stream.getStatus()
         if (!previousSession && (s.hasActiveSocket || s.hasPendingToken)) return
       } else {
-        stream.resetCredentialState({ stopped: true })
+        stream.resetCredentials({ stopped: true })
       }
-      activityReporter?.onSocketClosed()
       stream.invalidateAndRetire(true)
       if (sameOwner) stream.start()
     })
@@ -311,7 +324,11 @@ function createUserWsController(
     const reporter = createDesktopWsActivityReporter({
       clientKind: resolveUserWsClientKind(),
       initialBackground: isBackground(),
-      getAuthenticatedSocket: () => (stream.isAuthenticated() ? { send: (data) => { stream.send(data) } } : null),
+      getAuthenticatedSocket: () => (
+        stream.isAuthenticated()
+          ? { send: (data) => { if (typeof data === "string") stream.sendRaw(data) } }
+          : null
+      ),
     })
     activityReporter = reporter
     const unlistenNative = listenNativeWindowLifecycle({
@@ -326,16 +343,12 @@ function createUserWsController(
         requestForegroundRecovery("resume", true)
       },
     })
-    if (!isConnectionPaused()) suspendedAt = null
     stream.start()
 
     const onVisibilityChange = () => {
       reporter.setBackground(isBackground())
-      if (isBackground()) {
-        suspendConnection(false)
-        return
-      }
-      requestForegroundRecovery("visibility", false)
+      if (isBackground()) suspendConnection(false)
+      else requestForegroundRecovery("visibility", false)
     }
     const onFreeze = () => {
       frozen = true
@@ -348,37 +361,30 @@ function createUserWsController(
       requestForegroundRecovery("pageshow", Boolean(persisted))
     }
     const onWindowFocus = (event: Event) => {
-      if (event.target !== window) return
-      requestForegroundRecovery("focus", true)
+      if (event.target === window) requestForegroundRecovery("focus", true)
     }
     const onOnline = () => {
       if (tryRecoverFromOfflineEdge() || isConnectionPaused() || stream.getStatus().hasPendingToken) return
-      if (stream.isAuthenticated()) {
-        reconcileOnlineManager()
-        stream.validateConnection()
-      }
+      if (!stream.isAuthenticated()) return
+      reconcileOnlineManager()
+      stream.validateConnection()
     }
-    const onOffline = () => suspendForOffline()
-    const docListeners: ReadonlyArray<readonly [string, EventListener]> = [
-      ["visibilitychange", onVisibilityChange],
-      ["freeze", onFreeze],
-      ["resume", onResume],
-    ]
-    const winListeners: ReadonlyArray<readonly [string, EventListener]> = [
-      ["pageshow", onPageShow],
-      ["focus", onWindowFocus],
-      ["online", onOnline],
-      ["offline", onOffline],
-    ]
-    const toggleListeners = (op: "addEventListener" | "removeEventListener") => {
-      if (typeof document !== "undefined") {
-        for (const [type, listener] of docListeners) document[op](type, listener)
-      }
-      if (typeof window !== "undefined") {
-        for (const [type, listener] of winListeners) window[op](type, listener)
-      }
+    const toggle = (op: "addEventListener" | "removeEventListener") => {
+      const docEvents: ReadonlyArray<readonly [string, EventListener]> = [
+        ["visibilitychange", onVisibilityChange],
+        ["freeze", onFreeze],
+        ["resume", onResume],
+      ]
+      const winEvents: ReadonlyArray<readonly [string, EventListener]> = [
+        ["pageshow", onPageShow],
+        ["focus", onWindowFocus],
+        ["online", onOnline],
+        ["offline", suspendForOffline],
+      ]
+      if (typeof document !== "undefined") for (const [t, fn] of docEvents) document[op](t, fn)
+      if (typeof window !== "undefined") for (const [t, fn] of winEvents) window[op](t, fn)
     }
-    toggleListeners("addEventListener")
+    toggle("addEventListener")
 
     sentinelInterval = setInterval(() => {
       const now = Date.now()
@@ -395,17 +401,11 @@ function createUserWsController(
       unlistenNative()
       nativeSuspended = false
       suspendedAt = null
-      toggleListeners("removeEventListener")
-      if (sentinelInterval !== null) {
-        clearInterval(sentinelInterval)
-        sentinelInterval = null
-      }
+      toggle("removeEventListener")
+      if (sentinelInterval !== null) clearInterval(sentinelInterval)
+      sentinelInterval = null
       stream.close()
     }
-  }
-
-  const send = (msg: object) => {
-    stream.send(msg)
   }
 
   const reconnectNow = () => {
@@ -413,16 +413,15 @@ function createUserWsController(
     consumeOfflineRecoveryEdge()
     if (isOffline()) {
       connectionValidationNeeded = true
-      stream.resetCredentialState({ keepRejected: true })
+      stream.resetCredentials({ keepRejected: true })
       stream.pause({ markDisconnected: true, phase: resolveInactivePhase("offline") })
       return
     }
     if (!isBackground() && !frozen) connectionValidationNeeded = false
-    activityReporter?.onSocketClosed()
     stream.reconnect({ keepRejectedCredential: true })
   }
 
-  return { syncOptions, syncViewer, mountLifecycle, send, reconnectNow }
+  return { syncOptions, syncViewer, mountLifecycle, send: stream.send, reconnectNow }
 }
 
 export function useUserWs(

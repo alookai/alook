@@ -3,12 +3,12 @@ import { MachineAccountsErrorSchema, MachineAccountsEventSchema, MachineAccounts
 import { BotDaemonImProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
 import { DaemonUpdateStatusCodeSchema, DaemonUpdateStatusPhaseSchema } from "../contracts/machine-update-contract"
 import { z } from "zod"
-import { COMMUNITY_CONTRACT_VERSION } from "./contract"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
+  COMMUNITY_CONTRACT_VERSION,
   isCommunityEventCandidate,
   type CommunityBrowserEventFailureReason,
-} from "./ws-frame-guards"
+} from "./contract"
 import { CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
 import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
