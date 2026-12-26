@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.124",
+    "date": "2026-12-26",
+    "summary": "Desktop Runtime Resilience, Windows Startup Fix, Native Dashboards & Mobile Polish",
+    "highlightCount": 4
+  },
+  {
     "version": "v0.1.123",
     "date": "2026-12-26",
     "summary": "Bot Side Chats, Personal Themes & Complete Workbench Cleanup",

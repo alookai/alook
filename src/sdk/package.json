@@ -1,6 +1,6 @@
 {
   "name": "@alook/sdk",
-  "version": "0.1.123",
+  "version": "0.1.124",
   "type": "module",
   "private": true,
   "sideEffects": false,
