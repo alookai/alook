@@ -2476,7 +2476,10 @@ html[data-community-shell-active] .alook-tn [data-slot="community-settings-chann
     [data-channel-header-icon],
     [data-testid^="community-reaction-chip-"],
     [data-testid^="community-forum-tag-chip-"]
-  ),
+  ) {
+    transition: none;
+  }
+
   .alook-tn :is(
     [data-slot="dropdown-menu-item"],
     [data-slot="dropdown-menu-checkbox-item"],
