@@ -920,24 +920,20 @@ describe("pages & public-pages routes", () => {
     q.communityPage.createPage.mockImplementationOnce(async (_db: unknown, row: unknown) => row)
 
     const createRes = await reqPage("", {
-      method: "POST",
-      headers: makeBotHeaders({ "Content-Type": "application/json" }),
+      method: "POST", headers: makeBotHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ archiveAttachmentId: "att_d1", type: "dashboard", title: "KPI Pulse" }),
     })
     expect(createRes.status).toBe(201)
     const created = (await createRes.json()) as { id: string; type: string; excerpt?: string }
-    expect(created).toMatchObject({ type: "dashboard" })
+    expect(created.type).toBe("dashboard")
     expect(created.excerpt).toContain("MRR:")
 
-    q.communityPage.getReadableResource.mockResolvedValue(
-      makePageRecord({ id: created.id, type: "dashboard", title: "KPI Pulse" }),
-    )
+    q.communityPage.getReadableResource.mockResolvedValue(makePageRecord({ id: created.id, type: "dashboard", title: "KPI Pulse" }))
     const readRes = await reqPage(`/${created.id}/doc`, { headers: makeHumanHeaders() })
     expect(readRes.status).toBe(200)
     const readBody = (await readRes.json()) as { type: string; etag: string; doc?: unknown }
     expect(readBody.type).toBe("dashboard")
     expect(readBody.doc).toBeUndefined()
-
     const putDoc = (body: Record<string, unknown>) => reqPage(`/${created.id}/doc`, {
       method: "PUT", headers: makeHumanHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(body),
     })
@@ -951,16 +947,15 @@ describe("pages & public-pages routes", () => {
     q.communityPage.getReadablePage.mockResolvedValue(dashPage)
     q.communityPage.getReadableResource.mockResolvedValue(dashPage)
     mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
-
     expect((await reqPage("/page_dash_guard/cover", { headers: makeHumanHeaders() })).status).toBe(404)
     const imgInit = (method: "PUT" | "POST", headers: Record<string, string>) =>
       ({ method, headers: { ...headers, "Content-Type": "image/png" }, body: PNG_1X1 })
     expect((await reqPage("/page_dash_guard/cover", imgInit("PUT", makeBotHeaders()))).status).toBe(400)
     expect((await reqPage("/page_dash_guard/assets", imgInit("POST", makeHumanHeaders()))).status).toBe(400)
-    expect((await reqPage("/page_dash_guard/doc", {
-      method: "PUT",
-      headers: makeHumanHeaders({ "Content-Type": "application/json" }),
+    const themePut = await reqPage("/page_dash_guard/doc", {
+      method: "PUT", headers: makeHumanHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ markdown: "{}", ifMatch: "v1", themeCss: "body{}" }),
-    })).status).toBe(400)
+    })
+    expect(themePut.status).toBe(400)
   })
 })

@@ -875,8 +875,7 @@ describe("GET /p/:token public share route", () => {
     const { revCols, json } = dashSample()
     const { env } = setupDashPublic(json, "dash_etag_1", "2026-12-20T00:00:00.000Z")
     mocks.getPageState.mockResolvedValue({
-      version: 4,
-      updatedAt: "2026-12-26T05:00:00.000Z",
+      version: 4, updatedAt: "2026-12-26T05:00:00.000Z",
       stateJson: JSON.stringify({
         asOf: "2026-12-26",
         datasets: { rev: { columns: revCols, rows: [["Feb", 9500, 10000]], sources: [{ label: "Stripe", url: "https://stripe.com" }] } },
@@ -887,8 +886,7 @@ describe("GET /p/:token public share route", () => {
     expect(res.headers.get("etag")).toBe('"dash_etag_1:v4"')
     expect(res.headers.get("referrer-policy")).toBe("no-referrer")
     expect(res.headers.get("content-security-policy")).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; "
-        + "base-uri 'none'; form-action 'none'",
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     )
     const html = await res.text()
     expect(html).not.toContain("<script")
@@ -897,13 +895,12 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain("https://stripe.com")
   })
 
-  it("returns 304 on composite ETag and caps SSR progress bars, table rows, and total cells", async () => {
+  it("returns 304 on composite ETag and caps SSR progress bars, table rows, cells, and HTML size", async () => {
     const { env, getSpy } = setupDashPublic(dashSample().json, "dash_etag_2", "2026-12-20T00:00:00.000Z")
     mocks.getPageState.mockResolvedValue({ version: 4, updatedAt: "2026-12-26T05:00:00.000Z", stateJson: "{}" })
     const notMod = await app.request(`https://alook.page/p/${validToken}`, { headers: { "If-None-Match": '"dash_etag_2:v4"' } }, env)
     expect(notMod.status).toBe(304)
     expect(getSpy).not.toHaveBeenCalled()
-
     const cols = Array.from({ length: 20 }, (_, i) => ({ key: `c${i}`, label: `C${i}`, type: i === 0 ? "text" : "number" }))
     const rows = Array.from({ length: 150 }, (_, r) => [`r${r}`, ...Array.from({ length: 19 }, () => r)])
     const bigDash = JSON.stringify({
@@ -918,6 +915,20 @@ describe("GET /p/:token public share route", () => {
     const html = await (await app.request(`https://alook.page/p/${validToken}`, {}, bigEnv)).text()
     expect(html.match(/class="dash-bar-row"/g)?.length ?? 0).toBe(24)
     expect(html.match(/<td\b/g)?.length ?? 0).toBeLessThanOrEqual(4_005)
+    expect(html).toContain("Table truncated to fit display limit")
+    const denseDash = JSON.stringify({
+      datasets: {
+        dense: {
+          columns: Array.from({ length: 25 }, (_, i) => ({ key: `c${i}`, label: `C${i}` })),
+          rows: Array.from({ length: 50 }, () => Array.from({ length: 25 }, () => "x".repeat(900))),
+        },
+      },
+      widgets: Array.from({ length: 4 }, (_, i) => ({ id: `t${i}`, type: "table", dataset: "dense" })),
+    })
+    const denseEnv = setupDashPublic(denseDash, "dash_dense_1", "2026-12-26T00:00:00.000Z").env
+    const denseHtml = await (await app.request(`https://alook.page/p/${validToken}`, {}, denseEnv)).text()
+    expect(denseHtml.length).toBeLessThanOrEqual(512 * 1024)
+    expect(denseHtml).toContain("Dashboard output truncated to fit public view.")
   })
 
   it("ignores stale liveState on public dashboard, escapes XSS, and rejects javascript: URLs", async () => {
@@ -929,8 +940,7 @@ describe("GET /p/:token public share route", () => {
     })
     const { env } = setupDashPublic(xssDash, "dash_xss_1", "2026-12-26T10:00:00.000Z", 'Dash "<script>"')
     mocks.getPageState.mockResolvedValue({
-      version: 2,
-      updatedAt: "2026-12-25T00:00:00.000Z",
+      version: 2, updatedAt: "2026-12-25T00:00:00.000Z",
       stateJson: JSON.stringify({ datasets: { d: { columns: cols, rows: [["stale", 9999]] } } }),
     })
     const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
@@ -941,7 +951,6 @@ describe("GET /p/:token public share route", () => {
     expect(html).not.toContain("<script>bad()</script>")
     expect(html).not.toContain("<img src=x")
     expect(html).toContain("<span>PlainSource</span>")
-
     const badUrlDash = JSON.stringify({
       datasets: { d: { columns: [{ key: "k", label: "K" }], rows: [["x"]], sources: [{ label: "Bad", url: "javascript:alert(1)" }] } },
       widgets: [{ id: "t1", type: "table", dataset: "d" }],

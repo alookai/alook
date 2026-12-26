@@ -562,15 +562,9 @@ describe("community/messages core, channel messages, batch, and forward routes",
   })
 
   it("stamps precomputed KPI excerpt from R2 head onto dashboard alook_page embeds", async () => {
-    q.communityPage.getHouseholdResource.mockResolvedValueOnce({
-      id: "page_dash_embed",
-      type: "dashboard",
-      title: "Revenue Pulse",
-    })
+    q.communityPage.getHouseholdResource.mockResolvedValueOnce({ id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse" })
     const head = vi.fn(async (key: string) =>
-      key === "docs/page_dash_embed/content.md"
-        ? { etag: "etag_1", customMetadata: { excerpt: "MRR: $12.5K ▲+25.0%" } }
-        : null,
+      key === "docs/page_dash_embed/content.md" ? { etag: "etag_1", customMetadata: { excerpt: "MRR: $12.5K ▲+25.0%" } } : null,
     )
     const prepared = await preparePagePublication({} as never, "bot_1", "page_dash_embed", {
       COMMUNITY_MEDIA: { head } as unknown as R2Bucket,
@@ -578,14 +572,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
     expect(prepared.ok).toBe(true)
     if (!prepared.ok) return
     expect(head).toHaveBeenCalledWith("docs/page_dash_embed/content.md")
-    expect(JSON.parse(prepared.embeds)).toEqual([
-      {
-        kind: "alook_page",
-        id: "page_dash_embed",
-        type: "dashboard",
-        title: "Revenue Pulse",
-        excerpt: "MRR: $12.5K ▲+25.0%",
-      },
-    ])
+    expect(JSON.parse(prepared.embeds)).toEqual([{
+      kind: "alook_page", id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse", excerpt: "MRR: $12.5K ▲+25.0%",
+    }])
   })
 })

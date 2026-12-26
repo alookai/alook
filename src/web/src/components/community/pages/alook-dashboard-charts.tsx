@@ -57,14 +57,17 @@ export function DashboardProvenance({ sources, asOf }: { sources?: readonly Dash
 function PieDonutChart({ data }: { data: ComputedChartData }) {
   const { slices, total, config } = useMemo(() => {
     const vals = data.series[0]?.values ?? []
-    const items = data.categories.map((name, i) => ({
-      key: `p${i}`, name, value: Math.max(0, vals[i] ?? 0), fill: colorAt(i), color: colorAt(i),
-    }))
+    const items = data.categories.map((name, i) => {
+      const raw = vals[i] ?? 0
+      const value = Number.isFinite(raw) && raw > 0 ? raw : 0
+      return { key: `p${i}`, name, value, fill: colorAt(i) }
+    })
     let sum = 0
     for (const s of items) sum += s.value
+    const safeTotal = Number.isFinite(sum) ? sum : 0
     const cfg: ChartConfig = {}
-    for (const s of items) cfg[s.key] = { label: s.name, color: s.color }
-    return { slices: items, total: sum, config: cfg }
+    for (const s of items) cfg[s.key] = { label: s.name, color: s.fill }
+    return { slices: items, total: safeTotal, config: cfg }
   }, [data])
   const fmt = (v: number) => formatDashboardValue(v, { ...data.format, compact: true })
   return (
@@ -91,18 +94,22 @@ function PieDonutChart({ data }: { data: ComputedChartData }) {
         </PieChart>
       </ChartContainer>
       <ul className="grid w-full min-w-0 flex-1 gap-2.5">
-        {slices.map((s) => (
-          <li key={s.key} className="flex min-w-0 items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.color }} aria-hidden="true" />
-              <span className="truncate font-medium text-foreground">{s.name}</span>
-            </span>
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
-              <span className="text-foreground">{fmt(s.value)}</span>
-              <span> · {total > 0 ? Math.round((s.value / total) * 100) : 0}%</span>
-            </span>
-          </li>
-        ))}
+        {slices.map((s) => {
+          const rawPct = total > 0 ? (s.value / total) * 100 : 0
+          const pct = Number.isFinite(rawPct) ? Math.round(rawPct) : 0
+          return (
+            <li key={s.key} className="flex min-w-0 items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.fill }} aria-hidden="true" />
+                <span className="truncate font-medium text-foreground">{s.name}</span>
+              </span>
+              <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                <span className="text-foreground">{fmt(s.value)}</span>
+                <span> · {pct}%</span>
+              </span>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -129,9 +136,7 @@ export function DashboardChartBody({ widget, data }: { widget: DashboardChartWid
 
   const fmtTick = (v: unknown) => formatDashboardValue(Number(v), { ...data.format, compact: true })
   const tooltip = (
-    <ChartTooltip
-      content={<ChartTooltipContent formatter={(v, n) => tooltipRow(String(config[String(n)]?.label ?? n), fmtTick(v))} />}
-    />
+    <ChartTooltip content={<ChartTooltipContent formatter={(v, n) => tooltipRow(String(config[String(n)]?.label ?? n), fmtTick(v))} />} />
   )
   const axes = (yWidth = 48) => (
     <>
@@ -143,8 +148,7 @@ export function DashboardChartBody({ widget, data }: { widget: DashboardChartWid
   )
   const lineProps = (safe: string, color: string) => ({
     type: "monotone" as const, dataKey: safe, stroke: color, strokeWidth: 2.25,
-    dot: { r: 3.5, fill: color, stroke: "var(--tn-surface)", strokeWidth: 1.5 },
-    activeDot: { r: 5 }, isAnimationActive: false,
+    dot: { r: 3.5, fill: color, stroke: "var(--tn-surface)", strokeWidth: 1.5 }, activeDot: { r: 5 }, isAnimationActive: false,
   })
   const margin = { top: 8, right: 10, left: 0, bottom: 0 }
 

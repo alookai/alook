@@ -18,11 +18,7 @@ const q = vi.hoisted(() => ({
 vi.mock("../../src/db/exports", () => ({ queries: q }));
 
 import {
-  resolveDocAccess,
-  resolvePageCreatorBot,
-  resolvePageInteractiveAccess,
-  writeDocToR2,
-  type DocStorageBucket,
+  resolveDocAccess, resolvePageCreatorBot, resolvePageInteractiveAccess, writeDocToR2, type DocStorageBucket,
 } from "../../src/community/doc-storage";
 
 const VALID_DASH_JSON = JSON.stringify({
@@ -35,7 +31,6 @@ const VALID_DASH_JSON = JSON.stringify({
   },
   widgets: [{ id: "k1", type: "metric", title: "MRR", dataset: "rev", value: "mrr", compare: "previous" }],
 });
-
 const DASH_ROW = {
   id: "pg_dash_1", artifactId: "dsh_1", archiveAttachmentId: "att_1", ownerUserId: "owner_1", botId: "bot_1",
   publicShareToken: null, type: "dashboard", title: "Revenue Pulse", createdAt: "2026-12-26T00:00:00.000Z",
@@ -81,10 +76,9 @@ describe("dashboard doc-storage validation and access locks", () => {
   });
 
   it("locks dashboard interactive state writes and doc edits strictly to owner and owner bot", async () => {
-    const ownerInt = await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER, "msg_1");
-    expect(ownerInt).toMatchObject({ canWrite: true, canManageShare: true });
-    const botInt = await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER_BOT, "msg_1");
-    expect(botInt).toMatchObject({ canWrite: true, canManageShare: false });
+    expect(await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER, "msg_1")).toMatchObject({ canWrite: true, canManageShare: true });
+    expect(await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER_BOT, "msg_1"))
+      .toMatchObject({ canWrite: true, canManageShare: false });
     const viewerInt = await resolvePageInteractiveAccess(db, "pg_dash_1", VIEWER, "msg_1");
     expect(viewerInt?.canWrite).toBe(false);
     expect(viewerInt?.writableChannels).toHaveLength(1);
@@ -93,16 +87,12 @@ describe("dashboard doc-storage validation and access locks", () => {
     expect((await resolveDocAccess(db, "pg_dash_1", VIEWER, "msg_1"))?.canEdit).toBe(false);
   });
 
-  it("allows dashboard owner and authorized channel viewer to resolve creator bot", async () => {
+  it("allows authorized viewers to resolve creator bot and denies blocked, hidden, or non-member viewers", async () => {
     const ownerAccess = await resolvePageInteractiveAccess(db, "pg_dash_1", OWNER, "msg_1");
     expect(await resolvePageCreatorBot(db, ownerAccess!, "owner_1")).toEqual({ id: "bot_1", name: "Cecilia" });
     const viewerAccess = await resolvePageInteractiveAccess(db, "pg_dash_1", VIEWER, "msg_1");
     expect(viewerAccess?.canWrite).toBe(false);
     expect(await resolvePageCreatorBot(db, viewerAccess!, "member_1")).toEqual({ id: "bot_1", name: "Cecilia" });
-  });
-
-  it("denies dashboard creator bot resolution for blocked, hidden, or non-member viewers", async () => {
-    const viewerAccess = await resolvePageInteractiveAccess(db, "pg_dash_1", VIEWER, "msg_1");
     q.communityFriendship.isBlocked.mockResolvedValueOnce(true);
     expect(await resolvePageCreatorBot(db, viewerAccess!, "member_1")).toBeNull();
     q.communityUserProfile.resolveHiddenBotServerIds.mockResolvedValueOnce(new Set(["srv_1"]));

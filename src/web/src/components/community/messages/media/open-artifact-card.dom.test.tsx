@@ -250,14 +250,10 @@ describe("OpenArtifactCard", () => {
     expect(kpiBtn.getAttribute("data-has-cover")).toBe("false")
     expect(kpiBtn.querySelector("img")).toBeNull()
     expect(kpiBtn.querySelector('[data-dashboard-preview="true"]')).not.toBeNull()
-    expect(kpiBtn.textContent).toContain("$225K")
-    expect(kpiBtn.textContent).toContain("+17.0%")
-    expect(kpiBtn.textContent).toContain("Dashboard")
-
+    expect(kpiBtn.textContent).toMatch(/\$225K.*\+17\.0%.*Dashboard|Dashboard.*\$225K.*\+17\.0%/)
     const fallbackBtn = screen.getByTestId(tid.openArtifactCard("pg_dash_fallback"))
     expect(fallbackBtn.querySelector("img")).toBeNull()
     expect(fallbackBtn.querySelector('svg[data-fallback-kind="dashboard"]')).not.toBeNull()
-
     fireEvent.pointerDown(kpiBtn)
     expect(onPrefetch).toHaveBeenCalledTimes(1)
     fireEvent.click(kpiBtn)

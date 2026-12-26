@@ -123,38 +123,31 @@ function DashboardFallbackSvg() {
 function DashboardCardPreview({ excerpt }: { excerpt?: string }) {
   const kpis = parseDashboardCardExcerpt(excerpt)
   if (!kpis.length) return <DashboardFallbackSvg />
+  const wrapCls = cn(
+    "relative z-1 flex size-full flex-col justify-center overflow-hidden text-left text-foreground",
+    styles.dashPreview, tn.grid,
+  )
   return (
-    <span
-      data-dashboard-preview="true"
-      className={cn(
-        "relative z-1 flex size-full flex-col justify-center overflow-hidden text-left text-foreground",
-        styles.dashPreview,
-        tn.grid,
-      )}
-    >
+    <span data-dashboard-preview="true" className={wrapCls}>
       <span className={cn("grid gap-2", styles.dashGrid, kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
         {kpis.map((kpi, idx) => {
           const tone = kpi.positive === true
             ? styles.dashTonePos
             : kpi.positive === false ? styles.dashToneNeg : "bg-muted text-muted-foreground"
           const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
+          const deltaCls = cn(
+            "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono font-semibold tabular-nums",
+            styles.dashTileDelta, tone,
+          )
           return (
-            <span
-              key={`${kpi.label}-${idx}`}
-              className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2"
-            >
+            <span key={`${kpi.label}-${idx}`} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2">
               <span className={cn("truncate font-mono text-muted-foreground", styles.dashTileLabel)}>{kpi.label}</span>
               <span className="flex items-baseline justify-between gap-1.5">
                 <span className="truncate font-mono text-sm font-bold leading-none tracking-tight tabular-nums text-foreground">
                   {kpi.formattedValue}
                 </span>
                 {kpi.deltaText ? (
-                  <span
-                    className={cn(
-                      "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono font-semibold tabular-nums",
-                      styles.dashTileDelta, tone,
-                    )}
-                  >
+                  <span className={deltaCls}>
                     <Icon className="size-2 shrink-0" aria-hidden="true" />
                     <span>{kpi.deltaText}</span>
                   </span>

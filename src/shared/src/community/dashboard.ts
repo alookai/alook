@@ -6,6 +6,7 @@ const LIMITS = {
   datasets: 20, cols: 50, rows: 5_000, widgets: 40, filters: 12,
   sources: 20, series: 20, categories: 200, tableDefaultRows: 200, tableMaxRows: 500,
 } as const;
+const TABLE_COLLATOR = new Intl.Collator("en-US");
 
 export const DASHBOARD_FILTER_ALL = "\u0000__all__";
 
@@ -19,28 +20,43 @@ export function safeHttpUrl(raw?: string): string | null {
   }
 }
 
-const str = z.string().trim().min(1);
+const str = (max: number) => z.string().trim().min(1).max(max);
+const keyStr = str(64);
+const labelStr = str(160);
+const unitStr = str(24);
 const ccy = z
   .string().trim().regex(/^[A-Za-z]{3}$/, "Currency must be a 3-letter ISO code")
   .transform((code) => code.toUpperCase()).optional();
-const httpUrl = str.refine((raw) => safeHttpUrl(raw) !== null, { error: "URL must use http or https" });
+const httpUrl = str(2_048).refine((raw) => safeHttpUrl(raw) !== null, { error: "URL must use http or https" });
 const ColType = z.enum(["text", "number", "currency", "percent", "boolean"]);
 const AggType = z.enum(["sum", "avg", "count", "min", "max", "latest"]);
 const FmtType = z.enum(["number", "currency", "percent"]);
-const CellValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const CellValueSchema = z.union([z.string().max(1_000), z.number(), z.boolean(), z.null()]);
 export type CellValue = z.infer<typeof CellValueSchema>;
+
+function findDuplicate(items: readonly string[]): { index: number; value: string } | null {
+  const seen = new Set<string>();
+  for (const [index, value] of items.entries()) {
+    if (seen.has(value)) return { index, value };
+    seen.add(value);
+  }
+  return null;
+}
 
 const DashboardDatasetSchema = z.strictObject({
   columns: z.array(z.strictObject({
-    key: str, label: str, type: ColType.optional(), currency: ccy, unit: str.optional(),
+    key: keyStr, label: labelStr, type: ColType.optional(), currency: ccy, unit: unitStr.optional(),
   })).min(1).max(LIMITS.cols),
   rows: z.array(z.array(CellValueSchema)).max(LIMITS.rows),
-  sources: z.array(z.strictObject({ label: str, url: httpUrl.optional() })).max(LIMITS.sources).optional(),
-  asOf: str.optional(),
+  sources: z.array(z.strictObject({ label: labelStr, url: httpUrl.optional() })).max(LIMITS.sources).optional(),
+  asOf: str(100).optional(),
+}).superRefine((ds, ctx) => {
+  const dup = findDuplicate(ds.columns.map((c) => c.key));
+  if (dup) ctx.addIssue({ code: "custom", path: ["columns", dup.index, "key"], message: `Duplicate column key "${dup.value}"` });
 });
 
 const DashboardFilterSchema = z.strictObject({
-  id: str, label: str, field: str, type: z.enum(["select", "search"]).optional(), default: z.string().optional(),
+  id: keyStr, label: labelStr, field: keyStr, type: z.enum(["select", "search"]).optional(), default: z.string().max(160).optional(),
 });
 
 export type DashboardDataset = z.infer<typeof DashboardDatasetSchema>;
@@ -48,58 +64,56 @@ type DashboardColumn = DashboardDataset["columns"][number];
 export type DashboardSource = NonNullable<DashboardDataset["sources"]>[number];
 type DashboardFilter = z.infer<typeof DashboardFilterSchema>;
 
-const baseW = { id: str, title: str.optional(), caption: str.optional(), span: z.number().int().min(1).max(12).optional() };
-const fmtW = { format: FmtType.optional(), currency: ccy, decimals: z.number().int().min(0).max(4).optional(), unit: str.optional() };
-const dsW = { ...baseW, ...fmtW, dataset: str, aggregate: AggType.optional() };
-const chartBase = { ...dsW, x: str, y: z.array(str).min(1).max(LIMITS.series), seriesBy: str.optional() };
+const baseW = { id: keyStr, title: labelStr.optional(), caption: str(300).optional(), span: z.number().int().min(1).max(12).optional() };
+const fmtW = { format: FmtType.optional(), currency: ccy, decimals: z.number().int().min(0).max(4).optional(), unit: unitStr.optional() };
+const dsW = { ...baseW, ...fmtW, dataset: keyStr, aggregate: AggType.optional() };
+const chartBase = { ...dsW, x: keyStr, y: z.array(keyStr).min(1).max(LIMITS.series), seriesBy: keyStr.optional() };
 
 const DashboardWidgetSchema = z.discriminatedUnion("type", [
   z.strictObject({
-    ...dsW, type: z.literal("metric"), value: str, compare: z.literal("previous").optional(),
-    compareField: str.optional(), changeLabel: str.optional(), higherIsBetter: z.boolean().optional(),
+    ...dsW, type: z.literal("metric"), value: keyStr, compare: z.literal("previous").optional(),
+    compareField: keyStr.optional(), changeLabel: labelStr.optional(), higherIsBetter: z.boolean().optional(),
   }),
   z.strictObject({ ...chartBase, type: z.literal("bar"), stacked: z.boolean().optional(), horizontal: z.boolean().optional() }),
   z.strictObject({ ...chartBase, type: z.literal("area"), stacked: z.boolean().optional() }),
   z.strictObject({ ...chartBase, type: z.literal("line") }),
   z.strictObject({ ...chartBase, type: z.literal("pie") }),
-  z.strictObject({ ...dsW, type: z.literal("progress"), x: str, value: str, target: str }),
+  z.strictObject({ ...dsW, type: z.literal("progress"), x: keyStr, value: keyStr, target: keyStr }),
   z.strictObject({
-    ...baseW, type: z.literal("table"), dataset: str, columns: z.array(str).max(LIMITS.cols).optional(),
-    sortBy: z.strictObject({ key: str, direction: z.enum(["asc", "desc"]).optional() }).optional(),
+    ...baseW, type: z.literal("table"), dataset: keyStr, columns: z.array(keyStr).max(LIMITS.cols).optional(),
+    sortBy: z.strictObject({ key: keyStr, direction: z.enum(["asc", "desc"]).optional() }).optional(),
     limit: z.number().int().min(1).max(LIMITS.tableMaxRows).optional(),
   }),
-  z.strictObject({ ...baseW, type: z.literal("text"), text: str }),
+  z.strictObject({ ...baseW, type: z.literal("text"), text: str(8_000) }),
 ]);
 export type DashboardWidget = z.infer<typeof DashboardWidgetSchema>;
 
 const DashboardContentSchema = z.strictObject({
-  description: str.optional(),
-  datasets: z.record(str, DashboardDatasetSchema),
+  description: str(1_000).optional(),
+  datasets: z.record(keyStr, DashboardDatasetSchema),
   filters: z.array(DashboardFilterSchema).max(LIMITS.filters).optional(),
   widgets: z.array(DashboardWidgetSchema).min(1).max(LIMITS.widgets),
-  refresh: z.strictObject({ label: str.optional(), prompt: str.max(ALOOK_PAGE_SEND_MAX_CHARS) }).optional(),
+  refresh: z.strictObject({ label: labelStr.optional(), prompt: str(ALOOK_PAGE_SEND_MAX_CHARS) }).optional(),
 }).superRefine((data, ctx) => {
   if (Object.keys(data.datasets).length > LIMITS.datasets) {
     ctx.addIssue({ code: "custom", path: ["datasets"], message: `At most ${LIMITS.datasets} datasets are allowed` });
   }
-  const checkIds = (items: ReadonlyArray<{ id: string }>, key: "filters" | "widgets", label: string) => {
-    const seen = new Set<string>();
-    for (const [i, item] of items.entries()) {
-      if (key === "filters" && FORBIDDEN_KEYS.has(item.id)) {
-        ctx.addIssue({ code: "custom", path: [key, i, "id"], message: `Forbidden filter id "${item.id}"` });
-      }
-      if (seen.has(item.id)) {
-        ctx.addIssue({ code: "custom", path: [key, i, "id"], message: `Duplicate ${label} id "${item.id}"` });
-      }
-      seen.add(item.id);
-    }
+  const addDup = (dup: { index: number; value: string } | null, path: (string | number)[], label: string) => {
+    if (dup) ctx.addIssue({ code: "custom", path: [...path, dup.index], message: `Duplicate ${label} "${dup.value}"` });
   };
-  checkIds(data.filters ?? [], "filters", "filter");
-  checkIds(data.widgets, "widgets", "widget");
+  for (const [i, f] of (data.filters ?? []).entries()) {
+    if (FORBIDDEN_KEYS.has(f.id)) ctx.addIssue({ code: "custom", path: ["filters", i, "id"], message: `Forbidden filter id "${f.id}"` });
+  }
+  const dupF = findDuplicate((data.filters ?? []).map((f) => f.id));
+  if (dupF) ctx.addIssue({ code: "custom", path: ["filters", dupF.index, "id"], message: `Duplicate filter id "${dupF.value}"` });
+  const dupW = findDuplicate(data.widgets.map((w) => w.id));
+  if (dupW) ctx.addIssue({ code: "custom", path: ["widgets", dupW.index, "id"], message: `Duplicate widget id "${dupW.value}"` });
   for (const [i, w] of data.widgets.entries()) {
-    if ("dataset" in w && (FORBIDDEN_KEYS.has(w.dataset) || !Object.hasOwn(data.datasets, w.dataset))) {
+    if ("dataset" in w && !Object.hasOwn(data.datasets, w.dataset)) {
       ctx.addIssue({ code: "custom", path: ["widgets", i, "dataset"], message: `Unknown dataset "${w.dataset}"` });
     }
+    if ("y" in w) addDup(findDuplicate(w.y), ["widgets", i, "y"], "chart y key");
+    if (w.type === "table" && w.columns) addDup(findDuplicate(w.columns), ["widgets", i, "columns"], "table column");
   }
 });
 
@@ -138,7 +152,8 @@ export function parseDashboardContent(raw: string): { ok: true; data: DashboardC
   const parsed = DashboardContentSchema.safeParse(json);
   if (parsed.success) return { ok: true, data: parsed.data };
   const issue = parsed.error.issues[0];
-  return { ok: false, error: `${issue?.path?.length ? `${issue.path.join(".")}: ` : ""}${issue?.message ?? "Invalid dashboard schema."}` };
+  const prefix = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+  return { ok: false, error: `${prefix}${issue?.message ?? "Invalid dashboard schema."}` };
 }
 
 const colIdx = (ds: DashboardDataset, key: string) => ds.columns.findIndex((c) => c.key === key);
@@ -237,7 +252,7 @@ export function getDashboardFilterOptions(datasets: Record<string, DashboardData
       if (row[idx] !== null && row[idx] !== undefined && String(row[idx]).trim()) set.add(String(row[idx]));
     }
   }
-  return [...set].sort((a, b) => a.localeCompare(b));
+  return [...set].sort((a, b) => TABLE_COLLATOR.compare(a, b));
 }
 
 function filterDashboardRows(
@@ -276,7 +291,7 @@ export function computeMetricWidget(w: DashboardMetricWidget, ds: DashboardDatas
   const vIdx = colIdx(ds, w.value);
   const fmt = resolveFmt(w, ds.columns[vIdx]);
   const agg = w.aggregate ?? "sum";
-  let value = aggCol(rows, vIdx, agg);
+  let value: number;
   let prev: number | null = null;
   let delta: number | null = null;
   let deltaPct: number | null = null;
@@ -292,9 +307,11 @@ export function computeMetricWidget(w: DashboardMetricWidget, ds: DashboardDatas
         const pct = (delta / Math.abs(prev)) * 100;
         deltaPct = Number.isFinite(pct) ? pct : null;
       }
-    } else if (groups.length === 1) {
-      value = aggCol(groups[0]!, vIdx, agg);
+    } else {
+      value = aggCol(groups.length === 1 ? groups[0]! : rows, vIdx, agg);
     }
+  } else {
+    value = aggCol(rows, vIdx, agg);
   }
   const direction: "up" | "down" | "flat" = delta === null || Math.abs(delta) < 1e-9
     ? "flat"
@@ -309,7 +326,7 @@ export function computeMetricWidget(w: DashboardMetricWidget, ds: DashboardDatas
     else if (deltaPct !== null) deltaText = `${sign}${deltaPct.toFixed(1)}%`;
     else deltaText = `${sign}${fmtCompact(delta, fmt)}`;
   }
-  return { value, formattedValue: fmtCompact(value, fmt), deltaText, direction, positive };
+  return { formattedValue: fmtCompact(value, fmt), deltaText, direction, positive };
 }
 
 export function computeChartWidget(w: DashboardChartWidget, ds: DashboardDataset, rows: readonly CellValue[][]) {
@@ -322,11 +339,12 @@ export function computeChartWidget(w: DashboardChartWidget, ds: DashboardDataset
   const series = w.seriesBy
     ? [...groupRows(rows, colIdx(ds, w.seriesBy)).entries()].slice(0, LIMITS.series).map(([name, sRows]) => {
       const sByX = groupRows(sRows, xIdx);
-      return { key: name, label: name, values: categories.map((c) => aggCol(sByX.get(c) ?? [], y0Idx, agg)) };
+      return { label: name, values: categories.map((c) => aggCol(sByX.get(c) ?? [], y0Idx, agg)) };
     })
     : w.y.slice(0, LIMITS.series).map((yKey) => {
       const yIdx = colIdx(ds, yKey);
-      return { key: yKey, label: ds.columns[yIdx]?.label ?? yKey, values: categories.map((c) => aggCol(byX.get(c) ?? [], yIdx, agg)) };
+      const values = categories.map((c) => aggCol(byX.get(c) ?? [], yIdx, agg));
+      return { label: ds.columns[yIdx]?.label ?? yKey, values };
     });
   return { categories, series, format };
 }
@@ -341,10 +359,9 @@ export function computeProgressWidget(w: DashboardProgressWidget, ds: DashboardD
   return [...groupRows(rows, xIdx).entries()].slice(0, LIMITS.categories).map(([label, grp]) => {
     const value = aggCol(grp, vIdx, agg);
     const target = aggCol(grp, tIdx, agg);
-    return {
-      label, value, target, ratio: target > 0 ? Math.min(Math.max(value / target, 0), 1.5) : 0,
-      formattedValue: fmtCompact(value, format), formattedTarget: fmtCompact(target, format),
-    };
+    const rawRatio = Number.isFinite(value) && Number.isFinite(target) && target > 0 ? value / target : 0;
+    const ratio = Number.isFinite(rawRatio) ? Math.min(Math.max(rawRatio, 0), 1.5) : 0;
+    return { label, ratio, formattedValue: fmtCompact(value, format), formattedTarget: fmtCompact(target, format) };
   });
 }
 export type ComputedProgressItem = ReturnType<typeof computeProgressWidget>[number];
@@ -355,7 +372,7 @@ export function computeTableWidget(
   rows: readonly CellValue[][],
   sortOverride?: { key: string; direction: "asc" | "desc" } | null,
 ) {
-  const keys = w.columns?.length ? w.columns : ds.columns.map((c) => c.key);
+  const keys = [...new Set(w.columns?.length ? w.columns : ds.columns.map((c) => c.key))];
   const columns = keys
     .map((k) => {
       const index = colIdx(ds, k);
@@ -373,7 +390,9 @@ export function computeTableWidget(
       if (av === bv) return 0;
       if (av === null || av === undefined) return 1;
       if (bv === null || bv === undefined) return -1;
-      const cmp = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+      const cmp = typeof av === "number" && typeof bv === "number"
+        ? av - bv
+        : TABLE_COLLATOR.compare(String(av), String(bv));
       return cmp * dir;
     });
   }
@@ -400,9 +419,11 @@ function mergeDashboardLiveState(base: DashboardContent, liveState?: Record<stri
   const raw = liveState?.datasets;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const next = { ...base.datasets };
-  const asOf = typeof liveState?.asOf === "string" ? liveState.asOf : undefined;
+  const rawAsOf = typeof liveState?.asOf === "string" ? liveState.asOf.trim() : "";
+  const asOf = rawAsOf && rawAsOf.length <= 100 ? rawAsOf : undefined;
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (FORBIDDEN_KEYS.has(key.trim())) continue;
+    const trimmedKey = key.trim();
+    if (!trimmedKey || trimmedKey.length > 64 || FORBIDDEN_KEYS.has(trimmedKey)) continue;
     const existing = Object.hasOwn(base.datasets, key) ? base.datasets[key] : undefined;
     if (!existing && Object.keys(next).length >= LIMITS.datasets) continue;
     const candidate = existing && value && typeof value === "object" && !Array.isArray(value)
@@ -453,7 +474,8 @@ export function encodeDashboardCardExcerpt(content: DashboardContent, maxChars =
   }
   if (parts.length) return parts.join(" · ");
   const fb = content.description?.trim();
-  return !fb ? undefined : fb.length <= maxChars ? fb : `${fb.slice(0, maxChars - 1).trimEnd()}…`;
+  if (!fb) return undefined;
+  return fb.length <= maxChars ? fb : `${fb.slice(0, maxChars - 1).trimEnd()}…`;
 }
 
 export function parseDashboardCardExcerpt(excerpt?: string): DashboardCardKpi[] {

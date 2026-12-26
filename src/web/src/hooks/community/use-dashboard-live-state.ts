@@ -25,7 +25,6 @@ export function useDashboardLiveState({ pageId, sourceMessageId, enabled }: {
     if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current)
     refreshTimerRef.current = null
   }, [])
-
   const clearRefreshPending = useCallback(() => {
     refreshBaseVerRef.current = null
     clearTimer()
@@ -37,7 +36,6 @@ export function useDashboardLiveState({ pageId, sourceMessageId, enabled }: {
     refreshBaseVerRef.current = null
     clearTimer()
     if (!scopeKey || !pageId) return
-
     let cancelled = false
     const loadState = async () => {
       try {
@@ -62,11 +60,11 @@ export function useDashboardLiveState({ pageId, sourceMessageId, enabled }: {
       unsub()
       document.removeEventListener("visibilitychange", onVisibility)
       clearTimer()
+      setRefreshingKey(null)
     }
   }, [clearRefreshPending, clearTimer, pageId, scopeKey, sourceMessageId])
 
   const refreshing = scopeKey !== null && refreshingKey === scopeKey
-
   const triggerRefresh = useCallback(async (prompt: string) => {
     const text = prompt.trim()
     if (!scopeKey || !pageId || refreshing || !text) return
@@ -80,8 +78,7 @@ export function useDashboardLiveState({ pageId, sourceMessageId, enabled }: {
       ...(errorCode ? { errorCode } : {}), durationMs: Math.max(0, analyticsNowMs() - startedAt),
     })
     try {
-      const url = buildPageInteractiveUrl(pageId, "send", sourceMessageId)
-      await apiFetch(url, { method: "POST", body: JSON.stringify({ text }) })
+      await apiFetch(buildPageInteractiveUrl(pageId, "send", sourceMessageId), { method: "POST", body: JSON.stringify({ text }) })
       emit("ok")
     } catch (error) {
       clearRefreshPending()
@@ -90,7 +87,5 @@ export function useDashboardLiveState({ pageId, sourceMessageId, enabled }: {
       toast.error(error instanceof Error ? error.message : "Could not refresh dashboard")
     }
   }, [clearRefreshPending, clearTimer, pageId, refreshing, scopeKey, sourceMessageId])
-
-  const liveState = scopeKey && liveEntry?.key === scopeKey ? liveEntry.snap : null
-  return { liveState, refreshing, triggerRefresh }
+  return { liveState: scopeKey && liveEntry?.key === scopeKey ? liveEntry.snap : null, refreshing, triggerRefresh }
 }

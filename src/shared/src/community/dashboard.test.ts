@@ -55,9 +55,8 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     expect(parseDashboardContent("{bad-json").ok).toBe(false);
     expect(parseDashboardContent(JSON.stringify({ ...BASE, extra: true })).ok).toBe(false);
 
-    const salesWith = (url: string) => ({
-      ...BASE,
-      datasets: { sales: { ...BASE.datasets.sales!, sources: [{ label: "Bad", url }] } },
+    const badSales = (over: Record<string, unknown>) => ({
+      ...BASE, datasets: { sales: { ...BASE.datasets.sales!, ...over } },
     });
     const cases: Array<[unknown, string]> = [
       [{ ...BASE, filters: [{ id: "dup", label: "A", field: "region" }, { id: "dup", label: "B", field: "q" }] }, "Duplicate filter id"],
@@ -69,9 +68,14 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
       [{ ...BASE, refresh: { prompt: "x".repeat(501) } }, "refresh.prompt"],
       [{ ...BASE, widgets: [metricW("w1", "mrr", { currency: "123" })] }, "Currency"],
       [{ ...BASE, widgets: [metricW("w1", "mrr", { currency: "$$$" })] }, "Currency"],
-      [salesWith("javascript:alert(1)"), "http or https"],
-      [salesWith("data:text/html,hi"), "http or https"],
+      [badSales({ sources: [{ label: "Bad", url: "javascript:alert(1)" }] }), "http or https"],
+      [badSales({ sources: [{ label: "Bad", url: "data:text/html,hi" }] }), "http or https"],
       [{ ...BASE, widgets: Array.from({ length: 41 }, (_, i) => ({ id: `n${i}`, type: "text", text: "hi" })) }, "widgets"],
+      [{ ...BASE, widgets: [metricW("w1", "mrr", { unit: "u".repeat(25) })] }, "unit"],
+      [badSales({ rows: [["Q1", "x".repeat(1_001)]] }), "rows"],
+      [badSales({ columns: [{ key: "a", label: "A" }, { key: "a", label: "B" }] }), "Duplicate column key"],
+      [{ ...BASE, widgets: [{ id: "b1", type: "bar", dataset: "sales", x: "quarter", y: ["mrr", "mrr"] }] }, "Duplicate chart y key"],
+      [{ ...BASE, widgets: [{ id: "t1", type: "table", dataset: "sales", columns: ["mrr", "mrr"] }] }, "Duplicate table column"],
     ];
     for (const [payload, expected] of cases) {
       const res = parseDashboardContent(JSON.stringify(payload));
@@ -115,21 +119,18 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     expect(initialDashboardFilters(BASE.filters)).toEqual({ region: DASHBOARD_FILTER_ALL, q: "" });
     expect(getDashboardFilterOptions(BASE.datasets, "region")).toEqual(["EU", "NA"]);
     const ds = BASE.datasets.sales!;
-    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "" }).sales).toHaveLength(4);
-    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: "EU", q: "" }).sales).toHaveLength(2);
-    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "q2" }).sales).toHaveLength(2);
-    expect(
-      filterDashboardDatasets({ sales: ds }, [{ id: "s", label: "Q", field: "quarter", type: "search" }], { s: "q1" }).sales,
-    ).toHaveLength(2);
-    expect(
-      filterDashboardDatasets({ sales: ds }, [{ id: "toString", label: "R", field: "region", type: "select" }], {}).sales,
-    ).toHaveLength(4);
-
+    const filt = (filters: DashboardContent["filters"], state: Record<string, string>) =>
+      filterDashboardDatasets({ sales: ds }, filters, state).sales;
+    expect(filt(BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "" })).toHaveLength(4);
+    expect(filt(BASE.filters, { region: "EU", q: "" })).toHaveLength(2);
+    expect(filt(BASE.filters, { region: DASHBOARD_FILTER_ALL, q: "q2" })).toHaveLength(2);
+    expect(filt([{ id: "s", label: "Q", field: "quarter", type: "search" }], { s: "q1" })).toHaveLength(2);
+    expect(filt([{ id: "toString", label: "R", field: "region", type: "select" }], {})).toHaveLength(4);
     const dsWithAll = { columns: [{ key: "tag", label: "Tag", type: "text" as const }], rows: [["all"], ["custom"]] };
     const f = [{ id: "tag", label: "Tag", field: "tag", type: "select" as const }];
     expect(filterDashboardDatasets({ t: dsWithAll }, f, { tag: DASHBOARD_FILTER_ALL }).t).toHaveLength(2);
     expect(filterDashboardDatasets({ t: dsWithAll }, f, { tag: "all" }).t).toEqual([["all"]]);
-    expect(filterDashboardDatasets({ sales: ds }, BASE.filters, { region: "NA", q: "" }).sales).toHaveLength(2);
+    expect(filt(BASE.filters, { region: "NA", q: "" })).toHaveLength(2);
   });
 });
 
@@ -137,7 +138,7 @@ describe("dashboard pure TS computations", () => {
   it("computes metric aggregates, deltas, percent-point scale, and higherIsBetter polarity", () => {
     const ds = BASE.datasets.sales!;
     expect(computeMetricWidget(BASE.widgets[0] as DashboardMetricWidget, ds, ds.rows)).toMatchObject({
-      value: 180000, formattedValue: "$180K", deltaText: "+20.0%", direction: "up", positive: true,
+      formattedValue: "$180K", deltaText: "+20.0%", direction: "up", positive: true,
     });
     expect(computeMetricWidget(BASE.widgets[1] as DashboardMetricWidget, ds, ds.rows)).toMatchObject({
       formattedValue: "1.9%", deltaText: "-0.4pp", direction: "down", positive: true,
@@ -146,11 +147,10 @@ describe("dashboard pure TS computations", () => {
       formattedValue: "115ms", direction: "down", positive: true,
     });
     expect(computeMetricWidget(metricW("c", "mrr", { aggregate: "count" }), ds, ds.rows))
-      .toMatchObject({ value: 4, deltaText: null, direction: "flat" });
+      .toMatchObject({ formattedValue: "$4", deltaText: null, direction: "flat" });
     expect((["min", "max", "latest"] as const).map((aggregate) =>
-      computeMetricWidget(metricW(aggregate, "mrr", { aggregate }), ds, ds.rows).value,
-    )).toEqual([50000, 120000, 60000]);
-
+      computeMetricWidget(metricW(aggregate, "mrr", { aggregate }), ds, ds.rows).formattedValue,
+    )).toEqual(["$50K", "$120K", "$60K"]);
     const fracDs = {
       columns: [{ key: "p", label: "P" }, { key: "r", label: "R", type: "percent" as const }],
       rows: [["A", 0.2], ["B", 0.25]],
@@ -160,14 +160,14 @@ describe("dashboard pure TS computations", () => {
     const zeroDs = { columns: [{ key: "p", label: "P" }, { key: "v", label: "V", type: "number" as const }], rows: [["A", 0], ["B", 15]] };
     expect(computeMetricWidget(metricW("z", "v", { compare: "previous" }), zeroDs, zeroDs.rows).deltaText).toBe("+15");
     expect(computeMetricWidget(metricW("s", "mrr", { compare: "previous" }), ds, ds.rows.slice(0, 2)))
-      .toMatchObject({ value: 150000, deltaText: null });
+      .toMatchObject({ formattedValue: "$150K", deltaText: null });
   });
 
   it("computes charts (with bounds caps), progress aggregation, and sortable tables", () => {
     const sales = BASE.datasets.sales!;
     expect(computeChartWidget(BASE.widgets[3] as DashboardChartWidget, sales, sales.rows)).toMatchObject({
       categories: ["Q1", "Q2"],
-      series: [{ key: "NA", label: "NA", values: [100000, 120000] }, { key: "EU", label: "EU", values: [50000, 60000] }],
+      series: [{ label: "NA", values: [100000, 120000] }, { label: "EU", values: [50000, 60000] }],
     });
     const multiY = computeChartWidget(
       { id: "l", type: "line", dataset: "sales", x: "quarter", y: ["mrr", "latency"] }, sales, sales.rows,
@@ -184,24 +184,26 @@ describe("dashboard pure TS computations", () => {
     );
     expect(capped.categories).toHaveLength(200);
     expect(capped.series).toHaveLength(20);
-
     const progress = computeProgressWidget(
       BASE.widgets[4] as Extract<DashboardContent["widgets"][number], { type: "progress" }>, sales, sales.rows,
     );
-    expect(progress[0]).toMatchObject({
-      label: "NA", value: 220000, target: 220000, formattedValue: "€220K", formattedTarget: "€220K",
-    });
+    expect(progress[0]).toMatchObject({ label: "NA", ratio: 1, formattedValue: "€220K", formattedTarget: "€220K" });
     expect(progress[1]?.ratio).toBe(0);
     expect(computeProgressWidget(
       { id: "p-cap", type: "progress", dataset: "wide", x: "x", value: "v", target: "v" }, wideDs, wideDs.rows,
     )).toHaveLength(200);
-
+    const ov = {
+      columns: [{ key: "g", label: "G" }, { key: "v", label: "V", type: "number" as const }],
+      rows: [["A", 1e308], ["A", 1e308]],
+    };
+    expect(computeProgressWidget({ id: "p-inf", type: "progress", dataset: "o", x: "g", value: "v", target: "v" }, ov, ov.rows)[0])
+      .toEqual({ label: "A", ratio: 0, formattedValue: "—", formattedTarget: "—" });
     const table = computeTableWidget(BASE.widgets[5] as DashboardTableWidget, sales, sales.rows);
     expect(table.rows).toHaveLength(3);
     expect(table.rows[0]?.[2]).toBe(120000);
     expect(computeTableWidget({ id: "t-cap", type: "table", dataset: "wide" }, wideDs, wideDs.rows).rows).toHaveLength(200);
     const asc = computeTableWidget(
-      { id: "t2", type: "table", dataset: "sales", columns: ["region", "mrr", "unknown"] },
+      { id: "t2", type: "table", dataset: "sales", columns: ["region", "mrr", "mrr", "unknown"] },
       sales, [...sales.rows, ["Q3", null, null, null, null, null, null]], { key: "region", direction: "asc" },
     );
     expect(asc.columns.map((c) => c.key)).toEqual(["region", "mrr"]);
@@ -217,9 +219,10 @@ describe("live state resolution and 0ms chat card excerpt", () => {
       version: 2,
       updatedAt: "2026-12-26T13:00:00Z",
       state: {
-        asOf: "Dec 26 · 14:00 UTC",
+        asOf: "  Dec 26 · 14:00 UTC  ",
         datasets: {
           sales: { rows: [["Q2", "NA", 250000, 1.5, 90, true, 200000]] },
+          "   ": { columns: [{ key: "k", label: "K" }], rows: [["blank"]] },
           constructor: { columns: [{ key: "k", label: "K" }], rows: [["bad"]] },
           invalid: { bad: true },
         },
@@ -235,6 +238,7 @@ describe("live state resolution and 0ms chat card excerpt", () => {
     expect(merged.content.datasets.sales?.rows[0]?.[2]).toBe(250000);
     expect(merged.content.datasets.sales?.asOf).toBe("Dec 26 · 14:00 UTC");
     expect(merged.content.datasets.invalid).toBeUndefined();
+    expect(Object.hasOwn(merged.content.datasets, "   ")).toBe(false);
     expect(Object.hasOwn(merged.content.datasets, "constructor")).toBe(false);
   });
 

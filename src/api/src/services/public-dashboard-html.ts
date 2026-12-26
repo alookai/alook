@@ -27,6 +27,8 @@ interface PublicDashboardHtmlInput {
 const MAX_SSR_BARS = 24
 const MAX_SSR_TABLE_ROWS = 100
 const MAX_SSR_TABLE_CELLS = 4_000
+const MAX_SSR_HTML_CHARS = 512 * 1024
+const TRUNCATION_NOTE = '<p class="dash-empty">Dashboard output truncated to fit public view.</p>'
 
 const PUBLIC_DASHBOARD_CSP = [
   "default-src 'none'", "style-src 'unsafe-inline'", "img-src data:",
@@ -72,8 +74,8 @@ h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2.1rem); line-height: 1.15; }
 }
 .dash-card.dash-metric { grid-column: span 6; }
 @media (min-width: 768px) {
-  .dash-card { grid-column: span var(--sp, 6); }
-  .dash-card.dash-metric { grid-column: span var(--sp, 3); }
+  .dash-card { grid-column: span var(--card-span, 6); }
+  .dash-card.dash-metric { grid-column: span var(--card-span, 3); }
 }
 .dash-card-head { padding: 14px 18px 6px; }
 .dash-card-body { padding: 6px 18px 16px; flex: 1; }
@@ -88,21 +90,27 @@ h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2.1rem); line-height: 1.15; }
   font: 700 clamp(1.4rem, 2.5vw, 1.9rem)/1.1 ui-monospace, monospace;
   font-variant-numeric: tabular-nums; margin: 4px 0 8px;
 }
-.dash-delta.pos { color: var(--positive); } .dash-delta.neg { color: var(--negative); } .dash-delta.flat { color: var(--muted); }
+.dash-delta.pos { color: var(--positive); }
+.dash-delta.neg { color: var(--negative); }
+.dash-delta.flat { color: var(--muted); }
 .dash-change { margin-left: 8px; font: 12px ui-monospace, monospace; color: var(--muted); }
-.dash-bars, .dash-bar-row { display: flex; flex-direction: column; } .dash-bars { gap: 9px; } .dash-bar-row { gap: 3px; }
+.dash-bars, .dash-bar-row { display: flex; flex-direction: column; }
+.dash-bars { gap: 9px; }
+.dash-bar-row { gap: 3px; }
 .dash-bar-top { display: flex; justify-content: space-between; gap: 12px; font-size: 0.82rem; }
 .dash-bar-val { font: 500 12px ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--muted); }
 .dash-track { height: 8px; border-radius: 999px; background: var(--well); overflow: hidden; display: flex; }
 .dash-fill { height: 100%; }
 .dash-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; font-size: 0.78rem; color: var(--muted); }
-.dash-legend-item { display: inline-flex; align-items: center; gap: 5px; } .dash-legend-dot { width: 8px; height: 8px; border-radius: 2px; }
+.dash-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.dash-legend-dot { width: 8px; height: 8px; border-radius: 2px; }
 .dash-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); }
 th { background: var(--well); font: 600 11px ui-monospace, monospace; color: var(--muted); }
 tbody tr:last-child td { border-bottom: 0; }
-.dash-num { text-align: right; font-family: ui-monospace, monospace; } .dash-note { margin: 0; white-space: pre-wrap; }
+.dash-num { text-align: right; font-family: ui-monospace, monospace; }
+.dash-note { margin: 0; white-space: pre-wrap; }
 `.trim()
 
 function fillSpan(pct: number, bg: string): string {
@@ -131,12 +139,15 @@ function renderProvenance(sources?: readonly DashboardSource[], asOf?: string): 
 }
 
 type DataWidget = Exclude<DashboardWidget, { type: "metric" | "text" }>
+type RenderBudget = { tableCells: number; htmlChars: number; truncated: boolean }
+
+const numCls = (type?: string) => (isNumericDashboardColumn(type) ? ' class="dash-num"' : "")
 
 function renderDataBody(
   w: DataWidget,
   ds: DashboardDataset,
   rows: readonly CellValue[][],
-  budget: { tableCells: number },
+  budget: RenderBudget,
 ): string {
   if (w.type === "progress") {
     const items = computeProgressWidget(w, ds, rows).slice(0, MAX_SSR_BARS)
@@ -148,37 +159,42 @@ function renderDataBody(
   if (w.type === "table") {
     const { columns, rows: computedRows } = computeTableWidget(w, ds, rows)
     if (!columns.length) return `<p class="dash-empty">No columns</p>`
-    const maxRowsByBudget = Math.floor(budget.tableCells / columns.length)
-    const tableRows = computedRows.slice(0, Math.min(MAX_SSR_TABLE_ROWS, Math.max(0, maxRowsByBudget)))
-    budget.tableCells = Math.max(0, budget.tableCells - tableRows.length * columns.length)
-    const head = columns
-      .map((c) => `<th${isNumericDashboardColumn(c.type) ? ' class="dash-num"' : ""}>${esc(c.label)}</th>`)
-      .join("")
-    const body = tableRows.length
-      ? tableRows.map((row) => `<tr>${columns.map((c) => {
-          const v = formatDashboardValue(row[c.index], { format: c.type, currency: c.currency, unit: c.unit })
-          return `<td${isNumericDashboardColumn(c.type) ? ' class="dash-num"' : ""}>${esc(v)}</td>`
-        }).join("")}</tr>`).join("")
-      : `<tr><td colspan="${columns.length}">No matching rows</td></tr>`
-    return `<div class="dash-table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+    const maxRows = Math.min(MAX_SSR_TABLE_ROWS, Math.max(0, Math.floor(budget.tableCells / columns.length)))
+    const head = columns.map((c) => `<th${numCls(c.type)}>${esc(c.label)}</th>`).join("")
+    const rowHtmls: string[] = []
+    let usedChars = head.length + 512
+    for (const row of computedRows.slice(0, maxRows)) {
+      const tr = `<tr>${columns.map((c) => {
+        const v = formatDashboardValue(row[c.index], { format: c.type, currency: c.currency, unit: c.unit })
+        return `<td${numCls(c.type)}>${esc(v)}</td>`
+      }).join("")}</tr>`
+      if (usedChars + tr.length > budget.htmlChars) {
+        budget.truncated = true
+        break
+      }
+      rowHtmls.push(tr)
+      usedChars += tr.length
+    }
+    budget.tableCells = Math.max(0, budget.tableCells - rowHtmls.length * columns.length)
+    const msg = rowHtmls.length < computedRows.length
+      ? (rowHtmls.length ? `Showing ${rowHtmls.length} of ${computedRows.length} rows` : "Table truncated to fit display limit")
+      : (!rowHtmls.length ? "No matching rows" : "")
+    const note = msg ? `<tr><td colspan="${columns.length}" class="dash-empty">${msg}</td></tr>` : ""
+    return `<div class="dash-table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rowHtmls.join("")}${note}</tbody></table></div>`
   }
   const { categories, series, format } = computeChartWidget(w, ds, rows)
   if (!categories.length || !series.length) return `<p class="dash-empty">No data available</p>`
   const totals = categories.map((_, i) => series.reduce((a, s) => a + Math.max(0, s.values[i] ?? 0), 0))
   const isStacked = (w.type === "bar" || w.type === "area") && Boolean(w.stacked)
   let maxVal = 1
-  if (isStacked) {
-    for (const total of totals) if (total > maxVal) maxVal = total
-  } else {
-    for (const s of series) for (const val of s.values) if (Math.abs(val) > maxVal) maxVal = Math.abs(val)
-  }
-  let pieTotal = 0
-  for (const total of totals) pieTotal += total
+  if (isStacked) for (const total of totals) maxVal = Math.max(maxVal, total)
+  else for (const s of series) for (const val of s.values) maxVal = Math.max(maxVal, Math.abs(val))
+  const pieTotal = totals.reduce((a, b) => a + b, 0)
   const denom = w.type === "pie" ? Math.max(1, pieTotal) : maxVal
   const legend = series.length > 1
     ? `<div class="dash-legend">${series.map((s, i) =>
-        `<span class="dash-legend-item"><span class="dash-legend-dot"`
-        + ` style="background:${PALETTE[i % 5]}"></span>${esc(s.label)}</span>`,
+        `<span class="dash-legend-item"><span class="dash-legend-dot" style="background:${PALETTE[i % 5]}"></span>`
+        + `${esc(s.label)}</span>`,
       ).join("")}</div>`
     : ""
   const fmt = { ...format, compact: true }
@@ -194,11 +210,11 @@ function renderWidget(
   w: DashboardWidget,
   content: DashboardContent,
   filtered: Record<string, CellValue[][]>,
-  budget: { tableCells: number },
+  budget: RenderBudget,
 ): string {
   const span = defaultDashboardWidgetSpan(w)
   const card = (kicker: string, body: string, opts: { cls?: string; head?: string; foot?: string } = {}) =>
-    `<section class="dash-card${opts.cls ?? ""}" style="--sp:${span}"><div class="dash-card-head">`
+    `<section class="dash-card${opts.cls ?? ""}" style="--card-span:${span}"><div class="dash-card-head">`
     + `<p class="dash-kicker">${esc(kicker)}</p>${opts.head ?? ""}</div>`
     + `<div class="dash-card-body">${body}</div>${opts.foot ?? ""}</section>`
   if (w.type === "text") {
@@ -232,14 +248,28 @@ export function renderPublicDashboardResponse(input: PublicDashboardHtmlInput): 
     ? `<span class="dash-pill"><span class="dash-dot" aria-hidden="true"></span>Live · ${esc(updated)}</span>`
     : `<span class="dash-pill">Alook Dashboard</span>`
   const desc = input.content.description ? `<p class="dash-desc">${esc(input.content.description)}</p>` : ""
-  const budget = { tableCells: MAX_SSR_TABLE_CELLS }
-  const widgets = input.content.widgets.map((w) => renderWidget(w, input.content, filtered, budget)).join("")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">`
+  const headHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8">`
     + `<meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow">`
     + `<title>${title} · Alook</title><style>${CSS}</style></head><body><main class="dash-shell">`
-    + `<header class="dash-header">${pill}<h1>${title}</h1>${desc}</header>`
-    + `<div class="dash-grid">${widgets}</div></main></body></html>`
+    + `<header class="dash-header">${pill}<h1>${title}</h1>${desc}</header><div class="dash-grid">`
+  const budget: RenderBudget = {
+    tableCells: MAX_SSR_TABLE_CELLS,
+    htmlChars: Math.max(0, MAX_SSR_HTML_CHARS - headHtml.length - TRUNCATION_NOTE.length - 32),
+    truncated: false,
+  }
+  const widgetHtmls: string[] = []
+  for (const w of input.content.widgets) {
+    const rendered = renderWidget(w, input.content, filtered, budget)
+    if (!rendered) continue
+    if (rendered.length > budget.htmlChars) {
+      budget.truncated = true
+      break
+    }
+    widgetHtmls.push(rendered)
+    budget.htmlChars -= rendered.length
+  }
+  const html = `${headHtml}${widgetHtmls.join("")}</div>${budget.truncated ? TRUNCATION_NOTE : ""}</main></body></html>`
   return new Response(html, {
     status: 200,
     headers: {

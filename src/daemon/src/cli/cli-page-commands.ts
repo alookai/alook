@@ -328,25 +328,10 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       [
         "",
         "Dashboard JSON (--dashboard <file.json>, strict keys; rows align with columns):",
-        "  top-level: { description?, datasets, filters?, widgets, refresh?: { label?, prompt (<=500) } }",
-        "  datasets.<key>: { columns: [{ key, label, type?, currency?, unit? }],",
-        "    rows: [[cell, ...]], sources?: [{ label, url? }], asOf? }",
-        "  col.type: text|number|currency|percent|boolean   fmt: number|currency|percent",
-        "  agg: sum|avg|count|min|max|latest   url: http(s):// only",
-        '  filters?: [{ id, label, field, type?: "select"|"search", default? }]',
-        "  widgets: [",
-        '    { id, type: "metric", dataset, value, aggregate?, compare?: "previous",',
-        "      compareField?, changeLabel?, higherIsBetter?, title?, format?, currency?, unit?, span?: 1..12 },",
-        '    { id, type: "bar", dataset, x, y: [col], seriesBy?, stacked?, horizontal?, title?, span? },',
-        '    { id, type: "area", dataset, x, y: [col], seriesBy?, stacked?, title?, span? },',
-        '    { id, type: "line"|"pie", dataset, x, y: [col], seriesBy?, title?, span? },',
-        '    { id, type: "progress", dataset, x, value, target, title?, span? },',
-        '    { id, type: "table", dataset, columns?: [col], sortBy?: { key, direction?: "asc"|"desc" },',
-        "      limit?, title?, span? },",
-        '    { id, type: "text", text, title?, span? }',
-        "  ]",
-        '  Live updates: `page state set --id <id> --base-version <n> --patch \'{"datasets":{"<key>":{"rows":[...]}},'
-          + '"asOf":"..."}\'`',
+        "  { description?, datasets: { <k>: { columns: [{ key, label, type?, currency?, unit? }], rows, sources?, asOf? } },",
+        "    filters?: [{ id, label, field, type?: select|search, default? }], widgets: [...], refresh?: { label?, prompt } }",
+        "  widget types: metric | bar | area | line | pie | progress | table | text (span?: 1..12)",
+        '  live updates: `page state set --id <id> --base-version <n> --patch \'{"datasets":{"<k>":{"rows":[...]}},"asOf":"..."}\'`',
       ].join("\n"),
     )
     .action(async function (this: Command) {
@@ -409,11 +394,7 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await api.pageDocRead({ id: String(id) }) });
     });
 
-  silentCommand(
-    pageCommand,
-    "write",
-    "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)",
-  )
+  silentCommand(pageCommand, "write", "update a Doc, Slides, or Dashboard Page with ETag optimistic locking (--if-match)")
     .option("--id <id>", "required Page id")
     .option("--if-match <etag>", "required current ETag from page read (prevents overwriting concurrent edits)")
     .option("--file <path>", "UTF-8 file to write (mutually exclusive with --stdin)")

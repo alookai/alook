@@ -737,15 +737,7 @@ describe("registerPageArchive", () => {
       ({ id, r2Key, filename: `${id}.json`, contentType: "application/json", size, uploadScope: "bot" });
 
     getAttach.mockResolvedValueOnce(att("att_ok", "att/ok.json", valid.byteLength) as never);
-    const created = await registerDocBackedAttachment(
-      db,
-      { COMMUNITY_MEDIA: bucket },
-      "owner_1",
-      "bot_1",
-      "att_ok",
-      "dashboard",
-      "Pulse",
-    );
+    const created = await registerDocBackedAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_ok", "dashboard", "Pulse");
     expect(created).toMatchObject({ ok: true, page: { type: "dashboard", excerpt: expect.stringContaining("ARR:") } });
 
     getAttach.mockResolvedValueOnce(att("att_bad", "att/bad.json", bad.byteLength) as never);

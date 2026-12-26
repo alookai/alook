@@ -88,76 +88,87 @@ function MetricCard({
   )
 }
 
+const MAX_CLIENT_TABLE_CELLS = 10_000
+
 function TableCardBody({
   widget,
   dataset,
   rows,
+  maxRows,
 }: {
   widget: DashboardTableWidget
   dataset: DashboardDataset
   rows: readonly CellValue[][]
+  maxRows: number
 }) {
   const [sort, setSort] = useState<{ key: string; direction: "asc" | "desc" } | null>(null)
   const computed = useMemo(() => computeTableWidget(widget, dataset, rows, sort), [widget, dataset, rows, sort])
-  const activeSort = sort
-    ?? (widget.sortBy ? { key: widget.sortBy.key, direction: widget.sortBy.direction ?? "desc" } : null)
+  const visibleRows = computed.rows.slice(0, maxRows)
+  const truncated = visibleRows.length < computed.rows.length
+  const activeSort = sort ?? (widget.sortBy ? { key: widget.sortBy.key, direction: widget.sortBy.direction ?? "desc" } : null)
   const toggleSort = (key: string) => setSort((prev) => {
     const cur = prev ?? activeSort
     return { key, direction: cur?.key === key && cur.direction === "desc" ? "asc" : "desc" }
   })
   return (
-    <Table
-      orientation="both"
-      containerClassName="rounded-xl border border-border bg-background/60"
-      viewportClassName="max-h-95"
-      className="text-xs"
-    >
-      <TableHeader className="sticky top-0 z-10 bg-(--tn-surface-2)">
-        <TableRow className="hover:bg-transparent">
-          {computed.columns.map((col, colIdx) => {
-            const num = isNumericDashboardColumn(col.type)
-            const sorted = activeSort?.key === col.key
-            const SortIcon = !sorted ? ListChevronsUpDown : activeSort.direction === "asc" ? ChevronUpIcon : ChevronDown
-            const btnCls = cn(
-              "inline-flex items-center gap-1 rounded-sm font-mono text-xs font-medium text-muted-foreground",
-              "transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              num && "flex-row-reverse",
-            )
-            return (
-              <TableHead
-                key={`${col.key}-${colIdx}`}
-                className={cn("h-9 px-3 font-mono text-xs text-muted-foreground", num && "text-right")}
-              >
-                <button type="button" onClick={() => toggleSort(col.key)} className={btnCls}>
-                  <span>{col.label}</span>
-                  <SortIcon className={cn("size-3 shrink-0", sorted ? "text-foreground" : "opacity-45")} aria-hidden="true" />
-                </button>
-              </TableHead>
-            )
-          })}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {!computed.rows.length ? (
-          <TableRow>
-            <TableCell colSpan={Math.max(computed.columns.length, 1)} className="py-8 text-center font-mono text-xs text-muted-foreground">
-              No matching rows
-            </TableCell>
+    <div className="flex flex-col gap-2">
+      <Table
+        orientation="both" viewportClassName="max-h-95" className="text-xs"
+        containerClassName="rounded-xl border border-border bg-background/60"
+      >
+        <TableHeader className="sticky top-0 z-10 bg-(--tn-surface-2)">
+          <TableRow className="hover:bg-transparent">
+            {computed.columns.map((col, colIdx) => {
+              const num = isNumericDashboardColumn(col.type)
+              const sorted = activeSort?.key === col.key
+              const SortIcon = !sorted ? ListChevronsUpDown : activeSort.direction === "asc" ? ChevronUpIcon : ChevronDown
+              const btnCls = cn(
+                "inline-flex items-center gap-1 rounded-sm font-mono text-xs font-medium text-muted-foreground",
+                "transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                num && "flex-row-reverse",
+              )
+              return (
+                <TableHead
+                  key={`${col.key}-${colIdx}`}
+                  className={cn("h-9 px-3 font-mono text-xs text-muted-foreground", num && "text-right")}
+                >
+                  <button type="button" onClick={() => toggleSort(col.key)} className={btnCls}>
+                    <span>{col.label}</span>
+                    <SortIcon className={cn("size-3 shrink-0", sorted ? "text-foreground" : "opacity-45")} aria-hidden="true" />
+                  </button>
+                </TableHead>
+              )
+            })}
           </TableRow>
-        ) : computed.rows.map((row, rIdx) => (
-          <TableRow key={rIdx}>
-            {computed.columns.map((col, colIdx) => (
+        </TableHeader>
+        <TableBody>
+          {!visibleRows.length ? (
+            <TableRow>
               <TableCell
-                key={`${col.key}-${colIdx}`}
-                className={cn("px-3 py-2.5", isNumericDashboardColumn(col.type) && "text-right font-mono tabular-nums")}
+                colSpan={Math.max(computed.columns.length, 1)}
+                className="py-8 text-center font-mono text-xs text-muted-foreground"
               >
-                {formatDashboardValue(row[col.index], { format: col.type, currency: col.currency, unit: col.unit })}
+                {truncated ? `Showing 0 of ${computed.rows.length} rows` : "No matching rows"}
               </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+            </TableRow>
+          ) : visibleRows.map((row, rIdx) => (
+            <TableRow key={rIdx}>
+              {computed.columns.map((col, colIdx) => (
+                <TableCell
+                  key={`${col.key}-${colIdx}`}
+                  className={cn("px-3 py-2.5", isNumericDashboardColumn(col.type) && "text-right font-mono tabular-nums")}
+                >
+                  {formatDashboardValue(row[col.index], { format: col.type, currency: col.currency, unit: col.unit })}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {truncated && visibleRows.length > 0 ? (
+        <p className="font-mono text-xs text-muted-foreground">Showing {visibleRows.length} of {computed.rows.length} rows</p>
+      ) : null}
+    </div>
   )
 }
 
@@ -171,6 +182,21 @@ interface DashboardViewProps {
   refreshing?: boolean
   onRefresh?: () => void
   onFilterChange?: (kind: DashboardFilterChangeKind) => void
+}
+
+function takeTableMaxRows(
+  widget: DashboardTableWidget,
+  ds: DashboardDataset,
+  rowCount: number,
+  budget: { tableCells: number },
+): number {
+  const keys = widget.columns?.length
+    ? [...new Set(widget.columns)].filter((k) => ds.columns.some((c) => c.key === k))
+    : ds.columns.map((c) => c.key)
+  const colCount = Math.max(1, keys.length)
+  const allowed = Math.min(widget.limit ?? 200, 500, rowCount, Math.floor(budget.tableCells / colCount))
+  budget.tableCells = Math.max(0, budget.tableCells - allowed * colCount)
+  return allowed
 }
 
 function DashboardBody({
@@ -200,6 +226,7 @@ function DashboardBody({
     setFilterState(defaults)
     onFilterChange?.("clear")
   }
+  const cellBudget = { tableCells: MAX_CLIENT_TABLE_CELLS }
 
   return (
     <div className={cn("@container w-full min-w-0 text-foreground", tn.grid)}>
@@ -227,7 +254,6 @@ function DashboardBody({
             </Button>
           ) : null}
         </header>
-
         {content.filters?.length ? (
           <div className="flex flex-wrap items-center gap-3" role="search" aria-label="Dashboard filters">
             {content.filters.map((f) => {
@@ -275,7 +301,6 @@ function DashboardBody({
             ) : null}
           </div>
         ) : null}
-
         <div className="grid grid-cols-12 gap-4 sm:gap-5">
           {content.widgets.map((widget) => {
             const cls = cn("min-w-0", spanFor(widget))
@@ -300,6 +325,12 @@ function DashboardBody({
             if (widget.type === "metric") {
               return <div key={widget.id} className={cls}><MetricCard widget={widget} dataset={ds} rows={rows} /></div>
             }
+            const tableMaxRows = widget.type === "table" ? takeTableMaxRows(widget, ds, rows.length, cellBudget) : 0
+            const body = widget.type === "progress"
+              ? <DashboardProgressList items={computeProgressWidget(widget, ds, rows)} />
+              : widget.type === "table"
+                ? <TableCardBody widget={widget} dataset={ds} rows={rows} maxRows={tableMaxRows} />
+                : <DashboardChartBody widget={widget} data={computeChartWidget(widget, ds, rows)} />
             return (
               <div key={widget.id} className={cls}>
                 <Card className="h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
@@ -308,15 +339,7 @@ function DashboardBody({
                     {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     {widget.caption ? <CardDescription className="text-xs">{widget.caption}</CardDescription> : null}
                   </CardHeader>
-                  <CardContent className="flex-1 px-5">
-                    {widget.type === "progress" ? (
-                      <DashboardProgressList items={computeProgressWidget(widget, ds, rows)} />
-                    ) : widget.type === "table" ? (
-                      <TableCardBody widget={widget} dataset={ds} rows={rows} />
-                    ) : (
-                      <DashboardChartBody widget={widget} data={computeChartWidget(widget, ds, rows)} />
-                    )}
-                  </CardContent>
+                  <CardContent className="flex-1 px-5">{body}</CardContent>
                   {ds.sources?.length || ds.asOf ? (
                     <CardFooter className="bg-muted/35 px-5 py-3">
                       <DashboardProvenance sources={ds.sources} asOf={ds.asOf} />

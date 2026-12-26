@@ -206,15 +206,14 @@ describe("CLI page upload --dashboard", () => {
     const attachmentUpload = vi.fn();
     const pageCreate = vi.fn();
     setApiForTesting({ attachmentUpload, pageCreate } as unknown as ServerApi);
-
-    await withTempFile("broken.json", "{not-json", async (f) => {
-      expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error))
-        .toContain("Dashboard file is not valid JSON.");
-    });
-    await withTempFile("bad.json", JSON.stringify({ datasets: {}, widgets: [] }), async (f) => {
-      expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error))
-        .toContain("invalid dashboard JSON:");
-    });
+    for (const [name, content, expected] of [
+      ["broken.json", "{not-json", "Dashboard file is not valid JSON."],
+      ["bad.json", JSON.stringify({ datasets: {}, widgets: [] }), "invalid dashboard JSON:"],
+    ] as const) {
+      await withTempFile(name, content, async (f) => {
+        expect(String((await runCliJson(["page", "upload", "--dashboard", f])).error)).toContain(expected);
+      });
+    }
     for (const [argv, expected] of [
       [["page", "upload", "--dashboard", "a.json", "--file", "b.md"], "pass exactly one of"],
       [["page", "upload", "--dashboard", "a.json", "--slides", "s.md"], "pass exactly one of"],

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest } from "@alook/shared"
+import { ALOOK_DOC_MAX_BYTES, AlookDocUpdateSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, AlookPageSourceSchema, deriveDocTitle, pageCoverContentType, readBoundedJsonRequest, type AlookDocPageKind } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { z } from "zod"
@@ -490,7 +490,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     return Response.json(
       {
         id: access.page.id,
-        type: access.page.type as "docs" | "slides" | "dashboard",
+        type: access.page.type as AlookDocPageKind,
         title: access.page.title,
         markdown: stored.markdown,
         ...(access.page.type === "docs" ? buildHumanDocAst(actor, stored.markdown, access.page.title) : {}),
@@ -549,7 +549,7 @@ export const pagesRoutes = new Hono<AppEnv>()
         return Response.json({ error: "theme.css exceeds 64 KiB limit" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
       }
     }
-    const docType = access.page.type as "docs" | "slides" | "dashboard"
+    const docType = access.page.type as AlookDocPageKind
     const nextTitle = docType === "dashboard"
       ? (body.title ?? access.page.title)
       : (body.title ?? deriveDocTitle(body.markdown, access.page.title))

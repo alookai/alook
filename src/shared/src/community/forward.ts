@@ -110,7 +110,13 @@ export function formatForwardedMessageAgentText(
     const parts: string[] = [];
     if (item.pages?.length) {
       for (const page of item.pages) {
-        const label = page.type === "docs" ? "Doc" : page.type === "slides" ? "Slides" : "Page";
+        const label = page.type === "docs"
+          ? "Doc"
+          : page.type === "slides"
+            ? "Slides"
+            : page.type === "dashboard"
+              ? "Dashboard"
+              : "Page";
         parts.push(`[${label}: ${page.title}]`);
       }
     }

@@ -25,20 +25,16 @@ const Q4_PRODUCT_PULSE: DashboardContent = {
         { key: "quarter", label: "Quarter", type: "text" },
         { key: "region", label: "Region", type: "text" },
         { key: "recurring", label: "Recurring", type: "currency", currency: "USD" },
-        { key: "expansion", label: "Expansion", type: "currency", currency: "USD" },
         { key: "mrr", label: "Total MRR", type: "currency", currency: "USD" },
         { key: "target", label: "Target", type: "currency", currency: "USD" },
         { key: "teams", label: "Active Teams", type: "number" },
         { key: "churn", label: "Churn Rate", type: "percent" },
-        { key: "latency", label: "P95 Latency", type: "number", unit: "ms" },
       ],
       rows: [
-        ["Q3 26", "North America", 85400, 21800, 107200, 110000, 715, 2.1, 118],
-        ["Q3 26", "Europe", 42200, 11200, 53400, 56000, 390, 2.0, 131],
-        ["Q3 26", "APAC", 24900, 6800, 31700, 35000, 245, 2.3, 142],
-        ["Q4 26", "North America", 96800, 27400, 124200, 120000, 830, 1.7, 94],
-        ["Q4 26", "Europe", 48600, 14100, 62700, 65000, 455, 1.8, 108],
-        ["Q4 26", "APAC", 29200, 8900, 38100, 42000, 295, 1.9, 116],
+        ["Q3 26", "North America", 85400, 107200, 110000, 715, 2.1],
+        ["Q3 26", "Europe", 42200, 53400, 56000, 390, 2.0],
+        ["Q4 26", "North America", 96800, 124200, 120000, 830, 1.7],
+        ["Q4 26", "Europe", 48600, 62700, 65000, 455, 1.8],
       ],
     },
   },
@@ -46,28 +42,21 @@ const Q4_PRODUCT_PULSE: DashboardContent = {
     kpi("kpi-mrr", "Total MRR", "mrr"),
     kpi("kpi-teams", "Active Teams", "teams"),
     kpi("kpi-churn", "Monthly Churn", "churn", { aggregate: "avg", higherIsBetter: false }),
-    kpi("kpi-latency", "P95 Latency", "latency", { aggregate: "avg", higherIsBetter: false }),
-    {
-      id: "chart-rev", type: "bar", title: "Revenue by Quarter", dataset: "quarterly",
-      x: "quarter", y: ["recurring", "expansion"], stacked: true,
-    },
+    { id: "chart-rev", type: "bar", title: "Revenue", dataset: "quarterly", x: "quarter", y: ["recurring", "mrr"], stacked: true },
     { id: "chart-teams", type: "area", title: "Active Teams Trend", dataset: "quarterly", x: "quarter", y: ["teams"], seriesBy: "region" },
     { id: "chart-goals", type: "progress", title: "Q4 Goal Attainment", dataset: "quarterly", x: "region", value: "mrr", target: "target" },
     { id: "chart-mix", type: "pie", title: "MRR Share by Region", dataset: "quarterly", x: "region", y: ["mrr"] },
     { id: "table-rev", type: "table", title: "Regional Breakdown", dataset: "quarterly", sortBy: { key: "mrr", direction: "desc" } },
-    {
-      id: "note-exec", type: "text", title: "Executive Note",
-      text: "North America cleared Q4 target early; final-week focus is APAC conversion.",
-    },
+    { id: "note-exec", type: "text", title: "Executive Note", text: "North America cleared Q4 target early; focus shifts to APAC." },
   ],
 }
 
-const chatCard = (id: string, title: string, excerpt?: string): AlookPageEmbed =>
-  ({ kind: "alook_page", id, type: "dashboard", title, excerpt })
-
 const CHAT_CARDS: AlookPageEmbed[] = [
-  chatCard("storybook-dashboard-q4", "Q4 Product Pulse", encodeDashboardCardExcerpt(Q4_PRODUCT_PULSE)),
-  chatCard("storybook-dashboard-fallback", "Ops Overview", "Weekly warehouse rollup synced every morning."),
+  {
+    kind: "alook_page", id: "storybook-dashboard-q4", type: "dashboard",
+    title: "Q4 Product Pulse", excerpt: encodeDashboardCardExcerpt(Q4_PRODUCT_PULSE),
+  },
+  { kind: "alook_page", id: "storybook-dashboard-fallback", type: "dashboard", title: "Ops Overview", excerpt: "Weekly warehouse rollup." },
 ]
 
 function InteractiveDashboardStory() {
@@ -95,9 +84,7 @@ function CardThemeColumn({ mode }: { mode: "light" | "dark" }) {
       data-theme-pack="technostalgia" data-color-mode={mode} data-tn-mode={mode}
       style={{ background: "var(--tn-paper)" }}
     >
-      <p className="font-mono text-xs text-muted-foreground">
-        In-Chat Dashboard Card · {mode === "dark" ? "Dark" : "Light"} (0ms KPI Excerpt)
-      </p>
+      <p className="font-mono text-xs text-muted-foreground">In-Chat Dashboard Card · {mode} (0ms KPI Excerpt)</p>
       {CHAT_CARDS.map((page) => <OpenArtifactCard key={page.id} page={page} />)}
     </div>
   )

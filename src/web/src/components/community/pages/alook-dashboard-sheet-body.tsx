@@ -40,11 +40,9 @@ export function AlookDashboardSheetSurface({
   const parsed = useMemo(() => (doc ? parseDashboardContent(doc.markdown) : null), [doc])
   const parseError = parsed && !parsed.ok ? parsed.error : null
   const fetchError = docQuery.isError && !doc ? classifyPageViewerError(docQuery.error) : null
-
   useFinishAnalyticsTimerOnPaint("page.open", open && Boolean(parseError), page?.id ?? undefined, {
     outcome: "error", errorCode: "dashboard_parse_failed",
   })
-
   const { liveState, refreshing, triggerRefresh } = useDashboardLiveState({
     pageId: page?.id ?? null, sourceMessageId, enabled: open && Boolean(parsed?.ok),
   })
@@ -53,43 +51,29 @@ export function AlookDashboardSheetSurface({
     [doc?.updatedAt, liveState, parsed],
   )
   const refreshPrompt = resolved?.content.refresh?.prompt
-  const handleRefresh = useCallback(() => {
-    if (refreshPrompt) void triggerRefresh(refreshPrompt)
-  }, [refreshPrompt, triggerRefresh])
+  const handleRefresh = useCallback(() => { if (refreshPrompt) void triggerRefresh(refreshPrompt) }, [refreshPrompt, triggerRefresh])
   const handleFilterChange = useCallback((kind: DashboardFilterChangeKind) => {
     trackAnalyticsEvent({ kind: "interaction", name: "dashboard.filter", surface: "dashboard", target: kind })
   }, [])
   const activeError = fetchError ?? (parseError
     ? { kind: "error" as const, title: "Could not display dashboard", description: parseError, retryable: true }
     : null)
-
   return (
     <>
       <div className="sr-only">{titleSlot(displayTitle)}</div>
       <ArtifactCornerActions
-        fullscreen={fullscreen}
-        onToggleFullscreen={onToggleFullscreen}
-        onClose={onClose}
-        closeTooltip="Close dashboard"
+        fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close dashboard"
         leading={page && doc?.canManageShare ? shareTrigger(page.id) : undefined}
       />
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
-        {docQuery.isPending && !doc ? (
-          <PageLoadingOverlay compact label="Opening Dashboard…" testId={tid.openArtifactStatus} />
-        ) : null}
-        {activeError ? (
-          <ArtifactErrorState error={activeError} onRetry={() => { void docQuery.refetch() }} onClose={onClose} />
-        ) : null}
+        {docQuery.isPending && !doc ? <PageLoadingOverlay compact label="Opening Dashboard…" testId={tid.openArtifactStatus} /> : null}
+        {activeError ? <ArtifactErrorState error={activeError} onRetry={() => { void docQuery.refetch() }} onClose={onClose} /> : null}
         {resolved && doc ? (
           <ScrollArea className="min-h-0 flex-1">
             <AlookDashboardView
-              title={displayTitle}
-              content={resolved.content}
-              schemaKey={doc.etag}
-              liveUpdatedLabel={formatLiveUpdated(resolved.updatedAt)}
-              refreshing={refreshing}
-              onRefresh={refreshPrompt ? handleRefresh : undefined}
-              onFilterChange={handleFilterChange}
+              title={displayTitle} content={resolved.content} schemaKey={doc.etag}
+              liveUpdatedLabel={formatLiveUpdated(resolved.updatedAt)} refreshing={refreshing}
+              onRefresh={refreshPrompt ? handleRefresh : undefined} onFilterChange={handleFilterChange}
             />
           </ScrollArea>
         ) : null}

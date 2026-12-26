@@ -928,24 +928,15 @@ describe("OpenArtifactSheet", () => {
     vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn() })
     const dashJson = JSON.stringify({
       datasets: {
-        kpi: {
-          columns: [{ key: "q", label: "Q" }, { key: "mrr", label: "MRR", type: "currency" }],
-          rows: [["Q1", 100000], ["Q2", 145000]],
-        },
+        k: { columns: [{ key: "q", label: "Q" }, { key: "mrr", label: "MRR", type: "currency" }], rows: [["Q1", 100000], ["Q2", 145000]] },
       },
-      widgets: [{ id: "m1", type: "metric", title: "Total MRR", dataset: "kpi", value: "mrr", compare: "previous" }],
+      widgets: [{ id: "m1", type: "metric", title: "Total MRR", dataset: "k", value: "mrr", compare: "previous" }],
     })
     vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
       if (String(url).includes("/doc")) {
         return {
-          id: "pg_dash_sheet",
-          type: "dashboard",
-          title: "Live Pulse",
-          markdown: dashJson,
-          etag: "dash-etag-1",
-          updatedAt: "2026-12-26T12:00:00.000Z",
-          canEdit: false,
-          canManageShare: false,
+          id: "pg_dash_sheet", type: "dashboard", title: "Live Pulse", markdown: dashJson,
+          etag: "dash-etag-1", updatedAt: "2026-12-26T12:00:00.000Z", canEdit: false, canManageShare: false,
         }
       }
       if (String(url).includes("/state")) return { version: 0, updatedAt: null, state: {} }
