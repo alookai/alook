@@ -44,7 +44,7 @@ function dispatchPointer(
   fireEvent(target, event)
 }
 
-function swipePointer(
+function startPointerDrag(
   target: Element,
   fromX: number,
   fromY: number,
@@ -54,6 +54,17 @@ function swipePointer(
 ) {
   dispatchPointer(target, "pointerdown", { clientX: fromX, clientY: fromY, ...options })
   dispatchPointer(target, "pointermove", { clientX: toX, clientY: toY, ...options })
+}
+
+function swipePointer(
+  target: Element,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  options: { pointerId?: number; pointerType?: string } = {},
+) {
+  startPointerDrag(target, fromX, fromY, toX, toY, options)
   dispatchPointer(target, "pointerup", { clientX: toX, clientY: toY, ...options })
 }
 
@@ -68,10 +79,38 @@ function fireNativeTouch(
   return ev
 }
 
+function mockMatchMedia(matcher: (media: string) => boolean = () => false) {
+  return vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+    media,
+    matches: matcher(media),
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(() => false),
+  }) as unknown as MediaQueryList)
+}
+
+function getDeckViewport(root: { getByTestId: (id: string) => HTMLElement }): HTMLElement {
+  return root.getByTestId(tid.inboxUnreadDeck).querySelector<HTMLElement>("[data-deck-phase]")!
+}
+
+function observeNodeDetach(container: Element, target: Node) {
+  let count = 0
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const removed of record.removedNodes) {
+        if (removed === target) count += 1
+      }
+    }
+  })
+  observer.observe(container, { childList: true })
+  return { getCount: () => count, disconnect: () => observer.disconnect() }
+}
+
 function makeArticleDeck(
   items: Array<{ id: string; label: string }>,
   activeIndex: number,
-  onActiveIndexChange = vi.fn(),
+  onActiveIndexChange: (index: number) => void = vi.fn(),
   extra: Partial<React.ComponentProps<typeof InboxUnreadCardDeck<{ id: string; label: string }>>> = {},
 ) {
   return (
@@ -119,19 +158,13 @@ describe("InboxUnreadCardDeck", () => {
 
   it("ignores left-edge back swipes, form inputs, and mouse drags", () => {
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={1}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => (
-          <div data-testid={`pane-${item.id}`}>
-            <input data-testid={`reply-${item.id}`} />
-          </div>
-        )}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 1, onActiveIndexChange, {
+      renderCard: (item) => (
+        <div data-testid={`pane-${item.id}`}>
+          <input data-testid={`reply-${item.id}`} />
+        </div>
+      ),
+    }))
     const pane = view.getByTestId("pane-c2")
     const input = view.getByTestId("reply-c2")
 
@@ -150,19 +183,13 @@ describe("InboxUnreadCardDeck", () => {
 
   it("supports ArrowLeft/ArrowRight navigation outside inputs and marks slot +2 preview-only", () => {
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={ITEMS}
-        getKey={(item) => item.id}
-        activeIndex={1}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item, meta) => (
-          <div data-testid={`card-${item.id}`} data-preview-only={String(meta.isPreviewOnly)}>
-            <input data-testid={`input-${item.id}`} />
-          </div>
-        )}
-      />,
-    )
+    const view = render(makeArticleDeck(ITEMS, 1, onActiveIndexChange, {
+      renderCard: (item, meta) => (
+        <div data-testid={`card-${item.id}`} data-preview-only={String(meta.isPreviewOnly)}>
+          <input data-testid={`input-${item.id}`} />
+        </div>
+      ),
+    }))
 
     // Slots -1 (c1), 0 (c2), +1 (c3) are full; +2 (c4) is preview-only
     expect(view.getByTestId("card-c1")).toHaveAttribute("data-preview-only", "false")
@@ -186,15 +213,7 @@ describe("InboxUnreadCardDeck", () => {
   it("caps bottom dot indicator at 7 sliding dots and supports pointer scrubbing across 15 cards", () => {
     const many = Array.from({ length: 15 }, (_, i) => ({ id: `ch-${i}`, label: `channel-${i}` }))
     const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={many}
-        getKey={(item) => item.id}
-        activeIndex={7}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => <div data-testid={`card-${item.id}`}>{item.label}</div>}
-      />,
-    )
+    const view = render(makeArticleDeck(many, 7, onActiveIndexChange))
 
     const dotsHost = view.getByTestId("community-inbox-deck-dots")
     const dots = dotsHost.querySelectorAll("button")
@@ -278,37 +297,23 @@ describe("InboxUnreadCardDeck", () => {
 
   it("keeps mounted card slot DOM nodes in place when sibling cards reorder ahead of the active card", () => {
     const onActiveIndexChange = vi.fn()
-    const renderDeck = (items: typeof ITEMS, activeIndex: number) => (
-      <InboxUnreadCardDeck
-        items={items}
-        getKey={(item) => item.id}
-        activeIndex={activeIndex}
-        onActiveIndexChange={onActiveIndexChange}
-        renderCard={(item) => (
+    const renderDeck = (items: typeof ITEMS, activeIndex: number) =>
+      makeArticleDeck(items, activeIndex, onActiveIndexChange, {
+        renderCard: (item) => (
           <article data-testid={`card-${item.id}`}>
             <input data-testid={`input-${item.id}`} />
           </article>
-        )}
-      />
-    )
+        ),
+      })
 
     const initial = [ITEMS[0]!, ITEMS[1]!, ITEMS[2]!]
     const view = render(renderDeck(initial, 0))
     const activeSlot = view.getByTestId("card-c1").closest("[data-deck-slot]")!
-    const viewport = activeSlot.parentElement!
     const activeInput = view.getByTestId("input-c1") as HTMLInputElement
     activeInput.value = "draft reply"
     activeInput.focus()
 
-    let activeSlotDetachCount = 0
-    const observer = new MutationObserver((records) => {
-      for (const record of records) {
-        for (const removed of record.removedNodes) {
-          if (removed === activeSlot) activeSlotDetachCount += 1
-        }
-      }
-    })
-    observer.observe(viewport, { childList: true })
+    const detach = observeNodeDetach(activeSlot.parentElement!, activeSlot)
 
     try {
       // c2 receives a newer unread and jumps ahead of c1 -> [c2, c1, c3], activeIndex moves 0 -> 1.
@@ -317,7 +322,7 @@ describe("InboxUnreadCardDeck", () => {
       expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
       expect(view.getByTestId("card-c2").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-1")
       expect(view.getByTestId("card-c3").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
-      expect(activeSlotDetachCount).toBe(0)
+      expect(detach.getCount()).toBe(0)
       expect(document.activeElement).toBe(activeInput)
       expect(activeInput.value).toBe("draft reply")
 
@@ -326,11 +331,11 @@ describe("InboxUnreadCardDeck", () => {
       expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
       expect(view.getByTestId("card-c2").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-1")
       expect(view.getByTestId("card-c3").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-2")
-      expect(activeSlotDetachCount).toBe(0)
+      expect(detach.getCount()).toBe(0)
       expect(document.activeElement).toBe(activeInput)
       expect(activeInput.value).toBe("draft reply")
     } finally {
-      observer.disconnect()
+      detach.disconnect()
     }
   })
 })
@@ -455,16 +460,7 @@ describe("Inbox Unreads live reply stability", () => {
       })
 
       const activeSlot = view.getByTestId(tid.inboxUnreadCard("ch_a")).closest("[data-deck-slot]")!
-      const viewport = activeSlot.parentElement!
-      let activeSlotDetachCount = 0
-      const observer = new MutationObserver((records) => {
-        for (const record of records) {
-          for (const removed of record.removedNodes) {
-            if (removed === activeSlot) activeSlotDetachCount += 1
-          }
-        }
-      })
-      observer.observe(viewport, { childList: true })
+      const detach = observeNodeDetach(activeSlot.parentElement!, activeSlot)
 
       try {
         act(() => {
@@ -485,7 +481,7 @@ describe("Inbox Unreads live reply stability", () => {
           expect(view.getByTestId(tid.inboxUnreadCard("ch_b")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-1")
         })
         expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
-        expect(activeSlotDetachCount).toBe(0)
+        expect(detach.getCount()).toBe(0)
         expect(editable.textContent).toBe("replying to alpha")
         expect(document.activeElement).toBe(editable)
 
@@ -501,7 +497,7 @@ describe("Inbox Unreads live reply stability", () => {
           expect(view.getByTestId(tid.inboxUnreadCard("ch_c")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-2")
         })
         expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
-        expect(activeSlotDetachCount).toBe(0)
+        expect(detach.getCount()).toBe(0)
         expect(editable.textContent).toBe("replying to alpha")
 
         // Same channel ch_a receives another unread message.
@@ -516,11 +512,11 @@ describe("Inbox Unreads live reply stability", () => {
           expect(view.getByTestId(tid.inboxUnreadCard("ch_a")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
           expect(view.getByTestId(tid.inboxUnreadCard("ch_c")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
         })
-        expect(activeSlotDetachCount).toBe(0)
+        expect(detach.getCount()).toBe(0)
         expect(editable.textContent).toBe("replying to alpha")
         expect(document.activeElement).toBe(editable)
       } finally {
-        observer.disconnect()
+        detach.disconnect()
       }
 
       // Switching tabs unmounts UnreadsTab; returning restores the persisted draft for ch_a.
@@ -607,14 +603,7 @@ describe("Inbox Unreads live reply stability", () => {
 
   it("flushes an in-flight settle immediately when another keyboard, swipe, or dot input arrives", () => {
     vi.useFakeTimers()
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
-      media,
-      matches: false,
-      onchange: null,
-      addEventListener() {},
-      removeEventListener() {},
-      dispatchEvent: () => false,
-    }) as unknown as MediaQueryList)
+    const matchMediaSpy = mockMatchMedia()
     try {
       const rafCallbacks: FrameRequestCallback[] = []
       const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
@@ -627,19 +616,13 @@ describe("Inbox Unreads live reply stability", () => {
         const [activeIndex, setActiveIndex] = useState(0)
         return (
           <div data-testid="deck-active-index" data-index={String(activeIndex)}>
-            <InboxUnreadCardDeck
-              items={ITEMS}
-              getKey={(item) => item.id}
-              activeIndex={activeIndex}
-              onActiveIndexChange={setActiveIndex}
-              renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
-            />
+            {makeArticleDeck(ITEMS, activeIndex, setActiveIndex)}
           </div>
         )
       }
 
       const view = render(<ControlledDeck />)
-      const viewport = view.getByTestId("community-inbox-unread-deck").querySelector<HTMLElement>("[data-deck-phase]")!
+      const viewport = getDeckViewport(view)
       Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 360 })
 
       // First ArrowRight begins an animated settle from 0 -> 1 (not yet finished).
@@ -791,38 +774,30 @@ describe("Inbox Unreads live reply stability", () => {
   it("tracks finger upward on non-message header/footer chrome, respects exact 87px vs 88px boundary, commits on release, and cancels below threshold", () => {
     const onTrigger = vi.fn()
     const onHeaderClick = vi.fn()
-    const onActiveIndexChange = vi.fn()
-    const view = render(
-      <InboxUnreadCardDeck
-        items={[{ id: "single-1", label: "general" }]}
-        getKey={(item) => item.id}
-        activeIndex={0}
-        onActiveIndexChange={onActiveIndexChange}
-        onSwipeUpAction={onTrigger}
-        renderCard={(item) => (
-          <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
-            <header data-slot="inbox-card-header">
-              <button type="button" data-testid="card-header-btn" onClick={onHeaderClick}>
-                {item.label}
-              </button>
-            </header>
-            <div data-slot="inbox-card-preview">
-              <div data-testid="card-messages">Unread body</div>
-            </div>
-            <div data-slot="inbox-card-footer">
-              <div data-slot="inbox-reply-composer" data-swipe-ignore="">
-                <div data-testid="card-composer-input" contentEditable suppressContentEditableWarning>
-                  Reply
-                </div>
+    const view = render(makeArticleDeck([{ id: "single-1", label: "general" }], 0, vi.fn(), {
+      onSwipeUpAction: onTrigger,
+      renderCard: (item) => (
+        <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+          <header data-slot="inbox-card-header">
+            <button type="button" data-testid="card-header-btn" onClick={onHeaderClick}>
+              {item.label}
+            </button>
+          </header>
+          <div data-slot="inbox-card-preview">
+            <div data-testid="card-messages">Unread body</div>
+          </div>
+          <div data-slot="inbox-card-footer">
+            <div data-slot="inbox-reply-composer" data-swipe-ignore="">
+              <div data-testid="card-composer-input" contentEditable suppressContentEditableWarning>
+                Reply
               </div>
             </div>
-          </article>
-        )}
-      />,
-    )
+          </div>
+        </article>
+      ),
+    }))
 
-    const deck = view.getByTestId(tid.inboxUnreadDeck)
-    const viewport = deck.querySelector<HTMLElement>("[data-deck-phase]")!
+    const viewport = getDeckViewport(view)
     const headerBtn = view.getByTestId("card-header-btn")
     const footerComposer = view.getByTestId("card-composer-input")
 
@@ -830,8 +805,7 @@ describe("Inbox Unreads live reply stability", () => {
     expect(viewport.querySelector('[data-slot="inbox-swipe-up-cue"]')).not.toBeNull()
 
     // Exact boundary: 87px stays unarmed and cancels on release.
-    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 10 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 213, pointerId: 10 })
+    startPointerDrag(headerBtn, 180, 300, 180, 213, { pointerId: 10 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
     expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-87px")
@@ -840,8 +814,7 @@ describe("Inbox Unreads live reply stability", () => {
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
     // Exact boundary: 88px arms and commits on release.
-    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 11 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 212, pointerId: 11 })
+    startPointerDrag(headerBtn, 180, 300, 180, 212, { pointerId: 11 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
     expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-88px")
@@ -851,8 +824,7 @@ describe("Inbox Unreads live reply stability", () => {
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
     // 1) Dragging up past 88px then pulling back below 88px disarms and cancels without committing.
-    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 1 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 250, pointerId: 1 })
+    startPointerDrag(headerBtn, 180, 300, 180, 250, { pointerId: 1 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
     expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-50px")
@@ -876,8 +848,7 @@ describe("Inbox Unreads live reply stability", () => {
     expect(onHeaderClick).not.toHaveBeenCalled()
 
     // 2) Unfocused non-overflowing footer chrome tracks upward and commits past 88px.
-    dispatchPointer(footerComposer, "pointerdown", { clientX: 180, clientY: 500, pointerId: 2 })
-    dispatchPointer(footerComposer, "pointermove", { clientX: 180, clientY: 400, pointerId: 2 })
+    startPointerDrag(footerComposer, 180, 500, 180, 400, { pointerId: 2 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
     dispatchPointer(footerComposer, "pointerup", { clientX: 180, clientY: 400, pointerId: 2 })
@@ -887,29 +858,11 @@ describe("Inbox Unreads live reply stability", () => {
 
   it("animates upward exit commit, guards mid-drag activeKey mutation, handles 190ms exit races/unmount, multi-touch, lostpointercapture, and cleans up blur/visibility listeners", () => {
     vi.useFakeTimers()
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
-      matches: false,
-      media,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }) as unknown as MediaQueryList)
+    const matchMediaSpy = mockMatchMedia()
     const addWinSpy = vi.spyOn(window, "addEventListener")
     const removeWinSpy = vi.spyOn(window, "removeEventListener")
     const addDocSpy = vi.spyOn(document, "addEventListener")
     const removeDocSpy = vi.spyOn(document, "removeEventListener")
-
-    const fireNativeTouch = (
-      target: HTMLElement,
-      type: "touchstart" | "touchmove" | "touchend",
-      touches: Array<{ clientX: number; clientY: number }>,
-    ) => {
-      const ev = new Event(type, { bubbles: true, cancelable: true })
-      Object.defineProperty(ev, "touches", { value: touches })
-      target.dispatchEvent(ev)
-      return ev
-    }
 
     try {
       const onTrigger = vi.fn()
@@ -928,84 +881,76 @@ describe("Inbox Unreads live reply stability", () => {
         externalRemoveFirst = () => setDeckItems((prev) => prev.slice(1))
         setSwipeUpEnabledExternal = setSwipeUpEnabled
         const activeId = deckItems[idx]?.id
-        return (
-          <InboxUnreadCardDeck
-            items={deckItems}
-            getKey={(item) => item.id}
-            activeIndex={idx}
-            onActiveIndexChange={setIdx}
-            onSwipeUpAction={swipeUpEnabled && activeId
-              ? () => {
-                  onTrigger(activeId)
-                  setDeckItems((prev) => prev.filter((item) => item.id !== activeId))
-                }
-              : null}
-            renderCard={(item) => (
-              <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
-                <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>
-                  {item.label}
-                </header>
-                <div data-slot="inbox-card-preview">{item.label} body</div>
-              </article>
-            )}
-          />
-        )
+        return makeArticleDeck(deckItems, idx, setIdx, {
+          onSwipeUpAction: swipeUpEnabled && activeId
+            ? () => {
+                onTrigger(activeId)
+                setDeckItems((prev) => prev.filter((item) => item.id !== activeId))
+              }
+            : null,
+          renderCard: (item) => (
+            <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+              <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>
+                {item.label}
+              </header>
+              <div data-slot="inbox-card-preview">{item.label} body</div>
+            </article>
+          ),
+        })
       }
 
       const view = render(<StatefulDeck />)
-      const viewport = view.getByTestId(tid.inboxUnreadDeck).querySelector<HTMLElement>("[data-deck-phase]")!
+      const viewport = getDeckViewport(view)
       const restoreGeom = mockElementGeometry(viewport, { clientWidth: 358, offsetWidth: 358 })
 
       try {
+        const countCalls = (spy: { mock: { calls: unknown[][] } }, ev: string) =>
+          spy.mock.calls.filter(([t]) => String(t) === ev).length
+        const expectSettlingToIdle = () => {
+          expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+          act(() => { vi.advanceTimersByTime(320) })
+          expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        }
+
         // Zero idle blur/visibilitychange listeners at rest.
-        expect(addWinSpy.mock.calls.filter(([t]) => String(t) === "blur")).toHaveLength(0)
-        expect(addDocSpy.mock.calls.filter(([t]) => String(t) === "visibilitychange")).toHaveLength(0)
+        expect(countCalls(addWinSpy, "blur")).toBe(0)
+        expect(countCalls(addDocSpy, "visibilitychange")).toBe(0)
 
         const header1 = view.getByTestId("header-c1")
+        const beginUpDrag = (pointerId: number, toY = 190) => {
+          startPointerDrag(header1, 180, 300, 180, toY, { pointerId })
+          expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        }
 
         // 1) Active drag attaches blur/visibilitychange guards; window blur aborts & detaches them.
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 1 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 230, pointerId: 1 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
-        expect(addWinSpy.mock.calls.filter(([t]) => String(t) === "blur")).toHaveLength(1)
-        expect(addDocSpy.mock.calls.filter(([t]) => String(t) === "visibilitychange")).toHaveLength(1)
+        beginUpDrag(1, 230)
+        expect(countCalls(addWinSpy, "blur")).toBe(1)
+        expect(countCalls(addDocSpy, "visibilitychange")).toBe(1)
 
-        act(() => {
-          window.dispatchEvent(new Event("blur"))
-        })
+        act(() => { window.dispatchEvent(new Event("blur")) })
         expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-        expect(removeWinSpy.mock.calls.filter(([t]) => String(t) === "blur")).toHaveLength(1)
-        expect(removeDocSpy.mock.calls.filter(([t]) => String(t) === "visibilitychange")).toHaveLength(1)
+        expect(countCalls(removeWinSpy, "blur")).toBe(1)
+        expect(countCalls(removeDocSpy, "visibilitychange")).toBe(1)
 
         // 2) Multi-touch mid-drag (non-primary pointerdown and 2-finger touchstart/touchmove) cancels active drag.
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 12 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 12 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(12)
         dispatchPointer(header1, "pointerdown", { clientX: 210, clientY: 300, pointerId: 13, isPrimary: false })
-        expect(viewport).toHaveAttribute("data-deck-phase", "settling")
-        act(() => { vi.advanceTimersByTime(320) })
-        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expectSettlingToIdle()
         dispatchPointer(header1, "pointerup", { clientX: 180, clientY: 190, pointerId: 12 })
         expect(onTrigger).not.toHaveBeenCalled()
 
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 14 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 14 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(14)
         act(() => {
           fireNativeTouch(header1, "touchstart", [
             { clientX: 180, clientY: 190 },
             { clientX: 230, clientY: 200 },
           ])
         })
-        expect(viewport).toHaveAttribute("data-deck-phase", "settling")
-        act(() => { vi.advanceTimersByTime(320) })
-        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expectSettlingToIdle()
         expect(onTrigger).not.toHaveBeenCalled()
 
         // 3) Child-bubbled lostpointercapture is ignored during vertical-up, while direct viewport lostpointercapture cancels cleanly.
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 15 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 15 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(15)
         const childLost = new Event("lostpointercapture", { bubbles: true })
         Object.defineProperty(childLost, "pointerId", { value: 15 })
         act(() => { header1.dispatchEvent(childLost) })
@@ -1014,15 +959,11 @@ describe("Inbox Unreads live reply stability", () => {
         const directLost = new Event("lostpointercapture", { bubbles: true })
         Object.defineProperty(directLost, "pointerId", { value: 15 })
         act(() => { viewport.dispatchEvent(directLost) })
-        expect(viewport).toHaveAttribute("data-deck-phase", "settling")
-        act(() => { vi.advanceTimersByTime(320) })
-        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expectSettlingToIdle()
         expect(onTrigger).not.toHaveBeenCalled()
 
         // 4) [P0-1] Mid-drag onSwipeUpAction flipping to null aborts immediately on move AND on release without moving.
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 16 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 16 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(16)
         act(() => { setSwipeUpEnabledExternal?.(false) })
         dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 185, pointerId: 16 })
         expect(viewport).toHaveAttribute("data-deck-phase", "idle")
@@ -1031,9 +972,7 @@ describe("Inbox Unreads live reply stability", () => {
         act(() => { setSwipeUpEnabledExternal?.(true) })
 
         // Release directly after onSwipeUpAction flips null (no intermediate pointermove).
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 161 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 161 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(161)
         act(() => { setSwipeUpEnabledExternal?.(false) })
         dispatchPointer(header1, "pointerup", { clientX: 180, clientY: 190, pointerId: 161 })
         expect(viewport).toHaveAttribute("data-deck-phase", "idle")
@@ -1049,33 +988,25 @@ describe("Inbox Unreads live reply stability", () => {
         act(() => { setSwipeUpEnabledExternal?.(true) })
 
         // Native 2-finger touchmove mid-drag cancels active gesture cleanly.
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 163 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 163 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(163)
         act(() => {
           fireNativeTouch(header1, "touchmove", [
             { clientX: 180, clientY: 190 },
             { clientX: 220, clientY: 200 },
           ])
         })
-        expect(viewport).toHaveAttribute("data-deck-phase", "settling")
-        act(() => { vi.advanceTimersByTime(320) })
-        expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+        expectSettlingToIdle()
 
         // Native touchmove vertical-up followed by onSwipeUpAction null drops touch lock cleanly.
         fireNativeTouch(header1, "touchstart", [{ clientX: 180, clientY: 300 }])
-        const lockedUp = fireNativeTouch(header1, "touchmove", [{ clientX: 180, clientY: 280 }])
-        expect(lockedUp.defaultPrevented).toBe(true)
+        expect(fireNativeTouch(header1, "touchmove", [{ clientX: 180, clientY: 280 }]).defaultPrevented).toBe(true)
         act(() => { setSwipeUpEnabledExternal?.(false) })
-        const postInvalidMove = fireNativeTouch(header1, "touchmove", [{ clientX: 180, clientY: 260 }])
-        expect(postInvalidMove.defaultPrevented).toBe(false)
+        expect(fireNativeTouch(header1, "touchmove", [{ clientX: 180, clientY: 260 }]).defaultPrevented).toBe(false)
         fireNativeTouch(header1, "touchend", [])
         act(() => { setSwipeUpEnabledExternal?.(true) })
 
         // 5) [P0-1] Mid-drag activeKey removal promotes c2, aborts c1's drag immediately, and NEVER marks c2 read.
-        dispatchPointer(header1, "pointerdown", { clientX: 180, clientY: 300, pointerId: 17 })
-        dispatchPointer(header1, "pointermove", { clientX: 180, clientY: 190, pointerId: 17 })
-        expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+        beginUpDrag(17)
         act(() => { externalRemoveFirst?.() })
         expect(view.getByTestId("card-c2")).toBeInTheDocument()
         expect(viewport).toHaveAttribute("data-deck-phase", "idle")
@@ -1126,20 +1057,14 @@ describe("Inbox Unreads live reply stability", () => {
         expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
         const mountSingleSwipeUp = (id: string, label: string, trigger: () => void) => {
-          const v = render(
-            <InboxUnreadCardDeck
-              items={[{ id, label }]}
-              getKey={(item) => item.id}
-              activeIndex={0}
-              onActiveIndexChange={vi.fn()}
-              onSwipeUpAction={trigger}
-              renderCard={(item) => (
-                <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
-                  <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>{item.label}</header>
-                </article>
-              )}
-            />,
-          )
+          const v = render(makeArticleDeck([{ id, label }], 0, vi.fn(), {
+            onSwipeUpAction: trigger,
+            renderCard: (item) => (
+              <article data-testid={`card-${item.id}`} data-slot="inbox-deck-card">
+                <header data-slot="inbox-card-header" data-testid={`header-${item.id}`}>{item.label}</header>
+              </article>
+            ),
+          }))
           const vp = v.container.querySelector<HTMLElement>("[data-deck-phase]")!
           return { v, vp, restore: mockElementGeometry(vp, { clientWidth: 358, offsetWidth: 358 }) }
         }
@@ -1313,14 +1238,7 @@ describe("Inbox Unreads live reply stability", () => {
 
   it("wires InboxPopover swipe-up mark-read strictly for mobile markable unread cards, proves real exit-ghost suppression across non-removal re-renders & error rollback, and disables on desktop, needsInput, Todo, and Marked", async () => {
     let mobileMatches = true
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
-      matches: media.includes("max-width: 639px") ? mobileMatches : false,
-      media,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }) as unknown as MediaQueryList)
+    const matchMediaSpy = mockMatchMedia((media) => (media.includes("max-width: 639px") ? mobileMatches : false))
 
     const origAnimate = HTMLElement.prototype.animate
     const animateCalls: Array<{ element: HTMLElement; animation: { onfinish: (() => void) | null; oncancel: (() => void) | null } }> = []
@@ -1444,10 +1362,22 @@ describe("Inbox Unreads live reply stability", () => {
       }
 
       const mobileView = render(<StatefulMobileInbox />)
+      const waitForMeasure = () =>
+        act(async () => {
+          await new Promise((resolveTimer) => window.setTimeout(resolveTimer, 20))
+        })
+      const swipeUpFrontCard = async (pointerId: number) => {
+        const hdr = mobileView.container.querySelector<HTMLElement>(
+          '[data-deck-slot="0"] [data-slot="inbox-card-header"]',
+        )!
+        startPointerDrag(hdr, 180, 260, 180, 150, { pointerId })
+        await act(async () => {
+          dispatchPointer(hdr, "pointerup", { clientX: 180, clientY: 150, pointerId })
+        })
+      }
+
       // Let useInboxCardExit's rAF measureNow cache the card box.
-      await act(async () => {
-        await new Promise((resolveTimer) => window.setTimeout(resolveTimer, 20))
-      })
+      await waitForMeasure()
       expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).not.toBeNull()
 
       // 1) Checkmark click on ch1 MUST actually spawn [data-inbox-exit-ghost="true"].
@@ -1460,18 +1390,11 @@ describe("Inbox Unreads live reply stability", () => {
       expect(mobileView.container.querySelector('[data-inbox-exit-ghost="true"]')).toBeNull()
 
       // Measure ch2 box.
-      await act(async () => {
-        await new Promise((resolveTimer) => window.setTimeout(resolveTimer, 20))
-      })
+      await waitForMeasure()
 
       // 2) Swipe up on ch2 with deferred removal + non-removal re-render in between -> STILL suppresses ghost!
       deferRemoval = true
-      const ch2Header = mobileView.container.querySelector<HTMLElement>('[data-deck-slot="0"] [data-slot="inbox-card-header"]')!
-      dispatchPointer(ch2Header, "pointerdown", { clientX: 180, clientY: 260, pointerId: 1 })
-      dispatchPointer(ch2Header, "pointermove", { clientX: 180, clientY: 150, pointerId: 1 })
-      await act(async () => {
-        dispatchPointer(ch2Header, "pointerup", { clientX: 180, clientY: 150, pointerId: 1 })
-      })
+      await swipeUpFrontCard(1)
       expect(onMarkChannelRead).toHaveBeenCalledWith("ch2", 8)
       // Non-removal items update while ch2 is still active must NOT prematurely clear suppressExitKeyRef.
       act(() => { triggerNonRemovalRerender?.() })
@@ -1480,18 +1403,11 @@ describe("Inbox Unreads live reply stability", () => {
       deferRemoval = false
 
       // Measure ch3 box.
-      await act(async () => {
-        await new Promise((resolveTimer) => window.setTimeout(resolveTimer, 20))
-      })
+      await waitForMeasure()
 
       // 3) Rejected swipe-up on ch3 clears suppressExitKeyRef so a subsequent checkmark click STILL spawns the ghost.
       rejectNextMark = true
-      const ch3Header = mobileView.container.querySelector<HTMLElement>('[data-deck-slot="0"] [data-slot="inbox-card-header"]')!
-      dispatchPointer(ch3Header, "pointerdown", { clientX: 180, clientY: 260, pointerId: 2 })
-      dispatchPointer(ch3Header, "pointermove", { clientX: 180, clientY: 150, pointerId: 2 })
-      await act(async () => {
-        dispatchPointer(ch3Header, "pointerup", { clientX: 180, clientY: 150, pointerId: 2 })
-      })
+      await swipeUpFrontCard(2)
       expect(onMarkChannelRead).toHaveBeenCalledWith("ch3", 5)
       const markCh3Btn = mobileView.getByTestId(tid.inboxMarkChannelRead("ch3"))
       dispatchPointer(markCh3Btn, "pointerdown", { clientX: 340, clientY: 220, pointerId: 3 })
@@ -1525,47 +1441,70 @@ describe("Inbox Unreads live reply stability", () => {
         activeTab: "marked",
         unreads: [serverFixture],
         marked: [{
-          id: "mk1", channelId: "ch1", channel: "general", serverId: "s1", server: "Alook",
-          m: { id: "m1", type: "chat", seq: 1, authorId: "u1", authorName: "Alice", content: "Saved message", createdAt: "2026-10-21T09:00:00Z" },
+          id: "mk1",
+          channelId: "ch1",
+          channel: "general",
+          serverId: "s1",
+          server: "Alook",
+          m: {
+            id: "m1",
+            type: "chat",
+            seq: 1,
+            authorId: "u1",
+            authorName: "Alice",
+            content: "Saved message",
+            createdAt: "2026-10-21T09:00:00Z",
+          },
         }],
       }))
       expect(mobileView.container.querySelector('[data-slot="inbox-swipe-up-cue"]')).toBeNull()
 
       // D) Pure projection coverage for all UnreadDeckEntry kinds (including todo).
-      expect(resolveMarkableUnreadTarget(null)).toBeNull()
-      expect(resolveMarkableUnreadTarget({ kind: "todo", key: todoFixture.id, todo: todoFixture })).toBeNull()
-      expect(resolveMarkableUnreadTarget({
-        kind: "dm",
+      const dmEntry = {
+        kind: "dm" as const,
         key: "dm:d1",
-        dm: { channelId: "d1", otherUserId: "u2", otherUserName: "Bob", otherUserDiscriminator: "0001", otherUserAvatar: "B", otherUserAvatarVersion: 0, lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 9 },
-      })).toEqual({ channelId: "d1", throughSeq: 9 })
-      expect(resolveMarkableUnreadTarget({
-        kind: "child",
+        dm: {
+          channelId: "d1",
+          otherUserId: "u2",
+          otherUserName: "Bob",
+          otherUserDiscriminator: "0001",
+          otherUserAvatar: "B",
+          otherUserAvatarVersion: 0,
+          lastMessageAt: "2026-10-21T09:00:00Z",
+          unreadCount: 1,
+          lastUnreadSeq: 9,
+        },
+      }
+      const childEntry = {
+        kind: "child" as const,
         key: "child:th1",
         server: serverFixture,
         channel: serverFixture.channels[0]!,
-        child: { channelId: "th1", channelName: "thread", type: "thread", lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 4, mentionCount: 0 },
-      })).toEqual({ channelId: "th1", throughSeq: 4 })
+        child: {
+          channelId: "th1",
+          channelName: "thread",
+          type: "thread" as const,
+          lastMessageAt: "2026-10-21T09:00:00Z",
+          unreadCount: 1,
+          lastUnreadSeq: 4,
+          mentionCount: 0,
+        },
+      }
+      const todoEntry = { kind: "todo" as const, key: todoFixture.id, todo: todoFixture }
+      expect(resolveMarkableUnreadTarget(null)).toBeNull()
+      expect(resolveMarkableUnreadTarget(todoEntry)).toBeNull()
+      expect(resolveMarkableUnreadTarget(dmEntry)).toEqual({ channelId: "d1", throughSeq: 9 })
+      expect(resolveMarkableUnreadTarget(childEntry)).toEqual({ channelId: "th1", throughSeq: 4 })
 
-      expect(unreadEntryChannelId({
-        kind: "dm",
-        key: "dm:d1",
-        dm: { channelId: "d1", otherUserId: "u2", otherUserName: "Bob", otherUserDiscriminator: "0001", otherUserAvatar: "B", otherUserAvatarVersion: 0, lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 9 },
-      })).toBe("d1")
+      expect(unreadEntryChannelId(dmEntry)).toBe("d1")
       expect(unreadEntryChannelId({
         kind: "channel",
         key: "ch:ch1",
         server: serverFixture,
         channel: serverFixture.channels[0]!,
       })).toBe("ch1")
-      expect(unreadEntryChannelId({
-        kind: "child",
-        key: "child:th1",
-        server: serverFixture,
-        channel: serverFixture.channels[0]!,
-        child: { channelId: "th1", channelName: "thread", type: "thread", lastMessageAt: "2026-10-21T09:00:00Z", unreadCount: 1, lastUnreadSeq: 4, mentionCount: 0 },
-      })).toBe("th1")
-      expect(unreadEntryChannelId({ kind: "todo", key: todoFixture.id, todo: todoFixture })).toBe(todoFixture.channelId)
+      expect(unreadEntryChannelId(childEntry)).toBe("th1")
+      expect(unreadEntryChannelId(todoEntry)).toBe(todoFixture.channelId)
 
       // F) Desktop (>= 640px) -> no swipe-up cue even on markable unread card.
       mobileMatches = false

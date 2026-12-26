@@ -23,8 +23,84 @@ export const DEFAULT_RELEASE_RETRY_DELAYS_MS = Object.freeze([
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
-function defaultSleep(ms) {
+export function defaultSleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+}
+
+export function isRetryableHttpStatus(status) {
+  return status === 429 || (status >= 500 && status <= 599)
+}
+
+export async function fetchWithRetry(
+  url,
+  init,
+  {
+    fetchFn = fetch,
+    retryDelaysMs = DEFAULT_RELEASE_RETRY_DELAYS_MS,
+    sleepFn = defaultSleep,
+    timeoutMs = 20_000,
+    isRetryableStatus = isRetryableHttpStatus,
+  } = {},
+) {
+  let lastError
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      const response = await fetchFn(url, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (response.ok || !isRetryableStatus(response.status) || attempt === retryDelaysMs.length) {
+        return response
+      }
+      await response.body?.cancel().catch(() => undefined)
+      lastError = new Error(`HTTP ${response.status} from ${url}`)
+    } catch (error) {
+      lastError = error
+      if (attempt === retryDelaysMs.length) throw error
+    }
+    await sleepFn(retryDelaysMs[attempt])
+  }
+  throw lastError
+}
+
+export async function requestGitHubOidcToken({
+  requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL,
+  requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+  audience,
+  fetchFn = fetch,
+  retryDelaysMs = DEFAULT_RELEASE_RETRY_DELAYS_MS,
+  sleepFn = defaultSleep,
+  timeoutMs = 20_000,
+  includeErrorBody = false,
+} = {}) {
+  if (!requestUrl || !requestToken) {
+    throw new Error("Missing ACTIONS_ID_TOKEN_REQUEST_URL or ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+  }
+  const url = new URL(requestUrl)
+  url.searchParams.set("audience", audience)
+  const response = await fetchWithRetry(
+    url.href,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${requestToken}`,
+        Accept: "application/json",
+      },
+    },
+    { fetchFn, retryDelaysMs, sleepFn, timeoutMs },
+  )
+  if (!response.ok) {
+    if (includeErrorBody) {
+      const bodyText = await response.text().catch(() => "")
+      throw new Error(`OIDC token request failed with HTTP ${response.status}: ${bodyText.slice(0, 200)}`)
+    }
+    throw new Error(`OIDC token request failed with HTTP ${response.status}`)
+  }
+  const body = await response.json()
+  if (!body || typeof body.value !== "string" || !body.value.trim()) {
+    throw new Error("OIDC token response did not contain a valid token value")
+  }
+  return body.value.trim()
 }
 
 function defaultExec(argv, options = {}) {

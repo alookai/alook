@@ -46,25 +46,31 @@ export interface StoredBotPrivateInboxSummary {
   createdAtMs: number
 }
 
-function mapInboxRow(row: typeof communityBotPrivateInbox.$inferSelect): StoredBotPrivateInboxEvent {
+function mapLatestInboxSummary(row: LatestInboxSummaryRow): StoredBotPrivateInboxSummary {
   return {
     id: row.id,
-    ownerUserId: row.ownerUserId,
-    botUserId: row.botUserId,
-    sourceKind: row.sourceKind,
     sourceId: row.sourceId,
-    sourceRefId: row.sourceRefId ?? null,
-    dedupeKey: row.dedupeKey ?? null,
     direction: row.direction ?? "inbound",
     senderId: row.senderId ?? null,
     senderLabel: row.senderLabel ?? null,
     chatLabel: row.chatLabel ?? null,
     eventType: row.eventType,
     summary: row.summary,
-    promptText: row.promptText,
     status: row.status,
     lastError: row.lastError ?? null,
     createdAtMs: row.createdAtMs,
+  }
+}
+
+function mapInboxRow(row: typeof communityBotPrivateInbox.$inferSelect): StoredBotPrivateInboxEvent {
+  return {
+    ...mapLatestInboxSummary(row),
+    ownerUserId: row.ownerUserId,
+    botUserId: row.botUserId,
+    sourceKind: row.sourceKind,
+    sourceRefId: row.sourceRefId ?? null,
+    dedupeKey: row.dedupeKey ?? null,
+    promptText: row.promptText,
     dispatchedAtMs: row.dispatchedAtMs ?? null,
   }
 }
@@ -403,22 +409,6 @@ function buildLatestPrivateInboxEventQuery(
 
 type LatestInboxSummaryRow = Awaited<ReturnType<typeof buildLatestPrivateInboxEventQuery>>[number]
 
-function mapLatestInboxSummary(row: LatestInboxSummaryRow): StoredBotPrivateInboxSummary {
-  return {
-    id: row.id,
-    sourceId: row.sourceId,
-    direction: row.direction ?? "inbound",
-    senderId: row.senderId ?? null,
-    senderLabel: row.senderLabel ?? null,
-    chatLabel: row.chatLabel ?? null,
-    eventType: row.eventType,
-    summary: row.summary,
-    status: row.status,
-    lastError: row.lastError ?? null,
-    createdAtMs: row.createdAtMs,
-  }
-}
-
 export async function getLatestPrivateInboxEventForSource(
   db: Database,
   sourceKind: BotPrivateInboxSourceKind,
@@ -452,12 +442,12 @@ export async function getLatestPrivateInboxEventsBySources(
   return result
 }
 
-export async function listPendingPrivateInboxEventsForBot(
+function buildPendingPrivateInboxEventsQuery(
   db: Database,
   botUserId: string,
   limit: number,
-): Promise<StoredBotPrivateInboxEvent[]> {
-  const rows = await db
+) {
+  return db
     .select()
     .from(communityBotPrivateInbox)
     .where(
@@ -468,6 +458,14 @@ export async function listPendingPrivateInboxEventsForBot(
     )
     .orderBy(asc(communityBotPrivateInbox.createdAtMs), asc(communityBotPrivateInbox.id))
     .limit(limit)
+}
+
+export async function listPendingPrivateInboxEventsForBot(
+  db: Database,
+  botUserId: string,
+  limit: number,
+): Promise<StoredBotPrivateInboxEvent[]> {
+  const rows = await buildPendingPrivateInboxEventsQuery(db, botUserId, limit)
   return rows.map(mapInboxRow)
 }
 
@@ -480,17 +478,7 @@ export async function listPendingPrivateInboxEventsForBots(
   const out = new Map<string, StoredBotPrivateInboxEvent[]>()
   if (uniqueBotIds.length === 0) return out
   const statements: BatchItem<"sqlite">[] = uniqueBotIds.map((botUserId) =>
-    db
-      .select()
-      .from(communityBotPrivateInbox)
-      .where(
-        and(
-          eq(communityBotPrivateInbox.botUserId, botUserId),
-          eq(communityBotPrivateInbox.status, "pending"),
-        ),
-      )
-      .orderBy(asc(communityBotPrivateInbox.createdAtMs), asc(communityBotPrivateInbox.id))
-      .limit(limitPerBot),
+    buildPendingPrivateInboxEventsQuery(db, botUserId, limitPerBot),
   )
   const results = await runBatchDynamic(db, statements)
   for (let i = 0; i < uniqueBotIds.length; i++) {

@@ -927,13 +927,3 @@ export function resolveProxyAuditOperation(pathname: string, method?: string): s
   if (!matched || matched.methodMismatchStatus || matched.queryMismatchStatus) return null;
   return matched.auditOperation;
 }
-
-export function resolveProxyRoute(pathname: string, method?: string, requestUrl = pathname) {
-  const matched = matchProxyRoute(method ?? "GET", pathname, requestUrl);
-  return {
-    matched,
-    capability: matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus ? matched.capability : undefined,
-    auditOperation: matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus ? matched.auditOperation : null,
-    propertyMetadata: matched?.propertyMetadata,
-  };
-}

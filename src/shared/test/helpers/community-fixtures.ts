@@ -2,6 +2,11 @@ import { sql } from "drizzle-orm"
 import type { Database } from "../../src/db"
 import { user } from "../../src/db/schema"
 import {
+  buildDecisionCardEmbed,
+  DecisionCardInputSchema,
+  type DecisionCardAssignee,
+} from "../../src/community/decision-card"
+import {
   accountChannelCursor,
   communityCategory,
   communityChannel,
@@ -170,4 +175,24 @@ export async function seedReadStates(db: Database, rows: ReadStateSeed[]): Promi
       updatedRev: sql`excluded.updated_rev`,
     },
   })
+}
+
+export function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Approve rollout"): string {
+  const embed = buildDecisionCardEmbed(
+    DecisionCardInputSchema.parse({
+      summary,
+      questions: [
+        {
+          id: "q1",
+          question: "Proceed with release?",
+          options: [
+            { id: "yes", label: "Yes" },
+            { id: "no", label: "No" },
+          ],
+        },
+      ],
+    }),
+    assignees,
+  )
+  return JSON.stringify([embed])
 }

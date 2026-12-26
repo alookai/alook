@@ -60,6 +60,7 @@ vi.mock("@/components/ui/dropdown-menu", () => ({
 }))
 
 import { renderBotMachineGroup } from "./bot-list-machine-group"
+import { makeBotListController } from "@/test/bot-list-fixtures"
 
 const bot = (overrides: Partial<BotSummary> = {}): BotSummary => ({
   id: "b1",
@@ -75,33 +76,11 @@ const bot = (overrides: Partial<BotSummary> = {}): BotSummary => ({
 })
 
 function controller(overrides: Partial<BotListController> = {}): BotListController {
-  const noop = vi.fn()
-  return {
+  return makeBotListController({
     profilesByUserId: new Map([["b1", { id: "b1", presence: "offline" }]]),
-    pendingActiveBotIds: new Set(),
-    setBotActive: noop,
-    collapsedMachines: new Set(),
-    setCollapsedMachines: noop,
-    setConfirmResetMachine: noop,
-    openMemberships: noop,
-    openWebhooks: noop,
-    openActivity: noop,
-    onActivityOpenChange: noop,
-    setEditingBot: noop,
-    setEditOpen: noop,
-    setConfirmReset: noop,
-    setBugReportBot: noop,
-    setBugReportOpen: noop,
-    setConfirmDelete: noop,
-    groupRefs: { current: {} },
-    highlightId: null,
     machineName: () => "My Mac",
-    bringMachineOnline: noop,
-    chatWithBot: noop,
-    askBotToCreate: noop,
-    startingBotChat: false,
     ...overrides,
-  } as BotListController
+  })
 }
 
 const group = (overrides: Partial<BotMachineGroup> = {}): BotMachineGroup => ({

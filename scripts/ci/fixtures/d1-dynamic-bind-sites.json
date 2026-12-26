@@ -306,9 +306,6 @@
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:10"
-  },
-  {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:2"
   },
   {
@@ -324,19 +321,16 @@
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:6"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:7"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:8"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/bot-follow.ts:listBotChannelFollowsForMachine:inArray:9"
-  },
-  {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listProjectedSideThreadFollows:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-follow.ts:listProjectedSideThreadFollows:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:queryFollowingMarks:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-follow.ts:queryFollowingMarks:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:backfillSchedulePrivateInboxEventsBatch:values:1"

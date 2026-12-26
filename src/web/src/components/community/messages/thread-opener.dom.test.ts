@@ -29,6 +29,45 @@ vi.mock("./message-reactions", () => ({
 import { ThreadOpener } from "./thread-opener"
 import { attachmentImageFrameStyle } from "./media/attachment-layout"
 
+const DEFAULT_CREATED_AT = "2026-08-08T00:00:00.000Z"
+
+function mockOpenerMessage(
+  message: Record<string, unknown>,
+  state: Record<string, unknown> = {},
+) {
+  useMessageMock.mockReturnValue({
+    isLoading: false,
+    isError: false,
+    ...state,
+    message: {
+      id: "opener_1",
+      type: "chat",
+      authorId: "user_1",
+      authorName: "Alice",
+      createdAt: DEFAULT_CREATED_AT,
+      ...message,
+    },
+  })
+}
+
+function openerElement(overrides: Partial<React.ComponentProps<typeof ThreadOpener>> = {}) {
+  return React.createElement(ThreadOpener, {
+    parentMessageId: "opener_1",
+    parentChannelId: "parent_1",
+    serverId: "server_1",
+    viewerUserId: "viewer_1",
+    ...overrides,
+  })
+}
+
+function renderOpenerInAct(overrides: Partial<React.ComponentProps<typeof ThreadOpener>> = {}) {
+  let renderer!: ReturnType<typeof render>
+  act(() => {
+    renderer = render(openerElement(overrides))
+  })
+  return renderer
+}
+
 describe("ThreadOpener image attachment layout", () => {
   it("retries an unavailable opener locally and disables its control while that read is pending", () => {
     const refetch = vi.fn()
@@ -151,108 +190,41 @@ describe("ThreadOpener image attachment layout", () => {
   })
 
   it("renders the full visible reply body in the opener", () => {
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1",
-        type: "chat",
-        authorId: "user_1",
-        authorName: "Stale Alice",
-        content: "@Bob Smith\n**visible** body",
-        replyTo: { id: "prior", authorName: "Bob Smith", text: "original" },
-        createdAt: "2026-08-08T00:00:00.000Z",
-      },
+    mockOpenerMessage({
+      authorName: "Stale Alice",
+      content: "@Bob Smith\n**visible** body",
+      replyTo: { id: "prior", authorName: "Bob Smith", text: "original" },
     })
-
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(ThreadOpener, {
-          parentMessageId: "opener_1",
-          parentChannelId: "parent_1",
-          serverId: "server_1",
-          viewerUserId: "viewer_1",
-        })
-      )
-    })
-
-    const body = renderer!.container.querySelector('[data-community-message-body="true"]')!
+    const renderer = renderOpenerInAct()
+    const body = renderer.container.querySelector('[data-community-message-body="true"]')!
     expect(body.textContent).toContain("@Bob Smith")
     expect(body).toHaveTextContent("visible")
   })
 
   it("threads reaction toggles through the live opener surface", () => {
     const onToggleReaction = vi.fn()
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1",
-        type: "chat",
-        authorId: "user_1",
-        authorName: "Alice",
-        content: "React here",
-        createdAt: "2026-08-08T00:00:00.000Z",
-        reactions: [{ emoji: "🔥", count: 1, me: false, userIds: ["user_1"] }],
-      },
+    mockOpenerMessage({
+      content: "React here",
+      reactions: [{ emoji: "🔥", count: 1, me: false, userIds: ["user_1"] }],
     })
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(ThreadOpener, {
-          parentMessageId: "opener_1",
-          parentChannelId: "parent_1",
-          serverId: "server_1",
-          viewerUserId: "viewer_1",
-          onToggleReaction,
-        })
-      )
-    })
-    fireEvent.click(renderer!.getByTestId("mock-opener-reaction"))
+    const renderer = renderOpenerInAct({ onToggleReaction })
+    fireEvent.click(renderer.getByTestId("mock-opener-reaction"))
     expect(onToggleReaction).toHaveBeenCalledWith("🔥")
   })
 
   it("keeps a known portrait image intrinsic and constrains it by message width + max height", () => {
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1",
-        type: "chat",
-        authorId: "user_1",
-        authorName: "Alice",
-        content: "Portrait",
-        createdAt: "2026-08-08T00:00:00.000Z",
-        attachments: [{
-          kind: "image",
-          name: "portrait.png",
-          url: "/portrait.png",
-          width: 396,
-          height: 702,
-        }],
-      },
+    mockOpenerMessage({
+      content: "Portrait",
+      attachments: [{ kind: "image", name: "portrait.png", url: "/portrait.png", width: 396, height: 702 }],
     })
-
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(ThreadOpener, {
-          parentMessageId: "opener_1",
-          parentChannelId: "parent_1",
-          serverId: "server_1",
-          viewerUserId: "viewer_1",
-        })
-      )
-    })
-
-    const image = renderer!.container.querySelector("img")!
+    const renderer = renderOpenerInAct()
+    const image = renderer.container.querySelector("img")!
     expect(image).toHaveAttribute("src", "/portrait.png")
     expect(image).toHaveAttribute("width", "396")
     expect(image).toHaveAttribute("height", "702")
     expect(image.className).toContain("size-full")
     expect(image.className).toContain("absolute")
-    const frame = renderer!.container.querySelector<HTMLElement>('[data-remote-image-frame="true"]')!
+    const frame = renderer.container.querySelector<HTMLElement>('[data-remote-image-frame="true"]')!
     expect(frame.className).toContain("relative")
     expect(frame.className).toContain("max-w-full")
     expect(frame.className).toContain("sm:[--attachment-image-max-height:240px]")
@@ -265,37 +237,35 @@ describe("ThreadOpener image attachment layout", () => {
 
   it("uses thumbnailUrl for the list image and passes the original on click", () => {
     const onPreviewImage = vi.fn()
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1", type: "chat", authorId: "u1", authorName: "Alice",
-        content: "Photo", createdAt: "2026-08-08T00:00:00.000Z",
-        attachments: [{
-          kind: "image", name: "photo.png", url: "/original", thumbnailUrl: "/thumbnail",
-          width: 640, height: 480,
-        }],
-      },
+    mockOpenerMessage({
+      authorId: "u1",
+      content: "Photo",
+      attachments: [
+        { kind: "image", name: "photo.png", url: "/original", thumbnailUrl: "/thumbnail", width: 640, height: 480 },
+      ],
     })
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(ThreadOpener, {
-          parentMessageId: "opener_1",
-          parentChannelId: "parent_1",
-          serverId: "server_1",
-          onPreviewImage,
-        })
-      )
-    })
-    const image = renderer!.container.querySelector("img")!
+    const renderer = renderOpenerInAct({ viewerUserId: undefined, onPreviewImage })
+    const image = renderer.container.querySelector("img")!
     expect(image).toHaveAttribute("src", "/thumbnail")
     expect(image).toHaveAttribute("loading", "lazy")
     fireEvent.click(image.closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).toHaveBeenCalledWith({
-      key: "opener_1:0", originalUrl: "/original", thumbnailUrl: "/thumbnail", name: "photo.png",
-      width: 640, height: 480,
-      images: [{ key: "opener_1:0", originalUrl: "/original", thumbnailUrl: "/thumbnail", name: "photo.png", width: 640, height: 480 }],
+      key: "opener_1:0",
+      originalUrl: "/original",
+      thumbnailUrl: "/thumbnail",
+      name: "photo.png",
+      width: 640,
+      height: 480,
+      images: [
+        {
+          key: "opener_1:0",
+          originalUrl: "/original",
+          thumbnailUrl: "/thumbnail",
+          name: "photo.png",
+          width: 640,
+          height: 480,
+        },
+      ],
     })
   })
 
@@ -309,28 +279,9 @@ describe("ThreadOpener image attachment layout", () => {
       sizeBytes: 128,
       size: "128 B",
     }
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1", type: "chat", authorId: "u1", authorName: "Alice",
-        content: "Notes", createdAt: "2026-08-08T00:00:00.000Z",
-        attachments: [file],
-      },
-    })
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(ThreadOpener, {
-          parentMessageId: "opener_1",
-          parentChannelId: "parent_1",
-          serverId: "server_1",
-          onPreviewAttachment,
-        })
-      )
-    })
-    const card = renderer!.getByTestId("community-attachment-card-notes.md")
-    fireEvent.click(card)
+    mockOpenerMessage({ authorId: "u1", content: "Notes", attachments: [file] })
+    const renderer = renderOpenerInAct({ viewerUserId: undefined, onPreviewAttachment })
+    fireEvent.click(renderer.getByTestId("community-attachment-card-notes.md"))
     expect(onPreviewAttachment).toHaveBeenCalledWith(file)
   })
 
@@ -343,39 +294,21 @@ describe("ThreadOpener image attachment layout", () => {
       sizeBytes: 512,
       size: "512 B",
     }
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1", type: "chat", authorId: "u1", authorName: "Alice",
-        content: "Clip", createdAt: "2026-08-08T00:00:00.000Z",
-        attachments: [media],
-      },
-    })
+    mockOpenerMessage({ authorId: "u1", content: "Clip", attachments: [media] })
     const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
       this.dispatchEvent(new Event("play"))
       return Promise.resolve()
     })
     const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined)
     const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined)
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(
-        React.createElement(ThreadOpener, {
-          parentMessageId: "opener_1",
-          parentChannelId: "parent_1",
-          serverId: "server_1",
-        })
-      )
-    })
+    const renderer = renderOpenerInAct({ viewerUserId: undefined })
 
     try {
-      expect(renderer!.getByTestId("community-media-block-clip.webm"))
-        .toHaveAttribute("data-media-kind", "video")
+      expect(renderer.getByTestId("community-media-block-clip.webm")).toHaveAttribute("data-media-kind", "video")
       await waitFor(() => {
-        expect(renderer!.container.querySelectorAll("video")).toHaveLength(1)
+        expect(renderer.container.querySelectorAll("video")).toHaveLength(1)
       })
-      const player = renderer!.container.querySelector("video")!
+      const player = renderer.container.querySelector("video")!
       expect(player).toHaveAttribute("src", media.url)
       expect(player.autoplay).toBe(false)
       expect(player.paused).toBe(true)
@@ -384,13 +317,13 @@ describe("ThreadOpener image attachment layout", () => {
       fireEvent.seeked(player)
       expect(player.currentTime).toBe(0.1)
       expect(play).not.toHaveBeenCalled()
-      await act(async () => fireEvent.click(renderer!.getByRole("button", { name: "Play video clip.webm" })))
+      await act(async () => fireEvent.click(renderer.getByRole("button", { name: "Play video clip.webm" })))
       expect(play).toHaveBeenCalledOnce()
       expect(play.mock.contexts[0]).toBe(player)
-      expect(renderer!.container.querySelector("video")).toBe(player)
-      expect(renderer!.getByRole("button", { name: "Expand video" })).toBeInTheDocument()
+      expect(renderer.container.querySelector("video")).toBe(player)
+      expect(renderer.getByRole("button", { name: "Expand video" })).toBeInTheDocument()
     } finally {
-      renderer!.unmount()
+      renderer.unmount()
       play.mockRestore()
       pause.mockRestore()
       load.mockRestore()
@@ -400,33 +333,15 @@ describe("ThreadOpener image attachment layout", () => {
   it("uses the shared mobile avatar long press without leaking cancelled clicks to profile", async () => {
     vi.useFakeTimers()
     vi.stubGlobal("navigator", { vibrate: vi.fn() })
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_1",
-        type: "chat",
-        authorId: "user_1",
-        authorName: "Alice",
-        content: "Thread opener",
-        createdAt: "2026-08-08T00:00:00.000Z",
-      },
-    })
+    mockOpenerMessage({ content: "Thread opener" })
     const onInsertMentionText = vi.fn()
     const onOpenProfile = vi.fn()
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(React.createElement(ThreadOpener, {
-        parentMessageId: "opener_1",
-        parentChannelId: "parent_1",
-        serverId: "server_1",
-        viewerUserId: "viewer_1",
-        onOpenProfile,
-        resolveAuthorMentionText: () => "@Alice#0042",
-        onInsertMentionText,
-      }))
+    const renderer = renderOpenerInAct({
+      onOpenProfile,
+      resolveAuthorMentionText: () => "@Alice#0042",
+      onInsertMentionText,
     })
-    const avatar = renderer!.getByLabelText("Open Alice profile; long press to mention")
+    const avatar = renderer.getByLabelText("Open Alice profile; long press to mention")
 
     fireEvent.pointerDown(avatar, { pointerType: "touch", clientX: 20, clientY: 20 })
     act(() => vi.advanceTimersByTime(500))
@@ -444,46 +359,35 @@ describe("ThreadOpener image attachment layout", () => {
     fireEvent.pointerUp(avatar, { pointerType: "touch" })
     fireEvent.click(avatar)
     expect(onOpenProfile).toHaveBeenCalledOnce()
-    act(() => renderer!.unmount())
-    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    act(() => renderer.unmount())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it("keeps an active long press alive across mid-hold ThreadOpener re-renders", () => {
     vi.useFakeTimers()
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_rerender",
-        type: "chat",
-        authorId: "user_1",
-        authorName: "Alice",
-        content: "Thread opener",
-        createdAt: "2026-08-08T00:00:00.000Z",
-      },
-    })
+    mockOpenerMessage({ id: "opener_rerender", content: "Thread opener" })
     const onInsertMentionText = vi.fn()
     const onOpenProfile = vi.fn()
-    const renderOpener = (mentionText: string) => React.createElement(ThreadOpener, {
-      parentMessageId: "opener_rerender",
-      parentChannelId: "parent_1",
-      serverId: "server_1",
-      viewerUserId: "viewer_1",
-      onOpenProfile,
-      resolveAuthorMentionText: () => mentionText,
-      onInsertMentionText,
-    })
-    let renderer: ReturnType<typeof render>
+    const renderOpener = (mentionText: string) =>
+      openerElement({
+        parentMessageId: "opener_rerender",
+        onOpenProfile,
+        resolveAuthorMentionText: () => mentionText,
+        onInsertMentionText,
+      })
+    let renderer!: ReturnType<typeof render>
     act(() => {
       renderer = render(renderOpener("@Alice#0042"))
     })
-    const avatar = renderer!.getByRole("button", { name: "Open Alice profile; long press to mention", exact: true })
+    const avatar = renderer.getByRole("button", { name: "Open Alice profile; long press to mention", exact: true })
 
     fireEvent.pointerDown(avatar, { pointerType: "touch", pointerId: 7, clientX: 20, clientY: 20 })
     act(() => vi.advanceTimersByTime(250))
     act(() => {
-      renderer!.rerender(renderOpener("@Alice#0042"))
+      renderer.rerender(renderOpener("@Alice#0042"))
     })
     act(() => vi.advanceTimersByTime(250))
 
@@ -492,40 +396,23 @@ describe("ThreadOpener image attachment layout", () => {
     fireEvent.pointerUp(avatar, { pointerType: "touch", pointerId: 7 })
     fireEvent.click(avatar)
     expect(onOpenProfile).not.toHaveBeenCalled()
-    act(() => renderer!.unmount())
+    act(() => renderer.unmount())
   })
 
   it("guards photo opener avatars and omits long-press mention on own opener avatar while keeping tap-to-profile", () => {
     vi.useFakeTimers()
     profileState.name = "Viewer"
     profileState.avatar = "https://cdn.example.test/viewer.png"
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_self",
-        type: "chat",
-        authorId: "viewer_1",
-        authorName: "Viewer",
-        content: "Own thread opener",
-        createdAt: "2026-08-08T00:00:00.000Z",
-      },
-    })
+    mockOpenerMessage({ id: "opener_self", authorId: "viewer_1", authorName: "Viewer", content: "Own thread opener" })
     const onInsertMentionText = vi.fn()
     const onOpenProfile = vi.fn()
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(React.createElement(ThreadOpener, {
-        parentMessageId: "opener_self",
-        parentChannelId: "parent_1",
-        serverId: "server_1",
-        viewerUserId: "viewer_1",
-        onOpenProfile,
-        resolveAuthorMentionText: (authorId) => (authorId === "viewer_1" ? null : "@Other#0001"),
-        onInsertMentionText,
-      }))
+    const renderer = renderOpenerInAct({
+      parentMessageId: "opener_self",
+      onOpenProfile,
+      resolveAuthorMentionText: (authorId) => (authorId === "viewer_1" ? null : "@Other#0001"),
+      onInsertMentionText,
     })
-    const avatar = renderer!.getByRole("button", { name: "Open Viewer profile", exact: true })
+    const avatar = renderer.getByRole("button", { name: "Open Viewer profile", exact: true })
     expect(avatar).toHaveClass("rounded-full", "outline-none", "focus-visible:ring-2", "focus-visible:ring-ring")
     const photoImg = avatar.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
     expect(photoImg).toHaveAttribute("draggable", "false")
@@ -536,31 +423,12 @@ describe("ThreadOpener image attachment layout", () => {
     fireEvent.pointerUp(avatar, { pointerType: "touch", pointerId: 3 })
     fireEvent.click(avatar)
     expect(onOpenProfile).toHaveBeenCalledOnce()
-    act(() => renderer!.unmount())
+    act(() => renderer.unmount())
   })
 
   it("enables MessageBlockActionBar for embedded markdown blocks in the thread opener", () => {
-    useMessageMock.mockReturnValue({
-      isLoading: false,
-      isError: false,
-      message: {
-        id: "opener_blocks",
-        type: "chat",
-        authorId: "user_1",
-        authorName: "Alice",
-        content: "| Col |\n| --- |\n| Val |\n\n```ts\nconst x = 1\n```",
-        createdAt: "2026-08-08T00:00:00.000Z",
-      },
-    })
-    let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(React.createElement(ThreadOpener, {
-        parentMessageId: "opener_blocks",
-        parentChannelId: "parent_1",
-        serverId: "server_1",
-        viewerUserId: "viewer_1",
-      }))
-    })
-    expect(renderer!.container.querySelectorAll('[data-slot="message-block-action-bar-header"]')).toHaveLength(2)
+    mockOpenerMessage({ id: "opener_blocks", content: "| Col |\n| --- |\n| Val |\n\n```ts\nconst x = 1\n```" })
+    const renderer = renderOpenerInAct({ parentMessageId: "opener_blocks" })
+    expect(renderer.container.querySelectorAll('[data-slot="message-block-action-bar-header"]')).toHaveLength(2)
   })
 })

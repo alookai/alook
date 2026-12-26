@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
-import { createRequire } from "node:module"
 import ts from "typescript"
 import { parsePortOffset } from "./dev-zone-ingress.mjs"
 
@@ -254,14 +253,6 @@ export function exactWorkerDevArgs(wranglerEntry, configPaths, endpoint) {
 
 
 export const PUBLIC_STATIC_RELEASES = Object.freeze(["N", "Nplus1", "PrevRelease"])
-
-export function publicStaticParserIdentity() {
-  const parserRequire = createRequire(resolve(process.cwd(), "package.json"))
-  if (parserRequire("typescript") !== ts) throw new Error("Parser identity resolved a different TypeScript instance from the loaded parser")
-  const path = realpathSync(parserRequire.resolve("typescript"))
-  const bytes = readFileSync(path)
-  return { version: ts.version, path, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }
-}
 
 function requireString(value, label, pattern) {
   if (typeof value !== "string" || !value || (pattern && !pattern.test(value))) {

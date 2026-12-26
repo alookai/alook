@@ -36,6 +36,37 @@ import {
 
 const AUTH_PASS_HDR = "Authentication-Results: mx.google.com; dkim=pass header.i=@example.test; spf=pass smtp.mailfrom=boss@example.test; dmarc=pass header.from=example.test\r\n";
 
+function makeImapState(
+  uidValidity: number,
+  messages: MockImapState["messages"],
+  extra?: Partial<MockImapState>,
+): MockImapState {
+  const maxUid = messages.size > 0 ? Math.max(...messages.keys()) : 0;
+  return {
+    uidValidity,
+    uidNext: maxUid + 1,
+    messages,
+    appendedDrafts: [],
+    loginLiterals: [],
+    searchCommands: [],
+    fullBodyFetchedUids: [],
+    headerFetchedUids: [],
+    headerFetchCommands: [],
+    selectedMailboxes: [],
+    ...extra,
+  };
+}
+
+function makeEmailBuf(
+  from: string,
+  subject: string,
+  body = "Body",
+  opts?: { auth?: string | null; extra?: string },
+): Buffer {
+  const auth = opts?.auth === null ? "" : (opts?.auth ?? AUTH_PASS_HDR);
+  return Buffer.from(`${auth}From: ${from}\r\nTo: owner@example.test\r\nSubject: ${subject}\r\n${opts?.extra ?? ""}\r\n${body}\r\n`);
+}
+
 describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sanitizer", () => {
   let tmpDir: string;
   let certPair: TestCertPair;
@@ -49,46 +80,68 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  const makeConnector = (
+    name: string,
+    opts: {
+      triggerId?: string;
+      botId?: string;
+      allowedSenders?: string[];
+      instruction?: string;
+      imapPort?: number;
+      smtpPort?: number;
+      imapConnect?: () => Promise<any>;
+      smtpConnect?: () => Promise<any>;
+      onInboundEmail?: (ev: any) => Promise<void>;
+      onBlockedEmail?: (ev: any) => Promise<void>;
+      pollIntervalMs?: number;
+    },
+  ) => {
+    const stateDir = path.join(tmpDir, name);
+    const connector = new GmailConnector(
+      stateDir,
+      {
+        triggerId: opts.triggerId ?? `bwh_${name}`,
+        botId: opts.botId ?? `bot_${name}`,
+        provider: "gmail",
+        name: "Test Gmail",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: opts.allowedSenders ?? ["boss@example.test"],
+        instruction: opts.instruction ?? "",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required",
+        readScope: "allowed_senders",
+      },
+      {
+        onInboundEmail: opts.onInboundEmail ?? (async () => undefined),
+        onBlockedEmail: opts.onBlockedEmail ?? (async () => undefined),
+        ...(opts.imapPort !== undefined ? { imapTestTransport: { connect: createMockTlsConnect(certPair, opts.imapPort) } } : {}),
+        ...(opts.smtpPort !== undefined ? { smtpTestTransport: { connect: createMockTlsConnect(certPair, opts.smtpPort) } } : {}),
+        ...(opts.imapConnect ? { imapTestTransport: { connect: opts.imapConnect } } : {}),
+        ...(opts.smtpConnect ? { smtpTestTransport: { connect: opts.smtpConnect } } : {}),
+        ...(opts.pollIntervalMs !== undefined ? { pollIntervalMs: opts.pollIntervalMs } : { disableBackgroundLoop: true }),
+      },
+    );
+    return { stateDir, connector };
+  };
+
   const runAuthPoll = async (
     name: string,
     uidValidity: number,
     messages: MockImapState["messages"],
     afterPoll?: (connector: GmailConnector) => Promise<void>,
   ) => {
-    const imapState: MockImapState = {
-      uidValidity,
-      uidNext: Math.max(...messages.keys()) + 1,
-      messages,
-      appendedDrafts: [],
-      headerFetchCommands: [],
-      fullBodyFetchedUids: [],
-    };
+    const imapState = makeImapState(uidValidity, messages);
     const imaps = await startMockImapsServer(certPair, imapState);
     try {
       const deliveredSubjects: string[] = [];
       const blockedSubjects: string[] = [];
-      const connector = new GmailConnector(
-        path.join(tmpDir, name),
-        {
-          triggerId: `bwh_${name}`,
-          botId: `bot_${name}`,
-          provider: "gmail",
-          name: "Auth Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test", "owner@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: async (ev) => { deliveredSubjects.push(ev.payload.subject); },
-          onBlockedEmail: async (ev) => { blockedSubjects.push(ev.subject); },
-          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
-          disableBackgroundLoop: true,
-        },
-      );
+      const { connector } = makeConnector(name, {
+        allowedSenders: ["boss@example.test", "owner@example.test"],
+        imapPort: imaps.port,
+        onInboundEmail: async (ev) => { deliveredSubjects.push(ev.payload.subject); },
+        onBlockedEmail: async (ev) => { blockedSubjects.push(ev.subject); },
+      });
       connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       connector.store.saveCursor({ uidValidity, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
       const poll = await connector.pollOnce();
@@ -118,52 +171,39 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   });
 
   it("uses header-first IMAP fetch, enforces loop/auto-responder guard, X-GM-THRID, pagination, and Bcc drafts", async () => {
-    const imapState: MockImapState = {
-      uidValidity: 1001,
-      uidNext: 3,
-      messages: new Map([
-        [1, { flags: ["\\Seen"], threadId: "7701", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 1\r\nDate: Mon, 21 Dec 2026 01:00:00 GMT\r\nMessage-ID: <old1@example.test>\r\n\r\nOld body 1\r\n`) }],
-        [2, { flags: ["\\Seen"], threadId: "7702", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Old 2\r\nDate: Mon, 21 Dec 2026 02:00:00 GMT\r\nMessage-ID: <old2@example.test>\r\n\r\nOld body 2\r\n`) }],
-      ]),
-      appendedDrafts: [],
-      loginLiterals: [],
-      searchCommands: [],
-      fullBodyFetchedUids: [],
-      headerFetchedUids: [],
-      selectedMailboxes: [],
-    };
+    const imapState = makeImapState(1001, new Map([
+      [1, {
+        flags: ["\\Seen"],
+        threadId: "7701",
+        raw: makeEmailBuf("boss@example.test", "Old 1", "Old body 1", {
+          extra: "Date: Mon, 21 Dec 2026 01:00:00 GMT\r\nMessage-ID: <old1@example.test>\r\n",
+        }),
+      }],
+      [2, {
+        flags: ["\\Seen"],
+        threadId: "7702",
+        raw: makeEmailBuf("boss@example.test", "Old 2", "Old body 2", {
+          extra: "Date: Mon, 21 Dec 2026 02:00:00 GMT\r\nMessage-ID: <old2@example.test>\r\n",
+        }),
+      }],
+    ]));
     const smtpState: MockSmtpState = { commands: [], rawWireData: [] };
     const imaps = await startMockImapsServer(certPair, imapState);
     const smtps = await startMockSmtpsServer(certPair, smtpState);
 
-    const connectTls = (port: number) => createMockTlsConnect(certPair, port);
-
     try {
       const delivered: Array<{ wakeupLine: string; threadId: string }> = [];
       const blocked: string[] = [];
-      const connector = new GmailConnector(
-        path.join(tmpDir, "state-1"),
-        {
-          triggerId: "bwh_gm_1",
-          botId: "bot_1",
-          provider: "gmail",
-          name: "Work Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test", "owner@example.test"],
-          instruction: "Summarize.",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: async (ev) => { delivered.push({ wakeupLine: ev.wakeupLine, threadId: ev.payload.threadId }); },
-          onBlockedEmail: async (ev) => { blocked.push(ev.senderAddress); },
-          imapTestTransport: { connect: connectTls(imaps.port) },
-          smtpTestTransport: { connect: connectTls(smtps.port) },
-          disableBackgroundLoop: true,
-        },
-      );
+      const { connector } = makeConnector("state-1", {
+        triggerId: "bwh_gm_1",
+        botId: "bot_1",
+        allowedSenders: ["boss@example.test", "owner@example.test"],
+        instruction: "Summarize.",
+        imapPort: imaps.port,
+        smtpPort: smtps.port,
+        onInboundEmail: async (ev) => { delivered.push({ wakeupLine: ev.wakeupLine, threadId: ev.payload.threadId }); },
+        onBlockedEmail: async (ev) => { blocked.push(ev.senderAddress); },
+      });
 
       expect((await connector.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).ok).toBe(true);
       expect(imapState.loginLiterals).toEqual(["owner@example.test", "abcdefghijklmnop"]);
@@ -236,7 +276,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       expect(imapState.appendedDrafts[0]?.raw).toContain("Bcc: audit@example.test");
 
       // Direct IMAP client rejects control-char mailbox injection
-      const directImap = new GmailImapClient({ testTransport: { connect: connectTls(imaps.port) } });
+      const directImap = new GmailImapClient({ testTransport: { connect: createMockTlsConnect(certPair, imaps.port) } });
       await directImap.connect();
       await directImap.login("owner@example.test", "abcdefghijklmnop");
       await expect(directImap.selectMailbox("INBOX\r\nLOGOUT")).rejects.toThrow();
@@ -309,50 +349,38 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   });
 
   it("handles 15,000-UID mailboxes without UID SEARCH ALL (P0-2) and per-line multi-literal FETCH (P1-6)", async () => {
-    const bigState: MockImapState = {
-      uidValidity: 9001,
-      uidNext: 15_001,
-      existsOverride: 15_000,
-      injectExtraLiteralLine: true,
-      messages: new Map([
-        [14_998, { flags: ["\\Seen"], threadId: "t14998", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14998\r\nMessage-ID: <b14998@example.test>\r\n\r\nBody 1\r\n`) }],
-        [14_999, { flags: [], threadId: "t14999", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 14999\r\nMessage-ID: <b14999@example.test>\r\n\r\nBody 2\r\n`) }],
-        [15_000, { flags: [], threadId: "t15000", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Big 15000\r\nMessage-ID: <b15000@example.test>\r\n\r\nBody 3\r\n`) }],
+    const bigState = makeImapState(
+      9001,
+      new Map([
+        [14_998, {
+          flags: ["\\Seen"],
+          threadId: "t14998",
+          raw: makeEmailBuf("boss@example.test", "Big 14998", "Body 1", { extra: "Message-ID: <b14998@example.test>\r\n" }),
+        }],
+        [14_999, {
+          flags: [],
+          threadId: "t14999",
+          raw: makeEmailBuf("boss@example.test", "Big 14999", "Body 2", { extra: "Message-ID: <b14999@example.test>\r\n" }),
+        }],
+        [15_000, {
+          flags: [],
+          threadId: "t15000",
+          raw: makeEmailBuf("boss@example.test", "Big 15000", "Body 3", { extra: "Message-ID: <b15000@example.test>\r\n" }),
+        }],
       ]),
-      appendedDrafts: [],
-      loginLiterals: [],
-      searchCommands: [],
-      fullBodyFetchedUids: [],
-      headerFetchedUids: [],
-      selectedMailboxes: [],
-    };
+      { existsOverride: 15_000, injectExtraLiteralLine: true },
+    );
     const imaps = await startMockImapsServer(certPair, bigState);
     const smtps = await startMockSmtpsServer(certPair, { commands: [], rawWireData: [] });
-    const connectTls = (port: number) => createMockTlsConnect(certPair, port);
     try {
       const delivered: string[] = [];
-      const connector = new GmailConnector(
-        path.join(tmpDir, "state-15k"),
-        {
-          triggerId: "bwh_15k",
-          botId: "bot_1",
-          provider: "gmail",
-          name: "Big Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: async (ev) => { delivered.push(ev.payload.subject); },
-          imapTestTransport: { connect: connectTls(imaps.port) },
-          smtpTestTransport: { connect: connectTls(smtps.port) },
-          disableBackgroundLoop: true,
-        },
-      );
+      const { connector } = makeConnector("state-15k", {
+        triggerId: "bwh_15k",
+        botId: "bot_1",
+        imapPort: imaps.port,
+        smtpPort: smtps.port,
+        onInboundEmail: async (ev) => { delivered.push(ev.payload.subject); },
+      });
       expect((await connector.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).ok).toBe(true);
       expect(await connector.pollOnce()).toEqual({ reanchored: true, delivered: 0, blocked: 0 });
       expect(connector.store.loadCursor()?.lastUid).toBe(15_000);
@@ -615,42 +643,29 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     expect(sanitizeHtmlToPlainText("<p>Visible</p><div unclosed")).toBe("Visible");
 
     // gmail-connector.ts: start/stop timer, invalid connect email, oversized message skip, malformed header skip, query search & UIDVALIDITY mismatch
-    const gState: MockImapState = {
-      uidValidity: 3003,
-      uidNext: 4,
-      messages: new Map([
-        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Alpha Report\r\nMessage-ID: <g1@example.test>\r\n\r\nAlpha\r\n`) }],
-        [2, { flags: [], sizeOverride: IMAP_MAX_LITERAL_BYTES + 10, raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Oversized\r\nMessage-ID: <g2@example.test>\r\n\r\nBig\r\n`) }],
-        [3, { flags: [], raw: Buffer.from("From: not-a-valid-address\r\nSubject: Malformed\r\n\r\nBad\r\n") }],
-      ]),
-      appendedDrafts: [],
-    };
+    const gState = makeImapState(3003, new Map([
+      [1, {
+        flags: ["\\Seen"],
+        raw: makeEmailBuf("boss@example.test", "Alpha Report", "Alpha", { extra: "Message-ID: <g1@example.test>\r\n" }),
+      }],
+      [2, {
+        flags: [],
+        sizeOverride: IMAP_MAX_LITERAL_BYTES + 10,
+        raw: makeEmailBuf("boss@example.test", "Oversized", "Big", { extra: "Message-ID: <g2@example.test>\r\n" }),
+      }],
+      [3, { flags: [], raw: makeEmailBuf("not-a-valid-address", "Malformed", "Bad", { auth: null }) }],
+    ]));
     const gImaps = await startMockImapsServer(certPair, gState);
     const gSmtps = await startMockSmtpsServer(certPair, { rawWireData: [] });
     const edgeBlocked: Array<{ senderAddress: string; subject: string }> = [];
-    const conn = new GmailConnector(
-      path.join(tmpDir, "state-edge"),
-      {
-        triggerId: "bwh_edge",
-        botId: "bot_edge",
-        provider: "gmail",
-        name: "Edge Gmail",
-        enabled: true,
-        accessPolicy: "allowlist",
-        allowedSenders: ["boss@example.test"],
-        instruction: "",
-        folderOrLabel: "INBOX",
-        outboundPolicy: "approval_required",
-        readScope: "allowed_senders",
-      },
-      {
-        onInboundEmail: async () => undefined,
-        onBlockedEmail: async (ev) => { edgeBlocked.push({ senderAddress: ev.senderAddress, subject: ev.subject }); },
-        imapTestTransport: { connect: createMockTlsConnect(certPair, gImaps.port) },
-        smtpTestTransport: { connect: createMockTlsConnect(certPair, gSmtps.port) },
-        pollIntervalMs: 60_000,
-      },
-    );
+    const { connector: conn } = makeConnector("state-edge", {
+      triggerId: "bwh_edge",
+      botId: "bot_edge",
+      imapPort: gImaps.port,
+      smtpPort: gSmtps.port,
+      onBlockedEmail: async (ev) => { edgeBlocked.push({ senderAddress: ev.senderAddress, subject: ev.subject }); },
+      pollIntervalMs: 60_000,
+    });
     try {
       expect(await conn.connectWithAppPassword("not-an-email", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_request" });
       expect(await conn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: true });
@@ -693,29 +708,13 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       await expect(connectHardcodedTls({ host: "localhost", port: 1, rejectUnauthorized: false }, 500)).rejects.toThrow();
 
       // Connect failure on IMAP auth & pollOnce transport error
-      const failConn = new GmailConnector(
-        path.join(tmpDir, "state-fail"),
-        {
-          triggerId: "bwh_fail",
-          botId: "bot_fail",
-          provider: "gmail",
-          name: "Fail Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: [],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: async () => undefined,
-          onBlockedEmail: async () => undefined,
-          imapTestTransport: { connect: async () => { throw Object.assign(new Error("auth fail"), { code: "invalid_credentials" }); } },
-          smtpTestTransport: { connect: async () => { throw new Error("smtp fail"); } },
-          disableBackgroundLoop: true,
-        },
-      );
+      const { connector: failConn } = makeConnector("state-fail", {
+        triggerId: "bwh_fail",
+        botId: "bot_fail",
+        allowedSenders: [],
+        imapConnect: async () => { throw Object.assign(new Error("auth fail"), { code: "invalid_credentials" }); },
+        smtpConnect: async () => { throw new Error("smtp fail"); },
+      });
       expect(await failConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_credentials" });
       failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       await expect(failConn.pollOnce()).rejects.toThrow();
@@ -823,59 +822,44 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   });
 
   it("pollOnce persists email #1 reply-ref on disk before advancing cursor and survives mid-batch failure on email #2", async () => {
-    const stateDir = path.join(tmpDir, "poll-durability-test");
-    const imapState: MockImapState = {
-      uidValidity: 3003,
-      uidNext: 4,
-      messages: new Map([
-        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n`) }],
-        [2, { flags: [], threadId: "thr-2", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: First\r\nDate: Tue, 22 Dec 2026 06:00:00 GMT\r\nMessage-ID: <m2@example.test>\r\n\r\nBody 1\r\n`) }],
-        [3, { flags: [], threadId: "thr-3", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Second\r\nDate: Tue, 22 Dec 2026 06:01:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody 2\r\n`) }],
-      ]),
-      appendedDrafts: [],
-      loginLiterals: [],
-      searchCommands: [],
-      fullBodyFetchedUids: [],
-      headerFetchedUids: [],
-      selectedMailboxes: [],
-    };
+    const imapState = makeImapState(3003, new Map([
+      [1, { flags: ["\\Seen"], raw: makeEmailBuf("boss@example.test", "Anchor", "Anchor") }],
+      [2, {
+        flags: [],
+        threadId: "thr-2",
+        raw: makeEmailBuf("boss@example.test", "First", "Body 1", {
+          extra: "Date: Tue, 22 Dec 2026 06:00:00 GMT\r\nMessage-ID: <m2@example.test>\r\n",
+        }),
+      }],
+      [3, {
+        flags: [],
+        threadId: "thr-3",
+        raw: makeEmailBuf("boss@example.test", "Second", "Body 2", {
+          extra: "Date: Tue, 22 Dec 2026 06:01:00 GMT\r\nMessage-ID: <m3@example.test>\r\n",
+        }),
+      }],
+    ]));
     const imaps = await startMockImapsServer(certPair, imapState);
     try {
       let firstRef = "";
       let firstRefPersistedBeforeSecondFailed = false;
       let cursorBeforeSecondFailed: number | null = null;
-      const connector = new GmailConnector(
-        stateDir,
-        {
-          triggerId: "bwh_dur",
-          botId: "bot_dur",
-          provider: "gmail",
-          name: "Durability Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
+      const { stateDir, connector } = makeConnector("poll-durability-test", {
+        triggerId: "bwh_dur",
+        botId: "bot_dur",
+        imapPort: imaps.port,
+        onInboundEmail: async (ev) => {
+          if (!firstRef) {
+            firstRef = ev.payload.ref;
+            return;
+          }
+          // Inspect disk before throwing (simulates abrupt process crash right after email #1 cursor advance)
+          const diskProbe = new EmailStore(stateDir, "bot_dur", "bwh_dur");
+          cursorBeforeSecondFailed = diskProbe.loadCursor()?.lastUid ?? null;
+          firstRefPersistedBeforeSecondFailed = diskProbe.getReplyRef(firstRef) !== null;
+          throw new Error("simulated delivery crash on email #2");
         },
-        {
-          onInboundEmail: async (ev) => {
-            if (!firstRef) {
-              firstRef = ev.payload.ref;
-              return;
-            }
-            // Inspect disk before throwing (simulates abrupt process crash right after email #1 cursor advance)
-            const diskProbe = new EmailStore(stateDir, "bot_dur", "bwh_dur");
-            cursorBeforeSecondFailed = diskProbe.loadCursor()?.lastUid ?? null;
-            firstRefPersistedBeforeSecondFailed = diskProbe.getReplyRef(firstRef) !== null;
-            throw new Error("simulated delivery crash on email #2");
-          },
-          onBlockedEmail: async () => {},
-          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
-          disableBackgroundLoop: true,
-        },
-      );
+      });
       connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       connector.store.saveCursor({ uidValidity: 3003, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
 
@@ -940,48 +924,27 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   });
 
   it("pollOnce does not mask upstream delivery errors if finally cursor flush fails", async () => {
-    const stateDir = path.join(tmpDir, "poll-no-mask-test");
-    const imapState: MockImapState = {
-      uidValidity: 4004,
-      uidNext: 4,
-      messages: new Map([
-        [1, { flags: ["\\Seen"], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Anchor\r\n\r\nAnchor\r\n`) }],
-        [2, { flags: [], raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nAuto-Submitted: auto-replied\r\nSubject: OOO\r\n\r\nAuto\r\n`) }],
-        [3, { flags: [], threadId: "thr-3", raw: Buffer.from(`${AUTH_PASS_HDR}From: boss@example.test\r\nTo: owner@example.test\r\nSubject: Real\r\nDate: Tue, 22 Dec 2026 07:00:00 GMT\r\nMessage-ID: <m3@example.test>\r\n\r\nBody\r\n`) }],
-      ]),
-      appendedDrafts: [],
-      loginLiterals: [],
-      searchCommands: [],
-      fullBodyFetchedUids: [],
-      headerFetchedUids: [],
-      selectedMailboxes: [],
-    };
+    const imapState = makeImapState(4004, new Map([
+      [1, { flags: ["\\Seen"], raw: makeEmailBuf("boss@example.test", "Anchor", "Anchor") }],
+      [2, { flags: [], raw: makeEmailBuf("boss@example.test", "OOO", "Auto", { extra: "Auto-Submitted: auto-replied\r\n" }) }],
+      [3, {
+        flags: [],
+        threadId: "thr-3",
+        raw: makeEmailBuf("boss@example.test", "Real", "Body", {
+          extra: "Date: Tue, 22 Dec 2026 07:00:00 GMT\r\nMessage-ID: <m3@example.test>\r\n",
+        }),
+      }],
+    ]));
     const imaps = await startMockImapsServer(certPair, imapState);
     try {
-      const connector = new GmailConnector(
-        stateDir,
-        {
-          triggerId: "bwh_mask",
-          botId: "bot_mask",
-          provider: "gmail",
-          name: "Mask Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
+      const { connector } = makeConnector("poll-no-mask-test", {
+        triggerId: "bwh_mask",
+        botId: "bot_mask",
+        imapPort: imaps.port,
+        onInboundEmail: async () => {
+          throw new Error("primary upstream failure");
         },
-        {
-          onInboundEmail: async () => {
-            throw new Error("primary upstream failure");
-          },
-          onBlockedEmail: async () => {},
-          imapTestTransport: { connect: createMockTlsConnect(certPair, imaps.port) },
-          disableBackgroundLoop: true,
-        },
-      );
+      });
       connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       connector.store.saveCursor({ uidValidity: 4004, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
       vi.spyOn(connector.store, "saveCursor").mockImplementation(() => {
@@ -1186,9 +1149,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
 
   it("pollOnce batches IMAP body fetches + reply-ref flushes with durability, unkeyed fallback, and chunk boundaries", async () => {
     const makeMsg = (uid: number, from: string, subject: string, body = `Body ${uid}`) =>
-      Buffer.from(
-        `${AUTH_PASS_HDR}From: ${from}\r\nTo: owner@example.test\r\nSubject: ${subject}\r\nMessage-ID: <m-${uid}@example.test>\r\n\r\n${body}\r\n`,
-      );
+      makeEmailBuf(from, subject, body, { extra: `Message-ID: <m-${uid}@example.test>\r\n` });
     const makeBatchConnector = (
       dirName: string,
       triggerId: string,
@@ -1199,32 +1160,10 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
         onBlockedEmail?: (ev: { subject: string }) => Promise<void>;
       },
     ) => {
-      const stateDir = path.join(tmpDir, dirName);
-      const connector = new GmailConnector(
-        stateDir,
-        {
-          triggerId,
-          botId: "bot_batch",
-          provider: "gmail",
-          name: "Batch Gmail",
-          enabled: true,
-          accessPolicy: "allowlist",
-          allowedSenders: ["boss@example.test"],
-          instruction: "",
-          folderOrLabel: "INBOX",
-          outboundPolicy: "approval_required",
-          readScope: "allowed_senders",
-        },
-        {
-          onInboundEmail: hooks.onInboundEmail,
-          onBlockedEmail: hooks.onBlockedEmail ?? (async () => {}),
-          imapTestTransport: { connect: createMockTlsConnect(certPair, port) },
-          disableBackgroundLoop: true,
-        },
-      );
-      connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
-      connector.store.saveCursor({ uidValidity, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
-      return { stateDir, connector };
+      const res = makeConnector(dirName, { triggerId, botId: "bot_batch", imapPort: port, ...hooks });
+      res.connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+      res.connector.store.saveCursor({ uidValidity, lastUid: 1, updatedAt: "2026-12-22T00:00:00.000Z" });
+      return res;
     };
 
     // 1. Batched chunk flush (1 disk write for 5 msgs) + partial failure durability + resume

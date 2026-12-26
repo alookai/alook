@@ -58,6 +58,23 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
   const callApi = (path: string, init?: RequestInit) =>
     app.fetch(new Request(`http://localhost:3000${path}`, init), env, execCtx)
 
+  const getHumanJson = async <T = Record<string, unknown>>(
+    path: string,
+    token = "tok-alice",
+    extra?: Record<string, string>,
+  ): Promise<T> => {
+    const res = await callApi(path, { headers: humanHeaders(token, extra) })
+    expect(res.status).toBe(200)
+    return (await res.json()) as T
+  }
+
+  const expectBudget = (limits: { waves?: number; rpcs?: number; burst?: number; queries?: number }) => {
+    if (limits.waves !== undefined) expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(limits.waves)
+    if (limits.rpcs !== undefined) expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(limits.rpcs)
+    if (limits.burst !== undefined) expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(limits.burst)
+    if (limits.queries !== undefined) expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(limits.queries)
+  }
+
   beforeAll(async () => {
     sqlite = createMigratedBudgetSqlite()
 
@@ -289,48 +306,40 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     const body = (await res.json()) as { messages: Array<{ channel: string }>; markedCount: number }
     expect(body.messages.length).toBeGreaterThan(0)
     expect(body.markedCount).toBe(1)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(13)
+    expectBudget({ burst: 6, waves: 6, rpcs: 13 })
   })
 
   it("2B-2: GET /api/community/channels/:id/messages batches enrichment into <=4 waves and burst<=2", async () => {
-    const res = await callApi("/api/community/channels/ch-text/messages?limit=25", {
-      headers: humanHeaders(),
-    })
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { messages: unknown[]; profiles: unknown[]; page: { latestSeq: number } }
+    const body = await getHumanJson<{ messages: unknown[]; profiles: unknown[]; page: { latestSeq: number } }>(
+      "/api/community/channels/ch-text/messages?limit=25",
+    )
     expect(body.messages).toHaveLength(25)
     expect(body.profiles.length).toBeGreaterThanOrEqual(2)
     expect(body.page.latestSeq).toBe(25)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expectBudget({ burst: 2, waves: 4, rpcs: 4 })
   })
 
   it("2B-3: GET /api/community/users/me/attention keeps burst<=6, trims hydration waves, and omits readState by default", async () => {
-    const res = await callApi("/api/community/users/me/attention?limit=50", {
-      headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-    })
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as {
+    const body = await getHumanJson<{
       scopes: unknown[]
       items: unknown[]
       resources: { channels: unknown[] }
-    }
+    }>("/api/community/users/me/attention?limit=50", "tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" })
     expect(body.scopes.length).toBeGreaterThan(0)
     expect(body.items.length).toBeGreaterThan(0)
     expect(body.resources.channels.length).toBeGreaterThan(0)
     expect(Object.hasOwn(body, "readState")).toBe(false)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(8)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(17)
+    expectBudget({ burst: 6, waves: 8, rpcs: 17 })
   })
 
   it("2B-3c: GET /api/community/users/me/attention?includeReadState=1 piggybacks full, delta, and fallback readState cleanly", async () => {
     const db = createDb(budgeted.d1)
+    const inboxHdr = { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }
     const msg1 = { id: "msg-1", channelId: "ch-text", createdAt: new Date(nowMs - 29_000).toISOString(), seq: 1 }
     const msg2 = { id: "msg-2", channelId: "ch-text", createdAt: new Date(nowMs - 28_000).toISOString(), seq: 2 }
+    type ReadStateBody = {
+      readState?: { revision: number; readStates: Array<{ channelId: string; lastReadSeq: number }>; mode?: string }
+    }
     try {
       const r1 = await advanceCursor(db, "alice", "ch-text", msg1.seq, {
         actorKind: "human",
@@ -339,32 +348,23 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(r1.changed).toBe(true)
 
       budgeted.reset()
-      const legacyRes = await callApi("/api/community/users/me/attention?limit=50", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-      })
-      expect(legacyRes.status).toBe(200)
+      await getHumanJson("/api/community/users/me/attention?limit=50", "tok-alice", inboxHdr)
       const legacyWaves = budgeted.counters.d1Waves
       const legacyRpcs = budgeted.counters.d1Rpcs
 
       budgeted.reset()
-      const standaloneRes = await callApi("/api/community/users/me/read-state", {
-        headers: humanHeaders(),
-      })
-      expect(standaloneRes.status).toBe(200)
-      const standaloneBody = await standaloneRes.json()
+      const standaloneBody = await getHumanJson("/api/community/users/me/read-state")
 
       budgeted.reset()
-      const fullRes = await callApi("/api/community/users/me/attention?limit=50&includeReadState=1", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-      })
-      expect(fullRes.status).toBe(200)
-      const fullBody = (await fullRes.json()) as {
-        readState?: { revision: number; readStates: Array<{ channelId: string; lastReadSeq: number }>; mode?: string }
-      }
+      const fullBody = await getHumanJson<ReadStateBody>(
+        "/api/community/users/me/attention?limit=50&includeReadState=1",
+        "tok-alice",
+        inboxHdr,
+      )
       expect(fullBody.readState).toEqual(standaloneBody)
       expect(budgeted.counters.d1Waves).toBe(legacyWaves)
       expect(budgeted.counters.d1Rpcs).toBe(legacyRpcs)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+      expectBudget({ burst: 6 })
 
       // Advance read state to verify delta mode returns only changed rows with 0 extra waves/RPCs.
       const r2 = await advanceCursor(db, "alice", "ch-text", msg2.seq, {
@@ -377,14 +377,11 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       ).run(r2.revision)
 
       budgeted.reset()
-      const deltaRes = await callApi(
+      const deltaBody = await getHumanJson<ReadStateBody>(
         `/api/community/users/me/attention?limit=50&includeReadState=1&sinceReadRevision=${r1.revision}`,
-        { headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }) },
+        "tok-alice",
+        inboxHdr,
       )
-      expect(deltaRes.status).toBe(200)
-      const deltaBody = (await deltaRes.json()) as {
-        readState?: { revision: number; mode?: string; readStates: Array<{ channelId: string; lastReadSeq: number }> }
-      }
       expect(deltaBody.readState).toEqual({
         revision: r2.revision,
         mode: "delta",
@@ -395,14 +392,11 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
 
       // Future sinceReadRevision (> revision) falls back to mode="full".
       budgeted.reset()
-      const futureRes = await callApi(
+      const futureBody = await getHumanJson<ReadStateBody>(
         `/api/community/users/me/attention?limit=50&includeReadState=1&sinceReadRevision=${r2.revision + 99}`,
-        { headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }) },
+        "tok-alice",
+        inboxHdr,
       )
-      expect(futureRes.status).toBe(200)
-      const futureBody = (await futureRes.json()) as {
-        readState?: { revision: number; mode?: string; readStates: Array<{ channelId: string; lastReadSeq: number }> }
-      }
       expect(futureBody.readState?.mode).toBe("full")
       expect(futureBody.readState?.revision).toBe(r2.revision)
       expect(futureBody.readState?.readStates).toEqual([
@@ -414,14 +408,11 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
         `UPDATE community_read_state_revision SET full_sync_revision = ? WHERE user_id = 'alice'`,
       ).run(r2.revision)
       budgeted.reset()
-      const staleRes = await callApi(
+      const staleBody = await getHumanJson<ReadStateBody>(
         `/api/community/users/me/attention?limit=50&includeReadState=1&sinceReadRevision=${r1.revision}`,
-        { headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }) },
+        "tok-alice",
+        inboxHdr,
       )
-      expect(staleRes.status).toBe(200)
-      const staleBody = (await staleRes.json()) as {
-        readState?: { revision: number; mode?: string; readStates: Array<{ channelId: string; lastReadSeq: number }> }
-      }
       expect(staleBody.readState?.mode).toBe("full")
       expect(staleBody.readState?.revision).toBe(r2.revision)
       expect(staleBody.readState?.readStates).toHaveLength(1)
@@ -465,14 +456,12 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       ).run(nowIso, nowIso)
 
       budgeted.reset()
-      const res = await callApi("/api/community/users/me/attention?limit=50&includeReadState=1", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-      })
-      expect(res.status).toBe(200)
-      const body = (await res.json()) as {
+      const body = await getHumanJson<{
         items: Array<{ id: string; kind: string; scopeId: string | null; messageId: string | null }>
         resources: { messages: Array<{ id: string; type: string; embeds?: unknown[] }> }
-      }
+      }>("/api/community/users/me/attention?limit=50&includeReadState=1", "tok-alice", {
+        [COMMUNITY_INBOX_CONTEXT_HEADER]: "1",
+      })
       expect(body.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: "question:q-ch-1", kind: "question", scopeId: "ch-text", messageId: "q-ch-1" }),
         expect.objectContaining({ id: "question:q-dm-1", kind: "question", scopeId: "dm-ab", messageId: "q-dm-1" }),
@@ -517,22 +506,18 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       ).run(nowIso, nowIso)
 
       budgeted.reset()
-      const res = await callApi("/api/community/users/me/attention?limit=50", {
-        headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-      })
-      expect(res.status).toBe(200)
-      const body = (await res.json()) as {
-        resources: { profiles: Array<{ id: string; kind: string }> }
-      }
+      const body = await getHumanJson<{ resources: { profiles: Array<{ id: string; kind: string }> } }>(
+        "/api/community/users/me/attention?limit=50",
+        "tok-alice",
+        { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" },
+      )
       expect(body.resources.profiles.find((p) => p.id === "bot-vis")?.kind).toBe("bot")
       expect(body.resources.profiles.find((p) => p.id === "bot-hid")?.kind).toBe("human")
       // 1-batch bot masking skips redundant viewer-server SELECT and adds only +1 wave vs non-bot baseline.
       expect(budgeted.counters.sqlLog.some((sqlText) =>
         /select "server_id" from "community_server_member" where "community_server_member"\."user_id" = \?/i.test(sqlText),
       )).toBe(false)
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(9)
-      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(18)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+      expectBudget({ waves: 9, rpcs: 18, burst: 6 })
     } finally {
       sqlite.prepare(`DELETE FROM community_mention WHERE id IN ('men-bv', 'men-bh')`).run()
       sqlite.prepare(`DELETE FROM community_message WHERE id IN ('msg-bv', 'msg-bh')`).run()
@@ -546,10 +531,8 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
   })
 
   it("2B-3b: GET /api/community/users/me/attention excludes retired work_threads cleanly with 0 extra D1 waves", async () => {
-    const resBefore = await callApi("/api/community/users/me/attention?limit=50", {
-      headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-    })
-    expect(resBefore.status).toBe(200)
+    const inboxHdr = { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }
+    await getHumanJson("/api/community/users/me/attention?limit=50", "tok-alice", inboxHdr)
     const wavesBaseline = budgeted.counters.d1Waves
 
     // Seed legacy unread completed and waiting_input work_thread rows directly in SQLite (queries retired in N4b)
@@ -557,38 +540,26 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     const wtWaitId = "wt-w2-wait"
     sqlite.prepare(
       `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
-       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z')`,
-    ).run(wtDoneId, "Wave budget done")
-    sqlite.prepare(
-      `INSERT INTO community_channel (id, server_id, name, type, position, parent_channel_id, creator_id, archived, last_seq, last_visible_seq, message_count, created_at)
-       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 0, 0, 0, '2026-06-01T00:00:00.000Z')`,
-    ).run(wtWaitId, "Wave budget waiting")
+       VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z'),
+              (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 0, 0, 0, '2026-06-01T00:00:00.000Z')`,
+    ).run(wtDoneId, "Wave budget done", wtWaitId, "Wave budget waiting")
 
     budgeted.reset()
-    const resAfter = await callApi("/api/community/users/me/attention?limit=50", {
-      headers: humanHeaders("tok-alice", { [COMMUNITY_INBOX_CONTEXT_HEADER]: "1" }),
-    })
-    expect(resAfter.status).toBe(200)
-    const body = (await resAfter.json()) as {
+    const body = await getHumanJson<{
       scopes: Array<{ channelId: string; kind?: string; needsInput?: boolean }>
       included: { workThreads?: Array<{ channelId: string; status: string; unreadCount: number }> }
       resources: { channels: Array<{ id: string; type: string }> }
-    }
+    }>("/api/community/users/me/attention?limit=50", "tok-alice", inboxHdr)
     expect(body.included.workThreads).toBeUndefined()
     expect(body.scopes.some((s) => s.channelId === wtDoneId || s.channelId === wtWaitId)).toBe(false)
     expect(body.resources.channels.some((c) => c.id === wtDoneId || c.id === wtWaitId)).toBe(false)
     expect(budgeted.counters.d1Waves).toBe(wavesBaseline)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+    expectBudget({ burst: 6 })
   })
 
   it("2B-4: GET /api/community/servers/:id/channels (tree + sidebar) collapses waves<=4, rpcs<=4, burst<=1", async () => {
-    const treeRes = await callApi("/api/community/servers/srv-1/channels", {
-      headers: humanHeaders(),
-    })
-    expect(treeRes.status).toBe(200)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(2)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    await getHumanJson("/api/community/servers/srv-1/channels")
+    expectBudget({ waves: 2, rpcs: 2, burst: 1 })
 
     // Non-member receives 403 before 400 invalid sidebar query params.
     budgeted.reset()
@@ -596,68 +567,45 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       headers: humanHeaders("tok-outsider"),
     })
     expect(deniedRes.status).toBe(403)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(2)
+    expectBudget({ waves: 2, rpcs: 2 })
 
     budgeted.reset()
-    const sidebarRes = await callApi(
-      `/api/community/servers/srv-1/channels?type=thread&parentType=forum,text&participating=true&activeWithin=${FORUM_SIDEBAR_ACTIVE_WITHIN}&limitPerParent=5&include=parentMessage`,
-      { headers: humanHeaders() },
-    )
-    expect(sidebarRes.status).toBe(200)
-    const sidebarBody = (await sidebarRes.json()) as {
+    const sidebarBody = await getHumanJson<{
       channels: Array<{ id: string; unread: boolean; pinnedAt?: string | null }>
       resources: { channels: Array<{ id: string; postingPolicy?: string; botDefaultPermission?: string; pinnedAt?: string | null }> }
-    }
+    }>(
+      `/api/community/servers/srv-1/channels?type=thread&parentType=forum,text&participating=true`
+        + `&activeWithin=${FORUM_SIDEBAR_ACTIVE_WITHIN}&limitPerParent=5&include=parentMessage`,
+    )
     const th1 = sidebarBody.channels.find((c) => c.id === "th-1")
     expect(th1).toBeDefined()
     expect(th1?.unread).toBe(true)
     const th1Resource = sidebarBody.resources.channels.find((c) => c.id === "th-1")
     expect(th1Resource?.postingPolicy).toBeDefined()
     expect(th1Resource?.botDefaultPermission).toBeDefined()
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expectBudget({ burst: 1, waves: 4, rpcs: 4 })
   })
 
   it("2C-gate: GET /channels/:id/permissions & /messages/tags resolve access in 1 SQL query", async () => {
-    const permRes = await callApi("/api/community/channels/ch-text/permissions", {
-      headers: humanHeaders(),
-    })
-    expect(permRes.status).toBe(200)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+    await getHumanJson("/api/community/channels/ch-text/permissions")
+    expectBudget({ waves: 3, queries: 4, burst: 2 })
 
     budgeted.reset()
-    const tagRes = await callApi("/api/community/channels/ch-forum/messages/tags", {
-      headers: humanHeaders(),
-    })
-    expect(tagRes.status).toBe(200)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(4)
+    await getHumanJson("/api/community/channels/ch-forum/messages/tags")
+    expectBudget({ waves: 3, queries: 4 })
   })
 
   it("2C-pins: GET /channels/:id/pins prefetches channel + messages into 1 batch RPC (0 pins & with pins)", async () => {
-    const withPinsRes = await callApi("/api/community/channels/ch-text/pins", {
-      headers: humanHeaders(),
-    })
-    expect(withPinsRes.status).toBe(200)
-    const withPinsBody = (await withPinsRes.json()) as { pins: Array<{ id: string }>; resources: { messages: unknown[] } }
+    const withPinsBody = await getHumanJson<{ pins: Array<{ id: string }>; resources: { messages: unknown[] } }>(
+      "/api/community/channels/ch-text/pins",
+    )
     expect(withPinsBody.pins).toEqual([{ id: "msg-24" }])
     expect(withPinsBody.resources.messages).toHaveLength(1)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+    expectBudget({ waves: 4, rpcs: 4, burst: 2 })
 
     budgeted.reset()
-    const emptyPinsRes = await callApi("/api/community/channels/ch-forum/pins", {
-      headers: humanHeaders(),
-    })
-    expect(emptyPinsRes.status).toBe(200)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+    await getHumanJson("/api/community/channels/ch-forum/pins")
+    expectBudget({ waves: 4, rpcs: 4, burst: 2 })
 
     // Blocked DM MUST return clean 403 without throwing unhandled 500.
     budgeted.reset()
@@ -675,25 +623,18 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
   })
 
   it("2C-marks: GET /users/me/marks (human + bot + empty bot) eliminates redundant hydration waves", async () => {
-    const humanRes = await callApi("/api/community/users/me/marks", {
-      headers: humanHeaders(),
-    })
-    expect(humanRes.status).toBe(200)
-    const humanBody = (await humanRes.json()) as { marked: Array<{ server: string }> }
+    const humanBody = await getHumanJson<{ marked: Array<{ server: string }> }>("/api/community/users/me/marks")
     expect(humanBody.marked).toHaveLength(1)
     expect(humanBody.marked[0]?.server).toBe("Wave2 Server")
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(3)
+    expectBudget({ waves: 6, burst: 3 })
 
     budgeted.reset()
     const botRes = await callApi("/api/community/users/me/marks", {
       headers: { authorization: `Bearer ${runnerKeyBearer}` },
     })
     expect(botRes.status).toBe(200)
-    const botBody = (await botRes.json()) as { marked: unknown[] }
-    expect(botBody.marked).toHaveLength(1)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+    expect(((await botRes.json()) as { marked: unknown[] }).marked).toHaveLength(1)
+    expectBudget({ waves: 5, burst: 6 })
 
     budgeted.reset()
     const emptyBotRes = await callApi("/api/community/users/me/marks", {
@@ -701,29 +642,21 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     })
     expect(emptyBotRes.status).toBe(200)
     expect((await emptyBotRes.json()) as { marked: unknown[] }).toEqual({ marked: [] })
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
+    expectBudget({ waves: 3, rpcs: 4 })
   })
 
   it("2C-members: GET /channels/:id/members skips duplicate access check and duplicate user lookup", async () => {
-    const res = await callApi("/api/community/channels/ch-text/members?relation=access", {
-      headers: humanHeaders(),
-    })
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { members: unknown[]; profiles: unknown[] }
+    const body = await getHumanJson<{ members: unknown[]; profiles: unknown[] }>(
+      "/api/community/channels/ch-text/members?relation=access",
+    )
     expect(body.members.length).toBeGreaterThanOrEqual(4)
     expect(body.profiles.length).toBeGreaterThanOrEqual(4)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Queries).toBeLessThanOrEqual(6)
+    expectBudget({ waves: 6, queries: 6 })
     expect(budgeted.counters.maxParallelD1Burst).toBe(1)
   })
 
   it("2C-bots & machines: eliminate duplicate bot count query and serial quota wave", async () => {
-    const botsRes = await callApi("/api/community/bots", {
-      headers: humanHeaders(),
-    })
-    expect(botsRes.status).toBe(200)
-    const botsBody = (await botsRes.json()) as { bots: unknown[]; ownedCount: number; activeCount: number }
+    const botsBody = await getHumanJson<{ bots: unknown[]; ownedCount: number; activeCount: number }>("/api/community/bots")
     expect(botsBody.bots).toHaveLength(2)
     expect(botsBody.ownedCount).toBe(2)
     expect(botsBody.activeCount).toBe(2)
@@ -732,11 +665,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     expect(budgeted.counters.maxParallelD1Burst).toBe(2)
 
     budgeted.reset()
-    const machinesRes = await callApi("/api/community/machines", {
-      headers: humanHeaders(),
-    })
-    expect(machinesRes.status).toBe(200)
-    const machinesBody = (await machinesRes.json()) as { machines: unknown[] }
+    const machinesBody = await getHumanJson<{ machines: unknown[] }>("/api/community/machines")
     expect(machinesBody.machines).toHaveLength(1)
     expect(budgeted.counters.d1Waves).toBe(2)
     expect(budgeted.counters.d1Queries).toBe(4)
@@ -744,24 +673,17 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
   })
 
   it("2C-servers: GET /servers parallelizes Wave 1 (servers+rail, visible channels, mention sources)", async () => {
-    const res = await callApi("/api/community/servers", {
-      headers: humanHeaders(),
-    })
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { servers: Array<{ id: string; unread: boolean }> }
+    const body = await getHumanJson<{ servers: Array<{ id: string; unread: boolean }> }>("/api/community/servers")
     expect(body.servers).toHaveLength(1)
     expect(body.servers[0]?.id).toBe("srv-1")
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(7)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(4)
+    expectBudget({ waves: 5, rpcs: 7, burst: 4 })
   })
 
   it("2C-forum-counts: GET /servers/:id/forum-counts uses 1 caller-first query (member 200 & non-member 403)", async () => {
-    const okRes = await callApi("/api/community/servers/srv-1/forum-counts", {
-      headers: humanHeaders(),
+    expect(await getHumanJson("/api/community/servers/srv-1/forum-counts")).toEqual({
+      serverId: "srv-1",
+      counts: { "ch-forum": 2 },
     })
-    expect(okRes.status).toBe(200)
-    expect(await okRes.json()).toEqual({ serverId: "srv-1", counts: { "ch-forum": 2 } })
     expect(budgeted.counters.d1Waves).toBe(2)
     expect(budgeted.counters.d1Queries).toBe(2)
 
@@ -775,157 +697,108 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
   })
 
   it("2C-dms: GET /users/me/dms deduplicates settings + group IDs, keeps burst<=5, and preserves blocked-DM unread=false", async () => {
-    const res = await callApi("/api/community/users/me/dms", {
-      headers: humanHeaders(),
-    })
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { conversations: Array<{ id: string; unread: boolean }> }
-    const dmNormal = body.conversations.find((c) => c.id === "dm-ab")
-    const dmBlocked = body.conversations.find((c) => c.id === "dm-blocked")
-    const gdm = body.conversations.find((c) => c.id === "gdm-1")
-    expect(dmNormal?.unread).toBe(true)
-    expect(dmBlocked?.unread).toBe(false)
-    expect(gdm?.unread).toBe(true)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(9)
+    const body = await getHumanJson<{ conversations: Array<{ id: string; unread: boolean }> }>("/api/community/users/me/dms")
+    expect(body.conversations.find((c) => c.id === "dm-ab")?.unread).toBe(true)
+    expect(body.conversations.find((c) => c.id === "dm-blocked")?.unread).toBe(false)
+    expect(body.conversations.find((c) => c.id === "gdm-1")?.unread).toBe(true)
+    expectBudget({ burst: 5, waves: 4, rpcs: 9 })
   })
 
   it("2C-threads: GET /channels/:id/threads parallelizes pins+threads and forum archive+tag filters", async () => {
-    const tagRes = await callApi("/api/community/channels/ch-forum/threads?tag=bug&include=parentMessage,tags", {
-      headers: humanHeaders(),
-    })
-    expect(tagRes.status).toBe(200)
-    const tagBody = (await tagRes.json()) as { threads: Array<{ id: string }> }
+    const tagBody = await getHumanJson<{ threads: Array<{ id: string }> }>(
+      "/api/community/channels/ch-forum/threads?tag=bug&include=parentMessage,tags",
+    )
     expect(tagBody.threads.map((t) => t.id)).toEqual(["th-1"])
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(7)
+    expectBudget({ burst: 3, waves: 7 })
 
     budgeted.reset()
-    const createdRes = await callApi(
+    const createdBody = await getHumanJson<{ threads: Array<{ id: string }> }>(
       "/api/community/channels/ch-forum/threads?order=createdAt&limit=10&include=parentMessage,tags",
-      { headers: humanHeaders() },
     )
-    expect(createdRes.status).toBe(200)
-    const createdBody = (await createdRes.json()) as { threads: Array<{ id: string }> }
     expect(createdBody.threads.map((t) => t.id)).toEqual(["th-1", "th-2"])
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(3)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+    expectBudget({ burst: 3, waves: 6 })
   })
 
   it("conversation-entry: GET /channels/:id/messages?entry=1 collapses text/post/dm/group_dm/work_thread to <=4 waves & <=4 RPCs with full parity", async () => {
     // 1. Server text channel (window=tail, unread newBoundary.target)
-    const textRes = await callApi(
-      "/api/community/channels/ch-text/messages?entry=1&window=tail&includeRefs=1",
-      { headers: humanHeaders() },
-    )
-    expect(textRes.status).toBe(200)
-    const textBody = (await textRes.json()) as {
+    const textBody = await getHumanJson<{
       messages: unknown[]
       profiles: Array<{ id: string }>
       access: { canRead: boolean; canSend: boolean }
       newBoundary: { afterSeq: number; target: { id: string; seq: number } | null }
       selection: { reason: string }
-    }
+    }>("/api/community/channels/ch-text/messages?entry=1&window=tail&includeRefs=1")
     expect(textBody.messages.length).toBeGreaterThan(0)
     expect(textBody.profiles.some((p) => p.id === "bob")).toBe(true)
     expect(textBody.access.canRead).toBe(true)
     expect(textBody.access.canSend).toBe(true)
     expect(textBody.selection.reason).toBe("tail")
     expect(textBody.newBoundary.target?.seq).toBeGreaterThan(0)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 4, rpcs: 4, burst: 1 })
 
     // 2. Forum post / thread (window=tail, opener + parent + threadPin + unread)
     budgeted.reset()
-    const postRes = await callApi(
-      "/api/community/channels/th-1/messages?entry=1&window=tail&includeRefs=1",
-      { headers: humanHeaders() },
-    )
-    expect(postRes.status).toBe(200)
-    const postBody = (await postRes.json()) as {
+    const postBody = await getHumanJson<{
       channel: { id: string; pinnedAt?: string | null }
       parent?: { id: string }
       opener?: { id: string }
       access: { canSend: boolean }
       newBoundary: { target: { id: string } | null }
-    }
+    }>("/api/community/channels/th-1/messages?entry=1&window=tail&includeRefs=1")
     expect(postBody.channel.pinnedAt).toBeTruthy()
     expect(postBody.parent?.id).toBe("ch-forum")
     expect(postBody.opener?.id).toBe("fmsg-1")
     expect(postBody.access.canSend).toBe(true)
     expect(postBody.newBoundary.target?.id).toBe("tmsg-1")
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 4, rpcs: 4, burst: 1 })
 
     // 3. DM (non-friend read -> 200 OK with canSend:false; blocked DM -> 403)
     budgeted.reset()
-    const dmRes = await callApi(
-      "/api/community/channels/dm-ab/messages?entry=1&window=tail&includeRefs=1",
-      { headers: humanHeaders() },
-    )
-    expect(dmRes.status).toBe(200)
-    const dmBody = (await dmRes.json()) as {
+    const dmBody = await getHumanJson<{
       peer: { id: string; kind: string } | null
       access: { canSend: boolean }
       newBoundary: { target: { id: string } | null }
-    }
+    }>("/api/community/channels/dm-ab/messages?entry=1&window=tail&includeRefs=1")
     expect(dmBody.peer?.id).toBe("bob")
     expect(dmBody.access.canSend).toBe(false)
     expect(dmBody.newBoundary.target?.id).toBe("dm-msg-1")
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 4, rpcs: 4, burst: 1 })
 
     budgeted.reset()
-    const blockedDmRes = await callApi(
-      "/api/community/channels/dm-blocked/messages?entry=1&window=tail",
-      { headers: humanHeaders() },
-    )
+    const blockedDmRes = await callApi("/api/community/channels/dm-blocked/messages?entry=1&window=tail", {
+      headers: humanHeaders(),
+    })
     expect(blockedDmRes.status).toBe(403)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+    expectBudget({ waves: 2 })
 
     // 4. Group DM (window=tail)
     budgeted.reset()
-    const gdmRes = await callApi(
-      "/api/community/channels/gdm-1/messages?entry=1&window=tail&includeRefs=1",
-      { headers: humanHeaders() },
-    )
-    expect(gdmRes.status).toBe(200)
-    const gdmBody = (await gdmRes.json()) as { access: { canSend: boolean }; newBoundary: { target: { id: string } | null } }
+    const gdmBody = await getHumanJson<{
+      access: { canSend: boolean }
+      newBoundary: { target: { id: string } | null }
+    }>("/api/community/channels/gdm-1/messages?entry=1&window=tail&includeRefs=1")
     expect(gdmBody.access.canSend).toBe(true)
     expect(gdmBody.newBoundary.target?.id).toBe("gdm-msg-1")
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 4, rpcs: 4, burst: 1 })
 
     // 5. Explicit anchor / anchorSeq (hit & 404 CONVERSATION_ANCHOR_MISSING) & 400 newAfterSeq overflow
     budgeted.reset()
-    const anchorRes = await callApi(
+    const anchorBody = await getHumanJson<{ selection: { reason: string; anchorMessageId: string | null } }>(
       "/api/community/channels/ch-text/messages?entry=1&anchorSeq=10",
-      { headers: humanHeaders() },
     )
-    expect(anchorRes.status).toBe(200)
-    const anchorBody = (await anchorRes.json()) as { selection: { reason: string; anchorMessageId: string | null } }
     expect(anchorBody.selection.reason).toBe("explicit_anchor")
     expect(anchorBody.selection.anchorMessageId).toBeTruthy()
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 5, rpcs: 5, burst: 1 })
 
     budgeted.reset()
-    const missingAnchorRes = await callApi(
-      "/api/community/channels/ch-text/messages?entry=1&anchor=no-such-msg",
-      { headers: humanHeaders() },
-    )
+    const missingAnchorRes = await callApi("/api/community/channels/ch-text/messages?entry=1&anchor=no-such-msg", {
+      headers: humanHeaders(),
+    })
     expect(missingAnchorRes.status).toBe(404)
-    const missingAnchorBody = (await missingAnchorRes.json()) as {
-      error?: { details?: string[] }
-    }
-    expect(missingAnchorBody.error?.details).toContain(COMMUNITY_CONVERSATION_ANCHOR_MISSING)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(3)
+    expect(((await missingAnchorRes.json()) as { error?: { details?: string[] } }).error?.details).toContain(
+      COMMUNITY_CONVERSATION_ANCHOR_MISSING,
+    )
+    expectBudget({ waves: 3 })
 
     // Default read_pointer mode (read_pointer_missing fallback -> tail)
     sqlite.prepare(
@@ -933,15 +806,10 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
        VALUES ('alice', 'ch-text', 0, 0, 1, 'deleted-anchor-id', ?, 0, 0)`,
     ).run(new Date().toISOString())
     budgeted.reset()
-    const readPtrFallbackRes = await callApi(
-      "/api/community/channels/ch-text/messages?entry=1",
-      { headers: humanHeaders() },
-    )
-    expect(readPtrFallbackRes.status).toBe(200)
-    const readPtrFallbackBody = (await readPtrFallbackRes.json()) as {
+    const readPtrFallbackBody = await getHumanJson<{
       selection: { reason: string; anchorMessageId: string | null }
       newBoundary: { afterSeq: number; target: { seq: number } | null }
-    }
+    }>("/api/community/channels/ch-text/messages?entry=1")
     expect(readPtrFallbackBody.selection).toEqual({
       reason: "read_pointer_missing",
       anchorMessageId: null,
@@ -950,11 +818,11 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     sqlite.prepare(`DELETE FROM account_channel_cursor WHERE account_id = 'alice' AND channel_id = 'ch-text'`).run()
 
     budgeted.reset()
-    const overflowNewRes = await callApi(
-      "/api/community/channels/ch-text/messages?entry=1&window=tail&newAfterSeq=999999",
-      { headers: humanHeaders() },
-    )
-    expect(overflowNewRes.status).toBe(400)
+    expect(
+      (await callApi("/api/community/channels/ch-text/messages?entry=1&window=tail&newAfterSeq=999999", {
+        headers: humanHeaders(),
+      })).status,
+    ).toBe(400)
 
     // 6. Legacy work_thread channel (both owner & foreign user fail closed 404 <=2 waves)
     const wtEntryId = "wt-w2-entry"
@@ -963,31 +831,20 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
        VALUES (?, NULL, ?, 'work_thread', 0, NULL, 'alice', 0, 1, 1, 1, '2026-06-01T00:00:00.000Z')`,
     ).run(wtEntryId, "Entry work thread")
 
-    budgeted.reset()
-    const wtOwnerRes = await callApi(
-      `/api/community/channels/${wtEntryId}/messages?entry=1&window=tail`,
-      { headers: humanHeaders() },
-    )
-    expect(wtOwnerRes.status).toBe(404)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
-
-    budgeted.reset()
-    const wtForeignRes = await callApi(
-      `/api/community/channels/${wtEntryId}/messages?entry=1&window=tail`,
-      { headers: humanHeaders("tok-outsider") },
-    )
-    expect(wtForeignRes.status).toBe(404)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(2)
+    for (const tok of ["tok-alice", "tok-outsider"]) {
+      budgeted.reset()
+      expect(
+        (await callApi(`/api/community/channels/${wtEntryId}/messages?entry=1&window=tail`, {
+          headers: humanHeaders(tok),
+        })).status,
+      ).toBe(404)
+      expectBudget({ waves: 2 })
+    }
   })
 
   it("forum-entry: GET /channels/:id/messages?entry=1 on forum collapses to <=5 waves & <=5 RPCs across pinned, tag, archive, and off-page reply author delta", async () => {
     // 1. Standard forum entry (pinned th-1 + ordinary th-2 + parentMessage/firstMessage/tags/participants/profiles)
-    const forumRes = await callApi(
-      "/api/community/channels/ch-forum/messages?entry=1&window=tail&includeRefs=1",
-      { headers: humanHeaders() },
-    )
-    expect(forumRes.status).toBe(200)
-    const forumBody = (await forumRes.json()) as {
+    const forumBody = await getHumanJson<{
       access: { canSend: boolean }
       forumFeed?: {
         threads: Array<{ id: string; pinnedAt?: string | null }>
@@ -997,7 +854,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
           profiles: Array<{ id: string }>
         }
       }
-    }
+    }>("/api/community/channels/ch-forum/messages?entry=1&window=tail&includeRefs=1")
     expect(forumBody.access.canSend).toBe(true)
     expect(forumBody.forumFeed?.threads.map((t) => t.id)).toEqual(["th-1", "th-2"])
     expect(forumBody.forumFeed?.threads[0]?.pinnedAt).toBeTruthy()
@@ -1008,22 +865,15 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
     ])
     expect(forumBody.forumFeed?.included.tags.map((t) => t.tag).sort()).toEqual(["bug", "feature"])
     expect(forumBody.forumFeed?.included.profiles.some((p) => p.id === "bob")).toBe(true)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 5, rpcs: 5, burst: 1 })
 
     // 2. Tag-filtered forum entry
     budgeted.reset()
-    const tagRes = await callApi(
+    const tagBody = await getHumanJson<{ forumFeed?: { threads: Array<{ id: string }> } }>(
       "/api/community/channels/ch-forum/messages?entry=1&window=tail&tag=bug",
-      { headers: humanHeaders() },
     )
-    expect(tagRes.status).toBe(200)
-    const tagBody = (await tagRes.json()) as { forumFeed?: { threads: Array<{ id: string }> } }
     expect(tagBody.forumFeed?.threads.map((t) => t.id)).toEqual(["th-1"])
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+    expectBudget({ waves: 5, rpcs: 5, burst: 1 })
 
     // 3. Archived tag + off-page replyTo author delta (carol is NOT in th-1 participants or root authors)
     const earlierIso = new Date(nowMs - 30_000).toISOString()
@@ -1033,9 +883,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
               ('tmsg-offpage', 'carol', 'Off-page replied message', 'th-2', 'default', NULL, NULL, NULL, 1, ?),
               ('tmsg-reply-offpage', 'bob', 'Replying to off-page carol', 'th-2', 'default', NULL, 'tmsg-offpage', NULL, 2, ?)`,
     ).run(earlierIso, earlierIso, nowIso)
-    sqlite.prepare(
-      `UPDATE community_message SET deleted_at = ? WHERE id = 'tmsg-offpage'`,
-    ).run(null)
+    sqlite.prepare(`UPDATE community_message SET deleted_at = ? WHERE id = 'tmsg-offpage'`).run(null)
     // Make tmsg-reply-offpage the first non-deleted message in th-2 while tmsg-offpage is soft-deleted? Wait:
     // keep tmsg-offpage live with seq=2 and tmsg-reply-offpage seq=1 so firstMessage (MIN seq=1) replies to seq=2 (off-page carol!).
     sqlite.prepare(`UPDATE community_message SET seq = 99 WHERE id = 'tmsg-offpage'`).run()
@@ -1051,30 +899,16 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
 
     try {
       budgeted.reset()
-      const archivedRes = await callApi(
+      const archivedBody = await getHumanJson<{ forumFeed?: { threads: Array<{ id: string }> } }>(
         "/api/community/channels/ch-forum/messages?entry=1&window=tail&tag=__archived__",
-        { headers: humanHeaders() },
       )
-      expect(archivedRes.status).toBe(200)
-      const archivedBody = (await archivedRes.json()) as { forumFeed?: { threads: Array<{ id: string }> } }
       expect(archivedBody.forumFeed?.threads.map((t) => t.id)).toEqual(["th-arch"])
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
+      expectBudget({ waves: 5, rpcs: 5 })
 
       budgeted.reset()
-      const offPageRes = await callApi(
-        "/api/community/channels/ch-forum/messages?entry=1&window=tail",
-        { headers: humanHeaders() },
-      )
-      expect(offPageRes.status).toBe(200)
-      const offPageBody = (await offPageRes.json()) as {
-        forumFeed?: {
-          included: {
-            messages: Array<{ id: string }>
-            profiles: Array<{ id: string }>
-          }
-        }
-      }
+      const offPageBody = await getHumanJson<{
+        forumFeed?: { included: { messages: Array<{ id: string }>; profiles: Array<{ id: string }> } }
+      }>("/api/community/channels/ch-forum/messages?entry=1&window=tail")
       expect(offPageBody.forumFeed?.included.messages.some((m) => m.id === "tmsg-offpage")).toBe(true)
       expect(offPageBody.forumFeed?.included.profiles.some((p) => p.id === "carol")).toBe(true)
     } finally {
@@ -1133,19 +967,13 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
        VALUES ('ref-host-m1', 'bob', 'Check /.dm/bob#0002 and /.work/wt-1', 'ch-ref-host', 'default', NULL, NULL, NULL, 1, ?)`,
     ).run(nowIso)
 
+    const refHostUrl = "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1"
     try {
       // 1. DM/work-only refs -> 0 extra queries (<=4 waves, <=4 RPCs)
       budgeted.reset()
-      const ignoredRefsRes = await callApi(
-        "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1",
-        { headers: humanHeaders() },
-      )
-      expect(ignoredRefsRes.status).toBe(200)
-      const ignoredBody = (await ignoredRefsRes.json()) as { refs?: { resolvedRefs: unknown[] } }
+      const ignoredBody = await getHumanJson<{ refs?: { resolvedRefs: unknown[] } }>(refHostUrl)
       expect(ignoredBody.refs?.resolvedRefs).toEqual([])
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
-      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(4)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(1)
+      expectBudget({ waves: 4, rpcs: 4, burst: 1 })
 
       // 2. Top-level channel + unnamed group refs (public ready, private forbidden, perm_none missing, unknown server missing, group ready) -> +1 wave / +1 RPC (<=5)
       sqlite.prepare(
@@ -1154,18 +982,13 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
          WHERE id = 'ref-host-m1'`,
       ).run()
       budgeted.reset()
-      const chanRefsRes = await callApi(
-        "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1",
-        { headers: humanHeaders() },
-      )
-      expect(chanRefsRes.status).toBe(200)
-      const chanRefsBody = (await chanRefsRes.json()) as {
+      const chanRefsBody = await getHumanJson<{
         refs?: {
           resolvedRefs: Array<{ ref: string; status: string; serverId?: string | null; channelId?: string }>
           servers: Array<{ id: string }>
           channels: Array<{ id: string; name?: string | null }>
         }
-      }
+      }>(refHostUrl)
       const byRef = new Map(chanRefsBody.refs?.resolvedRefs.map((r) => [r.ref, r]))
       expect(byRef.get("/refhub#4242/lobby")).toMatchObject({ status: "ready", serverId: "srv-ref", channelId: "ch-ref-pub" })
       expect(byRef.get("/refhub#4242/vault")).toMatchObject({ status: "missing" })
@@ -1173,9 +996,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(byRef.get("/nosuch#9999/ch")).toMatchObject({ status: "missing" })
       expect(byRef.get("/.group/grp12345")).toMatchObject({ status: "ready", serverId: null, channelId: "grp12345" })
       expect(chanRefsBody.refs?.channels.find((c) => c.id === "grp12345")?.name).toBe("Alice, Bob")
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+      expectBudget({ waves: 5, rpcs: 5, burst: 2 })
 
       // 3. Thread refs (soft-deleted root thread + group DM thread + forbidden private-parent thread) -> folded into single ref wave (<=5 RPCs)
       sqlite.prepare(
@@ -1184,17 +1005,12 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
          WHERE id = 'ref-host-m1'`,
       ).run()
       budgeted.reset()
-      const threadRefsRes = await callApi(
-        "/api/community/channels/ch-ref-host/messages?entry=1&window=tail&includeRefs=1",
-        { headers: humanHeaders() },
-      )
-      expect(threadRefsRes.status).toBe(200)
-      const threadRefsBody = (await threadRefsRes.json()) as {
+      const threadRefsBody = await getHumanJson<{
         refs?: {
           resolvedRefs: Array<{ ref: string; status: string; serverId?: string | null; channelId?: string }>
           channels: Array<{ id: string }>
         }
-      }
+      }>(refHostUrl)
       const threadByRef = new Map(threadRefsBody.refs?.resolvedRefs.map((r) => [r.ref, r]))
       expect(threadByRef.get("/refhub#4242/lobby/#1")).toMatchObject({
         status: "ready",
@@ -1210,9 +1026,7 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
       expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-ref-del")).toBe(true)
       expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-ref-priv")).toBe(false)
       expect(threadRefsBody.refs?.channels.some((c) => c.id === "th-gdm-1")).toBe(true)
-      expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
-      expect(budgeted.counters.d1Rpcs).toBeLessThanOrEqual(5)
-      expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(2)
+      expectBudget({ waves: 5, rpcs: 5, burst: 2 })
     } finally {
       sqlite.prepare(`DELETE FROM community_channel WHERE id IN ('th-ref-del', 'th-ref-priv', 'th-gdm-1')`).run()
       sqlite.prepare(`DELETE FROM community_message WHERE id IN ('ref-host-m1', 'ref-root-del', 'ref-priv-root', 'ref-grp-root')`).run()

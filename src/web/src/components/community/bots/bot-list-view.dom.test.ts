@@ -50,63 +50,7 @@ vi.mock("@/components/community/onboarding-tiles/create-tile", () => ({
 vi.mock("@/components/community/billing/billing-sheet", () => ({ BillingSheet: () => null }))
 
 import { BotListSkeleton, renderBotListView } from "./bot-list-view"
-
-function controller(overrides: Partial<BotListController> = {}): BotListController {
-  const noop = vi.fn()
-  return {
-    bots: [],
-    planSummary: null,
-    isCreateDisabled: false,
-    pendingActiveBotIds: new Set(),
-    setBotActive: noop,
-    initialError: false,
-    retryInitialLoad: noop,
-    retryingInitialLoad: false,
-    isLoading: false,
-    machines: [],
-    machinesLoading: false,
-    profilesByUserId: new Map(),
-    createOpen: false,
-    setCreateOpen: noop,
-    editingBot: null,
-    setEditingBot: noop,
-    editOpen: false,
-    setEditOpen: noop,
-    activityBot: null,
-    activityOpen: false,
-    openActivity: noop,
-    onActivityOpenChange: noop,
-    bugReportBot: null,
-    setBugReportBot: noop,
-    bugReportOpen: false,
-    setBugReportOpen: noop,
-    confirmDelete: null,
-    setConfirmDelete: noop,
-    confirmReset: null,
-    setConfirmReset: noop,
-    confirmResetMachine: null,
-    setConfirmResetMachine: noop,
-    collapsedMachines: new Set(),
-    setCollapsedMachines: noop,
-    helpOpen: false,
-    setHelpOpen: noop,
-    createLabel: "Create a bot",
-    groups: [],
-    highlightId: null,
-    groupRefs: { current: {} },
-    chatWithBot: noop,
-    askBotToCreate: noop,
-    startingBotChat: false,
-    openCreate: noop,
-    openMachines: noop,
-    bringMachineOnline: noop,
-    machineName: () => "Machine",
-    deleteConfirmedBot: noop,
-    resetConfirmedBot: noop,
-    resetConfirmedMachine: noop,
-    ...overrides,
-  } as BotListController
-}
+import { makeBotListController as controller } from "@/test/bot-list-fixtures"
 
 function withExactClass(container: HTMLElement, className: string): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>("*"))

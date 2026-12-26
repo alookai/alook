@@ -20,17 +20,37 @@ import { daemonReconnect, daemonRunFromIpc, daemonStart, daemonStartById } from 
 import { acquireDaemonReplacementLock, removeReplacementLockIfMatches } from "./daemon-state";
 import { readDaemonVersion } from "../version";
 
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const readJson = (filePath: string) => JSON.parse(fs.readFileSync(filePath, "utf8"));
+
+function writeJson(filePath: string, value: unknown, mode?: number) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(value), mode ? { mode } : undefined);
+}
+
 describe("daemon lifecycle ownership cleanup", () => {
   let baseDir: string;
+
+  const credPathFor = (machineId: string) => path.join(baseDir, "daemons", `${machineId}.credential.json`);
+  const daemonDirFor = (machineId: string) => path.join(baseDir, "daemons", machineId);
+
+  const startFg = (overrides: Partial<Parameters<typeof daemonStart>[0]> = {}) =>
+    daemonStart({
+      machineKey: "cmk_test",
+      serverUrl: "http://server",
+      wsUrl: "ws://server",
+      baseDir,
+      foreground: true,
+      ...overrides,
+    });
 
   beforeEach(() => {
     baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-start-lifecycle-"));
     mockRunPreparedDaemon.mockReset();
     mockRunPreparedDaemon.mockRejectedValue(new Error("runner init failed"));
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
-      JSON.stringify({ machineId: "cm_machine_init_failure" }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    ));
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonRes({ machineId: "cm_machine_init_failure" }));
   });
 
   afterEach(() => {
@@ -43,38 +63,34 @@ describe("daemon lifecycle ownership cleanup", () => {
   });
 
   function writeReconnectState(machineId = "cm_machine_reconnect") {
-    const daemonDir = path.join(baseDir, "daemons", machineId);
-    fs.mkdirSync(daemonDir, { recursive: true });
-    fs.writeFileSync(path.join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
+    const daemonDir = daemonDirFor(machineId);
+    writeJson(credPathFor(machineId), {
       schemaVersion: 1,
       credential: "cmk_old",
       machineId,
       serverUrl: "http://server",
       wsUrl: "ws://server",
       daemonVersion: readDaemonVersion(),
-    }), { mode: 0o600 });
-    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify({
+    }, 0o600);
+    writeJson(path.join(daemonDir, "daemon.pid"), {
       pid: 424_242,
       machineId,
       startedAt: "2026-08-18T00:00:00.000Z",
       ownerToken: "old-owner",
-    }), { mode: 0o600 });
+    }, 0o600);
     return { machineId, daemonDir };
   }
 
   it.each(["missing", "legacy", "invalid-version", "dead-owner"])("recovers an exact machine with a %s launch record", async (kind) => {
     const { machineId, daemonDir } = writeReconnectState();
-    const recordPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    const recordPath = credPathFor(machineId);
     if (kind === "missing" || kind === "dead-owner") fs.rmSync(recordPath);
-    if (kind === "legacy") fs.writeFileSync(recordPath, JSON.stringify({ credential: "cmk_old", machineId }));
-    if (kind === "invalid-version") {
-      const record = JSON.parse(fs.readFileSync(recordPath, "utf8"));
-      fs.writeFileSync(recordPath, JSON.stringify({ ...record, daemonVersion: "invalid" }));
-    }
+    if (kind === "legacy") writeJson(recordPath, { credential: "cmk_old", machineId });
+    if (kind === "invalid-version") writeJson(recordPath, { ...readJson(recordPath), daemonVersion: "invalid" });
     if (kind !== "dead-owner") fs.rmSync(path.join(daemonDir, "daemon.pid"));
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({
+    vi.mocked(fetch).mockResolvedValue(jsonRes({
       credential: "cmk_rotated", machineId, expiresAt: null, sessionOutcome: "committed",
-    }), { status: 200 }));
+    }));
     mockRunPreparedDaemon.mockResolvedValue(undefined);
     const stop = vi.fn(async () => {});
 
@@ -88,7 +104,7 @@ describe("daemon lifecycle ownership cleanup", () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0]!;
     expect(url).toBe(`${kind === "invalid-version" ? "http://server" : "https://alook.ai"}/api/community/daemon/activate`);
     expect(JSON.parse(String(init?.body))).toMatchObject({ expectedMachineId: machineId });
-    expect(JSON.parse(fs.readFileSync(recordPath, "utf8"))).toMatchObject({
+    expect(readJson(recordPath)).toMatchObject({
       schemaVersion: 1, credential: "cmk_rotated", machineId, daemonVersion: readDaemonVersion(),
     });
     expect(mockRunPreparedDaemon).toHaveBeenCalledWith(expect.objectContaining({ machineId, machineKey: "cmk_rotated" }), expect.any(Object));
@@ -102,34 +118,22 @@ describe("daemon lifecycle ownership cleanup", () => {
     const receiptPath = path.join(baseDir, "run", "start-receipt-reconnect.json");
 
     await daemonReconnect(
-      {
-        id: machineId,
-        machineKey: "cmt_reconnect_managed",
-        baseDir,
-        startupReceiptPath: receiptPath,
-        installSource: "managed-slot",
-      },
-      {
-        isProcessAlive: () => false,
-        stopExactDaemonPid: vi.fn(async () => {}),
-        start,
-      },
+      { id: machineId, machineKey: "cmt_reconnect_managed", baseDir, startupReceiptPath: receiptPath, installSource: "managed-slot" },
+      { isProcessAlive: () => false, stopExactDaemonPid: vi.fn(async () => {}), start },
     );
 
-    expect(start).toHaveBeenCalledWith(
-      expect.objectContaining({
-        machineKey: "cmt_reconnect_managed",
-        baseDir,
-        expectedMachineId: machineId,
-        startupReceiptPath: receiptPath,
-        installSource: "managed-slot",
-      }),
-    );
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({
+      machineKey: "cmt_reconnect_managed",
+      baseDir,
+      expectedMachineId: machineId,
+      startupReceiptPath: receiptPath,
+      installSource: "managed-slot",
+    }));
   });
 
   it("preserves a live daemon when its saved credential is missing", async () => {
     const { machineId, daemonDir } = writeReconnectState();
-    fs.rmSync(path.join(baseDir, "daemons", `${machineId}.credential.json`));
+    fs.rmSync(credPathFor(machineId));
     const stop = vi.fn(async () => {});
     const start = vi.fn(async () => {});
 
@@ -140,15 +144,13 @@ describe("daemon lifecycle ownership cleanup", () => {
     expect(stop).not.toHaveBeenCalled();
     expect(start).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
-    expect(JSON.parse(fs.readFileSync(path.join(daemonDir, "daemon.pid"), "utf8"))).toMatchObject({ ownerToken: "old-owner" });
+    expect(readJson(path.join(daemonDir, "daemon.pid"))).toMatchObject({ ownerToken: "old-owner" });
     expect(fs.existsSync(path.join(daemonDir, "daemon.replace.lock"))).toBe(false);
   });
 
   it("rejects a legacy credential belonging to another machine before reconnecting", async () => {
     const { machineId } = writeReconnectState();
-    fs.writeFileSync(path.join(baseDir, "daemons", `${machineId}.credential.json`), JSON.stringify({
-      machineId: "cm_other_machine", credential: "cmk_other",
-    }));
+    writeJson(credPathFor(machineId), { machineId: "cm_other_machine", credential: "cmk_other" });
     const stop = vi.fn(async () => {});
     await expect(daemonReconnect({ id: machineId, machineKey: "cmt_reconnect", baseDir }, {
       isProcessAlive: () => true, stopExactDaemonPid: stop,
@@ -159,19 +161,17 @@ describe("daemon lifecycle ownership cleanup", () => {
 
   it("restores a legacy daemon with its credential and explicit endpoints after rejected activation", async () => {
     const { machineId } = writeReconnectState();
-    const recordPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
-    fs.writeFileSync(recordPath, JSON.stringify({ credential: "cmk_old", machineId }));
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({
-      error: "token expired", sessionOutcome: "not_committed",
-    }), { status: 409 }));
+    const recordPath = credPathFor(machineId);
+    writeJson(recordPath, { credential: "cmk_old", machineId });
+    vi.mocked(fetch).mockResolvedValue(jsonRes({ error: "token expired", sessionOutcome: "not_committed" }, 409));
     mockRunPreparedDaemon.mockResolvedValue(undefined);
     const stop = vi.fn(async () => {});
 
     await expect(daemonReconnect({
-      id: machineId, machineKey: "cmt_reconnect", baseDir,
-      serverUrl: "http://custom", wsUrl: "ws://custom",
+      id: machineId, machineKey: "cmt_reconnect", baseDir, serverUrl: "http://custom", wsUrl: "ws://custom",
     }, {
-      isProcessAlive: () => true, stopExactDaemonPid: stop,
+      isProcessAlive: () => true,
+      stopExactDaemonPid: stop,
       start: (opts) => daemonStart({ ...opts, foreground: true }),
     })).rejects.toThrow("token expired");
 
@@ -180,27 +180,17 @@ describe("daemon lifecycle ownership cleanup", () => {
     expect(mockRunPreparedDaemon).toHaveBeenCalledWith(expect.objectContaining({
       machineId, machineKey: "cmk_old", serverUrl: "http://custom", wsUrl: "ws://custom",
     }), expect.any(Object));
-    expect(JSON.parse(fs.readFileSync(recordPath, "utf8"))).toMatchObject({
+    expect(readJson(recordPath)).toMatchObject({
       schemaVersion: 1, credential: "cmk_old", daemonVersion: readDaemonVersion(),
     });
   });
 
   it("uses production endpoints when first-pair URL overrides are absent", async () => {
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("runner init failed");
+    await expect(daemonStart({ machineKey: "cmk_test", baseDir, foreground: true })).rejects.toThrow("runner init failed");
 
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      "https://alook.ai/api/community/daemon/identity",
-      expect.any(Object),
-    );
+    expect(globalThis.fetch).toHaveBeenCalledWith("https://alook.ai/api/community/daemon/identity", expect.any(Object));
     expect(mockRunPreparedDaemon).toHaveBeenCalledWith(
-      expect.objectContaining({
-        serverUrl: "https://alook.ai",
-        wsUrl: "wss://alook.ai/api/ws/community-daemon",
-      }),
+      expect.objectContaining({ serverUrl: "https://alook.ai", wsUrl: "wss://alook.ai/api/ws/community-daemon" }),
       expect.any(Object),
     );
   });
@@ -209,21 +199,11 @@ describe("daemon lifecycle ownership cleanup", () => {
     process.env.ALOOK_SERVER_URL = "https://env.example";
     process.env.ALOOK_SERVER_WS_URL = "wss://env.example/control";
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("runner init failed");
+    await expect(daemonStart({ machineKey: "cmk_test", baseDir, foreground: true })).rejects.toThrow("runner init failed");
 
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      "https://env.example/api/community/daemon/identity",
-      expect.any(Object),
-    );
+    expect(globalThis.fetch).toHaveBeenCalledWith("https://env.example/api/community/daemon/identity", expect.any(Object));
     expect(mockRunPreparedDaemon).toHaveBeenCalledWith(
-      expect.objectContaining({
-        serverUrl: "https://env.example",
-        wsUrl: "wss://env.example/control",
-      }),
+      expect.objectContaining({ serverUrl: "https://env.example", wsUrl: "wss://env.example/control" }),
       expect.any(Object),
     );
   });
@@ -232,36 +212,25 @@ describe("daemon lifecycle ownership cleanup", () => {
     process.env.ALOOK_SERVER_URL = "https://env.example";
     process.env.ALOOK_SERVER_WS_URL = "wss://env.example/control";
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "https://flag.example",
-      wsUrl: "wss://flag.example/control",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("runner init failed");
+    await expect(startFg({ serverUrl: "https://flag.example", wsUrl: "wss://flag.example/control" }))
+      .rejects.toThrow("runner init failed");
 
-    expect(globalThis.fetch).toHaveBeenCalledWith(
-      "https://flag.example/api/community/daemon/identity",
-      expect.any(Object),
-    );
+    expect(globalThis.fetch).toHaveBeenCalledWith("https://flag.example/api/community/daemon/identity", expect.any(Object));
     expect(mockRunPreparedDaemon).toHaveBeenCalledWith(
-      expect.objectContaining({
-        serverUrl: "https://flag.example",
-        wsUrl: "wss://flag.example/control",
-      }),
+      expect.objectContaining({ serverUrl: "https://flag.example", wsUrl: "wss://flag.example/control" }),
       expect.any(Object),
     );
   });
 
   it("fails exact-machine ownership before activation when replacement is already owned", async () => {
     const { machineId, daemonDir } = writeReconnectState();
-    fs.writeFileSync(path.join(daemonDir, "daemon.replace.lock"), JSON.stringify({
+    writeJson(path.join(daemonDir, "daemon.replace.lock"), {
       pid: process.pid,
       machineId,
       startedAt: new Date().toISOString(),
       ownerToken: "other-owner",
       requestId: "other_request_123456",
-    }), { mode: 0o600 });
+    }, 0o600);
     const stop = vi.fn(async () => {});
 
     await expect(daemonReconnect({ id: machineId, machineKey: "cmt_reconnect", baseDir }, {
@@ -276,18 +245,15 @@ describe("daemon lifecycle ownership cleanup", () => {
   it("ignores an unrelated first-pair coarse owner during exact-machine reconnect", async () => {
     const { machineId } = writeReconnectState();
     const coarsePath = path.join(baseDir, "daemons", ".start.lock");
-    fs.writeFileSync(coarsePath, JSON.stringify({
+    writeJson(coarsePath, {
       pid: process.pid,
       machineId: "coarse",
       startedAt: new Date().toISOString(),
       ownerToken: "unrelated-first-pair-owner",
-    }), { mode: 0o600 });
-    vi.mocked(globalThis.fetch).mockResolvedValue(new Response(JSON.stringify({
-      credential: "cmk_rotated",
-      machineId,
-      expiresAt: null,
-      sessionOutcome: "committed",
-    }), { status: 200, headers: { "content-type": "application/json" } }));
+    }, 0o600);
+    vi.mocked(globalThis.fetch).mockResolvedValue(jsonRes({
+      credential: "cmk_rotated", machineId, expiresAt: null, sessionOutcome: "committed",
+    }));
     mockRunPreparedDaemon.mockResolvedValue(undefined);
 
     await expect(daemonReconnect({ id: machineId, machineKey: "cmt_reconnect", baseDir }, {
@@ -298,17 +264,12 @@ describe("daemon lifecycle ownership cleanup", () => {
 
     expect(globalThis.fetch).toHaveBeenCalledOnce();
     expect(mockRunPreparedDaemon).toHaveBeenCalledOnce();
-    expect(JSON.parse(fs.readFileSync(coarsePath, "utf8"))).toMatchObject({
-      ownerToken: "unrelated-first-pair-owner",
-    });
+    expect(readJson(coarsePath)).toMatchObject({ ownerToken: "unrelated-first-pair-owner" });
   });
 
   it("restores the old epoch only for an explicit pre-commit 4xx", async () => {
     const { machineId } = writeReconnectState();
-    vi.mocked(globalThis.fetch).mockResolvedValue(new Response(
-      JSON.stringify({ error: "token mismatch", sessionOutcome: "not_committed" }),
-      { status: 409, headers: { "content-type": "application/json" } },
-    ));
+    vi.mocked(globalThis.fetch).mockResolvedValue(jsonRes({ error: "token mismatch", sessionOutcome: "not_committed" }, 409));
     const stop = vi.fn(async () => {});
     const resume = vi.fn(async () => {});
 
@@ -324,15 +285,12 @@ describe("daemon lifecycle ownership cleanup", () => {
   });
 
   it.each([
-    ["HTTP 500 after a possible commit", () => Promise.resolve(new Response(
-      JSON.stringify({ error: "ambiguous", sessionOutcome: "not_committed" }),
-      { status: 500, headers: { "content-type": "application/json" } },
-    ))],
+    ["HTTP 500 after a possible commit", () => Promise.resolve(jsonRes({ error: "ambiguous", sessionOutcome: "not_committed" }, 500))],
     ["response loss", () => Promise.reject(new Error("socket reset"))],
-    ["retry after a lost committed response", () => Promise.resolve(new Response(
-      JSON.stringify({ error: "token already revoked", sessionOutcome: "unknown" }),
-      { status: 409, headers: { "content-type": "application/json" } },
-    ))],
+    [
+      "retry after a lost committed response",
+      () => Promise.resolve(jsonRes({ error: "token already revoked", sessionOutcome: "unknown" }, 409)),
+    ],
   ])("never restores a revoked old epoch after %s", async (_name, response) => {
     const { machineId } = writeReconnectState();
     vi.mocked(globalThis.fetch).mockImplementation(response as typeof fetch);
@@ -345,10 +303,7 @@ describe("daemon lifecycle ownership cleanup", () => {
     })).rejects.toThrow();
 
     expect(resume).not.toHaveBeenCalled();
-    expect(JSON.parse(fs.readFileSync(
-      path.join(baseDir, "daemons", `${machineId}.credential.json`),
-      "utf8",
-    ))).toMatchObject({ credential: "cmk_old", machineId });
+    expect(readJson(credPathFor(machineId))).toMatchObject({ credential: "cmk_old", machineId });
   });
 
   it("bounds an unresponsive activation, never resumes the old epoch, and releases replacement ownership", async () => {
@@ -371,24 +326,16 @@ describe("daemon lifecycle ownership cleanup", () => {
     await rejected;
 
     expect(resume).not.toHaveBeenCalled();
-    const replacement = acquireDaemonReplacementLock({
-      baseDir,
-      machineId,
-      requestId: "timeout_recovery_probe",
-    });
+    const replacement = acquireDaemonReplacementLock({ baseDir, machineId, requestId: "timeout_recovery_probe" });
     removeReplacementLockIfMatches(replacement.path, replacement.lock);
   });
 
   it("persists the rotated epoch offline after local start failure and recovers that exact epoch by id", async () => {
     const { machineId, daemonDir } = writeReconnectState();
-    const credentialPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    const credentialPath = credPathFor(machineId);
     const resume = vi.fn(async () => {});
     const stop = vi.fn(async () => {});
-    const server = {
-      status: "online" as "online" | "offline",
-      credential: "cmk_old",
-      rotations: 0,
-    };
+    const server = { status: "online" as "online" | "offline", credential: "cmk_old", rotations: 0 };
 
     vi.mocked(globalThis.fetch).mockImplementation(async (_input, init) => {
       const body = JSON.parse(String(init?.body)) as { expectedMachineId?: string };
@@ -396,12 +343,7 @@ describe("daemon lifecycle ownership cleanup", () => {
       server.rotations += 1;
       server.status = "offline";
       server.credential = "cmk_rotated";
-      return new Response(JSON.stringify({
-        credential: server.credential,
-        machineId,
-        expiresAt: null,
-        sessionOutcome: "committed",
-      }), { status: 200, headers: { "content-type": "application/json" } });
+      return jsonRes({ credential: server.credential, machineId, expiresAt: null, sessionOutcome: "committed" });
     });
 
     process.env.ALOOK_DAEMON_TEST_FAIL_AFTER_ACTIVATE = "1";
@@ -412,10 +354,7 @@ describe("daemon lifecycle ownership cleanup", () => {
     })).rejects.toThrow("start failure after activation");
 
     expect(server).toMatchObject({ status: "offline", credential: "cmk_rotated", rotations: 1 });
-    expect(JSON.parse(fs.readFileSync(credentialPath, "utf8"))).toMatchObject({
-      credential: "cmk_rotated",
-      machineId,
-    });
+    expect(readJson(credentialPath)).toMatchObject({ credential: "cmk_rotated", machineId });
     expect(fs.existsSync(path.join(daemonDir, "daemon.pid"))).toBe(false);
     expect(resume).not.toHaveBeenCalled();
     expect(stop).toHaveBeenCalledOnce();
@@ -429,149 +368,89 @@ describe("daemon lifecycle ownership cleanup", () => {
     await expect(daemonStartById({ id: machineId, baseDir, foreground: true })).resolves.toBeUndefined();
 
     expect(server).toEqual({ status: "online", credential: "cmk_rotated", rotations: 1 });
-    expect(JSON.parse(fs.readFileSync(credentialPath, "utf8"))).toMatchObject({
-      credential: "cmk_rotated",
-      machineId,
-    });
+    expect(readJson(credentialPath)).toMatchObject({ credential: "cmk_rotated", machineId });
     expect(resume).not.toHaveBeenCalled();
     expect(stop).toHaveBeenCalledOnce();
   });
 
   it("compare-deletes foreground final ownership and launch lock when runner init fails", async () => {
-    const opts = {
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    };
-
-    await expect(daemonStart(opts)).rejects.toThrow("runner init failed");
-    const daemonDir = path.join(baseDir, "daemons", "cm_machine_init_failure");
+    await expect(startFg()).rejects.toThrow("runner init failed");
+    const daemonDir = daemonDirFor("cm_machine_init_failure");
     expect(fs.existsSync(path.join(daemonDir, "daemon.pid"))).toBe(false);
     expect(fs.existsSync(path.join(daemonDir, "daemon.launch.lock"))).toBe(false);
 
-    await expect(daemonStart(opts)).rejects.toThrow("runner init failed");
+    await expect(startFg()).rejects.toThrow("runner init failed");
     expect(mockRunPreparedDaemon).toHaveBeenCalledTimes(2);
   });
 
   it("recovers malformed final and launch files left by a dead writer", async () => {
-    const daemonsDir = path.join(baseDir, "daemons");
-    const daemonDir = path.join(daemonsDir, "cm_machine_init_failure");
-    fs.mkdirSync(daemonDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(daemonsDir, "cm_machine_init_failure.credential.json"),
-      JSON.stringify({ credential: "cmk_test", machineId: "cm_machine_init_failure" }),
-    );
+    const machineId = "cm_machine_init_failure";
+    const daemonDir = daemonDirFor(machineId);
+    writeJson(credPathFor(machineId), { credential: "cmk_test", machineId });
     const pidPath = path.join(daemonDir, "daemon.pid");
     const launchLockPath = path.join(daemonDir, "daemon.launch.lock");
-    fs.writeFileSync(pidPath, JSON.stringify({ pid: 2_147_483_646 }));
+    writeJson(pidPath, { pid: 2_147_483_646 });
     fs.writeFileSync(launchLockPath, '{"pid":2147483646');
     const aged = new Date(Date.now() - 5_000);
     fs.utimesSync(pidPath, aged, aged);
     fs.utimesSync(launchLockPath, aged, aged);
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("runner init failed");
+    await expect(startFg()).rejects.toThrow("runner init failed");
 
     expect(mockRunPreparedDaemon).toHaveBeenCalledOnce();
-    expect(fs.existsSync(path.join(daemonDir, "daemon.pid"))).toBe(false);
-    expect(fs.existsSync(path.join(daemonDir, "daemon.launch.lock"))).toBe(false);
+    expect(fs.existsSync(pidPath)).toBe(false);
+    expect(fs.existsSync(launchLockPath)).toBe(false);
   });
 
   it("never deletes a live final owner while recovering stale ownership", async () => {
-    const daemonsDir = path.join(baseDir, "daemons");
-    const daemonDir = path.join(daemonsDir, "cm_machine_init_failure");
-    const finalPath = path.join(daemonDir, "daemon.pid");
-    fs.mkdirSync(daemonDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(daemonsDir, "cm_machine_init_failure.credential.json"),
-      JSON.stringify({ credential: "cmk_test", machineId: "cm_machine_init_failure" }),
-    );
-    const liveOwner = {
-      pid: process.pid,
-      machineId: "cm_machine_init_failure",
-      startedAt: new Date().toISOString(),
-      ownerToken: "live-owner",
-    };
-    fs.writeFileSync(finalPath, JSON.stringify(liveOwner));
+    const machineId = "cm_machine_init_failure";
+    const finalPath = path.join(daemonDirFor(machineId), "daemon.pid");
+    writeJson(credPathFor(machineId), { credential: "cmk_test", machineId });
+    const liveOwner = { pid: process.pid, machineId, startedAt: new Date().toISOString(), ownerToken: "live-owner" };
+    writeJson(finalPath, liveOwner);
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("already running");
+    await expect(startFg()).rejects.toThrow("already running");
 
-    expect(JSON.parse(fs.readFileSync(finalPath, "utf8"))).toEqual(liveOwner);
+    expect(readJson(finalPath)).toEqual(liveOwner);
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
   });
 
   it("rejects a live hash-directory legacy owner without exposing its key", async () => {
-    const legacyDir = path.join(baseDir, "daemons", "legacyhash01");
-    const legacyPath = path.join(legacyDir, "daemon.pid");
-    fs.mkdirSync(legacyDir, { recursive: true });
-    fs.writeFileSync(legacyPath, JSON.stringify({ pid: process.pid, key: "cmk_test" }));
+    const legacyPath = path.join(daemonDirFor("legacyhash01"), "daemon.pid");
+    writeJson(legacyPath, { pid: process.pid, key: "cmk_test" });
 
     let failure: Error | undefined;
     try {
-      await daemonStart({
-        machineKey: "cmk_test",
-        serverUrl: "http://server",
-        wsUrl: "ws://server",
-        baseDir,
-        foreground: true,
-      });
+      await startFg();
     } catch (error) {
       failure = error as Error;
     }
 
     expect(failure?.message).toContain("legacy daemon already running");
     expect(failure?.message).not.toContain("cmk_test");
-    expect(JSON.parse(fs.readFileSync(legacyPath, "utf8"))).toEqual({ pid: process.pid, key: "cmk_test" });
+    expect(readJson(legacyPath)).toEqual({ pid: process.pid, key: "cmk_test" });
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
   });
 
   it("removes a dead legacy owner before migrating to the stable machine id", async () => {
-    const legacyDir = path.join(baseDir, "daemons", "legacyhash01");
-    const legacyPath = path.join(legacyDir, "daemon.pid");
-    fs.mkdirSync(legacyDir, { recursive: true });
-    fs.writeFileSync(legacyPath, JSON.stringify({ pid: 2_147_483_646, key: "cmk_test" }));
+    const legacyPath = path.join(daemonDirFor("legacyhash01"), "daemon.pid");
+    writeJson(legacyPath, { pid: 2_147_483_646, key: "cmk_test" });
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("runner init failed");
+    await expect(startFg()).rejects.toThrow("runner init failed");
 
     expect(fs.existsSync(legacyPath)).toBe(false);
-    expect(fs.existsSync(path.join(baseDir, "daemons", "cm_machine_init_failure.credential.json"))).toBe(true);
+    expect(fs.existsSync(credPathFor("cm_machine_init_failure"))).toBe(true);
     expect(mockRunPreparedDaemon).toHaveBeenCalledOnce();
   });
 
   it("upgrades a legacy two-field credential record to a private resumable launch record", async () => {
     const machineId = "cm_machine_init_failure";
-    const recordPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
-    fs.mkdirSync(path.dirname(recordPath), { recursive: true });
-    fs.writeFileSync(recordPath, JSON.stringify({ credential: "cmk_test", machineId }), { mode: 0o644 });
+    const recordPath = credPathFor(machineId);
+    writeJson(recordPath, { credential: "cmk_test", machineId }, 0o644);
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("runner init failed");
+    await expect(startFg()).rejects.toThrow("runner init failed");
 
-    expect(JSON.parse(fs.readFileSync(recordPath, "utf8"))).toEqual({
+    expect(readJson(recordPath)).toEqual({
       schemaVersion: 1,
       credential: "cmk_test",
       machineId,
@@ -585,9 +464,7 @@ describe("daemon lifecycle ownership cleanup", () => {
 
   it("starts a saved machine by id using its private launch record", async () => {
     const machineId = "cm_machine_init_failure";
-    const recordPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
-    fs.mkdirSync(path.dirname(recordPath), { recursive: true });
-    fs.writeFileSync(recordPath, JSON.stringify({
+    writeJson(credPathFor(machineId), {
       schemaVersion: 1,
       credential: "cmk_test",
       machineId,
@@ -595,65 +472,40 @@ describe("daemon lifecycle ownership cleanup", () => {
       serverUrl: "http://server",
       wsUrl: "ws://server",
       daemonVersion: readDaemonVersion(),
-    }), { mode: 0o600 });
+    }, 0o600);
 
-    await expect(daemonStartById({ id: machineId, baseDir, foreground: true }))
-      .rejects.toThrow("runner init failed");
+    await expect(daemonStartById({ id: machineId, baseDir, foreground: true })).rejects.toThrow("runner init failed");
 
     expect(fetch).not.toHaveBeenCalled();
     expect(mockRunPreparedDaemon).toHaveBeenCalledOnce();
   });
 
   it("rejects a saved-machine start when the private launch record is absent", async () => {
-    await expect(daemonStartById({ id: "cm_missing_machine", baseDir }))
-      .rejects.toThrow("launch record is missing");
+    await expect(daemonStartById({ id: "cm_missing_machine", baseDir })).rejects.toThrow("launch record is missing");
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
   });
 
   it("blocks normal start during replacement and lets only the matching resume request bypass", async () => {
     const machineId = "cm_machine_init_failure";
-    const daemonsDir = path.join(baseDir, "daemons");
-    const daemonDir = path.join(daemonsDir, machineId);
-    fs.mkdirSync(daemonDir, { recursive: true });
-    fs.writeFileSync(path.join(daemonsDir, `${machineId}.credential.json`), JSON.stringify({
+    writeJson(credPathFor(machineId), {
       schemaVersion: 1,
       credential: "cmk_test",
       machineId,
       serverUrl: "http://server",
       wsUrl: "ws://server",
       daemonVersion: readDaemonVersion(),
-    }), { mode: 0o600 });
-    fs.writeFileSync(path.join(daemonDir, "daemon.replace.lock"), JSON.stringify({
+    }, 0o600);
+    writeJson(path.join(daemonDirFor(machineId), "daemon.replace.lock"), {
       pid: process.pid,
       machineId,
       startedAt: new Date().toISOString(),
       ownerToken: "replace-owner",
       requestId: "request_1234567890",
-    }), { mode: 0o600 });
+    }, 0o600);
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("replacement already in progress");
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-      resumeRequestId: "wrong_request_123456",
-    })).rejects.toThrow("replacement already in progress");
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-      resumeRequestId: "request_1234567890",
-    })).rejects.toThrow("runner init failed");
+    await expect(startFg()).rejects.toThrow("replacement already in progress");
+    await expect(startFg({ resumeRequestId: "wrong_request_123456" })).rejects.toThrow("replacement already in progress");
+    await expect(startFg({ resumeRequestId: "request_1234567890" })).rejects.toThrow("runner init failed");
   });
 
   it.each([
@@ -662,41 +514,19 @@ describe("daemon lifecycle ownership cleanup", () => {
     "cm_bad\\separator",
     `cm_${"a".repeat(65)}`,
   ])("rejects an unsafe server machine id before deriving filesystem paths: %s", async (machineId) => {
-    vi.mocked(globalThis.fetch).mockResolvedValue(new Response(
-      JSON.stringify({ machineId }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    ));
-    const derivedCredential = path.join(baseDir, "daemons", `${machineId}.credential.json`);
-    const derivedDir = path.join(baseDir, "daemons", machineId);
+    vi.mocked(globalThis.fetch).mockResolvedValue(jsonRes({ machineId }));
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("invalid machine identity");
+    await expect(startFg()).rejects.toThrow("invalid machine identity");
 
-    expect(fs.existsSync(derivedCredential)).toBe(false);
-    expect(fs.existsSync(derivedDir)).toBe(false);
+    expect(fs.existsSync(credPathFor(machineId))).toBe(false);
+    expect(fs.existsSync(daemonDirFor(machineId))).toBe(false);
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
   });
 
   it("validates a persisted credential machine id before acquiring its launch lock", async () => {
-    const daemonsDir = path.join(baseDir, "daemons");
-    fs.mkdirSync(daemonsDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(daemonsDir, "stored.credential.json"),
-      JSON.stringify({ credential: "cmk_test", machineId: "../../persisted-escape" }),
-    );
+    writeJson(credPathFor("stored"), { credential: "cmk_test", machineId: "../../persisted-escape" });
 
-    await expect(daemonStart({
-      machineKey: "cmk_test",
-      serverUrl: "http://server",
-      wsUrl: "ws://server",
-      baseDir,
-      foreground: true,
-    })).rejects.toThrow("invalid machine identity");
+    await expect(startFg()).rejects.toThrow("invalid machine identity");
 
     expect(fs.existsSync(path.join(baseDir, "persisted-escape"))).toBe(false);
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
@@ -704,8 +534,8 @@ describe("daemon lifecycle ownership cleanup", () => {
 
   it("continues the runner when accepted and ready IPC sends throw after validation", async () => {
     const machineId = "cm_machine_ipc_throw";
-    const daemonDir = path.join(baseDir, "daemons", machineId);
-    fs.mkdirSync(daemonDir, { recursive: true });
+    const daemonDir = daemonDirFor(machineId);
+    const fakePid = 424_242;
     const prepared = {
       machineId,
       machineKey: "cmk_test",
@@ -725,13 +555,12 @@ describe("daemon lifecycle ownership cleanup", () => {
       ownerToken: "ipc-owner",
       startedAt: new Date().toISOString(),
     };
-    const fakePid = 424_242;
-    fs.writeFileSync(path.join(daemonDir, "daemon.pid"), JSON.stringify({
+    writeJson(path.join(daemonDir, "daemon.pid"), {
       pid: fakePid,
       machineId,
       startedAt: prepared.startedAt,
       ownerToken: prepared.ownerToken,
-    }));
+    });
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const ipc = {
       pid: fakePid,
@@ -745,12 +574,7 @@ describe("daemon lifecycle ownership cleanup", () => {
     } as unknown as typeof process;
     mockRunPreparedDaemon.mockImplementation((_value, options) => {
       options.onAccepted?.();
-      options.onReady?.({
-        pid: fakePid,
-        machineId,
-        logPath: path.join(daemonDir, "daemon.log"),
-        startedAt: prepared.startedAt,
-      });
+      options.onReady?.({ pid: fakePid, machineId, logPath: path.join(daemonDir, "daemon.log"), startedAt: prepared.startedAt });
       return new Promise<never>(() => {});
     });
 
@@ -765,19 +589,12 @@ describe("daemon lifecycle ownership cleanup", () => {
   it("includes deviceFingerprint from readDeviceFingerprint on activate and prepared daemon when available", async () => {
     const { readDeviceFingerprint } = await import("../util/device-fingerprint");
     const expectedFp = readDeviceFingerprint();
-    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({
-      credential: "cmk_fp_test",
-      machineId: "cm_machine_fp_test",
-      expiresAt: null,
-      sessionOutcome: "committed",
-    }), { status: 200 }));
+    vi.mocked(fetch).mockResolvedValue(jsonRes({
+      credential: "cmk_fp_test", machineId: "cm_machine_fp_test", expiresAt: null, sessionOutcome: "committed",
+    }));
     mockRunPreparedDaemon.mockResolvedValue(undefined);
 
-    await daemonStart({
-      machineKey: "cmt_fp_test",
-      baseDir,
-      foreground: true,
-    });
+    await daemonStart({ machineKey: "cmt_fp_test", baseDir, foreground: true });
 
     expect(fetch).toHaveBeenCalledOnce();
     const [, init] = vi.mocked(fetch).mock.calls[0]!;
@@ -797,7 +614,7 @@ describe("daemon lifecycle ownership cleanup", () => {
   it("R9 #5: aborts cleanly and releases launchLock if credential is deleted or rotated before launchLock is acquired", async () => {
     const { machineId, daemonDir } = writeReconnectState("cm_r9_cred_race1");
     fs.rmSync(path.join(daemonDir, "daemon.pid"));
-    const credPath = path.join(baseDir, "daemons", `${machineId}.credential.json`);
+    const credPath = credPathFor(machineId);
     mockRunPreparedDaemon.mockResolvedValue(undefined);
 
     // 1. Deleted right before launchLock -> aborts cleanly without resurrecting credential or launching.
@@ -812,22 +629,22 @@ describe("daemon lifecycle ownership cleanup", () => {
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
 
     // 2. Rotated to a newer key right before launchLock -> aborts cleanly and preserves rotated credential.
-    writeReconnectState("cm_r9_cred_race2");
-    const credPath2 = path.join(baseDir, "daemons", "cm_r9_cred_race2.credential.json");
-    fs.rmSync(path.join(baseDir, "daemons", "cm_r9_cred_race2", "daemon.pid"));
+    const r2 = writeReconnectState("cm_r9_cred_race2");
+    const credPath2 = credPathFor(r2.machineId);
+    fs.rmSync(path.join(r2.daemonDir, "daemon.pid"));
     await expect(daemonStart({
       machineKey: "cmk_old",
       baseDir,
       foreground: true,
       onBeforeLaunchLock: () => {
-        fs.writeFileSync(credPath2, JSON.stringify({
-          schemaVersion: 1, credential: "cmk_newer", machineId: "cm_r9_cred_race2",
+        writeJson(credPath2, {
+          schemaVersion: 1, credential: "cmk_newer", machineId: r2.machineId,
           serverUrl: "http://server", wsUrl: "ws://server", daemonVersion: readDaemonVersion(),
-        }));
+        });
       },
     })).rejects.toThrow("credential was removed or rotated before launch");
-    expect(JSON.parse(fs.readFileSync(credPath2, "utf8")).credential).toBe("cmk_newer");
-    expect(fs.existsSync(path.join(baseDir, "daemons", "cm_r9_cred_race2", "daemon.launch.lock"))).toBe(false);
+    expect(readJson(credPath2).credential).toBe("cmk_newer");
+    expect(fs.existsSync(path.join(r2.daemonDir, "daemon.launch.lock"))).toBe(false);
     expect(mockRunPreparedDaemon).not.toHaveBeenCalled();
   });
 });

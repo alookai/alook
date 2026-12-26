@@ -61,6 +61,18 @@ import {
 } from "./pair-machine-sheet"
 import { tid } from "@/lib/community/testids"
 
+const renderSheet = (overrides: Partial<React.ComponentProps<typeof PairMachineSheet>> = {}) =>
+  render(
+    React.createElement(PairMachineSheet, {
+      open: true,
+      onOpenChange: vi.fn(),
+      pendingTokenId: "cmt_desktop_token",
+      setPendingTokenId: vi.fn(),
+      connectedHostname: null,
+      ...overrides,
+    }),
+  )
+
 describe("PairMachineSheet desktop daemon integration", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -141,18 +153,12 @@ describe("PairMachineSheet desktop daemon integration", () => {
   it("hands a server quota rejection back to the machine limit flow", async () => {
     const onLimitReached = vi.fn()
     mocks.apiFetch.mockRejectedValue(new Error("MACHINE_LIMIT_REACHED"))
-    render(React.createElement(PairMachineSheet, { open: true, onOpenChange: vi.fn(), pendingTokenId: null, setPendingTokenId: vi.fn(), connectedHostname: null, onLimitReached }))
+    renderSheet({ pendingTokenId: null, onLimitReached })
     await waitFor(() => expect(onLimitReached).toHaveBeenCalledOnce())
   })
 
   it("probes and pairs once through Tauri while retaining the command fallback", async () => {
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_desktop_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-    }))
+    const renderer = renderSheet()
 
     const connect = await renderer.findByTestId(tid.machinePairDesktopConnect)
     fireEvent.click(connect)
@@ -174,14 +180,10 @@ describe("PairMachineSheet desktop daemon integration", () => {
   })
 
   it("uses the short exact-machine reconnect command in terminal and native paths", async () => {
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
+    const renderer = renderSheet({
       pendingTokenId: "cmt_reconnect_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
       mode: { kind: "reconnect", machineId: "cm_abcdefgh", hostname: "host" },
-    }))
+    })
 
     const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
     expect(command).toContain("npx --yes @alook/daemon@latest daemon reconnect")
@@ -201,13 +203,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
   it("re-enables retry with a timeout hint when the daemon starts without confirming over WebSocket", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      const renderer = render(React.createElement(PairMachineSheet, {
-        open: true,
-        onOpenChange: vi.fn(),
-        pendingTokenId: "cmt_timeout_token",
-        setPendingTokenId: vi.fn(),
-        connectedHostname: null,
-      }))
+      const renderer = renderSheet({ pendingTokenId: "cmt_timeout_token" })
 
       const connect = await renderer.findByTestId(tid.machinePairDesktopConnect)
       fireEvent.click(connect)
@@ -239,13 +235,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
       }
       return Promise.resolve({ success: false, message: "The daemon couldn't start" })
     })
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_desktop_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-    }))
+    const renderer = renderSheet()
 
     fireEvent.click(await renderer.findByTestId(tid.machinePairDesktopConnect))
 
@@ -262,13 +252,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
       }
       return Promise.reject("Node.js 20.9 or newer is required by @alook/daemon")
     })
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_desktop_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-    }))
+    const renderer = renderSheet()
 
     fireEvent.click(await renderer.findByTestId(tid.machinePairDesktopConnect))
 
@@ -285,13 +269,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
       reason: "npm 8.5.1 is too old. npm 10.0.0 or newer is required (Node.js v22.12.0 detected); upgrade Node.js/npm or remove the older system npm from your default shell PATH and try again.",
       nodeVersion: "v22.12.0",
     })
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_desktop_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-    }))
+    const renderer = renderSheet()
 
     await waitFor(() => expect(renderer.queryAllByTestId(tid.machinePairDesktopConnect)).toHaveLength(0))
     const hint = renderer.getByTestId(tid.machinePairRuntimeHint).textContent ?? ""
@@ -310,13 +288,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
       configurable: true,
     })
 
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_browser_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-    }))
+    const renderer = renderSheet({ pendingTokenId: "cmt_browser_token" })
 
     expect(mocks.invoke).not.toHaveBeenCalled()
     expect(renderer.queryAllByTestId(tid.machinePairDesktopConnect)).toHaveLength(0)
@@ -374,13 +346,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     mocks.isLocalServiceEnvironment.mockReturnValue(true)
     vi.stubGlobal("location", { origin: "http://localhost:3000" })
 
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_local_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-    }))
+    const renderer = renderSheet({ pendingTokenId: "cmt_local_token" })
 
     const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
     expect(command).toContain("npx --yes @alook/daemon@latest daemon start --machine-key cmt_local_token")
@@ -441,14 +407,7 @@ describe("portable pairing commands", () => {
     mocks.isTauri.mockReturnValue(false)
     mocks.isLocalServiceEnvironment.mockReturnValue(false)
     const user = setupUser()
-    const renderer = render(React.createElement(PairMachineSheet, {
-      open: true,
-      onOpenChange: vi.fn(),
-      pendingTokenId: "cmt_pinned_token",
-      setPendingTokenId: vi.fn(),
-      connectedHostname: null,
-      daemonVersion: "0.1.86",
-    }))
+    const renderer = renderSheet({ pendingTokenId: "cmt_pinned_token", daemonVersion: "0.1.86" })
 
     const promptBox = await renderer.findByRole("textbox", { name: "Prompt for your AI agent" })
     expect(promptBox.textContent).toContain("@alook/daemon@0.1.86")
