@@ -549,14 +549,22 @@ describe("use-conversation-scroll-geometry", () => {
       messageId: "b1",
       dateLabel: "Jan 2",
     }
+    const unreadDivider: FlatItem = {
+      kind: "divider",
+      key: "new:b2",
+      messageId: "b2",
+      newDivider: true,
+    }
 
     // Leading fold collapse (msg:id:b1 -> msg:id:b3) & expand (msg:id:b3 -> msg:id:b1) are NOT prepends.
     const leading: FlatItem = { kind: "leading", key: "rail:leading", leadingState: "hero" }
     expect(isLeadingFirstKeyFoldTransition([], "msg:id:b1", "msg:id:b3")).toBe(false)
     expect(isLeadingFirstKeyFoldTransition([leading, foldCollapsed, b3], "msg:id:b1", "msg:id:b3")).toBe(true)
     expect(isLeadingFirstKeyFoldTransition([leading, foldExpanded, b1, b2, b3], "msg:id:b3", "msg:id:b1")).toBe(true)
-    // PR #2518 same-day interleaved leading chain: [b1, h1, b2, b3] -> [h1, fold(b1, b2, replyTo), b3] (b1 at hiddenMessageIds[0], no divider) IS a fold transition!
+    // Same-day interleaved leading chain without a date divider IS a fold transition.
     expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(true)
+    // Same-day unread divider between firstMsgIdx and replyTo fold STILL counts as a leading fold transition.
+    expect(isLeadingFirstKeyFoldTransition([h1, unreadDivider, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(true)
     // Cross-day divider between firstMsgIdx and fold, OR non-replyTo fold after firstMsgIdx, is NOT a leading fold transition.
     expect(isLeadingFirstKeyFoldTransition([h1, dayDivider, foldCollapsedWithReply, b3], "msg:id:b1", "msg:id:h1")).toBe(false)
     expect(isLeadingFirstKeyFoldTransition([h1, foldCollapsed, b3], "msg:id:b1", "msg:id:h1")).toBe(false)

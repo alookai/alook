@@ -1161,7 +1161,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await act(async () => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
   })
 
-  it("keeps task pill CSS free of deck keyframes and prevents task-annotated messages from folding into chains", () => {
+  it("keeps task pill CSS free of deck keyframes, folds task-annotated replies, and preserves task cache keys on reveal", () => {
     const dir = dirname(fileURLToPath(import.meta.url))
     const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
     expect(pillCss).not.toContain("comboDeck")
@@ -1173,15 +1173,29 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       { id: "c2", type: "chat" as const, seq: 3, authorId: "b1", authorName: "Helper", content: "Step 2", replyTo: { id: "c1", authorId: "b1", authorName: "Helper", text: "Step 1" }, createdAt: "2026-12-22T01:00:10.000Z" },
       { id: "c3", type: "chat" as const, seq: 4, authorId: "b1", authorName: "Helper", content: "Step 3", replyTo: { id: "c2", authorId: "b1", authorName: "Helper", text: "Step 2" }, createdAt: "2026-12-22T01:00:20.000Z" },
     ]
-    const taskSet = new Set(["c2"])
-    const foldOpts = { enabled: true, viewerUserId: "viewer-1", expandedGroups: new Set<string>(), revealMessageId: null }
-    const withoutTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, foldOpts)
-    expect(withoutTask.some((i) => i.kind === "message_chain_fold")).toBe(true)
-    const withTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, taskSet, false, foldOpts, taskSet)
-    expect(withTask.some((i) => i.kind === "message_chain_fold")).toBe(false)
-    const c2Plain = flattenMessageItems([msgs[2]!], undefined, false, false, false).find((i) => i.kind === "message")!
-    const c2Task = withTask.find((i) => i.kind === "message" && i.m.id === "c2")!
+    const baseFold = { enabled: true, viewerUserId: "viewer-1", expandedGroups: new Set<string>(), revealMessageId: null as string | null }
+    const flattenChain = (revealMessageId: string | null, taskIds?: Set<string>) =>
+      flattenMessageItems(
+        msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false,
+        { ...baseFold, revealMessageId }, taskIds,
+      )
+
+    const withTask = flattenChain(null, new Set(["c2"]))
+    expect(withTask.find((i) => i.kind === "message_chain_fold")).toMatchObject({ hiddenMessageIds: ["c1", "c2"] })
+
+    // Same expanded reveal context: task-annotated c2 differs from plain c2 solely by hasBotTask / :bt=1.
+    const c2Plain = flattenChain("c2").find((i) => i.kind === "message" && i.m.id === "c2")!
+    const c2Task = flattenChain("c2", new Set(["c2"])).find((i) => i.kind === "message" && i.m.id === "c2")!
+    expect(c2Task.kind === "message" && c2Task.hasBotTask).toBe(true)
+    expect(resolveItemCacheKey(c2Task)).toContain(":bt=1")
     expect(resolveItemCacheKey(c2Task)).not.toBe(resolveItemCacheKey(c2Plain))
+
+    // Visible conclusion anchor (c3) also carries hasBotTask / :bt=1 when task-annotated.
+    const c3Plain = flattenChain(null).find((i) => i.kind === "message" && i.m.id === "c3")!
+    const c3Task = flattenChain(null, new Set(["c3"])).find((i) => i.kind === "message" && i.m.id === "c3")!
+    expect(c3Task.kind === "message" && c3Task.hasBotTask).toBe(true)
+    expect(resolveItemCacheKey(c3Task)).toContain(":bt=1")
+    expect(resolveItemCacheKey(c3Task)).not.toBe(resolveItemCacheKey(c3Plain))
   })
 
   it("covers TaskDetailView reply selection (incl. forum opener guard), jump-reply, copy, scroll-top auto-load, and progress avatar events", async () => {
