@@ -123,7 +123,7 @@ export function GenUiAttachmentPreview({
   if (!source) return null
 
   return (
-    <div data-genui-preview="" data-base-ui-swipe-ignore="x" data-genui-attachment-id={attachment.id} className="my-1 block w-full min-w-0 max-w-full">
+    <div data-genui-preview="" data-base-ui-swipe-ignore="x" data-genui-attachment-id={attachment.id} className="my-2 block w-full min-w-0 max-w-full">
       <LazyGenUiSurfaceRenderer
         surfaceKey={`${messageId ?? "msg"}:${attachment.id}`}
         source={source}

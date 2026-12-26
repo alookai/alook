@@ -93,7 +93,7 @@ export function ToolWorkbenchSection({ ariaLabel, mode, onModeChange, modeAriaLa
 }
 
 export function ToolSteps({ children, className }: { children: ReactNode; className?: string }) {
-  return <ol className={`m-0 flex min-w-0 list-none flex-col gap-2 py-1 p-0 ${className ?? ""}`}>{children}</ol>
+  return <ol className={`m-0 flex min-w-0 list-none flex-col gap-2 px-0 py-1 ${className ?? ""}`}>{children}</ol>
 }
 
 export function ToolStep({ step, title, hint, status = "active", action, children }: { step: number; title: string; hint?: string; status?: "active" | "done" | "idle"; action?: ReactNode; children: ReactNode }) {
@@ -376,7 +376,7 @@ export function ToolAuditScoreCard({ score, grade, scoreLabel, progressLabel, su
       {sorted.length === 0 ? (
         <div className="p-5 text-sm text-muted-foreground">{emptyHint}</div>
       ) : (
-        <ul className="m-0 flex list-none flex-col gap-2 py-2 p-0" data-testid="audit-diagnostics">
+        <ul className="m-0 flex list-none flex-col gap-2 px-0 py-2" data-testid="audit-diagnostics">
           {sorted.map((item) => {
             const meta = STATUS_META[item.status]
             return (

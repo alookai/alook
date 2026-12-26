@@ -223,8 +223,23 @@ describe("resolveCodeFenceLanguage and formatCodeLanguageLabel", () => {
 describe("HTML preview attachment identity", () => {
   it("keeps a canonical attachment ID in the display projection", async () => {
     const { presentMessageAttachment } = await import("./attachment-presentation")
-    expect(presentMessageAttachment({ id: "html-id", name: "page.html", url: "/attachment/html-id", contentType: "text/html", sizeBytes: 1024, thumbnailUrl: null, width: null, height: null })).toEqual({
-      id: "html-id", kind: "file", name: "page.html", url: "/attachment/html-id", contentType: "text/html", sizeBytes: 1024, size: "1.0\u00A0KB",
+    expect(presentMessageAttachment({
+      id: "html-id",
+      name: "page.html",
+      url: "/attachment/html-id",
+      contentType: "text/html",
+      sizeBytes: 1024,
+      thumbnailUrl: null,
+      width: null,
+      height: null,
+    })).toEqual({
+      id: "html-id",
+      kind: "file",
+      name: "page.html",
+      url: "/attachment/html-id",
+      contentType: "text/html",
+      sizeBytes: 1024,
+      size: "1.0\u00A0KB",
     })
   })
 

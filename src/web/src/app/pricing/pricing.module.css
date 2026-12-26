@@ -843,10 +843,6 @@
   margin: 36px 0 0;
 }
 
-.faqItem {
-  padding: 0;
-}
-
 .faqItem dt {
   max-width: 32ch;
   font-size: 16px;

@@ -275,7 +275,7 @@ export function CreateChannelDialog({
                     key={o.value}
                     data-selected={type === o.value || undefined}
                     className={[
-                      "flex w-full items-center gap-3 rounded-lg border p-2 text-left cursor-pointer transition-colors",
+                      "flex w-full items-center gap-3 rounded-lg p-2 text-left cursor-pointer transition-colors",
                       type === o.value ? "bg-accent" : "hover:bg-accent/40",
                     ].join(" ")}
                   >

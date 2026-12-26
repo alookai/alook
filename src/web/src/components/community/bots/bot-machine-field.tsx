@@ -57,8 +57,8 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                       key={m.id}
                       data-selected={selected || undefined}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-lg border p-2 cursor-pointer transition-colors",
-                        selected ? "border-primary bg-primary/5" : "border-border/50 hover:border-foreground/20",
+                        "flex w-full items-center gap-2 rounded-lg p-2 cursor-pointer transition-colors",
+                        selected ? "bg-primary/8" : "hover:bg-accent/40",
                         !online && "opacity-40 pointer-events-none",
                       )}
                     >

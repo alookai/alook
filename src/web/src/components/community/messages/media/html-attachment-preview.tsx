@@ -363,7 +363,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       onPointerEnter={handleRootPointerEnter}
       onPointerMove={handleRootPointerMove}
       onPointerLeave={handleRootPointerLeave}
-      className="group/block relative m-0 block w-full min-w-0 max-w-full overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground"
+      className="group/block relative mx-0 my-2 block w-full min-w-0 max-w-full overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground"
       style={!mounted || (!url && !error) ? { height: renderedHeight } : undefined}
     >
       {status === "ready" && (

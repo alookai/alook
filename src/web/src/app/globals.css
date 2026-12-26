@@ -1171,11 +1171,19 @@
   word-break: break-word;
 }
 
-.markdown>*:first-child {
+.markdown .message-markdown-blocks {
+  display: flow-root;
+}
+
+.markdown>*:first-child,
+.markdown .message-markdown-blocks > :first-child,
+.markdown .message-markdown-blocks > div:first-child > :first-child {
   margin-top: 0;
 }
 
-.markdown>*:last-child {
+.markdown>*:last-child,
+.markdown .message-markdown-blocks > :last-child,
+.markdown .message-markdown-blocks > div:last-child > :last-child {
   margin-bottom: 0;
 }
 

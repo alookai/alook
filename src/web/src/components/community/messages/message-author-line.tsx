@@ -20,7 +20,7 @@ type MessageAuthorLineProps = {
 
 const typography = {
   message: {
-    author: "text-base font-semibold",
+    author: "text-base leading-5 font-semibold",
     timestamp: "text-xs tabular-nums text-muted-foreground",
   },
   compact: {

@@ -180,7 +180,7 @@ function SheetBody({
       <ScrollAreaViewport
         ref={ref}
         data-slot="sheet-body"
-        className={cn("size-full overflow-x-hidden overflow-y-auto", viewportClassName)}
+        className={cn("size-full overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4", viewportClassName)}
         {...props}
       >
         <ScrollAreaContent className={cn("min-h-full px-4 sm:px-6 py-4", className)}>

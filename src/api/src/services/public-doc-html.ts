@@ -101,6 +101,7 @@ body {
 }
 .doc-article {
   width: 100%;
+  max-width: 65ch;
   max-width: min(65ch, 40ic);
   margin: 0 auto;
 }
@@ -305,6 +306,7 @@ body {
 .doc-toc { display: none; }
 @media (min-width: 1024px) {
   .doc-shell[data-has-toc="true"] {
+    grid-template-columns: minmax(0, 65ch) 210px;
     grid-template-columns: minmax(0, min(65ch, 40ic)) 210px;
     justify-content: center;
   }

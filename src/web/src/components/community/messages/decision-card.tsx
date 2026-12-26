@@ -410,7 +410,7 @@ export function DecisionCard({
   }
 
   const optionRowClass =
-    "flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
+    "flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
 
   const renderOptionLabel = (option: DecisionCardNormalizedQuestion["options"][number]) => (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -463,7 +463,7 @@ export function DecisionCard({
     ) : (
       <FieldLabel
         data-testid={tid.decisionCardOtherToggle(question.id)}
-        className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
+        className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-60 sm:min-h-9"
       >
         {control}
         <span className="text-sm font-medium leading-snug text-foreground">Other</span>

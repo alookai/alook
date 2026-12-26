@@ -126,7 +126,7 @@ export default function SecurityPage() {
                   </div>
                   <ul className={styles.boundaryList}>
                     {LOCAL_BOUNDARY_POINTS.map((point) => (
-                      <li key={point.label} className={styles.boundaryRow}>
+                      <li key={point.label}>
                         <p className={styles.boundaryRowLabel}>
                           <span className={styles.boundaryMarkerLocal} aria-hidden="true" />
                           <span>{point.label}</span>
@@ -137,7 +137,7 @@ export default function SecurityPage() {
                   </ul>
                 </div>
 
-                <div className={`${styles.boundaryCol} ${styles.boundaryColShared}`}>
+                <div className={styles.boundaryCol}>
                   <div className={styles.boundaryColHead}>
                     <div>
                       <div className={styles.boundaryColTitleGroup}>
@@ -149,7 +149,7 @@ export default function SecurityPage() {
                   </div>
                   <ul className={styles.boundaryList}>
                     {SHARED_BOUNDARY_POINTS.map((point) => (
-                      <li key={point.label} className={styles.boundaryRow}>
+                      <li key={point.label}>
                         <p className={styles.boundaryRowLabel}>
                           <span className={styles.boundaryMarkerShared} aria-hidden="true" />
                           <span>{point.label}</span>

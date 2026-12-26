@@ -40,7 +40,7 @@
 
 .brandTitle {
   font-family: var(--font-heading, var(--font-sans));
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: -0.01em;
@@ -136,14 +136,14 @@
 .markNote {
   min-width: 0;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
   color: var(--log-ink);
   user-select: text;
 }
 
 .markNote :global(p) {
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.5;
 }
 
@@ -215,13 +215,13 @@
 }
 
 .sourceMeta :global([data-message-author-line] > span:first-child) {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   color: color-mix(in oklab, var(--log-ink) 78%, var(--log-muted));
 }
 
 .sourceMeta :global([data-message-author-line] time) {
-  font-size: 10px;
+  font-size: 0.625rem;
 }
 
 .sourceLocation {
@@ -301,8 +301,8 @@
 }
 
 .stateSub {
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 0.75rem;
+  line-height: 1.5;
   color: var(--log-muted);
 }
 

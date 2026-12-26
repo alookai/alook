@@ -14,7 +14,11 @@ import { COST_CALCULATOR_FAQS, COST_MODEL_COMPARISON_ROWS, COST_OPTIMIZATION_PRA
 
 const PAGE_TITLE = "AI Agent Cost Calculator: Claude, Codex & Teams — Alook"
 const PAGE_DESCRIPTION = "Estimate monthly and annual AI coding agent costs for Claude Code, Codex, Cursor, and API teams. Compare cloud seat markup vs zero-markup Alook plans."
-const USAGE_KPIS = [["Total tokens", "42.8M", "72% cached"], ["Est. API value", "~$318", "on $20/mo Studio"], ["Active agent time", "64h\u00A020m", "5\u00A0bots · 3\u00A0machines"]] as const
+const USAGE_KPIS = [
+  ["Total tokens", "42.8M", "72% cached"],
+  ["Est. API value", "~$318", "on $20/mo Studio"],
+  ["Active agent time", "64h\u00A020m", "5\u00A0bots · 3\u00A0machines"],
+] as const
 const USAGE_MIX = [["Output 5.1M", "bg-primary"], ["New input 6.9M", "bg-primary/55"], ["Cached 30.8M", "bg-foreground/25"]] as const
 const USAGE_ROWS = [
   {

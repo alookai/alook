@@ -252,7 +252,7 @@ export function CreateGroupDmDialog({
 
         <ScrollArea
           className="min-h-0 flex-1"
-          viewportClassName="overflow-x-hidden overflow-y-auto"
+          viewportClassName="overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4"
           contentClassName="flex min-h-full flex-col px-2 pt-1.5 pb-3"
         >
           <PeoplePickerBody

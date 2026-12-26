@@ -27,7 +27,7 @@ import { webviewGestureContainmentBootstrapScript } from "@/lib/native-app-route
 import { ThemePackProvider } from "@/lib/theme/theme-context";
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version";
 import { buildPreHydrationBootGuardScript, WEB_BUILD_ID } from "@/lib/web-build";
-import { caveat, dmMono, dmSans } from "./fonts";
+import { caveat, dmMono, dmSans, literata } from "./fonts";
 
 export const viewport: Viewport = siteViewport;
 export const metadata: Metadata = siteMetadata;
@@ -42,7 +42,7 @@ export default function RootLayout({
       lang="en"
       dir="ltr"
       data-alook-theme={DEFAULT_THEME_PACK_ID}
-      className={`${dmSans.variable} ${dmMono.variable} ${caveat.variable} h-full antialiased`}
+      className={`${dmSans.variable} ${dmMono.variable} ${caveat.variable} ${literata.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>

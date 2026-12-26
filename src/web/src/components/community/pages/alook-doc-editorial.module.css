@@ -59,6 +59,7 @@
 
 @media (min-width: 1024px) {
   .layoutWithToc[data-fullscreen="true"] {
+    grid-template-columns: minmax(0, 65ch) 200px;
     grid-template-columns: minmax(0, min(65ch, 40ic)) 200px;
     justify-content: center;
     gap: 40px;
@@ -67,6 +68,7 @@
 
 .article {
   width: 100%;
+  max-width: 65ch;
   max-width: min(65ch, 40ic);
   margin: 0 auto;
   min-width: 0;

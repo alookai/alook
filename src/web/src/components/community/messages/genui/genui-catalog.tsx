@@ -221,7 +221,7 @@ export function renderGenUiNode(
     }
     case "Code":
       return props.inline
-        ? <code key={key} className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm text-foreground">{renderKids()}</code>
+        ? <code key={key} className={HTML_ALIASES.code.className}>{renderKids()}</code>
         : <pre key={key} className="m-0 max-w-full overflow-x-auto scrollbar-none rounded-xl border border-border px-3.5 py-3 font-mono text-xs leading-relaxed text-foreground" style={{ background: "var(--surface-recessed)" }}><code>{renderKids()}</code></pre>
     case "Details":
       return (

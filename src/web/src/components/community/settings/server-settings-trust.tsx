@@ -84,7 +84,7 @@ function PolicyRadioSection<T extends string>({
           <FieldLabel
             key={option.value}
             data-selected={value === option.value || undefined}
-            className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
+            className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
           >
             <RadioGroupItem value={option.value} disabled={disabled} />
             <div className="min-w-0 flex-1">
