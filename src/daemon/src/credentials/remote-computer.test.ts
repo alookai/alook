@@ -797,9 +797,10 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: mkTmp() });
     const botReg = {
       voucher: "v1",
+      voucherFile: "/tmp/v1",
       agentId: "bot_1",
       launchId: "l1",
-      capabilities: new Set(["read", "send"]),
+      capabilities: new Set(["read", "send"] as const),
       runnerKey: "crk_1",
     };
 
@@ -1304,7 +1305,13 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const kA = loadOrCreateMachineE2eeKey(path.join(dir, "a.json"));
     const kB = loadOrCreateMachineE2eeKey(path.join(dir, "b.json"));
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(dir, "v") });
-    const botReg = { agentId: "bot_1", launchId: "l1", capabilities: new Set(["read", "send"] as const), runnerKey: "crk_1" };
+    const botReg = {
+      agentId: "bot_1",
+      launchId: "l1",
+      capabilities: new Set(["read", "send"] as const),
+      voucherFile: "/tmp/v1",
+      runnerKey: "crk_1",
+    };
 
     const noKeyClient = createRemoteTunnelClient({ broker, fetchUpstream: async () => new Response("{}") });
     expect(await noKeyClient.requestTransferTicket("cm_B", botReg)).toMatchObject({ ok: false, status: 503 });

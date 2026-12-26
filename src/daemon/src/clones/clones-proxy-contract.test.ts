@@ -106,7 +106,7 @@ async function startHarness(options?: {
       };
       return session;
     },
-    deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+    deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
   });
 
   const piiHit = (t: string) => (options?.piiSecret && t.includes(options.piiSecret) ? [{ id: "f1", name: "Sec" }] : []);
@@ -116,11 +116,11 @@ async function startHarness(options?: {
       machine: {} as never,
       ...(options?.ackBeacons ? { ackBeacons: options.ackBeacons } : {}),
       pii: {
-        filterWithResult: (_b, t) => ({ text: t, triggeredFilters: piiHit(t) }),
-        filterBatchWithResult: (_b, ts) => ({
+        filterWithResult: async (_b, t) => ({ text: t, triggeredFilters: piiHit(t) }),
+        filterBatchWithResult: async (_b, ts) => ({
           texts: [...ts], triggeredFilters: ts.some((t) => piiHit(t).length > 0) ? [{ id: "f1", name: "Sec" }] : [],
         }),
-        local: () => ({ status: 200, body: { filters: [] } }),
+        local: async () => ({ revision: 0, plugins: [] }),
       },
       im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
       follow: { applyMutation: () => {} },
@@ -321,12 +321,13 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     const mainApi = createProxyServerApi({ proxyUrl: h.proxy.url, voucher: h.mainVch.voucher });
 
     // Main opens /.local/clones/#1 via standard ServerApi (routed locally -> 0 cloud hits)
-    const rootSent = await mainApi.send({ channel: "/.local/clones", content: { text: "Task 1" } });
+    const rootSent = await mainApi.send({ agentId: "bot-1", channel: "/.local/clones", content: { text: "Task 1" } });
     expect(rootSent.state === "sent" && rootSent.message.seq).toBe("#1");
     expect(h.upstreamRequests).toHaveLength(0);
 
     // Clone replies in /.local/clones/#1 mentioning main (with replyToSeq wire field)
     const cloneSent = await cloneApi.send({
+      agentId: "bot-1",
       channel: "/.local/clones/#1",
       content: { text: "@Elwira#8700 status ready" },
     });
@@ -338,7 +339,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
 
     // Sending to /.local/clones/#1 without --ack hits 409 channel_not_aligned
     await expect(
-      mainApi.send({ channel: "/.local/clones/#1", content: { text: "blind reply" } }),
+      mainApi.send({ agentId: "bot-1", channel: "/.local/clones/#1", content: { text: "blind reply" } }),
     ).rejects.toMatchObject({ status: 409, code: "channel_not_aligned" });
 
     // Sending with --ack <localBeacon> + replyToSeq succeeds in one step (0 cloud hits)
@@ -355,7 +356,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(h.upstreamRequests).toHaveLength(0);
 
     // Clone inboxPull returns wire-compliant InboxPullResponse (with ackApplied array!) -> 0 cloud hits
-    const clonePull = await cloneApi.inboxPull({});
+    const clonePull = await cloneApi.inboxPull({ agentId: "bot-1" });
     expect(Array.isArray(clonePull.ackApplied)).toBe(true);
     expect(clonePull.ackApplied!.length).toBeGreaterThanOrEqual(1);
     expect(h.upstreamRequests).toHaveLength(0);
@@ -363,14 +364,18 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     // P1-6: Same-turn PullSendAlignmentGuard blocks clone's immediate send to /.local/clones/#1,
     // while NOT blocking main bot (strictly partitioned by actor key!)
     await expect(
-      cloneApi.send({ channel: "/.local/clones/#1", content: { text: "blind same-turn send" } }),
+      cloneApi.send({ agentId: "bot-1", channel: "/.local/clones/#1", content: { text: "blind same-turn send" } }),
     ).rejects.toMatchObject({ status: 409, code: "channel_not_aligned" });
-    const mainNotBlocked = await mainApi.send({ channel: "/.local/clones/#1", content: { text: "main unaffected" } });
+    const mainNotBlocked = await mainApi.send({
+      agentId: "bot-1",
+      channel: "/.local/clones/#1",
+      content: { text: "main unaffected" },
+    });
     expect(mainNotBlocked.state).toBe("sent");
 
     // Wait past the 300ms parallel-turn window, ack main's new message, then clone sends normally
     await new Promise((r) => setTimeout(r, 320));
-    const clonePull2 = await cloneApi.inboxPull({});
+    const clonePull2 = await cloneApi.inboxPull({ agentId: "bot-1" });
     expect(clonePull2.messages.some((m) => m.content.text === "main unaffected")).toBe(true);
     await new Promise((r) => setTimeout(r, 320));
 
@@ -380,32 +385,44 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(h.upstreamRequests).toHaveLength(0);
 
     // Clone replies again -> plain main inboxPull with max=1 respects max without over-consuming local
-    await cloneApi.send({ channel: "/.local/clones/#1", content: { text: "@Elwira#8700 follow up" } });
-    const cappedPull = await mainApi.inboxPull({ max: 1 });
+    await cloneApi.send({
+      agentId: "bot-1",
+      channel: "/.local/clones/#1",
+      content: { text: "@Elwira#8700 follow up" },
+    });
+    const cappedPull = await mainApi.inboxPull({ agentId: "bot-1", max: 1 });
     expect(cappedPull.messages).toHaveLength(1);
     expect(cappedPull.messages[0]!.channel).toBe("/demo#1234/general");
     expect(cappedPull.hasMore).toBe(true);
     expect(h.settledEvents.at(-1)?.hasMore).toBe(false);
 
     // Full main inboxPull now returns the unconsumed local message alongside cloud
-    const mergedPull = await mainApi.inboxPull({});
+    const mergedPull = await mainApi.inboxPull({ agentId: "bot-1" });
     expect(mergedPull.messages.some((m) => m.channel === "/demo#1234/general")).toBe(true);
     expect(mergedPull.messages.some((m) => m.channel === "/.local/clones/#1")).toBe(true);
 
     // Cloud 401 is NOT masked as 200 even when local unread exists; cloud 500 falls back with wire-compliant ackApplied
-    await cloneApi.send({ channel: "/.local/clones/#1", content: { text: "@Elwira#8700 offline update" } });
+    await cloneApi.send({
+      agentId: "bot-1",
+      channel: "/.local/clones/#1",
+      content: { text: "@Elwira#8700 offline update" },
+    });
     h.setCloudInboxStatus(401);
-    await expect(mainApi.inboxPull({})).rejects.toMatchObject({ status: 401 });
+    await expect(mainApi.inboxPull({ agentId: "bot-1" })).rejects.toMatchObject({ status: 401 });
 
     h.setCloudInboxStatus(500);
-    const offlinePull = await mainApi.inboxPull({});
+    const offlinePull = await mainApi.inboxPull({ agentId: "bot-1" });
     expect(offlinePull.messages.map((m) => m.content.text)).toContain("@Elwira#8700 offline update");
     expect(Array.isArray(offlinePull.ackApplied)).toBe(true);
 
     // 5xx upstream mid-body socket reset (ECONNRESET) during local fallback must NOT throw uncaught error
-    await cloneApi.send({ channel: "/.local/clones/#1", content: { text: "@Elwira#8700 mid-body reset update" } });
+    await cloneApi.send({
+      agentId: "bot-1",
+      channel: "/.local/clones/#1",
+      content: { text: "@Elwira#8700 mid-body reset update" },
+    });
     h.setCloudInboxStatus(599);
-    const resetPull = await mainApi.inboxPull({});
+    const resetPull = await mainApi.inboxPull({ agentId: "bot-1" });
     expect(resetPull.messages.map((m) => m.content.text)).toContain("@Elwira#8700 mid-body reset update");
     await new Promise((r) => setTimeout(r, 40));
 
@@ -419,13 +436,14 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
 
     // Large (>32 KiB) local group chat message succeeds with no artificial 1 KiB / 8 KiB cap
     const largeLocal = await mainApi.send({
+      agentId: "bot-1",
       channel: "/.local/clones",
       content: { text: `large-report:${"x".repeat(40_000)}` },
     });
     expect(largeLocal.state).toBe("sent");
 
     // channel history & channel member work seamlessly via ServerApi
-    const hist = await mainApi.read({ channel: "/.local/clones/#1", limit: 10 });
+    const hist = await mainApi.read({ agentId: "bot-1", channel: "/.local/clones/#1", limit: 10 });
     expect(hist.items.length).toBeGreaterThanOrEqual(3);
     const members = await mainApi.channelMember!({ channel: "/.local/clones" });
     expect(members.visibility).toBe("private");
@@ -626,9 +644,9 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         machine,
         clones,
         pii: {
-          filterWithResult: (_b, t) => ({ text: t, triggeredFilters: [] }),
-          filterBatchWithResult: (_b, ts) => ({ texts: [...ts], triggeredFilters: [] }),
-          local: () => ({ status: 200, body: { filters: [] } }),
+          filterWithResult: async (_b, t) => ({ text: t, triggeredFilters: [] }),
+          filterBatchWithResult: async (_b, ts) => ({ texts: [...ts], triggeredFilters: [] }),
+          local: async () => ({ revision: 0, plugins: [] }),
         },
         im: { sendExternalReply: async () => ({ ok: false, status: 503, error: "off" }) },
         follow: { applyMutation: () => {} },

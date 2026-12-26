@@ -928,7 +928,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
   const sendArgs = ["message", "send", "--target", "/s#0042/general", "--stdin"];
 
   it("attaches a nonce to the send request", async () => {
-    const sendSpy = vi.fn(async () => okRes);
+    const sendSpy = vi.fn(async (_req: unknown) => okRes);
     await runStdin(sendArgs, "hi", { send: sendSpy });
     const arg = sendSpy.mock.calls[0]![0] as { nonce?: string };
     expect(typeof arg.nonce).toBe("string");
@@ -998,7 +998,7 @@ describe("message send PII receipt", () => {
 describe("message send --force", () => {
   const args = ["message", "send", "--target", "/s#0042/general", "--stdin"];
   it.each([false, true])("forwards only an explicit force flag (%s)", async (force) => {
-    const send = vi.fn(async () => makeSent());
+    const send = vi.fn(async (_req: unknown) => makeSent());
     const env = await runStdin([...args, ...(force ? ["--force"] : [])], "hi", { send });
     expect(send).toHaveBeenCalledTimes(1);
     expect((send.mock.calls[0][0] as { force?: boolean }).force).toBe(force ? true : undefined);
@@ -1006,7 +1006,7 @@ describe("message send --force", () => {
   });
 
   it.each(["duplicate_message", "other_422", undefined])("adds local hint only for duplicate code %s, without retry", async (code) => {
-    const send = vi.fn(async () => { throw makeError("server rejection", { status: 422, code }); });
+    const send = vi.fn(async (_req: unknown) => { throw makeError("server rejection", { status: 422, code }); });
     const result = await runStdin(args, "hi", { send });
     expect(result.error).toBe("server rejection");
     expect(result.code).toBe(code);
@@ -1233,11 +1233,14 @@ describe("channel list", () => {
   });
 
   it("supports /.group/<id> across message send, channel history, channel member, channel leave, and message property", async () => {
-    const sendSpy = vi.fn(async () => ({ sent: "/.group/ab12cd34#1", channel: "/.group/ab12cd34", seq: 1 }));
+    const sendSpy = vi.fn(async () => makeSent({
+      channel: "/.group/ab12cd34",
+      seq: "#1",
+    }));
     const readSpy = vi.fn(async () => ({ items: [], hasMore: false, latestSeq: 1 }));
     const memberSpy = vi.fn(async () => ({ visibility: "private" as const, members: [], hasMore: false }));
     const leaveSpy = vi.fn(async () => ({ left: "/.group/ab12cd34", scope: "channel" as const }));
-    const propSpy = vi.fn(async () => ({ type: "mark" as const, value: true, changed: true }));
+    const propSpy = vi.fn(async () => ({ type: "mark" as const, value: true as const, changed: true }));
     setApiForTesting(stubApi({ send: sendSpy, read: readSpy, channelMember: memberSpy, leaveChannel: leaveSpy, messagePropertySet: propSpy }));
 
     await mainWithStdin(["message", "send", "--target", "/.group/ab12cd34", "--stdin"], "hello");
@@ -1278,9 +1281,10 @@ describe("channel member", () => {
     const payload = {
       visibility: "private" as const,
       members: [
-        { handle: "gustavo#4821", role: "owner", nickname: "Gus" },
-        { handle: "alice#0193", role: "member" },
+        { handle: "gustavo#4821", role: "owner", nickname: "Gus", online: false, status: { emoji: "", text: "" } },
+        { handle: "alice#0193", role: "member", online: false, status: { emoji: "", text: "" } },
       ],
+      hasMore: false,
     };
     const channelMemberSpy = vi.fn(async () => payload);
     expect(await runCli(["channel", "member", "--channel", "/demo#0042/leadership"], { channelMember: channelMemberSpy }))
@@ -1288,7 +1292,7 @@ describe("channel member", () => {
   });
 
   it("thread ref passes through unchanged", async () => {
-    const channelMemberSpy = vi.fn(async () => ({ visibility: "private" as const, members: [] }));
+    const channelMemberSpy = vi.fn(async () => ({ visibility: "private" as const, members: [], hasMore: false }));
     await runCli(["channel", "member", "--channel", "/demo#0042/general/#12"], { channelMember: channelMemberSpy });
     expect(channelMemberSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/demo#0042/general/#12" }));
   });
@@ -1459,7 +1463,19 @@ describe("message property", () => {
       ["message", "property", "set", "--target", "/demo#0042/general#42", "--json", '{"type":"mark","value":true,"blocked":true,"blockedBy":["@gus#1813"]}'],
       {
         messagePropertySet: async () => ({ type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], changed: true, otherBotMarks }),
-        messagePropertyList: async () => ({ capabilities: ["mark"], properties: [{ type: "mark", value: true, blocked: true, blockedBy: ["@gus#1813"], note: null, otherBotMarks }] }),
+        messagePropertyList: async () => ({
+          capabilities: ["mark" as const],
+          properties: [{
+            type: "mark" as const,
+            value: true as const,
+            following: false,
+            blocked: true,
+            blockedBy: ["@gus#1813"],
+            note: null,
+            updatedAt: null,
+            otherBotMarks,
+          }],
+        }),
       },
     );
     expect(setEnv).toMatchObject({ success: { changed: true, blocked: true, blockedBy: ["@gus#1813"], otherBotMarks } });
@@ -1580,9 +1596,12 @@ describe("message mark", () => {
           channel: "/demo#0042/general",
           sender: "@alice#0001",
           content: { text: "task" },
+          following: false,
           note,
+          blocked: false,
+          blockedBy: [],
           updatedAt: "2026-11-11T13:00:00.000Z",
-          otherBotMarks: [{ handle: "@Peer#0002", note: "QA", updatedAt: "2026-11-11T12:00:00.000Z" }],
+          otherBotMarks: [{ handle: "@Peer#0002", note: "QA", blocked: false, updatedAt: "2026-11-11T12:00:00.000Z" }],
           time: "2026-08-13T04:00:00.000Z",
         }],
       }),
@@ -1594,7 +1613,10 @@ describe("message mark", () => {
     expect(env.success.marked[0].time).toMatch(/[+-]\d{2}:\d{2}$/);
     expect(env.success.marked[0].note).toBe(note);
     expect(env.success.marked[0]).toHaveProperty("updatedAt", "2026-11-11T13:00:00.000Z");
-    expect(env.success.marked[0]).toHaveProperty("otherBotMarks", [{ handle: "@Peer#0002", note: "QA", updatedAt: "2026-11-11T12:00:00.000Z" }]);
+    expect(env.success.marked[0]).toHaveProperty(
+      "otherBotMarks",
+      [{ handle: "@Peer#0002", note: "QA", blocked: false, updatedAt: "2026-11-11T12:00:00.000Z" }],
+    );
   });
 });
 
@@ -1640,7 +1662,7 @@ describe("message attachment upload", () => {
       writer.addFrame(0, 0, 721, 24, new Uint8Array(721 * 24));
       bytes = buf.subarray(0, writer.end());
     }
-    const uploadSpy = vi.fn(async () => ({
+    const uploadSpy = vi.fn(async (_req: Parameters<ServerApi["attachmentUpload"]>[0]) => ({
       id: "att",
       filename: `source.${extension}`,
       contentType: "image/test",
@@ -1716,7 +1738,7 @@ describe("message attachment upload", () => {
   });
 
   it("uploads corrupt declared raster input without thumbnail or dimensions", async () => {
-    const uploadSpy = vi.fn(async () => ({
+    const uploadSpy = vi.fn(async (_req: Parameters<ServerApi["attachmentUpload"]>[0]) => ({
       id: "att",
       filename: "corrupt.png",
       contentType: "image/png",
@@ -1978,7 +2000,7 @@ describe("setting profile", () => {
 
   it("preflights and sends bio plus avatar in one logical request", async () => {
     const { encodeRasterPng, readRasterMetadata } = await import("./raster-image.js");
-    const updateProfile = vi.fn(async () => ({
+    const updateProfile = vi.fn(async (_req: Parameters<NonNullable<ServerApi["updateProfile"]>>[0]) => ({
       updated: ["avatar" as const, "bio" as const],
       avatarUrl: "/api/community/bots/agent_test/avatar",
       bio: "infra",
@@ -1995,7 +2017,7 @@ describe("setting profile", () => {
       bio: "infra",
       avatar: expect.objectContaining({ filename: "avatar.webp", contentType: "image/webp" }),
     });
-    const uploaded = updateProfile.mock.calls[0]![0].avatar.data as Uint8Array;
+    const uploaded = updateProfile.mock.calls[0]![0].avatar!.data as Uint8Array;
     const meta = await readRasterMetadata(uploaded);
     expect(meta.width).toBe(256);
     expect(meta.height).toBe(256);
@@ -2278,7 +2300,12 @@ describe("commit", () => {
     expect(commit).toHaveBeenCalledOnce();
   });
 
-  it.each([["commit"], ["commit", "--file", "/nonexistent/commit-log"], ["commit", "--handoff", "legacy"], ["nap"]])(
+  it.each([
+    [["commit"]],
+    [["commit", "--file", "/nonexistent/commit-log"]],
+    [["commit", "--handoff", "legacy"]],
+    [["nap"]],
+  ])(
     "rejects missing input, unavailable files and removed commands: %j",
     async (args) => {
       const commit = vi.fn();
@@ -2531,7 +2558,12 @@ it("uploads, reads, and writes Markdown Docs with ETag optimistic locking withou
 
 it("uploads Alook Slides via page upload --slides (auto-capturing Slide 1 cover, supporting --cover override & rollback) and uploads assets via page asset upload", async () => {
   const capturedPng = new Uint8Array(TINY_PNG);
-  const upload = vi.fn(async () => ({ id: "att_slides_1" }));
+  const upload = vi.fn(async () => ({
+    id: "att_slides_1",
+    filename: "slides.zip",
+    contentType: "application/zip",
+    size: 1,
+  }));
   const { pageCreate, pageCover, pageDelete } = makePageSpies("page_slides_1", "slides", "Deck");
   const slidesCapture = vi.fn(async () => ({
     data: capturedPng,
@@ -2691,8 +2723,19 @@ it("rolls back a newly created Page when cover upload fails, and reports page_id
 });
 
 it("updates an existing static HTML Page in place with page upload --id, preserving cover when omitted and never deleting on cover error", async () => {
-  const localCapture = vi.fn(async () => ({ data: new Uint8Array(TINY_PNG), contentType: "image/png" as const, width: 1280, height: 800 }));
-  const upload = vi.fn(async () => ({ id: "att_v2" }));
+  const localCapture = vi.fn(async () => ({
+    data: new Uint8Array(TINY_PNG),
+    contentType: "image/png" as const,
+    type: "page",
+    width: 1280,
+    height: 800,
+  }));
+  const upload = vi.fn(async () => ({
+    id: "att_v2",
+    filename: "page.zip",
+    contentType: "application/zip",
+    size: 1,
+  }));
   const pageUpdate = vi.fn(async () => ({ kind: "alook_page" as const, id: "page_existing", type: "page", title: "Updated Title" }));
   const pageCreate = vi.fn();
   const pageCover = vi.fn(async () => ({ id: "page_existing", etag: "rev2" }));

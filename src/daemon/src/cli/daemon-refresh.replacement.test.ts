@@ -17,11 +17,11 @@ const context = { baseDir: "/fixture", machineId: "cm_fixture", pid: 424242,
   startedAt: "2026-11-02T00:00:00Z", ownerToken: "fixture-owner" };
 const savedEnvironment = { ...process.env };
 const ipcProperties = new Map(["send", "connected", "disconnect"].map((key) => [key, Object.getOwnPropertyDescriptor(process, key)]));
-let priorMessageListeners: Set<ReturnType<typeof process.listeners>[number]>;
+let priorMessageListeners: Set<(...args: unknown[]) => void>;
 const input = () => ({ context, requestId, priorEnvironment: { ...savedEnvironment, ALOOK_REFRESH_FIXTURE: "prior" } });
 
 beforeEach(() => {
-  priorMessageListeners = new Set(process.listeners("message"));
+  priorMessageListeners = new Set(process.listeners("message") as Array<(...args: unknown[]) => void>);
   vi.resetAllMocks();
   boundary.readPidFile.mockReturnValue(context);
   boundary.readDaemonLaunchRecord.mockReturnValue({ daemonVersion: readDaemonVersion() });
@@ -37,7 +37,9 @@ afterEach(() => {
     if (descriptor) Object.defineProperty(process, key, descriptor);
     else Reflect.deleteProperty(process, key);
   }
-  for (const listener of process.listeners("message")) if (!priorMessageListeners.has(listener)) process.removeListener("message", listener);
+  for (const listener of process.listeners("message") as Array<(...args: unknown[]) => void>) {
+    if (!priorMessageListeners.has(listener)) process.removeListener("message", listener);
+  }
 });
 
 describe("Refresh replacement authority", () => {
@@ -85,7 +87,8 @@ function parentIpc() {
 }
 
 function deliver(message: unknown): void {
-  const listener = process.listeners("message").find((candidate) => !priorMessageListeners.has(candidate));
+  const listener = (process.listeners("message") as Array<(...args: unknown[]) => void>)
+    .find((candidate) => !priorMessageListeners.has(candidate));
   if (!listener) throw new Error("missing fixture IPC listener");
   listener.call(process, message);
 }

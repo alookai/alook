@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
 import { safeDaemonError } from "./daemon-runner.js";
 import { AgentProcessManager } from "../manager/index.js";
-import type { AgentSessionResult, DaemonAgentSession } from "../manager/manager-trace-types.js";
+import type { DaemonAgentSession } from "../manager/manager-trace-types.js";
 import { setTimeout as delay } from "node:timers/promises";
 
 function createRejectedSession(error: Error): DaemonAgentSession {

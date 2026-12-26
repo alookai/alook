@@ -239,8 +239,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       maxFileBytes: 1800,
       maxConsecutiveCloneTurns: 2,
     });
-    const c1 = store.createClone("bot-1", "Elwira#8700", "One");
-    const c2 = store.createClone("bot-1", "Elwira#8700", "Two");
+    store.createClone("bot-1", "Elwira#8700", "One");
+    store.createClone("bot-1", "Elwira#8700", "Two");
     expect(() => store.createClone("bot-1", "Elwira#8700", "Three")).toThrow(LocalClonesError);
 
     // Multi-byte UTF-8 (CJK + emoji) messages triggering byte compaction
@@ -945,7 +945,7 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       store1.closeAll();
 
       const store2 = new LocalClonesStore(dir);
-      expect(store2.getDeletedClone("bot-ov", c.handle, now)?.override).toEqual({
+      expect(store2.getDeletedClone("bot-ov", c.handle)?.override).toEqual({
         backendId: "codex-cli",
         model: "gpt-5.4",
       });

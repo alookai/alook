@@ -358,7 +358,15 @@ describe("AccountAutoSwitchCoordinator", () => {
         type: "turn_completed",
         turnId: "test-turn",
         commandIds: ["m2"],
-        result: { outcome: "failed", error: { category: "runtime", code: "rate_limited", message: "HTTP 429 rate limit exceeded", retryable: true } },
+        result: {
+          outcome: "failed",
+          error: {
+            category: "process",
+            code: "rate_limited",
+            message: "HTTP 429 rate limit exceeded",
+            retryable: true,
+          },
+        },
       });
       await drainEventTasks();
 
@@ -592,7 +600,8 @@ describe("AccountAutoSwitchCoordinator", () => {
         agentId: "bot_1", handle: "Elwira#8700#1", pinned: false, voucher: "v", session: {} as never,
         backendId: "devin", accountId: null, configuredModel: null, observedModel: null, ephemeralWorkDir: root,
         resumedFromSessionId: null, sessionEstablished: true, unsubscribe: vi.fn(), busy: true,
-        steeringInFlight: false, steerReturnedWhileInFlight: false, committedSteerReverts: [],
+        steeringInFlight: false, steerReturnedWhileInFlight: false, inFlightReturnedSteerIds: new Set(),
+        committedSteerReverts: [],
         workingReported: true, workingSince: null, turnStartedForCurrentSend: true, dirty: false,
         stopping: false, flushGen: 0, consecutiveSendFailures: 0, retryTimer: null, idleTimer: null,
         stuckTurnTimer: null, pendingCommit: null,

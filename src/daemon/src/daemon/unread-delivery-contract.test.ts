@@ -352,12 +352,13 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
 
   const daemon = await createDaemon({
     serverUrl: server.url,
+    serverWsUrl: `${server.url.replace(/^http/, "ws")}/ws`,
     machineKey: "cmk_contract",
     workingDirectoryBase,
     capabilities: ["send", "read"],
     runtimeReport: [
-      { id: "codex", available: true, version: "1.0.0" },
-      { id: "claude", available: true, version: "1.0.0" },
+      { id: "codex", status: "healthy", version: "1.0.0" },
+      { id: "claude", status: "healthy", version: "1.0.0" },
     ],
     providerQuotaReader: async () => null,
     sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? true,
@@ -367,7 +368,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
       sockets.push(sock);
       return sock as never;
     },
-    logger: taggedStubLogger("contract"),
+    logger: taggedStubLogger(),
     sessionFactory: async ({ ctx, prepareDeliveryBatch }) => {
       openAttempts += 1;
       if (opts.failOpenOnce && openAttempts === 1) throw new Error("transient open failure");
@@ -486,7 +487,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         sessionState = "idle";
         activeTurnCommandIds.length = 0;
         await emit({ type: "turn_completed", turnId: completedTurn, commandIds: completedIds, result });
-        if (queuedSteers.length > 0 && sessionState !== "closed") {
+        if (queuedSteers.length > 0 && (sessionState as string) !== "closed") {
           const nextBatch = queuedSteers.splice(0, queuedSteers.length);
           await executeBatch(nextBatch, "prompt");
         }
@@ -573,8 +574,13 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         sessionInstanceId,
         events,
         closed: done,
-        snapshot: () => ({ backend: "codex", state: sessionState, sessionId, sessionInstanceId }) as ReturnType<TestSession["snapshot"]>,
-        start: async (msg) => {
+        snapshot: () => ({
+          backend: "codex",
+          state: sessionState,
+          sessionId,
+          sessionInstanceId,
+        }) as unknown as ReturnType<TestSession["snapshot"]>,
+        start: async (msg: Parameters<TestSession["start"]>[0]) => {
           startAttempts += 1;
           if (opts.failStartRetryableOnce && startAttempts === 1) {
             return {
@@ -586,7 +592,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
           if (!checkAdmit(msg).ok) return { status: "rejected", reason: "duplicate_conflict" } as never;
           return executeBatch([msg], "prompt") as never;
         },
-        send: async (msg) => {
+        send: async (msg: Parameters<TestSession["send"]>[0]) => {
           const sendIdx = globalSendCount++;
           if (sendRejectDeferred.gate && sendIdx === 0) {
             await sendRejectDeferred.gate;

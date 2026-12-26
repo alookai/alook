@@ -4,7 +4,10 @@ import { createProxyServerApi } from "./proxy-server-api"
 afterEach(() => vi.useRealTimers())
 describe("platform proxy transport", () => {
   it("reuses the synchronous discovery/cache route without polling", async () => {
-    const fetchImpl = vi.fn(async () => Response.json({ source: "fresh_discovery", requestId: "disc", models: [] }))
+    const fetchImpl = vi.fn(
+      async (_input?: string | URL | Request, _init?: RequestInit) =>
+        Response.json({ source: "fresh_discovery", requestId: "disc", models: [] }),
+    )
     const api = createProxyServerApi({ proxyUrl: "http://proxy", voucher: "voucher", fetchImpl })
     expect(await api.platformMachine!({ action: "models", machineId: "m1", backendId: "codex", requestId: "disc", refresh: true })).toEqual({ source: "fresh_discovery", requestId: "disc", models: [] })
     expect(fetchImpl).toHaveBeenCalledOnce()
@@ -21,7 +24,9 @@ describe("platform proxy transport", () => {
 })
 
 it("posts cached and model-specific requests with a new correlation ID by default", async () => {
-  const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ source: "cached_report", models: [] }))
+  const fetchImpl = vi.fn(
+    async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ source: "cached_report", models: [] }),
+  )
   const api = createProxyServerApi({ proxyUrl: "http://proxy", voucher: "voucher", fetchImpl })
   await api.platformMachine!({ action: "models", machineId: "m/1", backendId: "custom/backend", model: "provider/model" })
   await api.platformMachine!({ action: "models", machineId: "m/1", backendId: "custom/backend", model: "provider/model" })

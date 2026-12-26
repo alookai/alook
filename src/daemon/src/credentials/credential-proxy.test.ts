@@ -42,7 +42,7 @@ function makeSecretPii(
       texts: [...texts],
       triggeredFilters: secret.length > 0 && texts.some((t) => t.includes(secret)) ? [filter] : [],
     }),
-    local: vi.fn(async () => ({ filters: [], plugins: [] })),
+    local: vi.fn(async () => ({ revision: 0, plugins: [] })),
   };
 }
 
@@ -2289,8 +2289,9 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
   });
 
   it("handles onInboxPullSettled observation errors, null message entries without deadlock, undrained ackPulled:false peeks, and partial ackPulled failure (drained: false)", async () => {
-    let mode: "bad_json" | "null_msg" | "peek_with_beacon" | "partial_ack_pulled" = "bad_json";
-    const responses: Record<typeof mode, unknown> = {
+    type ResponseMode = "bad_json" | "null_msg" | "peek_with_beacon" | "partial_ack_pulled";
+    let mode: ResponseMode = "bad_json";
+    const responses: Record<ResponseMode, unknown> = {
       bad_json: "{broken",
       null_msg: { messages: [null], hasMore: false, markedCount: 0 },
       partial_ack_pulled: {
@@ -2551,8 +2552,9 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
   });
 
   it("R8/R12 guards: ref-only /inbox/ack failure cannot wildcard-evict channelId beacon, legacy conflicting ackApplied reports drained:false, and fallback /inbox/ack with channelId advances alignment + consumes renamed beacon", async () => {
-    let mode: "ref_only_fail" | "conflict_idless_pull" | "fallback_ack_with_id" | "send_check" = "ref_only_fail";
-    const routeResponses: Record<typeof mode, { path: string; body: Record<string, unknown> }> = {
+    type RouteMode = "ref_only_fail" | "conflict_idless_pull" | "fallback_ack_with_id" | "send_check";
+    let mode: RouteMode = "ref_only_fail";
+    const routeResponses: Record<RouteMode, { path: string; body: Record<string, unknown> }> = {
       ref_only_fail: {
         path: "/api/community/users/me/inbox/ack",
         body: {
@@ -2770,7 +2772,11 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       },
     });
 
-    const post = (voucher: string, reqPath: string, body: unknown) => proxyRequest(proxy.url, voucher, reqPath, { body });
+    const post = (
+      voucher: string,
+      reqPath: string,
+      body: Parameters<typeof proxyRequest>[3] extends { body?: infer B } | undefined ? B : never,
+    ) => proxyRequest(proxy.url, voucher, reqPath, { body });
     const pullRes = await post(mainReg.voucher, "/api/community/users/me/inbox/pull", { max: 10 });
     expect(pullRes.status).toBe(200);
 
@@ -2778,7 +2784,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     cloudStatus = 500;
     expect((await post(mainReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "sync" } })).status).toBe(500);
     cloudStatus = 200;
-    const blockedOrIgnored: Array<[string, string, unknown, number]> = [
+    const blockedOrIgnored: Array<[string, string, Record<string, unknown>, number]> = [
       [mainReg.voucher, "/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "BLOCK_PII" } }, 422],
       [mainReg.voucher, "/api/community/messages/external-send", { externalRef: "ext_wx_123", text: "BLOCK_PII" }, 422],
       [mainReg.voucher, "/__alook/local/mail/send", { to: ["user@example.test"], subject: "Update", text: "BLOCK_PII" }, 422],
@@ -2792,7 +2798,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(sentAgents).toEqual([]);
 
     // Resetting 2xx cases: cloud channel, main-bot reply in /.work/wt_1, local external-send, cloud external-send, and local mail send (fail-open on throw).
-    const resettingSends: Array<[string, unknown]> = [
+    const resettingSends: Array<[string, Record<string, unknown>]> = [
       ["/api/community/channels/ch_1/messages", { channel: "/demo#1234/other", content: { text: "all good" } }],
       ["/api/community/channels/resolve/messages", { channel: "/.work/wt_1", content: { text: "owner workbench sync" } }],
       ["/api/community/messages/external-send", { externalRef: "ext_wx_123", text: "wechat update" }],

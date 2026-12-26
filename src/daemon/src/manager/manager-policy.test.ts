@@ -151,7 +151,6 @@ describe("reduceManager — single-flight spawn", () => {
       type: "session_closed",
       agentId: "a",
       sessionInstanceId: "stale-session",
-      nowMs: 2,
     });
     expect(result).toEqual({ state, effects: [] });
   });
@@ -184,7 +183,7 @@ describe("reduceManager — steering a running persistent agent", () => {
     const r = reduceManager(s, { type: "wake", agentId: "a", message: { text: "m2" }, nowMs: 3 });
     expect(r.effects).toEqual([{ type: "send", agentId: "a", message: { text: "m2" }, mode: "busy" }]);
     // Never held for a direct driver.
-    expect(r.effects.some((e) => e.type === "gated_hold")).toBe(false);
+    expect(r.effects.some((e) => (e.type as string) === "gated_hold")).toBe(false);
   });
 
   it("gated: wake while running but turnActive=false steers as idle immediately — unchanged from today", () => {
@@ -723,7 +722,7 @@ describe("reduceManager — tick: stall + idle hibernation", () => {
       nowMs: 35,
     }).state;
     expect(s.agents.a.execution.lease).toEqual(leaseBeforeAnonymousFinish);
-    expect(s.agents.a.execution.lease.lastWorkAt).toBe(30);
+    expect(s.agents.a.execution.lease.state === "active" ? s.agents.a.execution.lease.lastWorkAt : undefined).toBe(30);
 
     s = lifecycle(s, "turn_tool_finished", "call-1", 40);
     s = lifecycle(s, "turn_tool_finished", "call-1", 50);
@@ -1333,6 +1332,7 @@ describe("reduceManager — onExit / onSpawned clear resetting", () => {
 describe("isActivelyWorking — single source of truth for the profile pill", () => {
   function agentWith(fields: { status: AgentStatus; turnActive: boolean; inbox: number }): AgentState {
     return {
+      ...register(createInitialManagerState(), "a").agents.a!,
       agentId: "a",
       status: fields.status,
       inbox: Array.from({ length: fields.inbox }, (_, i) => ({ seq: i, text: "m" })),
@@ -1344,6 +1344,8 @@ describe("isActivelyWorking — single source of truth for the profile pill", ()
               state: "active",
               identity: { sessionInstanceId: SESSION_INSTANCE, turnId: "turn-a" },
               lastWorkAt: 0,
+              nativeDeadlineAt: 60_000,
+              recoveryExtensionsUsed: 0,
             },
           }
         : { sessionInstanceId: SESSION_INSTANCE, lease: { state: "none", lastTerminal: null } },
@@ -1560,8 +1562,6 @@ describe("drainInbox unread wake collapsing", () => {
     const drained = reduceManager(state, {
       type: "spawned",
       agentId: "a",
-      sessionId: "sess-1",
-      sessionInstanceId: SESSION_INSTANCE,
       nowMs: 5,
     });
     const delivered = drained.effects
@@ -1700,7 +1700,16 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
         [first!.id]: {
           ...withPendingMaintenance.agents[first!.id]!,
           inbox: [],
-          execution: { sessionInstanceId: SESSION_INSTANCE, lease: { state: "none", lastTerminal: { turnId: "t1", at: tLate + 1_000 } } },
+          execution: {
+            sessionInstanceId: SESSION_INSTANCE,
+            lease: {
+              state: "none",
+              lastTerminal: {
+                identity: { sessionInstanceId: SESSION_INSTANCE, turnId: "t1" },
+                at: tLate + 1_000,
+              },
+            },
+          },
         },
       },
     };

@@ -27,7 +27,7 @@ class MockSocket extends EventEmitter implements WebSocketLike {
   terminate() { this.terminated = true; }
 }
 
-function makeFakeSession(backendId: BuiltinBackendId = "claude-code") {
+function makeFakeSession(backendId: BuiltinBackendId = "claude") {
   const queue: AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>[] = [];
   let notify: (() => void) | null = null;
   let closed = false;
@@ -214,10 +214,10 @@ describe("Track 3 daemon op telemetry hooks", () => {
       const events: DaemonOpEvent[] = [];
       const fakes: ReturnType<typeof makeFakeSession>[] = [];
       const manager = new AgentProcessManager({
-        driverFor: () => ({ id: "claude-code" }),
+        driverFor: () => ({ id: "claude" }),
         baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
         sessionFactory: () => {
-          const fake = makeFakeSession("claude-code");
+          const fake = makeFakeSession("claude");
           fakes.push(fake);
           return fake.session as never;
         },
@@ -225,7 +225,9 @@ describe("Track 3 daemon op telemetry hooks", () => {
         now: () => clock,
         onOpTelemetry: (ev) => events.push(ev),
       });
-      manager.register("bot_1", { runtimeConfig: { version: 1, runtime: "claude-code", model: { kind: "default" }, mode: { kind: "default" } } as never });
+      manager.register("bot_1", {
+        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
+      });
       manager.deliver("bot_1", { id: "cmd_1", text: "hi" });
       await vi.advanceTimersByTimeAsync(10);
 
@@ -239,8 +241,22 @@ describe("Track 3 daemon op telemetry hooks", () => {
       fakes[0]!.push({ type: "turn_completed", turnId: "t1", commandIds: ["cmd_1"], result: { outcome: "completed" } });
       await vi.advanceTimersByTimeAsync(10);
 
-      expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_ttft", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 220 });
-      expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_turn", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 520 });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: "daemon.agent_ttft",
+        surface: "claude",
+        target: "bot_turn",
+        outcome: "ok",
+        durationMs: 220,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: "daemon.agent_turn",
+        surface: "claude",
+        target: "bot_turn",
+        outcome: "ok",
+        durationMs: 520,
+      });
 
       clock += 100;
       fakes[0]!.push({ type: "turn_started", turnId: "t2", commandIds: ["cmd_1b"] });
@@ -255,10 +271,26 @@ describe("Track 3 daemon op telemetry hooks", () => {
       fakes[0]!.push({ type: "turn_completed", turnId: "t2", commandIds: ["cmd_1b"], result: { outcome: "interrupted" } });
       await vi.advanceTimersByTimeAsync(10);
 
-      expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_ttft", surface: "claude-code", target: "bot_turn", outcome: "ok", durationMs: 75 });
-      expect(events).toContainEqual({ kind: "operation", name: "daemon.agent_turn", surface: "claude-code", target: "bot_turn", outcome: "cancelled", durationMs: 200 });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: "daemon.agent_ttft",
+        surface: "claude",
+        target: "bot_turn",
+        outcome: "ok",
+        durationMs: 75,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: "daemon.agent_turn",
+        surface: "claude",
+        target: "bot_turn",
+        outcome: "cancelled",
+        durationMs: 200,
+      });
 
-      manager.register("bot_2", { runtimeConfig: { version: 1, runtime: "claude-code", model: { kind: "default" }, mode: { kind: "default" } } as never });
+      manager.register("bot_2", {
+        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
+      });
       manager.deliver("bot_2", { id: "cmd_2", text: "hi" });
       await vi.advanceTimersByTimeAsync(10);
       clock += 500;

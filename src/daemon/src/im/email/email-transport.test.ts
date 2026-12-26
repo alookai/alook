@@ -29,6 +29,7 @@ import {
   getCachedLocalTlsCert,
   startMockImapsServer,
   startMockSmtpsServer,
+  type MockImapMessage,
   type MockImapState,
   type MockSmtpState,
   type TestCertPair,
@@ -40,7 +41,7 @@ function makeImapState(
   uidValidity: number,
   messages: MockImapState["messages"],
   extra?: Partial<MockImapState>,
-): MockImapState {
+): MockImapState & { searchCommands: string[] } {
   const maxUid = messages.size > 0 ? Math.max(...messages.keys()) : 0;
   return {
     uidValidity,
@@ -324,8 +325,8 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       expect(smtpState.rawWireData[0]).not.toContain("Bcc:");
       expect(smtpState.rawWireData[0]).toContain("Content-Transfer-Encoding: base64");
       expect(smtpState.rawWireData[0]).not.toContain("\r\n.\r\n");
-      expect(smtpState.commands.filter((c) => c.startsWith("RCPT TO:"))).toHaveLength(2);
-      expect(smtpState.commands.filter((c) => c.startsWith("MAIL FROM:"))).toHaveLength(1);
+      expect(smtpState.commands!.filter((c) => c.startsWith("RCPT TO:"))).toHaveLength(2);
+      expect(smtpState.commands!.filter((c) => c.startsWith("MAIL FROM:"))).toHaveLength(1);
 
       // P1-6: 50-recipient To: folding AND 200-CJK-char RFC 2231 filename* continuation stay <= 998 octets per line
       const fiftyRecipients = Array.from({ length: 50 }, (_, i) => `recipient${String(i).padStart(2, "0")}@example.test`);
@@ -734,7 +735,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     const contRejectStream = new PassThrough();
     contRejectStream.write("* OK ready\r\n");
     const origWrite = contRejectStream.write.bind(contRejectStream);
-    contRejectStream.write = ((chunk: unknown, ...rest: unknown[]) => {
+    contRejectStream.write = ((chunk: unknown, ..._rest: unknown[]) => {
       const s = String(chunk);
       if (s.includes("LOGIN")) origWrite("A0001 NO [AUTHENTICATIONFAILED] bad\r\n");
       return true;
@@ -1123,7 +1124,10 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     const messages: MockImapState["messages"] = new Map([
       [1, { flags: ["\\Seen"], raw: mkMsg(AUTH_PASS_HDR.trimEnd(), "boss@example.test", "Anchor") }],
       ...blockedCases.map(
-        ([uid, auth, from, subject]) => [uid, { flags: [], raw: mkMsg(auth, from, subject) }] as const,
+        ([uid, auth, from, subject]): [number, MockImapMessage] => [
+          uid,
+          { flags: [], raw: mkMsg(auth, from, subject) },
+        ],
       ),
       [14, {
         flags: [],

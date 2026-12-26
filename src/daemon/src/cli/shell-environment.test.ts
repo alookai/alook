@@ -77,7 +77,7 @@ describe("fresh local shell environment", () => {
     },
   ])("rejects malformed or unsuccessful child capture without exposing its contents: $cause", async ({ script, cause }) => {
     const spawnProcess = (() => spawn(process.execPath, ["-e", script],
-      { stdio: ["ignore", "pipe", "ignore"] })) as typeof spawn;
+      { stdio: ["ignore", "pipe", "ignore"] })) as unknown as typeof spawn;
     const capture = readShellEnvironment({ spawnProcess });
     await expect(capture).rejects.toThrow(/^environment_unavailable$/);
     await expect(capture).rejects.toHaveProperty("cause", cause);
@@ -158,7 +158,7 @@ describe("fresh local shell environment", () => {
     let termination = "not closed";
     const started = Date.now();
     const spawnProcess = ((file, args, options) => {
-      const configured = [...args];
+      const configured = [...(args ?? [])];
       configured[configured.length - 1] = "$PROFILE=[pscustomobject]@{AllUsersAllHosts=" + quotedMissing + ";AllUsersCurrentHost=" + quotedMissing + ";CurrentUserAllHosts=" + quotedProfile + ";CurrentUserCurrentHost=" + quotedMissing + "}; " + configured.at(-1);
       configured[configured.length - 1] = "try { " + configured.at(-1) + " } catch { [Console]::Error.Write('ALOOK_QA_FAILURE='+$_.Exception.GetType().Name+':'+$_.CategoryInfo.Category+':'+$_.InvocationInfo.OffsetInLine); exit 1 }";
       const child = spawn(file, configured, { ...options, stdio: ["ignore", "pipe", "pipe"] });

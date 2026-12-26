@@ -80,7 +80,7 @@ describe("WsControlChannel — resync on (re)connect", () => {
     // so the shape matches HostReadyMessageSchema in @alook/shared.
     let f = sockets[0].frames();
     expect(f[0]).toMatchObject({ type: "ready", runningAgents: ["a1"] });
-    expect(f[0].runtimeReport[0].reasoning).toEqual(reasoning);
+    expect((f[0]!.runtimeReport as Array<{ reasoning?: unknown }>)[0]!.reasoning).toEqual(reasoning);
     expect(f[1]).toMatchObject({ type: "agent_session", agentId: "a1", sessionId: "s1" });
 
     // Drop the socket → channel schedules a reconnect → new socket created.
@@ -91,7 +91,8 @@ describe("WsControlChannel — resync on (re)connect", () => {
 
     // The NEW socket must carry a fresh ready + session (state recovered).
     f = sockets[1].frames();
-    expect(f.find((x) => x.type === "ready")?.runtimeReport[0].reasoning).toEqual(reasoning);
+    expect((f.find((x) => x.type === "ready")?.runtimeReport as Array<{ reasoning?: unknown }>)[0]!.reasoning)
+      .toEqual(reasoning);
     expect(f.some((x) => x.type === "agent_session" && x.agentId === "a1")).toBe(true);
     expect(resync).toHaveBeenCalledTimes(2);
   });
@@ -143,7 +144,7 @@ describe("WsControlChannel — resync on (re)connect", () => {
         };
       }>;
       quota: {
-        agentBackendId: "codex";
+        agentBackendId: "codex-cli";
         observation: {
           status: "error";
           sourceEpoch: string;
@@ -180,7 +181,7 @@ describe("WsControlChannel — resync on (re)connect", () => {
         },
       }],
       quota: {
-        agentBackendId: "codex",
+        agentBackendId: "codex-cli",
         observation: {
           status: "error",
           sourceEpoch: "Q".repeat(22),
@@ -197,7 +198,7 @@ describe("WsControlChannel — resync on (re)connect", () => {
       agentId: "bot_1",
       state: "idle",
       dailyUsage: [{ botId: "bot_1", metrics: { input: 8 } }],
-      quota: { agentBackendId: "codex", observation: { code: "network" } },
+      quota: { agentBackendId: "codex-cli", observation: { code: "network" } },
     });
   });
 
@@ -464,8 +465,8 @@ describe("WsControlChannel — bot audit event reports", () => {
     });
     const frame = ws.frames().find((f) => f.type === "bot_audit_event");
     expect(frame).toBeDefined();
-    expect(frame.agentId).toBe("bot_1");
-    expect(frame.event).toEqual({ kind: "cli_invocation", payload: { subcommand: "send" } });
+    expect(frame!.agentId).toBe("bot_1");
+    expect(frame!.event).toEqual({ kind: "cli_invocation", payload: { subcommand: "send" } });
   });
 
   it("no-ops when the socket isn't open", async () => {
@@ -506,9 +507,9 @@ describe("WsControlChannel — bot audit event reports", () => {
       launchId: null,
       event: { kind: "session_reset", payload: { trigger: "idle_timeout" } },
     });
-    expect(first.eventId).toBe("bae_disconnected");
+    expect(first!.eventId).toBe("bae_disconnected");
 
-    emitJson(sockets[0], { type: "bot_audit_event_ack", eventId: first.eventId });
+    emitJson(sockets[0], { type: "bot_audit_event_ack", eventId: first!.eventId });
     sockets[0].emit("close");
     await new Promise((r) => setTimeout(r, 10));
     sockets[1].emit("open");

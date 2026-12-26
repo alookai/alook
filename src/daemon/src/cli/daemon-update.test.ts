@@ -229,7 +229,7 @@ describe("daemon self-update lifecycle", () => {
     for (const key of TEST_SECRET_ENV_KEYS) vi.stubEnv(key, `secret_${key}`);
     const owner = writePid();
     const children = [fakeChild(), fakeChild()];
-    const spawnProcess = vi.fn(() => children.shift()!);
+    const spawnProcess = vi.fn((..._args: unknown[]) => children.shift()!);
     const handle = createSelfUpdateHandler(owner, { spawnProcess: asSpawn(spawnProcess) });
 
     handle();
@@ -284,7 +284,7 @@ describe("daemon self-update lifecycle", () => {
       isFile: (filePath) => filePath === fallbackNpm,
       isExecutable: (filePath) => filePath === fallbackNpm,
     };
-    const spawnProcess = vi.fn(() => fakeChild());
+    const spawnProcess = vi.fn((..._args: unknown[]) => fakeChild());
     const handle = createSelfUpdateHandler(writePid(), {
       spawnProcess: asSpawn(spawnProcess),
       npmExecPath: "/deleted/npm-cli.js",
@@ -418,7 +418,7 @@ describe("daemon self-update lifecycle", () => {
     const nvmBin = "/home/dev/.nvm/versions/node/v22.12.0/bin";
     const nvmNode = `${nvmBin}/node`;
     const siblingCli = "/home/dev/.nvm/versions/node/v22.12.0/lib/node_modules/npm/bin/npm-cli.js";
-    const spawnProcess = vi.fn(() => fakeChild());
+    const spawnProcess = vi.fn((..._args: unknown[]) => fakeChild());
     const handle = createSelfUpdateHandler(writePid(), {
       spawnProcess: asSpawn(spawnProcess),
       npmExecPath: undefined,
@@ -436,7 +436,7 @@ describe("daemon self-update lifecycle", () => {
     expect(spawnProcess).toHaveBeenCalledOnce();
     const [command, args, options] = spawnProcess.mock.calls[0]!;
     expect(command).toBe(nvmNode);
-    expect(args[0]).toBe(siblingCli);
+    expect((args as string[])[0]).toBe(siblingCli);
     expect((options as { env?: NodeJS.ProcessEnv }).env?.PATH).toBe(`${nvmBin}:/usr/bin:/bin`);
   });
 
@@ -758,7 +758,7 @@ describe("daemon self-update lifecycle", () => {
     const hung = fakeChild(98_765);
     const next = fakeChild(98_766);
     const children = [hung, next];
-    const spawnProcess = vi.fn(() => children.shift()!);
+    const spawnProcess = vi.fn((..._args: unknown[]) => children.shift()!);
     const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
     const stopController = new AbortController();
 
@@ -839,7 +839,7 @@ describe("daemon self-update lifecycle", () => {
 
   it("injects OS system proxy env before spawning npm exec, skips when explicit proxy exists, and fails open on detector error", async () => {
     const owner = writePid();
-    const spawnProcess = vi.fn(() => fakeChild());
+    const spawnProcess = vi.fn((..._args: unknown[]) => fakeChild());
     const detectSystemProxy = vi.fn(async () => ({
       HTTP_PROXY: "http://127.0.0.1:7890",
       HTTPS_PROXY: "http://127.0.0.1:7890",
@@ -1283,7 +1283,7 @@ describe("daemon self-update lifecycle", () => {
     await withManagedRoot("alook-watchdog-managed-", async (managedRoot) => {
       writeCurrentPointer(managedRoot, { currentSlot: "0.1.114", minSecurityVersion: "0.1.110" });
       const statuses: DaemonUpdateStatusEvent[] = [];
-      let rejectFirstFetch: ((err: Error) => void) | null = null;
+      let rejectFirstFetch!: (err: Error) => void;
       let fetchCall = 0;
       const managedFetch = vi.fn((_url: string | URL | Request) => {
         fetchCall += 1;
@@ -1321,7 +1321,7 @@ describe("daemon self-update lifecycle", () => {
       expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
 
       // 3. Late rejection of attempt #1 must NOT double-emit failed or clobber attempt #2.
-      rejectFirstFetch?.(new Error("late hung promise rejection"));
+      rejectFirstFetch(new Error("late hung promise rejection"));
       await Promise.resolve();
       expect(statuses).toHaveLength(2);
 

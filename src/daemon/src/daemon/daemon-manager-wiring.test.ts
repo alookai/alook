@@ -330,7 +330,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     });
 
     const rawSecret = "reset failed aac_secret123456 ghp_secretToken998877 https://user:pw@host.test/a " + "z".repeat(3000);
-    services.memory.onResetError("bot-1", new Error(rawSecret));
+    services.memory.onResetError!("bot-1", new Error(rawSecret));
 
     const logged = log.error.mock.calls[0]?.[1] as { error: string };
     const audited = emitBotAuditEvent.mock.calls[0]?.[1] as { payload: { message: string } };
@@ -404,7 +404,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     const statuses: Array<{ status: string }> = [];
 
     let pollCalls = 0;
-    const wechatFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const wechatFetch = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("/ilink/bot/get_bot_qrcode")) {
         return Response.json({ qrcode: "qr_race_1", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/r1" });
@@ -461,7 +461,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     let resolveFirstImSync!: (res: Response) => void;
     let imSyncCalls = 0;
     const origFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith("/api/community/daemon/im-triggers")) {
         imSyncCalls += 1;
@@ -585,7 +585,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         onStatus: () => {},
         onDeliverImEvent: async () => {},
         onReportDelivery: async () => {},
-        fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        fetchImpl: vi.fn(async (input: string | URL | Request) => {
           const url = String(input);
           if (url.includes("/ilink/bot/get_bot_qrcode")) {
             return Response.json({ qrcode: "qr_p2", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/p2" });
@@ -600,7 +600,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       let syncCalls = 0;
       const syncTriggersSpy = vi.spyOn(imConnectorManager, "syncTriggers");
       const origFetch = globalThis.fetch;
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
         if (String(input).endsWith("/api/community/daemon/im-triggers")) {
           syncCalls += 1;
           if (syncCalls === 1) {

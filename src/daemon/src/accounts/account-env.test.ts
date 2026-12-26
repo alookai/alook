@@ -315,13 +315,14 @@ describe("account-env & dual launch injection", () => {
     const seenEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
     const telemetry = createDaemonTelemetry({
       opts: {
+        runtimeReport: [],
         providerQuotaReader: async (_backend, readOpts) => {
           seenEnvs.push(readOpts?.env);
           return null;
         },
       },
       workingDirectoryBase: makeTmp(),
-      log: createLogger("test-proxy-telemetry"),
+      log: createLogger(),
       isStopping: () => false,
       getManager: () => null,
       getChannel: () => null,
@@ -335,13 +336,14 @@ describe("account-env & dual launch injection", () => {
     const activeEnv: NodeJS.ProcessEnv = { ALL_PROXY: "socks5h://127.0.0.1:1082" };
     const telemetryWithAcct = createDaemonTelemetry({
       opts: {
+        runtimeReport: [],
         providerQuotaReader: async (_backend, readOpts) => {
           seenEnvs.push(readOpts?.env);
           return null;
         },
       },
       workingDirectoryBase: makeTmp(),
-      log: createLogger("test-proxy-telemetry-active"),
+      log: createLogger(),
       isStopping: () => false,
       getManager: () => null,
       getChannel: () => null,

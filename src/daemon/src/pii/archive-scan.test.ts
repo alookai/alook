@@ -444,7 +444,7 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       name: "clean.txt",
       payload: Buffer.from("completely clean outer entry"),
       method: 8,
-      preamble: rawZip,
+      preamble: Buffer.from(rawZip),
     });
     await expectPiiErrorCode(
       filterPiiAttachmentUploadRequest(

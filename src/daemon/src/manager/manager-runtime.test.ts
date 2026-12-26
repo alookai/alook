@@ -20,6 +20,7 @@ import {
 import { scrubAuditSecrets } from "./tool-audit-extractor.js";
 import type {
   AgentMessage,
+  AgentSessionResult,
   DeliveryReceipt,
 } from "@alook/agent-driver";
 import type { AdapterEvent } from "@alook/agent-driver/adapter-author";
@@ -34,6 +35,7 @@ import {
   persistentFakeDriver,
   stubLogger,
   type FakeSession,
+  type TestAgentSession,
 } from "../test-utils/daemon-test-harness.js";
 
 function controllableChildDriver(id: string): { driver: Driver; stdout: PassThrough; parseLine: ReturnType<typeof vi.fn> } {
@@ -74,6 +76,7 @@ function defaultBaseContext(overrides: Partial<LaunchContext> = {}): LaunchConte
     workingDirectory: "/tmp",
     agentId: "a1",
     standingPrompt: "",
+    prompt: "",
     config: {} as LaunchContext["config"],
     credentialProxy: {} as LaunchContext["credentialProxy"],
     ...overrides,
@@ -201,7 +204,7 @@ describe("one-shot active exit recovery", () => {
     const sessions: FakeSession[] = [];
     const starts: string[] = [];
     const mgr = createTestManager({
-      baseContextFor: () => ({ workingDirectory: os.tmpdir() }),
+      baseContextFor: () => defaultBaseContext({ workingDirectory: os.tmpdir() }),
       sessionFactory: () => {
         const session = fakeSession();
         const original = session.start.bind(session);
@@ -241,7 +244,11 @@ describe("one-shot active exit recovery", () => {
   it("does not recover after an explicit owner stop even if the process reports a crash", async () => {
     const session = fakeSession();
     const factory = vi.fn(() => session);
-    const mgr = createTestManager({ baseContextFor: () => ({ workingDirectory: os.tmpdir() }), sessionFactory: factory, logger: stubLogger() });
+    const mgr = createTestManager({
+      baseContextFor: () => defaultBaseContext({ workingDirectory: os.tmpdir() }),
+      sessionFactory: factory,
+      logger: stubLogger(),
+    });
     mgr.register("a");
     mgr.deliver("a", { text: "work" });
     session.startResolver?.();
@@ -478,7 +485,11 @@ describe("AgentProcessManager — running-turn interrupt", () => {
     const onBotAuditEvent = vi.fn();
     const { mgr } = makeManager({ onBotAuditEvent });
     const session = fakeSession("interrupt-session");
-    session.interrupt = vi.fn(async ({ requestId }) => ({ status: "accepted", requestId, turnId: "turn_1" }));
+    session.interrupt = vi.fn(async ({ requestId }) => ({
+      status: "accepted" as const,
+      requestId,
+      turnId: "turn_1",
+    }));
     (mgr as unknown as { sessions: Map<string, TestAgentSession> }).sessions.set("a1", session);
 
     await mgr.interrupt("a1");
@@ -514,7 +525,11 @@ describe("AgentProcessManager — running-turn interrupt", () => {
     });
     const { mgr } = makeManager({ logger, onBotAuditEvent });
     const session = fakeSession("interrupt-session");
-    session.interrupt = vi.fn(async ({ requestId }) => ({ status: "accepted", requestId, turnId: "turn_1" }));
+    session.interrupt = vi.fn(async ({ requestId }) => ({
+      status: "accepted" as const,
+      requestId,
+      turnId: "turn_1",
+    }));
     (mgr as unknown as { sessions: Map<string, TestAgentSession> }).sessions.set("a1", session);
 
     await expect(mgr.interrupt("a1")).resolves.toBeUndefined();
@@ -529,7 +544,7 @@ describe("AgentProcessManager — nap without handoff", () => {
     const next = fakeSession("nap-new");
     const factory = vi.fn().mockReturnValueOnce(old).mockReturnValueOnce(next);
     const forgetSession = vi.fn(() => true);
-    const setSession = vi.fn(() => true);
+    const setSession = vi.fn((..._args: unknown[]) => true);
     const mgr = createTestManager({
       sessionFactory: factory,
       timeline: timelineStub({ setSession, forgetSession, resumeSessionId: () => null }),
@@ -754,7 +769,10 @@ describe("AgentProcessManager runtime config revisions", () => {
 
   it("coalesces busy updates and applies only the newest revision after turn completion", async () => {
     const { mgr, session } = makeManager();
-    const updateSettings = vi.fn(async () => ({ status: "applied" as const }));
+    const updateSettings = vi.fn(async () => ({
+      status: "applied" as const,
+      observed: { reasoningEffort: "high" as const },
+    }));
     session.updateSettings = updateSettings;
     await startConfigTurn(mgr, session, { text: "work" });
 
@@ -779,7 +797,7 @@ describe("AgentProcessManager runtime config revisions", () => {
 
   it("holds an idle admission until an in-flight native update succeeds", async () => {
     const { mgr, session } = makeManager();
-    const pendingUpdate = makeDeferred<{ status: "applied" }>();
+    const pendingUpdate = makeDeferred<{ status: "applied"; observed: { reasoningEffort: "high" } }>();
     const updateSettings = vi.fn(() => pendingUpdate.promise);
     session.updateSettings = updateSettings;
     const send = vi.spyOn(session, "send");
@@ -790,7 +808,7 @@ describe("AgentProcessManager runtime config revisions", () => {
     mgr.deliver("a1", { id: "after-update", text: "after update" });
     expect(send).not.toHaveBeenCalled();
 
-    pendingUpdate.resolve({ status: "applied" });
+    pendingUpdate.resolve({ status: "applied", observed: { reasoningEffort: "high" } });
     await expect(updating).resolves.toBe("applied");
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
@@ -801,7 +819,10 @@ describe("AgentProcessManager runtime config revisions", () => {
 
   it("converges a newer config supplied by an idle re-registration", async () => {
     const { mgr, session } = makeManager();
-    session.updateSettings = vi.fn(async () => ({ status: "applied" as const }));
+    session.updateSettings = vi.fn(async () => ({
+      status: "applied" as const,
+      observed: { reasoningEffort: "high" as const },
+    }));
     await startConfigTurn(mgr, session, { complete: true });
 
     mgr.register("a1", { runtimeConfig: config(2, "high") });
@@ -828,7 +849,7 @@ describe("AgentProcessManager runtime config revisions", () => {
 
   it("saves a newer revision for the next start when the session changes during a native apply", async () => {
     const { mgr, session } = makeManager();
-    const pendingUpdate = makeDeferred<{ status: "applied" }>();
+    const pendingUpdate = makeDeferred<{ status: "applied"; observed: { reasoningEffort: "high" } }>();
     session.updateSettings = vi.fn(() => pendingUpdate.promise);
     await startConfigTurn(mgr, session, { complete: true });
 
@@ -836,7 +857,7 @@ describe("AgentProcessManager runtime config revisions", () => {
     await vi.waitFor(() => expect(session.updateSettings).toHaveBeenCalledOnce());
     await expect(mgr.updateRuntimeConfig("a1", config(3, "medium"))).resolves.toBe("deferred");
     (mgr as unknown as { sessions: Map<string, FakeSession> }).sessions.delete("a1");
-    pendingUpdate.resolve({ status: "applied" });
+    pendingUpdate.resolve({ status: "applied", observed: { reasoningEffort: "high" } });
 
     await expect(updating).resolves.toBe("saved_for_start");
   });
@@ -4267,7 +4288,7 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
         }
       },
     } });
-    const setSession = vi.fn(() => true);
+    const setSession = vi.fn((..._args: unknown[]) => true);
     const onAgentSession = vi.fn();
     const onRuntimeSessionEstablished = vi.fn();
     const { mgr, onTokenUsage } = managerFor(() => session, {
@@ -4301,7 +4322,7 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     const closed = new Promise<AgentSessionResult>((_resolve, reject) => { rejectClosed = reject; });
     Object.defineProperty(old, "closed", { value: closed });
     const sessions = [old, replacement];
-    const setSession = vi.fn(() => true);
+    const setSession = vi.fn((..._args: unknown[]) => true);
     const onAgentSession = vi.fn();
     const { mgr, onTokenUsage } = managerFor(() => sessions.shift()!, {
       timeline: timelineStub({ setSession, forgetSession: () => true }),
@@ -4354,7 +4375,11 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
       const stop = failed.stop.bind(failed);
       failed.stop = vi.fn(async (input) => {
         await stop(input);
-        return { status: "failed", requestId: "failed-stop", error: { category: "process", code: "stop_failed", message: "stop failed", retryable: false } };
+        return {
+          status: "failed" as const,
+          requestId: "failed-stop",
+          error: { category: "process" as const, code: "stop_failed", message: "stop failed", retryable: false },
+        };
       });
     } else {
       const error = { category: "process" as const, code: "cleanup_failed", message: "cleanup failed", retryable: false };
@@ -5265,7 +5290,9 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
 describe("Codex root event ownership — subagent completion isolation", () => {
   it("ignores multiple child completions while the parent keeps working past idle timeout, then hibernates after the true root completion", () => withFakeTimers(async () => {
     let now = 0;
-    const adapter = createBuiltinAgentDriverRegistry().get("codex-cli").createAdapter();
+    const adapter = createBuiltinAgentDriverRegistry().get("codex-cli").createAdapter() as unknown as {
+      normalizeLine(line: string): readonly AdapterEvent[];
+    };
     const { mgr, session } = makeManager({
       now: () => now,
       tickIntervalMs: 5,
@@ -5547,7 +5574,7 @@ describe("JIT pre-delivery unread preparation", () => {
               reason: "turn_closing",
               retryable: true,
             });
-            return { status: "queued" as const };
+            return { status: "queued" as const, reason: "unsafe_boundary" as const, commandId: msg.id };
           }
           return origSend(msg);
         };
@@ -5609,7 +5636,7 @@ describe("JIT pre-delivery unread preparation", () => {
         };
         s.send = async (msg) => {
           queued.push(msg);
-          return { status: "queued" as const };
+          return { status: "queued" as const, reason: "unsafe_boundary" as const, commandId: msg.id };
         };
       },
       managerOpts: {
@@ -6059,7 +6086,7 @@ describe("JIT pre-delivery unread preparation", () => {
   it("invokes onUnreadDropped and onSessionBoundaryReset on expire_admission, force_exit, and first terminate_stalled", async () => {
     for (const mode of ["expire_admission", "force_exit"] as const) {
       let now = 1_000;
-      const dropped: Array<{ agentId: string; launchId?: string; retryable: boolean }> = [];
+      const dropped: Array<{ agentId: string; launchId?: string; retryable?: boolean }> = [];
       const boundaryResets: Array<{ agentId: string; preservePending: boolean }> = [];
       const session = b1Session([], "codex");
       // Hold `send()` unacknowledged so the unread admission stays pending!
@@ -6448,11 +6475,21 @@ describe("JIT pre-delivery unread preparation", () => {
       launchId: "l_r1",
       sessionId: "s_r1",
       init: true,
-      runtimeConfig: { version: 1, runtime: "codex", model: "gpt-5.4", mode: "default", runtimeConfigRevision: 1 },
+      runtimeConfig: {
+        version: 1,
+        runtime: "codex",
+        model: { kind: "named", name: "gpt-5.4" },
+        mode: { kind: "default" },
+        runtimeConfigRevision: 1,
+      },
     });
     const sRegStop = vi.spyOn(sReg, "stop");
     await expect(mgrReg.updateRuntimeConfig("bot-reg-rc", {
-      version: 1, runtime: "codex", model: "o3", mode: "default", runtimeConfigRevision: 2,
+      version: 1,
+      runtime: "codex",
+      model: { kind: "named", name: "o3" },
+      mode: { kind: "default" },
+      runtimeConfigRevision: 2,
     })).resolves.toBe("deferred");
     await sReg.fire("runtime_event", { kind: "turn_end", sessionId: "s_r1" });
     mgrReg.register("bot-reg-rc", { launchId: "l_r2" });
@@ -6460,11 +6497,11 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("R9/R13 guards: async-spawn runtimeConfig preservation, turn_completed crash ownership, session_activity/deliver convergence, terminate_stalled reset order, and sync start/resetSession cleanup", async () => {
-    const cfg = (rev: number, model: string) => ({
-      version: 1 as const,
-      runtime: "codex" as const,
-      model,
-      mode: "default" as const,
+    const cfg = (rev: number, model: string): RuntimeConfig => ({
+      version: 1,
+      runtime: "codex",
+      model: { kind: "named", name: model },
+      mode: { kind: "default" },
       runtimeConfigRevision: rev,
     });
 

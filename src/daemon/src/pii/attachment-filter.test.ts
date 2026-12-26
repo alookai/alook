@@ -163,7 +163,6 @@ async function createUploadProxyFixture() {
       },
       ...(opts.chunked
         ? {
-            // @ts-expect-error Node fetch supports duplex readable streams
             duplex: "half",
             body: Readable.from([buf.subarray(0, 200 * 1024), buf.subarray(200 * 1024)]),
           }

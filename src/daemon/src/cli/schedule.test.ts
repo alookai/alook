@@ -60,7 +60,7 @@ describe("schedule CLI & proxy route policy", () => {
 
   it("strips internal DB IDs in agent-facing CLI output for list/create/update/delete", async () => {
     const outputs: unknown[] = [];
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "GET" && url.includes("/api/community/schedule/events")) {
         return Response.json({

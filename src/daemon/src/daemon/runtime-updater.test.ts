@@ -689,7 +689,7 @@ describe("RuntimeUpdater", () => {
   it("advertises runtime-update-v1 capability and resends ready frame on applyRuntimeProbe", async () => {
     const reportReady = vi.fn().mockResolvedValue(undefined);
     const sendReady = vi.fn();
-    const channel: HostControlChannel = {
+    const channel = {
       connect: vi.fn(),
       disconnect: vi.fn(),
       onCommand: () => () => {},
@@ -699,14 +699,14 @@ describe("RuntimeUpdater", () => {
       reportSession: vi.fn(),
       reportSessionError: vi.fn(),
       reportAgentActivity: vi.fn(),
-    };
+    } as unknown as HostControlChannel;
     const machine = new LocalMachineService({
       runtimeReport: [{ id: "claude", status: "healthy", version: "1.0.0", installMethod: "native", updateCapability: "supported" }],
     });
     const router = new AgentRouter({
       channel,
       manager: { snapshot: () => ({ agents: {} }), onEvent: () => () => {}, stopAll: vi.fn() } as unknown as AgentProcessManager,
-      machine,
+      machineService: machine,
       runtimeReport: machine.listRuntimes(),
       hostname: "dev-mac",
     });

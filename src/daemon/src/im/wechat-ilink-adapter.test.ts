@@ -639,9 +639,9 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
     }) as unknown as typeof fetch;
 
     const sendRes = await sendWeChatMessage(makeOutboundCtx(outFetch), "wx_1", "hello", [
-      { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain" },
-      { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain" },
-      { bytes: new Uint8Array(3), filename: "c.txt", contentType: "text/plain" },
+      { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain", size: 1 },
+      { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain", size: 2 },
+      { bytes: new Uint8Array(3), filename: "c.txt", contentType: "text/plain", size: 3 },
     ]);
     expect(sendRes.ok).toBe(true);
     expect(upPeak).toBeGreaterThan(1);
@@ -654,8 +654,8 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
       "wx_1",
       "",
       [
-        { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain" },
-        { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain" },
+        { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain", size: 1 },
+        { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain", size: 2 },
       ],
     );
     expect(expiredRes).toEqual({ ok: false, status: 409, error: "WeChat session expired" });
@@ -678,8 +678,8 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
       return Response.json({ errcode: -14, errmsg: "send-1-expired" });
     }) as unknown as typeof fetch;
     const crossRes = await sendWeChatMessage(makeOutboundCtx(crossFetch, onExpiredCross), "wx_1", "", [
-      { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain" },
-      { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain" },
+      { bytes: new Uint8Array(1), filename: "a.txt", contentType: "text/plain", size: 1 },
+      { bytes: new Uint8Array(2), filename: "b.txt", contentType: "text/plain", size: 2 },
     ]);
     expect(crossRes).toEqual({ ok: false, status: 409, error: "WeChat session expired" });
     expect(onExpiredCross).toHaveBeenCalledTimes(1);
@@ -693,7 +693,7 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
         triggerId: "tr_fs",
         cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
         mediaDir: blockedMediaDir,
-        logger: { info: () => {}, warn: (msg) => { warnLogs.push(msg); }, error: () => {} },
+        logger: { debug: () => {}, info: () => {}, warn: (msg) => { warnLogs.push(msg); }, error: () => {} },
         fetchImpl: vi.fn(async () => new Response(new Uint8Array([9, 8, 7]), { status: 200 })) as unknown as typeof fetch,
       },
       [{ type: 4, file_item: { file_name: "a.txt", media: { encrypt_query_param: "p0" } } }],
@@ -803,6 +803,7 @@ describe("WeChatIlinkAdapter abort & expiration guards", () => {
         cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
         fetchImpl: fetchSpy,
         onSessionExpired: vi.fn(),
+        logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
       },
       "ext_wx_stale",
       "secret",

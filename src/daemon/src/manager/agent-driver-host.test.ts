@@ -57,7 +57,11 @@ describe("createDaemonAgentDriverHost", () => {
     expect(result.resource.environmentLayers.base).not.toHaveProperty("NPM_CONFIG_PACKAGE");
     expect(result.resource.environmentLayers.base[registryKey]).toBe("https://registry.example.test");
     expect(process.env[packageKey]).toBe("@alook/daemon@latest");
-    await result.resource.release();
+    await result.resource.release({
+      reason: "normal",
+      signal: new AbortController().signal,
+      deadlineAt: Date.now() + 1_000,
+    });
   });
 
   it("fails closed without a credential proxy", async () => {

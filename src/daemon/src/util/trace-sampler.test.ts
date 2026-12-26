@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES, DEFAULT_TRACE_SAMPLE_MS } from "./trace-sampler.js";
+import {
+  createTraceSampler,
+  DEFAULT_TRACE_FILE_MAX_BYTES,
+  DEFAULT_TRACE_SAMPLE_MS,
+  type TraceSampler,
+} from "./trace-sampler.js";
 import { serializeFsmTraceRecord } from "../daemon/daemon-raw-trace.js";
 import { projectFsmTraceRow } from "../diagnostics/privacy-policy.js";
 import type { FsmTraceRecord, ManagerTraceRecord, TurnSpanTraceRecord } from "../manager/manager-trace-types.js";
@@ -15,17 +20,18 @@ import type { FsmTraceRecord, ManagerTraceRecord, TurnSpanTraceRecord } from "..
  *      watchdog-fired (effects) frame with the peak sinceProgressMs survives.
  */
 
-type Rec = Record<string, unknown>;
+type Rec = Parameters<TraceSampler["offer"]>[0] & Record<string, unknown>;
 
 /** A collecting sampler harness. */
 function collect(throttleMs?: number) {
   const out: Rec[] = [];
-  const s = createTraceSampler((r) => out.push(r), throttleMs);
+  const s = createTraceSampler((r) => out.push(r as Rec), throttleMs);
   return { s, out };
 }
 
 function tick(agentId: string, nowMs: number, over: Partial<Rec> = {}): Rec {
   return {
+    recordKind: "fsm",
     agentId,
     event: "tick",
     status: "running",
@@ -62,7 +68,7 @@ function operationalRow(
   };
 }
 
-function operationalSpanFields(agentIndex: number, turn: number): Rec {
+function operationalSpanFields(agentIndex: number, turn: number): Record<string, unknown> {
   const daemonTurnOrdinal = agentIndex * 60 + turn + 1;
   return {
     traceTurnId: `launch-${agentIndex}:${daemonTurnOrdinal}`,
@@ -77,7 +83,7 @@ function operationalSpanRow(
   agentId: string,
   event: "turn_begin" | "turn_end" | "turn_abort",
   nowMs: number,
-  spanFields: Rec,
+  spanFields: Record<string, unknown>,
   over: Partial<Rec> = {},
 ): Rec {
   return {
@@ -96,7 +102,7 @@ describe("traceSampler — sacrosanct rows never dropped", () => {
   it("all non-tick events pass through untouched", () => {
     const { s, out } = collect();
     for (const event of ["exit", "turn_end", "reset_session", "begin_reset", "spawned", "wake", "register", "session"]) {
-      s.offer({ agentId: "a", event, nowMs: 1 });
+      s.offer({ recordKind: "fsm", agentId: "a", event, effects: [], nowMs: 1 });
     }
     expect(out.map((r) => r.event)).toEqual([
       "exit", "turn_end", "reset_session", "begin_reset", "spawned", "wake", "register", "session",
@@ -163,7 +169,16 @@ describe("traceSampler — ② reconstruction: a wedge is reconstructable from r
     // Watchdog fires at 121846ms of no progress → terminate_stalled (sacrosanct).
     s.offer(tick("a", 121846, { deliveryPhase: "tool_wait", effects: ["terminate_stalled"], sinceProgressMs: 121846 }));
     // The kill's terminal transition.
-    s.offer({ agentId: "a", event: "turn_end", status: "stopping", turnActive: true, nowMs: 121850, sinceProgressMs: 0, effects: [] });
+    s.offer({
+      recordKind: "fsm",
+      agentId: "a",
+      event: "turn_end",
+      status: "stopping",
+      turnActive: true,
+      nowMs: 121850,
+      sinceProgressMs: 0,
+      effects: [],
+    } as Rec);
 
     const ticks = out.filter((r) => r.event === "tick");
     // (a) which phase: the retained ticks show tool_wait.
@@ -277,7 +292,7 @@ describe("B1 red gate — turn-span sacred rows", () => {
     const { s, out } = collect(30_000);
     s.offer(tick("a", 0));
     s.offer(tick("a", 5_000, { sinceProgressMs: 5_000 }));
-    const begin = {
+    const begin: Rec = {
       recordKind: "turn_span",
       agentId: "a",
       event: "turn_begin",
@@ -326,7 +341,7 @@ describe("B1 red gate — turn-span sacred rows", () => {
     const BASE_EPOCH_MS = Date.UTC(2026, 0, 1);
     const survivors: Rec[] = [];
     const sampler = createTraceSampler(
-      (row) => survivors.push(row),
+      (row) => survivors.push(row as Rec),
       DEFAULT_TRACE_SAMPLE_MS,
     );
 

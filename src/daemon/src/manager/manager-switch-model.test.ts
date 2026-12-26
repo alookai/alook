@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { AgentProcessManager, type SessionFactory, type TimelineRecorder } from "./manager-runtime.js";
 import type { HostLaunchContext as LaunchContext } from "./host-context.js";
 import type { RuntimeConfig } from "../runtime-config.js";
+import type { Logger } from "../logger.js";
 import { fakeDriver, fakeSession as createFakeSession, stubLogger, type FakeSession } from "../test-utils/daemon-test-harness.js";
 
 function fakeSession(): FakeSession {
@@ -169,10 +170,18 @@ describe("AgentProcessManager.switchModel", () => {
       beginTurn: () => {},
       recordAssistantMessage: () => {},
       finalizeTurn: () => {},
-      fenceSession: (a) => timelineCalls.push(`fence:${a}`),
-      setSession: (a, s) => timelineCalls.push(`session:${a}:${s}`),
+      fenceSession: (a) => {
+        timelineCalls.push(`fence:${a}`);
+      },
+      setSession: (a, s) => {
+        timelineCalls.push(`session:${a}:${s}`);
+        return true;
+      },
       resumeSessionId: () => "resumable-sess",
-      forgetSession: (a) => timelineCalls.push(`forget:${a}`),
+      forgetSession: (a) => {
+        timelineCalls.push(`forget:${a}`);
+        return true;
+      },
     };
     let session = fakeSession();
     const factory: SessionFactory = () => {
@@ -259,10 +268,13 @@ describe("AgentProcessManager.switchModel", () => {
         beginTurn: () => {},
         recordAssistantMessage: () => {},
         finalizeTurn: () => {},
-        fenceSession: (a) => timelineCalls.push(`fence:${a}`),
-        setSession: () => {},
+        fenceSession: (a) => { timelineCalls.push(`fence:${a}`); },
+        setSession: () => true,
         resumeSessionId: () => "resumable-sess",
-        forgetSession: (a, barrierType) => timelineCalls.push(`forget:${a}:${barrierType ?? "reset_session"}`),
+        forgetSession: (a, barrierType) => {
+          timelineCalls.push(`forget:${a}:${barrierType ?? "reset_session"}`);
+          return true;
+        },
       };
       const mgr = new AgentProcessManager({
         driverFor: () => fakeDriver("codex"),

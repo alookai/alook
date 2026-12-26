@@ -1198,12 +1198,19 @@ it("fences agent:wake across async onBeforeAgent when modelSeenGeneration advanc
 it("skips re-applying stale runtimeConfig and sessionId on doorbell replay for already-registered agents", async () => {
   const { mgr, delivers } = fakeManager();
   const registerSpy = vi.spyOn(mgr, "register");
-  mgr.snapshot = () => ({ agents: { a1: { status: "idle" as const } } }) as ReturnType<NonNullable<typeof mgr.snapshot>>;
+  mgr.snapshot = () =>
+    ({ agents: { a1: { status: "idle" as const } } }) as unknown as ReturnType<NonNullable<typeof mgr.snapshot>>;
   const { fire } = await startRouter({ manager: mgr });
   await fire(makeWakeCmd({
     launchId: "doorbell-replay-1",
     sessionId: "sess_stale",
-    config: { version: 1, runtime: "mock", model: { kind: "custom", id: "gpt-4" }, mode: { kind: "default" }, runtimeConfigRevision: 0 },
+    config: {
+      version: 1,
+      runtime: "mock",
+      model: { kind: "custom", name: "gpt-4" },
+      mode: { kind: "default" },
+      runtimeConfigRevision: 0,
+    },
     unreadNotice: { kind: "unread_notice", channel: "/s#1/c", latestSeq: 6 },
   }));
   expect(registerSpy).toHaveBeenCalledWith("a1", { launchId: "doorbell-replay-1" });

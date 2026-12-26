@@ -130,7 +130,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         sessions.push(s);
         return s;
       },
-      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
     });
 
     try {
@@ -192,7 +192,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         sessions.push(s);
         return s;
       },
-      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
       onError: (_agentId, _handle, err) => errors.push(err),
     });
 
@@ -336,7 +336,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         workingDirectory: mainDir,
       }),
       openSession: async () => adaptDaemonSessionForClone(h.daemonSession),
-      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
     });
 
     try {
@@ -390,7 +390,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         workingDirectory: mainDir,
       }),
       openSession: async () => adaptDaemonSessionForClone(h.daemonSession),
-      deliverToMain: (_agentId, msg) => mainWakes.push(msg.text),
+      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
     });
 
     try {
@@ -516,7 +516,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         runnerKey: "rk_test",
         online: true,
         workingDirectory: mainDir,
-        backendId: "codex",
+        backendId: "codex-cli",
       }),
       openSession: async ({ clone, resumeSessionId }) => {
         if (failFirstResume && resumeSessionId) {
@@ -526,7 +526,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
           throw err;
         }
         const s = new FakeCloneSession();
-        s.backendId = "codex";
+        s.backendId = "codex-cli";
         s.midTurnDelivery = "next_turn_queue";
         s.send = (input) => {
           const arr = sentByClone.get(clone.handle) ?? [];
@@ -558,7 +558,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       busyS1.emit({ type: "token_usage", usage: { input: 150_000, output: 0, cache: 0 } });
 
       // Rollover codex: idleClone clears immediately & hibernates; busyClone defers until turn_completed.
-      runtime.rolloverIdleSessions(["codex"]);
+      runtime.rolloverIdleSessions(["codex-cli"]);
       await vi.waitFor(() => expect(idleS1.closed).toBe(true));
       expect(busyS1.closed).toBe(false);
       busyS1.emit({ type: "turn_completed" });
@@ -828,7 +828,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       // 3. Mid-turn steer #2 accepted then steer_returned -> rolls back admittedSeq -> re-delivered after turn_completed
       expect(await wake(2)).toBe(true);
       await vi.waitFor(() => expect(sessions[0]!.sentInputs.some((m) => m.steer && m.text.includes("#2"))).toBe(true));
-      sessions[0]!.emit({ type: "steer_returned" });
+      sessions[0]!.emit({ type: "steer_returned", commandId: "steer-2", reason: "turn_closing" });
       sessions[0]!.emit({ type: "turn_completed" });
       await vi.waitFor(() => expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1));
       sessions[0]!.emit({ type: "turn_started" });

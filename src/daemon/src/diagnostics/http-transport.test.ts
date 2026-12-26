@@ -39,8 +39,8 @@ describe("B2d daemon diagnostic HTTP transport", () => {
   it("streams an exact authenticated PUT without putting credentials in the URL or body", async () => {
     const api = await loadSubject();
     const archive = Buffer.from("diagnostic-gzip-bytes");
-    const requests: Array<{ input: RequestInfo | URL; init?: RequestInit; body: Buffer }> = [];
-    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const requests: Array<{ input: string | URL | Request; init?: RequestInit; body: Buffer }> = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       requests.push({ input, init, body: await streamBytes(init?.body) });
       return Response.json({ kind: "terminal", status: "uploaded" });
     });
@@ -109,11 +109,11 @@ describe("B2d daemon diagnostic HTTP transport", () => {
 
   it("sends PATCH with only the fixed failure code and normalizes its terminal response", async () => {
     const api = await loadSubject();
-    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+    const calls: Array<{ input: string | URL | Request; init?: RequestInit }> = [];
     const transport = api.createDiagnosticHttpTransport({
       serverUrl: "https://alook.test/",
       machineKey: "cmk_PATCH_KEY",
-      fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetchImpl: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         calls.push({ input, init });
         return Response.json({ kind: "terminal", status: "failed" });
       }) as typeof fetch,
