@@ -82,6 +82,7 @@ const webTransport = createAlookTransport({
     ...webContractHooks,
     getCommunityReadDecoder: () => registeredDecoder,
     onParseError: () => triggerServiceWorkerUpdateBestEffort(),
+
     onUnauthorized: async ({ endpoint, authenticationAccount, requestOnUnauthorized }) => {
       if (hasAccountDeletionAuthTransition(authenticationAccount)) {
         throw new ApiError("Unauthorized", 401, undefined, endpoint)
@@ -91,6 +92,7 @@ const webTransport = createAlookTransport({
       }
       redirectToSignIn(authenticationAccount)
     },
+
     beforeRequest: ({ options, target, qualify }) => {
       qualify()
       const needsBridge = target?.resource === "posted"
@@ -104,11 +106,13 @@ const webTransport = createAlookTransport({
           await new Promise((resolve) => setTimeout(resolve, MOCK_DELAY_MS))
         }
         if (!needsBridge) return undefined
+
         qualify()
         const mod = await import("@/lib/community/notifications/desktop-local-bridge")
         qualify()
         const entry = Object.entries(mod.getLocalBridgeHeader())[0]
         if (!entry) return undefined
+
         const [headerName, machineId] = entry
         const headers = new Headers(options.headers)
         if (!headers.has(headerName)) headers.set(headerName, machineId)
@@ -117,6 +121,7 @@ const webTransport = createAlookTransport({
         return next
       })()
     },
+
     afterDecoded: ({ response, decoded, options }) => {
       const ctx = localBridgeContexts.get(options)
       if (!ctx || response.status !== 201 || !decoded || typeof decoded !== "object") return

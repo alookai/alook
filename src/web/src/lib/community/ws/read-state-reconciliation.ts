@@ -39,7 +39,7 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
       const snapshot = await measureAnalyticsOperation(
         "attention.sync",
         () => webSdk.me.getReadState(
-          typeof currentClock === "number" && currentClock > 0 ? { sinceRevision: currentClock } : undefined,
+          { sinceRevision: currentClock },
           communityRequestOptions(queryClient, requestToken, signal),
         ),
         { surface: "read_state" },

@@ -65,7 +65,6 @@ export type AlookTransportHooks = {
   onServerBehind?: (ctx: { version: number; status: number; endpoint?: string }) => void
   onParseError?: (ctx: { error: unknown; status: number; endpoint?: string }) => void
   getCommunityReadDecoder?: () => AlookCommunityReadDecoder | null
-  assertActive?: () => void
 }
 
 export type AlookTransportOptions = {
@@ -235,7 +234,6 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
   const { auth, hooks } = config
   const doFetch = () => config.fetch ?? globalThis.fetch
   const makeQualify = (options?: AlookRequestOptions) => () => {
-    hooks?.assertActive?.()
     options?.assertActive?.()
     if (options?.signal?.aborted) throw abortErr()
   }
@@ -275,6 +273,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     qualify()
 
     let res!: Response
+    let ct = ""
     for (let attempt = 0; ; attempt += 1) {
       try {
         qualify()
@@ -305,7 +304,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         throw new AlookUnauthorizedError(endpoint)
       }
 
-      const ct = res.headers.get("Content-Type") ?? ""
+      ct = res.headers.get("Content-Type") ?? ""
       const canRetry = res.status !== 429 && p.isSafeRead && (ct.includes("json") || res.status === 204)
       if (canRetry && isLagging(res) && attempt < RETRY_DELAYS_MS.length) {
         void res.body?.cancel?.().catch(() => {})
@@ -317,7 +316,6 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       break
     }
 
-    const ct = res.headers.get("Content-Type") ?? ""
     if (p.isCommunityPath && res.status !== 429 && (ct.includes("json") || res.status === 204)) {
       assertCommunityContractHeader(res, p.path, hooks)
     }
@@ -347,23 +345,24 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     const qualify = makeQualify(rest)
     const target = communityReadTarget(path, rest.method)
     let reqOpts: AlookRequestOptions = rest
+
     if (hooks?.beforeRequest) {
       const updated = hooks.beforeRequest({ path, options: rest, target, qualify })
-      const isPromise = updated && typeof (updated as PromiseLike<AlookRequestOptions | void>).then === "function"
-      const resolved = isPromise
-        ? await (updated as PromiseLike<AlookRequestOptions | void>)
-        : (updated as AlookRequestOptions | void)
+      const resolved = updated && "then" in updated ? await updated : updated
       if (resolved) reqOpts = resolved
     }
+
     const res = await fetchResponse(path, reqOpts)
     if (res.status === 204) {
       qualify()
       return undefined as T
     }
+
     const text = await readText(res, qualify)
     try {
       const body: unknown = JSON.parse(text)
       qualify()
+
       let decoded: unknown = body
       if (target) {
         const custom = hooks?.getCommunityReadDecoder?.()
@@ -371,6 +370,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         if (!custom) qualify()
         decoded = decode(path, reqOpts.method, res, body, COMMUNITY_CONTRACT_VERSION)
       }
+
       hooks?.afterDecoded?.({ path, response: res, decoded, target, options: reqOpts })
       return decoded as T
     } catch (err) {

@@ -68,9 +68,10 @@ describe("web-sdk-transport-contract", () => {
       "src/web/src/lib/b6.ts": 'export const x = () => globalThis["fetch"]("/api/community/servers")',
       "src/web/src/lib/b7.ts": [
         "const g = webSdk.transport.get",
+        "const h = g",
         "const r = webSdk.transport.request",
         "export const x = (d = webSdk.transport.get) => [",
-        '  g("/api/community/bots"), r("/api/community/servers"), d("/api/community/bots"),',
+        '  h("/api/community/bots"), r("/api/community/servers"), d("/api/community/bots"),',
         "]",
       ].join("\n"),
       "src/web/src/lib/b8.ts": [

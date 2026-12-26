@@ -83,7 +83,7 @@ describe("@alook/sdk client & domains", () => {
     expect(calls.find((c) => c.sig === "GET /users/me/marks")?.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER)).toBe("1")
   })
 
-  it("routes all client.bots endpoints", async () => {
+  it("routes client.bots core, tasks, audit, marks, and notification endpoints", async () => {
     const { client: { bots }, calls } = createRecordedClient()
     const fd = new FormData()
     await expectRoutes([
@@ -110,6 +110,12 @@ describe("@alook/sdk client & domains", () => {
         bots.setNotificationSetting("b1", { kind: "channel", id: "c1" }, null),
         "DELETE /bots/b1/notifications/channel/c1",
       ],
+    ], calls)
+  })
+
+  it("routes client.bots webhook, trigger, approval, diagnostics, and pii endpoints", async () => {
+    const { client: { bots }, calls } = createRecordedClient()
+    await expectRoutes([
       [bots.listWebhooks("b1"), "GET /bots/b1/webhooks"],
       [bots.createWebhook("b1", { provider: "github" } as never), "POST /bots/b1/webhooks"],
       [bots.updateWebhook("b1", "w1", { enabled: true }), "PATCH /bots/b1/webhooks/w1"],

@@ -34,14 +34,24 @@ function memberAccess(expr: ts.Expression) {
   return null
 }
 
+const isFetchName = (name: string) => MEMBER.has(name) || name === "request"
+
 function directFetchTarget(expr: ts.Expression, aliases: ReadonlyMap<string, string>): string | null {
   const n = unwrap(expr)
   if (ts.isIdentifier(n)) {
-    const name = aliases.get(n.text) ?? n.text
-    return DIRECT.has(name) ? name : null
+    const aliased = aliases.get(n.text)
+    if (aliased && isFetchName(aliased)) return aliased
+    return DIRECT.has(n.text) ? n.text : null
   }
   const m = memberAccess(n)
-  return m && (MEMBER.has(m.name) || m.name === "request") ? m.name : null
+  return m && isFetchName(m.name) ? m.name : null
+}
+
+function urlArgs(callee: string, name: string, call: ts.CallExpression) {
+  if (MEMBER.has(name) && call.arguments[0]) return { callee, args: [call.arguments[0]] }
+  if (name !== "request") return null
+  const args = [call.arguments[0], call.arguments[1]].filter((a): a is ts.Expression => Boolean(a))
+  return args.length ? { callee, args } : null
 }
 
 function extractUrlArgs(
@@ -49,23 +59,15 @@ function extractUrlArgs(
 ) {
   const expr = unwrap(call.expression)
   if (ts.isIdentifier(expr)) {
-    const name = aliases.get(expr.text) ?? expr.text
-    if ((DIRECT.has(name) || MEMBER.has(name)) && call.arguments[0]) return { callee: name, args: [call.arguments[0]] }
-    if (name === "request") {
-      const args = [call.arguments[0], call.arguments[1]].filter((a): a is ts.Expression => Boolean(a))
-      return args.length ? { callee: name, args } : null
-    }
+    const aliased = aliases.get(expr.text)
+    const target = aliased ?? (DIRECT.has(expr.text) ? expr.text : null)
+    const match = target ? urlArgs(target, target, call) : null
+    if (match) return match
     const idx = helpers?.get(expr.text)
     return idx !== undefined && call.arguments[idx] ? { callee: expr.text, args: [call.arguments[idx]!] } : null
   }
   const m = memberAccess(expr)
-  if (!m) return null
-  if (MEMBER.has(m.name) && call.arguments[0]) {
-    return { callee: `${m.recv.getText()}.${m.name}`, args: [call.arguments[0]] }
-  }
-  if (m.name !== "request") return null
-  const args = [call.arguments[0], call.arguments[1]].filter((a): a is ts.Expression => Boolean(a))
-  return args.length ? { callee: `${m.recv.getText()}.request`, args } : null
+  return m ? urlArgs(`${m.recv.getText()}.${m.name}`, m.name, call) : null
 }
 
 function returnExprs(body: ts.ConciseBody): ts.Expression[] {
@@ -126,26 +128,22 @@ export function scanFileCommunityFetches(file: string, source: string) {
       const prop = el.propertyName
         ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName) ? el.propertyName.text : null)
         : el.name.text
-      if (prop && (DIRECT.has(prop) || MEMBER.has(prop) || prop === "request")) aliases.set(el.name.text, prop)
+      if (prop && isFetchName(prop)) aliases.set(el.name.text, prop)
     }
   }
 
   const collect = (n: ts.Node) => {
-    if (ts.isParameter(n)) {
-      if (ts.isObjectBindingPattern(n.name)) collectBinding(n.name)
-      else if (ts.isIdentifier(n.name) && n.initializer) {
-        const target = directFetchTarget(n.initializer, aliases)
-        if (target) aliases.set(n.name.text, target)
-      }
-    } else if (ts.isVariableDeclaration(n)) {
+    if (ts.isParameter(n) || ts.isVariableDeclaration(n)) {
       if (ts.isObjectBindingPattern(n.name)) collectBinding(n.name)
       else if (ts.isIdentifier(n.name) && n.initializer) {
         const init = unwrap(n.initializer)
         const target = directFetchTarget(init, aliases)
         if (target) aliases.set(n.name.text, target)
-        else if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-          scanFn(n.name.text, init.parameters, init.body)
-        } else consts.set(n.name.text, init)
+        else if (ts.isVariableDeclaration(n)) {
+          if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+            scanFn(n.name.text, init.parameters, init.body)
+          } else consts.set(n.name.text, init)
+        }
       }
     } else if (ts.isFunctionDeclaration(n) && n.name && n.body) scanFn(n.name.text, n.parameters, n.body)
     ts.forEachChild(n, collect)

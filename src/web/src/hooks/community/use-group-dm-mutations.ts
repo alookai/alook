@@ -29,10 +29,7 @@ export function useCreateGroupDm() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (input: { memberIds: string[]; name?: string | null }): Promise<CommunityGroupDmReadItem> => {
-      const response = await webSdk.me.createGroupDm({
-        memberIds: input.memberIds,
-        name: input.name ?? null,
-      })
+      const response = await webSdk.me.createGroupDm(input)
       const conversation = CommunityGroupDmReadItemSchema.parse(response.conversation)
       publishCommunityGroupDmCreated(queryClient, conversation)
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
