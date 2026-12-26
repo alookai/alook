@@ -349,7 +349,14 @@ describe("current scoped denial facts",()=>{
       nativeStore.actions.grantServerAccess("srv-2")
       nativeStore.actions.rememberChannelAccess("srv-2", "ch-2")
       expect(notifications).toBe(1)
+
+      vi.useFakeTimers()
+      vi.advanceTimersByTime(60_000)
+      nativeStore.actions.grantResourcesAccess([], [{ serverId: null, channelId: "grp-keep", parentChannelId: null }])
+      expect(nativeStore.get().channelAccessScopes.get("grp-keep")?.pendingSelfCreateGrantUntil).toBeUndefined()
+      expect(notifications).toBe(2)
     } finally {
+      vi.useRealTimers()
       sub.unsubscribe()
     }
   })

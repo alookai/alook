@@ -17,11 +17,7 @@ import type { CommunityThreadResources } from "@/lib/community/channels/forum-fe
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { type CommunityFreshQueryProof, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, ingestResourceProfiles, isProtectedFromQueryWrite, patchRows, pruneCanonicalTypingMembership, publishConfirmedFields, recordEventPatches, recordEventWrites, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, retireCommunityNotificationScope } from "./sync-retire"
-import {
-  ingestValidatedChannelMessages,
-  publishCommunityEmbeddedMessages,
-  validateCommunityMessagePublication,
-} from "./sync-messages"
+import { ingestMessages, publishCommunityEmbeddedMessages, validateCommunityMessagePublication } from "./sync-messages"
 
 export function ingestServers(
   registry: CommunityDbRegistry,
@@ -358,7 +354,7 @@ export function ingestCommunityResources(
   void writeCanonicalProfilePatches(registry, resources.profiles.map(row => communityUserProfilePatch(row.id, row)))
   if (resources.messages.length > 0) {
     const channelIds = new Set(resources.channels.map((channel) => channel.id))
-    ingestValidatedChannelMessages(registry, channelIds, resources.messages, resources.profiles)
+    ingestMessages(registry, channelIds, resources.messages, resources.profiles, { alreadyValidated: true })
   }
 }
 
@@ -493,9 +489,10 @@ export function publishCommunityForumSidebar(
   return withCommunityQueryProof(queryClient, publication.proof, (registry) => {
     const resourceChannelsById = new Map(publication.resources.channels.map((row) => [row.id, row]))
     const hasMismatch = publication.channels.some((channel) => {
-      if (channel.serverId !== publication.serverId || channel.type !== "thread") return true
       const row = resourceChannelsById.get(channel.id)
-      return !row
+      return channel.serverId !== publication.serverId
+        || channel.type !== "thread"
+        || !row
         || row.parentChannelId !== channel.parentChannelId
         || row.parentMessageId !== channel.parentMessageId
     })

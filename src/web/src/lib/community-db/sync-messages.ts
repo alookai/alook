@@ -64,19 +64,9 @@ export function validateCommunityMessagePublication(
   return { messages: retained, profiles: graph.profiles }
 }
 
-function retainIncomingMessage(
-  registry: CommunityDbRegistry,
-  resource: CommunityMessageResource,
-  incomingThreadRetained: boolean,
-): CommunityMessageResource {
-  const effective = effectiveMessageResource(registry, resource)
-  if (incomingThreadRetained) retainedThreadResources.add(effective)
-  return effective
-}
-
 export function ingestMessages(
   registry: CommunityDbRegistry,
-  channelId: string,
+  channelId: string | ReadonlySet<string>,
   messages: readonly unknown[],
   profiles: readonly CommunityResourceProfile[] = [],
   options?: { alreadyValidated?: boolean },
@@ -84,31 +74,24 @@ export function ingestMessages(
   const verifiedProfiles = options?.alreadyValidated
     ? profiles
     : profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
-  const resources = messages.map(message => {
+  const resources: CommunityMessageResource[] = []
+  for (const message of messages) {
     const incomingThreadRetained = typeof message === "object" && message !== null
       && retainedThreadResources.has(message as CommunityMessageResource)
     const resource = options?.alreadyValidated
       ? (message as CommunityMessageResource)
       : CommunityMessageResourceSchema.parse(message)
-    if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
-    return retainIncomingMessage(registry, resource, incomingThreadRetained)
-  })
-  return ingestMessageResources(registry, resources, verifiedProfiles)
-}
-
-export function ingestValidatedChannelMessages(
-  registry: CommunityDbRegistry,
-  channelIds: ReadonlySet<string>,
-  messages: readonly CommunityMessageResource[],
-  profiles: readonly CommunityResourceProfile[],
-) {
-  const resources: CommunityMessageResource[] = []
-  for (const message of messages) {
-    if (!channelIds.has(message.channelId)) continue
-    resources.push(retainIncomingMessage(registry, message, retainedThreadResources.has(message)))
+    if (typeof channelId === "string") {
+      if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
+    } else if (!channelId.has(resource.channelId)) {
+      continue
+    }
+    const effective = effectiveMessageResource(registry, resource)
+    if (incomingThreadRetained) retainedThreadResources.add(effective)
+    resources.push(effective)
   }
-  if (resources.length === 0) return
-  return ingestMessageResources(registry, resources, profiles)
+  if (typeof channelId !== "string" && resources.length === 0) return
+  return ingestMessageResources(registry, resources, verifiedProfiles)
 }
 
 function ingestMessageResources(registry: CommunityDbRegistry, resources: readonly CommunityMessageResource[], profiles: readonly CommunityResourceProfile[]) {

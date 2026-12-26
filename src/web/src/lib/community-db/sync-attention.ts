@@ -817,10 +817,7 @@ export function publishCommunityLiveSnapshot(
     }
     switch (snapshot.kind) {
       case "servers":
-        registry.runtime.ws.actions.grantResourcesAccess(
-          snapshot.data.servers.map((server) => server.id),
-          [],
-        )
+        registry.runtime.ws.actions.grantResourcesAccess(snapshot.data.servers.map((server) => server.id))
         ingestServers(registry, snapshot.data)
         break
       case "server-detail":
