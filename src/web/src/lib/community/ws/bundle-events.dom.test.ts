@@ -1,6 +1,6 @@
+import { getCapturedRuntime, seedCanonicalStream, canonicalMessage } from "../../../test/community-ws/test-harness"
 import { conversationEntryFromChannel, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { act } from "@/test/react-dom-harness"
-import { getCapturedRuntime, seedCanonicalStream, canonicalMessage } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
