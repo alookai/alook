@@ -111,7 +111,7 @@ async function fetchSourceLatest(
 const SWR_COOLDOWN_MS = 60 * 1000;
 
 interface SwrCacheState {
-  inflight: Promise<void> | null;
+  inflight: Promise<unknown> | null;
   entry: StoredEntry | null;
   cooldownUntilMs: number;
 }
@@ -152,10 +152,7 @@ export async function getRuntimeLatestVersions(
     cached = state.entry;
   }
   if (cached && nowMs < cached.expiresAt) {
-    return {
-      versions: cached.versions,
-      fetchedAt: cached.fetchedAt,
-    };
+    return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
 
   const refresh = async (): Promise<RuntimeLatestVersionsResponse> => {
@@ -185,10 +182,7 @@ export async function getRuntimeLatestVersions(
       }
     }
     if (fresh.size === 0 && cached) {
-      return {
-        versions: cached.versions,
-        fetchedAt: cached.fetchedAt,
-      };
+      return { versions: cached.versions, fetchedAt: cached.fetchedAt };
     }
 
     const fetchedAt = new Date(nowMs).toISOString();
@@ -202,14 +196,8 @@ export async function getRuntimeLatestVersions(
       const ttlMs = targets.some(({ id }) => versions[id] === null)
         ? Math.min(freshTtlMs, PARTIAL_TTL_MS)
         : freshTtlMs;
-      const nextEntry: StoredEntry = {
-        versions,
-        fetchedAt,
-        expiresAt: nowMs + ttlMs,
-      };
-      if (state) {
-        state.entry = nextEntry;
-      }
+      const nextEntry: StoredEntry = { versions, fetchedAt, expiresAt: nowMs + ttlMs };
+      state!.entry = nextEntry;
       try {
         await opts.kv.put(
           RUNTIME_LATEST_VERSIONS_KV_KEY,
@@ -226,23 +214,14 @@ export async function getRuntimeLatestVersions(
   if (cached && opts.waitUntil && state) {
     if (!state.inflight && nowMs >= state.cooldownUntilMs) {
       state.cooldownUntilMs = nowMs + SWR_COOLDOWN_MS;
-      const job = refresh()
-        .then(
-          () => undefined,
-          () => undefined,
-        )
+      state.inflight = refresh()
+        .catch(() => undefined)
         .finally(() => {
-          if (state.inflight === job) {
-            state.inflight = null;
-          }
+          state.inflight = null;
         });
-      state.inflight = job;
-      opts.waitUntil(job);
+      opts.waitUntil(state.inflight);
     }
-    return {
-      versions: cached.versions,
-      fetchedAt: cached.fetchedAt,
-    };
+    return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
   return refresh();
 }

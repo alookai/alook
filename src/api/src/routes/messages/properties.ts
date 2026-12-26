@@ -312,11 +312,10 @@ async function syncMarkChannelFollow(
     scope: Awaited<ReturnType<typeof resolveMarkFollowScope>>
     resetBackoff: boolean
     loadBotProfile: BotProfileLoader
+    now?: string
     prefetched?: {
       activeMarks: queries.communityMessageMark.FollowingMarkRow[]
       wasFollowing: boolean
-      followSetWritten: boolean
-      now: string
     }
   },
 ): Promise<ChannelFollowSyncDelta> {
@@ -335,16 +334,14 @@ async function syncMarkChannelFollow(
         }),
       ])
 
-  const now = args.prefetched?.now ?? new Date().toISOString()
+  const now = args.now ?? new Date().toISOString()
   if (activeMarks.length > 0) {
-    if (!args.prefetched?.followSetWritten) {
-      await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
-        botId: args.botId,
-        channelId: args.scope.channelId,
-        serverId: args.scope.serverId,
-        now,
-      })
-    }
+    await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+      botId: args.botId,
+      channelId: args.scope.channelId,
+      serverId: args.scope.serverId,
+      now,
+    })
     if (!wasFollowing) {
       const work = (async () => {
         const profile = await args.loadBotProfile()
@@ -400,13 +397,11 @@ async function syncMarkChannelFollow(
     }
   }
 
-  if (wasFollowing || args.prefetched?.followSetWritten) {
+  if (wasFollowing) {
     await queries.communityBotFollow.buildClearBotChannelFollowStatement(db, {
       botId: args.botId,
       channelId: args.scope.channelId,
     })
-  }
-  if (wasFollowing) {
     const parentStillFollowing = args.scope.inheritedParentMessageId
       ? Boolean(
           (
@@ -711,9 +706,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             botId: agentActor.userId,
             messageId: target.messageId,
             scope,
-            now,
-            markInput,
-            speculateFollowSet: effectiveFollow === true,
+            markInput: markInput ? { ...markInput, updatedAt: now } : undefined,
           })
         : null
     const changedRow = batched
@@ -724,14 +717,6 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             userId: agentActor.userId,
             messageId: target.messageId,
           })
-    const followPrefetched = batched
-      ? {
-          activeMarks: batched.activeMarks,
-          wasFollowing: batched.wasFollowing,
-          followSetWritten: batched.followSetWritten,
-          now,
-        }
-      : undefined
     const changed = changedRow !== null
     let botProfilePromise: ReturnType<BotProfileLoader> | null = null
     const loadBotProfile: BotProfileLoader = () =>
@@ -762,7 +747,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
           scope,
           resetBackoff: false,
           loadBotProfile,
-          prefetched: followPrefetched,
+          now,
+          prefetched: batched ?? undefined,
         }),
         changed && ownerUserId && wasRelevant
           ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
@@ -835,7 +821,8 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
         scope,
         resetBackoff: markFollowing && (!prevMark || !prevMark.following),
         loadBotProfile,
-        prefetched: followPrefetched,
+        now,
+        prefetched: batched ?? undefined,
       })
     const [peers, resolvedMark, follow, hydratedKnownBlockedBy, hydratedKnownHoldBy] = knownMark
       ? await Promise.all([

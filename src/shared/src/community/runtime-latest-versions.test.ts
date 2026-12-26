@@ -211,47 +211,66 @@ describe("getRuntimeLatestVersions", () => {
     expect(stored.expiresAt - nowMs).toBeLessThanOrEqual(60_000);
   });
 
+  function seedStaleKv(nowMs: number, versions: Record<string, string>) {
+    const mem = createMemoryKv();
+    const raw = JSON.stringify({
+      versions,
+      fetchedAt: new Date(nowMs - 3_600_000).toISOString(),
+      expiresAt: nowMs - 1_000,
+    });
+    mem.store.set(RUNTIME_LATEST_VERSIONS_KV_KEY, raw);
+    return { ...mem, raw };
+  }
+
+  function makeWaitUntil() {
+    const scheduled: Promise<unknown>[] = [];
+    const waitUntil = vi.fn((p: Promise<unknown>) => {
+      scheduled.push(p);
+    });
+    return { scheduled, waitUntil };
+  }
+
+  function makeClaudeFetch(
+    versions: { claude?: string; opencode?: string },
+    gate?: Promise<void>,
+  ) {
+    return vi.fn(async (input: string | URL | Request) => {
+      if (gate) await gate;
+      if (versions.claude && String(input).includes("claude-code")) {
+        return Response.json({ version: versions.claude });
+      }
+      if (versions.opencode && String(input).includes("opencode-ai")) {
+        return Response.json({ version: versions.opencode });
+      }
+      return new Response("err", { status: 503 });
+    }) as unknown as typeof fetch;
+  }
+
   it("returns stale CACHE_KV immediately, schedules waitUntil only on initiating request, and refreshes KV", async () => {
-    const { kv, store, putSpy } = createMemoryKv();
     const nowMs = Date.parse("2026-12-26T10:00:00.000Z");
-    store.set(
-      RUNTIME_LATEST_VERSIONS_KV_KEY,
-      JSON.stringify({
-        versions: { claude: "2.1.39", opencode: "2.0.29" },
-        fetchedAt: "2026-12-26T09:00:00.000Z",
-        expiresAt: nowMs - 60_000,
-      }),
-    );
+    const { kv, store, putSpy } = seedStaleKv(nowMs, { claude: "2.1.39", opencode: "2.0.29" });
     let releaseFetch!: () => void;
     const gate = new Promise<void>((resolve) => {
       releaseFetch = resolve;
     });
-    const fetchFn = vi.fn(async (input: string | URL | Request) => {
-      await gate;
-      if (String(input).includes("claude-code")) return Response.json({ version: "2.1.45" });
-      if (String(input).includes("opencode-ai")) return Response.json({ version: "2.0.35" });
-      return new Response("err", { status: 503 });
-    }) as unknown as typeof fetch;
+    const fetchFn = makeClaudeFetch({ claude: "2.1.45", opencode: "2.0.35" }, gate);
+    const wu1 = makeWaitUntil();
+    const wu2 = makeWaitUntil();
 
-    const scheduled1: Promise<unknown>[] = [];
-    const waitUntil1 = vi.fn((p: Promise<unknown>) => {
-      scheduled1.push(p);
-    });
-    const waitUntil2 = vi.fn();
-
-    const p1 = getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs, waitUntil: waitUntil1 });
-    const p2 = getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs, waitUntil: waitUntil2 });
-    const [r1, r2] = await Promise.all([p1, p2]);
+    const [r1, r2] = await Promise.all([
+      getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs, waitUntil: wu1.waitUntil }),
+      getRuntimeLatestVersions({ kv, fetchFn, now: () => nowMs, waitUntil: wu2.waitUntil }),
+    ]);
 
     expect(r1.versions.claude).toBe("2.1.39");
     expect(r2.versions.claude).toBe("2.1.39");
-    expect(waitUntil1).toHaveBeenCalledTimes(1);
-    expect(waitUntil2).not.toHaveBeenCalled();
+    expect(wu1.waitUntil).toHaveBeenCalledTimes(1);
+    expect(wu2.waitUntil).not.toHaveBeenCalled();
     expect(fetchFn).toHaveBeenCalledTimes(7);
     expect(putSpy).not.toHaveBeenCalled();
 
     releaseFetch();
-    await Promise.all(scheduled1);
+    await Promise.all(wu1.scheduled);
     expect(putSpy).toHaveBeenCalledTimes(1);
     const refreshed = JSON.parse(store.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!) as {
       versions: Record<string, string | null>;
@@ -261,67 +280,44 @@ describe("getRuntimeLatestVersions", () => {
   });
 
   it("isolates in-flight SWR state per KV instance via WeakMap", async () => {
-    const kvA = createMemoryKv();
-    const kvB = createMemoryKv();
     const nowMs = Date.parse("2026-12-26T10:30:00.000Z");
-    const stalePayload = JSON.stringify({
-      versions: { claude: "2.1.39" },
-      fetchedAt: "2026-12-26T09:30:00.000Z",
-      expiresAt: nowMs - 1_000,
-    });
-    kvA.store.set(RUNTIME_LATEST_VERSIONS_KV_KEY, stalePayload);
-    kvB.store.set(RUNTIME_LATEST_VERSIONS_KV_KEY, stalePayload);
-
+    const kvA = seedStaleKv(nowMs, { claude: "2.1.39" });
+    const kvB = seedStaleKv(nowMs, { claude: "2.1.39" });
     let releaseA!: () => void;
     const gateA = new Promise<void>((resolve) => {
       releaseA = resolve;
     });
-    const fetchA = vi.fn(async () => {
-      await gateA;
-      return new Response("err", { status: 503 });
-    }) as unknown as typeof fetch;
-    const fetchB = vi.fn(async (input: string | URL | Request) =>
-      String(input).includes("claude-code")
-        ? Response.json({ version: "2.1.60" })
-        : new Response("err", { status: 503 }),
-    ) as unknown as typeof fetch;
+    const wuA = makeWaitUntil();
+    const wuB = makeWaitUntil();
 
-    const scheduledA: Promise<unknown>[] = [];
-    const scheduledB: Promise<unknown>[] = [];
     await getRuntimeLatestVersions({
       kv: kvA.kv,
-      fetchFn: fetchA,
+      fetchFn: makeClaudeFetch({}, gateA),
       now: () => nowMs,
-      waitUntil: (p) => scheduledA.push(p),
+      waitUntil: wuA.waitUntil,
     });
     await getRuntimeLatestVersions({
       kv: kvB.kv,
-      fetchFn: fetchB,
+      fetchFn: makeClaudeFetch({ claude: "2.1.60" }),
       now: () => nowMs,
-      waitUntil: (p) => scheduledB.push(p),
+      waitUntil: wuB.waitUntil,
     });
 
-    expect(scheduledA).toHaveLength(1);
-    expect(scheduledB).toHaveLength(1);
-    await Promise.all(scheduledB);
+    expect(wuA.scheduled).toHaveLength(1);
+    expect(wuB.scheduled).toHaveLength(1);
+    await Promise.all(wuB.scheduled);
     expect(JSON.parse(kvB.store.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!).versions.claude).toBe("2.1.60");
     releaseA();
-    await Promise.all(scheduledA);
+    await Promise.all(wuA.scheduled);
   });
 
   it("still blocks on cold empty KV even when waitUntil is provided", async () => {
     const { kv } = createMemoryKv();
     const nowMs = Date.parse("2026-12-26T11:00:00.000Z");
-    const waitUntil = vi.fn();
-    const coldFetch = vi.fn(async (input: string | URL | Request) =>
-      String(input).includes("claude-code")
-        ? Response.json({ version: "2.1.50" })
-        : new Response("err", { status: 503 }),
-    ) as unknown as typeof fetch;
-
+    const { waitUntil } = makeWaitUntil();
     const coldRes = await getRuntimeLatestVersions({
       kv,
-      fetchFn: coldFetch,
+      fetchFn: makeClaudeFetch({ claude: "2.1.50" }),
       now: () => nowMs,
       waitUntil,
     });
@@ -330,42 +326,20 @@ describe("getRuntimeLatestVersions", () => {
   });
 
   it("preserves stale KV on background failure and enforces 60s cooldown against outage storms", async () => {
-    const { kv, store, putSpy } = createMemoryKv();
     const nowMs = Date.parse("2026-12-26T11:30:00.000Z");
-    store.set(
-      RUNTIME_LATEST_VERSIONS_KV_KEY,
-      JSON.stringify({
-        versions: { claude: "2.1.50" },
-        fetchedAt: "2026-12-26T10:30:00.000Z",
-        expiresAt: nowMs - 1_000,
-      }),
-    );
-    const scheduled: Promise<unknown>[] = [];
-    const waitUntil = vi.fn((p: Promise<unknown>) => {
-      scheduled.push(p);
-    });
+    const { kv, store, putSpy } = seedStaleKv(nowMs, { claude: "2.1.50" });
+    const { scheduled, waitUntil } = makeWaitUntil();
     const failingFetch = vi.fn(async () => {
       throw new Error("upstream down");
     }) as unknown as typeof fetch;
 
-    const first = await getRuntimeLatestVersions({
-      kv,
-      fetchFn: failingFetch,
-      now: () => nowMs,
-      waitUntil,
-    });
+    const first = await getRuntimeLatestVersions({ kv, fetchFn: failingFetch, now: () => nowMs, waitUntil });
     expect(first.versions.claude).toBe("2.1.50");
     await expect(Promise.all(scheduled)).resolves.toBeDefined();
     expect(putSpy).not.toHaveBeenCalled();
     expect(failingFetch).toHaveBeenCalledTimes(7);
 
-    // Within 60s cooldown, subsequent stale hits must not re-fire another 7-fetch storm
-    await getRuntimeLatestVersions({
-      kv,
-      fetchFn: failingFetch,
-      now: () => nowMs + 10_000,
-      waitUntil,
-    });
+    await getRuntimeLatestVersions({ kv, fetchFn: failingFetch, now: () => nowMs + 10_000, waitUntil });
     expect(waitUntil).toHaveBeenCalledTimes(1);
     expect(failingFetch).toHaveBeenCalledTimes(7);
     expect(JSON.parse(store.get(RUNTIME_LATEST_VERSIONS_KV_KEY)!).versions.claude).toBe("2.1.50");
@@ -373,37 +347,16 @@ describe("getRuntimeLatestVersions", () => {
 
   it("serves isolate-retained fresh entry when KV edge cache still returns stale value", async () => {
     const nowMs = Date.parse("2026-12-26T12:00:00.000Z");
-    const staleRaw = JSON.stringify({
-      versions: { claude: "2.1.39" },
-      fetchedAt: "2026-12-26T11:00:00.000Z",
-      expiresAt: nowMs - 1_000,
-    });
-    const putSpy = vi.fn(async () => undefined);
-    const edgeStaleKv: RuntimeVersionKvCache = {
-      get: vi.fn(async () => staleRaw),
-      put: putSpy,
-    };
-    const fetchFn = vi.fn(async (input: string | URL | Request) =>
-      String(input).includes("claude-code")
-        ? Response.json({ version: "2.1.55" })
-        : new Response("err", { status: 503 }),
-    ) as unknown as typeof fetch;
-    const scheduled: Promise<unknown>[] = [];
-    const waitUntil = vi.fn((p: Promise<unknown>) => {
-      scheduled.push(p);
-    });
+    const { kv, raw, putSpy } = seedStaleKv(nowMs, { claude: "2.1.39" });
+    const edgeStaleKv: RuntimeVersionKvCache = { get: vi.fn(async () => raw), put: kv.put };
+    const fetchFn = makeClaudeFetch({ claude: "2.1.55" });
+    const { scheduled, waitUntil } = makeWaitUntil();
 
-    const first = await getRuntimeLatestVersions({
-      kv: edgeStaleKv,
-      fetchFn,
-      now: () => nowMs,
-      waitUntil,
-    });
+    const first = await getRuntimeLatestVersions({ kv: edgeStaleKv, fetchFn, now: () => nowMs, waitUntil });
     expect(first.versions.claude).toBe("2.1.39");
     await Promise.all(scheduled);
     expect(putSpy).toHaveBeenCalledTimes(1);
 
-    // 10s later, KV edge still serves staleRaw, but isolate retains the fresh entry without re-fetching
     const second = await getRuntimeLatestVersions({
       kv: edgeStaleKv,
       fetchFn,

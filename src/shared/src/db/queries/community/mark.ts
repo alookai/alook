@@ -1,10 +1,16 @@
 import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { communityMessageMark, communityMessage, communityChannel, communityFriendship, communityServerMember } from "../../community-schema";
+import {
+  communityBotChannelFollow,
+  communityMessageMark,
+  communityMessage,
+  communityChannel,
+  communityFriendship,
+  communityServerMember,
+} from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
-import { buildHasBotChannelFollowQuery, buildSetBotChannelFollowStatement } from "./bot-follow";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
@@ -47,7 +53,7 @@ export function serializeBlockedByIds(ids: readonly string[] | null | undefined)
   return clean.length > 0 ? JSON.stringify(clean) : null;
 }
 
-export type MarkMessageInput = {
+type MarkMessageInput = {
   userId: string;
   channelId: string;
   messageId: string;
@@ -59,6 +65,17 @@ export type MarkMessageInput = {
   holdBy?: readonly string[] | null;
   updatedAt?: string;
 };
+
+export const MESSAGE_MARK_COLUMNS = {
+  id: communityMessageMark.id,
+  note: communityMessageMark.note,
+  following: communityMessageMark.following,
+  blocked: communityMessageMark.blocked,
+  blockedBy: communityMessageMark.blockedBy,
+  hold: communityMessageMark.hold,
+  holdBy: communityMessageMark.holdBy,
+  updatedAt: communityMessageMark.updatedAt,
+} as const;
 
 export interface MessageMarkRow {
   id: string;
@@ -93,7 +110,7 @@ export function mapMessageMarkRow(mark: {
   };
 }
 
-const markBatchBuilders = {
+const markMessageBatch = {
   markMessage(db: Database, data: MarkMessageInput) {
     const updatedAt = data.updatedAt ?? new Date().toISOString();
     const followingVal = data.following === undefined ? undefined : (data.following ? 1 : 0);
@@ -179,96 +196,10 @@ const markBatchBuilders = {
       })
       .returning();
   },
-  unmarkMessage(db: Database, data: { userId: string; messageId: string }) {
-    return db
-      .delete(communityMessageMark)
-      .where(
-        and(
-          eq(communityMessageMark.userId, data.userId),
-          eq(communityMessageMark.messageId, data.messageId),
-        ),
-      )
-      .returning();
-  },
-  listOtherBotMarks(db: Database, viewerId: string, ids: string[]) {
-    const channel = {
-      id: communityChannel.id,
-      type: communityChannel.type,
-      serverId: communityChannel.serverId,
-      parentChannelId: communityChannel.parentChannelId,
-      creatorId: communityChannel.creatorId,
-    };
-    const ownerMember = alias(communityServerMember, "mark_bot_owner_member");
-    const viewerUser = alias(user, "mark_viewer_user");
-    const friendFwd = alias(communityFriendship, "mark_friend_fwd");
-    const friendRev = alias(communityFriendship, "mark_friend_rev");
-    return db
-      .select({
-        messageId: communityMessageMark.messageId,
-        name: user.name,
-        discriminator: user.discriminator,
-        note: communityMessageMark.note,
-        blocked: communityMessageMark.blocked,
-        blockedBy: communityMessageMark.blockedBy,
-        hold: communityMessageMark.hold,
-        holdBy: communityMessageMark.holdBy,
-        updatedAt: communityMessageMark.updatedAt,
-        botOwnerUserId: user.ownerUserId,
-        viewerOwnerUserId: sql<string | null>`${viewerUser.ownerUserId}`.as("viewer_owner_user_id"),
-        serverId: communityChannel.serverId,
-        ownerHideMyBots: ownerMember.hideMyBots,
-        friendFwdId: sql<string | null>`${friendFwd.id}`.as("mark_friend_fwd_id"),
-        friendRevId: sql<string | null>`${friendRev.id}`.as("mark_friend_rev_id"),
-      })
-      .from(communityMessageMark)
-      .crossJoin(user)
-      .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
-      .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-      .leftJoin(viewerUser, eq(viewerUser.id, viewerId))
-      .leftJoin(
-        ownerMember,
-        and(
-          eq(ownerMember.serverId, communityChannel.serverId),
-          eq(ownerMember.userId, user.ownerUserId),
-        ),
-      )
-      .leftJoin(
-        friendFwd,
-        and(
-          eq(friendFwd.addresseeId, user.id),
-          eq(friendFwd.status, "accepted"),
-          sql`+${friendFwd.requesterId} = ${viewerId}`,
-        ),
-      )
-      .leftJoin(
-        friendRev,
-        and(
-          eq(friendRev.requesterId, user.id),
-          eq(friendRev.status, "accepted"),
-          sql`+${friendRev.addresseeId} = ${viewerId}`,
-        ),
-      )
-      .where(
-        and(
-          inArray(communityMessageMark.messageId, ids),
-          eq(user.id, communityMessageMark.userId),
-          ne(user.id, viewerId),
-          eq(user.isBot, true),
-          isNull(user.deletedAt),
-          channelReadableSql(viewerId, channel),
-          channelReadableSql(user.id, channel),
-          or(
-            ne(communityChannel.type, "dm"),
-            dmPeerReadableSql(db, viewerId, communityChannel.id),
-          ),
-        ),
-      )
-      .orderBy(asc(user.id));
-  },
 };
 
 export async function markMessage(db: Database, data: MarkMessageInput) {
-  const [changed] = await markBatchBuilders.markMessage(db, data);
+  const [changed] = await markMessageBatch.markMessage(db, data);
   return changed ?? null;
 }
 
@@ -278,16 +209,7 @@ export async function getMessageMark(
   messageId: string,
 ): Promise<MessageMarkRow | null> {
   const [mark] = await db
-    .select({
-      id: communityMessageMark.id,
-      note: communityMessageMark.note,
-      following: communityMessageMark.following,
-      blocked: communityMessageMark.blocked,
-      blockedBy: communityMessageMark.blockedBy,
-      hold: communityMessageMark.hold,
-      holdBy: communityMessageMark.holdBy,
-      updatedAt: communityMessageMark.updatedAt,
-    })
+    .select(MESSAGE_MARK_COLUMNS)
     .from(communityMessageMark)
     .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.messageId, messageId)))
     .limit(1);
@@ -305,14 +227,7 @@ export async function getMessageMarkWithBlockedByHandles(
 ) {
   const [mark] = await db
     .select({
-      id: communityMessageMark.id,
-      note: communityMessageMark.note,
-      following: communityMessageMark.following,
-      blocked: communityMessageMark.blocked,
-      blockedBy: communityMessageMark.blockedBy,
-      hold: communityMessageMark.hold,
-      holdBy: communityMessageMark.holdBy,
-      updatedAt: communityMessageMark.updatedAt,
+      ...MESSAGE_MARK_COLUMNS,
       actorHandlesJson: sql<string | null>`(
         SELECT json_group_array('@' || u.name || '#' || u.discriminator)
         FROM json_each(
@@ -335,20 +250,14 @@ export async function getMessageMarkWithBlockedByHandles(
     .where(and(eq(communityMessageMark.userId, userId), eq(communityMessageMark.messageId, messageId)))
     .limit(1);
   if (!mark) return null;
-  const blocked = mark.blocked !== 0;
-  const hold = !blocked && mark.hold !== 0;
-  const hydratedHandles = blocked || hold ? parseBlockedByIds(mark.actorHandlesJson) : [];
+  const mapped = mapMessageMarkRow(mark);
+  const hold = !mapped.blocked && mapped.hold;
+  const hydratedHandles = mapped.blocked || hold ? parseBlockedByIds(mark.actorHandlesJson) : [];
   return {
-    id: mark.id,
-    note: mark.note,
-    following: mark.following !== 0,
-    blocked,
-    blockedBy: parseBlockedByIds(mark.blockedBy),
-    blockedByHandles: blocked ? hydratedHandles : [],
+    ...mapped,
+    blockedByHandles: mapped.blocked ? hydratedHandles : [],
     hold,
-    holdBy: parseBlockedByIds(mark.holdBy),
     holdByHandles: hold ? hydratedHandles : [],
-    updatedAt: mark.updatedAt,
   };
 }
 
@@ -466,11 +375,23 @@ export async function unfollowMarksForUserInChannels(
   }
 }
 
+function buildUnmarkMessageStatement(db: Database, data: { userId: string; messageId: string }) {
+  return db
+    .delete(communityMessageMark)
+    .where(
+      and(
+        eq(communityMessageMark.userId, data.userId),
+        eq(communityMessageMark.messageId, data.messageId),
+      ),
+    )
+    .returning();
+}
+
 // Self-scoped: only the marking user's own row is deletable. A DELETE targeting
 // someone else's mark on the same message matches 0 rows (no-op) — never touches
 // another user's mark.
 export async function unmarkMessage(db: Database, data: { userId: string; messageId: string }) {
-  const [deleted] = await markBatchBuilders.unmarkMessage(db, data);
+  const [deleted] = await buildUnmarkMessageStatement(db, data);
   return deleted ?? null;
 }
 
@@ -668,7 +589,85 @@ export async function countMarksForUser(
   return counts.reduce((total, count) => total + count, 0);
 }
 
-type RawOtherBotMarkRow = Awaited<ReturnType<typeof markBatchBuilders.listOtherBotMarks>>[number];
+const otherBotMarksBatch = {
+  listOtherBotMarks(db: Database, viewerId: string, ids: string[]) {
+    const channel = {
+      id: communityChannel.id,
+      type: communityChannel.type,
+      serverId: communityChannel.serverId,
+      parentChannelId: communityChannel.parentChannelId,
+      creatorId: communityChannel.creatorId,
+    };
+    const ownerMember = alias(communityServerMember, "mark_bot_owner_member");
+    const viewerUser = alias(user, "mark_viewer_user");
+    const friendFwd = alias(communityFriendship, "mark_friend_fwd");
+    const friendRev = alias(communityFriendship, "mark_friend_rev");
+    return db
+      .select({
+        messageId: communityMessageMark.messageId,
+        name: user.name,
+        discriminator: user.discriminator,
+        note: communityMessageMark.note,
+        blocked: communityMessageMark.blocked,
+        blockedBy: communityMessageMark.blockedBy,
+        hold: communityMessageMark.hold,
+        holdBy: communityMessageMark.holdBy,
+        updatedAt: communityMessageMark.updatedAt,
+        botOwnerUserId: user.ownerUserId,
+        viewerOwnerUserId: sql<string | null>`${viewerUser.ownerUserId}`.as("viewer_owner_user_id"),
+        serverId: communityChannel.serverId,
+        ownerHideMyBots: ownerMember.hideMyBots,
+        friendFwdId: sql<string | null>`${friendFwd.id}`.as("mark_friend_fwd_id"),
+        friendRevId: sql<string | null>`${friendRev.id}`.as("mark_friend_rev_id"),
+      })
+      .from(communityMessageMark)
+      .crossJoin(user)
+      .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+      .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+      .leftJoin(viewerUser, eq(viewerUser.id, viewerId))
+      .leftJoin(
+        ownerMember,
+        and(
+          eq(ownerMember.serverId, communityChannel.serverId),
+          eq(ownerMember.userId, user.ownerUserId),
+        ),
+      )
+      .leftJoin(
+        friendFwd,
+        and(
+          eq(friendFwd.addresseeId, user.id),
+          eq(friendFwd.status, "accepted"),
+          sql`+${friendFwd.requesterId} = ${viewerId}`,
+        ),
+      )
+      .leftJoin(
+        friendRev,
+        and(
+          eq(friendRev.requesterId, user.id),
+          eq(friendRev.status, "accepted"),
+          sql`+${friendRev.addresseeId} = ${viewerId}`,
+        ),
+      )
+      .where(
+        and(
+          inArray(communityMessageMark.messageId, ids),
+          eq(user.id, communityMessageMark.userId),
+          ne(user.id, viewerId),
+          eq(user.isBot, true),
+          isNull(user.deletedAt),
+          channelReadableSql(viewerId, channel),
+          channelReadableSql(user.id, channel),
+          or(
+            ne(communityChannel.type, "dm"),
+            dmPeerReadableSql(db, viewerId, communityChannel.id),
+          ),
+        ),
+      )
+      .orderBy(asc(user.id));
+  },
+};
+
+type RawOtherBotMarkRow = Awaited<ReturnType<typeof otherBotMarksBatch.listOtherBotMarks>>[number];
 
 async function hydrateOtherBotMarksRows(
   db: Database,
@@ -749,7 +748,7 @@ export async function listOtherBotMarks(
   if (uniqueIds.length === 0) return new Map();
   const rows: RawOtherBotMarkRow[] = [];
   for (const ids of chunk(uniqueIds, maxInParams(20))) {
-    rows.push(...(await markBatchBuilders.listOtherBotMarks(db, viewerId, ids)));
+    rows.push(...(await otherBotMarksBatch.listOtherBotMarks(db, viewerId, ids)));
   }
   return hydrateOtherBotMarksRows(db, viewerId, rows);
 }
@@ -761,23 +760,29 @@ export async function executeBatchedMarkMutation(
     messageId: string;
     scope: {
       channelId: string;
-      serverId: string | null;
       forumOpenerMessageId: string | null;
     };
-    now: string;
     markInput?: MarkMessageInput;
-    speculateFollowSet?: boolean;
   },
 ) {
   const plan = createBatchPlan();
-  const { botId, messageId, scope, now, markInput } = args;
+  const { botId, messageId, scope, markInput } = args;
   const writeSlot = plan.add(
     markInput
-      ? markBatchBuilders.markMessage(db, { ...markInput, updatedAt: now })
-      : markBatchBuilders.unmarkMessage(db, { userId: botId, messageId }),
+      ? markMessageBatch.markMessage(db, markInput)
+      : buildUnmarkMessageStatement(db, { userId: botId, messageId }),
   );
   const wasFollowSlot = plan.add(
-    buildHasBotChannelFollowQuery(db, { botId, channelId: scope.channelId }),
+    db
+      .select({ channelId: communityBotChannelFollow.channelId })
+      .from(communityBotChannelFollow)
+      .where(
+        and(
+          eq(communityBotChannelFollow.botId, botId),
+          eq(communityBotChannelFollow.channelId, scope.channelId),
+        ),
+      )
+      .limit(1),
   );
   const followQueries = buildFollowingMarksInChannelQueries(db, {
     userId: botId,
@@ -792,26 +797,14 @@ export async function executeBatchedMarkMutation(
   );
   const peersSlot = plan.addIf(
     Boolean(markInput),
-    () => markBatchBuilders.listOtherBotMarks(db, botId, [messageId]),
+    () => otherBotMarksBatch.listOtherBotMarks(db, botId, [messageId]),
     [],
   );
-  const followSetWritten = Boolean(markInput && args.speculateFollowSet);
-  if (followSetWritten) {
-    plan.add(
-      buildSetBotChannelFollowStatement(db, {
-        botId,
-        channelId: scope.channelId,
-        serverId: scope.serverId,
-        now,
-      }),
-    );
-  }
   const results = await plan.execute(db);
   const peerRows = results.get(peersSlot);
   return {
     changedRow: results.get(writeSlot)[0] ?? null,
     wasFollowing: results.get(wasFollowSlot).length > 0,
-    followSetWritten,
     activeMarks: mergeFollowingMarkRows(
       results.get(channelMarksSlot),
       results.get(openerMarksSlot),

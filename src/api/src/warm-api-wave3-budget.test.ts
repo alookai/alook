@@ -627,23 +627,41 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
   })
 
+  const mutateMark = (extra: Record<string, unknown> = {}, method: "PUT" | "DELETE" = "PUT") =>
+    botJson(
+      "/api/community/messages/resolve/properties",
+      { channel: "/studio#0042/general", seq: 2, property: { type: "mark", value: true, ...extra } },
+      undefined,
+      method,
+    )
+
+  const countTaskEvents = (messageId: string) =>
+    (
+      sqlite
+        .prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = ?")
+        .get(messageId) as { c: number }
+    ).c
+
+  const countChannelFollows = (channelId: string) =>
+    (
+      sqlite
+        .prepare("SELECT COUNT(*) AS c FROM community_bot_channel_follow WHERE channel_id = ?")
+        .get(channelId) as { c: number }
+    ).c
+
   it("3C: PUT & DELETE /messages/resolve/properties drop redundant channel reads & post-write getMessageMark", async () => {
     slowDoGate = createDeferred()
 
-    const putRes = await botJson(
-      "/api/community/messages/resolve/properties",
-      {
-        channel: "/studio#0042/general",
-        seq: 2,
-        property: { type: "mark", value: true, note: "wave3-check", follow: true },
-      },
-      undefined,
-      "PUT",
-    )
+    const putRes = await mutateMark({ note: "wave3-check", follow: true })
     expect(putRes.status).toBe(200)
     expect(wsDoCompleted).toBe(0)
     expect(waitUntilMock).toHaveBeenCalled()
-    const putBody = (await putRes.json()) as { type: string; following: boolean; changed: boolean; updatedAt: string | null }
+    const putBody = (await putRes.json()) as {
+      type: string
+      following: boolean
+      changed: boolean
+      updatedAt: string | null
+    }
     expect(putBody.type).toBe("mark")
     expect(putBody.following).toBe(true)
     expect(putBody.changed).toBe(true)
@@ -657,62 +675,34 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     await flushWaitUntil()
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
 
-    const countTaskEvents = (messageId: string) =>
-      (
-        sqlite
-          .prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = ?")
-          .get(messageId) as { c: number }
-      ).c
-    const countChannelFollows = (channelId: string) =>
-      (
-        sqlite
-          .prepare("SELECT COUNT(*) AS c FROM community_bot_channel_follow WHERE channel_id = ?")
-          .get(channelId) as { c: number }
-      ).c
-
     // Idempotent repeat stays <=5 waves, returns changed=false, and writes 0 duplicate task events
     const taskCountBeforeRepeat = countTaskEvents("msg-2")
     expect(taskCountBeforeRepeat).toBeGreaterThanOrEqual(1)
     budgeted.reset()
-    const repeatRes = await botJson(
-      "/api/community/messages/resolve/properties",
-      {
-        channel: "/studio#0042/general",
-        seq: 2,
-        property: { type: "mark", value: true, note: "wave3-check", follow: true },
-      },
-      undefined,
-      "PUT",
-    )
+    const repeatRes = await mutateMark({ note: "wave3-check", follow: true })
     expect(repeatRes.status).toBe(200)
     expect(((await repeatRes.json()) as { changed: boolean }).changed).toBe(false)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(5)
     expect(countTaskEvents("msg-2")).toBe(taskCountBeforeRepeat)
     await flushWaitUntil()
 
-    // P1-1 regression: concurrent identical PUTs with a new note write exactly 1 task event (0 duplicates)
-    const taskCountBeforeConcurrent = countTaskEvents("msg-2")
+    budgeted.reset()
+    const delRes = await mutateMark({}, "DELETE")
+    expect(delRes.status).toBe(200)
+    // 5 sync HTTP waves (auth + resolve + msg + unmark batch + parallel follow/done) + 1 waitUntil read
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+    expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(1)
+    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
+    await flushWaitUntil()
+  })
+
+  it("3C: concurrent identical PUT /messages/resolve/properties writes 0 duplicate task events", async () => {
+    expect((await mutateMark({ note: "seed-concurrent" })).status).toBe(200)
+    await flushWaitUntil()
+    const taskCountBefore = countTaskEvents("msg-2")
     const [dupA, dupB] = await Promise.all([
-      botJson(
-        "/api/community/messages/resolve/properties",
-        {
-          channel: "/studio#0042/general",
-          seq: 2,
-          property: { type: "mark", value: true, note: "concurrent-note" },
-        },
-        undefined,
-        "PUT",
-      ),
-      botJson(
-        "/api/community/messages/resolve/properties",
-        {
-          channel: "/studio#0042/general",
-          seq: 2,
-          property: { type: "mark", value: true, note: "concurrent-note" },
-        },
-        undefined,
-        "PUT",
-      ),
+      mutateMark({ note: "concurrent-note" }),
+      mutateMark({ note: "concurrent-note" }),
     ])
     expect(dupA.status).toBe(200)
     expect(dupB.status).toBe(200)
@@ -721,10 +711,15 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       ((await dupB.json()) as { changed: boolean }).changed,
     ]
     expect(dupChanged.filter(Boolean)).toHaveLength(1)
-    expect(countTaskEvents("msg-2")).toBe(taskCountBeforeConcurrent + 1)
+    expect(countTaskEvents("msg-2")).toBe(taskCountBefore + 1)
     await flushWaitUntil()
+    expect((await mutateMark({}, "DELETE")).status).toBe(200)
+    await flushWaitUntil()
+  })
 
-    // P0-1 regression: concurrent hold/clear + note-only PUT must never leave a phantom channel follow row
+  it("3C: concurrent hold/clear + note-only PUT leaves 0 phantom channel follow rows", async () => {
+    expect((await mutateMark({ note: "before-race" })).status).toBe(200)
+    await flushWaitUntil()
     const origGetId = queries.communityMessage.getMessageIdentityByChannelAndSeq
     const spyRace = vi
       .spyOn(queries.communityMessage, "getMessageIdentityByChannelAndSeq")
@@ -741,16 +736,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         return identity
       })
     try {
-      const raceRes = await botJson(
-        "/api/community/messages/resolve/properties",
-        {
-          channel: "/studio#0042/general",
-          seq: 2,
-          property: { type: "mark", value: true, note: "race-after-hold" },
-        },
-        undefined,
-        "PUT",
-      )
+      const raceRes = await mutateMark({ note: "race-after-hold" })
       expect(raceRes.status).toBe(200)
       expect(spyRace).toHaveBeenCalledTimes(1)
       const raceBody = (await raceRes.json()) as { following: boolean; follow: { state: string } }
@@ -761,25 +747,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     } finally {
       spyRace.mockRestore()
       sqlite.prepare("UPDATE community_message_mark SET following = 1, hold = 0 WHERE id = 'mk-main-1'").run()
+      await mutateMark({}, "DELETE")
+      await flushWaitUntil()
     }
-
-    budgeted.reset()
-    const delRes = await botJson(
-      "/api/community/messages/resolve/properties",
-      {
-        channel: "/studio#0042/general",
-        seq: 2,
-        property: { type: "mark", value: true },
-      },
-      undefined,
-      "DELETE",
-    )
-    expect(delRes.status).toBe(200)
-    // 5 sync HTTP waves (auth + resolve + msg + unmark batch + parallel follow/done) + 1 waitUntil read
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
-    expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(1)
-    expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
-    await flushWaitUntil()
   })
 
   it("3C: GET /channel-ref reuses batched resolver (2 waves after auth) and preserves 400/403/404 parity", async () => {
