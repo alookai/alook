@@ -255,18 +255,72 @@ describe("viewer-centric message chain folding", () => {
     })
     expect(crossDayItems.some((i) => i.kind === "message_chain_fold")).toBe(false)
 
-    // Same-day newDividerBefore does NOT split a reply chain; the fold pill and latest reply land below the New divider.
+    // Cross-day boundary with newDividerBefore: Day 2 unread STILL stays partitioned by date divider.
+    const crossDayUnread = flattenMessageItems(
+      crossDay,
+      "cd-3",
+      false,
+      false,
+      false,
+      VIEWER_ID,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      { enabled: true, viewerUserId: VIEWER_ID },
+    )
+    expect(crossDayUnread.some((i) => i.kind === "message_chain_fold")).toBe(false)
+
+    // Same-day newDividerBefore does NOT split a reply chain; fold pill and latest reply land below New.
     const crossUnread: Msg[] = [
       msg({ id: "cu-root", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
-      msg({ id: "cu-1", seq: 2, authorId: "member-a", replyTo: { id: "cu-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
-      msg({ id: "cu-2", seq: 3, authorId: "member-b", replyTo: { id: "cu-1", authorId: "member-a", authorName: "Alex", text: "cu-1" }, createdAt: atSec(20) }),
-      msg({ id: "cu-other", seq: 4, authorId: "member-d", authorName: "Taylor", content: "Unread starts here", createdAt: atSec(30) }),
-      msg({ id: "cu-3", seq: 5, authorId: "member-a", replyTo: { id: "cu-2", authorId: "member-b", authorName: "Sam", text: "cu-2" }, createdAt: atSec(40) }),
+      msg({
+        id: "cu-1",
+        seq: 2,
+        authorId: "member-a",
+        replyTo: { id: "cu-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" },
+        createdAt: atSec(10),
+      }),
+      msg({
+        id: "cu-2",
+        seq: 3,
+        authorId: "member-b",
+        replyTo: { id: "cu-1", authorId: "member-a", authorName: "Alex", text: "cu-1" },
+        createdAt: atSec(20),
+      }),
+      msg({
+        id: "cu-other",
+        seq: 4,
+        authorId: "member-d",
+        authorName: "Taylor",
+        content: "Unread starts here",
+        createdAt: atSec(30),
+      }),
+      msg({
+        id: "cu-3",
+        seq: 5,
+        authorId: "member-a",
+        replyTo: { id: "cu-2", authorId: "member-b", authorName: "Sam", text: "cu-2" },
+        createdAt: atSec(40),
+      }),
     ]
-    const crossUnreadItems = flattenMessageItems(crossUnread, "cu-other", false, false, false, VIEWER_ID, undefined, undefined, false, undefined, undefined, false, {
-      enabled: true,
-      viewerUserId: VIEWER_ID,
-    })
+    const crossUnreadItems = flattenMessageItems(
+      crossUnread,
+      "cu-other",
+      false,
+      false,
+      false,
+      VIEWER_ID,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      { enabled: true, viewerUserId: VIEWER_ID },
+    )
     assertMonotonicOrder(crossUnread, crossUnreadItems)
     const cuDividerIdx = crossUnreadItems.findIndex((i) => i.kind === "divider" && i.newDivider)
     const cuFoldIdx = crossUnreadItems.findIndex((i) => i.kind === "message_chain_fold")
@@ -280,17 +334,109 @@ describe("viewer-centric message chain folding", () => {
       hiddenMessageIds: ["cu-1", "cu-2"],
     })
 
-    // First unread message inside the reply chain itself (newDividerBefore === first reply) also folds cleanly under New.
+    // Expanding a cross-unread fold preserves monotonic order and shows all steps.
+    const crossUnreadExpanded = flattenMessageItems(
+      crossUnread,
+      "cu-other",
+      false,
+      false,
+      false,
+      VIEWER_ID,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      { enabled: true, viewerUserId: VIEWER_ID, expandedGroups: new Set(["cu-1"]) },
+    )
+    expect(crossUnreadExpanded.find((i) => i.kind === "message_chain_fold")).toMatchObject({
+      groupId: "cu-1",
+      expanded: true,
+    })
+    expect(crossUnreadExpanded.filter((i) => i.kind === "message").map((i) => i.m.id)).toEqual([
+      "cu-root",
+      "cu-other",
+      "cu-1",
+      "cu-2",
+      "cu-3",
+    ])
+
+    // Case C: when folding empties read messages between DateDivider and NewDivider, merge them into one divider.
+    const mergedDividerChain: Msg[] = [
+      msg({
+        id: "md-root",
+        seq: 1,
+        authorId: VIEWER_ID,
+        authorName: "Viewer",
+        content: "Earlier day root",
+        createdAt: "2026-12-21T10:00:00.000Z",
+      }),
+      msg({
+        id: "md-1",
+        seq: 2,
+        authorId: "member-a",
+        replyTo: { id: "md-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Earlier day root" },
+        createdAt: "2026-12-22T10:00:10.000Z",
+      }),
+      msg({
+        id: "md-2",
+        seq: 3,
+        authorId: "member-a",
+        replyTo: { id: "md-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Earlier day root" },
+        createdAt: "2026-12-22T10:00:20.000Z",
+      }),
+      msg({
+        id: "md-3",
+        seq: 4,
+        authorId: "member-a",
+        replyTo: { id: "md-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Earlier day root" },
+        createdAt: "2026-12-22T10:00:30.000Z",
+      }),
+    ]
+    const mergedDividerItems = flattenMessageItems(
+      mergedDividerChain,
+      "md-2",
+      false,
+      false,
+      false,
+      VIEWER_ID,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      { enabled: true, viewerUserId: VIEWER_ID },
+    )
+    const day2Dividers = mergedDividerItems.filter((i) => i.kind === "divider" && i.messageId !== "md-root")
+    expect(day2Dividers).toHaveLength(1)
+    expect(day2Dividers[0]).toMatchObject({ kind: "divider", newDivider: true })
+    expect(day2Dividers[0]?.kind === "divider" && Boolean(day2Dividers[0].dateLabel)).toBe(true)
+
+    // First unread message inside the reply chain (newDividerBefore === first reply) folds cleanly under New.
+    const unreadRootReply = { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }
     const unreadStartsInChain: Msg[] = [
       msg({ id: "uc-root", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
-      msg({ id: "uc-1", seq: 2, authorId: "member-a", replyTo: { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
-      msg({ id: "uc-2", seq: 3, authorId: "member-a", replyTo: { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(20) }),
-      msg({ id: "uc-3", seq: 4, authorId: "member-a", replyTo: { id: "uc-root", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(30) }),
+      msg({ id: "uc-1", seq: 2, authorId: "member-a", replyTo: unreadRootReply, createdAt: atSec(10) }),
+      msg({ id: "uc-2", seq: 3, authorId: "member-a", replyTo: unreadRootReply, createdAt: atSec(20) }),
+      msg({ id: "uc-3", seq: 4, authorId: "member-a", replyTo: unreadRootReply, createdAt: atSec(30) }),
     ]
-    const ucItems = flattenMessageItems(unreadStartsInChain, "uc-1", false, false, false, VIEWER_ID, undefined, undefined, false, undefined, undefined, false, {
-      enabled: true,
-      viewerUserId: VIEWER_ID,
-    })
+    const ucItems = flattenMessageItems(
+      unreadStartsInChain,
+      "uc-1",
+      false,
+      false,
+      false,
+      VIEWER_ID,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      { enabled: true, viewerUserId: VIEWER_ID },
+    )
     assertMonotonicOrder(unreadStartsInChain, ucItems)
     const ucDividerIdx = ucItems.findIndex((i) => i.kind === "divider" && i.newDivider)
     const ucFoldIdx = ucItems.findIndex((i) => i.kind === "message_chain_fold")
@@ -465,7 +611,12 @@ describe("viewer-centric message chain folding", () => {
       hiddenMessageIds: ["er-1", "er-2"],
     })
 
-    const foldableRichMiddleVariants: Array<{ label: string; override: Partial<Msg>; pinnedOrTaskId?: string; newDivider?: boolean }> = [
+    const foldableRichMiddleVariants: Array<{
+      label: string
+      override: Partial<Msg>
+      pinnedOrTaskId?: string
+      newDivider?: boolean
+    }> = [
       { label: "attachments", override: { attachments: [{ kind: "file", name: "report.md", url: "/report.md", size: "1 KB" }] } },
       { label: "image attachments", override: { attachments: [{ kind: "image", name: "shot.png", url: "/shot.png" }] } },
       { label: "pages", override: { pages: [{ id: "pg-1", title: "Spec", kind: "doc", url: "/p/1" }] as unknown as Msg["pages"] } },
@@ -474,13 +625,15 @@ describe("viewer-centric message chain folding", () => {
       { label: "newDivider", override: {}, newDivider: true },
     ]
 
+    const rootReply = { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }
     for (const variant of foldableRichMiddleVariants) {
       const chain: Msg[] = [
         msg({ id: "m0", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
-        msg({ id: "m1", seq: 2, authorId: "member-a", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
-        msg({ id: "m2", seq: 3, authorId: "member-b", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(20), ...variant.override }),
-        msg({ id: "m3", seq: 4, authorId: "member-a", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(30) }),
+        msg({ id: "m1", seq: 2, authorId: "member-a", replyTo: rootReply, createdAt: atSec(10) }),
+        msg({ id: "m2", seq: 3, authorId: "member-b", replyTo: rootReply, createdAt: atSec(20), ...variant.override }),
+        msg({ id: "m3", seq: 4, authorId: "member-a", replyTo: rootReply, createdAt: atSec(30) }),
       ]
+      const pinnedOrTask = variant.pinnedOrTaskId ? new Set([variant.pinnedOrTaskId]) : undefined
       const items = flattenMessageItems(
         chain,
         variant.newDivider ? "m2" : undefined,
@@ -492,17 +645,18 @@ describe("viewer-centric message chain folding", () => {
         undefined,
         false,
         undefined,
-        variant.pinnedOrTaskId ? new Set([variant.pinnedOrTaskId]) : undefined,
+        pinnedOrTask,
         false,
         { enabled: true, viewerUserId: VIEWER_ID },
-        variant.pinnedOrTaskId ? new Set([variant.pinnedOrTaskId]) : undefined,
+        pinnedOrTask,
       )
       expect(items.find((i) => i.kind === "message_chain_fold"), `foldable variant: ${variant.label}`).toMatchObject({
         groupId: "m1",
         count: 2,
         hiddenMessageIds: ["m1", "m2"],
       })
-      expect(items.filter((i) => i.kind === "message").map((i) => i.m.id), `visible ids for ${variant.label}`).toEqual(["m0", "m3"])
+      const visibleIds = items.filter((i) => i.kind === "message").map((i) => i.m.id)
+      expect(visibleIds, `visible ids for ${variant.label}`).toEqual(["m0", "m3"])
     }
 
     const protectedMiddleVariants: Array<{ label: string; override: Partial<Msg>; unfoldable?: boolean }> = [
@@ -519,10 +673,28 @@ describe("viewer-centric message chain folding", () => {
     for (const variant of protectedMiddleVariants) {
       const chain: Msg[] = [
         msg({ id: "m0", seq: 1, authorId: VIEWER_ID, authorName: "Viewer", content: "Root", createdAt: atSec(0) }),
-        msg({ id: "m1", seq: 2, authorId: "member-a", replyTo: { id: "m0", authorId: VIEWER_ID, authorName: "Viewer", text: "Root" }, createdAt: atSec(10) }),
-        msg({ id: "m2", seq: 3, authorId: "member-b", replyTo: { id: "m1", authorId: "member-a", authorName: "Alex", text: "m1" }, createdAt: atSec(20), ...variant.override }),
-        msg({ id: "m3", seq: 4, authorId: "member-a", replyTo: { id: "m2", authorId: "member-b", authorName: "Sam", text: "m2" }, createdAt: atSec(30) }),
+        msg({ id: "m1", seq: 2, authorId: "member-a", replyTo: rootReply, createdAt: atSec(10) }),
+        msg({
+          id: "m2",
+          seq: 3,
+          authorId: "member-b",
+          replyTo: { id: "m1", authorId: "member-a", authorName: "Alex", text: "m1" },
+          createdAt: atSec(20),
+          ...variant.override,
+        }),
+        msg({
+          id: "m3",
+          seq: 4,
+          authorId: "member-a",
+          replyTo: { id: "m2", authorId: "member-b", authorName: "Sam", text: "m2" },
+          createdAt: atSec(30),
+        }),
       ]
+      const foldOpts = {
+        enabled: true,
+        viewerUserId: VIEWER_ID,
+        ...(variant.unfoldable ? { unfoldableIds: new Set(["m2"]) } : {}),
+      }
       const items = flattenMessageItems(
         chain,
         undefined,
@@ -536,7 +708,7 @@ describe("viewer-centric message chain folding", () => {
         undefined,
         undefined,
         false,
-        { enabled: true, viewerUserId: VIEWER_ID, ...(variant.unfoldable ? { unfoldableIds: new Set(["m2"]) } : {}) },
+        foldOpts,
       )
       const visibleIds = items.filter((i) => i.kind === "message").map((i) => i.m.id)
       expect(visibleIds, `protected variant: ${variant.label}`).toContain("m2")

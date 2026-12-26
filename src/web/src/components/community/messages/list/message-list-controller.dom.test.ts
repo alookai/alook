@@ -1254,7 +1254,7 @@ describe("useMessageListController", () => {
       }))
       expect(latest.items).toBe(itemsV1)
 
-      // Adding a new task key + pinnedIds merges unfoldableMessageIds cleanly and marks m2 with hasBotTask
+      // Adding a new task key + pinnedIds marks m2 with hasBotTask while keeping pinned bot errors unfoldable
       const taskM2 = { ...taskV1, id: "m2", messageId: "m2", title: "Looks good" }
       view.rerender(React.createElement(Probe, {
         value: props({ messages, pinnedIds: new Set(["m1"]), tasksByMessageId: new Map([["m1", taskV2], ["m2", taskM2]]) }),

@@ -130,14 +130,9 @@ function isOtherSpeakerMessageItem(item: { kind: string }, viewerUserId: string)
     && !m.deletedAt && !m.failed && !m.botMemoryUpdate && !m.botError && !isApprovalCardMessage(m)
 }
 
-function isFoldableStep(
-  m: Msg,
-  unfoldableIds?: ReadonlySet<string>,
-): boolean {
-  if (m.type !== "chat" || m.deletedAt || m.failed || m.seq === undefined) return false
-  if (m.mentionType === "everyone" || unfoldableIds?.has(m.id)) return false
-  if (m.decisionCard || m.approval || isApprovalCardMessage(m) || m.botError || m.botMemoryUpdate || m.forwarded) return false
-  return true
+function isFoldableStep(m: Msg, unfoldableIds?: ReadonlySet<string>): boolean {
+  if (m.seq === undefined || m.mentionType === "everyone" || unfoldableIds?.has(m.id)) return false
+  return !(m.decisionCard || m.approval || m.forwarded)
 }
 
 function resolveReplyTarget(
@@ -351,6 +346,7 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
   if (foldByAnchorIdx.size === 0) return items
 
   const activeExpandedGroupId = resolveSingleExpandedGroupId(foldByAnchorIdx.values(), options?.expandedGroups, options?.revealMessageId)
+  type DividerItem = { kind: "divider"; dateLabel?: string; newDivider?: boolean }
   const output: TItem[] = []
   for (let idx = 0; idx < items.length; idx += 1) {
     if (omittedIndices.has(idx)) continue
@@ -359,7 +355,23 @@ export function foldMergeableMessageChains<TItem extends { kind: string }>(
       emitFoldSegment(output as unknown as ChainOutputItem[], plan, plan.groupId === activeExpandedGroupId, ctx)
       continue
     }
-    output.push(items[idx]!)
+    const item = items[idx]!
+    const prev = output[output.length - 1]
+    if (
+      item.kind === "divider"
+      && prev?.kind === "divider"
+      && Boolean((prev as unknown as DividerItem).dateLabel)
+      && !(prev as unknown as DividerItem).newDivider
+      && Boolean((item as unknown as DividerItem).newDivider)
+      && !(item as unknown as DividerItem).dateLabel
+    ) {
+      output[output.length - 1] = {
+        ...item,
+        dateLabel: (prev as unknown as DividerItem).dateLabel,
+      }
+      continue
+    }
+    output.push(item)
   }
 
   return output

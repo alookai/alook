@@ -1161,7 +1161,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     await act(async () => { registry.runtime.ui.actions.setActiveTaskMessageId(null) })
   })
 
-  it("keeps task pill CSS free of deck keyframes, folds task-annotated intermediate replies, and preserves distinct task cache keys on reveal", () => {
+  it("keeps task pill CSS free of deck keyframes, folds task-annotated replies, and preserves task cache keys on reveal", () => {
     const dir = dirname(fileURLToPath(import.meta.url))
     const pillCss = readFileSync(resolve(dir, "message-task-pill.module.css"), "utf8")
     expect(pillCss).not.toContain("comboDeck")
@@ -1175,11 +1175,30 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     ]
     const taskSet = new Set(["c2"])
     const foldOpts = { enabled: true, viewerUserId: "viewer-1", expandedGroups: new Set<string>(), revealMessageId: null }
-    const withoutTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, foldOpts)
+    const withoutTask = flattenMessageItems(
+      msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, foldOpts,
+    )
     expect(withoutTask.some((i) => i.kind === "message_chain_fold")).toBe(true)
-    const withTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, foldOpts, taskSet)
+    const withTask = flattenMessageItems(
+      msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, foldOpts, taskSet,
+    )
     expect(withTask.find((i) => i.kind === "message_chain_fold")).toMatchObject({ hiddenMessageIds: ["c1", "c2"] })
-    const revealedWithTask = flattenMessageItems(msgs, undefined, false, false, false, "viewer-1", undefined, undefined, false, undefined, undefined, false, { ...foldOpts, revealMessageId: "c2" }, taskSet)
+    const revealedWithTask = flattenMessageItems(
+      msgs,
+      undefined,
+      false,
+      false,
+      false,
+      "viewer-1",
+      undefined,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      { ...foldOpts, revealMessageId: "c2" },
+      taskSet,
+    )
     const c2Plain = flattenMessageItems([msgs[2]!], undefined, false, false, false).find((i) => i.kind === "message")!
     const c2Task = revealedWithTask.find((i) => i.kind === "message" && i.m.id === "c2")!
     expect(resolveItemCacheKey(c2Task)).not.toBe(resolveItemCacheKey(c2Plain))
