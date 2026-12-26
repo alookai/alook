@@ -308,7 +308,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                       }))
                     }
                     className={cn(
-                      "absolute top-2.5 right-2.5 z-30 inline-flex h-auto min-h-6 max-w-[calc(100%-6.75rem)] min-w-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium leading-snug shadow-(--e1) backdrop-blur-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "absolute top-2.5 right-2.5 z-30 inline-flex h-auto min-h-6 max-w-[calc(100%-3.25rem-82px)] min-w-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium leading-snug shadow-(--e1) backdrop-blur-md transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       previewingAsOthers
                         ? "border-foreground/15 bg-foreground text-background hover:bg-foreground/90"
                         : "border-border/80 bg-popover/90 text-foreground hover:bg-popover",
@@ -530,7 +530,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                       if (e.key !== "Enter" || e.nativeEvent.isComposing) return
                       send()
                     }}
-                    className="h-9 min-w-0 pr-8 text-sm placeholder:text-sm"
+                    className="h-9 pr-9 placeholder:text-sm"
                     placeholder={`Message @${name}`}
                   />
                   <Tooltip>

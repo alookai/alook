@@ -6,6 +6,12 @@ import { tid } from "@/lib/community/testids"
 import type { BotCapacitySummary } from "@/hooks/community/use-bots"
 import type { PlanCapacityKind, PlanCapacityRef } from "@/lib/billing/plan-upgrade"
 
+export const CAPACITY_USAGE_TRIGGER_CLASS = [
+  "flex min-h-11 max-w-full min-w-0 w-fit items-center gap-2 rounded-sm text-sm",
+  "text-muted-foreground hover:text-foreground focus-visible:outline-none",
+  "focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6",
+].join(" ")
+
 export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, loadingLabel }: { kind: PlanCapacityKind; summary: PlanCapacityRef | null; inUse: number; isFounder?: boolean; loadingLabel: string }) {
   const owned = summary?.ownedCount ?? 0
   const limit = summary?.limit ?? 0
@@ -27,7 +33,9 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
           </span>
           <span className="hidden truncate text-muted-foreground sm:inline">· {planName}</span>
         </span>
-      ) : loadingLabel}
+      ) : (
+        <span className="truncate">{loadingLabel}</span>
+      )}
     </>
   )
 }
@@ -64,7 +72,7 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
             data-testid={tid.myBotsPlanSummary}
             disabled={!summary}
             aria-label={summary ? `Active Bots: ${active} of ${summary.limit} allowed, ${total} owned, ${planName} plan` : "Active Bots loading"}
-            className="flex min-h-11 max-w-full min-w-0 w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6"
+            className={CAPACITY_USAGE_TRIGGER_CLASS}
           >
             <CapacityUsageTriggerContent kind="bot" summary={summary} inUse={active} isFounder={isFounder} loadingLabel="Active Bots" />
           </button>

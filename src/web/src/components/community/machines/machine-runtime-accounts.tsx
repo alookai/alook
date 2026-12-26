@@ -153,7 +153,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
     }
   }
   return (
-    <div data-slot="runtime-account-login-panel" className="flex flex-col gap-2.5 rounded-xl bg-muted/35 p-3">
+    <Card size="sm" data-slot="runtime-account-login-panel" className="gap-2.5 p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
           <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
@@ -212,7 +212,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
             ? prompt.hint
             : "Finish signing in your browser — this list updates automatically."}
       </p>
-    </div>
+    </Card>
   )
 }
 

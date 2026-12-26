@@ -327,7 +327,7 @@ function TruncatedAuditLog({
       className="block min-h-11 w-full min-w-0 cursor-default rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 sm:min-h-0"
     >
       <span
-        className={`block truncate font-mono text-[0.8125rem] leading-snug text-foreground ${className}`}
+        className={`block truncate font-mono text-[13px] text-foreground ${className}`}
         {...props}
       >
         {children}
@@ -356,7 +356,7 @@ function TruncatedAuditLog({
         role="tooltip"
         side="bottom"
         align="start"
-        className="max-w-[min(32rem,calc(var(--app-safe-width)-2rem))] overflow-hidden p-0 font-mono text-xs leading-relaxed"
+        className="max-w-[min(32rem,calc(var(--app-safe-width)-2rem))] overflow-hidden p-0 font-mono text-[12px] leading-relaxed"
       >
         <ScrollArea
           viewportClassName="max-h-[min(24rem,calc(var(--app-overlay-safe-height)-2rem))] select-text whitespace-pre-wrap wrap-break-word"

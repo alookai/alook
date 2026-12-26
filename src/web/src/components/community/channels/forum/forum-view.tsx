@@ -318,7 +318,7 @@ export function ForumView({
                 className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none [&_button]:focus-visible:ring-inset"
               >
                 {!tagsKnown ? tagsError ? (
-                  <Button variant="ghost" size="sm" type="button" className="min-h-7 shrink-0 rounded-lg px-2.75 py-1 text-[0.8125rem] leading-snug text-muted-foreground hover:text-foreground" onClick={onRetryTags}>Retry tags</Button>
+                  <Button variant="ghost" size="sm" type="button" className="h-auto min-h-7 shrink-0 rounded-lg px-2.75 py-1 text-[0.8125rem] leading-snug text-muted-foreground hover:text-foreground" onClick={onRetryTags}>Retry tags</Button>
                 ) : (
                   <div role="status" aria-label="Loading tag filters" className="flex h-7 shrink-0 items-center gap-2">
                     <Skeleton className="h-7 w-16 rounded-lg" /><Skeleton className="h-7 w-20 rounded-lg" /><Skeleton className="h-7 w-16 rounded-lg" />

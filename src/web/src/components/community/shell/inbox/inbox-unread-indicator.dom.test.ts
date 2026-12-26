@@ -42,7 +42,7 @@ describe("Inbox unread indicator", () => {
     expect(view.getByTestId("count")).toHaveTextContent("12")
   })
 
-  it("applies scroll-fade-y scroll-fade-6 and bottom padding to the active deck preview viewport", () => {
+  it("applies scroll-fade-y scroll-fade-4 and bottom padding to the active deck preview viewport", () => {
     const view = render(
       createElement(
         InboxDeckCardScrollPreview,
@@ -52,7 +52,7 @@ describe("Inbox unread indicator", () => {
     )
     const viewport = view.container.querySelector('[data-slot="scroll-area-viewport"]')!
     const content = view.container.querySelector('[data-slot="scroll-area-content"]')!
-    expect(viewport).toHaveClass("scroll-fade-y", "scroll-fade-6")
+    expect(viewport).toHaveClass("scroll-fade-y", "scroll-fade-4")
     expect(content).toHaveClass("px-3.5", "pb-4")
   })
 })

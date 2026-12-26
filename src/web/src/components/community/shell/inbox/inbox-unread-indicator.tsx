@@ -109,7 +109,7 @@ export function InboxDeckCardScrollPreview({
   }
   return (
     <ScrollAreaRoot data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden">
-      <ScrollAreaViewport ref={viewportRef} onScroll={onScroll} className={cn("h-full overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-6", popoverStyles.deckCardScroll)}>
+      <ScrollAreaViewport ref={viewportRef} onScroll={onScroll} className={cn("h-full overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4", popoverStyles.deckCardScroll)}>
         <ScrollAreaContent className={cn(contentClassName, "pb-4")}>{children}</ScrollAreaContent>
       </ScrollAreaViewport>
       {isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}

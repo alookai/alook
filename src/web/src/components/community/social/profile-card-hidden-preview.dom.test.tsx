@@ -149,13 +149,13 @@ describe("ProfileCard hidden-server owner preview toggle", () => {
     const toggle = view.container.querySelector(
       `[data-testid="${tid.profileHiddenPreviewToggle}"]`,
     ) as HTMLButtonElement
-    expect(toggle).toHaveClass("max-w-[calc(100%-6.75rem)]", "min-w-0", "leading-snug")
+    expect(toggle).toHaveClass("max-w-[calc(100%-3.25rem-82px)]", "min-w-0", "leading-snug")
     const secondary = Array.from(toggle.querySelectorAll("span")).find(
       (span) => span.textContent === "View as others",
     )
     expect(secondary).toHaveClass("min-w-0", "truncate")
     const input = view.container.querySelector('input[placeholder="Message @Alli"]') as HTMLInputElement
-    expect(input).toHaveClass("min-w-0", "pr-8", "placeholder:text-sm")
+    expect(input).toHaveClass("h-9", "pr-9", "placeholder:text-sm")
   })
 
   it("falls back to deterministic pickMaskedBotStatus when maskedStatus prop is omitted", () => {
