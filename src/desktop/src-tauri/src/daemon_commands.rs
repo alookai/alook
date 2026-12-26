@@ -19,6 +19,21 @@ const PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(8);
 const STAGE2_PATH_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[cfg(desktop)]
+const WINDOWS_REG_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[cfg(desktop)]
+const MAX_WINDOWS_PATH_ENTRIES: usize = 256;
+
+#[cfg(all(desktop, windows))]
+const WINDOWS_REG_MAX_VALUES: u32 = 512;
+
+#[cfg(all(desktop, windows))]
+const WINDOWS_REG_MAX_NAME_CHARS: usize = 4096;
+
+#[cfg(all(desktop, windows))]
+const WINDOWS_REG_MAX_DATA_BYTES: usize = 64 * 1024;
+
+#[cfg(desktop)]
 const PIPE_DRAIN_AFTER_EXIT_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[cfg(desktop)]
@@ -446,122 +461,500 @@ fn default_unix_shell() -> &'static str {
     }
 }
 
-#[cfg(desktop)]
-fn shell_environment_command_for(environment: Vec<(String, String)>, is_windows: bool) -> Command {
-    shell_environment_command_for_mode(environment, is_windows, true)
+#[cfg(all(desktop, test))]
+fn shell_environment_command_for(environment: Vec<(String, String)>) -> Command {
+    shell_environment_command_for_mode(environment, true)
 }
 
 #[cfg(desktop)]
 fn shell_environment_command_for_mode(
     environment: Vec<(String, String)>,
-    is_windows: bool,
     interactive: bool,
 ) -> Command {
     let allowed = [
-        "HOME",
-        "USER",
-        "LOGNAME",
-        "SHELL",
-        "TMPDIR",
-        "TMP",
-        "TEMP",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TZ",
-        "TERM",
-        "ZDOTDIR",
-        "XDG_CONFIG_HOME",
-        "XDG_RUNTIME_DIR",
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "XAUTHORITY",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "SSH_AUTH_SOCK",
-        "SYSTEMROOT",
-        "WINDIR",
-        "COMSPEC",
-        "USERPROFILE",
-        "USERNAME",
-        "USERDOMAIN",
-        "ALLUSERSPROFILE",
-        "PUBLIC",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "PROGRAMFILES",
-        "PROGRAMFILES(X86)",
-        "PROGRAMDATA",
+        "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "LANG",
+        "LC_ALL", "LC_CTYPE", "TZ", "TERM", "ZDOTDIR", "XDG_CONFIG_HOME",
+        "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK",
     ];
     let baseline: Vec<_> = environment
         .iter()
         .cloned()
         .filter(|(key, _)| allowed.contains(&key.to_uppercase().as_str()))
         .collect();
-    let mut command;
-    if is_windows {
-        let root = environment
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("SystemRoot"))
-            .map(|(_, value)| value.clone())
-            .unwrap_or_else(|| r"C:\Windows".to_string());
-        command = Command::new(
-            PathBuf::from(&root).join("System32/WindowsPowerShell/v1.0/powershell.exe"),
-        );
-        command
-            .env_clear()
-            .envs(baseline)
-            .env("Path", PathBuf::from(root).join("System32"));
-        let lines: Vec<String> = serde_json::from_str(include_str!(
-            "../../../daemon/src/cli/windows-shell-environment.json"
-        ))
-        .expect("invalid bundled Windows shell script");
-        let script = lines.join("; ");
-        command.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            script.as_str(),
-        ]);
-    } else {
-        let shell = environment
-            .iter()
-            .find(|(key, value)| key == "SHELL" && valid_shell_path(value))
-            .map(|(_, value)| value.clone())
-            .unwrap_or_else(|| "/bin/sh".to_string());
-        let family = classify_unix_shell(&shell);
-        command = Command::new(&shell);
-        command
-            .env_clear()
-            .envs(baseline)
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
-        if family == UnixShellFamily::Fish {
-            let script = "/usr/bin/printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0";
-            if interactive {
-                command.args(["-l", "-i", "-c", script]);
-            } else {
-                command.args(["-l", "-c", script]);
-            }
+    let shell = environment
+        .iter()
+        .find(|(key, value)| key == "SHELL" && valid_shell_path(value))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_else(|| "/bin/sh".to_string());
+    let family = classify_unix_shell(&shell);
+    let mut command = Command::new(&shell);
+    command
+        .env_clear()
+        .envs(baseline)
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    if family == UnixShellFamily::Fish {
+        let script = "/usr/bin/printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0";
+        if interactive {
+            command.args(["-l", "-i", "-c", script]);
         } else {
-            #[cfg(unix)]
-            if interactive {
-                use std::os::unix::process::CommandExt;
-                let name = PathBuf::from(command.get_program())
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                command.arg0(format!("-{name}"));
-            }
-            command.args([
-                if interactive { "-ic" } else { "-lc" },
-                "command -p printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0",
-            ]);
+            command.args(["-l", "-c", script]);
         }
+    } else {
+        #[cfg(unix)]
+        if interactive {
+            use std::os::unix::process::CommandExt;
+            let name = PathBuf::from(command.get_program())
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            command.arg0(format!("-{name}"));
+        }
+        command.args([
+            if interactive { "-ic" } else { "-lc" },
+            "command -p printf '__ALOOK_ENV_V1__\\000'; exec /usr/bin/env -0",
+        ]);
     }
     command
+}
+
+#[cfg(desktop)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WindowsRegEnvValue {
+    name: String,
+    value: String,
+    expandable: bool,
+}
+
+#[cfg(desktop)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WindowsRegistryEnvSnapshot {
+    machine: Vec<WindowsRegEnvValue>,
+    user: Vec<WindowsRegEnvValue>,
+}
+
+#[cfg(desktop)]
+const WINDOWS_PINNED_LOGIN_KEYS: &[&str] = &[
+    "USERNAME", "USERDOMAIN", "USERPROFILE", "HOMEDRIVE",
+    "HOMEPATH", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT",
+];
+
+#[cfg(desktop)]
+fn is_safe_windows_drive_path(raw: &str) -> bool {
+    if raw.is_empty() || raw.contains(['\0', '\r', '\n']) {
+        return false;
+    }
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return false;
+    }
+    let bytes = raw.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/')
+}
+
+#[cfg(desktop)]
+fn normalize_windows_path_dedup_key(entry: &str) -> String {
+    let mut normalized = entry.replace('/', "\\").to_ascii_lowercase();
+    while normalized.len() > 3 && normalized.ends_with('\\') {
+        normalized.pop();
+    }
+    normalized
+}
+
+#[cfg(desktop)]
+fn expand_windows_env_vars(raw: &str, env: &std::collections::BTreeMap<String, String>) -> String {
+    let mut current = raw.to_string();
+    for _ in 0..4 {
+        let mut next = String::with_capacity(current.len());
+        let mut changed = false;
+        let mut rest = current.as_str();
+        while let Some(start) = rest.find('%') {
+            next.push_str(&rest[..start]);
+            let after_start = &rest[start + 1..];
+            if let Some(end) = after_start.find('%') {
+                let var_name = &after_start[..end];
+                if !var_name.is_empty()
+                    && var_name.bytes().all(|b| {
+                        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'(' | b')' | b'-' | b'.' | b' ')
+                    })
+                {
+                    if let Some(val) = env.get(&var_name.to_ascii_uppercase()) {
+                        next.push_str(val);
+                        changed = true;
+                        rest = &after_start[end + 1..];
+                        continue;
+                    }
+                }
+                next.push('%');
+                next.push_str(var_name);
+                next.push('%');
+                rest = &after_start[end + 1..];
+            } else {
+                next.push('%');
+                next.push_str(after_start);
+                rest = "";
+            }
+        }
+        next.push_str(rest);
+        current = next;
+        if !changed || current.len() > 64 * 1024 {
+            break;
+        }
+    }
+    current
+}
+
+#[cfg(desktop)]
+fn sanitize_windows_path_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut out = Vec::<String>::new();
+    for segment in segments {
+        for raw_entry in segment.split(';') {
+            if out.len() >= MAX_WINDOWS_PATH_ENTRIES {
+                break;
+            }
+            let trimmed = raw_entry.trim();
+            let unquoted = trimmed
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .map(str::trim)
+                .unwrap_or(trimmed);
+            if !is_safe_windows_drive_path(unquoted) {
+                continue;
+            }
+            let dedup_key = normalize_windows_path_dedup_key(unquoted);
+            if seen.insert(dedup_key) {
+                out.push(unquoted.to_string());
+            }
+        }
+    }
+    (!out.is_empty()).then(|| out.join(";"))
+}
+
+#[cfg(desktop)]
+fn merge_windows_registry_environment(
+    base_env: &[(String, String)],
+    snapshot: &WindowsRegistryEnvSnapshot,
+) -> Result<Vec<(String, String)>, &'static str> {
+    let mut env = std::collections::BTreeMap::<String, String>::new();
+    let mut pinned = std::collections::BTreeMap::<String, String>::new();
+    let mut inherited_path = String::new();
+
+    for (key, value) in base_env {
+        if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
+            continue;
+        }
+        let upper = key.to_ascii_uppercase();
+        if upper == "PATH" {
+            inherited_path = value.clone();
+            continue;
+        }
+        if WINDOWS_PINNED_LOGIN_KEYS.contains(&upper.as_str()) && !value.trim().is_empty() {
+            pinned.insert(upper.clone(), value.clone());
+        }
+        env.insert(upper, value.clone());
+    }
+
+    let mut machine_path_raw: Option<String> = None;
+    let mut user_path_raw: Option<String> = None;
+    let mut expandable_keys = std::collections::BTreeSet::<String>::new();
+
+    for (is_user, entries) in [(false, &snapshot.machine), (true, &snapshot.user)] {
+        for item in entries {
+            if item.name.is_empty() || item.name.contains(['=', '\0']) || item.value.contains('\0') {
+                continue;
+            }
+            let upper = item.name.to_ascii_uppercase();
+            if upper == "PATH" {
+                if is_user {
+                    user_path_raw = Some(item.value.clone());
+                } else {
+                    machine_path_raw = Some(item.value.clone());
+                }
+                continue;
+            }
+            env.insert(upper.clone(), item.value.clone());
+            if item.expandable {
+                expandable_keys.insert(upper);
+            } else {
+                expandable_keys.remove(&upper);
+            }
+        }
+    }
+
+    for (key, value) in pinned {
+        expandable_keys.remove(&key);
+        env.insert(key, value);
+    }
+
+    let snapshot_for_expand = env.clone();
+    for key in expandable_keys {
+        if let Some(raw) = snapshot_for_expand.get(&key) {
+            let expanded = expand_windows_env_vars(raw, &snapshot_for_expand);
+            env.insert(key, expanded);
+        }
+    }
+
+    if !env
+        .get("USERPROFILE")
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        return Err("shell_env_parse_home_missing");
+    }
+
+    let expanded_machine = machine_path_raw
+        .as_deref()
+        .map(|raw| expand_windows_env_vars(raw, &env))
+        .unwrap_or_default();
+    let expanded_user = user_path_raw
+        .as_deref()
+        .map(|raw| expand_windows_env_vars(raw, &env))
+        .unwrap_or_default();
+
+    // Registry hives must yield at least one valid drive-letter PATH entry; otherwise degrade cleanly.
+    if sanitize_windows_path_segments([expanded_machine.as_str(), expanded_user.as_str()]).is_none()
+    {
+        return Err("shell_env_parse_path_invalid");
+    }
+
+    let expanded_inherited = expand_windows_env_vars(&inherited_path, &env);
+    let sanitized_path = sanitize_windows_path_segments([
+        expanded_machine.as_str(),
+        expanded_user.as_str(),
+        expanded_inherited.as_str(),
+    ])
+    .ok_or("shell_env_parse_path_invalid")?;
+
+    env.insert("PATH".to_string(), sanitized_path);
+    Ok(env.into_iter().collect())
+}
+
+#[cfg(desktop)]
+fn synthesize_windows_fallback_environment(
+    base_env: &[(String, String)],
+) -> Option<Vec<(String, String)>> {
+    let mut env = std::collections::BTreeMap::<String, String>::new();
+    let mut inherited_path = String::new();
+    for (key, value) in base_env {
+        if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
+            continue;
+        }
+        let upper = key.to_ascii_uppercase();
+        if upper == "PATH" {
+            inherited_path = value.clone();
+            continue;
+        }
+        env.insert(upper, value.clone());
+    }
+
+    let user_profile = env
+        .get("USERPROFILE")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())?;
+    let system_root = env
+        .get("SYSTEMROOT")
+        .or_else(|| env.get("WINDIR"))
+        .map(|v| v.trim().trim_end_matches(['\\', '/']).to_string())
+        .filter(|v| is_safe_windows_drive_path(v))
+        .unwrap_or_else(|| r"C:\Windows".to_string());
+    let program_files = env
+        .get("PROGRAMFILES")
+        .map(|v| v.trim().trim_end_matches(['\\', '/']).to_string())
+        .filter(|v| is_safe_windows_drive_path(v))
+        .unwrap_or_else(|| r"C:\Program Files".to_string());
+
+    let mut standard_dirs = vec![
+        format!(r"{system_root}\System32"),
+        system_root,
+        format!(r"{program_files}\nodejs"),
+    ];
+    if let Some(appdata) = env
+        .get("APPDATA")
+        .map(|v| v.trim().trim_end_matches(['\\', '/']))
+        .filter(|v| is_safe_windows_drive_path(v))
+    {
+        standard_dirs.push(format!(r"{appdata}\npm"));
+    }
+    let trimmed_profile = user_profile.trim_end_matches(['\\', '/']);
+    if is_safe_windows_drive_path(trimmed_profile) {
+        standard_dirs.push(format!(r"{trimmed_profile}\.local\bin"));
+        standard_dirs.push(format!(r"{trimmed_profile}\.volta\bin"));
+    }
+    if let Some(local_appdata) = env
+        .get("LOCALAPPDATA")
+        .map(|v| v.trim().trim_end_matches(['\\', '/']))
+        .filter(|v| is_safe_windows_drive_path(v))
+    {
+        standard_dirs.push(format!(r"{local_appdata}\Volta\bin"));
+    }
+
+    let expanded_inherited = expand_windows_env_vars(&inherited_path, &env);
+    let mut segments = Vec::with_capacity(1 + standard_dirs.len());
+    segments.push(expanded_inherited.as_str());
+    for dir in &standard_dirs {
+        segments.push(dir.as_str());
+    }
+    let valid_path = sanitize_windows_path_segments(segments)?;
+    env.insert("PATH".to_string(), valid_path);
+    Some(env.into_iter().collect())
+}
+
+#[cfg(desktop)]
+fn resolve_windows_environment_detailed_with(
+    base_env: Vec<(String, String)>,
+    reg_result: Result<WindowsRegistryEnvSnapshot, &'static str>,
+) -> ShellEnvResolution {
+    match reg_result.and_then(|snap| merge_windows_registry_environment(&base_env, &snap)) {
+        Ok(env) => ShellEnvResolution::Full(env),
+        Err(reason) => match synthesize_windows_fallback_environment(&base_env) {
+            Some(env) => ShellEnvResolution::Degraded {
+                env,
+                reason: reason.to_string(),
+            },
+            None => ShellEnvResolution::Unavailable {
+                reason: reason.to_string(),
+            },
+        },
+    }
+}
+
+#[cfg(all(desktop, windows))]
+fn read_windows_registry_hive(
+    root: windows::Win32::System::Registry::HKEY,
+    subkey: &str,
+    missing_ok: bool,
+) -> Result<Vec<WindowsRegEnvValue>, &'static str> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+    };
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumValueW, RegOpenKeyExW, HKEY, KEY_READ, REG_EXPAND_SZ, REG_SZ,
+    };
+
+    struct RegKeyGuard(HKEY);
+    impl Drop for RegKeyGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = RegCloseKey(self.0);
+            }
+        }
+    }
+
+    let wide_subkey: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut hkey = HKEY::default();
+    let open_err = unsafe {
+        RegOpenKeyExW(root, PCWSTR(wide_subkey.as_ptr()), Some(0), KEY_READ, &mut hkey)
+    };
+    if open_err == ERROR_FILE_NOT_FOUND && missing_ok {
+        return Ok(Vec::new());
+    }
+    if open_err != ERROR_SUCCESS {
+        return Err("shell_env_parse_failed");
+    }
+    let guard = RegKeyGuard(hkey);
+
+    let mut out = Vec::new();
+    let mut name_buf = vec![0u16; 512];
+    let mut data_buf = vec![0u8; 8192];
+
+    for idx in 0..WINDOWS_REG_MAX_VALUES {
+        let mut attempts = 0u8;
+        let (name_len, val_type, data_len) = loop {
+            let mut nlen = name_buf.len() as u32;
+            let mut vtype = 0u32;
+            let mut dlen = data_buf.len() as u32;
+            let status = unsafe {
+                RegEnumValueW(
+                    guard.0, idx, Some(PWSTR(name_buf.as_mut_ptr())), &mut nlen,
+                    None, Some(&mut vtype), Some(data_buf.as_mut_ptr()), Some(&mut dlen),
+                )
+            };
+            if status == ERROR_NO_MORE_ITEMS {
+                return Ok(out);
+            }
+            if status == ERROR_MORE_DATA && attempts == 0 {
+                attempts += 1;
+                if dlen as usize > WINDOWS_REG_MAX_DATA_BYTES
+                    || nlen as usize >= WINDOWS_REG_MAX_NAME_CHARS
+                {
+                    break (0, 0, 0);
+                }
+                if dlen as usize > data_buf.len() {
+                    data_buf.resize(dlen as usize, 0);
+                }
+                if nlen as usize + 1 > name_buf.len() {
+                    name_buf.resize((nlen as usize + 1).min(WINDOWS_REG_MAX_NAME_CHARS), 0);
+                }
+                continue;
+            }
+            if status != ERROR_SUCCESS {
+                break (0, 0, 0);
+            }
+            break (nlen as usize, vtype, dlen as usize);
+        };
+
+        if name_len == 0 || (val_type != REG_SZ.0 && val_type != REG_EXPAND_SZ.0) {
+            continue;
+        }
+        let name = String::from_utf16_lossy(&name_buf[..name_len.min(name_buf.len())]);
+        if name.is_empty() || name.contains(['=', '\0']) {
+            continue;
+        }
+        let byte_len = data_len.min(data_buf.len());
+        let mut units: Vec<u16> = data_buf[..byte_len]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        while units.last() == Some(&0) {
+            units.pop();
+        }
+        let value = String::from_utf16_lossy(&units);
+        if value.contains('\0') {
+            continue;
+        }
+        out.push(WindowsRegEnvValue {
+            name,
+            value,
+            expandable: val_type == REG_EXPAND_SZ.0,
+        });
+    }
+
+    Ok(out)
+}
+
+#[cfg(all(desktop, windows))]
+fn read_windows_registry_hives_blocking() -> Result<WindowsRegistryEnvSnapshot, &'static str> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let machine = read_windows_registry_hive(
+        HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        false,
+    )?;
+    let user = read_windows_registry_hive(HKEY_CURRENT_USER, "Environment", true)?;
+    Ok(WindowsRegistryEnvSnapshot { machine, user })
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn read_windows_registry_hives_blocking() -> Result<WindowsRegistryEnvSnapshot, &'static str> {
+    Err("shell_env_parse_failed")
+}
+
+#[cfg(desktop)]
+async fn resolve_windows_environment_detailed(
+    base_env: Vec<(String, String)>,
+) -> ShellEnvResolution {
+    let reg_result = match tokio::time::timeout(
+        WINDOWS_REG_DISCOVERY_TIMEOUT,
+        tauri::async_runtime::spawn_blocking(read_windows_registry_hives_blocking),
+    )
+    .await
+    {
+        Ok(Ok(res)) => res,
+        Ok(Err(_)) => Err("shell_env_parse_failed"),
+        Err(_) => Err("shell_env_timeout"),
+    };
+    resolve_windows_environment_detailed_with(base_env, reg_result)
 }
 
 #[cfg(desktop)]
@@ -698,7 +1091,6 @@ fn synthesize_unix_fallback_environment_with_paths(
 async fn run_shell_probe_command(
     command: Command,
     timeout: Duration,
-    is_windows: bool,
 ) -> Result<Vec<(String, String)>, &'static str> {
     let output = run_process(command, timeout, SHELL_ENV_TIMEOUT_SENTINEL.to_string())
         .await
@@ -712,7 +1104,7 @@ async fn run_shell_probe_command(
     if !output.success {
         return Err("shell_env_exit_nonzero");
     }
-    parse_shell_environment(&output.stdout, is_windows)
+    parse_shell_environment(&output.stdout, false)
 }
 
 #[cfg(desktop)]
@@ -739,16 +1131,16 @@ async fn resolve_unix_environment_detailed_with(
     let stage1_reason: &'static str = if family == UnixShellFamily::Other {
         "shell_env_non_posix_shell"
     } else {
-        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), false, true);
-        match run_shell_probe_command(cmd, stage1_timeout, false).await {
+        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), true);
+        match run_shell_probe_command(cmd, stage1_timeout).await {
             Ok(env) => return ShellEnvResolution::Full(env),
             Err(reason) => reason,
         }
     };
 
     if matches!(family, UnixShellFamily::Posix | UnixShellFamily::Fish) {
-        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), false, false);
-        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout, false).await {
+        let cmd = shell_environment_command_for_mode(with_shell(&base_env, &user_shell), false);
+        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout).await {
             return ShellEnvResolution::Degraded {
                 env,
                 reason: stage1_reason.to_string(),
@@ -760,9 +1152,8 @@ async fn resolve_unix_environment_detailed_with(
         let cmd = shell_environment_command_for_mode(
             with_shell(&base_env, system_fallback_shell),
             false,
-            false,
         );
-        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout, false).await {
+        if let Ok(env) = run_shell_probe_command(cmd, stage2_timeout).await {
             return ShellEnvResolution::Degraded {
                 env,
                 reason: stage1_reason.to_string(),
@@ -834,13 +1225,7 @@ async fn configured_login_shell(environment: &[(String, String)]) -> Result<Stri
 pub(crate) async fn resolve_environment_detailed() -> ShellEnvResolution {
     let environment: Vec<_> = std::env::vars().collect();
     if cfg!(windows) {
-        let cmd = shell_environment_command_for(environment, true);
-        return match run_shell_probe_command(cmd, PATH_DISCOVERY_TIMEOUT, true).await {
-            Ok(env) => ShellEnvResolution::Full(env),
-            Err(reason) => ShellEnvResolution::Unavailable {
-                reason: reason.to_string(),
-            },
-        };
+        return resolve_windows_environment_detailed(environment).await;
     }
 
     let shell = match environment
@@ -1901,10 +2286,10 @@ mod tests {
         assert!(!valid_shell_path("relative/sh"));
         assert!(!valid_shell_path("/bin/zsh\n/bin/sh"));
 
-        let command = shell_environment_command_for(
-            vec![("SHELL".to_string(), "relative-shell".to_string())],
-            false,
-        );
+        let command = shell_environment_command_for(vec![(
+            "SHELL".to_string(),
+            "relative-shell".to_string(),
+        )]);
         assert_eq!(command.get_program(), "/bin/sh");
     }
 
@@ -2164,26 +2549,143 @@ mod tests {
     }
 
     #[test]
-    fn windows_environment_capture_uses_utf8_after_loading_profiles() {
-        let command = shell_environment_command_for(
+    fn windows_registry_environment_merges_expands_sanitizes_and_degrades_safely() {
+        let base_env = vec![
+            ("SystemRoot".into(), r"C:\Windows".into()),
+            ("ProgramFiles".into(), r"C:\Program Files".into()),
+            ("UserProfile".into(), r"C:\Users\Alice".into()),
+            ("AppData".into(), r"C:\Users\Alice\AppData\Roaming".into()),
+            ("LocalAppData".into(), r"C:\Users\Alice\AppData\Local".into()),
+            ("UserName".into(), "Alice".into()),
+            ("Path".into(), r"C:\Inherited\bin;C:\Windows\System32".into()),
+        ];
+        let snap = WindowsRegistryEnvSnapshot {
+            machine: vec![
+                WindowsRegEnvValue {
+                    name: "Path".into(),
+                    value: r#""%SystemRoot%\System32";%NVM_SYMLINK%;\\evil-smb\share;relative\bin;C:\Tools/bin\"#.into(),
+                    expandable: true,
+                },
+                WindowsRegEnvValue {
+                    name: "NVM_SYMLINK".into(),
+                    value: r"%ProgramFiles%\nodejs".into(),
+                    expandable: true,
+                },
+                WindowsRegEnvValue {
+                    name: "SHARED_VAR".into(),
+                    value: "from_machine".into(),
+                    expandable: false,
+                },
+                WindowsRegEnvValue {
+                    name: "USERPROFILE".into(),
+                    value: r"C:\Spoofed\Profile".into(),
+                    expandable: false,
+                },
+            ],
+            user: vec![
+                WindowsRegEnvValue {
+                    name: "Path".into(),
+                    value: r"%USERPROFILE%\.local\bin;c:\tools\bin;%APPDATA%\npm".into(),
+                    expandable: true,
+                },
+                WindowsRegEnvValue {
+                    name: "SHARED_VAR".into(),
+                    value: "from_user".into(),
+                    expandable: false,
+                },
+                WindowsRegEnvValue {
+                    name: "USER_CUSTOM".into(),
+                    value: r"%LOCALAPPDATA%\Programs".into(),
+                    expandable: true,
+                },
+            ],
+        };
+
+        // 1. Full resolution: HKCU overrides HKLM, login vars pinned, multi-pass %VAR% expanded,
+        //    Machine;User;inherited PATH order preserved, quotes stripped, UNC/relative rejected, case-insensitive dedup.
+        let full = resolve_windows_environment_detailed_with(base_env.clone(), Ok(snap));
+        let env = match full {
+            ShellEnvResolution::Full(entries) => entries,
+            other => panic!("expected Full, got {other:?}"),
+        };
+        let get = |k: &str| env.iter().find(|(ek, _)| ek == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("USERPROFILE"), Some(r"C:\Users\Alice"));
+        assert_eq!(get("SHARED_VAR"), Some("from_user"));
+        assert_eq!(get("USER_CUSTOM"), Some(r"C:\Users\Alice\AppData\Local\Programs"));
+        assert_eq!(
+            get("PATH"),
+            Some(r"C:\Windows\System32;C:\Program Files\nodejs;C:\Tools/bin\;C:\Users\Alice\.local\bin;C:\Users\Alice\AppData\Roaming\npm;C:\Inherited\bin")
+        );
+
+        // 2. Missing HKCU (empty user vec) still succeeds as Full using HKLM + inherited.
+        let hklm_only = WindowsRegistryEnvSnapshot {
+            machine: vec![WindowsRegEnvValue {
+                name: "Path".into(),
+                value: r"%SystemRoot%\System32".into(),
+                expandable: true,
+            }],
+            user: Vec::new(),
+        };
+        assert!(matches!(
+            resolve_windows_environment_detailed_with(base_env.clone(), Ok(hklm_only)),
+            ShellEnvResolution::Full(_)
+        ));
+
+        // 3. Registry failure / timeout degrades cleanly to Degraded using inherited + standard Windows dirs.
+        let degraded = resolve_windows_environment_detailed_with(
             vec![
                 ("SystemRoot".into(), r"C:\Windows".into()),
-                ("PRIVATE_OLD".into(), "stale".into()),
+                ("UserProfile".into(), r"C:\Users\alice".into()),
+                ("AppData".into(), r"C:\Users\alice\AppData\Roaming".into()),
+                ("Path".into(), r"C:\Users\alice\Café\bin;\\smb\ignored".into()),
             ],
-            true,
+            Err("shell_env_timeout"),
         );
-        let script = command.get_args().last().unwrap().to_str().unwrap();
-        assert!(
-            script.find("Test-Path -LiteralPath").unwrap()
-                < script
-                    .find("[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)")
-                    .unwrap()
+        match degraded {
+            ShellEnvResolution::Degraded { env, reason } => {
+                assert_eq!(reason, "shell_env_timeout");
+                let path = env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str()).unwrap();
+                assert!(path.starts_with(r"C:\Users\alice\Café\bin;C:\Windows\System32;"), "got: {path}");
+                assert!(path.contains(r"C:\Users\alice\.local\bin"), "got: {path}");
+                assert!(path.contains(r"C:\Users\alice\AppData\Roaming\npm"), "got: {path}");
+                assert!(!path.contains("smb"));
+            }
+            other => panic!("expected Degraded, got {other:?}"),
+        }
+
+        // 4. Empty Registry PATH degrades cleanly instead of claiming Full.
+        let empty_reg = resolve_windows_environment_detailed_with(
+            base_env.clone(),
+            Ok(WindowsRegistryEnvSnapshot::default()),
         );
-        assert!(script.find("$machine.Keys").unwrap() < script.find("$login.Keys").unwrap());
-        assert!(
-            script.find("$login.Keys").unwrap() < script.find("Test-Path -LiteralPath").unwrap()
+        assert!(matches!(
+            empty_reg,
+            ShellEnvResolution::Degraded { ref reason, .. } if reason == "shell_env_parse_path_invalid"
+        ));
+
+        // 5. Missing USERPROFILE returns Unavailable.
+        let no_profile = resolve_windows_environment_detailed_with(
+            vec![("SystemRoot".into(), r"C:\Windows".into())],
+            Err("shell_env_parse_failed"),
         );
-        assert!(!command.get_envs().any(|(key, _)| key == "PRIVATE_OLD"));
+        assert_eq!(
+            no_profile,
+            ShellEnvResolution::Unavailable {
+                reason: "shell_env_parse_failed".to_string(),
+            }
+        );
+
+        // 6. Self-referential %VAR% cycle terminates cleanly without blowing up.
+        let mut cyc = std::collections::BTreeMap::new();
+        cyc.insert("A".into(), "%B%".into());
+        cyc.insert("B".into(), "%A%".into());
+        assert_eq!(expand_windows_env_vars("%A%", &cyc), "%A%");
+
+        // 7. PATH cap enforces MAX_WINDOWS_PATH_ENTRIES (256).
+        let many: Vec<String> = (0..300).map(|i| format!(r"C:\dir_{i}")).collect();
+        let joined = many.join(";");
+        let capped = sanitize_windows_path_segments([joined.as_str()]).unwrap();
+        assert_eq!(capped.split(';').count(), MAX_WINDOWS_PATH_ENTRIES);
     }
 
     #[cfg(target_os = "macos")]
@@ -2218,15 +2720,12 @@ mod tests {
             for (file, text) in files {
                 std::fs::write(root.join(file), text).unwrap();
             }
-            let command = shell_environment_command_for(
-                vec![
-                    ("SHELL".into(), shell.to_string_lossy().into_owned()),
-                    ("HOME".into(), root.to_string_lossy().into_owned()),
-                    ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
-                    ("STALE_ONLY".into(), "old".into()),
-                ],
-                false,
-            );
+            let command = shell_environment_command_for(vec![
+                ("SHELL".into(), shell.to_string_lossy().into_owned()),
+                ("HOME".into(), root.to_string_lossy().into_owned()),
+                ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
+                ("STALE_ONLY".into(), "old".into()),
+            ]);
             let output =
                 run_process_with_timeout(command, Duration::from_secs(2), "timeout".into())
                     .unwrap();
@@ -2254,14 +2753,11 @@ mod tests {
         let shell = root.join("shell");
         std::fs::write(&shell, "#!/bin/sh\nexport SYNTHETIC_FRESH='new value'\nprintf '__ALOOK_ENV_V1__\\000'\nexec /usr/bin/env -0\n").unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let command = shell_environment_command_for(
-            vec![
-                ("SHELL".to_string(), shell.to_string_lossy().to_string()),
-                ("HOME".to_string(), root.to_string_lossy().to_string()),
-                ("STALE_ONLY".to_string(), "old value".to_string()),
-            ],
-            false,
-        );
+        let command = shell_environment_command_for(vec![
+            ("SHELL".to_string(), shell.to_string_lossy().to_string()),
+            ("HOME".to_string(), root.to_string_lossy().to_string()),
+            ("STALE_ONLY".to_string(), "old value".to_string()),
+        ]);
         let output =
             run_process_with_timeout(command, Duration::from_secs(2), "timeout".to_string())
                 .unwrap();
@@ -2514,7 +3010,6 @@ mod tests {
 
         let fish_i = shell_environment_command_for_mode(
             vec![("SHELL".into(), "/opt/homebrew/bin/fish".into())],
-            false,
             true,
         );
         let fish_i_args: Vec<_> = fish_i.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -2524,7 +3019,6 @@ mod tests {
         let fish_ni = shell_environment_command_for_mode(
             vec![("SHELL".into(), "/opt/homebrew/bin/fish".into())],
             false,
-            false,
         );
         let fish_ni_args: Vec<_> = fish_ni.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(fish_ni_args[..2], ["-l", "-c"]);
@@ -2532,7 +3026,6 @@ mod tests {
 
         let zsh_i = shell_environment_command_for_mode(
             vec![("SHELL".into(), "/bin/zsh".into())],
-            false,
             true,
         );
         let zsh_i_args: Vec<_> = zsh_i.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -2543,7 +3036,6 @@ mod tests {
 
         let zsh_ni = shell_environment_command_for_mode(
             vec![("SHELL".into(), "/bin/zsh".into())],
-            false,
             false,
         );
         let zsh_ni_args: Vec<_> = zsh_ni.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -2576,14 +3068,11 @@ mod tests {
                 std::fs::write(root.join(".bashrc"), rc_body).unwrap();
             }
 
-            let command = shell_environment_command_for(
-                vec![
-                    ("SHELL".into(), shell.to_string_lossy().into_owned()),
-                    ("HOME".into(), root.to_string_lossy().into_owned()),
-                    ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
-                ],
-                false,
-            );
+            let command = shell_environment_command_for(vec![
+                ("SHELL".into(), shell.to_string_lossy().into_owned()),
+                ("HOME".into(), root.to_string_lossy().into_owned()),
+                ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
+            ]);
             let output =
                 run_process_with_timeout(command, Duration::from_secs(2), "timeout".into())
                     .unwrap();
@@ -2602,14 +3091,11 @@ mod tests {
             } else {
                 std::fs::write(root.join(".bashrc"), broken_rc).unwrap();
             }
-            let broken_cmd = shell_environment_command_for(
-                vec![
-                    ("SHELL".into(), shell.to_string_lossy().into_owned()),
-                    ("HOME".into(), root.to_string_lossy().into_owned()),
-                    ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
-                ],
-                false,
-            );
+            let broken_cmd = shell_environment_command_for(vec![
+                ("SHELL".into(), shell.to_string_lossy().into_owned()),
+                ("HOME".into(), root.to_string_lossy().into_owned()),
+                ("ZDOTDIR".into(), root.to_string_lossy().into_owned()),
+            ]);
             let broken_out =
                 run_process_with_timeout(broken_cmd, Duration::from_secs(2), "timeout".into())
                     .unwrap();
