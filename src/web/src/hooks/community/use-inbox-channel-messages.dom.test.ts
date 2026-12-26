@@ -604,6 +604,7 @@ describe("exact Inbox channel check", () => {
     })
     try {
       await waitFor(() => expect(mocks.api).toHaveBeenCalledOnce())
+      expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, { kind: "server", serverId: "s1", channelId: "parent" })
       expect(owner.registry.collections.attentionScopes.get("parent")).toBeUndefined()
       expect(owner.registry.collections.attentionScopes.get("sibling")).toMatchObject(sibling)
       expect(view.result.current.actions.get("parent")).toEqual({ throughSeq: 23, status: "pending" })
@@ -623,47 +624,83 @@ describe("exact Inbox channel check", () => {
       expect(owner.registry.collections.attentionScopes.get("parent")).toMatchObject(newer)
       await waitFor(() => expect(view.result.current.actions.get("parent")).toEqual({ throughSeq: 23, status: "error" }))
       expect(mocks.reconcile).not.toHaveBeenCalled()
-      expect(dismiss).not.toHaveBeenCalled()
+      expect(dismiss).toHaveBeenCalledTimes(1)
     } finally {
       resolveTarget({ id: "captured-23" })
       await result
     }
   })
 
-  it.each(["parent", "child", "dm"])("reads only %s at the captured boundary", async channelId => {
+  it.each(["parent", "child", "dm", "dm-thread"])("reads only %s at the captured boundary and dismisses optimistically before HTTP resolves", async channelId => {
     const owner = await setup()
+    if (channelId === "dm-thread") {
+      await writeCommunityCollectionRows(owner.registry, "channels", [
+        canonicalChannelRow(channelResourceFixture({
+          id: "dm-thread", type: "thread", serverId: null, parentChannelId: "dm", parentMessageId: "dm-opener", creatorId: owner.account,
+        })),
+      ], row => row.id)
+    }
     const dismiss = vi.fn()
-    mocks.reconcile.mockImplementationOnce(async () => { expect(dismiss).not.toHaveBeenCalled() })
-    mocks.api.mockImplementation(async (path: string, options?: { method?: string }) => {
-      if (path === `/api/community/channels/${channelId}/messages/seq/23`) return { id: "captured-23" }
-      if (path === `/api/community/channels/${channelId}/read` && options?.method === "PUT") return { changed: true, targetSeq: 23, revision: 4 }
+    const expectedTarget = channelId === "dm" || channelId === "dm-thread"
+      ? { kind: "dm" as const, channelId }
+      : { kind: "server" as const, serverId: "s1", channelId }
+    let resolveTarget!: (value: { id: string }) => void
+    mocks.reconcile.mockImplementationOnce(async () => { expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, expectedTarget) })
+    mocks.api.mockImplementation((path: string, options?: { method?: string }) => {
+      if (path === `/api/community/channels/${channelId}/messages/seq/23`) {
+        return new Promise<{ id: string }>(resolve => { resolveTarget = resolve })
+      }
+      if (path === `/api/community/channels/${channelId}/read` && options?.method === "PUT") {
+        return Promise.resolve({ changed: true, targetSeq: 23, revision: 4 })
+      }
       throw new Error(`Unexpected request ${path}`)
     })
     const view = renderHook(() => useMarkInboxChannelRead(dismiss), { wrapper: owner.wrapper })
-    await act(async () => { await view.result.current.mutateAsync({ channelId, throughSeq: 23 }) })
+    let pending!: Promise<unknown>
+    act(() => { pending = view.result.current.mutateAsync({ channelId, throughSeq: 23 }) })
+    await waitFor(() => expect(resolveTarget).toBeTypeOf("function"))
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, expectedTarget)
+    await act(async () => {
+      resolveTarget({ id: "captured-23" })
+      await pending
+    })
     expect(mocks.api.mock.calls.map(([path]) => path)).toEqual([`/api/community/channels/${channelId}/messages/seq/23`, `/api/community/channels/${channelId}/read`])
     expect(mocks.api.mock.calls[1]![1]).toMatchObject({ method: "PUT", body: JSON.stringify({ lastReadMessageId: "captured-23" }), authenticationAccount: owner.account })
     expect(mocks.reconcile).toHaveBeenCalledExactlyOnceWith(owner.client, { targetRevision: 4 })
-    expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, channelId === "dm"
-      ? { kind: "dm", channelId }
-      : { kind: "server", serverId: "s1", channelId })
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, expectedTarget)
   })
 
-  it("keeps conversation notifications when a newer unread arrives during the write", async () => {
+  it("keeps conversation notifications when a newer unread already exists or arrives during the write", async () => {
     const owner = await setup()
     const dismiss = vi.fn()
-    mocks.api.mockResolvedValueOnce({ id: "captured-23" })
-      .mockResolvedValueOnce({ changed: true, targetSeq: 23, revision: 4 })
-    mocks.reconcile.mockImplementationOnce(() => writeCommunityCollectionRows(owner.registry, "attentionScopes", [{
+    await writeCommunityCollectionRows(owner.registry, "attentionScopes", [{
       scopeId: "parent", channelId: "parent", serverId: "s1", parentChannelId: null,
       ordinaryUnread: true, lastUnreadSeq: 24, unreadCount: 1, attentionCount: 0,
-    }], row => row.scopeId))
+    }], row => row.scopeId)
+    mocks.api.mockResolvedValueOnce({ id: "captured-23" })
+      .mockResolvedValueOnce({ changed: true, targetSeq: 23, revision: 4 })
     const view = renderHook(() => useMarkInboxChannelRead(dismiss), { wrapper: owner.wrapper })
     await act(async () => {
       await expect(view.result.current.mutateAsync({ channelId: "parent", throughSeq: 23 }))
         .resolves.toMatchObject({ targetSeq: 23 })
     })
     expect(dismiss).not.toHaveBeenCalled()
+
+    await writeCommunityCollectionRows(owner.registry, "attentionScopes", [{
+      scopeId: "sibling", channelId: "sibling", serverId: "s1", parentChannelId: null,
+      ordinaryUnread: true, lastUnreadSeq: 23, unreadCount: 1, attentionCount: 0,
+    }], row => row.scopeId)
+    mocks.api.mockResolvedValueOnce({ id: "captured-23" })
+      .mockResolvedValueOnce({ changed: true, targetSeq: 23, revision: 5 })
+    mocks.reconcile.mockImplementationOnce(() => writeCommunityCollectionRows(owner.registry, "attentionScopes", [{
+      scopeId: "sibling", channelId: "sibling", serverId: "s1", parentChannelId: null,
+      ordinaryUnread: true, lastUnreadSeq: 24, unreadCount: 1, attentionCount: 0,
+    }], row => row.scopeId))
+    await act(async () => {
+      await expect(view.result.current.mutateAsync({ channelId: "sibling", throughSeq: 23 }))
+        .resolves.toMatchObject({ targetSeq: 23 })
+    })
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, { kind: "server", serverId: "s1", channelId: "sibling" })
   })
 
   it.each([
@@ -758,7 +795,33 @@ describe("exact Inbox channel check", () => {
     expect(error).toMatchObject({ name: "AbortError" })
     expect(mocks.api).toHaveBeenCalledOnce()
     expect(mocks.reconcile).not.toHaveBeenCalled()
-    expect(dismiss).not.toHaveBeenCalled()
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(owner.account, { kind: "server", serverId: "s1", channelId: "child" })
+  })
+
+  it.each(["access", "account"])("blocks optimistic dismissal when %s changes before registry ready resolves", async change => {
+    const owner = await setup()
+    let releaseReady!: () => void
+    const deferredReady = new Promise<void>(resolve => { releaseReady = resolve })
+    const originalReady = owner.registry.ready
+    Object.defineProperty(owner.registry, "ready", { configurable: true, value: deferredReady })
+    const dismiss = vi.fn()
+    try {
+      const view = renderHook(() => useMarkInboxChannelRead(dismiss), { wrapper: owner.wrapper })
+      let pending!: Promise<unknown>
+      act(() => { pending = view.result.current.mutateAsync({ channelId: "child", throughSeq: 23 }).catch(error => error) })
+      act(() => {
+        if (change === "access") owner.runtime.ws.actions.revokeChannelAccess("s1", "child")
+        else owner.runtime.ws.actions.activateProfileAccount("other")
+        releaseReady()
+      })
+      const error = await pending
+      expect(error).toMatchObject({ name: "AbortError" })
+      expect(dismiss).not.toHaveBeenCalled()
+      expect(mocks.api).not.toHaveBeenCalled()
+      expect(mocks.reconcile).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(owner.registry, "ready", { configurable: true, value: originalReady })
+    }
   })
 
   it("caps unread previews at 30 messages and exposes an earlier-unread banner without unbounded paging", async () => {

@@ -16,6 +16,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { getReadCoordinator } from "./read-coordinator"
 import type { RequestNativeConversationDismissal } from "./use-native-system-notifications"
+import { dismissInboxConversationIfCleared } from "@/lib/community/notifications/native-system-notification-dismissal"
 
 const previewRetryDelays = [5_000, 15_000]
 const MAX_INBOX_UNREAD_PREVIEW_MESSAGES = 30
@@ -214,23 +215,20 @@ export function useMarkInboxChannelRead(dismissConversation?: RequestNativeConve
       const registry = original.registry
       const accountId = registry?.accountId
       if (!registry || !accountId) throw new DOMException("Missing Inbox account", "AbortError")
-      const receipt = await origin.runWith(original, request => getReadCoordinator(client, accountId).markChannelRead(
-        { channelId, seq: throughSeq },
-        request,
-        async () => {
-          const target = await withConversationReadDeadline(request.signal ?? undefined, signal => apiFetch<{ id: string }>(
-            `/api/community/channels/${encodeURIComponent(channelId)}/messages/seq/${throughSeq}`, { ...request, signal }))
-          if (typeof target.id !== "string" || !target.id) throw new Error("Missing unread message")
-          return target.id
-        },
-      ))
-      const channel = registry.collections.channels.get(channelId)
-      const remaining = registry.collections.attentionScopes.get(channelId)
-      if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= receipt.targetSeq) {
-        if (channel.type === "dm" || channel.type === "group_dm") dismissConversation?.(accountId, { kind: "dm", channelId })
-        else if (channel.serverId) dismissConversation?.(accountId, { kind: "server", serverId: channel.serverId, channelId })
-      }
-      return receipt
+      return origin.runWith(original, request => {
+        const coordinator = getReadCoordinator(client, accountId)
+        dismissInboxConversationIfCleared(registry, channelId, throughSeq, dismissConversation)
+        return coordinator.markChannelRead(
+          { channelId, seq: throughSeq },
+          request,
+          async () => {
+            const target = await withConversationReadDeadline(request.signal ?? undefined, signal => apiFetch<{ id: string }>(
+              `/api/community/channels/${encodeURIComponent(channelId)}/messages/seq/${throughSeq}`, { ...request, signal }))
+            if (typeof target.id !== "string" || !target.id) throw new Error("Missing unread message")
+            return target.id
+          },
+        )
+      })
     },
   })
   const capture = useCallback((input: InboxChannelReadInput): InboxChannelReadIntent => ({
