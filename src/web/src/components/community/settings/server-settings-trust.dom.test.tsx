@@ -26,9 +26,7 @@ const mockPrefsState = {
   data: {
     serverId: "srv_1",
     allowBotInPrivateWithoutOwner: true,
-    unattendedPrivateChannels: [
-      { channelId: "ch_secret", channelName: "ops-room", bots: [{ id: "u_bot", name: "HelperBot" }] },
-    ],
+    unattendedPrivateChannels: [],
   },
   isLoading: false,
   isError: false,
@@ -93,9 +91,7 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     mockPrefsState.data = {
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: true,
-      unattendedPrivateChannels: [
-        { channelId: "ch_secret", channelName: "ops-room", bots: [{ id: "u_bot", name: "HelperBot" }] },
-      ],
+      unattendedPrivateChannels: [],
     }
   })
 
@@ -212,7 +208,7 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     expect(memberView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
   })
 
-  it("offers Use server default in Server Settings Notifications and confirms Bot privacy auto-join when unattended channels exist", async () => {
+  it("offers Use server default in Server Settings Notifications and toggles Bot privacy directly", async () => {
     const user = setupUser()
     const onSetLevel = vi.fn()
     const wrapper = makeWrapper()

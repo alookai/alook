@@ -73,6 +73,13 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     const batchKey = communityKeys.allServerMyPreferences()
     const singleKey = communityKeys.serverMyPreferences("srv_1")
 
+    const srvOther: ServerMyPreferences = {
+      serverId: "srv_other",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: [],
+    }
     let serverState: ServerMyPreferences[] = [
       {
         serverId: "srv_1",
@@ -81,6 +88,7 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
         unattendedPrivateChannels: [],
         memberOwnedBotIds: ["bot_a", "bot_b"],
       },
+      srvOther,
     ]
     sdkMock.listMyPreferences.mockImplementation(async () => ({ preferences: serverState }))
 
@@ -91,7 +99,7 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
       }),
       { wrapper },
     )
-    await waitFor(() => expect(result.current.all.data?.preferences).toHaveLength(1))
+    await waitFor(() => expect(result.current.all.data?.preferences).toHaveLength(2))
     expect(sdkMock.listMyPreferences).toHaveBeenCalledWith(
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
@@ -107,6 +115,7 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
           unattendedPrivateChannels: [],
           memberOwnedBotIds: ["bot_a", "bot_b"],
         },
+        srvOther,
       ]
       return {
         serverId: "srv_1",
@@ -149,7 +158,7 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     await act(async () => {
       await result.current.update.mutateAsync({ serverId: "srv_2", hideMyBots: false })
     })
-    expect(client.getQueryData<AllServerMyPreferencesResponse>(batchKey)?.preferences).toHaveLength(2)
+    expect(client.getQueryData<AllServerMyPreferencesResponse>(batchKey)?.preferences).toHaveLength(3)
   })
 
   it("handles concurrent cross-server toggles via mutateAsync without locking switches or swallowing errors", async () => {
@@ -192,5 +201,46 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     })
     expect(result.current.isServerPending("srv_a")).toBe(false)
     expect(toastMock).toHaveBeenCalledWith("Bot privacy updated")
+
+    // Overlapping toggles on the same server keep pending true until every request settles.
+    let resolveFirst!: (value: unknown) => void
+    let resolveSecond!: (value: unknown) => void
+    sdkMock.updateMyPreferences
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
+
+    let firstSame!: Promise<unknown>
+    let secondSame!: Promise<unknown>
+    act(() => {
+      firstSame = result.current.updateServerPrivacy({ serverId: "srv_a", hideMyBots: true })
+      secondSame = result.current.updateServerPrivacy({
+        serverId: "srv_a",
+        allowBotInPrivateWithoutOwner: true,
+      })
+    })
+    expect(result.current.isServerPending("srv_a")).toBe(true)
+    await waitFor(() => expect(sdkMock.updateMyPreferences).toHaveBeenCalledTimes(4))
+
+    await act(async () => {
+      resolveFirst({
+        serverId: "srv_a",
+        allowBotInPrivateWithoutOwner: false,
+        hideMyBots: true,
+        joinedChannels: [],
+      })
+      await firstSame
+    })
+    expect(result.current.isServerPending("srv_a")).toBe(true)
+
+    await act(async () => {
+      resolveSecond({
+        serverId: "srv_a",
+        allowBotInPrivateWithoutOwner: true,
+        hideMyBots: true,
+        joinedChannels: [],
+      })
+      await secondSame
+    })
+    expect(result.current.isServerPending("srv_a")).toBe(false)
   })
 })
