@@ -156,5 +156,24 @@ describe("forwarded message embed contract", () => {
     expect(agentText).toContain("[1 attachment(s)]")
     expect(agentText).toContain("[Doc: Architecture Spec]")
     expect(agentText).toContain("[Slides: Q3 Deck]")
+
+    const dashForward = ForwardedMessageEmbedSchema.parse({
+      kind: ALOOK_FORWARD_EMBED_KIND,
+      sourceKind: "dm",
+      items: [
+        {
+          authorName: "Claire",
+          content: "",
+          createdAt: "2026-12-09T12:00:00.000Z",
+          pages: [
+            { kind: "alook_page", id: "pg_dash", type: "dashboard", title: "Q4 Pulse" },
+            { kind: "alook_page", id: "pg_plain", type: "page", title: "Board" },
+          ],
+        },
+      ],
+    })
+    const dashText = formatForwardedMessageAgentText(dashForward, "")
+    expect(dashText).toContain("[Dashboard: Q4 Pulse]")
+    expect(dashText).toContain("[Page: Board]")
   })
 })

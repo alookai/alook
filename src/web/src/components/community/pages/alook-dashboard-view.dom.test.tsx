@@ -62,6 +62,9 @@ describe("AlookDashboardView", () => {
     expect(screen.getByText("105ms")).toBeTruthy()
     expect(screen.getByText("NA beat target cleanly.")).toBeTruthy()
     expect(document.querySelector('[data-slot="table-container"] [data-slot="scroll-area-viewport"]')?.className).toContain("max-h-95")
+    const pieFills = Array.from(document.querySelectorAll(".recharts-pie-sector path, path.recharts-pie-sector"))
+      .map((el) => el.getAttribute("fill"))
+    expect(pieFills).toEqual(expect.arrayContaining(["var(--tn-blue)", "var(--tn-sage)"]))
 
     fireEvent.click(screen.getByRole("tab", { name: "EU" }))
     expect(onFilterChange).toHaveBeenCalledWith("tabs")

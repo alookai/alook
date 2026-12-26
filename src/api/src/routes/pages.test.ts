@@ -68,7 +68,7 @@ vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 import { pagesRoutes } from "./pages"
-import { resolveDocAccess } from "@alook/shared/doc-storage"
+import { buildDashboardCompositeEtag, resolveDocAccess } from "@alook/shared/doc-storage"
 
 const SECRET = "pages-test-secret"
 const PAGE_HOST_KEY = "page-host-service-key-32-bytes-ok"
@@ -1001,11 +1001,13 @@ describe("pages & public-pages routes", () => {
     })
     q.communityPage.getReadableResource.mockResolvedValue(dashPage)
     await env.COMMUNITY_MEDIA.put("docs/page_dash_cas/content.md", valid, { customMetadata: { title: "Dash" } })
-    const res = await pagesRoutes.request("https://alook.ai/page_dash_cas/doc", {
-      method: "PUT", headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
-      body: JSON.stringify({ markdown: valid, ifMatch: '""' }),
-    }, env)
-    expect(res.status).toBe(409)
-    expect(((await res.json()) as { current?: { etag: string } }).current?.etag).toContain(":")
+    for (const badMatch of ['""', buildDashboardCompositeEtag("", "Dash")]) {
+      const res = await pagesRoutes.request("https://alook.ai/page_dash_cas/doc", {
+        method: "PUT", headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: valid, ifMatch: badMatch }),
+      }, env)
+      expect(res.status).toBe(409)
+      expect(((await res.json()) as { current?: { etag: string } }).current?.etag).toContain(":")
+    }
   })
 })

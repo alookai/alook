@@ -57,7 +57,8 @@ function PieDonutChart({ data }: { data: ComputedChartData }) {
     const vals = data.series[0]?.values ?? []
     const items = data.categories.map((label, i) => {
       const raw = vals[i] ?? 0
-      return { key: `p${i}`, label, value: Number.isFinite(raw) && raw > 0 ? raw : 0, color: colorAt(i) }
+      const color = colorAt(i)
+      return { key: `p${i}`, label, value: Number.isFinite(raw) && raw > 0 ? raw : 0, color, fill: color }
     })
     let sum = 0
     for (const s of items) sum += s.value
