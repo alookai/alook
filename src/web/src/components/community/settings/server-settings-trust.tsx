@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import { Avatar } from "../community-avatar"
@@ -83,8 +84,9 @@ function PolicyRadioSection<T extends string>({
         {options.map((option) => (
           <FieldLabel
             key={option.value}
+            variant="option"
             data-selected={value === option.value || undefined}
-            className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-accent/40 has-data-disabled:pointer-events-none has-data-disabled:opacity-50"
+            className="min-h-11 items-center gap-3 p-3"
           >
             <RadioGroupItem value={option.value} disabled={disabled} />
             <div className="min-w-0 flex-1">
@@ -207,7 +209,7 @@ export function ServerSettingsTrust({
             }}
           />
 
-          <div className="flex items-start gap-3 rounded-xl bg-muted/35 px-3.5 py-3">
+          <div className={`flex items-start gap-3 ${SURFACE_TONAL_CLASS} px-3.5 py-3`}>
             <MessageSquareLock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <div className="min-w-0 space-y-1">
               <div className="text-sm font-medium text-foreground">Private channels stay private</div>
@@ -230,7 +232,7 @@ export function ServerSettingsTrust({
             }}
           />
 
-          <p className="rounded-xl bg-muted/35 px-3.5 py-3 text-xs leading-relaxed text-muted-foreground">
+          <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-3 text-xs leading-relaxed text-muted-foreground`}>
             Applies to both members and bots without a personal override. When set to Only @mentions, bots only receive messages and wake up when @mentioned or replied to. Override anytime under Server Settings → Notifications.
           </p>
         </TabsContent>
@@ -238,7 +240,7 @@ export function ServerSettingsTrust({
         <TabsContent value="ownership" className="space-y-6 outline-none">
           <section className="space-y-3">
             <h3 className="text-sm font-medium text-foreground">Current owner</h3>
-            <div className="flex items-center gap-3 rounded-xl bg-muted/35 px-3.5 py-3">
+            <div className={`flex items-center gap-3 ${SURFACE_TONAL_CLASS} px-3.5 py-3`}>
               {currentOwner ? (
                 <>
                   <Avatar
@@ -337,7 +339,7 @@ export function ServerSettingsTrust({
               </ScrollArea>
             </section>
           ) : (
-            <p className="rounded-xl bg-muted/35 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+            <p className={`${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
               Only the server owner can transfer ownership or delete this server.
             </p>
           )}

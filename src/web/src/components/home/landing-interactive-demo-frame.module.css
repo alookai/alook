@@ -3,7 +3,6 @@
 
 .previewRoot { display: contents; }
 :global(html[data-preview-root]) { font-size: 14px; }
-:global(html[data-preview-root]) :global(.text-\[15px\]) { font-size: 0.9375rem; }
 :global(html[data-preview-root]) :global(.text-\[13px\]) { font-size: 0.8125rem; }
 
 @media (max-width: 639px) {

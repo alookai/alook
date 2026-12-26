@@ -69,21 +69,42 @@ ${CAVEAT_FONT_FACE_CSS}
   }
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-kerning: normal; font-optical-sizing: auto; text-autospace: normal; -webkit-font-smoothing: antialiased; }
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  text-autospace: normal;
+  -webkit-font-smoothing: antialiased;
+}
 main.shell { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 iframe.frame { width: 100%; height: 100%; flex: 1; border: 0; background: var(--bg); opacity: 0; transition: opacity 180ms ease-out; }
 iframe.frame[data-visible="true"] { opacity: 1; }
-.overlay { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 32px 24px; text-align: center; background: var(--bg); pointer-events: none; user-select: none; transition: opacity 180ms ease-out; }
-.overlay[hidden] { display: none; }
+.overlay, .state { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: var(--bg); }
+.overlay { position: absolute; inset: 0; z-index: 10; gap: 14px; padding: 32px 24px; pointer-events: none; user-select: none; transition: opacity 180ms ease-out; }
+.overlay[hidden], .state[hidden] { display: none; }
 .overlay.fade-out { opacity: 0; }
-.mark { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--pill-bg); animation: pulse 1.4s ease-in-out infinite; }
+.mark, .state-icon { display: grid; place-items: center; background: var(--pill-bg); }
+.mark { width: 44px; height: 44px; border-radius: 12px; animation: pulse 1.4s ease-in-out infinite; }
 .mark svg { width: 24px; height: 24px; display: block; }
 @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 0.92; } 50% { transform: scale(1.06); opacity: 1; } }
-.loading-title { max-width: 320px; margin: 0; font-size: 14px; font-weight: 500; line-height: 1.4; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.loading-label { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-.state { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 48px 24px; text-align: center; background: var(--bg); }
-.state[hidden] { display: none; }
-.state-icon { width: 48px; height: 48px; border-radius: 9999px; display: grid; place-items: center; background: var(--pill-bg); color: var(--muted); font-size: 18px; }
+.loading-title {
+  max-width: 320px;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.loading-label { margin: 4px 0 0; font-size: 0.75rem; color: var(--muted); }
+.state { min-height: 100dvh; gap: 16px; padding: 48px 24px; }
+.state-icon { width: 48px; height: 48px; border-radius: 9999px; color: var(--muted); font-size: 1.125rem; }
 .state h1 { margin: 0; font-size: 16px; font-weight: 600; }
 .state p { margin: 6px 0 0; max-width: 320px; font-size: 14px; line-height: 1.5; color: var(--muted); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--badge-border); background: var(--surface); color: var(--ink); font: 500 13px/1 inherit; text-decoration: none; cursor: pointer; }
@@ -140,21 +161,21 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
   var errBox=document.getElementById('alook-public-error');
   var retryBtn=document.getElementById('alook-public-retry');
   var revealed=false;
-  var ft=null;
+  var fallbackTimer=null;
 
   function reveal(){
     if(revealed)return;
     revealed=true;
-    if(ft){clearTimeout(ft);ft=null;}
+    if(fallbackTimer){clearTimeout(fallbackTimer);fallbackTimer=null;}
     if(frame){frame.dataset.visible='true';frame.removeAttribute('aria-hidden');}
     if(overlay){overlay.classList.add('fade-out');setTimeout(function(){overlay.hidden=true;},190);}
   }
-  function af(){
-    if(ft)clearTimeout(ft);
-    ft=setTimeout(reveal,6000);
+  function armFallback(){
+    if(fallbackTimer)clearTimeout(fallbackTimer);
+    fallbackTimer=setTimeout(reveal,6000);
   }
   function showError(){
-    if(ft){clearTimeout(ft);ft=null;}
+    if(fallbackTimer){clearTimeout(fallbackTimer);fallbackTimer=null;}
     if(frame)frame.hidden=true;
     if(overlay)overlay.hidden=true;
     if(errBox)errBox.hidden=false;
@@ -186,13 +207,13 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
           }else{
             throw new Error('Untrusted origin');
           }
-          af();
+          armFallback();
         })
         .catch(function(){showError();})
         .finally(function(){retryBtn.disabled=false;});
     });
   }
-  af();
+  armFallback();
 })();`
 
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageFrame}" title="${escapedTitle}" src="${escapeHtml(input.directUrl)}" sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true">${ALOOK_PUBLIC_LOGO_SVG}</div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${viewerScript.replace(/^\s+/gm, "").replace(/\n/g, "")}${PUBLIC_BADGE_SCRIPT}</script></body></html>`

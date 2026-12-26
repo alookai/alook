@@ -759,7 +759,6 @@ body[data-landing-page] {
   --landing-crt-bg: #1f1c18;
   --landing-phosphor: #f1e3c2;
   --tw-blob-theme: #e9dfcb;
-  --font-crt: var(--font-sans);
   background-color: var(--landing-bg) !important;
   background-image: var(--tn-paper-grid-image) !important;
   background-size: var(--tn-paper-grid-size) !important;

@@ -159,7 +159,7 @@ function PostCard({ post, href }: { post: BlogPostCard; href: string }) {
         </span>
         <span className="flex flex-col gap-2 p-4 sm:p-5">
           <span className="text-xs font-medium text-muted-foreground">{post.topicLabel}</span>
-          <h3 className="font-sans text-lg font-semibold leading-snug tracking-tight text-balance">{post.title}</h3>
+          <h3 className="font-sans text-lg font-semibold leading-snug tracking-tight">{post.title}</h3>
           <span className="text-sm leading-relaxed text-pretty text-foreground/70">{post.excerpt}</span>
           <time dateTime={post.date} className="pt-1 font-mono text-13 tabular-nums text-muted-foreground">{formatBlogPostDate(post.date)}</time>
         </span>

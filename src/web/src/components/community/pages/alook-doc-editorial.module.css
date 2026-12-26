@@ -59,8 +59,7 @@
 
 @media (min-width: 1024px) {
   .layoutWithToc[data-fullscreen="true"] {
-    grid-template-columns: minmax(0, 65ch) 200px;
-    grid-template-columns: minmax(0, min(65ch, 40ic)) 200px;
+    grid-template-columns: minmax(0, var(--measure-prose, 65ch)) 200px;
     justify-content: center;
     gap: 40px;
   }
@@ -68,8 +67,7 @@
 
 .article {
   width: 100%;
-  max-width: 65ch;
-  max-width: min(65ch, 40ic);
+  max-width: var(--measure-prose, 65ch);
   margin: 0 auto;
   min-width: 0;
 }
@@ -91,7 +89,6 @@
   line-height: 1.2;
   color: var(--foreground);
   overflow-wrap: anywhere;
-  text-wrap: balance;
 }
 
 @media (min-width: 640px) {
@@ -192,10 +189,6 @@
   margin-block: 0.95rem;
 }
 
-.prose p {
-  text-wrap: pretty;
-}
-
 .prose h1,
 .prose h2,
 .prose h3,
@@ -206,7 +199,6 @@
   font-weight: 600;
   color: var(--foreground);
   scroll-margin-top: 1.5rem;
-  text-wrap: balance;
 }
 
 .prose h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.025em; margin: 2.25rem 0 0.65rem; }

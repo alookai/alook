@@ -49,8 +49,7 @@
   overflow-wrap: anywhere;
 }
 :scope :where(p, ul, ol, blockquote, pre, table, figure) { margin-block: 1rem; }
-:scope :where(p, ul, ol, blockquote, h2, h3, h4, h5, h6) { max-width: 65ch; }
-:scope p { text-wrap: pretty; }
+:scope :where(p, ul, ol, blockquote, h2, h3, h4, h5, h6) { max-width: var(--measure-prose, 65ch); }
 :scope p, :scope li { line-height: 1.7; }
 :scope > :first-child { margin-top: 0; }
 :scope :where(h2, h3, h4, h5, h6) {
@@ -58,7 +57,6 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   scroll-margin-top: 5rem;
-  text-wrap: balance;
 }
 :scope :where(span, a)[id]:empty {
   display: block;

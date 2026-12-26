@@ -12,6 +12,7 @@ import {
 import { parseServerThemeConfig } from "@alook/shared/server-theme"
 import { Check, ChevronLeft, ChevronRight, Eye } from "@/components/icons/lucide"
 import { Switch } from "@/components/ui/switch"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
 import {
   DEFAULT_THEME_PACK_ID,
@@ -431,7 +432,7 @@ export function ServerSettingsPersonalAppearance({
         </div>
       )}
 
-      <div className="flex items-start gap-2.5 rounded-xl bg-muted/35 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+      <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
         <Eye className="mt-0.5 size-3.5 shrink-0" />
         <span>
           {globalPersonalOnly

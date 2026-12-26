@@ -167,7 +167,12 @@ function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
         href={`/changelog#${entry.version}`}
         prefetch={false}
         data-testid={`landing-release-card-${entry.version}`}
-        className="group flex min-h-11 items-baseline gap-4 rounded-xl px-3 -mx-3 py-3 text-sm text-foreground transition-colors duration-150 hover:bg-foreground/4 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
+        className={[
+          "group -mx-3 flex min-h-11 items-baseline gap-4 rounded-xl px-3 py-3 text-sm text-foreground",
+          "transition-colors duration-150 hover:bg-foreground/4 hover:text-primary",
+          "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring",
+          "motion-reduce:transition-none sm:text-base",
+        ].join(" ")}
       >
         <time dateTime={entry.date} className="w-14 shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:text-sm">
           {formatShortReleaseDate(entry.date)}

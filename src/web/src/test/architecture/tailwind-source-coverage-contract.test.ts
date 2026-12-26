@@ -276,7 +276,6 @@ describe("Tailwind v4 @source coverage contract", () => {
     expectNoPublicLeakage(previewCss, "community-preview.css")
     for (const rule of [
       ".markdown-chat",
-      ".message-markdown-blocks",
       ".chat-input-line-height",
       ".user-bar-running-bots-glow",
       ".community-composer-send",
@@ -285,6 +284,18 @@ describe("Tailwind v4 @source coverage contract", () => {
     ]) {
       expect(previewCss, `Missing preview rule ${rule} in community-preview.css`).toContain(rule)
     }
+    const globalsCssForBlocks = readFileSync(path.join(appDir, "globals.css"), "utf8")
+    expect(globalsCssForBlocks, "globals.css must supply .message-markdown-blocks edge margin resets").toContain(".message-markdown-blocks")
+    expect(
+      globalsCssForBlocks,
+      "globals.css must not set unlayered display: flow-root on .message-markdown-blocks (would tie with bot-mark-sticker -webkit-box)",
+    ).not.toMatch(/\.message-markdown-blocks\s*\{[^}]*display:\s*flow-root/)
+    const botMarkStickerCss = readFileSync(
+      path.join(srcRoot, "components/community/social/bot-mark-sticker.module.css"),
+      "utf8",
+    )
+    expect(botMarkStickerCss).toMatch(/\.noteClamped\s+:global\(\.message-markdown-blocks\)\s*\{[^}]*display:\s*-webkit-box/)
+    expect(botMarkStickerCss).toMatch(/\.markedBody\s+:global\(\.message-markdown-blocks\)\s*\{[^}]*display:\s*-webkit-box/)
 
     // Verify lazy preview root imports community-preview.css (and never community-utilities.css),
     // while decoupled /agents* hero preview imports neither community stylesheet.
@@ -373,9 +384,8 @@ describe("Tailwind v4 @source coverage contract", () => {
       "--font-sans:",
       "--font-mono:",
       "--font-heading:",
-      "--font-display:",
-      "--font-news:",
       "--font-brand:",
+      "--measure-prose:",
       "--radius-sm:",
       "--radius-md:",
       "--radius-lg:",
@@ -398,13 +408,12 @@ describe("Tailwind v4 @source coverage contract", () => {
       [...compiledGlobals.built.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map((m) => m[1]!),
     )
 
-    // Next/font variables injected on <html> via next/font/google, plus scoped landing CRT font
+    // Next/font variables injected on <html> via next/font/local
     const runtimeInjectedFontVars = new Set([
       "--font-caveat",
       "--font-dm-mono",
       "--font-dm-sans",
       "--font-literata",
-      "--font-crt",
       "--font-size",
       "--font-family",
     ])

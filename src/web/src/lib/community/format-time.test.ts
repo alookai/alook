@@ -35,7 +35,10 @@ describe("formatRelativeTime", () => {
 
 describe("formatAwakeDuration", () => {
   it("binds Awake and duration values with a non-breaking space", () => {
+    expect(formatAwakeDuration("invalid-date")).toBe("")
     expect(formatAwakeDuration(new Date(Date.now() - 10_000).toISOString())).toBe("Awake\u00A0<1m")
     expect(formatAwakeDuration(new Date(Date.now() - 7 * 60_000).toISOString())).toBe("Awake\u00A07m")
+    expect(formatAwakeDuration(new Date(Date.now() - 2 * 3_600_000).toISOString())).toBe("Awake\u00A02h")
+    expect(formatAwakeDuration(new Date(Date.now() - 3 * 86_400_000).toISOString())).toBe("Awake\u00A03d")
   })
 })

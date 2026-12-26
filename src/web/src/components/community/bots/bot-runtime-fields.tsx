@@ -108,16 +108,14 @@ export function BotRuntimeFields({
               return (
                 <FieldLabel
                   key={option.id}
+                  variant="option"
                   data-selected={selected || undefined}
                   data-motion-target={
                     motionTargetPrefix ? `${motionTargetPrefix}-${option.id}` : undefined
                   }
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-lg p-2 cursor-pointer transition-colors",
+                    "items-center p-2",
                     !disabled && !motionTargetPrefix && "stagger-fade",
-                    selected
-                      ? "bg-primary/8"
-                      : "hover:bg-accent/40",
                     disabled && "opacity-40 pointer-events-none",
                     runtimeOptionClassName?.(option.id),
                   )}

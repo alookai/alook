@@ -79,11 +79,11 @@
 }
 
 .chat-input-line-height {
-  line-height: 24px;
+  line-height: 1.5rem;
 }
 
 .markdown-chat blockquote {
-  margin: 0.25rem 0;
+  margin: 0 0 0.5rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
   border-radius: var(--radius-lg);
@@ -115,14 +115,6 @@
 [data-community-message-body] {
   -webkit-touch-callout: default;
   user-select: text;
-}
-
-.markdown-chat .message-markdown-blocks > :first-child {
-  margin-top: 0;
-}
-
-.markdown-chat .message-markdown-blocks > :last-child {
-  margin-bottom: 0;
 }
 
 /* Shared ComposerSendButton motion (Chat Composer + Inbox Inline Reply + Preview). */

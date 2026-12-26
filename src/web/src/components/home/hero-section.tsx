@@ -212,7 +212,7 @@ export function HeroSection({
             <h1
               className={`mb-1 px-2 text-center leading-[1.2] ${headlineClassName ?? ""}`}
               style={{
-                fontFamily: "var(--font-crt)",
+                fontFamily: "var(--font-heading)",
                 color: "var(--landing-text)",
                 fontSize: "clamp(26px, 4vw, 44px)",
                 letterSpacing: "-0.01em",
@@ -225,7 +225,7 @@ export function HeroSection({
               <p
                 className="block max-w-lg px-2 text-center text-sm leading-relaxed sm:text-base"
                 style={{
-                  fontFamily: "var(--font-crt)",
+                  fontFamily: "var(--font-heading)",
                   color: "var(--landing-text-muted)",
                   fontSize: "clamp(15px, 3.6vw, 20px)",
                 }}

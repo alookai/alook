@@ -159,10 +159,15 @@ function SheetBody({
   className,
   viewportClassName,
   scrollable = true,
+  scrollFade = false,
   children,
   ref,
   ...props
-}: React.ComponentProps<"div"> & { viewportClassName?: string; scrollable?: boolean }) {
+}: React.ComponentProps<"div"> & {
+  viewportClassName?: string
+  scrollable?: boolean
+  scrollFade?: boolean
+}) {
   if (!scrollable) {
     return (
       <div
@@ -180,7 +185,11 @@ function SheetBody({
       <ScrollAreaViewport
         ref={ref}
         data-slot="sheet-body"
-        className={cn("size-full overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4", viewportClassName)}
+        className={cn(
+          "size-full overflow-x-hidden overflow-y-auto",
+          scrollFade && "scroll-fade-y scroll-fade-4",
+          viewportClassName,
+        )}
         {...props}
       >
         <ScrollAreaContent className={cn("min-h-full px-4 sm:px-6 py-4", className)}>

@@ -95,6 +95,8 @@ describe("MessageBody — theme contrast", () => {
     expect(richBody.className).toContain("text-foreground")
     expect(richBody.className).toContain("text-base")
     expect(richBody.className).not.toContain("text-[15px]")
+    const richBlocks = richView.container.querySelector<HTMLElement>(".message-markdown-blocks")!
+    expect(richBlocks.className).toContain("flow-root")
     richView.unmount()
 
     const plainView = render(
@@ -103,6 +105,8 @@ describe("MessageBody — theme contrast", () => {
     const plainBody = plainView.container.querySelector<HTMLElement>("[data-community-message-body]")!
     expect(plainBody.className).toContain("text-base")
     expect(plainBody.className).not.toContain("text-[15px]")
+    const plainBlocks = plainView.container.querySelector<HTMLElement>(".message-markdown-blocks")!
+    expect(plainBlocks.className).toContain("flow-root")
   })
 })
 

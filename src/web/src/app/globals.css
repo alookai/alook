@@ -3,6 +3,12 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "../components/brand/technostalgia.css";
 
+@supports (width: 1ic) {
+  :root {
+    --measure-prose: min(65ch, 40ic);
+  }
+}
+
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
     --ease-spring-snappy: linear(
@@ -21,9 +27,8 @@
   --font-sans: var(--font-dm-sans);
   --font-mono: var(--font-dm-mono);
   --font-heading: var(--font-dm-sans);
-  --font-display: var(--font-dm-sans);
-  --font-news: var(--font-literata);
   --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
+  --measure-prose: 65ch;
   --radius-xs: 0.125rem;
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -268,7 +273,6 @@
   --landing-border: oklch(0.15 0.01 55 / 12%);
   --landing-crt-bg: oklch(0.08 0.008 55);
   --landing-phosphor: oklch(0.75 0.18 80);
-  --font-crt: var(--font-sans);
 
   /* 3D typewriter tokens */
   --tw-body: oklch(0.25 0.01 60);
@@ -1171,19 +1175,15 @@
   word-break: break-word;
 }
 
-.markdown .message-markdown-blocks {
-  display: flow-root;
-}
-
-.markdown>*:first-child,
-.markdown .message-markdown-blocks > :first-child,
-.markdown .message-markdown-blocks > div:first-child > :first-child {
+.markdown > :first-child,
+.message-markdown-blocks > :first-child,
+.message-markdown-blocks > div:first-child > :first-child {
   margin-top: 0;
 }
 
-.markdown>*:last-child,
-.markdown .message-markdown-blocks > :last-child,
-.markdown .message-markdown-blocks > div:last-child > :last-child {
+.markdown > :last-child,
+.message-markdown-blocks > :last-child,
+.message-markdown-blocks > div:last-child > :last-child {
   margin-bottom: 0;
 }
 
@@ -1194,8 +1194,7 @@
 .markdown h5,
 .markdown h6 {
   font-weight: 600;
-  max-width: 65ch;
-  text-wrap: balance;
+  max-width: var(--measure-prose);
 }
 
 .markdown h1 {
@@ -1241,24 +1240,20 @@
   margin: 1em 0 0.25em;
 }
 
-.markdown :is(h1, h2, h3, h4, h5, h6) + :is(p, [data-md-p], ul, ol, blockquote) {
-  margin-top: 0;
-}
-
 .markdown p,
 .markdown [data-md-p] {
-  margin-top: 0.6em;
+  margin-top: 0;
   margin-bottom: 0.6em;
-  max-width: 65ch;
+  max-width: var(--measure-prose);
   overflow-wrap: anywhere;
 }
 
 .markdown ul,
 .markdown ol {
-  margin-top: 0.6em;
+  margin-top: 0;
   margin-bottom: 0.6em;
   padding-left: 1.1em;
-  max-width: 65ch;
+  max-width: var(--measure-prose);
 }
 
 .markdown ul {
@@ -1323,9 +1318,9 @@
 }
 
 .markdown blockquote {
-  margin-top: 0.6em;
+  margin-top: 0;
   margin-bottom: 0.6em;
-  max-width: 65ch;
+  max-width: var(--measure-prose);
   padding-left: 0.75em;
   border-left: 2px solid var(--border);
   color: var(--muted-foreground);

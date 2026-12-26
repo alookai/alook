@@ -1094,7 +1094,7 @@
 }
 
 /* Machine-label kicker */
-.eyebrow { font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 12px; letter-spacing: 0.02em; }
+.eyebrow { font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 0.75rem; letter-spacing: 0.02em; }
 
 /* The ghost mark is printed on the grid, not pasted over it. */
 .ghostMark { mix-blend-mode: multiply; }

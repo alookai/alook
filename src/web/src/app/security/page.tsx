@@ -33,6 +33,7 @@ import {
   SHARED_BOUNDARY_POINTS,
   type ProtectionItem,
 } from "./security-content"
+import editorial from "@/styles/public-editorial.module.css"
 import styles from "./security.module.css"
 
 export const metadata = buildPublicPageMetadata({
@@ -78,7 +79,7 @@ export default function SecurityPage() {
       <main>
         <div className={styles.heroBand}>
           <header className={styles.hero}>
-            <p className={styles.eyebrow}>Security &amp; Privacy</p>
+            <p className={editorial.eyebrow}>Security &amp; Privacy</p>
             <h1>
               Your files stay on your <HandAccent>computer</HandAccent>
             </h1>
@@ -101,14 +102,14 @@ export default function SecurityPage() {
           </header>
         </div>
 
-        <div className={styles.editorialBody}>
+        <div className={editorial.editorialBody}>
           <div className={styles.container}>
-            <section className={styles.section} aria-labelledby="boundary-heading">
-              <div className={styles.sectionHeader}>
+            <section className={editorial.section} aria-labelledby="boundary-heading">
+              <div className={editorial.sectionHeader}>
                 <h2 id="boundary-heading">
                   What stays on your computer vs. what enters the room
                 </h2>
-                <p className={styles.sectionLead}>
+                <p className={editorial.sectionLead}>
                   Your AI runs on your own machine using your own account. Alook only carries the chat — never your hard drive.
                 </p>
               </div>
@@ -162,12 +163,12 @@ export default function SecurityPage() {
               </div>
             </section>
 
-            <section className={styles.section} aria-labelledby="filter-heading">
-              <div className={styles.sectionHeader}>
+            <section className={editorial.section} aria-labelledby="filter-heading">
+              <div className={editorial.sectionHeader}>
                 <h2 id="filter-heading">
                   Local privacy filter catches leaks before they send
                 </h2>
-                <p className={styles.sectionLead}>
+                <p className={editorial.sectionLead}>
                   Turn on starter presets or add your own blocked words in <strong>Home → Privacy</strong>. Every outgoing bot reply is checked on your computer before upload.
                 </p>
               </div>
@@ -230,12 +231,12 @@ export default function SecurityPage() {
               </div>
             </section>
 
-            <section className={styles.section} aria-labelledby="protections-heading">
-              <div className={styles.sectionHeader}>
+            <section className={editorial.section} aria-labelledby="protections-heading">
+              <div className={editorial.sectionHeader}>
                 <h2 id="protections-heading">
                   Built so you can invite clients and teammates safely
                 </h2>
-                <p className={styles.sectionLead}>
+                <p className={editorial.sectionLead}>
                   Everyday defaults that keep your shared rooms focused and your computer under your control.
                 </p>
               </div>
@@ -256,9 +257,9 @@ export default function SecurityPage() {
               </div>
             </section>
 
-            <section className={styles.section} aria-labelledby="faq-heading">
-              <div className={styles.faqLayout}>
-                <div className={styles.faqIntro}>
+            <section className={editorial.section} aria-labelledby="faq-heading">
+              <div className={editorial.faqLayout}>
+                <div className={editorial.faqIntro}>
                   <h2 id="faq-heading">
                     Questions, <HandAccent>answered</HandAccent>
                   </h2>
@@ -267,26 +268,26 @@ export default function SecurityPage() {
                   </p>
                 </div>
 
-                <div className={styles.faqList}>
+                <div className={editorial.faqList}>
                   {SECURITY_FAQS.map(({ question, answer }, index) => (
-                    <details key={question} className={styles.faqItem} open={index < 2}>
+                    <details key={question} className={editorial.faqItem} open={index < 2}>
                       <summary>
                         <span>{question}</span>
-                        <span className={styles.faqMarker} aria-hidden="true" />
+                        <span className={editorial.faqMarker} aria-hidden="true" />
                       </summary>
-                      <p className={styles.faqAnswer}>{answer}</p>
+                      <p className={editorial.faqAnswer}>{answer}</p>
                     </details>
                   ))}
                 </div>
               </div>
             </section>
 
-            <section className={styles.section} aria-labelledby="self-host-heading">
-              <div className={styles.sectionHeader}>
+            <section className={editorial.section} aria-labelledby="self-host-heading">
+              <div className={editorial.sectionHeader}>
                 <h2 id="self-host-heading">
                   Want everything on your own server? Self-host in one command
                 </h2>
-                <p className={styles.sectionLead}>
+                <p className={editorial.sectionLead}>
                   If your team needs all messages and data to stay inside your own network, run the full open-source Alook stack with <strong>Node.js 22.12+</strong>.
                 </p>
               </div>

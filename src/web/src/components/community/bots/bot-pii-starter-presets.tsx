@@ -2,6 +2,7 @@
 
 import { ChevronRight, CreditCard, KeyRound, LockKeyhole, Mail, Shield } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 
 const PII_STARTER_PRESETS = [
   {
@@ -49,7 +50,7 @@ export function BotPiiStarterPresets({
 }) {
   return (
     <div data-slot="pii-starter-presets" className="flex flex-col gap-4">
-      <div className="flex items-start gap-3 rounded-xl bg-muted/35 p-4">
+      <div className={`flex items-start gap-3 ${SURFACE_TONAL_CLASS} p-4`}>
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
           <Shield aria-hidden="true" className="size-4" />
         </span>

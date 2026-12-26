@@ -47,7 +47,7 @@
 }
 
 .copy h2 {
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(2.5rem, 4vw, 4.25rem);
   font-weight: 400;
   letter-spacing: -0.025em;

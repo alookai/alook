@@ -36,7 +36,7 @@ export const caveat = localFont({
   weight: "400 700",
   style: "normal",
   display: "swap",
-  preload: true,
+  preload: false,
   adjustFontFallback: false,
 });
 

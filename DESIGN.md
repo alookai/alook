@@ -105,9 +105,9 @@ Rules:
 
 | Family | Token | Use |
 | --- | --- | --- |
-| DM Sans | `font-sans`, `font-heading`, `font-display` | UI, body, and display headings — the default for nearly everything. |
+| DM Sans | `font-sans`, `font-heading` | UI, body, and display headings — the default for nearly everything. |
 | DM Mono | `font-mono` | Code, IDs, tabular data, terminal/CLI surfaces (400 & 500 weights bundled). |
-| Literata | `font-news` | Long-form editorial / `/c` serif reading and Slides serif themes. |
+| Literata | `--font-literata` | Long-form editorial / `/c` serif reading and Slides serif themes. |
 | Caveat | `font-brand` | Sparingly — handwritten brand moments only. |
 
 - **Base body** is `--text-base` (15px) at line-height 1.6. Body copy caps at ~65ch for readability.

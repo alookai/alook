@@ -100,14 +100,17 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
 
 function FieldLabel({
   className,
+  variant = "default",
   ...props
-}: React.ComponentProps<typeof Label>) {
+}: React.ComponentProps<typeof Label> & { variant?: "default" | "option" }) {
   return (
     <Label
       data-slot="field-label"
       className={cn(
         "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-data-checked:bg-primary/8 has-[>[data-slot=field]]:rounded-lg has-[>[data-slot=field]]:transition-colors has-[>[data-slot=field]]:hover:bg-accent/40 *:data-[slot=field]:p-2 dark:has-data-checked:bg-primary/14",
         "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col",
+        variant === "option" &&
+          "w-full cursor-pointer rounded-lg text-left transition-colors hover:bg-accent/40 data-selected:bg-primary/8 data-selected:hover:bg-primary/8 has-data-disabled:pointer-events-none has-data-disabled:opacity-50",
         className
       )}
       {...props}

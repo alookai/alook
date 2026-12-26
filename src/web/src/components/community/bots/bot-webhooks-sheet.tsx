@@ -770,13 +770,11 @@ function TriggerForm({
                 return (
                   <FieldLabel
                     key={option.value}
+                    variant="option"
                     data-selected={selected || undefined}
                     data-testid={tid.botImAccessPolicy(option.value)}
                     className={cn(
-                      "flex w-full cursor-pointer items-start gap-2.5 rounded-lg p-2.5 transition-colors",
-                      selected
-                        ? "bg-primary/8"
-                        : "hover:bg-accent/40",
+                      "items-start gap-2.5 p-2.5",
                       pending && "pointer-events-none opacity-40",
                     )}
                   >

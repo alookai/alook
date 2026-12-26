@@ -822,7 +822,20 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
           <Link2 className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div data-testid={tid.inviteToken} className="truncate font-mono text-sm">{iv.code}</div>
-            <div className="text-xs tabular-nums text-muted-foreground" suppressHydrationWarning>{`by ${iv.by} · ${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · ${iv.expiresAt ? (formatExpiryTime(iv.expiresAt) === "expired" ? "expired" : `expires ${formatExpiryTime(iv.expiresAt)}`) : "never expires"}`}</div>
+            <div
+              className="text-xs tabular-nums text-muted-foreground"
+              suppressHydrationWarning
+            >
+              {[
+                `by ${iv.by}`,
+                `${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses`,
+                iv.expiresAt
+                  ? (formatExpiryTime(iv.expiresAt) === "expired"
+                      ? "expired"
+                      : `expires ${formatExpiryTime(iv.expiresAt)}`)
+                  : "never expires",
+              ].join(" · ")}
+            </div>
           </div>
           <Button disabled={!onCopyInvite} variant="secondary" size="sm" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
           <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>

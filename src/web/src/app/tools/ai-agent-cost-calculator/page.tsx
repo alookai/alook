@@ -73,10 +73,19 @@ function UsageTrackingClosingCta() {
             </div>
           </div>
 
-          <Card className="min-w-0 gap-4 rounded-2xl bg-card p-4 shadow-xs sm:p-5 lg:col-span-7" aria-label="Sample Alook automatic usage tracking view">
+          <Card
+            className="min-w-0 gap-4 rounded-2xl bg-card p-4 shadow-xs sm:p-5 lg:col-span-7"
+            aria-label="Sample Alook automatic usage tracking view"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 font-heading text-sm font-semibold"><BarChart3 className="size-4 text-primary" aria-hidden="true" />Token usage</span>
-              <div className="flex flex-wrap items-center gap-1.5"><Badge variant="secondary" className="font-mono text-xs">Last 30{"\u00A0"}days</Badge><Badge variant="outline" className="font-mono text-xs">Auto-tracked</Badge></div>
+              <span className="inline-flex items-center gap-2 font-heading text-sm font-semibold">
+                <BarChart3 className="size-4 text-primary" aria-hidden="true" />
+                Token usage
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="secondary" className="font-mono text-xs">Last 30{"\u00A0"}days</Badge>
+                <Badge variant="outline" className="font-mono text-xs">Auto-tracked</Badge>
+              </div>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               {USAGE_KPIS.map(([label, val, sub]) => (
@@ -88,25 +97,61 @@ function UsageTrackingClosingCta() {
               ))}
             </div>
             <div className="flex flex-col gap-1.5">
-              <div aria-hidden="true" className="flex h-2 w-full overflow-hidden rounded-full bg-muted"><span className="h-full w-[12%] bg-primary" /><span className="h-full w-[16%] bg-primary/55" /><span className="h-full w-[72%] bg-foreground/20" /></div>
+              <div aria-hidden="true" className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
+                <span className="h-full w-[12%] bg-primary" />
+                <span className="h-full w-[16%] bg-primary/55" />
+                <span className="h-full w-[72%] bg-foreground/20" />
+              </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums">
-                {USAGE_MIX.map(([label, dot]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={`size-2 rounded-full ${dot}`} aria-hidden="true" />{label}</span>)}
+                {USAGE_MIX.map(([label, dot]) => (
+                  <span key={label} className="inline-flex items-center gap-1.5">
+                    <span className={`size-2 rounded-full ${dot}`} aria-hidden="true" />
+                    {label}
+                  </span>
+                ))}
               </div>
             </div>
             <div className="flex flex-col gap-1">
               <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 pb-1 text-xs font-medium text-muted-foreground sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6rem]">
-                <span>Rank</span><span>By agent</span><span className="hidden text-right sm:block">Share</span><span className="text-right">Tokens</span>
+                <span>Rank</span>
+                <span>By agent</span>
+                <span className="hidden text-right sm:block">Share</span>
+                <span className="text-right">Tokens</span>
               </div>
               <div className="flex flex-col gap-1.5">
                 {USAGE_ROWS.map((row) => (
-                  <div key={row.name} className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 py-1.5 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6rem]">
-                    <Badge variant={row.variant} className="w-10 justify-center px-1.5 font-mono text-xs tabular-nums">{row.rank}</Badge>
+                  <div
+                    key={row.name}
+                    className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 py-1.5 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6rem]"
+                  >
+                    <Badge variant={row.variant} className="w-10 justify-center px-1.5 font-mono text-xs tabular-nums">
+                      {row.rank}
+                    </Badge>
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-foreground"><ProviderLogo provider={row.provider} className="size-4" /></span>
-                      <div className="min-w-0"><span className="block truncate text-sm font-medium leading-snug text-foreground">{row.name}</span><span className="block truncate text-xs leading-snug text-muted-foreground">{row.meta}</span></div>
+                      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+                        <ProviderLogo provider={row.provider} className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="block truncate text-sm font-medium leading-snug text-foreground">
+                          {row.name}
+                        </span>
+                        <span className="block truncate text-xs leading-snug text-muted-foreground">
+                          {row.meta}
+                        </span>
+                      </div>
                     </div>
-                    <span aria-hidden="true" className="hidden items-center gap-0.5 sm:inline-flex">{Array.from({ length: 10 }, (_, i) => <span key={i} className={`h-2.5 w-2 rounded-xs ${i < row.filled ? row.fillClass : "bg-muted"}`} />)}</span>
-                    <div className="text-right font-mono tabular-nums"><span className="block text-sm font-semibold text-foreground">{row.tokens}</span><span className="block text-xs text-muted-foreground">{row.est}</span></div>
+                    <span aria-hidden="true" className="hidden items-center gap-0.5 sm:inline-flex">
+                      {Array.from({ length: 10 }, (_, i) => (
+                        <span
+                          key={i}
+                          className={`h-2.5 w-2 rounded-xs ${i < row.filled ? row.fillClass : "bg-muted"}`}
+                        />
+                      ))}
+                    </span>
+                    <div className="text-right font-mono tabular-nums">
+                      <span className="block text-sm font-semibold text-foreground">{row.tokens}</span>
+                      <span className="block text-xs text-muted-foreground">{row.est}</span>
+                    </div>
                   </div>
                 ))}
               </div>

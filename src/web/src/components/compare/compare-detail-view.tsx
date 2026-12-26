@@ -17,6 +17,7 @@ import { getAgentRuntimePage } from "@/lib/agents"
 import { COMPARE_PAGES, type ComparisonPage } from "@/lib/compare"
 import { cn } from "@/lib/utils"
 import { CompetitorMark } from "./competitor-mark"
+import editorial from "@/styles/public-editorial.module.css"
 import styles from "./compare-pages.module.css"
 
 function buildDetailSchema(page: ComparisonPage) {
@@ -59,7 +60,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
 
         <section className={`${styles.inner} ${styles.detailHero}`} aria-labelledby="compare-hero-heading">
           <div className={styles.detailHeroCopy}>
-            <p className={styles.eyebrow}>Side-by-side comparison</p>
+            <p className={editorial.eyebrow}>Side-by-side comparison</p>
             <h1 id="compare-hero-heading">
               <HandAccent>Alook</HandAccent> vs {page.competitorName}
             </h1>
@@ -143,13 +144,13 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
         </section>
       </div>
 
-      <div className={styles.editorialBody}>
+      <div className={editorial.editorialBody}>
         <div className={styles.bodyInner}>
-          <section className={styles.section} aria-labelledby="compare-verdict-heading">
-            <div className={styles.sectionHeader}>
-              <p className={styles.eyebrow}>{page.verdictEyebrow}</p>
-              <h2 id="compare-verdict-heading">{page.verdictHeading}</h2>
-              <p className={styles.sectionLead}>{page.verdictSubtitle}</p>
+          <section className={editorial.section} aria-labelledby="compare-verdict-heading">
+            <div className={editorial.sectionHeader}>
+              <p className={editorial.eyebrow}>{page.verdictEyebrow}</p>
+              <h2 id="compare-verdict-heading" className={styles.sectionHeadingSpaced}>{page.verdictHeading}</h2>
+              <p className={editorial.sectionLead}>{page.verdictSubtitle}</p>
             </div>
 
             <div className={styles.verdictSplit}>
@@ -183,11 +184,11 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </div>
           </section>
 
-          <section className={styles.section} aria-labelledby="compare-table-heading">
-            <div className={styles.sectionHeader}>
-              <p className={styles.eyebrow}>Side-by-side breakdown</p>
-              <h2 id="compare-table-heading">{page.tableHeading}</h2>
-              <p className={styles.sectionLead}>{page.tableSubtitle}</p>
+          <section className={editorial.section} aria-labelledby="compare-table-heading">
+            <div className={editorial.sectionHeader}>
+              <p className={editorial.eyebrow}>Side-by-side breakdown</p>
+              <h2 id="compare-table-heading" className={styles.sectionHeadingSpaced}>{page.tableHeading}</h2>
+              <p className={editorial.sectionLead}>{page.tableSubtitle}</p>
             </div>
 
             <EmbeddedMockShell
@@ -246,11 +247,11 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </div>
           </section>
 
-          <section className={styles.section} aria-labelledby="compare-pillars-heading">
-            <div className={styles.sectionHeader}>
-              <p className={styles.eyebrow}>{page.pillarsEyebrow}</p>
-              <h2 id="compare-pillars-heading">{page.pillarsHeading}</h2>
-              <p className={styles.sectionLead}>{page.pillarsSubtitle}</p>
+          <section className={editorial.section} aria-labelledby="compare-pillars-heading">
+            <div className={editorial.sectionHeader}>
+              <p className={editorial.eyebrow}>{page.pillarsEyebrow}</p>
+              <h2 id="compare-pillars-heading" className={styles.sectionHeadingSpaced}>{page.pillarsHeading}</h2>
+              <p className={editorial.sectionLead}>{page.pillarsSubtitle}</p>
             </div>
 
             <div className={styles.pillarsGrid}>
@@ -264,13 +265,13 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </div>
           </section>
 
-          <section className={styles.section} aria-labelledby="compare-agents-heading">
-            <div className={styles.sectionHeader}>
-              <p className={styles.eyebrow}>Supported AI agents</p>
-              <h2 id="compare-agents-heading">
+          <section className={editorial.section} aria-labelledby="compare-agents-heading">
+            <div className={editorial.sectionHeader}>
+              <p className={editorial.eyebrow}>Supported AI agents</p>
+              <h2 id="compare-agents-heading" className={styles.sectionHeadingSpaced}>
                 Bring the agents you already <HandAccent>run</HandAccent>
               </h2>
-              <p className={styles.sectionLead}>
+              <p className={editorial.sectionLead}>
                 Connect local AI agents from your computer — mix and swap models without rebuilding your rooms, while teammates join in a browser.
               </p>
             </div>
@@ -293,23 +294,23 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </div>
           </section>
 
-          <section className={styles.section} aria-labelledby="compare-faq-heading">
-            <div className={styles.faqLayout}>
-              <div className={styles.faqIntro}>
-                <p className={styles.eyebrow}>Questions</p>
-                <h2 id="compare-faq-heading">
+          <section className={editorial.section} aria-labelledby="compare-faq-heading">
+            <div className={editorial.faqLayout}>
+              <div className={editorial.faqIntro}>
+                <p className={editorial.eyebrow}>Questions</p>
+                <h2 id="compare-faq-heading" className={styles.sectionHeadingSpaced}>
                   Alook vs {page.competitorName}, <HandAccent>answered</HandAccent>
                 </h2>
               </div>
 
-              <div className={styles.faqList}>
+              <div className={editorial.faqList}>
                 {page.faqs.map((item, index) => (
-                  <details key={item.question} className={styles.faqItem} open={index < 2}>
+                  <details key={item.question} className={editorial.faqItem} open={index < 2}>
                     <summary>
                       <span>{item.question}</span>
-                      <span className={styles.faqMarker} aria-hidden="true" />
+                      <span className={editorial.faqMarker} aria-hidden="true" />
                     </summary>
-                    <p className={styles.faqAnswer}>{item.answer}</p>
+                    <p className={editorial.faqAnswer}>{item.answer}</p>
                   </details>
                 ))}
               </div>
@@ -326,9 +327,9 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </nav>
           </section>
 
-          <section className={`${styles.section} ${styles.closingSection}`} aria-label="Start with Alook">
+          <section className={`${editorial.section} ${styles.closingSection}`} aria-label="Start with Alook">
             <div className={styles.closingCopy}>
-              <p className={styles.eyebrow}>Free to start · Local &amp; open source</p>
+              <p className={editorial.eyebrow}>Free to start · Local &amp; open source</p>
               <h2>
                 Keep your machines, share your <HandAccent>agents</HandAccent>
               </h2>

@@ -312,7 +312,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 }
 
 .sectionMuted {
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(1.35rem, 2.2vw, 2rem);
   font-weight: 400;
   letter-spacing: -0.015em;
@@ -326,7 +326,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 .hero h1 {
   max-width: 740px;
   margin-top: 16px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(4rem, 4.8vw, 6.5rem);
   font-weight: 400;
   letter-spacing: -0.035em;
@@ -371,7 +371,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 .closingCta h2 {
   max-width: 760px;
   margin-top: 16px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(3rem, 5.8vw, 5.7rem);
   font-weight: 400;
   letter-spacing: -0.025em;
@@ -545,7 +545,7 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 
 .faqIntro h2 {
   margin-top: 16px;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: clamp(3rem, 4.6vw, 5rem);
   font-weight: 400;
   letter-spacing: -0.025em;

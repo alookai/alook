@@ -55,10 +55,10 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                   return (
                     <FieldLabel
                       key={m.id}
+                      variant="option"
                       data-selected={selected || undefined}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-lg p-2 cursor-pointer transition-colors",
-                        selected ? "bg-primary/8" : "hover:bg-accent/40",
+                        "items-center p-2",
                         !online && "opacity-40 pointer-events-none",
                       )}
                     >

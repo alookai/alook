@@ -37,7 +37,7 @@
 
 .page .groups h2 {
   margin: 0;
-  font-family: var(--font-crt);
+  font-family: var(--font-heading);
   font-size: 36px;
   font-weight: 400;
   line-height: 1.1;

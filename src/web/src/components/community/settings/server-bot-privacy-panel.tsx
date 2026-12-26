@@ -6,6 +6,7 @@ import { MessageSquareLock } from "@/components/icons/lucide"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { toastApiError } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
@@ -69,7 +70,7 @@ export function ServerBotPrivacyView({
         />
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-xl bg-muted/35 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+      <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
         <MessageSquareLock className="mt-0.5 size-3.5 shrink-0" />
         <span>
           {allowWithoutOwner

@@ -44,9 +44,9 @@ function PlainTextMessageBody({ text }: { text: string }) {
     <div
       data-community-message-body
       data-message-body-mode="plain"
-      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-base text-foreground"
+      className="markdown markdown-chat wrap-anywhere select-text text-base text-foreground"
     >
-      <div className="message-markdown-blocks">
+      <div className="message-markdown-blocks flow-root">
         <p>
           {lines
             ? lines.map((line, index) => (
