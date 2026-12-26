@@ -318,4 +318,39 @@ describe("current scoped denial facts",()=>{
       vi.useRealTimers()
     }
   })
+
+  it("batches server and channel access grants into a single store update and short-circuits no-op repeats", () => {
+    activate()
+    nativeStore.actions.revokeServerAccess("srv-1")
+    nativeStore.actions.revokeChannelAccess("srv-1", "parent-1")
+    nativeStore.actions.rememberChannelAccess(null, "grp-keep", null, { expectGrantEcho: true })
+    let notifications = 0
+    const sub = nativeStore.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      const channels = [
+        { serverId: "srv-1", channelId: "child-1", parentChannelId: "parent-1" },
+        { serverId: "srv-2", channelId: "ch-2" },
+        { serverId: null, channelId: "grp-keep", parentChannelId: null },
+      ]
+      nativeStore.actions.grantResourcesAccess(["srv-1", "srv-2"], channels)
+      expect(notifications).toBe(1)
+      expect(nativeStore.get().revokedServerIds.has("srv-1")).toBe(false)
+      expect(nativeStore.get().channelAccessScopes.get("parent-1")).toMatchObject({ revoked: false })
+      expect(nativeStore.get().channelAccessScopes.get("child-1")).toMatchObject({
+        serverId: "srv-1",
+        parentChannelId: "parent-1",
+        revoked: false,
+      })
+      expect(nativeStore.get().channelAccessScopes.get("grp-keep")?.pendingSelfCreateGrantUntil).toBeTypeOf("number")
+
+      nativeStore.actions.grantResourcesAccess(["srv-1", "srv-2"], channels)
+      nativeStore.actions.grantServerAccess("srv-2")
+      nativeStore.actions.rememberChannelAccess("srv-2", "ch-2")
+      expect(notifications).toBe(1)
+    } finally {
+      sub.unsubscribe()
+    }
+  })
 })

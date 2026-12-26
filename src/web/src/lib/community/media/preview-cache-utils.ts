@@ -117,9 +117,14 @@ export async function pruneIdbPrefixCache(
   keepKey: string,
   maxTotalBytes?: { limit: number; sizeOf: (value: unknown) => number },
 ): Promise<void> {
+  const range = IDBKeyRange.bound(cachePrefix, `${cachePrefix}\uffff`)
+  if (!maxTotalBytes) {
+    const count = await promisifyRequest<number>(store.count(range))
+    if (count <= maxEntries) return
+  }
   const entries = await new Promise<Array<{ key: IDBValidKey; time: number; bytes: number }>>((resolve, reject) => {
     const result: Array<{ key: IDBValidKey; time: number; bytes: number }> = []
-    const request = store.openCursor(IDBKeyRange.bound(cachePrefix, `${cachePrefix}\uffff`))
+    const request = store.openCursor(range)
     request.onerror = () => reject(request.error)
     request.onsuccess = () => {
       const cursor = request.result

@@ -64,6 +64,16 @@ export function validateCommunityMessagePublication(
   return { messages: retained, profiles: graph.profiles }
 }
 
+function retainIncomingMessage(
+  registry: CommunityDbRegistry,
+  resource: CommunityMessageResource,
+  incomingThreadRetained: boolean,
+): CommunityMessageResource {
+  const effective = effectiveMessageResource(registry, resource)
+  if (incomingThreadRetained) retainedThreadResources.add(effective)
+  return effective
+}
+
 export function ingestMessages(
   registry: CommunityDbRegistry,
   channelId: string,
@@ -75,17 +85,30 @@ export function ingestMessages(
     ? profiles
     : profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
   const resources = messages.map(message => {
-      const incomingThreadRetained = typeof message === "object" && message !== null
-        && retainedThreadResources.has(message as CommunityMessageResource)
-      const resource = options?.alreadyValidated
-        ? (message as CommunityMessageResource)
-        : CommunityMessageResourceSchema.parse(message)
-      if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
-      const effective = effectiveMessageResource(registry, resource)
-      if (incomingThreadRetained) retainedThreadResources.add(effective)
-      return effective
-    })
+    const incomingThreadRetained = typeof message === "object" && message !== null
+      && retainedThreadResources.has(message as CommunityMessageResource)
+    const resource = options?.alreadyValidated
+      ? (message as CommunityMessageResource)
+      : CommunityMessageResourceSchema.parse(message)
+    if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
+    return retainIncomingMessage(registry, resource, incomingThreadRetained)
+  })
   return ingestMessageResources(registry, resources, verifiedProfiles)
+}
+
+export function ingestValidatedChannelMessages(
+  registry: CommunityDbRegistry,
+  channelIds: ReadonlySet<string>,
+  messages: readonly CommunityMessageResource[],
+  profiles: readonly CommunityResourceProfile[],
+) {
+  const resources: CommunityMessageResource[] = []
+  for (const message of messages) {
+    if (!channelIds.has(message.channelId)) continue
+    resources.push(retainIncomingMessage(registry, message, retainedThreadResources.has(message)))
+  }
+  if (resources.length === 0) return
+  return ingestMessageResources(registry, resources, profiles)
 }
 
 function ingestMessageResources(registry: CommunityDbRegistry, resources: readonly CommunityMessageResource[], profiles: readonly CommunityResourceProfile[]) {
