@@ -405,29 +405,33 @@ export function ReactionDetailsDialog({
 
       {reactions.length > 0 && selectedEmoji && (
         <Tabs className="shrink-0" value={selectedEmoji} onValueChange={onSelectedEmojiChange}>
-          <TabsList
+          <div
             ref={reactionScrollerRef}
             data-testid={tid.reactionScroller(messageId)}
-            aria-label="Reaction types"
-            onKeyDown={onReactionRailKeyDown}
-            className="w-fit max-w-full flex-nowrap overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-proximity scrollbar-none"
+            className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1"
           >
-            {reactions.map((reaction) => (
-              <TabsTrigger
-                key={reaction.emoji}
-                ref={selectedEmoji === reaction.emoji ? selectedReactionRef : undefined}
-                value={reaction.emoji}
-                id={tid.reactionTab(reaction.emoji)}
-                data-testid={tid.reactionTab(reaction.emoji)}
-                aria-label={`${reaction.emoji}, ${reaction.count}`}
-                aria-controls={`${tid.reactionDialog(messageId)}-panel`}
-                className="gap-1.5"
-              >
-                <span aria-hidden="true" className="text-sm leading-none">{reaction.emoji}</span>
-                <span className="text-xs font-semibold tabular-nums leading-none">{reaction.count}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
+            <TabsList
+              aria-label="Reaction types"
+              onKeyDown={onReactionRailKeyDown}
+              className="flex-nowrap"
+            >
+              {reactions.map((reaction) => (
+                <TabsTrigger
+                  key={reaction.emoji}
+                  ref={selectedEmoji === reaction.emoji ? selectedReactionRef : undefined}
+                  value={reaction.emoji}
+                  id={tid.reactionTab(reaction.emoji)}
+                  data-testid={tid.reactionTab(reaction.emoji)}
+                  aria-label={`${reaction.emoji}, ${reaction.count}`}
+                  aria-controls={`${tid.reactionDialog(messageId)}-panel`}
+                  className="gap-1.5"
+                >
+                  <span aria-hidden="true" className="text-sm leading-none">{reaction.emoji}</span>
+                  <span className="text-xs font-semibold tabular-nums leading-none">{reaction.count}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
         </Tabs>
       )}
 

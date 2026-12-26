@@ -348,7 +348,7 @@ function SettingsOverview({
         onValueChange={(value) => setOverviewTab(value as "general" | "theme")}
         className="w-full gap-6"
       >
-        <TabsList className="grid w-full grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
+        <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="general" className="min-w-0 gap-1.5 text-xs sm:text-sm">
             <Settings className="size-3.5 shrink-0" />
             <span className="truncate">General</span>
@@ -720,7 +720,7 @@ export function SettingsMembers({
           onValueChange={(value) => setTab(value as "members" | "banned")}
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
-          <TabsList className="grid w-full shrink-0 grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
+          <TabsList className="grid w-full shrink-0 grid-cols-2">
             <TabsTrigger value="members" data-testid={tid.serverMembersTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
               Active
             </TabsTrigger>
@@ -937,12 +937,20 @@ export function SettingsNotifications({
         </div>
       )}
       {serverBots.length > 0 && (
-        <div className="mb-4 flex flex-wrap gap-1" aria-label="Notification actor">
-          <Button size="sm" variant={botId === null ? "secondary" : "ghost"} onClick={() => setSelectedBotId(null)}>You</Button>
-          {serverBots.map((bot) => (
-            <Button key={bot.id} size="sm" variant={botId === bot.id ? "secondary" : "ghost"} onClick={() => setSelectedBotId(bot.id)}>{bot.name}</Button>
-          ))}
-        </div>
+        <Tabs
+          value={botId ?? "__self__"}
+          onValueChange={(value) => setSelectedBotId(value === "__self__" ? null : value)}
+          className="mb-4 max-w-full"
+        >
+          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1">
+            <TabsList size="sm" aria-label="Notification actor">
+              <TabsTrigger value="__self__">You</TabsTrigger>
+              {serverBots.map((bot) => (
+                <TabsTrigger key={bot.id} value={bot.id}>{bot.name}</TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+        </Tabs>
       )}
       {botId && botSetting.isError && (
         <ConversationResolutionErrorFrame as="div" title={botSetting.forbidden ? "This bot cannot access this server." : "Could not refresh bot notifications."} source="server_bot_notifications" error={botSetting.error} retrying={botSetting.isFetching} onRetry={() => { void botSetting.refetch() }} />

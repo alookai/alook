@@ -243,6 +243,7 @@ describe("Tailwind variant specificity contract for TabsList and SelectTrigger",
     const tabsText = parseTs("components/ui/tabs.tsx").getFullText()
     const selectText = parseTs("components/ui/select.tsx").getFullText()
     expect(tabsText).toContain("group-data-horizontal/tabs:h-8")
+    expect(tabsText).toContain("group-data-horizontal/tabs:h-7")
     expect(selectText).toContain("data-[size=default]:h-8")
     expect(selectText).toContain("data-[size=sm]:h-7")
   })

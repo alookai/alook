@@ -763,12 +763,12 @@ function TokenUsageOverviewSpecimen() {
             onValueChange={(value) => { if (value === "manage" || value === "usage") setTab(value) }}
             className="gap-6"
           >
-            <TabsList aria-label="My Bots sections" className="w-fit shrink-0 scrollbar-none group-data-horizontal/tabs:h-auto">
-              <TabsTrigger value="manage" data-testid="brand-my-bots-tab-manage" className="min-h-11 px-4 sm:min-h-9">
+            <TabsList aria-label="My Bots sections" className="shrink-0">
+              <TabsTrigger value="manage" data-testid="brand-my-bots-tab-manage">
                 <BotIcon aria-hidden="true" className="size-4" />
                 Manage
               </TabsTrigger>
-              <TabsTrigger value="usage" data-testid="brand-my-bots-tab-usage" className="min-h-11 px-4 sm:min-h-9">
+              <TabsTrigger value="usage" data-testid="brand-my-bots-tab-usage">
                 <BarChart3 aria-hidden="true" className="size-4" />
                 Usage
               </TabsTrigger>

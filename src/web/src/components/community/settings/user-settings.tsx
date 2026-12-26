@@ -371,17 +371,17 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 }}
                 className="flex w-full flex-1 flex-col gap-6"
               >
-                <TabsList aria-label="Advanced sections" className="w-fit shrink-0 scrollbar-none group-data-horizontal/tabs:h-auto">
-                  <TabsTrigger value="storage" className="min-h-11 px-4 sm:min-h-9">
+                <TabsList aria-label="Advanced sections" className="shrink-0">
+                  <TabsTrigger value="storage">
                     <Database aria-hidden="true" className="size-4" />
                     Storage
                   </TabsTrigger>
-                  <TabsTrigger value="automation" className="min-h-11 px-4 sm:min-h-9">
+                  <TabsTrigger value="automation">
                     <KeyRound aria-hidden="true" className="size-4" />
                     Automation
                   </TabsTrigger>
                   {computerUseEnabled ? (
-                    <TabsTrigger value="computer_use" className="min-h-11 px-4 sm:min-h-9">
+                    <TabsTrigger value="computer_use">
                       <Monitor aria-hidden="true" className="size-4" />
                       Computer Use
                     </TabsTrigger>

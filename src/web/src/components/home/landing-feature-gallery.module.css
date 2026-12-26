@@ -33,14 +33,11 @@
   overscroll-behavior-x: contain;
   touch-action: pan-x pan-y;
   scrollbar-width: none;
+  padding-block: 8px;
+  margin-block: -8px;
 }
 .tabs::-webkit-scrollbar {
   display: none;
-}
-/* DESIGN.md: the gallery tabs keep a 44px minimum target. The shared tray is
- * denser, so the selector out-specifies its `[data-slot="tabs-trigger"]` rule. */
-.controls .tabs [data-slot="tabs-trigger"][role="tab"][aria-controls] {
-  min-height: 44px;
 }
 .tabs[data-overflow="true"] {
   cursor: grab;

@@ -52,8 +52,8 @@ vi.mock("@/components/ui/dialog", () => ({
 vi.mock("@/components/ui/tabs", () => ({
   Tabs: ({ children, value }: { children: React.ReactNode; value: string }) =>
     React.createElement("div", { "data-mock-tabs": "", "data-value": value }, children),
-  TabsList: ({ children, variant: _variant, ...props }: { children: React.ReactNode; variant?: string }) =>
-    React.createElement("div", props, children),
+  TabsList: ({ children, size: _size, ...props }: { children: React.ReactNode; size?: string }) =>
+    React.createElement("div", { role: "tablist", ...props }, children),
   TabsTrigger: ({ children, ...props }: React.ComponentProps<"button">) =>
     React.createElement("button", props, children),
 }))
@@ -174,7 +174,11 @@ describe("MessageReactions", () => {
     const { renderer } = renderReactions()
     openDetails(renderer, "👍")
     const rail = byTestId(renderer, tid.reactionScroller("message_1"))
-    expect(rail.getAttribute("aria-label")).toBe("Reaction types")
+    const tablist = rail.querySelector('[role="tablist"]')!
+    expect(tablist).not.toBeNull()
+    expect(tablist.getAttribute("aria-label")).toBe("Reaction types")
+    expect(rail.className).toContain("overflow-x-auto")
+    expect(rail.className).toContain("py-2")
     expect(rail.className).not.toContain("bg-transparent!")
     expect(rail.className).not.toContain("scroll-fade-x")
     expect(rail.className).not.toContain("h-11!")

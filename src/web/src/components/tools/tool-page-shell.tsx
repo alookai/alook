@@ -22,7 +22,8 @@ export const TOOL_CHIP_CLASS = "h-auto min-h-9 rounded-lg px-2.5 py-1.5 text-xs 
 export const TOOL_SUMMARY_CLASS = "flex cursor-pointer list-none items-center justify-between gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
 const TOOL_PRE_CLASS = "m-0 p-4 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
 export const TOOL_ACTION_BTN = "min-h-9 sm:min-h-8"
-export const TOOL_TABS_LIST_CLASS = "max-w-full flex-nowrap justify-start overflow-x-auto overflow-y-hidden whitespace-nowrap scrollbar-none"
+export const TOOL_TABS_SCROLL_CLASS = "max-w-full overflow-x-auto scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1"
+export const TOOL_TABS_LIST_CLASS = "flex-nowrap justify-start whitespace-nowrap"
 export const TOOL_SPLIT_CLASS = "grid grid-cols-1 divide-y divide-border lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:divide-x lg:divide-y-0"
 export const TOOL_BRIDGE_CLASS = "flex flex-wrap items-center justify-between gap-2 border-t border-border bg-primary/5 px-4 py-2.5 text-sm leading-snug"
 export const TOOL_BRIDGE_LINK_CLASS = "inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 hover:opacity-75 sm:whitespace-nowrap"
@@ -78,7 +79,9 @@ export function ToolWorkbenchSection({ ariaLabel, mode, onModeChange, modeAriaLa
         <div data-slot="card" className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2 sm:px-4">
             <Tabs value={mode} onValueChange={onModeChange} className="max-w-full">
-              <TabsList aria-label={modeAriaLabel} className={TOOL_TABS_LIST_CLASS}>{modes.map((m) => <TabsTrigger key={m.id} value={m.id} className="shrink-0">{m.label}</TabsTrigger>)}</TabsList>
+              <div className={TOOL_TABS_SCROLL_CLASS}>
+                <TabsList aria-label={modeAriaLabel} className={TOOL_TABS_LIST_CLASS}>{modes.map((m) => <TabsTrigger key={m.id} value={m.id} className="shrink-0">{m.label}</TabsTrigger>)}</TabsList>
+              </div>
             </Tabs>
             {headerRight}
           </div>
@@ -273,9 +276,11 @@ export function ToolOutputPanel(p: OutputPanelProps) {
       <div className="flex flex-col gap-2 border-b border-border bg-muted/20 px-4 py-2.5">
         {p.tabs.length > 1 ? (
           <Tabs value={p.activeTab} onValueChange={p.onTabChange} className="max-w-full">
-            <TabsList aria-label={p.tabsAriaLabel} className={TOOL_TABS_LIST_CLASS}>
-              {p.tabs.map((t) => <TabsTrigger key={t.id} value={t.id} className={p.tabs.length >= 5 ? "shrink-0 text-xs" : "shrink-0"}>{t.label}</TabsTrigger>)}
-            </TabsList>
+            <div className={TOOL_TABS_SCROLL_CLASS}>
+              <TabsList aria-label={p.tabsAriaLabel} className={TOOL_TABS_LIST_CLASS}>
+                {p.tabs.map((t) => <TabsTrigger key={t.id} value={t.id} className={p.tabs.length >= 5 ? "shrink-0 text-xs" : "shrink-0"}>{t.label}</TabsTrigger>)}
+              </TabsList>
+            </div>
           </Tabs>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -251,10 +251,7 @@ export function AppearanceSettings() {
             value={activeScaleId}
             onValueChange={(nextValue) => setScaleId(nextValue as TextScaleId)}
           >
-            <TabsList
-              aria-labelledby="appearance-text-size-label"
-              className="group-data-horizontal/tabs:h-auto"
-            >
+            <TabsList aria-labelledby="appearance-text-size-label">
               {textScaleOptions.map((option) => (
                 <TabsTrigger
                   key={option.id}
@@ -262,7 +259,7 @@ export function AppearanceSettings() {
                   aria-label={option.label}
                   title={option.label}
                   style={{ fontSize: TEXT_SCALE_PX[option.id] }}
-                  className="min-w-11 px-2 py-1 leading-none tabular-nums"
+                  className="min-w-11 px-2 leading-none tabular-nums"
                 >
                   {Math.round(option.factor * 100)}%
                 </TabsTrigger>
@@ -281,16 +278,12 @@ export function AppearanceSettings() {
               updatePersonalAppearance({ serverPolicy: nextValue as GlobalServerThemePolicy })
             }
           >
-            <TabsList
-              aria-labelledby="appearance-server-themes-label"
-              className="group-data-horizontal/tabs:h-auto"
-            >
+            <TabsList size="sm" aria-labelledby="appearance-server-themes-label">
               {SERVER_POLICY_OPTIONS.map((option) => (
                 <TabsTrigger
                   key={option.id}
                   value={option.id}
                   data-testid={tid.appearanceServerPolicyOption(option.id)}
-                  className="px-2.5 py-1 text-xs"
                 >
                   {option.label}
                 </TabsTrigger>
@@ -309,16 +302,12 @@ export function AppearanceSettings() {
               updatePersonalAppearance({ stylePack: nextValue as PersonalStylePack })
             }
           >
-            <TabsList
-              aria-labelledby="appearance-style-label"
-              className="group-data-horizontal/tabs:h-auto"
-            >
+            <TabsList size="sm" aria-labelledby="appearance-style-label">
               {STYLE_OPTIONS.map((option) => (
                 <TabsTrigger
                   key={option.id}
                   value={option.id}
                   data-testid={tid.appearanceStyleOption(option.id)}
-                  className="px-2.5 py-1 text-xs"
                 >
                   {option.label}
                 </TabsTrigger>

@@ -509,9 +509,6 @@
 .alook-tn [data-slot="tabs-list"] {
   position: relative;
   isolation: isolate;
-  width: fit-content;
-  height: auto !important;
-  padding: 4px;
   border: 0 !important;
   border-radius: 999px;
   background: #efe7d8 !important;
@@ -545,17 +542,12 @@
 .alook-tn [data-slot="tabs-trigger"] {
   position: relative;
   z-index: 1;
-  padding: 6px 14px;
   border: 0 !important;
   border-radius: 999px;
   outline: none !important;
   color: var(--tn-muted);
   font-weight: 650;
-  transition: color 160ms ease-out, transform 90ms ease-out !important;
-}
-
-.alook-tn [data-slot="tabs-trigger"]::after {
-  display: none !important;
+  transition: color 160ms ease-out, transform 90ms ease-out;
 }
 
 .alook-tn [data-slot="tabs-trigger"]:hover {
@@ -594,23 +586,6 @@
   color: #f2f5ff;
   box-shadow: none !important;
   text-shadow: 0 0 8px rgb(var(--tn-neon) / 60%);
-}
-
-.alook-tn [data-slot="tabs"]:not([data-orientation="vertical"]) > [data-slot="tabs-list"],
-.alook-tn [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"] {
-  height: auto !important;
-  padding: 3px !important;
-  gap: 2px;
-  border-bottom: 0 !important;
-}
-
-.alook-tn [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-trigger"] {
-  height: auto !important;
-  min-height: 0;
-  padding: 3px 12px !important;
-  border-radius: 999px !important;
-  font-size: 13px;
-  line-height: 20px;
 }
 
 .alook-tn [data-slot="tabs-content"]:not([hidden]) {

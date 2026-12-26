@@ -10,12 +10,13 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { SESSION_SAMPLES, buildSessionViewerEmbedCode, exportSession, filterSessionTurns, formatCostUsd, formatTokenCount, parseSessionInput, roleLabel, type SessionExportId, type SessionFilterId, type SessionTurn } from "@/lib/tools/session-jsonl-parser"
 import { DEFAULT_REDACTION_OPTIONS, tokenizeRedactedText, type RedactionOptions } from "@/lib/tools/session-redactor"
 import { MAX_SESSION_UPLOAD_BYTES, readBoundedLocalFile } from "@/lib/tools/tool-browser-actions"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_CLASS, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SUMMARY_CLASS, ToolAdvancedDisclosure, ToolOutputPanel, ToolPresetMenu, ToolStep, ToolSteps, ToolWorkbenchSection, useEmbedMode } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_CLASS, TOOL_BRIDGE_LINK_CLASS, TOOL_SPLIT_CLASS, TOOL_SUMMARY_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAdvancedDisclosure, ToolOutputPanel, ToolPresetMenu, ToolStep, ToolSteps, ToolWorkbenchSection, useEmbedMode } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildSessionViewerEmbedCode()
 const MODES = [{ id: "inspect", label: "Inspect & Redact" }, { id: "export", label: "Export for Team" }] as const
@@ -166,9 +167,13 @@ export function SessionViewerWorkbench() {
               <Badge variant={parsed.stats.redactionCounts.total > 0 ? "destructive" : "secondary"} className="font-mono text-xs tabular-nums" data-testid="stat-redacted">{pluralize(parsed.stats.redactionCounts.total, "secret")} redacted</Badge>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter transcript turns">
-                {FILTER_OPTIONS.map((item) => <Button key={item.id} type="button" variant="outline" aria-pressed={filter === item.id} data-selected={filter === item.id ? "true" : undefined} className={TOOL_CHIP_CLASS} onClick={() => setFilter(item.id)}>{item.label}</Button>)}
-              </div>
+              <Tabs value={filter} onValueChange={(v) => { if (FILTER_OPTIONS.some((o) => o.id === v)) setFilter(v as SessionFilterId) }} className="max-w-full">
+                <div className={TOOL_TABS_SCROLL_CLASS}>
+                  <TabsList size="sm" aria-label="Filter transcript turns" className={TOOL_TABS_LIST_CLASS}>
+                    {FILTER_OPTIONS.map((item) => <TabsTrigger key={item.id} value={item.id}>{item.label}</TabsTrigger>)}
+                  </TabsList>
+                </div>
+              </Tabs>
               <Button type="button" size="sm" className={TOOL_ACTION_BTN} onClick={() => setMode("export")} data-testid="session-quick-export-btn">Export PR / Handoff<ArrowRight className="size-3.5" aria-hidden="true" /></Button>
             </div>
             <ScrollArea className="h-104 flex-1 bg-background/60 sm:h-120">

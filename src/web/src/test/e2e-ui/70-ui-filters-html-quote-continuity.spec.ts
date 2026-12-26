@@ -96,23 +96,23 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(onlineBtn).toBeVisible({ timeout: 20_000 })
     await expect(offlineBtn).toBeVisible({ timeout: 20_000 })
 
-    // 1. My Bots status filter group (All / Online / Offline)
-    const statusFilter = page.getByRole("group", { name: "Filter bots by status" })
+    // 1. My Bots status filter tabs (All / Online / Offline)
+    const statusFilter = page.getByRole("tablist", { name: "Filter bots by status" })
     await expect(statusFilter).toBeVisible({ timeout: 10_000 })
-    await expect(statusFilter.getByRole("button", { name: /^Online 1$/ })).toBeVisible({ timeout: 15_000 })
-    await expect(statusFilter.getByRole("button", { name: /^Offline 1$/ })).toBeVisible()
+    await expect(statusFilter.getByRole("tab", { name: /^Online\s*1$/ })).toBeVisible({ timeout: 15_000 })
+    await expect(statusFilter.getByRole("tab", { name: /^Offline\s*1$/ })).toBeVisible()
 
-    await statusFilter.getByRole("button", { name: /^Online 1$/ }).click()
-    await expect(statusFilter.getByRole("button", { name: /^Online 1$/ })).toHaveAttribute("aria-pressed", "true")
+    await statusFilter.getByRole("tab", { name: /^Online\s*1$/ }).click()
+    await expect(statusFilter.getByRole("tab", { name: /^Online\s*1$/ })).toHaveAttribute("aria-selected", "true")
     await expect(onlineBtn).toBeVisible()
     await expect(offlineBtn).toBeHidden()
 
-    await statusFilter.getByRole("button", { name: /^Offline 1$/ }).click()
-    await expect(statusFilter.getByRole("button", { name: /^Offline 1$/ })).toHaveAttribute("aria-pressed", "true")
+    await statusFilter.getByRole("tab", { name: /^Offline\s*1$/ }).click()
+    await expect(statusFilter.getByRole("tab", { name: /^Offline\s*1$/ })).toHaveAttribute("aria-selected", "true")
     await expect(offlineBtn).toBeVisible()
     await expect(onlineBtn).toBeHidden()
 
-    await statusFilter.getByRole("button", { name: /^All 2$/ }).click()
+    await statusFilter.getByRole("tab", { name: /^All\s*2$/ }).click()
     await expect(onlineBtn).toBeVisible()
     await expect(offlineBtn).toBeVisible()
 

@@ -494,28 +494,32 @@ function MachineAccountsDialogBody({
       <div className={cn("shrink-0", isMobile ? "px-4 pb-3" : "px-5 pb-2.5")}>
         {supportedRuntimeIds.length > 1 ? (
           <Tabs className="w-full min-w-0" value={activeRuntimeId} onValueChange={(v) => { if (typeof v === "string") onSelectRuntimeId?.(v) }}>
-            <TabsList
+            <div
               ref={providerScrollerRef}
-              aria-label="AI agents"
-              onKeyDown={onProviderRailKeyDown}
-              className="w-fit flex-nowrap overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 group-data-horizontal/tabs:h-auto"
+              className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 scrollbar-none py-2 -my-2 sm:py-1 sm:-my-1"
             >
-              {supportedRuntimeIds.map((runtimeId) => {
-                const count = getPool?.(runtimeId)?.accounts.length ?? 1
-                const isSelected = runtimeId === activeRuntimeId
-                return (
-                  <TabsTrigger key={runtimeId} ref={isSelected ? selectedProviderRef : undefined} value={runtimeId} className="gap-1.5 max-sm:min-h-11!">
-                    <ProviderLogo provider={runtimeId} className="size-3.5 shrink-0" />
-                    <span>{accountTabLabel(runtimeId)}</span>
-                    {count > 1 ? (
-                      <TabsCount className={cn("font-medium", isSelected ? "bg-primary/14 text-primary dark:bg-primary/25 dark:text-foreground" : "bg-foreground/10 text-muted-foreground dark:bg-white/12")}>
-                        {count}
-                      </TabsCount>
-                    ) : null}
-                  </TabsTrigger>
-                )
-              })}
-            </TabsList>
+              <TabsList
+                aria-label="AI agents"
+                onKeyDown={onProviderRailKeyDown}
+                className="flex-nowrap"
+              >
+                {supportedRuntimeIds.map((runtimeId) => {
+                  const count = getPool?.(runtimeId)?.accounts.length ?? 1
+                  const isSelected = runtimeId === activeRuntimeId
+                  return (
+                    <TabsTrigger key={runtimeId} ref={isSelected ? selectedProviderRef : undefined} value={runtimeId} className="gap-1.5">
+                      <ProviderLogo provider={runtimeId} className="size-3.5 shrink-0" />
+                      <span>{accountTabLabel(runtimeId)}</span>
+                      {count > 1 ? (
+                        <TabsCount className={cn("font-medium", isSelected ? "bg-primary/14 text-primary dark:bg-primary/25 dark:text-foreground" : "bg-foreground/10 text-muted-foreground dark:bg-white/12")}>
+                          {count}
+                        </TabsCount>
+                      ) : null}
+                    </TabsTrigger>
+                  )
+                })}
+              </TabsList>
+            </div>
           </Tabs>
         ) : (
           <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">

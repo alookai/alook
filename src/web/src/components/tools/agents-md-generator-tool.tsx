@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { AUDIT_SAMPLES, auditAgentsMd } from "@/lib/tools/agents-md-auditor"
 import { AGENTS_MD_TOOL_URL, CODING_AGENTS, COLLABORATION_MODES, DEFAULT_GENERATOR_CONFIG, ENGINEERING_GUARDRAILS, STARTER_PRESETS, TECH_STACKS, buildAgentsMdEmbedCode, decodeConfigFromHash, encodeConfigToHash, generateAgentsMd, getTechStackSpec, type CodingAgentId, type CollaborationMode, type GeneratedArtifactId, type GeneratorConfig, type GuardrailId, type OutputFormat, type TechStackId } from "@/lib/tools/agents-md-generator"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildAgentsMdEmbedCode()
 const MODES = [{ id: "generate", label: "Generate" }, { id: "audit", label: "Audit Existing" }] as const
@@ -89,7 +89,9 @@ export function AgentsMdGeneratorWorkbench() {
 
               <ToolStep step={2} title="File target & basics">
                 <Tabs value={config.format} onValueChange={(v) => { if (v === "agents-md" || v === "claude-md" || v === "multi-tool") updateConfig((p) => ({ ...p, format: v as OutputFormat })) }} className="max-w-full">
-                  <TabsList aria-label="Output format" className={TOOL_TABS_LIST_CLASS}>{FORMAT_TABS.map((o) => <TabsTrigger key={o.id} value={o.id} className="shrink-0">{o.label}</TabsTrigger>)}</TabsList>
+                  <div className={TOOL_TABS_SCROLL_CLASS}>
+                    <TabsList aria-label="Output format" className={TOOL_TABS_LIST_CLASS}>{FORMAT_TABS.map((o) => <TabsTrigger key={o.id} value={o.id} className="shrink-0">{o.label}</TabsTrigger>)}</TabsList>
+                  </div>
                 </Tabs>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div className="flex flex-col gap-1"><Label htmlFor="agents-md-project-name" className="text-xs">Project name</Label><Input id="agents-md-project-name" value={config.projectName} onChange={(e) => updateConfig((p) => ({ ...p, projectName: e.target.value }))} placeholder={stackSpec.defaultProjectName} className="h-9 font-mono text-xs" /></div>

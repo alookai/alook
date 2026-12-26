@@ -52,7 +52,7 @@ describe("Bot notification display and actual mutation admission", () => {
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeTruthy()
-    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeTruthy()
     const all = view.getByRole("radio", { name: /Respond to all messages/ }), mentions = view.getByRole("radio", { name: /Only when @mentioned/ })
     expect(view.queryByText(/marks older unread/i)).toBeNull()
@@ -80,7 +80,7 @@ describe("Bot notification display and actual mutation admission", () => {
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeTruthy()
-    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeTruthy()
     await waitFor(() => expect(view.getByText("Could not refresh bot notifications.")).toBeTruthy())
     expect(view.queryByText("This bot cannot access this server.")).toBeNull()
@@ -105,14 +105,14 @@ describe("Bot notification display and actual mutation admission", () => {
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeTruthy()
-    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeTruthy()
     const all = view.getByRole("radio", { name: /Respond to all messages/ })
     await waitFor(() => expect(all).not.toHaveAttribute("aria-disabled", "true"))
     await user.click(all)
     await waitFor(() => expect(api.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true))
     const request = api.mock.calls.find(([, options]) => options?.method === "PUT")!
-    await user.click(view.getByRole("button", { name: "Bot B" }))
+    await user.click(view.getByRole("tab", { name: "Bot B" }))
     expect(request[1].signal.aborted).toBe(true)
     await act(async () => { release({}) })
     const nothing = view.getByRole("radio", { name: /^Off\b/ })
@@ -132,9 +132,9 @@ describe("Bot notification display and actual mutation admission", () => {
       return Promise.resolve({ level: "mentions" })
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
-    expect(await view.findByRole("button", { name: "Bot A" })).toBeInTheDocument()
-    expect(view.getByRole("button", { name: "You" })).toBeInTheDocument()
-    expect(view.queryByRole("button", { name: "Outside Bot" })).toBeNull()
+    expect(await view.findByRole("tab", { name: "Bot A" })).toBeInTheDocument()
+    expect(view.getByRole("tab", { name: "You" })).toBeInTheDocument()
+    expect(view.queryByRole("tab", { name: "Outside Bot" })).toBeNull()
   })
 
   it("omits the actor bar when the user owns bots but none are in this server", async () => {
@@ -145,9 +145,9 @@ describe("Bot notification display and actual mutation admission", () => {
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/community/servers/server/my-preferences", expect.anything()))
-    expect(view.queryByRole("button", { name: "You" })).toBeNull()
-    expect(view.queryByRole("button", { name: "Bot A" })).toBeNull()
-    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+    expect(view.queryByRole("tab", { name: "You" })).toBeNull()
+    expect(view.queryByRole("tab", { name: "Bot A" })).toBeNull()
+    expect(view.queryByRole("tab", { name: "Bot B" })).toBeNull()
   })
 
   it("does not flash non-member bots while loading and keeps personal settings interactive", async () => {
@@ -159,13 +159,13 @@ describe("Bot notification display and actual mutation admission", () => {
       return Promise.resolve({ level: "mentions" })
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" level="All Messages" onSetLevel={onSetLevel} />, { wrapper })
-    expect(view.queryByRole("button", { name: "Bot A" })).toBeNull()
-    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+    expect(view.queryByRole("tab", { name: "Bot A" })).toBeNull()
+    expect(view.queryByRole("tab", { name: "Bot B" })).toBeNull()
     await user.click(view.getByRole("radio", { name: /Mentions only/ }))
     expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
     await act(async () => { releasePrefs(myPreferencesResponse(["bot-a"])) })
-    expect(await view.findByRole("button", { name: "Bot A" })).toBeInTheDocument()
-    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+    expect(await view.findByRole("tab", { name: "Bot A" })).toBeInTheDocument()
+    expect(view.queryByRole("tab", { name: "Bot B" })).toBeNull()
   })
 
   it("shows an inline retry banner when server bot membership fails and recovers on Retry", async () => {
@@ -186,8 +186,8 @@ describe("Bot notification display and actual mutation admission", () => {
     await user.click(view.getByRole("radio", { name: /Mentions only/ }))
     expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
     await user.click(view.getByRole("button", { name: "Retry" }))
-    expect(await view.findByRole("button", { name: "Bot A" })).toBeInTheDocument()
-    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+    expect(await view.findByRole("tab", { name: "Bot A" })).toBeInTheDocument()
+    expect(view.queryByRole("tab", { name: "Bot B" })).toBeNull()
   })
 
   it("falls back to You when the currently selected bot leaves this server", async () => {
@@ -198,16 +198,16 @@ describe("Bot notification display and actual mutation admission", () => {
       return Promise.resolve({ level: "mentions" })
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
-    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeInTheDocument()
 
     currentMemberBots = ["bot-b"]
     await act(async () => {
       await client.invalidateQueries({ queryKey: communityKeys.serverMyPreferences("server"), exact: true })
     })
-    await waitFor(() => expect(view.queryByRole("button", { name: "Bot A" })).toBeNull())
+    await waitFor(() => expect(view.queryByRole("tab", { name: "Bot A" })).toBeNull())
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeInTheDocument()
-    expect(view.getByRole("button", { name: "Bot B" })).toBeInTheDocument()
+    expect(view.getByRole("tab", { name: "Bot B" })).toBeInTheDocument()
   })
 
   it("exposes Use server default for bots and sends DELETE to clear a bot server override", async () => {
@@ -230,7 +230,7 @@ describe("Bot notification display and actual mutation admission", () => {
       />,
       { wrapper },
     )
-    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
     const defaultRadio = view.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })
     await waitFor(() => expect(defaultRadio).not.toHaveAttribute("aria-disabled", "true"))
     expect(view.getByRole("radio", { name: /Respond to all messages/ })).toHaveAttribute("aria-checked", "true")

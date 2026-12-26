@@ -98,7 +98,7 @@ export function SettingsShell<Value extends string>({
         <ScrollAreaViewport className="overflow-x-clip overscroll-contain sm:overflow-y-auto">
           <ScrollAreaContent className={SETTINGS_NAV_CLASS}>
             <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
-            <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
+            <TabsList className={SETTINGS_TABS_LIST_CLASS}>
               {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon, groupLabel }, index) => (
                 <Fragment key={tabValue}>
                   {groupLabel ? (

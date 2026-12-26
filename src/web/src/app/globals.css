@@ -2153,4 +2153,13 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
       inset-inline: 0;
     }
   }
+
+  @media (width < 40rem), (pointer: coarse) {
+    .alook-tab-touch[data-orientation="horizontal"]::after {
+      content: "";
+      position: absolute;
+      inset-block: min(0px, calc((100% - 44px) / 2));
+      inset-inline: 0;
+    }
+  }
 }

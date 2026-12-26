@@ -14,7 +14,7 @@ import { copyTextToClipboard } from "@/lib/clipboard"
 import { downloadTextFile } from "@/lib/tools/tool-browser-actions"
 import { CODING_CLI_PLANS, COST_CALCULATOR_URL, DEFAULT_COST_CONFIG, TEAM_COST_PRESETS, buildCostCalculatorEmbedCode, buildCostMarkdownReport, calculateAgentCosts, clampInt, decodeCostConfigFromHash, encodeCostConfigToHash, findMatchingCostPreset, formatUsd, toggleCliPlan, type CostCalculatorConfig } from "@/lib/tools/ai-agent-cost-calculator"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_CLASS, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolEmbedDisclosure, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolWorkbenchSection, useEmbedMode, useUrlConfigHash } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_CLASS, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAdvancedDisclosure, ToolEmbedDisclosure, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolWorkbenchSection, useEmbedMode, useUrlConfigHash } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildCostCalculatorEmbedCode()
 const MODES = [{ id: "breakdown", label: "Cost Breakdown" }, { id: "markdown", label: "Markdown Budget" }] as const
@@ -115,7 +115,9 @@ export function AiAgentCostCalculatorWorkbench() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono text-xs font-medium text-muted-foreground">{calc.annualSavings >= 0 ? `Estimated savings with ${calc.recommendedPlan.name}` : "Comparison delta vs custom benchmark"}</span>
                 <Tabs value={period} onValueChange={(v) => { if (v === "monthly" || v === "annual") setPeriod(v) }} className="max-w-full">
-                  <TabsList aria-label="Billing period" className={TOOL_TABS_LIST_CLASS}><TabsTrigger value="monthly">Monthly</TabsTrigger><TabsTrigger value="annual">Annual</TabsTrigger></TabsList>
+                  <div className={TOOL_TABS_SCROLL_CLASS}>
+                    <TabsList aria-label="Billing period" className={TOOL_TABS_LIST_CLASS}><TabsTrigger value="monthly">Monthly</TabsTrigger><TabsTrigger value="annual">Annual</TabsTrigger></TabsList>
+                  </div>
                 </Tabs>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

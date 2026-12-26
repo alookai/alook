@@ -554,11 +554,15 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(await reactiveView.findByTestId(tid.machineManageAccounts("m1")))
     const reactiveDialog = await reactiveView.findByTestId(tid.machineManageAccountsDialog("m1"))
     const tabList = screen.getByRole("tablist")
+    const scroller = tabList.parentElement
     expect(tabList.className).not.toContain("flex-wrap")
     expect(tabList.className).toContain("flex-nowrap")
-    expect(tabList.className).toContain("overflow-x-auto")
-    expect(tabList.className).toContain("scroll-fade-x")
-    expect(tabList.className).toContain("group-data-horizontal/tabs:h-auto")
+    expect(tabList.className).toContain("overflow-visible")
+    expect(tabList.className).toContain("group-data-horizontal/tabs:h-8")
+    expect(scroller?.className).toContain("overflow-x-auto")
+    expect(scroller?.className).toContain("scroll-fade-x")
+    expect(scroller?.className).toContain("py-2")
+    expect(scroller?.className).toContain("-my-2")
     expect(screen.getAllByRole("tab")).toHaveLength(5)
     // TabsCount renders for multi-account pools (Claude=6, Devin=2) and omits single-account pools (Codex/Antigravity/OpenCode).
     const tabCounts = Array.from(tabList.querySelectorAll('[data-slot="tabs-count"]')).map((el) => el.textContent)
@@ -601,7 +605,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     mocks.isMobile = true
     const originalGetRect = HTMLElement.prototype.getBoundingClientRect
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.getAttribute("role") === "tablist") return DOMRect.fromRect({ x: 16, y: 80, width: 358, height: 48 })
+      if (this.className.includes("scroll-fade-x")) return DOMRect.fromRect({ x: 16, y: 80, width: 358, height: 48 })
       if (this.getAttribute("role") === "tab" && this.textContent?.includes("OpenCode")) {
         return DOMRect.fromRect({ x: 460, y: 83, width: 112, height: 44 })
       }
@@ -628,13 +632,13 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
       wireAutoAck(portalView.client, mobilePortalSnapshot)
       fireEvent.click(portalView.getByTestId(tid.machineRuntimeChip("m1", "opencode")))
       await portalView.findByTestId(tid.machineManageAccountsDialog("m1"))
-      const portalTabList = screen.getByRole("tablist")
-      Object.defineProperty(portalTabList, "scrollWidth", { value: 580, configurable: true })
-      Object.defineProperty(portalTabList, "clientWidth", { value: 358, configurable: true })
-      expect(portalTabList.scrollLeft).toBeGreaterThan(0)
-      const beforeWheel = portalTabList.scrollLeft
-      portalTabList.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, cancelable: true }))
-      expect(portalTabList.scrollLeft).toBe(beforeWheel + 20)
+      const portalScroller = screen.getByRole("tablist").parentElement!
+      Object.defineProperty(portalScroller, "scrollWidth", { value: 580, configurable: true })
+      Object.defineProperty(portalScroller, "clientWidth", { value: 358, configurable: true })
+      expect(portalScroller.scrollLeft).toBeGreaterThan(0)
+      const beforeWheel = portalScroller.scrollLeft
+      portalScroller.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, cancelable: true }))
+      expect(portalScroller.scrollLeft).toBe(beforeWheel + 20)
       portalView.unmount()
     } finally {
       rectSpy.mockRestore()

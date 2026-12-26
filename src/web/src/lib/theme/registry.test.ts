@@ -168,7 +168,7 @@ describe("theme registry", () => {
     expect(css).toContain('.theme [data-slot="input"]:not([data-variant="frameless"], [class~="border-0"])')
     expect(css).toContain('.theme [data-slot="community-composer-base"]:not([class~="bg-transparent"])')
     // Switch tabs must leave room for the active tab's 2px vermilion offset shadow without clipping.
-    const tabsListBlock = css.match(/\.theme \[data-slot="tabs-list"\]:not\(\[data-variant="line"\]\)\s*\{[^}]*\}/)
+    const tabsListBlock = css.match(/\.theme \[data-slot="tabs-list"\]:not\(\[data-orientation="vertical"\]\)\s*\{[^}]*\}/)
     expect(tabsListBlock?.[0]).toContain("height: auto !important;")
     expect(tabsListBlock?.[0]).toContain("padding: 4px 6px 6px 4px !important;")
 

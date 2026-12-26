@@ -30,8 +30,9 @@ export function expectSingleRowTablists(expectedCount?: number) {
   const tablists = screen.getAllByRole("tablist")
   if (expectedCount !== undefined) expect(tablists).toHaveLength(expectedCount)
   for (const tablist of tablists) {
-    expect(tablist).toHaveClass("flex-nowrap", "overflow-x-auto", "scrollbar-none")
-    expect(tablist).not.toHaveClass("flex-wrap")
+    expect(tablist).toHaveClass("flex-nowrap", "overflow-visible")
+    expect(tablist).not.toHaveClass("flex-wrap", "overflow-x-auto", "overflow-y-hidden")
+    expect(tablist.parentElement).toHaveClass("overflow-x-auto", "scrollbar-none", "py-2", "-my-2")
   }
 }
 

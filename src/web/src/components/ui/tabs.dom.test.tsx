@@ -33,6 +33,39 @@ describe("Tabs nested orientation isolation", () => {
     expect(innerList).toHaveAttribute("data-orientation", "horizontal")
     expect(innerTab).toHaveAttribute("data-orientation", "horizontal")
   })
+
+  it("emits canonical default/sm size contracts with overflow-visible list and alook-tab-touch triggers", () => {
+    render(
+      <div>
+        <Tabs defaultValue="a">
+          <TabsList aria-label="Default tabs">
+            <TabsTrigger value="a">Alpha</TabsTrigger>
+            <TabsTrigger value="b">Beta</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Tabs defaultValue="x">
+          <TabsList size="sm" aria-label="Small tabs">
+            <TabsTrigger value="x">Compact</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>,
+    )
+
+    const defaultList = screen.getByRole("tablist", { name: "Default tabs" })
+    const smallList = screen.getByRole("tablist", { name: "Small tabs" })
+    const alphaTab = screen.getByRole("tab", { name: "Alpha" })
+
+    expect(defaultList).toHaveAttribute("data-size", "default")
+    expect(defaultList).not.toHaveAttribute("data-variant")
+    expect(defaultList).toHaveClass("group-data-horizontal/tabs:h-8", "overflow-visible")
+    expect(defaultList).not.toHaveClass("overflow-x-auto", "overflow-y-hidden")
+
+    expect(smallList).toHaveAttribute("data-size", "sm")
+    expect(smallList).toHaveClass("group-data-horizontal/tabs:h-7", "overflow-visible")
+
+    expect(alphaTab).toHaveClass("alook-tab-touch")
+    expect(alphaTab).toHaveAttribute("data-orientation", "horizontal")
+  })
 })
 
 describe("StepNumber", () => {

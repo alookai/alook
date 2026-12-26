@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { AGENT_RULES_EXAMPLES, AGENT_RULES_SOURCE_FORMATS, AGENT_RULES_TARGET_TABS, DEFAULT_MDC_OPTIONS, autoFixAgentRules, buildAgentRulesEmbedCode, buildAgentRulesLintReportMarkdown, convertAgentRules, detectAgentRulesFormat, lintAgentRules, parseFrontmatter, type AgentRulesClaudeMode, type AgentRulesMdcOptions, type AgentRulesSourceFormat, type AgentRulesTargetId } from "@/lib/tools/agent-rules-converter"
 import { pluralize } from "@/lib/tools/tool-shared"
 import { cn } from "@/lib/utils"
-import { TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolSecretBanner, ToolTextInputCard, ToolWorkbenchSection, useUrlSearchParam } from "./tool-page-shell"
+import { TOOL_BRIDGE_LINK_CLASS, TOOL_SPLIT_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAuditScoreCard, ToolOutputPanel, ToolPresetMenu, ToolSecretBanner, ToolTextInputCard, ToolWorkbenchSection, useUrlSearchParam } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildAgentRulesEmbedCode()
 const MODES = [{ id: "convert", label: "Convert & Sync" }, { id: "lint", label: "Lint & Auto-Fix" }] as const
@@ -109,17 +110,29 @@ export function AgentRulesConverterWorkbench() {
                   </div>
                 ) : null}
                 {outputTab === "claude-md" ? (
-                  <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/15 px-4 py-2 text-xs" role="group" aria-label="CLAUDE.md export style" data-testid="rules-claude-controls">
-                    {([{ id: "full", label: "Full CLAUDE.md", mono: false }, { id: "pointer", label: "@AGENTS.md pointer", mono: true }] as const).map((opt) => (
-                      <Button key={opt.id} type="button" variant="outline" size="sm" aria-pressed={claudeMode === opt.id} data-selected={claudeMode === opt.id ? "true" : undefined} className={`${TOOL_CHIP_CLASS} min-h-8 py-1 ${opt.mono ? "font-mono" : ""}`} onClick={() => setClaudeMode(opt.id)} data-testid={`rules-claude-${opt.id}`}>{opt.label}</Button>
-                    ))}
+                  <div className="border-b border-border bg-muted/15 px-4 py-2" data-testid="rules-claude-controls">
+                    <Tabs value={claudeMode} onValueChange={(v) => { if (v === "full" || v === "pointer") setClaudeMode(v) }} className="max-w-full">
+                      <div className={TOOL_TABS_SCROLL_CLASS}>
+                        <TabsList size="sm" aria-label="CLAUDE.md export style" className={TOOL_TABS_LIST_CLASS}>
+                          {([{ id: "full", label: "Full CLAUDE.md", mono: false }, { id: "pointer", label: "@AGENTS.md pointer", mono: true }] as const).map((opt) => (
+                            <TabsTrigger key={opt.id} value={opt.id} className={opt.mono ? "font-mono" : undefined} data-testid={`rules-claude-${opt.id}`}>{opt.label}</TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </div>
+                    </Tabs>
                   </div>
                 ) : null}
                 {outputTab === "bundle" ? (
-                  <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/15 px-4 py-2 text-xs" role="group" aria-label="Single-source bundle file selector" data-testid="rules-bundle-controls">
-                    {BUNDLE_VIEWS.map((view) => (
-                      <Button key={view.id} type="button" variant="outline" size="sm" aria-pressed={bundleView === view.id} data-selected={bundleView === view.id ? "true" : undefined} className={`${TOOL_CHIP_CLASS} min-h-8 py-1 font-mono`} onClick={() => setBundleView(view.id)} data-testid={`rules-bundle-${view.id}`}>{view.label}</Button>
-                    ))}
+                  <div className="border-b border-border bg-muted/15 px-4 py-2" data-testid="rules-bundle-controls">
+                    <Tabs value={bundleView} onValueChange={(v) => { if (BUNDLE_VIEWS.some((b) => b.id === v)) setBundleView(v as (typeof BUNDLE_VIEWS)[number]["id"]) }} className="max-w-full">
+                      <div className={TOOL_TABS_SCROLL_CLASS}>
+                        <TabsList size="sm" aria-label="Single-source bundle file selector" className={TOOL_TABS_LIST_CLASS}>
+                          {BUNDLE_VIEWS.map((view) => (
+                            <TabsTrigger key={view.id} value={view.id} className="font-mono" data-testid={`rules-bundle-${view.id}`}>{view.label}</TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </div>
+                    </Tabs>
                   </div>
                 ) : null}
                 <ToolSecretBanner secretCount={lint.secretCount} actionLabel="Scrub to ${ENV_VAR}" onAction={handleAutoFix} actionTestId="rules-autofix-btn" bannerTestId="rules-secret-banner" done={uiState === "fixed"} doneText="Issues auto-fixed locally." />

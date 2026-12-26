@@ -19,7 +19,7 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { DEFAULT_OPENCODE_CONFIG, OPENCODE_CONFIG_URL, OPENCODE_LINT_SAMPLES, OPENCODE_MERGE_SAMPLES, OPENCODE_OS_PATHS, OPENCODE_PRESETS, OPENCODE_PROVIDERS, autoFixOpenCodeConfig, buildOpenCodeConfig, buildOpenCodeEmbedCode, decodeOpenCodeConfigFromHash, encodeOpenCodeConfigToHash, lintOpenCodeConfig, mergeOpenCodeConfigs, stripJsoncToJson, type OpenCodeToolConfig, type OpenCodeFormat, type OpenCodeOsPath, type OpenCodePerm } from "@/lib/tools/opencode-config-builder"
 import { pluralize } from "@/lib/tools/tool-shared"
-import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
+import { TOOL_ACTION_BTN, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, TOOL_SURFACE_CLASS, TOOL_TABS_LIST_CLASS, TOOL_TABS_SCROLL_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolTextInputCard, ToolWorkbenchSection, useUrlConfigHash } from "./tool-page-shell"
 
 const EMBED_SNIPPET = buildOpenCodeEmbedCode()
 const MODES = [{ id: "build", label: "Build" }, { id: "lint", label: "Lint & JSONC" }, { id: "merge", label: "Merge" }] as const
@@ -74,7 +74,9 @@ export function OpenCodeConfigBuilderWorkbench() {
 
               <ToolStep step={2} title="Where it lives & default model">
                 <Tabs value={config.osPath} onValueChange={(v) => updateConfig((p) => ({ ...p, osPath: v as OpenCodeOsPath }))} className="max-w-full">
-                  <TabsList aria-label="OpenCode config location" className={TOOL_TABS_LIST_CLASS}>{OPENCODE_OS_PATHS.map((os) => <TabsTrigger key={os.id} value={os.id} className="shrink-0 text-xs">{os.label}</TabsTrigger>)}</TabsList>
+                  <div className={TOOL_TABS_SCROLL_CLASS}>
+                    <TabsList size="sm" aria-label="OpenCode config location" className={TOOL_TABS_LIST_CLASS}>{OPENCODE_OS_PATHS.map((os) => <TabsTrigger key={os.id} value={os.id} className="shrink-0">{os.label}</TabsTrigger>)}</TabsList>
+                  </div>
                 </Tabs>
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-1"><Label htmlFor="opencode-model" className="text-xs">Model (provider/model-id)</Label>{!config.model.includes("/") ? <Badge variant="destructive" className="font-mono text-xs">Missing provider/</Badge> : null}</div>

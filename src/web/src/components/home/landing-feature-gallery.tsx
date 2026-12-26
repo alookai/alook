@@ -60,7 +60,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
       return
     }
     const tab = tabs.current[selected]
-    const list = tab?.parentElement
+    const list = tabList.current
     if (!tab || !list) return
     const item = tab.getBoundingClientRect()
     const row = list.getBoundingClientRect()
@@ -157,7 +157,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
       <div className={styles.controls} data-left={edges.left} data-right={edges.right}>
         {/* The shared Tabs component (Gus #2354); the panel below is the step slide. */}
         <Tabs value={current.id} onValueChange={value => { const index = features.findIndex(feature => feature.id === value); if (index >= 0) select(index) }}>
-        <TabsList ref={tabList} deferIndicator={!nearViewport} className={`${styles.tabs} scrollbar-none`} aria-label="Features"
+        <div ref={tabList} className={`${styles.tabs} scrollbar-none`}
           data-overflow={edges.left || edges.right}
           onPointerDown={event => {
             setNearViewport(true)
@@ -191,9 +191,6 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
             if (event.target !== event.currentTarget || drag.current?.id !== event.pointerId) return
             drag.current = null
           }}
-          // Arrow keys, Home and End select the tab they move focus to (DESIGN.md). Not
-          // activateOnFocus: a mouse press that starts a tray drag must not change the tab.
-          onKeyDown={event => { keyboardMove.current = ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) }}
           onClickCapture={event => {
             if (event.detail > 0 && suppressClick.current) {
               event.preventDefault()
@@ -201,10 +198,15 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
               suppressClick.current = false
             }
           }}>
-          {features.map((feature, index) => <TabsTrigger key={feature.id} value={feature.id} ref={element => { tabs.current[index] = element }}
-            id={`feature-tab-${feature.id}`} aria-controls="feature-panel"
-            onFocus={() => { if (keyboardMove.current) { keyboardMove.current = false; select(index) } }}>{feature.tab}</TabsTrigger>)}
-        </TabsList>
+          <TabsList deferIndicator={!nearViewport} className="flex-nowrap" aria-label="Features"
+            // Arrow keys, Home and End select the tab they move focus to (DESIGN.md). Not
+            // activateOnFocus: a mouse press that starts a tray drag must not change the tab.
+            onKeyDown={event => { keyboardMove.current = ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) }}>
+            {features.map((feature, index) => <TabsTrigger key={feature.id} value={feature.id} ref={element => { tabs.current[index] = element }}
+              id={`feature-tab-${feature.id}`} aria-controls="feature-panel"
+              onFocus={() => { if (keyboardMove.current) { keyboardMove.current = false; select(index) } }}>{feature.tab}</TabsTrigger>)}
+          </TabsList>
+        </div>
         </Tabs>
       </div>
       <StepSlide testId={tid.landingFeatureTransition} step={current.id} order={selected} className={styles.slide}>
