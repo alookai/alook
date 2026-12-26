@@ -480,6 +480,7 @@ class ManualDaemonSession {
   readonly sessionInstanceId: string;
   private isClosed = false;
   private activeTurn: { turnId: string; commandIds: string[] } | null = null;
+  private pendingTurnStart: (() => void) | null = null;
   onStopHook?: () => void;
   onStartReject?: () => { status: "rejected"; reason: string; error?: { code: string; message: string } } | null;
 
@@ -524,6 +525,19 @@ class ManualDaemonSession {
     };
   }
 
+  private flushPendingTurnStart() {
+    this.pendingTurnStart?.();
+  }
+
+  async waitEventsDrained(): Promise<void> {
+    await vi.waitFor(() => {
+      expect(this.pendingTurnStart).toBeNull();
+      expect(this.eventsQueue).toHaveLength(0);
+      expect(this.wakeWaiter).not.toBeNull();
+    });
+    await new Promise<void>((r) => setImmediate(r));
+  }
+
   async start(msg: { id: string; text: string }) {
     this.sentPrompts.push(msg.text);
     const rejected = this.onStartReject?.();
@@ -539,10 +553,14 @@ class ManualDaemonSession {
     }
     const turnId = `mt-${this.sentPrompts.length}`;
     this.activeTurn = { turnId, commandIds: [msg.id] };
-    queueMicrotask(() => {
+    const emitStart = () => {
+      if (this.pendingTurnStart !== emitStart) return;
+      this.pendingTurnStart = null;
       this.push({ type: "session_started", backendSessionId: `bs-${this.id}` });
       this.push({ type: "turn_started", turnId, commandIds: [msg.id] });
-    });
+    };
+    this.pendingTurnStart = emitStart;
+    queueMicrotask(emitStart);
     return { status: "accepted" };
   }
 
@@ -550,15 +568,20 @@ class ManualDaemonSession {
     this.sentPrompts.push(msg.text);
     const turnId = `mt-${this.sentPrompts.length}`;
     this.activeTurn = { turnId, commandIds: [msg.id] };
-    queueMicrotask(() => {
+    const emitStart = () => {
+      if (this.pendingTurnStart !== emitStart) return;
+      this.pendingTurnStart = null;
       this.push({ type: "turn_started", turnId, commandIds: [msg.id] });
-    });
+    };
+    this.pendingTurnStart = emitStart;
+    queueMicrotask(emitStart);
     return { status: "accepted" };
   }
 
   finishTurn() {
     const turn = this.activeTurn;
     if (!turn) throw new Error(`No active turn on ${this.id}`);
+    this.flushPendingTurnStart();
     this.activeTurn = null;
     this.push({
       type: "turn_completed",
@@ -569,6 +592,7 @@ class ManualDaemonSession {
   }
 
   crash(reason = "unexpected_exit") {
+    this.pendingTurnStart = null;
     this.activeTurn = null;
     if (!this.isClosed) {
       this.isClosed = true;
@@ -581,6 +605,7 @@ class ManualDaemonSession {
 
   async stop() {
     this.stopped = true;
+    this.pendingTurnStart = null;
     this.activeTurn = null;
     if (!this.isClosed) {
       this.onStopHook?.();
@@ -829,16 +854,16 @@ describe("createDaemon — merge local clones working status and token usage int
     // Verify WS reconnect resyncs parent as running while only clone 1 is working
     const prevSocketCount = sockets.length;
     currentWs().close();
-    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(prevSocketCount));
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(prevSocketCount), { timeout: 4_000 });
     const reconnectedWs = currentWs();
     await vi.waitFor(() => {
+      const latestReady = (reconnectedWs.sent as Array<{ type?: string; runningAgents?: string[] }>)
+        .filter((f) => f.type === "ready")
+        .at(-1);
+      expect(latestReady?.runningAgents).toContain("bot-parent");
       const resynced = activityFrames(reconnectedWs);
       expect(resynced.some((f) => f.state === "running")).toBe(true);
-    });
-    const latestReady = (reconnectedWs.sent as Array<{ type?: string; runningAgents?: string[] }>)
-      .filter((f) => f.type === "ready")
-      .at(-1);
-    expect(latestReady?.runningAgents).toContain("bot-parent");
+    }, { timeout: 4_000 });
 
     // 3. Parent idle + clone 1 & clone 2 working -> clone 1 finishes -> STILL running -> clone 2 finishes -> idle
     await parentApi.send({ channel: "/.local/clones/#2", content: { text: `@${c2.handle} start task 2` } });
@@ -846,7 +871,7 @@ describe("createDaemon — merge local clones working status and token usage int
 
     const framesBeforeC1Done = activityFrames(reconnectedWs).length;
     c1.session.finishTurn();
-    await new Promise((r) => setTimeout(r, 40));
+    await c1.session.waitEventsDrained();
     expect(activityFrames(reconnectedWs).slice(framesBeforeC1Done).some((f) => f.state === "idle")).toBe(false);
 
     c2.session.finishTurn();
@@ -870,7 +895,7 @@ describe("createDaemon — merge local clones working status and token usage int
     // 5. Parent working + clone 1 working -> parent finishes first -> STILL running -> clone 1 finishes -> idle
     const framesBeforeParentDone = activityFrames(reconnectedWs).length;
     parentSession.finishTurn();
-    await new Promise((r) => setTimeout(r, 40));
+    await parentSession.waitEventsDrained();
     expect(activityFrames(reconnectedWs).slice(framesBeforeParentDone).some((f) => f.state === "idle")).toBe(false);
 
     c1.session.finishTurn();
@@ -892,7 +917,7 @@ describe("createDaemon — merge local clones working status and token usage int
 
     const framesBeforeCloneFirstDone = activityFrames(reconnectedWs).length;
     c1.session.finishTurn();
-    await new Promise((r) => setTimeout(r, 40));
+    await c1.session.waitEventsDrained();
     expect(activityFrames(reconnectedWs).slice(framesBeforeCloneFirstDone).some((f) => f.state === "idle")).toBe(false);
 
     parentSession.finishTurn();
@@ -901,7 +926,7 @@ describe("createDaemon — merge local clones working status and token usage int
     // Verify WS reconnect once parent & all clones are idle omits idle resident parent from ready.runningAgents
     const socketCountAfterIdle = sockets.length;
     currentWs().close();
-    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketCountAfterIdle));
+    await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketCountAfterIdle), { timeout: 4_000 });
     const idleReconnectedWs = currentWs();
     await vi.waitFor(() => {
       const readyAfterIdle = (idleReconnectedWs.sent as Array<{ type?: string; runningAgents?: string[] }>)
@@ -909,7 +934,7 @@ describe("createDaemon — merge local clones working status and token usage int
         .at(-1);
       expect(readyAfterIdle).toBeDefined();
       expect(readyAfterIdle?.runningAgents).not.toContain("bot-parent");
-    });
+    }, { timeout: 4_000 });
   });
 
   it("returns parent cleanly to idle when a working clone is deleted, crashed, or stopped via agent:stop", async () => {
@@ -1012,7 +1037,9 @@ describe("createDaemon — merge local clones working status and token usage int
       identity: sharedIdentity,
     });
 
-    await new Promise((r) => setTimeout(r, 40));
+    await parentSession.waitEventsDrained();
+    await c1.session.waitEventsDrained();
+    await c2.session.waitEventsDrained();
     expect(activityFrames().some((f) => f.state === "idle")).toBe(false);
 
     // Clone 2 finishes -> parent transitions to idle with exact aggregated usage across parent + c1 + c2
@@ -1133,7 +1160,11 @@ describe("createDaemon — merge local clones working status and token usage int
   });
 
   it("never resets parent tokenUsageAvailability when clones open, run, or complete", async () => {
-    const env = await setupManualCloneDaemon({ runtime: "agy", modelName: "gemini-2.5-pro" });
+    const env = await setupManualCloneDaemon({
+      runtime: "agy",
+      modelName: "gemini-2.5-pro",
+      providerQuotaReader: async () => null,
+    });
     const { parentSession, parentApi, activityFrames, createClone } = env;
 
     // Parent marks token usage unavailable for today

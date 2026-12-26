@@ -633,7 +633,13 @@ test("@update-gate offline update and chunk attempt preserves usable page and dr
     window.dispatchEvent(new Event("online"))
   })
   await expect(webBuild(page)).toHaveAttribute("content", gate.to.mainBuildId, { timeout: 20_000 })
-  await page.goto(gate.channelUrl(0))
+  await rootWorker(page)
+  await expect.poll(() => probeWorkerVersion(page), { timeout: 15_000 }).toEqual({
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    buildId: gate.to.mainBuildId,
+  })
+  await gotoAfterUserWsAuth(page, gate.channelUrl(0))
+  await expect(composerEditable(page)).toBeVisible({ timeout: 15_000 })
   await expect(composerEditable(page)).toContainText(draftText, { timeout: 15_000 })
   expect(await page.evaluate(key => localStorage.getItem(key), gate.draftKey)).toBe(persistedDraft)
   await gate.expectNoTryAgain(page)

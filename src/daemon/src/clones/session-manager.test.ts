@@ -1582,52 +1582,66 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("P1-2: re-arms gcTimer in launchCloneSession finally after resume openSession failure or transient null main agent", async () => {
-    const mainDir = makeTmpDir("alook-clones-r3-p1-2-main-");
-    let failNextOpen = false;
-    let mainAvailable = true;
+    await withFakeTimers(async () => {
+      const mainDir = makeTmpDir("alook-clones-r3-p1-2-main-");
+      let failNextOpen = false;
+      let mainAvailable = true;
+      let nullMainResolutions = 0;
 
-    const { runtime, sendMain } = createTestCloneRuntime({
-      mainDir,
-      idleTimeoutMs: 25,
-      inactivityDeleteMs: 180,
-      maxLifetimeMs: 60_000,
-      resolveMainAgent: () => (mainAvailable ? {
-        handle: "Elwira#8700",
-        name: "Elwira",
-        runnerKey: "rk_p1_2",
-        online: true,
-        workingDirectory: mainDir,
-      } : null),
-      onSession: () => {
-        if (failNextOpen) {
-          failNextOpen = false;
-          throw new Error("transient spawn failure");
-        }
-      },
-    });
+      const { runtime, sendMain } = createTestCloneRuntime({
+        mainDir,
+        idleTimeoutMs: 500,
+        inactivityDeleteMs: 5_000,
+        maxLifetimeMs: 60_000,
+        resolveMainAgent: () => {
+          if (!mainAvailable) {
+            nullMainResolutions += 1;
+            return null;
+          }
+          return {
+            handle: "Elwira#8700",
+            name: "Elwira",
+            runnerKey: "rk_p1_2",
+            online: true,
+            workingDirectory: mainDir,
+          };
+        },
+        onSession: () => {
+          if (failNextOpen) {
+            failNextOpen = false;
+            throw new Error("transient spawn failure");
+          }
+        },
+      });
 
-    // Case A: lazy resume fails in openSession -> gcTimer must be re-armed and auto-delete after inactivityDeleteMs
-    const c1 = await runtime.createClone("bot-1", "Resume fail GC");
-    await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
-    failNextOpen = true;
-    sendMain(`@${c1.handle} wake fail`);
-    await vi.waitFor(() => expect(failNextOpen).toBe(false));
-    expect(runtime.store.getClone("bot-1", c1.handle)).not.toBeNull();
-    await vi.waitFor(() => {
+      // Case A: lazy resume fails in openSession -> gcTimer must be re-armed and auto-delete after inactivityDeleteMs
+      const c1 = await runtime.createClone("bot-1", "Resume fail GC");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(runtime.activeCloneCount()).toBe(0);
+      failNextOpen = true;
+      sendMain(`@${c1.handle} wake fail`);
+      await vi.waitFor(() => expect(failNextOpen).toBe(false));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(runtime.store.getClone("bot-1", c1.handle)).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(5_500);
       expect(runtime.store.getClone("bot-1", c1.handle)).toBeNull();
-    }, { timeout: 2_000 });
 
-    // Case B: transient resolveMainAgent() === null during lazy wake -> gcTimer must be re-armed and auto-delete
-    const c2 = await runtime.createClone("bot-1", "Null main GC");
-    await vi.waitFor(() => expect(runtime.activeCloneCount()).toBe(0));
-    mainAvailable = false;
-    runtime.wakeClone("bot-1", c2.handle);
-    await sleep(20);
-    mainAvailable = true;
-    expect(runtime.store.getClone("bot-1", c2.handle)).not.toBeNull();
-    await vi.waitFor(() => {
+      // Case B: transient resolveMainAgent() === null during lazy wake -> gcTimer must be re-armed and auto-delete
+      const c2 = await runtime.createClone("bot-1", "Null main GC");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(runtime.activeCloneCount()).toBe(0);
+      mainAvailable = false;
+      const beforeNullCalls = nullMainResolutions;
+      runtime.wakeClone("bot-1", c2.handle);
+      await vi.waitFor(() => expect(nullMainResolutions).toBeGreaterThan(beforeNullCalls));
+      await vi.advanceTimersByTimeAsync(0);
+      mainAvailable = true;
+      expect(runtime.store.getClone("bot-1", c2.handle)).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(5_500);
       expect(runtime.store.getClone("bot-1", c2.handle)).toBeNull();
-    }, { timeout: 2_000 });
+
+      await runtime.closeAll();
+    });
   });
 
   it("P1-3: hibernated side-thread participant wakes, receives unread, and aligns after daemon restart without @handle mention", async () => {
