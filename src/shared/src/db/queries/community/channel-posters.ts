@@ -14,7 +14,6 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
 
 export type ChannelScopeDescriptor = {
   id: string;
@@ -115,7 +114,6 @@ export async function listChannelRelationMembers(
   },
 ) {
   const safeLimit = Math.max(1, Math.min(input.limit ?? MAX_CHANNEL_POSTERS_LIMIT, MAX_CHANNEL_POSTERS_LIMIT));
-  const ownerMember = alias(communityServerMember, input.aliasName);
   const relationFilter =
     input.relations.length === 1
       ? eq(communityChannelMember.relation, input.relations[0]!)
@@ -132,22 +130,12 @@ export async function listChannelRelationMembers(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
-      ownerHideMyBots: effectiveBotFlagSql(
-        ownerMember.id,
-        communityServerMember.hideMyBots,
-      ).as("effective_hide_my_bots"),
+      ownerHideMyBots: communityServerMember.hideMyBots,
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
     .crossJoin(communityServerMember)
     .crossJoin(user)
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
     .where(
       and(
         eq(communityChannelMember.channelId, input.channelId),
@@ -180,9 +168,9 @@ export async function listChannelPosters(
 
 /**
  * Lists server members who can read a public server channel anchor.
- * Hidden bots (absent owner or `bot_member.hide_my_bots !== 0`) are treated identically to human
+ * Hidden bots (with an owner member and `bot_member.hide_my_bots = 1`) are treated identically to human
  * members for `bot_default_permission` so setting `botDefaultPermission: "none"`
- * never unmasks hidden bots via presence/roster diffing.
+ * never unmasks hidden bots via presence/roster diffing; orphan bots fail closed.
  */
 export function buildListReadableServerChannelMemberUserIdsQuery(
   db: Database,

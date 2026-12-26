@@ -11,8 +11,7 @@ const mocks = vi.hoisted(() => ({
   goBackMobile: vi.fn(),
   useBotPii: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
-  updateServerPrivacy: vi.fn(),
-  updateBotPrivacy: vi.fn(),
+  updatePrivacy: vi.fn(),
   refetchPrefs: vi.fn(),
   refetchServers: vi.fn(),
   refetchBots: vi.fn(),
@@ -35,6 +34,9 @@ const mocks = vi.hoisted(() => ({
         allowBotInPrivateWithoutOwner: true,
         unattendedPrivateChannels: [],
         memberOwnedBotIds: ["bot-alli"],
+        botPreferences: [
+          { botId: "bot-alli", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+        ],
       },
       {
         serverId: "srv-2",
@@ -42,6 +44,7 @@ const mocks = vi.hoisted(() => ({
         allowBotInPrivateWithoutOwner: false,
         unattendedPrivateChannels: [],
         memberOwnedBotIds: [],
+        botPreferences: [],
       },
     ],
   } as { preferences: Array<{
@@ -90,8 +93,7 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
     refetch: mocks.refetchPrefs,
   }),
   useServerPrivacyMutation: () => ({
-    updateServerPrivacy: mocks.updateServerPrivacy,
-    updateBotPrivacy: mocks.updateBotPrivacy,
+    updatePrivacy: mocks.updatePrivacy,
     isServerPending: () => false,
     pendingServerIds: new Set<string>(),
     getPendingBotIds: () => new Set<string>(),
@@ -165,8 +167,7 @@ describe("MePrivacyPage", () => {
     mocks.goBackMobile.mockReset()
     mocks.useBotPii.mockReset()
     mocks.trackAnalyticsEvent.mockReset()
-    mocks.updateServerPrivacy.mockReset()
-    mocks.updateBotPrivacy.mockReset()
+    mocks.updatePrivacy.mockReset()
     mocks.refetchPrefs.mockReset()
     mocks.refetchServers.mockReset()
     mocks.refetchBots.mockReset()
@@ -191,6 +192,9 @@ describe("MePrivacyPage", () => {
           allowBotInPrivateWithoutOwner: true,
           unattendedPrivateChannels: [],
           memberOwnedBotIds: ["bot-alli"],
+          botPreferences: [
+            { botId: "bot-alli", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+          ],
         },
         {
           serverId: "srv-2",
@@ -198,6 +202,7 @@ describe("MePrivacyPage", () => {
           allowBotInPrivateWithoutOwner: false,
           unattendedPrivateChannels: [],
           memberOwnedBotIds: [],
+          botPreferences: [],
         },
       ],
     }
@@ -299,7 +304,7 @@ describe("MePrivacyPage", () => {
 
     // Toggle Hide my bots on srv-1
     await user.click(screen.getByTestId("community-server-hide-my-bots-switch"))
-    expect(mocks.updateServerPrivacy).toHaveBeenCalledWith({
+    expect(mocks.updatePrivacy).toHaveBeenCalledWith({
       serverId: "srv-1",
       hideMyBots: true,
     })
@@ -313,7 +318,7 @@ describe("MePrivacyPage", () => {
 
     // Toggle private channel permission on srv-1
     await user.click(screen.getByTestId("community-server-bot-privacy-switch"))
-    expect(mocks.updateServerPrivacy).toHaveBeenCalledWith({
+    expect(mocks.updatePrivacy).toHaveBeenCalledWith({
       serverId: "srv-1",
       allowBotInPrivateWithoutOwner: false,
     })
@@ -361,7 +366,7 @@ describe("MePrivacyPage", () => {
     errorView.unmount()
     mocks.prefsError = false
 
-    // When memberOwnedBotIds is non-empty while bots are loading or failed, never claim "None of your bots".
+    // When botPreferences is non-empty while bots are loading or failed, never claim "None of your bots".
     mocks.prefsData = {
       preferences: [
         {
@@ -370,6 +375,9 @@ describe("MePrivacyPage", () => {
           allowBotInPrivateWithoutOwner: false,
           unattendedPrivateChannels: [],
           memberOwnedBotIds: ["bot-alli"],
+          botPreferences: [
+            { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+          ],
         },
       ],
     }
@@ -407,14 +415,15 @@ describe("MePrivacyPage", () => {
                 initial: "A",
                 hideMyBots: true,
                 allowBotInPrivateWithoutOwner: false,
-                memberOwnedBotIds: ["bot-alli"],
+                botPreferences: [
+                  { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+                ],
               },
             ]}
             bots={[{ id: "bot-alli", name: "Alli" }]}
             selectedServerId="missing-server"
             onSelectServer={onSelectServer}
-            onToggleHideMyBots={vi.fn()}
-            onToggleAllowWithoutOwner={vi.fn()}
+            onToggle={vi.fn()}
           />
         )}
       />,
@@ -448,7 +457,7 @@ describe("MePrivacyPage", () => {
     expect(screen.getByTestId("community-server-bot-private-switch-bot-moose")).toBeChecked()
 
     await user.click(screen.getByTestId("community-server-bot-hide-switch-bot-alli"))
-    expect(mocks.updateBotPrivacy).toHaveBeenCalledWith({
+    expect(mocks.updatePrivacy).toHaveBeenCalledWith({
       serverId: "srv-1",
       botId: "bot-alli",
       hideMyBots: false,
@@ -462,7 +471,7 @@ describe("MePrivacyPage", () => {
     })
 
     await user.click(screen.getByTestId("community-server-bot-private-switch-bot-alli"))
-    expect(mocks.updateBotPrivacy).toHaveBeenCalledWith({
+    expect(mocks.updatePrivacy).toHaveBeenCalledWith({
       serverId: "srv-1",
       botId: "bot-alli",
       allowBotInPrivateWithoutOwner: true,

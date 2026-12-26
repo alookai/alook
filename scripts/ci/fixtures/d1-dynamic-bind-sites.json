@@ -984,9 +984,6 @@
     "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotServerIds:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/user-profile.ts:resolveHiddenBotServerIds:inArray:2"
-  },
-  {
     "key": "src/shared/src/db/queries/native-oauth.ts:cancelAttempt:inArray:1"
   },
   {

@@ -882,7 +882,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     const preflightBotsPlan = explainFor("community_bot_binding")
     expect(preflightBotsPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(preflightBotsPlan.some((r) => r.detail.includes("community_machine"))).toBe(false)
-    const preflightMsgPlan = explainFor("dbt_pre_avb_owner_sm")
+    const preflightMsgPlan = explainFor("dbt_pre_avb_bot_sm")
     expect(preflightMsgPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(preflightMsgPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 

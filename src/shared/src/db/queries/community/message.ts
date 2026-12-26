@@ -17,7 +17,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { runBatch, runBatchDynamic } from "../../batch";
 import { jsonTextSet } from "../json-set";
-import { createAuthorVisibleBotPlan, effectiveBotFlagSql } from "./channel-readable-sql";
+import { createAuthorVisibleBotPlan } from "./channel-readable-sql";
 import { mapMessageMarkRow, MESSAGE_MARK_COLUMNS, type MessageMarkRow } from "./mark";
 import { isNotSystemMessageSql } from "./system-message-sql";
 import { JOINED_PROFILE_EXTRA_COLUMNS, type JoinedResourceProfileRow } from "./user-profile";
@@ -744,7 +744,6 @@ export async function listReplierUserIdsByReplyTargets(
 }
 
 const replyBotMember = alias(communityServerMember, "reply_msg_bot_member");
-const replyBotOwnerMember = alias(communityServerMember, "reply_msg_bot_owner");
 
 export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
   db: Database,
@@ -757,35 +756,20 @@ export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
       ...listedMessageProjection,
       discriminator: user.discriminator,
       ...JOINED_PROFILE_EXTRA_COLUMNS,
-      ...(serverId
-        ? {
-            ownerHideMyBots: effectiveBotFlagSql(
-              replyBotOwnerMember.id,
-              replyBotMember.hideMyBots,
-            ).as("effective_hide_my_bots"),
-          }
-        : {}),
+      ...(serverId ? { ownerHideMyBots: replyBotMember.hideMyBots } : {}),
     })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id));
   const joined = serverId
-    ? base
-        .leftJoin(
-          replyBotMember,
-          and(
-            sql`+${user.isBot} = 1`,
-            eq(replyBotMember.serverId, serverId),
-            eq(replyBotMember.userId, user.id),
-          ),
-        )
-        .leftJoin(
-          replyBotOwnerMember,
-          and(
-            eq(replyBotOwnerMember.serverId, serverId),
-            eq(replyBotOwnerMember.userId, user.ownerUserId),
-          ),
-        )
+    ? base.leftJoin(
+        replyBotMember,
+        and(
+          sql`+${user.isBot} = 1`,
+          eq(replyBotMember.serverId, serverId),
+          eq(replyBotMember.userId, user.id),
+        ),
+      )
     : base;
   return joined.where(and(
     inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),

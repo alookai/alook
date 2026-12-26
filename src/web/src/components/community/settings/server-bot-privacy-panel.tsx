@@ -23,18 +23,56 @@ export interface ServerBotPrivacyItem {
   readonly allowBotInPrivateWithoutOwner: boolean
 }
 
-export function resolveServerBotPreferences(input: {
-  readonly hideMyBots: boolean
-  readonly allowBotInPrivateWithoutOwner: boolean
-  readonly memberOwnedBotIds?: readonly string[]
-  readonly botPreferences?: readonly AlookServerBotPreference[]
-}): readonly AlookServerBotPreference[] {
-  if (input.botPreferences) return input.botPreferences
-  return (input.memberOwnedBotIds ?? []).map((botId) => ({
-    botId,
-    hideMyBots: input.hideMyBots,
-    allowBotInPrivateWithoutOwner: input.allowBotInPrivateWithoutOwner,
-  }))
+const BOT_SERVER_PERMISSIONS = [
+  {
+    key: "hideMyBots",
+    label: "Hide my bots",
+    description:
+      "Show your bots as normal members to others here. Toggling updates all bots here and the default for new ones.",
+    shortLabel: "Hide",
+    mixedNoun: "hidden",
+    serverTestId: tid.serverHideMyBotsSwitch,
+    botTestId: tid.serverBotHideSwitch,
+    botAriaLabel: (name: string) => `Hide ${name}`,
+    serverTelemetry: "hide_my_bots",
+    botTelemetry: "bot_hide_my_bots",
+  },
+  {
+    key: "allowBotInPrivateWithoutOwner",
+    label: "Let others add my bots to private channels I'm not in",
+    description:
+      "Allow teammates to add your bots to private channels you aren't in. Toggling updates all bots here and the default for new ones.",
+    shortLabel: "Private invites",
+    mixedNoun: "allowed",
+    serverTestId: tid.serverBotPrivacySwitch,
+    botTestId: tid.serverBotPrivateSwitch,
+    botAriaLabel: (name: string) => `Allow private invites for ${name}`,
+    serverTelemetry: "allow_private_without_owner",
+    botTelemetry: "bot_allow_private_without_owner",
+  },
+] as const
+
+type BotServerPermissionKey = (typeof BOT_SERVER_PERMISSIONS)[number]["key"]
+
+export interface BotServerPreferenceToggle {
+  readonly key: BotServerPermissionKey
+  readonly checked: boolean
+  readonly botId?: string
+}
+
+export function trackBotVisibilityToggle(
+  surface: "server_settings" | "privacy_visibility",
+  toggle: BotServerPreferenceToggle,
+) {
+  const perm = BOT_SERVER_PERMISSIONS.find((item) => item.key === toggle.key)
+  if (!perm) return
+  trackAnalyticsEvent({
+    kind: "interaction",
+    name: "privacy.visibility_toggle",
+    surface,
+    target: toggle.botId ? perm.botTelemetry : perm.serverTelemetry,
+    value: toggle.checked ? 1 : 0,
+  })
 }
 
 export function buildServerBotPrivacyItems(
@@ -55,6 +93,53 @@ export function buildServerBotPrivacyItems(
   })
 }
 
+function PreferenceSwitchRow({
+  label,
+  description,
+  mixedBadge,
+  testId,
+  checked,
+  disabled,
+  onCheckedChange,
+}: {
+  label: string
+  description: string
+  mixedBadge: string | null
+  testId: string
+  checked: boolean
+  disabled: boolean
+  onCheckedChange: (checked: boolean) => void
+}) {
+  const badgeId = useId()
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm leading-snug font-medium text-foreground">{label}</span>
+          {mixedBadge ? (
+            <span
+              id={badgeId}
+              className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums"
+            >
+              {mixedBadge}
+            </span>
+          ) : null}
+        </div>
+        <p className="max-w-[60ch] text-xs leading-relaxed text-muted-foreground">{description}</p>
+      </div>
+      <Switch
+        data-testid={testId}
+        aria-label={label}
+        aria-describedby={mixedBadge ? badgeId : undefined}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onCheckedChange}
+        className="mt-0.5 shrink-0"
+      />
+    </div>
+  )
+}
+
 export function ServerBotPrivacyView({
   hideMyBots,
   allowWithoutOwner,
@@ -65,10 +150,7 @@ export function ServerBotPrivacyView({
   onRetryBots,
   disabled = false,
   pendingBotIds,
-  onToggleHideMyBots,
-  onToggleAllowWithoutOwner,
-  onToggleBotHide,
-  onToggleBotAllowWithoutOwner,
+  onToggle,
 }: {
   hideMyBots: boolean
   allowWithoutOwner: boolean
@@ -79,97 +161,41 @@ export function ServerBotPrivacyView({
   onRetryBots?: () => void
   disabled?: boolean
   pendingBotIds?: ReadonlySet<string>
-  onToggleHideMyBots: (checked: boolean) => void
-  onToggleAllowWithoutOwner: (checked: boolean) => void
-  onToggleBotHide?: (botId: string, checked: boolean) => void
-  onToggleBotAllowWithoutOwner?: (botId: string, checked: boolean) => void
+  onToggle: (toggle: BotServerPreferenceToggle) => void
 }) {
-  const hideMixedId = useId()
-  const privateMixedId = useId()
   const totalBots = ownedBotCount ?? bots.length
-  const hiddenBotCount = bots.filter((bot) => bot.hideMyBots).length
-  const privateBotCount = bots.filter((bot) => bot.allowBotInPrivateWithoutOwner).length
   const hasResolvedBots = bots.length > 0
-  const hasPendingBots = Boolean(pendingBotIds && pendingBotIds.size > 0)
-  const serverControlsDisabled = disabled || hasPendingBots
-  const isMixedHide = hasResolvedBots && hiddenBotCount > 0 && hiddenBotCount < bots.length
-  const isMixedPrivate = hasResolvedBots && privateBotCount > 0 && privateBotCount < bots.length
-  const effectiveHideChecked = hasResolvedBots ? hiddenBotCount === bots.length : hideMyBots
-  const effectivePrivateChecked = hasResolvedBots
-    ? privateBotCount === bots.length
-    : allowWithoutOwner
+  const serverControlsDisabled = disabled || Boolean(pendingBotIds && pendingBotIds.size > 0)
+  const serverDefaults: Record<BotServerPermissionKey, boolean> = {
+    hideMyBots,
+    allowBotInPrivateWithoutOwner: allowWithoutOwner,
+  }
 
   return (
     <div className="flex flex-col gap-7">
       <div className="space-y-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm leading-snug font-medium text-foreground">
-                Hide my bots
-              </span>
-              {isMixedHide ? (
-                <span
-                  id={hideMixedId}
-                  className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums"
-                >
-                  {hiddenBotCount} of {bots.length} hidden
-                </span>
-              ) : null}
-            </div>
-            <p className="max-w-[60ch] text-xs leading-relaxed text-muted-foreground">
-              Show your bots as normal members to others here. Toggling updates all bots here and
-              the default for new ones.
-            </p>
-          </div>
-          <Switch
-            data-testid={tid.serverHideMyBotsSwitch}
-            aria-label="Hide my bots"
-            aria-describedby={isMixedHide ? hideMixedId : undefined}
-            checked={effectiveHideChecked}
-            disabled={serverControlsDisabled}
-            onCheckedChange={onToggleHideMyBots}
-            className="mt-0.5 shrink-0"
-          />
-        </div>
-
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm leading-snug font-medium text-foreground">
-                Let others add my bots to private channels I&apos;m not in
-              </span>
-              {isMixedPrivate ? (
-                <span
-                  id={privateMixedId}
-                  className="rounded-full bg-muted px-2 py-0.5 text-2xs leading-tight font-medium text-muted-foreground tabular-nums"
-                >
-                  {privateBotCount} of {bots.length} allowed
-                </span>
-              ) : null}
-            </div>
-            <p className="max-w-[60ch] text-xs leading-relaxed text-muted-foreground">
-              Allow teammates to add your bots to private channels you aren&apos;t in. Toggling updates
-              all bots here and the default for new ones.
-            </p>
-          </div>
-          <Switch
-            data-testid={tid.serverBotPrivacySwitch}
-            aria-label="Let others add my bots to private channels I'm not in"
-            aria-describedby={isMixedPrivate ? privateMixedId : undefined}
-            checked={effectivePrivateChecked}
-            disabled={serverControlsDisabled}
-            onCheckedChange={onToggleAllowWithoutOwner}
-            className="mt-0.5 shrink-0"
-          />
-        </div>
+        {BOT_SERVER_PERMISSIONS.map((perm) => {
+          const activeCount = bots.filter((bot) => bot[perm.key]).length
+          const isMixed = hasResolvedBots && activeCount > 0 && activeCount < bots.length
+          const checked = hasResolvedBots ? activeCount === bots.length : serverDefaults[perm.key]
+          return (
+            <PreferenceSwitchRow
+              key={perm.key}
+              label={perm.label}
+              description={perm.description}
+              mixedBadge={isMixed ? `${activeCount} of ${bots.length} ${perm.mixedNoun}` : null}
+              testId={perm.serverTestId}
+              checked={checked}
+              disabled={serverControlsDisabled}
+              onCheckedChange={(next) => onToggle({ key: perm.key, checked: next })}
+            />
+          )
+        })}
       </div>
 
       <div className="@container flex flex-col gap-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-xs font-medium text-muted-foreground">
-            Your bots in this server
-          </h3>
+          <h3 className="text-xs font-medium text-muted-foreground">Your bots in this server</h3>
           {totalBots > 0 ? (
             <span className="text-2xs text-muted-foreground/80 tabular-nums">
               {totalBots} {totalBots === 1 ? "bot" : "bots"}
@@ -227,30 +253,27 @@ export function ServerBotPrivacyView({
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 @md:justify-end @md:gap-5">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs leading-snug text-muted-foreground select-none has-disabled:cursor-not-allowed">
-                      <span>Hide</span>
-                      <Switch
-                        size="sm"
-                        data-testid={tid.serverBotHideSwitch(bot.id)}
-                        aria-label={`Hide ${bot.name}`}
-                        checked={bot.hideMyBots}
-                        disabled={rowDisabled || !onToggleBotHide}
-                        onCheckedChange={(checked) => onToggleBotHide?.(bot.id, checked)}
-                      />
-                    </label>
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs leading-snug text-muted-foreground select-none has-disabled:cursor-not-allowed">
-                      <span>Private invites</span>
-                      <Switch
-                        size="sm"
-                        data-testid={tid.serverBotPrivateSwitch(bot.id)}
-                        aria-label={`Allow private invites for ${bot.name}`}
-                        checked={bot.allowBotInPrivateWithoutOwner}
-                        disabled={rowDisabled || !onToggleBotAllowWithoutOwner}
-                        onCheckedChange={(checked) =>
-                          onToggleBotAllowWithoutOwner?.(bot.id, checked)
-                        }
-                      />
-                    </label>
+                    {BOT_SERVER_PERMISSIONS.map((perm) => (
+                      <label
+                        key={perm.key}
+                        className={[
+                          "inline-flex cursor-pointer items-center gap-2 text-xs leading-snug",
+                          "text-muted-foreground select-none has-disabled:cursor-not-allowed",
+                        ].join(" ")}
+                      >
+                        <span>{perm.shortLabel}</span>
+                        <Switch
+                          size="sm"
+                          data-testid={perm.botTestId(bot.id)}
+                          aria-label={perm.botAriaLabel(bot.name)}
+                          checked={bot[perm.key]}
+                          disabled={rowDisabled}
+                          onCheckedChange={(next) =>
+                            onToggle({ botId: bot.id, key: perm.key, checked: next })
+                          }
+                        />
+                      </label>
+                    ))}
                   </div>
                 </div>
               )
@@ -265,23 +288,16 @@ export function ServerBotPrivacyView({
 export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
   const prefsQuery = useServerMyPreferences(serverId, true)
   const botsQuery = useBots()
-  const { updateServerPrivacy, updateBotPrivacy, isServerPending, getPendingBotIds } =
-    useServerPrivacyMutation()
+  const { updatePrivacy, isServerPending, getPendingBotIds } = useServerPrivacyMutation()
 
   const hideMyBots = prefsQuery.data?.hideMyBots ?? true
   const allowWithoutOwner = prefsQuery.data?.allowBotInPrivateWithoutOwner ?? false
   const botPreferences = prefsQuery.data?.botPreferences
-  const ownedBotIds = prefsQuery.data?.memberOwnedBotIds
 
-  const botRows = useMemo<ServerBotPrivacyItem[]>(() => {
-    const entries = resolveServerBotPreferences({
-      hideMyBots,
-      allowBotInPrivateWithoutOwner: allowWithoutOwner,
-      memberOwnedBotIds: ownedBotIds,
-      botPreferences,
-    })
-    return buildServerBotPrivacyItems(entries, botsQuery.bots)
-  }, [allowWithoutOwner, botPreferences, botsQuery.bots, hideMyBots, ownedBotIds])
+  const botRows = useMemo(
+    () => buildServerBotPrivacyItems(botPreferences ?? [], botsQuery.bots),
+    [botPreferences, botsQuery.bots],
+  )
 
   if (prefsQuery.isLoading && !prefsQuery.data) {
     return (
@@ -311,45 +327,20 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
       hideMyBots={hideMyBots}
       allowWithoutOwner={allowWithoutOwner}
       bots={botRows}
-      ownedBotCount={botPreferences?.length ?? ownedBotIds?.length ?? 0}
+      ownedBotCount={botPreferences?.length ?? 0}
       botsLoading={botsQuery.isPending || botsQuery.profilesPending}
       botsError={Boolean(botsQuery.isError)}
       onRetryBots={() => { void botsQuery.refetch() }}
       disabled={isServerPending(serverId)}
       pendingBotIds={getPendingBotIds(serverId)}
-      onToggleHideMyBots={(checked) => {
-        trackServerBotPrivacyToggle("hide_my_bots", checked)
-        void updateServerPrivacy({ serverId, hideMyBots: checked })
-      }}
-      onToggleAllowWithoutOwner={(checked) => {
-        trackServerBotPrivacyToggle("allow_private_without_owner", checked)
-        void updateServerPrivacy({ serverId, allowBotInPrivateWithoutOwner: checked })
-      }}
-      onToggleBotHide={(botId, checked) => {
-        trackServerBotPrivacyToggle("bot_hide_my_bots", checked)
-        void updateBotPrivacy({ serverId, botId, hideMyBots: checked })
-      }}
-      onToggleBotAllowWithoutOwner={(botId, checked) => {
-        trackServerBotPrivacyToggle("bot_allow_private_without_owner", checked)
-        void updateBotPrivacy({ serverId, botId, allowBotInPrivateWithoutOwner: checked })
+      onToggle={(toggle) => {
+        trackBotVisibilityToggle("server_settings", toggle)
+        void updatePrivacy({
+          serverId,
+          ...(toggle.botId ? { botId: toggle.botId } : {}),
+          [toggle.key]: toggle.checked,
+        })
       }}
     />
   )
-}
-
-function trackServerBotPrivacyToggle(
-  target:
-    | "hide_my_bots"
-    | "allow_private_without_owner"
-    | "bot_hide_my_bots"
-    | "bot_allow_private_without_owner",
-  checked: boolean,
-) {
-  trackAnalyticsEvent({
-    kind: "interaction",
-    name: "privacy.visibility_toggle",
-    surface: "server_settings",
-    target,
-    value: checked ? 1 : 0,
-  })
 }

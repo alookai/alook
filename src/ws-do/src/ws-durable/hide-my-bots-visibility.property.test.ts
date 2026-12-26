@@ -298,7 +298,7 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
                   return this
                 },
                 async raw() {
-                  if (sqlText.includes("vis_owner_member")) {
+                  if (sqlText.includes("community_server_member")) {
                     return visibleRows.map((r) => [r.bot_id, r.server_id])
                   }
                   if (sqlText.includes("community_friendship")) {
@@ -307,7 +307,7 @@ describe("Hide My Bots cross-surface visibility property invariants", () => {
                   return []
                 },
                 async all() {
-                  if (sqlText.includes("vis_owner_member")) {
+                  if (sqlText.includes("community_server_member")) {
                     return { results: visibleRows, success: true, meta: {} }
                   }
                   if (sqlText.includes("community_friendship")) {

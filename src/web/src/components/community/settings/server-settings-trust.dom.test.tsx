@@ -45,7 +45,6 @@ const mockPrefsState = {
   refetch: vi.fn(),
 }
 const mockUpdatePrefsMutate = vi.fn()
-const mockUpdateBotPrefsMutate = vi.fn()
 
 vi.mock("@/hooks/community/use-server-preferences", () => ({
   useServerMyPreferences: () => mockPrefsState,
@@ -54,8 +53,7 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
     isPending: false,
   }),
   useServerPrivacyMutation: () => ({
-    updateServerPrivacy: mockUpdatePrefsMutate,
-    updateBotPrivacy: mockUpdateBotPrefsMutate,
+    updatePrivacy: mockUpdatePrefsMutate,
     isServerPending: () => false,
     pendingServerIds: new Set<string>(),
     getPendingBotIds: () => new Set<string>(),
@@ -276,13 +274,13 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     })
 
     await user.click(view.getByTestId(tid.serverBotHideSwitch("bot_1")))
-    expect(mockUpdateBotPrefsMutate).toHaveBeenCalledWith({
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({
       serverId: "srv_1",
       botId: "bot_1",
       hideMyBots: false,
     })
     await user.click(view.getByTestId(tid.serverBotPrivateSwitch("bot_1")))
-    expect(mockUpdateBotPrefsMutate).toHaveBeenCalledWith({
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({
       serverId: "srv_1",
       botId: "bot_1",
       allowBotInPrivateWithoutOwner: false,

@@ -104,7 +104,9 @@ describe("bot typing & running SSOT SQLite queries (real migrations)", () => {
       expect(hiddenServerState.onlineBotUserIds.sort()).toEqual(["bot_on_idle", "bot_on_run"]);
       expect(hiddenServerState.botStatuses).toEqual([]);
 
-      sqlite.exec(`UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1';`);
+      sqlite.exec(
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id IN ('owner_1', 'bot_on_run', 'bot_on_idle');`,
+      );
       const serverState = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_1");
       expect(serverState.botUserIds.sort()).toEqual(["bot_off_run", "bot_on_idle", "bot_on_run"]);
       expect(serverState.visibleBotUserIds.sort()).toEqual(["bot_on_idle", "bot_on_run"]);

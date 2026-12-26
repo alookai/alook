@@ -12,7 +12,6 @@ import {
   communityServerMember,
   communityUserProfile,
 } from "../../community-schema";
-import { setServerBotPreferences } from "./member-bot-visibility";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import {
@@ -159,7 +158,7 @@ export function buildMemberRemovalCleanupStatements(
       eq(communityServerInvite.serverId, serverId),
       eq(communityServerInvite.createdBy, targetUserId),
     ));
-  const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds);
+  const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds, targetUserId);
   return {
     handoffCreators,
     cleanupFolderItems,
@@ -593,27 +592,26 @@ export async function listOwnerBotsInServer(
 export function removeOwnerBotsFromServerStatement(
   db: Database,
   serverId: string,
-  botUserIds: string[]
+  botUserIds: string[],
+  ownerUserId: string,
 ) {
-  if (botUserIds.length === 0) {
-    // No-op statement — DELETE with an unsatisfiable predicate. D1's batch
-    // shape still needs a statement even for empty lists. Drizzle rejects
-    // `inArray([])`, so this is the AGENTS.md-carved-out case where a raw
-    // `sql\`1 = 0\`` is the only option.
-    return db
-      .delete(communityServerMember)
-      .where(sql`1 = 0`);
-  }
+  const ownerBotPredicate = sql`${communityServerMember.userId} IN (
+    SELECT id FROM user WHERE "ownerUserId" = ${ownerUserId} AND "isBot" = 1
+  )`;
+  const matchPredicate =
+    botUserIds.length > 0
+      ? or(
+          sql`EXISTS (
+            SELECT 1
+            FROM json_each(${JSON.stringify(botUserIds)}) AS removed_bot
+            WHERE CAST(removed_bot.value AS TEXT) = ${communityServerMember.userId}
+          )`,
+          ownerBotPredicate,
+        )
+      : ownerBotPredicate;
   return db
     .delete(communityServerMember)
-    .where(and(
-      eq(communityServerMember.serverId, serverId),
-      sql`EXISTS (
-        SELECT 1
-        FROM json_each(${JSON.stringify(botUserIds)}) AS removed_bot
-        WHERE CAST(removed_bot.value AS TEXT) = ${communityServerMember.userId}
-      )`,
-    ));
+    .where(and(eq(communityServerMember.serverId, serverId), matchPredicate));
 }
 
 export async function listServerIdsForUser(db: Database, userId: string): Promise<string[]> {
@@ -674,31 +672,6 @@ export async function findServerMembersByHandles(
   return rows.filter(
     (row) => Boolean(row.userName) && wanted.has(`${row.userName.toLowerCase()}#${row.discriminator}`),
   );
-}
-
-export async function listOwnedBotIdsInServer(
-  db: Database,
-  serverId: string,
-  ownerUserId: string,
-): Promise<string[]> {
-  const rows = await db
-    .select({ id: user.id })
-    .from(user)
-    .innerJoin(
-      communityServerMember,
-      and(
-        eq(communityServerMember.serverId, serverId),
-        eq(communityServerMember.userId, user.id),
-      ),
-    )
-    .where(
-      and(
-        eq(user.ownerUserId, ownerUserId),
-        eq(user.isBot, true),
-        sql`+${user.deletedAt} IS NULL`,
-      ),
-    );
-  return rows.map((row) => row.id);
 }
 
 export interface ServerOwnedBotPreference {
@@ -799,23 +772,6 @@ export async function listServerPreferencesForUser(
   });
 }
 
-export async function setAllowBotInPrivateWithoutOwner(
-  db: Database,
-  input: { serverId: string; userId: string; allow: boolean },
-): Promise<{
-  allowBotInPrivateWithoutOwner: boolean;
-  joinedChannels: [];
-} | null> {
-  const updated = await setServerBotPreferences(db, {
-    serverId: input.serverId,
-    userId: input.userId,
-    allowBotInPrivateWithoutOwner: input.allow,
-  });
-  return updated
-    ? { allowBotInPrivateWithoutOwner: updated.allowBotInPrivateWithoutOwner, joinedChannels: [] }
-    : null;
-}
-
 export {
   canBotReadWakeScope,
   canBotsReadWakeScope,
@@ -826,7 +782,5 @@ export {
   listOwnerBotsInPrivateChannel,
   listVisibleServerIdsForBot,
   listVisibleServerIdsForBots,
-  setBotServerPreferences,
-  setHideMyBots,
   setServerBotPreferences,
 } from "./member-bot-visibility";

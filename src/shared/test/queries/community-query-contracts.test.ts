@@ -16,7 +16,7 @@ import {
 import { listDismissedQuestionMessageIdsForUser } from "../../src/db/queries/community/inbox"
 import {
   findServerMembersByHandles,
-  setAllowBotInPrivateWithoutOwner,
+  setServerBotPreferences,
 } from "../../src/db/queries/community/member"
 import { markManyChannelMentionsReadBuilder } from "../../src/db/queries/community/mention"
 import {
@@ -155,7 +155,7 @@ describe("community query contracts", () => {
     }
   })
 
-  it("setAllowBotInPrivateWithoutOwner toggles preference without uninvited auto-join", async () => {
+  it("setServerBotPreferences toggles private-channel preference without uninvited auto-join", async () => {
     const { db, sqlite } = createMigratedDb()
     try {
       await seedUsers(db, [
@@ -177,19 +177,19 @@ describe("community query contracts", () => {
         { id: "cm-bot", channelId: "ch-priv", userId: "bot-1", relation: "access" },
       ])
 
-      const allowed = await setAllowBotInPrivateWithoutOwner(db, {
+      const allowed = await setServerBotPreferences(db, {
         serverId: "srv-1",
         userId: "owner",
-        allow: true,
+        allowBotInPrivateWithoutOwner: true,
       })
-      expect(allowed).toEqual({ allowBotInPrivateWithoutOwner: true, joinedChannels: [] })
+      expect(allowed).toMatchObject({ allowBotInPrivateWithoutOwner: true })
 
-      const disallowed = await setAllowBotInPrivateWithoutOwner(db, {
+      const disallowed = await setServerBotPreferences(db, {
         serverId: "srv-1",
         userId: "owner",
-        allow: false,
+        allowBotInPrivateWithoutOwner: false,
       })
-      expect(disallowed).toEqual({ allowBotInPrivateWithoutOwner: false, joinedChannels: [] })
+      expect(disallowed).toMatchObject({ allowBotInPrivateWithoutOwner: false })
 
       const ownerMemberships = await db
         .select()
@@ -198,7 +198,11 @@ describe("community query contracts", () => {
       expect(ownerMemberships).toEqual([])
 
       await expect(
-        setAllowBotInPrivateWithoutOwner(db, { serverId: "srv-1", userId: "missing", allow: true }),
+        setServerBotPreferences(db, {
+          serverId: "srv-1",
+          userId: "missing",
+          allowBotInPrivateWithoutOwner: true,
+        }),
       ).resolves.toBeNull()
     } finally {
       sqlite.close()

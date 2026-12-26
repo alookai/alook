@@ -9,7 +9,6 @@ const sdkMock = vi.hoisted(() => ({
   listMyPreferences: vi.fn(),
   getMyPreferences: vi.fn(),
   updateMyPreferences: vi.fn(),
-  updateMyBotPreferences: vi.fn(),
 }))
 vi.mock("@/lib/alook-sdk", () => ({
   webSdk: {
@@ -43,7 +42,6 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     sdkMock.listMyPreferences.mockReset()
     sdkMock.getMyPreferences.mockReset()
     sdkMock.updateMyPreferences.mockReset()
-    sdkMock.updateMyBotPreferences.mockReset()
     toastMock.mockReset()
     toastApiErrorMock.mockReset()
   })
@@ -175,8 +173,8 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     let promiseA!: Promise<unknown>
     let promiseB!: Promise<unknown>
     act(() => {
-      promiseA = result.current.updateServerPrivacy({ serverId: "srv_a", hideMyBots: false })
-      promiseB = result.current.updateServerPrivacy({ serverId: "srv_b", hideMyBots: true })
+      promiseA = result.current.updatePrivacy({ serverId: "srv_a", hideMyBots: false })
+      promiseB = result.current.updatePrivacy({ serverId: "srv_b", hideMyBots: true })
     })
 
     expect(result.current.isServerPending("srv_a")).toBe(true)
@@ -214,8 +212,8 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     let firstSame!: Promise<unknown>
     let secondSame!: Promise<unknown>
     act(() => {
-      firstSame = result.current.updateServerPrivacy({ serverId: "srv_a", hideMyBots: true })
-      secondSame = result.current.updateServerPrivacy({
+      firstSame = result.current.updatePrivacy({ serverId: "srv_a", hideMyBots: true })
+      secondSame = result.current.updatePrivacy({
         serverId: "srv_a",
         allowBotInPrivateWithoutOwner: true,
       })
@@ -277,7 +275,7 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
 
     let resolveBotA!: (value: unknown) => void
     let rejectBotB!: (reason?: unknown) => void
-    sdkMock.updateMyBotPreferences
+    sdkMock.updateMyPreferences
       .mockImplementationOnce(() => new Promise((resolve) => { resolveBotA = resolve }))
       .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectBotB = reject }))
 
@@ -285,20 +283,20 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     let pA!: Promise<unknown>
     let pB!: Promise<unknown>
     act(() => {
-      pA = result.current.updateBotPrivacy({
+      pA = result.current.updatePrivacy({
         serverId: "srv_1",
         botId: "bot_a",
         hideMyBots: false,
         allowBotInPrivateWithoutOwner: true,
       })
-      pB = result.current.updateBotPrivacy({
+      pB = result.current.updatePrivacy({
         serverId: "srv_1",
         botId: "bot_b",
         hideMyBots: false,
       })
     })
     expect(result.current.getPendingBotIds("srv_1")).toEqual(new Set(["bot_a", "bot_b"]))
-    await waitFor(() => expect(sdkMock.updateMyBotPreferences).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(sdkMock.updateMyPreferences).toHaveBeenCalledTimes(2))
 
     const boom = new Error("bot toggle failed")
     await act(async () => {
@@ -311,9 +309,14 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     await act(async () => {
       resolveBotA({
         serverId: "srv_1",
-        botId: "bot_a",
-        hideMyBots: false,
-        allowBotInPrivateWithoutOwner: true,
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: false,
+        joinedChannels: [],
+        memberOwnedBotIds: ["bot_a", "bot_b"],
+        botPreferences: [
+          { botId: "bot_a", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+          { botId: "bot_b", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+        ],
       })
       await pA
     })

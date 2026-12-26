@@ -103,7 +103,7 @@ describe("community message lookup queries", () => {
       });
 
       // Live-captured EQP: 0 full-table SCANs and 0 TEMP B-TREE on visibility-aware message identity lookup
-      const visQuery = captured.find((q) => q.sql.includes("msg_id_avb_owner_sm"));
+      const visQuery = captured.find((q) => q.sql.includes("msg_id_avb_bot_sm"));
       expect(visQuery).toBeDefined();
       const eqp = sqlite.prepare(`EXPLAIN QUERY PLAN ${visQuery!.sql}`).all(...visQuery!.params) as Array<{ detail: string }>;
       expect(eqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false);

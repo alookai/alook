@@ -396,7 +396,7 @@ describe("hide my bots D1 queries & security invariants", () => {
     expect(wakeHidden.get("bot_a1\u0000gdm_no_owner_thread")).toBeNull()
     expect(wakeHidden.has("bot_a1\u0000gdm_owner_only")).toBe(false)
 
-    await memberQueries.setHideMyBots(db, { serverId: "srv_hidden", userId: "owner_a", hide: false })
+    await memberQueries.setServerBotPreferences(db, { serverId: "srv_hidden", userId: "owner_a", hideMyBots: false })
     expect((await memberQueries.listVisibleServerIdsForBot(db, "bot_a1")).sort()).toEqual([
       "srv_hidden",
       "srv_open",
@@ -417,17 +417,26 @@ describe("hide my bots D1 queries & security invariants", () => {
     seedFixture(sqlite)
 
     // Independent per-bot override: unhide + allow private for bot_a1 ONLY; owner_a & bot_a2 stay untouched.
-    const botRes = await memberQueries.setBotServerPreferences(db, {
+    const botRes = await memberQueries.setServerBotPreferences(db, {
       serverId: "srv_hidden",
-      ownerUserId: "owner_a",
+      userId: "owner_a",
       botId: "bot_a1",
       hideMyBots: false,
       allowBotInPrivateWithoutOwner: true,
     })
-    expect(botRes).toEqual({
+    expect(botRes).toMatchObject({
+      hideMyBots: true,
+      allowBotInPrivateWithoutOwner: false,
+    })
+    expect(botRes?.botPreferences.find((b) => b.botId === "bot_a1")).toEqual({
       botId: "bot_a1",
       hideMyBots: false,
       allowBotInPrivateWithoutOwner: true,
+    })
+    expect(botRes?.botPreferences.find((b) => b.botId === "bot_a2")).toEqual({
+      botId: "bot_a2",
+      hideMyBots: true,
+      allowBotInPrivateWithoutOwner: false,
     })
 
     // Owner default row and sibling bot_a2 remain hidden & private-restricted.
@@ -486,18 +495,18 @@ describe("hide my bots D1 queries & security invariants", () => {
 
     // Empty patch guard returns null.
     expect(
-      await memberQueries.setBotServerPreferences(db, {
+      await memberQueries.setServerBotPreferences(db, {
         serverId: "srv_hidden",
-        ownerUserId: "owner_a",
+        userId: "owner_a",
         botId: "bot_a1",
       }),
     ).toBeNull()
 
     // Unauthorized per-bot update (wrong owner or non-member) returns null.
     expect(
-      await memberQueries.setBotServerPreferences(db, {
+      await memberQueries.setServerBotPreferences(db, {
         serverId: "srv_hidden",
-        ownerUserId: "owner_b",
+        userId: "owner_b",
         botId: "bot_a1",
         hideMyBots: true,
       }),

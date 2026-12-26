@@ -34,7 +34,6 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     official: true,
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
-    memberOwnedBotIds: ["bot-alli", "bot-evan", "bot-claudette"],
     botPreferences: [
       { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
       { botId: "bot-evan", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
@@ -47,7 +46,6 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     initial: "M",
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
-    memberOwnedBotIds: ["bot-alli", "bot-evan"],
     botPreferences: [
       { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
       { botId: "bot-evan", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
@@ -59,7 +57,6 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     initial: "D",
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
-    memberOwnedBotIds: ["bot-alli"],
     botPreferences: [
       { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
     ],
@@ -70,7 +67,6 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     initial: "F",
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
-    memberOwnedBotIds: [],
     botPreferences: [],
   },
   {
@@ -79,7 +75,6 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     initial: "R",
     hideMyBots: false,
     allowBotInPrivateWithoutOwner: false,
-    memberOwnedBotIds: ["bot-claudette"],
     botPreferences: [
       { botId: "bot-claudette", hideMyBots: false, allowBotInPrivateWithoutOwner: false },
     ],
@@ -288,66 +283,15 @@ function BotVisibilityShowcase({
             bots={DEMO_BOTS}
             selectedServerId={serverId}
             onSelectServer={setServerId}
-            onToggleHideMyBots={(id, checked) => {
+            onToggle={(id, { botId, key, checked }) => {
               setServers((prev) =>
-                prev.map((item) =>
-                  item.id === id
-                    ? {
-                        ...item,
-                        hideMyBots: checked,
-                        botPreferences: item.botPreferences?.map((bp) => ({
-                          ...bp,
-                          hideMyBots: checked,
-                        })),
-                      }
-                    : item,
-                ),
-              )
-            }}
-            onToggleAllowWithoutOwner={(id, checked) => {
-              setServers((prev) =>
-                prev.map((item) =>
-                  item.id === id
-                    ? {
-                        ...item,
-                        allowBotInPrivateWithoutOwner: checked,
-                        botPreferences: item.botPreferences?.map((bp) => ({
-                          ...bp,
-                          allowBotInPrivateWithoutOwner: checked,
-                        })),
-                      }
-                    : item,
-                ),
-              )
-            }}
-            onToggleBotHide={(id, botId, checked) => {
-              setServers((prev) =>
-                prev.map((item) =>
-                  item.id === id
-                    ? {
-                        ...item,
-                        botPreferences: item.botPreferences?.map((bp) =>
-                          bp.botId === botId ? { ...bp, hideMyBots: checked } : bp,
-                        ),
-                      }
-                    : item,
-                ),
-              )
-            }}
-            onToggleBotAllowWithoutOwner={(id, botId, checked) => {
-              setServers((prev) =>
-                prev.map((item) =>
-                  item.id === id
-                    ? {
-                        ...item,
-                        botPreferences: item.botPreferences?.map((bp) =>
-                          bp.botId === botId
-                            ? { ...bp, allowBotInPrivateWithoutOwner: checked }
-                            : bp,
-                        ),
-                      }
-                    : item,
-                ),
+                prev.map((item) => {
+                  if (item.id !== id) return item
+                  const botPreferences = item.botPreferences.map((bp) =>
+                    !botId || bp.botId === botId ? { ...bp, [key]: checked } : bp,
+                  )
+                  return botId ? { ...item, botPreferences } : { ...item, [key]: checked, botPreferences }
+                }),
               )
             }}
           />

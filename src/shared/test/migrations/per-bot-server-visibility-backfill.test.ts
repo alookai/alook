@@ -71,8 +71,9 @@ describe("0179 per-bot server visibility backfill migration", () => {
       .prepare(`EXPLAIN QUERY PLAN ${migrationSql}`)
       .all() as Array<{ detail: string }>;
     const planText = plan.map((row) => row.detail).join("\n");
-    expect(planText).not.toMatch(/SCAN community_server_member\b/);
-    expect(planText).toMatch(/SEARCH community_server_member USING INDEX idx_server_member_user/);
+    expect(planText).not.toMatch(/\bSCAN\b/);
+    expect(planText).toMatch(/SEARCH bot_sm USING INDEX idx_server_member_user/);
+    expect(planText).toMatch(/SEARCH owner_sm USING INDEX idx_server_member_unique/);
 
     // Only the 4 mismatched bot rows are written; already-matching bot & human rows are untouched.
     const firstRun = sqlite.prepare(migrationSql).run();

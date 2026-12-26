@@ -13,14 +13,24 @@ import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { resolveAndAuthorize } from "../../../community/kernel/authorize";
 import { CHANNEL_COLUMNS, channelReadableSql } from "./channel";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { isThreadParticipant } from "./thread";
+
+const mapBotPreferenceRow = (row: {
+  botId: string;
+  hideMyBots: boolean;
+  allowBotInPrivateWithoutOwner: boolean;
+}) => ({
+  botId: row.botId,
+  hideMyBots: Boolean(row.hideMyBots),
+  allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+});
 
 export async function setServerBotPreferences(
   db: Database,
   input: {
     serverId: string;
     userId: string;
+    botId?: string;
     hideMyBots?: boolean;
     allowBotInPrivateWithoutOwner?: boolean;
   },
@@ -39,148 +49,64 @@ export async function setServerBotPreferences(
     patch.allowBotInPrivateWithoutOwner = input.allowBotInPrivateWithoutOwner;
   }
   if (Object.keys(patch).length === 0) return null;
-  const ownerCheck = exists(
-    db
-      .select({ id: communityServerMember.id })
-      .from(communityServerMember)
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          eq(communityServerMember.userId, input.userId),
-        ),
-      ),
+
+  const ownerWhere = and(
+    eq(communityServerMember.serverId, input.serverId),
+    eq(communityServerMember.userId, input.userId),
   );
-  const ownedBotIds = db
-    .select({ id: user.id })
-    .from(user)
-    .where(
-      and(
-        eq(user.ownerUserId, input.userId),
-        sql`+${user.isBot} = 1`,
-        sql`+${user.deletedAt} IS NULL`,
-      ),
-    );
+  const ownerCheck = exists(db.select({ id: communityServerMember.id }).from(communityServerMember).where(ownerWhere));
+  const ownedBotWhere = and(
+    eq(user.ownerUserId, input.userId),
+    sql`+${user.isBot} = 1`,
+    sql`+${user.deletedAt} IS NULL`,
+  );
+  const flagCols = {
+    hideMyBots: communityServerMember.hideMyBots,
+    allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+  };
+
+  if (input.botId) {
+    const ownedBotCheck = exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, input.botId), ownedBotWhere)));
+    const [updatedBot, ownerRows, botRows] = await runBatch(db, [
+      db
+        .update(communityServerMember)
+        .set(patch)
+        .where(and(eq(communityServerMember.serverId, input.serverId), eq(communityServerMember.userId, input.botId), ownerCheck, ownedBotCheck))
+        .returning({ botId: communityServerMember.userId }),
+      db.select(flagCols).from(communityServerMember).where(ownerWhere),
+      db
+        .select({ botId: user.id, ...flagCols })
+        .from(user)
+        .innerJoin(
+          communityServerMember,
+          and(eq(communityServerMember.serverId, input.serverId), eq(communityServerMember.userId, user.id)),
+        )
+        .where(ownedBotWhere),
+    ]);
+    const ownerRow = ownerRows[0];
+    if (updatedBot.length === 0 || !ownerRow) return null;
+    return {
+      hideMyBots: Boolean(ownerRow.hideMyBots),
+      allowBotInPrivateWithoutOwner: Boolean(ownerRow.allowBotInPrivateWithoutOwner),
+      botPreferences: botRows.map(mapBotPreferenceRow),
+    };
+  }
+
+  const ownedBotIds = db.select({ id: user.id }).from(user).where(ownedBotWhere);
   const [ownerUpdated, botUpdated] = await runBatch(db, [
+    db.update(communityServerMember).set(patch).where(ownerWhere).returning(flagCols),
     db
       .update(communityServerMember)
       .set(patch)
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          eq(communityServerMember.userId, input.userId),
-        ),
-      )
-      .returning({
-        hideMyBots: communityServerMember.hideMyBots,
-        allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
-      }),
-    db
-      .update(communityServerMember)
-      .set(patch)
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          inArray(communityServerMember.userId, ownedBotIds),
-          ownerCheck,
-        ),
-      )
-      .returning({
-        botId: communityServerMember.userId,
-        hideMyBots: communityServerMember.hideMyBots,
-        allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
-      }),
+      .where(and(eq(communityServerMember.serverId, input.serverId), inArray(communityServerMember.userId, ownedBotIds), ownerCheck))
+      .returning({ botId: communityServerMember.userId, ...flagCols }),
   ]);
   const ownerRow = ownerUpdated[0];
   if (!ownerRow) return null;
   return {
     hideMyBots: Boolean(ownerRow.hideMyBots),
     allowBotInPrivateWithoutOwner: Boolean(ownerRow.allowBotInPrivateWithoutOwner),
-    botPreferences: botUpdated.map((row) => ({
-      botId: row.botId,
-      hideMyBots: Boolean(row.hideMyBots),
-      allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
-    })),
-  };
-}
-
-export async function setHideMyBots(
-  db: Database,
-  input: { serverId: string; userId: string; hide: boolean },
-): Promise<{ hideMyBots: boolean } | null> {
-  const updated = await setServerBotPreferences(db, {
-    serverId: input.serverId,
-    userId: input.userId,
-    hideMyBots: input.hide,
-  });
-  return updated ? { hideMyBots: updated.hideMyBots } : null;
-}
-
-export async function setBotServerPreferences(
-  db: Database,
-  input: {
-    serverId: string;
-    ownerUserId: string;
-    botId: string;
-    hideMyBots?: boolean;
-    allowBotInPrivateWithoutOwner?: boolean;
-  },
-): Promise<{
-  botId: string;
-  hideMyBots: boolean;
-  allowBotInPrivateWithoutOwner: boolean;
-} | null> {
-  const patch: { hideMyBots?: boolean; allowBotInPrivateWithoutOwner?: boolean } = {};
-  if (input.hideMyBots !== undefined) patch.hideMyBots = input.hideMyBots;
-  if (input.allowBotInPrivateWithoutOwner !== undefined) {
-    patch.allowBotInPrivateWithoutOwner = input.allowBotInPrivateWithoutOwner;
-  }
-  if (Object.keys(patch).length === 0) return null;
-  const ownerMemberCheck = exists(
-    db
-      .select({ id: communityServerMember.id })
-      .from(communityServerMember)
-      .where(
-        and(
-          eq(communityServerMember.serverId, input.serverId),
-          eq(communityServerMember.userId, input.ownerUserId),
-        ),
-      ),
-  );
-  const ownedBotCheck = exists(
-    db
-      .select({ id: user.id })
-      .from(user)
-      .where(
-        and(
-          eq(user.id, input.botId),
-          eq(user.ownerUserId, input.ownerUserId),
-          sql`+${user.isBot} = 1`,
-          sql`+${user.deletedAt} IS NULL`,
-        ),
-      ),
-  );
-  const updated = await db
-    .update(communityServerMember)
-    .set(patch)
-    .where(
-      and(
-        eq(communityServerMember.serverId, input.serverId),
-        eq(communityServerMember.userId, input.botId),
-        ownerMemberCheck,
-        ownedBotCheck,
-      ),
-    )
-    .returning({
-      botId: communityServerMember.userId,
-      hideMyBots: communityServerMember.hideMyBots,
-      allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
-    });
-  const row = updated[0];
-  if (!row) return null;
-  return {
-    botId: row.botId,
-    hideMyBots: Boolean(row.hideMyBots),
-    allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+    botPreferences: botUpdated.map(mapBotPreferenceRow),
   };
 }
 
@@ -191,30 +117,21 @@ export async function listVisibleServerIdsForBots(
   const uniqueBotIds = [...new Set(botIds.filter((id) => id.length > 0))];
   const byBot = new Map<string, string[]>();
   if (uniqueBotIds.length === 0) return byBot;
-  const botMember = alias(communityServerMember, "vis_bot_member");
-  const ownerMember = alias(communityServerMember, "vis_owner_member");
   const rows = await db
     .select({
-      botId: sql<string>`${user.id}`.as("bot_id"),
-      serverId: sql<string>`${botMember.serverId}`.as("server_id"),
+      botId: communityServerMember.userId,
+      serverId: communityServerMember.serverId,
     })
-    .from(user)
-    .innerJoin(botMember, eq(botMember.userId, user.id))
-    .innerJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, botMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
+    .from(communityServerMember)
+    .innerJoin(user, eq(user.id, communityServerMember.userId))
     .where(
       and(
         uniqueBotIds.length === 1
-          ? eq(user.id, uniqueBotIds[0]!)
-          : inArray(user.id, jsonTextSet(db, uniqueBotIds)),
+          ? eq(communityServerMember.userId, uniqueBotIds[0]!)
+          : inArray(communityServerMember.userId, jsonTextSet(db, uniqueBotIds)),
         sql`+${user.isBot} = 1`,
         isNull(user.deletedAt),
-        eq(botMember.hideMyBots, false),
+        eq(communityServerMember.hideMyBots, false),
       ),
     );
   for (const row of rows) {
@@ -262,33 +179,22 @@ export async function getBotCoMemberAudienceSplit(
   db: Database,
   botId: string,
 ): Promise<{ visibleCoMembers: string[]; hiddenOnlyCoMembers: string[] }> {
-  const botMember = alias(communityServerMember, "split_bot_member");
-  const ownerMember = alias(communityServerMember, "split_owner_member");
   const rawRows = await db
     .select({
-      serverId: botMember.serverId,
+      serverId: communityServerMember.serverId,
       isBot: user.isBot,
       deletedAt: user.deletedAt,
-      ownerHideMyBots: effectiveBotFlagSql(ownerMember.id, botMember.hideMyBots).as(
-        "effective_hide_my_bots",
-      ),
+      hideMyBots: communityServerMember.hideMyBots,
     })
-    .from(botMember)
-    .leftJoin(user, eq(user.id, botMember.userId))
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, botMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
-    .where(eq(botMember.userId, botId));
+    .from(communityServerMember)
+    .leftJoin(user, eq(user.id, communityServerMember.userId))
+    .where(eq(communityServerMember.userId, botId));
   const serverRows = rawRows.filter((row) => row.isBot === true && row.deletedAt === null);
   if (serverRows.length === 0) {
     return { visibleCoMembers: [], hiddenOnlyCoMembers: [] };
   }
   const visibleServers = new Set(
-    serverRows.filter((row) => row.ownerHideMyBots === false).map((row) => row.serverId),
+    serverRows.filter((row) => row.hideMyBots === false).map((row) => row.serverId),
   );
   const allServerIds = serverRows.map((row) => row.serverId);
   const memberRows = await db

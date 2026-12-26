@@ -78,16 +78,14 @@ function renderServerMembersProbe(
 }
 
 describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
-  it("renders Hide my bots ON by default and invokes onToggleHideMyBots on switch click", () => {
-    const onToggleHideMyBots = vi.fn()
+  it("renders Hide my bots ON by default and invokes onToggle on switch click", () => {
     const onToggle = vi.fn()
     render(
       createElement(ServerBotPrivacyView, {
         hideMyBots: true,
         allowWithoutOwner: false,
         disabled: false,
-        onToggleHideMyBots,
-        onToggleAllowWithoutOwner: onToggle,
+        onToggle,
       }),
     )
 
@@ -96,8 +94,8 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
       ?? switches[0]!
     expect(hideSwitch.getAttribute("aria-checked")).toBe("true")
     fireEvent.click(hideSwitch)
-    expect(onToggleHideMyBots).toHaveBeenCalledTimes(1)
-    expect(onToggleHideMyBots.mock.calls[0]?.[0]).toBe(false)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+    expect(onToggle).toHaveBeenCalledWith({ key: "hideMyBots", checked: false })
   })
 
   it("links mixed-state pills via aria-describedby and disables server switches while a per-bot update is pending", () => {
@@ -110,10 +108,7 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
           { id: "bot_b", name: "Beta", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
         ],
         pendingBotIds: new Set(["bot_a"]),
-        onToggleHideMyBots: vi.fn(),
-        onToggleAllowWithoutOwner: vi.fn(),
-        onToggleBotHide: vi.fn(),
-        onToggleBotAllowWithoutOwner: vi.fn(),
+        onToggle: vi.fn(),
       }),
     )
 

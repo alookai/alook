@@ -9,7 +9,7 @@ import {
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
 import {
   findRestrictedBotsForPrivateChannelAdd,
-  listOwnedBotIdsInServer,
+  listOwnedBotPreferencesInServer,
   listOwnerBotsInPrivateChannel,
   listServerPreferencesForUser,
 } from "../../src/db/queries/community/member";
@@ -257,11 +257,11 @@ describe("migrated schema query plans for server permissions queries", () => {
         },
       }) as unknown as Database;
 
-      currentLabel = "listOwnedBotIdsInServer";
-      const memberBots = await listOwnedBotIdsInServer(db, "s1", "u1");
-      expect(memberBots).toEqual(["b1"]);
-      expect(await listOwnedBotIdsInServer(db, "s2", "u1")).toEqual(["b_outside"]);
-      expect(await listOwnedBotIdsInServer(db, "s1", "u2")).toEqual(["b_other"]);
+      currentLabel = "listOwnedBotPreferencesInServer";
+      const memberBots = await listOwnedBotPreferencesInServer(db, "s1", "u1");
+      expect(memberBots.map((b) => b.botId)).toEqual(["b1"]);
+      expect((await listOwnedBotPreferencesInServer(db, "s2", "u1")).map((b) => b.botId)).toEqual(["b_outside"]);
+      expect((await listOwnedBotPreferencesInServer(db, "s1", "u2")).map((b) => b.botId)).toEqual(["b_other"]);
 
       currentLabel = "listServerPreferencesForUser";
       const u1Prefs = await listServerPreferencesForUser(db, "u1");

@@ -60,6 +60,7 @@ export type ServerUpdateInput = {
 }
 
 export type ServerMyPreferencesInput = {
+  botId?: string
   allowBotInPrivateWithoutOwner?: boolean
   hideMyBots?: boolean
 }
@@ -182,12 +183,6 @@ export function createServersDomain(t: AlookTransport) {
       t.get<T>(`${server(id)}/my-preferences`, opts),
     updateMyPreferences: <T = unknown>(id: string, input: ServerMyPreferencesInput, opts?: Opts) =>
       t.patch<T>(`${server(id)}/my-preferences`, input, opts),
-    updateMyBotPreferences: <T = AlookServerBotPreference & { serverId: string }>(
-      id: string,
-      botId: string,
-      input: ServerMyPreferencesInput,
-      opts?: Opts,
-    ) => t.patch<T>(`${server(id)}/my-preferences/bots/${enc(botId)}`, input, opts),
     decideSetupRequest: <T = unknown>(requestId: string, decision: "approve" | "decline", opts?: Opts) =>
       t.patch<T>(`${BASE}/setup-requests/${enc(requestId)}`, { decision }, opts),
   }

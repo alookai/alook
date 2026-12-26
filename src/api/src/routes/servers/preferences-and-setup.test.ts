@@ -42,10 +42,8 @@ const q = vi.hoisted(() => ({
   communityMember: {
     getMember: vi.fn(),
     listMemberUserIds: vi.fn(),
-    listOwnedBotIdsInServer: vi.fn(),
     listOwnedBotPreferencesInServer: vi.fn(),
     listServerPreferencesForUser: vi.fn(),
-    setBotServerPreferences: vi.fn(),
     setServerBotPreferences: vi.fn(),
   },
   communityServer: {
@@ -175,36 +173,41 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: true,
       hideMyBots: false,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_1"],
       joinedChannels: [],
       botPreferences: updatedBotPrefs,
     })
 
-    // Per-bot PATCH validation + happy path
-    const badBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences/bots/bot_1", {
-      body: {},
+    // Per-bot PATCH via unified endpoint (optional botId)
+    const badBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { botId: "   ", hideMyBots: true },
     })
     expect(badBotRes.status).toBe(400)
 
-    q.communityMember.setBotServerPreferences.mockResolvedValueOnce(null)
-    const missingBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences/bots/bot_x", {
-      body: { hideMyBots: true },
+    q.communityMember.setServerBotPreferences.mockResolvedValueOnce(null)
+    const missingBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { botId: "bot_x", hideMyBots: true },
     })
     expect(missingBotRes.status).toBe(404)
 
-    q.communityMember.setBotServerPreferences.mockResolvedValueOnce({
-      botId: "bot_1",
+    q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
       hideMyBots: false,
-      allowBotInPrivateWithoutOwner: true,
+      allowBotInPrivateWithoutOwner: false,
+      botPreferences: updatedBotPrefs,
     })
-    const botPatchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences/bots/bot_1", {
-      body: { allowBotInPrivateWithoutOwner: true },
+    const botPatchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { botId: "bot_1", allowBotInPrivateWithoutOwner: true },
     })
     expect(botPatchRes.status).toBe(200)
     await expect(botPatchRes.json()).resolves.toEqual({
       serverId: "srv_1",
-      botId: "bot_1",
       hideMyBots: false,
-      allowBotInPrivateWithoutOwner: true,
+      allowBotInPrivateWithoutOwner: false,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_1"],
+      joinedChannels: [],
+      botPreferences: updatedBotPrefs,
     })
   })
 

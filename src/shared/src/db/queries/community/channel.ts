@@ -586,9 +586,6 @@ export async function deleteChannelMemberAndChildParticipants(
           LEFT JOIN ${communityServerMember} AS surviving_server_member
             ON surviving_server_member.server_id = target_channel.server_id
             AND surviving_server_member.user_id = surviving_member.user_id
-          LEFT JOIN ${communityServerMember} AS surviving_bot_owner
-            ON surviving_bot_owner.server_id = target_channel.server_id
-            AND surviving_bot_owner.user_id = surviving_user."ownerUserId"
           LEFT JOIN ${communityFriendship} AS sbf_fwd
             ON sbf_fwd.addressee_id = surviving_user.id
             AND sbf_fwd.status = 'accepted'
@@ -605,16 +602,7 @@ export async function deleteChannelMemberAndChildParticipants(
             AND (target_channel.server_id IS NULL OR surviving_server_member.user_id IS NOT NULL)
             AND (
               surviving_user.isBot = 0
-              OR (
-                target_channel.server_id IS NOT NULL
-                AND COALESCE(surviving_user."ownerUserId", '') != ${userId}
-                AND (
-                  CASE
-                    WHEN surviving_bot_owner.id IS NULL THEN 1
-                    ELSE COALESCE(surviving_server_member.hide_my_bots, 1)
-                  END
-                ) = 1
-              )
+              OR (target_channel.server_id IS NOT NULL AND COALESCE(surviving_server_member.hide_my_bots, 1) = 1 AND COALESCE(surviving_user."ownerUserId", '') != ${userId})
               OR (
                 target_channel.server_id IS NULL
                 AND COALESCE(surviving_user."ownerUserId", '') != ${userId}

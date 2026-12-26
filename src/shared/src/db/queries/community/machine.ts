@@ -1,7 +1,5 @@
 import { aliasedTable, and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
-import { alias } from "drizzle-orm/sqlite-core"
 import { jsonTextSet } from "../json-set";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
 import {
   communityMachineToken,
   communityMachine,
@@ -883,7 +881,6 @@ export async function listServerBotPresenceAndStatuses(
   onlineBotUserIds: string[];
   botStatuses: BotSnapshotStatus[];
 }> {
-  const ownerMember = alias(communityServerMember, "bot_presence_owner_member");
   const rows = await db
     .select({
       userId: user.id,
@@ -892,20 +889,10 @@ export async function listServerBotPresenceAndStatuses(
       status: communityMachine.status,
       statusEmoji: communityUserProfile.statusEmoji,
       statusText: communityUserProfile.statusText,
-      ownerHideMyBots: effectiveBotFlagSql(
-        ownerMember.id,
-        communityServerMember.hideMyBots,
-      ).as("effective_hide_my_bots"),
+      ownerHideMyBots: communityServerMember.hideMyBots,
     })
     .from(communityServerMember)
     .innerJoin(user, eq(user.id, communityServerMember.userId))
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
     .leftJoin(
       communityBotBinding,
       eq(communityBotBinding.userId, user.id),

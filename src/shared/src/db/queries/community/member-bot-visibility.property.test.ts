@@ -86,12 +86,12 @@ describe("member-bot-visibility SQLite property invariants", () => {
                 srv.ownerDefaultHideMyBots ? 1 : 0,
                 srv.ownerDefaultAllowInPrivate ? 1 : 0,
               )
-              if (!srv.hideMyBots) expectedVisibleServers.add(sid)
             }
+            if (!srv.hideMyBots) expectedVisibleServers.add(sid)
             if (srv.hasOtherCoMember) {
               insertMember.run(`m_bystander_${idx}`, sid, "bystander_1", 0, 0)
               bystanderSharesAnyServer = true
-              if (srv.ownerInServer && !srv.hideMyBots) {
+              if (!srv.hideMyBots) {
                 bystanderSharesVisibleServer = true
               }
             }

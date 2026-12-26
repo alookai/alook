@@ -1568,26 +1568,39 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         "bot_stealth",
       ])
 
-      // 2. Per-bot PATCH reveals bot_stealth ONLY while bot_ban_target and owner default stay hidden.
+      // 2. Per-bot PATCH (unified endpoint with botId) reveals bot_stealth ONLY while bot_ban_target and owner default stay hidden.
       wsPayloads.length = 0
       const botPatch = await expectJson<{
         serverId: string
-        botId: string
         hideMyBots: boolean
         allowBotInPrivateWithoutOwner: boolean
+        botPreferences: Array<{
+          botId: string
+          hideMyBots: boolean
+          allowBotInPrivateWithoutOwner: boolean
+        }>
       }>(
         await humanReq(
           "tok-owner",
-          "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+          "/api/community/servers/srv_hidden/my-preferences",
           "PATCH",
-          { hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+          { botId: "bot_stealth", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
         ),
       )
-      expect(botPatch).toEqual({
+      expect(botPatch).toMatchObject({
         serverId: "srv_hidden",
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: false,
+      })
+      expect(botPatch.botPreferences.find((b) => b.botId === "bot_stealth")).toEqual({
         botId: "bot_stealth",
         hideMyBots: false,
         allowBotInPrivateWithoutOwner: true,
+      })
+      expect(botPatch.botPreferences.find((b) => b.botId === "bot_ban_target")).toEqual({
+        botId: "bot_ban_target",
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: false,
       })
 
       // WS fanout only fires for bot_stealth (never for sibling bot_ban_target).
@@ -1625,9 +1638,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            { hideMyBots: false },
+            { botId: "bot_stealth", hideMyBots: false },
           )
         ).status,
       ).toBe(200)
@@ -1649,14 +1662,14 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       expect(overwriteProfileIds).toContain("bot_stealth")
       expect(overwriteProfileIds).not.toContain("bot_ban_target")
 
-      // 4. Negative authz, non-human token, & validation guards on per-bot route.
+      // 4. Negative authz, non-human token, & validation guards on per-bot PATCH.
       expect(
         (
           await humanReq(
             "tok-outsider",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            { hideMyBots: false },
+            { botId: "bot_stealth", hideMyBots: false },
           )
         ).status,
       ).toBe(403)
@@ -1664,9 +1677,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-friend",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            { hideMyBots: false },
+            { botId: "bot_stealth", hideMyBots: false },
           )
         ).status,
       ).toBe(404)
@@ -1674,9 +1687,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_open/my-preferences/bots/bot_ban_target",
+            "/api/community/servers/srv_open/my-preferences",
             "PATCH",
-            { hideMyBots: false },
+            { botId: "bot_ban_target", hideMyBots: false },
           )
         ).status,
       ).toBe(404)
@@ -1684,9 +1697,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            {},
+            { botId: "bot_stealth" },
           )
         ).status,
       ).toBe(400)
@@ -1694,17 +1707,17 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            { hideMyBots: "yes" },
+            { botId: "bot_stealth", hideMyBots: "yes" },
           )
         ).status,
       ).toBe(400)
-      // Reject delegated X-Alook-Bot-Id, bot runner key (al_*), machine key (cmk_*), and aac_* SDK token on per-bot route.
+      // Reject delegated X-Alook-Bot-Id, bot runner key (al_*), machine key (cmk_*), and aac_* SDK token on per-bot PATCH.
       const contractHeader = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
       expect(
         (
-          await callApi("/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth", {
+          await callApi("/api/community/servers/srv_hidden/my-preferences", {
             method: "PATCH",
             headers: {
               ...contractHeader,
@@ -1712,13 +1725,17 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
               "X-Alook-Bot-Id": "bot_stealth",
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ hideMyBots: false }),
+            body: JSON.stringify({ botId: "bot_stealth", hideMyBots: false }),
           })
         ).status,
       ).toBe(403)
-      for (const bearer of [botRunnerKey, "cmk_fake_machine_token", "aac_fake_sdk_token"]) {
+      for (const [bearer, expected] of [
+        [botRunnerKey, [401, 403]],
+        ["cmk_fake_machine_token", [401, 403]],
+        [`aac_${"a".repeat(64)}`, [401, 403]],
+      ] as const) {
         const tokenRes = await callApi(
-          "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+          "/api/community/servers/srv_hidden/my-preferences",
           {
             method: "PATCH",
             headers: {
@@ -1726,10 +1743,10 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
               Authorization: `Bearer ${bearer}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ hideMyBots: false }),
+            body: JSON.stringify({ botId: "bot_stealth", hideMyBots: false }),
           },
         )
-        expect([401, 403]).toContain(tokenRes.status)
+        expect(expected).toContain(tokenRes.status)
       }
 
       // 5. P0-1 Ban/Kick unmasking oracle + mixed messages + presence + cross-server + private cascade:
@@ -1739,9 +1756,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_ban_target",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            { hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+            { botId: "bot_ban_target", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
           )
         ).status,
       ).toBe(200)
@@ -1763,9 +1780,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_open/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_open/my-preferences",
             "PATCH",
-            { hideMyBots: true },
+            { botId: "bot_stealth", hideMyBots: true },
           )
         ).status,
       ).toBe(200)
@@ -1787,9 +1804,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_open/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_open/my-preferences",
             "PATCH",
-            { hideMyBots: false },
+            { botId: "bot_stealth", hideMyBots: false },
           )
         ).status,
       ).toBe(200)
@@ -1819,9 +1836,9 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         (
           await humanReq(
             "tok-owner",
-            "/api/community/servers/srv_hidden/my-preferences/bots/bot_stealth",
+            "/api/community/servers/srv_hidden/my-preferences",
             "PATCH",
-            { allowBotInPrivateWithoutOwner: false },
+            { botId: "bot_stealth", allowBotInPrivateWithoutOwner: false },
           )
         ).status,
       ).toBe(200)

@@ -20,7 +20,6 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { formatHandle } from "../../../lib/discriminator";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
 
 export type BotMaskCandidate = {
   id: string;
@@ -79,8 +78,8 @@ export async function resolveHiddenBotIds(
 
 /**
  * Uniform per-server bot masking: inside `serverId`, a bot is hidden for
- * EVERYONE (non-friends, friends, admins, owner) unless both its owner and the
- * bot are members of `serverId` and the bot's own row has `hide_my_bots = 0`.
+ * EVERYONE (non-friends, friends, admins, owner) unless its own
+ * `community_server_member` row in `serverId` has `hide_my_bots = 0`.
  */
 export async function resolveHiddenBotIdsInServer(
   db: Database,
@@ -88,37 +87,28 @@ export async function resolveHiddenBotIdsInServer(
   candidates: readonly BotMaskCandidate[],
 ): Promise<Set<string>> {
   const hidden = new Set<string>();
-  const bots = new Map<string, string | null>();
-  for (const c of candidates) {
-    if (c.isBot === true) bots.set(c.id, c.ownerUserId ?? null);
-  }
-  if (bots.size === 0) return hidden;
+  const botIds = [...new Set(candidates.filter((c) => c.isBot === true).map((c) => c.id))];
+  if (botIds.length === 0) return hidden;
 
-  const ownerIds = [...new Set([...bots.values()].filter((id): id is string => Boolean(id)))];
-  const lookupIds = [...new Set([...bots.keys(), ...ownerIds])];
-  const memberRows = lookupIds.length > 0
-    ? await db
-        .select({ userId: communityServerMember.userId, hideMyBots: communityServerMember.hideMyBots })
-        .from(communityServerMember)
-        .where(
-          and(
-            eq(communityServerMember.serverId, serverId),
-            inArray(communityServerMember.userId, jsonTextSet(db, lookupIds)),
-          ),
-        )
-    : [];
-  const memberById = new Map(memberRows.map((row) => [row.userId, row]));
-  for (const [botId, ownerUserId] of bots) {
-    const ownerRow = ownerUserId ? memberById.get(ownerUserId) : undefined;
-    const botRow = memberById.get(botId);
-    if (!ownerRow || !botRow || botRow.hideMyBots !== false) hidden.add(botId);
+  const memberRows = await db
+    .select({ userId: communityServerMember.userId, hideMyBots: communityServerMember.hideMyBots })
+    .from(communityServerMember)
+    .where(
+      and(
+        eq(communityServerMember.serverId, serverId),
+        inArray(communityServerMember.userId, jsonTextSet(db, botIds)),
+      ),
+    );
+  const visibleBotIds = new Set(memberRows.filter((row) => row.hideMyBots === false).map((row) => row.userId));
+  for (const botId of botIds) {
+    if (!visibleBotIds.has(botId)) hidden.add(botId);
   }
   return hidden;
 }
 
 /**
  * Multi-server visibility lookup for a single bot: returns the subset of
- * `serverIds` where `bot` is hidden (owner missing or bot `hide_my_bots = 1`).
+ * `serverIds` where `bot` is hidden (`bot_member.hide_my_bots !== 0` or absent).
  */
 export async function resolveHiddenBotServerIds(
   db: Database,
@@ -128,15 +118,9 @@ export async function resolveHiddenBotServerIds(
   const uniqueServerIds = [...new Set(serverIds.filter((id) => id.length > 0))];
   const hidden = new Set<string>();
   if (uniqueServerIds.length === 0 || bot.isBot !== true) return hidden;
-  if (!bot.ownerUserId) {
-    for (const sid of uniqueServerIds) hidden.add(sid);
-    return hidden;
-  }
-  const lookupIds = bot.id === bot.ownerUserId ? [bot.id] : [bot.id, bot.ownerUserId];
   const rows = await db
     .select({
       serverId: communityServerMember.serverId,
-      userId: communityServerMember.userId,
       hideMyBots: communityServerMember.hideMyBots,
     })
     .from(communityServerMember)
@@ -145,19 +129,12 @@ export async function resolveHiddenBotServerIds(
         uniqueServerIds.length === 1
           ? eq(communityServerMember.serverId, uniqueServerIds[0]!)
           : inArray(communityServerMember.serverId, jsonTextSet(db, uniqueServerIds)),
-        inArray(communityServerMember.userId, jsonTextSet(db, lookupIds)),
+        eq(communityServerMember.userId, bot.id),
       ),
     );
-  const ownerRowByServer = new Map<string, boolean>();
-  const botRowByServer = new Map<string, boolean>();
-  for (const row of rows) {
-    if (row.userId === bot.ownerUserId) ownerRowByServer.set(row.serverId, Boolean(row.hideMyBots));
-    if (row.userId === bot.id) botRowByServer.set(row.serverId, Boolean(row.hideMyBots));
-  }
+  const visibleServerIds = new Set(rows.filter((row) => !row.hideMyBots).map((row) => row.serverId));
   for (const sid of uniqueServerIds) {
-    const ownerHide = ownerRowByServer.get(sid);
-    const botHide = botRowByServer.get(sid);
-    if (ownerHide === undefined || botHide !== false) hidden.add(sid);
+    if (!visibleServerIds.has(sid)) hidden.add(sid);
   }
   return hidden;
 }
@@ -208,30 +185,22 @@ export async function resolveHiddenBotIdsForViewer(
   const preloadedServerIds = opts?.preloadedViewerServerIds ? [...new Set(opts.preloadedViewerServerIds)] : undefined;
   const canSingleBatch = !opts?.alwaysHideNonFriends && Boolean(preloadedServerIds && preloadedServerIds.length > 0);
   let viewerServerIds = preloadedServerIds;
-  let lookupUserIds = canSingleBatch
-    ? [...new Set([
-        ...otherBotIds,
-        ...[...otherBots.values()].map((b) => b.ownerUserId).filter((id): id is string => Boolean(id)),
-      ])]
-    : [];
+  let lookupUserIds = canSingleBatch ? otherBotIds : [];
 
   let reqRows: Array<{ peerId: string }> = [];
   let addrRows: Array<{ peerId: string }> = [];
-  let sharedRows: Array<{ serverId: string; userId: string; hideMyBots: boolean }> = [];
-  let nonFriendBots: Array<{ id: string; ownerUserId: string | null }> = [];
+  let sharedRows: Array<{ userId: string }> = [];
+  let nonFriendBotIds: string[] = [];
 
   for (let pass = 0; pass < 2; pass += 1) {
     const sharedQuery = viewerServerIds && viewerServerIds.length > 0 && lookupUserIds.length > 0
       ? db
-          .select({
-            serverId: communityServerMember.serverId,
-            userId: communityServerMember.userId,
-            hideMyBots: communityServerMember.hideMyBots,
-          })
+          .select({ userId: communityServerMember.userId })
           .from(communityServerMember)
           .where(and(
             inArray(communityServerMember.serverId, jsonTextSet(db, viewerServerIds)),
             inArray(communityServerMember.userId, jsonTextSet(db, lookupUserIds)),
+            eq(communityServerMember.hideMyBots, false),
           ))
       : null;
     if (pass === 0) {
@@ -241,10 +210,10 @@ export async function resolveHiddenBotIdsForViewer(
         [reqRows, addrRows] = await runBatch(db, [reqQuery, addrQuery]);
       }
       const friendIds = new Set([...reqRows, ...addrRows].map((r) => r.peerId));
-      nonFriendBots = [...otherBots.values()].filter((b) => !friendIds.has(b.id));
-      if (nonFriendBots.length === 0) return hidden;
+      nonFriendBotIds = otherBotIds.filter((id) => !friendIds.has(id));
+      if (nonFriendBotIds.length === 0) return hidden;
       if (opts?.alwaysHideNonFriends) {
-        for (const bot of nonFriendBots) hidden.add(bot.id);
+        for (const id of nonFriendBotIds) hidden.add(id);
         return hidden;
       }
       if (sharedQuery) break;
@@ -256,44 +225,18 @@ export async function resolveHiddenBotIdsForViewer(
             .where(eq(communityServerMember.userId, viewerId))
         ).map((r) => r.serverId);
       if (viewerServerIds.length === 0) {
-        for (const bot of nonFriendBots) hidden.add(bot.id);
+        for (const id of nonFriendBotIds) hidden.add(id);
         return hidden;
       }
-      const ownerIds = [...new Set(nonFriendBots.map((b) => b.ownerUserId).filter((id): id is string => Boolean(id)))];
-      lookupUserIds = [...new Set([...nonFriendBots.map((b) => b.id), ...ownerIds])];
+      lookupUserIds = nonFriendBotIds;
     } else {
       sharedRows = await sharedQuery!;
     }
   }
 
-  const botVisibleServers = new Map<string, Set<string>>();
-  const ownerServers = new Map<string, Set<string>>();
-  const nonFriendBotIdSet = new Set(nonFriendBots.map((b) => b.id));
-  for (const row of sharedRows) {
-    if (nonFriendBotIdSet.has(row.userId)) {
-      if (!row.hideMyBots) {
-        let s = botVisibleServers.get(row.userId);
-        if (!s) {
-          s = new Set();
-          botVisibleServers.set(row.userId, s);
-        }
-        s.add(row.serverId);
-      }
-    } else {
-      let s = ownerServers.get(row.userId);
-      if (!s) {
-        s = new Set();
-        ownerServers.set(row.userId, s);
-      }
-      s.add(row.serverId);
-    }
-  }
-
-  for (const bot of nonFriendBots) {
-    const bVisible = botVisibleServers.get(bot.id);
-    const oMember = bot.ownerUserId ? ownerServers.get(bot.ownerUserId) : undefined;
-    const visible = Boolean(bVisible && oMember && [...bVisible].some((sid) => oMember.has(sid)));
-    if (!visible) hidden.add(bot.id);
+  const visibleBotIds = new Set(sharedRows.map((row) => row.userId));
+  for (const id of nonFriendBotIds) {
+    if (!visibleBotIds.has(id)) hidden.add(id);
   }
   return hidden;
 }
@@ -348,10 +291,7 @@ export async function resolveHiddenBotChannelKeys(
       ownerDeletedAt: sql<string | null>`${ownerUser.deletedAt}`.as("wake_owner_deleted_at"),
       ownerMemberUserId: sql<string | null>`${ownerMember.userId}`.as("wake_owner_member_user_id"),
       ownerRole: ownerMember.role,
-      ownerHideMyBots: effectiveBotFlagSql(
-        ownerMember.id,
-        botMember.hideMyBots,
-      ).as("wake_effective_hide_my_bots"),
+      ownerHideMyBots: botMember.hideMyBots,
       ownerAccessUserId: sql<string | null>`${ownerAccess.userId}`.as("wake_owner_access_user_id"),
       ownerPermNoneUserId: sql<string | null>`${ownerPermNone.userId}`.as("wake_owner_perm_none_user_id"),
     })
@@ -708,15 +648,8 @@ export function buildResourceProfilesQuery(
 ) {
   if (serverId) {
     const botMember = alias(communityServerMember, "res_profile_bot_member");
-    const ownerMember = alias(communityServerMember, "res_profile_bot_owner");
     return db
-      .select({
-        ...RESOURCE_PROFILE_COLUMNS,
-        ownerHideMyBots: effectiveBotFlagSql(
-          ownerMember.id,
-          botMember.hideMyBots,
-        ).as("effective_hide_my_bots"),
-      })
+      .select({ ...RESOURCE_PROFILE_COLUMNS, ownerHideMyBots: botMember.hideMyBots })
       .from(user)
       .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
       .leftJoin(
@@ -727,7 +660,6 @@ export function buildResourceProfilesQuery(
           eq(botMember.userId, user.id),
         ),
       )
-      .leftJoin(ownerMember, and(eq(ownerMember.serverId, serverId), eq(ownerMember.userId, user.ownerUserId)))
       .where(inArray(user.id, jsonTextSet(db, uniqueIds)));
   }
   return db

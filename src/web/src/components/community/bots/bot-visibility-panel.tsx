@@ -6,8 +6,9 @@ import { EyeOff } from "@/components/icons/lucide"
 import { ServerIcon } from "@/components/community/server-icon"
 import {
   buildServerBotPrivacyItems,
-  resolveServerBotPreferences,
   ServerBotPrivacyView,
+  trackBotVisibilityToggle,
+  type BotServerPreferenceToggle,
 } from "@/components/community/settings/server-bot-privacy-panel"
 import {
   EmbeddedServerRailShell,
@@ -32,8 +33,7 @@ export interface BotVisibilityServerItem {
   readonly official?: boolean
   readonly hideMyBots: boolean
   readonly allowBotInPrivateWithoutOwner: boolean
-  readonly memberOwnedBotIds: readonly string[]
-  readonly botPreferences?: readonly AlookServerBotPreference[]
+  readonly botPreferences: readonly AlookServerBotPreference[]
 }
 
 interface BotVisibilityBotInfo {
@@ -42,44 +42,22 @@ interface BotVisibilityBotInfo {
   readonly image?: string | null
 }
 
-function summarizeServerState(server: BotVisibilityServerItem) {
-  const botPrefs = resolveServerBotPreferences(server)
-  if (botPrefs.length === 0) {
-    return {
-      botCount: 0,
-      hiddenCount: 0,
-      privateCount: 0,
-      allHidden: server.hideMyBots,
-      mixedHide: false,
-      anyPrivate: server.allowBotInPrivateWithoutOwner,
-      mixedPrivate: false,
-    }
-  }
-  const hiddenCount = botPrefs.filter((item) => item.hideMyBots).length
-  const privateCount = botPrefs.filter((item) => item.allowBotInPrivateWithoutOwner).length
-  return {
-    botCount: botPrefs.length,
-    hiddenCount,
-    privateCount,
-    allHidden: hiddenCount === botPrefs.length,
-    mixedHide: hiddenCount > 0 && hiddenCount < botPrefs.length,
-    anyPrivate: privateCount > 0,
-    mixedPrivate: privateCount > 0 && privateCount < botPrefs.length,
-  }
-}
-
 function formatServerTooltip(server: BotVisibilityServerItem): string {
-  const stats = summarizeServerState(server)
-  const visibility = stats.mixedHide
-    ? `${stats.hiddenCount} of ${stats.botCount} bots hidden`
-    : stats.allHidden
-      ? "Bots hidden"
-      : "Bots visible"
-  const privateText = stats.mixedPrivate
-    ? `Private invites (${stats.privateCount} of ${stats.botCount})`
-    : stats.anyPrivate
-      ? "Private invites on"
-      : null
+  const n = server.botPreferences.length
+  const hidden = server.botPreferences.filter((item) => item.hideMyBots).length
+  const priv = server.botPreferences.filter((item) => item.allowBotInPrivateWithoutOwner).length
+  const visibility =
+    n > 0 && hidden > 0 && hidden < n
+      ? `${hidden} of ${n} bots hidden`
+      : (n > 0 ? hidden === n : server.hideMyBots)
+        ? "Bots hidden"
+        : "Bots visible"
+  const privateText =
+    n > 0 && priv > 0 && priv < n
+      ? `Private invites (${priv} of ${n})`
+      : (n > 0 ? priv > 0 : server.allowBotInPrivateWithoutOwner)
+        ? "Private invites on"
+        : null
   return privateText
     ? `${server.name} · ${visibility} · ${privateText}`
     : `${server.name} · ${visibility}`
@@ -95,10 +73,7 @@ export function BotVisibilityPanel({
   onSelectServer,
   disabledServerIds,
   pendingBotIds,
-  onToggleHideMyBots,
-  onToggleAllowWithoutOwner,
-  onToggleBotHide,
-  onToggleBotAllowWithoutOwner,
+  onToggle,
 }: {
   servers: readonly BotVisibilityServerItem[]
   bots: readonly BotVisibilityBotInfo[]
@@ -109,10 +84,7 @@ export function BotVisibilityPanel({
   onSelectServer: (serverId: string) => void
   disabledServerIds?: ReadonlySet<string>
   pendingBotIds?: ReadonlySet<string>
-  onToggleHideMyBots: (serverId: string, checked: boolean) => void
-  onToggleAllowWithoutOwner: (serverId: string, checked: boolean) => void
-  onToggleBotHide?: (serverId: string, botId: string, checked: boolean) => void
-  onToggleBotAllowWithoutOwner?: (serverId: string, botId: string, checked: boolean) => void
+  onToggle: (serverId: string, toggle: BotServerPreferenceToggle) => void
 }) {
   const activeServer =
     (selectedServerId ? servers.find((s) => s.id === selectedServerId) : undefined) ?? servers[0]
@@ -156,8 +128,7 @@ export function BotVisibilityPanel({
     )
   }
 
-  const activeBotPrefs = resolveServerBotPreferences(activeServer)
-  const activeBotRows = buildServerBotPrivacyItems(activeBotPrefs, bots)
+  const activeBotRows = buildServerBotPrivacyItems(activeServer.botPreferences, bots)
 
   return (
     <div className="flex w-full flex-1 flex-col gap-5">
@@ -193,27 +164,13 @@ export function BotVisibilityPanel({
             hideMyBots={activeServer.hideMyBots}
             allowWithoutOwner={activeServer.allowBotInPrivateWithoutOwner}
             bots={activeBotRows}
-            ownedBotCount={activeBotPrefs.length}
+            ownedBotCount={activeServer.botPreferences.length}
             botsLoading={botsLoading}
             botsError={botsError}
             onRetryBots={onRetryBots}
             disabled={disabledServerIds?.has(activeServer.id)}
             pendingBotIds={pendingBotIds}
-            onToggleHideMyBots={(checked) => onToggleHideMyBots(activeServer.id, checked)}
-            onToggleAllowWithoutOwner={(checked) =>
-              onToggleAllowWithoutOwner(activeServer.id, checked)
-            }
-            onToggleBotHide={
-              onToggleBotHide
-                ? (botId, checked) => onToggleBotHide(activeServer.id, botId, checked)
-                : undefined
-            }
-            onToggleBotAllowWithoutOwner={
-              onToggleBotAllowWithoutOwner
-                ? (botId, checked) =>
-                    onToggleBotAllowWithoutOwner(activeServer.id, botId, checked)
-                : undefined
-            }
+            onToggle={(toggle) => onToggle(activeServer.id, toggle)}
           />
         </div>
       </EmbeddedServerRailShell>
@@ -231,8 +188,7 @@ export function BotVisibilityView({
   const serversQuery = useServers()
   const prefsQuery = useAllServerMyPreferences(true)
   const botsQuery = useBots()
-  const { updateServerPrivacy, updateBotPrivacy, pendingServerIds, getPendingBotIds } =
-    useServerPrivacyMutation()
+  const { updatePrivacy, pendingServerIds, getPendingBotIds } = useServerPrivacyMutation()
 
   const prefsByServer = useMemo(
     () => new Map((prefsQuery.data?.preferences ?? []).map((item) => [item.serverId, item])),
@@ -251,8 +207,7 @@ export function BotVisibilityView({
           official: server.official,
           hideMyBots: pref?.hideMyBots ?? true,
           allowBotInPrivateWithoutOwner: pref?.allowBotInPrivateWithoutOwner ?? false,
-          memberOwnedBotIds: pref?.memberOwnedBotIds ?? [],
-          ...(pref?.botPreferences ? { botPreferences: pref.botPreferences } : {}),
+          botPreferences: pref?.botPreferences ?? [],
         }
       }),
     [prefsByServer, serversQuery.servers],
@@ -306,43 +261,10 @@ export function BotVisibilityView({
     )
   }
 
-  const runServerMutation = (
-    serverId: string,
-    payload: { hideMyBots?: boolean; allowBotInPrivateWithoutOwner?: boolean },
-    target: "hide_my_bots" | "allow_private_without_owner",
-    checked: boolean,
-  ) => {
-    trackAnalyticsEvent({
-      kind: "interaction",
-      name: "privacy.visibility_toggle",
-      surface: "privacy_visibility",
-      target,
-      value: checked ? 1 : 0,
-    })
-    void updateServerPrivacy({ serverId, ...payload })
-  }
-
   const activeServerId =
     (requestedServerId && items.some((s) => s.id === requestedServerId)
       ? requestedServerId
       : items[0]?.id) ?? ""
-
-  const runBotMutation = (
-    serverId: string,
-    botId: string,
-    payload: { hideMyBots?: boolean; allowBotInPrivateWithoutOwner?: boolean },
-    target: "bot_hide_my_bots" | "bot_allow_private_without_owner",
-    checked: boolean,
-  ) => {
-    trackAnalyticsEvent({
-      kind: "interaction",
-      name: "privacy.visibility_toggle",
-      surface: "privacy_visibility",
-      target,
-      value: checked ? 1 : 0,
-    })
-    void updateBotPrivacy({ serverId, botId, ...payload })
-  }
 
   return (
     <BotVisibilityPanel
@@ -363,28 +285,13 @@ export function BotVisibilityView({
       }}
       disabledServerIds={pendingServerIds}
       pendingBotIds={activeServerId ? getPendingBotIds(activeServerId) : undefined}
-      onToggleHideMyBots={(serverId, checked) => {
-        runServerMutation(serverId, { hideMyBots: checked }, "hide_my_bots", checked)
-      }}
-      onToggleAllowWithoutOwner={(serverId, checked) => {
-        runServerMutation(
+      onToggle={(serverId, toggle) => {
+        trackBotVisibilityToggle("privacy_visibility", toggle)
+        void updatePrivacy({
           serverId,
-          { allowBotInPrivateWithoutOwner: checked },
-          "allow_private_without_owner",
-          checked,
-        )
-      }}
-      onToggleBotHide={(serverId, botId, checked) => {
-        runBotMutation(serverId, botId, { hideMyBots: checked }, "bot_hide_my_bots", checked)
-      }}
-      onToggleBotAllowWithoutOwner={(serverId, botId, checked) => {
-        runBotMutation(
-          serverId,
-          botId,
-          { allowBotInPrivateWithoutOwner: checked },
-          "bot_allow_private_without_owner",
-          checked,
-        )
+          ...(toggle.botId ? { botId: toggle.botId } : {}),
+          [toggle.key]: toggle.checked,
+        })
       }}
     />
   )

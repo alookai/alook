@@ -1,66 +1,23 @@
--- Backfill each bot's own community_server_member row from its owner's
--- server-level hide_my_bots and allow_bot_in_private_without_owner values so
--- per-bot visibility starts with exact rollout parity (fail-closed 1/0 if owner
--- is absent). Uses index-driven user_id IN (...) and skips rows that already
--- match target flags to avoid scanning human rows or rewriting unchanged rows.
+-- Backfill each bot's own `community_server_member` row from its owner's row
+-- in the same server; orphan bots without an owner membership fail closed (1, 0).
 UPDATE community_server_member
 SET
-  hide_my_bots = COALESCE(
-    (
-      SELECT owner_sm.hide_my_bots
-      FROM user AS bot_u
-      INNER JOIN community_server_member AS owner_sm
-        ON owner_sm.server_id = community_server_member.server_id
-        AND owner_sm.user_id = bot_u.ownerUserId
-      WHERE bot_u.id = community_server_member.user_id
-        AND bot_u.isBot = 1
-        AND bot_u.ownerUserId IS NOT NULL
-    ),
-    1
-  ),
-  allow_bot_in_private_without_owner = COALESCE(
-    (
-      SELECT owner_sm.allow_bot_in_private_without_owner
-      FROM user AS bot_u
-      INNER JOIN community_server_member AS owner_sm
-        ON owner_sm.server_id = community_server_member.server_id
-        AND owner_sm.user_id = bot_u.ownerUserId
-      WHERE bot_u.id = community_server_member.user_id
-        AND bot_u.isBot = 1
-        AND bot_u.ownerUserId IS NOT NULL
-    ),
-    0
-  )
-WHERE user_id IN (
-  SELECT id
-  FROM user
-  WHERE isBot = 1
-)
+  hide_my_bots = COALESCE(src.owner_hide, 1),
+  allow_bot_in_private_without_owner = COALESCE(src.owner_allow, 0)
+FROM (
+  SELECT
+    bot_sm.id AS target_id,
+    owner_sm.hide_my_bots AS owner_hide,
+    owner_sm.allow_bot_in_private_without_owner AS owner_allow
+  FROM user AS bot
+  INNER JOIN community_server_member AS bot_sm ON bot_sm.user_id = bot.id
+  LEFT JOIN community_server_member AS owner_sm
+    ON owner_sm.server_id = bot_sm.server_id
+   AND owner_sm.user_id = bot."ownerUserId"
+  WHERE bot."isBot" = 1
+) AS src
+WHERE community_server_member.id = src.target_id
   AND (
-    hide_my_bots != COALESCE(
-      (
-        SELECT owner_sm.hide_my_bots
-        FROM user AS bot_u
-        INNER JOIN community_server_member AS owner_sm
-          ON owner_sm.server_id = community_server_member.server_id
-          AND owner_sm.user_id = bot_u.ownerUserId
-        WHERE bot_u.id = community_server_member.user_id
-          AND bot_u.isBot = 1
-          AND bot_u.ownerUserId IS NOT NULL
-      ),
-      1
-    )
-    OR allow_bot_in_private_without_owner != COALESCE(
-      (
-        SELECT owner_sm.allow_bot_in_private_without_owner
-        FROM user AS bot_u
-        INNER JOIN community_server_member AS owner_sm
-          ON owner_sm.server_id = community_server_member.server_id
-          AND owner_sm.user_id = bot_u.ownerUserId
-        WHERE bot_u.id = community_server_member.user_id
-          AND bot_u.isBot = 1
-          AND bot_u.ownerUserId IS NOT NULL
-      ),
-      0
-    )
+    community_server_member.hide_my_bots IS NOT COALESCE(src.owner_hide, 1)
+    OR community_server_member.allow_bot_in_private_without_owner IS NOT COALESCE(src.owner_allow, 0)
   );

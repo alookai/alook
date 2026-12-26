@@ -160,7 +160,7 @@ export async function banUserFromServer(
     cleanup.cleanupChannelMemberships,
     cleanup.cleanupMessageMarks,
     removeTargetMember,
-    ...(input.botUserIds.length > 0 ? [cleanup.removeBots] : []),
+    cleanup.removeBots,
     cleanup.cleanupChannelPins,
     cleanup.cleanupBotTaskEvents,
     cleanup.cleanupAccountCursors,

@@ -76,26 +76,13 @@ function ServerBotPrivacyShowcase({
               hideMyBots={hideMyBots}
               allowWithoutOwner={allowWithoutOwner}
               bots={bots}
-              onToggleHideMyBots={(checked) => {
-                setHideMyBots(checked)
-                setBots((prev) => prev.map((bot) => ({ ...bot, hideMyBots: checked })))
-              }}
-              onToggleAllowWithoutOwner={(checked) => {
-                setAllowWithoutOwner(checked)
+              onToggle={({ botId, key, checked }) => {
+                if (!botId) {
+                  if (key === "hideMyBots") setHideMyBots(checked)
+                  else setAllowWithoutOwner(checked)
+                }
                 setBots((prev) =>
-                  prev.map((bot) => ({ ...bot, allowBotInPrivateWithoutOwner: checked })),
-                )
-              }}
-              onToggleBotHide={(botId, checked) => {
-                setBots((prev) =>
-                  prev.map((bot) => (bot.id === botId ? { ...bot, hideMyBots: checked } : bot)),
-                )
-              }}
-              onToggleBotAllowWithoutOwner={(botId, checked) => {
-                setBots((prev) =>
-                  prev.map((bot) =>
-                    bot.id === botId ? { ...bot, allowBotInPrivateWithoutOwner: checked } : bot,
-                  ),
+                  prev.map((bot) => (!botId || bot.id === botId ? { ...bot, [key]: checked } : bot)),
                 )
               }}
             />

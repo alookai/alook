@@ -12,7 +12,6 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, runBatch } from "../../batch";
 import { channelReadableSql } from "./channel";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
 import type { OtherBotMark } from "../../../community/cli-contract";
@@ -600,7 +599,6 @@ const otherBotMarksBatch = {
       creatorId: communityChannel.creatorId,
     };
     const botMember = alias(communityServerMember, "mark_bot_member");
-    const ownerMember = alias(communityServerMember, "mark_bot_owner_member");
     const viewerUser = alias(user, "mark_viewer_user");
     const friendFwd = alias(communityFriendship, "mark_friend_fwd");
     const friendRev = alias(communityFriendship, "mark_friend_rev");
@@ -618,10 +616,7 @@ const otherBotMarksBatch = {
         botOwnerUserId: user.ownerUserId,
         viewerOwnerUserId: sql<string | null>`${viewerUser.ownerUserId}`.as("viewer_owner_user_id"),
         serverId: communityChannel.serverId,
-        ownerHideMyBots: effectiveBotFlagSql(
-          ownerMember.id,
-          botMember.hideMyBots,
-        ).as("effective_hide_my_bots"),
+        ownerHideMyBots: botMember.hideMyBots,
         friendFwdId: sql<string | null>`${friendFwd.id}`.as("mark_friend_fwd_id"),
         friendRevId: sql<string | null>`${friendRev.id}`.as("mark_friend_rev_id"),
       })
@@ -635,13 +630,6 @@ const otherBotMarksBatch = {
         and(
           eq(botMember.serverId, communityChannel.serverId),
           eq(botMember.userId, user.id),
-        ),
-      )
-      .leftJoin(
-        ownerMember,
-        and(
-          eq(ownerMember.serverId, communityChannel.serverId),
-          eq(ownerMember.userId, user.ownerUserId),
         ),
       )
       .leftJoin(

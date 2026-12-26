@@ -349,10 +349,7 @@ export async function batchReadSidebarHydration(
       db
         .selectDistinct({
           ...RESOURCE_PROFILE_COLUMNS,
-          ownerHideMyBots: effectiveBotFlagSql(
-            sidebarBotOwnerMember.id,
-            sidebarBotMember.hideMyBots,
-          ).as("effective_hide_my_bots"),
+          ownerHideMyBots: sidebarBotMember.hideMyBots,
         })
         .from(communityMessage)
         .innerJoin(user, eq(user.id, communityMessage.authorId))
@@ -363,13 +360,6 @@ export async function batchReadSidebarHydration(
             sql`+${user.isBot} = 1`,
             eq(sidebarBotMember.serverId, input.serverId),
             eq(sidebarBotMember.userId, user.id),
-          ),
-        )
-        .leftJoin(
-          sidebarBotOwnerMember,
-          and(
-            eq(sidebarBotOwnerMember.serverId, input.serverId),
-            eq(sidebarBotOwnerMember.userId, user.ownerUserId),
           ),
         )
         .where(

@@ -334,7 +334,7 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
  * viewer `viewerUserId` in `channel` (0 extra D1 waves, 0 full-table scans):
  * - A message author is a **visible bot** iff `author.isBot = 1` AND:
  *   1. `author.ownerUserId = viewerUserId` (viewer's own bot — always visible as bot), OR
- *   2. server channel (`channel.serverId IS NOT NULL`) AND owner is a member AND `COALESCE(bot_sm.hide_my_bots, 1) = 0`, OR
+ *   2. server channel (`channel.serverId IS NOT NULL`) AND `COALESCE(bot_sm.hide_my_bots, 1) = 0`, OR
  *   3. non-server channel (`dm`/`group_dm`/group thread) AND an `accepted`
  *      `community_friendship` row connects `viewerUserId` and `author.id`.
  * - Otherwise (`isHumanOrHiddenBotWhere`), the author is either a human (`isBot = 0`)
@@ -351,14 +351,13 @@ export function createAuthorVisibleBotPlan(
   },
 ) {
   const botSm = alias(communityServerMember, `${prefix}_bot_sm`);
-  const ownerSm = alias(communityServerMember, `${prefix}_owner_sm`);
   const friend = alias(communityFriendship, `${prefix}_fr`);
   const { author } = refs;
   const channel = refs.channel ?? { serverId: communityChannel.serverId };
 
   // Single O(1) UNIQUE seek on uq_friendship_active(MIN(requester_id, addressee_id), MAX(requester_id, addressee_id))
-  // WHERE status IN ('pending', 'accepted'), plus O(1) UNIQUE seeks on uq_server_member_server_user.
-  // All LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
+  // WHERE status IN ('pending', 'accepted'), plus single O(1) UNIQUE seek on uq_server_member_server_user.
+  // Both LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
   const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
     query
       .leftJoin(
@@ -368,15 +367,6 @@ export function createAuthorVisibleBotPlan(
           isNotNull(channel.serverId),
           eq(botSm.serverId, channel.serverId),
           eq(botSm.userId, author.id),
-        ),
-      )
-      .leftJoin(
-        ownerSm,
-        and(
-          sql`+${author.isBot} = 1`,
-          isNotNull(channel.serverId),
-          eq(ownerSm.serverId, channel.serverId),
-          eq(ownerSm.userId, author.ownerUserId),
         ),
       )
       .leftJoin(
@@ -391,16 +381,11 @@ export function createAuthorVisibleBotPlan(
         ),
       ) as TQuery;
 
-  const effectiveHideSql = sql`CASE
-    WHEN ${ownerSm.id} IS NULL THEN 1
-    ELSE COALESCE(${botSm.hideMyBots}, 1)
-  END`;
-
   const isVisibleBotWhere = sql<boolean>`(
     +${author.isBot} = 1
     AND (
       COALESCE(${author.ownerUserId}, '') = ${viewerUserId}
-      OR (${channel.serverId} IS NOT NULL AND (${effectiveHideSql}) = 0)
+      OR (${channel.serverId} IS NOT NULL AND COALESCE(${botSm.hideMyBots}, 1) = 0)
       OR (${channel.serverId} IS NULL AND ${friend.id} IS NOT NULL)
     )
   )`;
@@ -410,7 +395,7 @@ export function createAuthorVisibleBotPlan(
     OR (
       COALESCE(${author.ownerUserId}, '') <> ${viewerUserId}
       AND (
-        (${channel.serverId} IS NOT NULL AND (${effectiveHideSql}) = 1)
+        (${channel.serverId} IS NOT NULL AND COALESCE(${botSm.hideMyBots}, 1) = 1)
         OR (${channel.serverId} IS NULL AND ${friend.id} IS NULL)
       )
     )
