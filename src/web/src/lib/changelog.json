@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.125",
+    "date": "2026-12-27",
+    "summary": "Smoother theme transitions, faster channel switching, and resilient desktop boot",
+    "highlights": [
+      "**Desktop boot resilience**: Added structured `busyReason` diagnostics, brief silent auto-recheck on transient local daemon locks, and automatic recovery from aged corrupt lockfiles while keeping unknown PIDs fail-closed (#2797).",
+      "**Web & Service Worker updates**: Fixed Chromium/WebView2 `sw_waiting_stuck` stalls during N->N+1 Service Worker handovers (#2799).",
+      "**Theme & UI polish**: Tuned Light/Dark ripple transition to VitePress-style 450ms ease-in without mid-ripple style recalc (#2794), locked Server Theme split-preview divider alignment and mobile swipe handling (#2789), restored natural chat text wrapping (#2787), and refined `/c` UI copy (#2786).",
+      "**Channel switching performance**: Eliminated TipTap stylesheet churn and query cache GC timer overhead on inbox/channel jumps (#2795).",
+      "**Privacy, security & SDK**: Added Home Privacy Bot Visibility controls (#2788), hardened Cloud IM/WeChat replyRef revocation, TAR archive PII scanning, and SDK socket isolation (#2798, #2800, #2801), and expanded `@alook/sdk` stream/state modules (#2782, #2791, #2793)."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.125"
+  },
+  {
     "version": "v0.1.124",
     "date": "2026-12-26",
     "summary": "Desktop Runtime Resilience, Windows Startup Fix, Native Dashboards & Mobile Polish",

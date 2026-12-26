@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.125",
+    "date": "2026-12-27",
+    "summary": "Smoother theme transitions, faster channel switching, and resilient desktop boot",
+    "highlightCount": 5
+  },
+  {
     "version": "v0.1.124",
     "date": "2026-12-26",
     "summary": "Desktop Runtime Resilience, Windows Startup Fix, Native Dashboards & Mobile Polish",
@@ -292,11 +298,5 @@
     "date": "2026-11-28",
     "summary": "Per-bot direct webhook Triggers and unified private inbox",
     "highlightCount": 2
-  },
-  {
-    "version": "v0.1.73",
-    "date": "2026-11-27",
-    "summary": "Household agent Schedules, faster cold starts, and mobile voice dictation fixes",
-    "highlightCount": 3
   }
 ]
