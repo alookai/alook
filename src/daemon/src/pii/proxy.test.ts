@@ -223,7 +223,7 @@ it("returns a safe unavailable error when no local PII handler exists or the han
 it("blocks multinational IDs over the actual send transport while allowing unlabeled ordinary references", async () => {
   const { proxy, a, seen, request } = await fixture();
   const text = "SSN: 219099999; SIN: 123456782; 12345678Z; My Number: 621498320257; order: 219099999.";
-  const body = { channel: "/test#1234/general", nonce: "id-numbers", content: { text } };
+  const body = { agentId: "a", channel: "/test#1234/general", nonce: "id-numbers", content: { text } };
   await expect(createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher }).send(body)).rejects.toMatchObject({
     status: 422,
     code: "PII_BLOCKED",
@@ -279,7 +279,8 @@ it("aggregates multiple triggered boolean custom plugins and rejects legacy stri
   const send = () => request("/api/community/channels/resolve/messages", { channel: "/test#1234/general", content: { text: "original" } });
   const firstRes = await send();
   expect(firstRes.status).toBe(422);
-  expect((await firstRes.json()).triggeredFilters.map((filter: { name: string }) => filter.name)).toEqual(["first"]);
+  const firstBody = (await firstRes.json()) as { triggeredFilters: Array<{ name: string }> };
+  expect(firstBody.triggeredFilters.map((filter) => filter.name)).toEqual(["first"]);
   await expect(store.local("a", { action: "add", name: "legacy", description: "legacy string", source: 'export default (text: string) => text + " legacy";' }))
     .rejects.toMatchObject({ code: "PII_INVALID_RESULT" });
   expect(seen).toHaveLength(0);

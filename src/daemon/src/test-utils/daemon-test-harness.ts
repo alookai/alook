@@ -11,10 +11,12 @@ import type { Logger } from "../logger.js";
 
 export type TestAgentSession = AgentSession<BuiltinBackendSpecs, "codex-cli">;
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 export interface FakeSession extends TestAgentSession {
   fire(evt: string, ...args: unknown[]): Promise<void>;
   pushAgentEvent(
-    event: Omit<AgentEvent<BuiltinBackendSpecs, "codex-cli">, "sequence" | "sessionInstanceId" | "at">,
+    event: DistributiveOmit<AgentEvent<BuiltinBackendSpecs, "codex-cli">, "sequence" | "sessionInstanceId" | "at">,
   ): Promise<void>;
   startResolver?: () => void;
   startRejector?: (err: unknown) => void;

@@ -138,6 +138,7 @@ describe("allowlist remote RuntimeConfig sanitization", () => {
           unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 2 },
         }],
       } as Record<string, unknown>,
+      headers: {},
       bodyModified: false,
       statusCode: 200,
     };

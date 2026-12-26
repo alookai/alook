@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import type { ChildProcess } from "node:child_process";
-import type { AgentMessage, BuiltinBackendSpecs, PreparedExecutionResource } from "@alook/agent-driver";
+import type { AgentMessage, BuiltinBackendSpecs } from "@alook/agent-driver";
+import type { PreparedExecutionResource } from "@alook/agent-driver/host";
 import { createBuiltinAgentDriverRegistry } from "@alook/agent-driver/adapter-author";
 import { createFakeAgentDriverHost } from "@alook/agent-driver/testing";
 import { CodexDriver } from "../../agent-driver/src/adapters/codex/index.js";
@@ -60,7 +61,7 @@ describe("raw adapter → public session → manager root lease", () => {
       const trace: Array<{ event?: string; turnActive?: boolean }> = [];
       const manager = new AgentProcessManager({
         driverFor: () => ({ id: "codex-cli" }),
-        baseContextFor: () => ({ workingDirectory: process.cwd(), standingPrompt: "", config: {} }),
+        baseContextFor: (agentId) => ({ agentId, workingDirectory: process.cwd(), standingPrompt: "", config: {} }),
         sessionFactory: factory,
         now: () => now,
         tickIntervalMs: 5,

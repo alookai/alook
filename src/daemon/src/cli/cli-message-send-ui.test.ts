@@ -69,8 +69,10 @@ describe("cli message send --ui", () => {
       nearLimitText,
       {
         attachmentUpload: async (req) => {
-          uploads.push({ filename: req.file.filename, contentType: req.file.contentType });
-          return { id: "att_ui_42", filename: req.file.filename, contentType: req.file.contentType, size: req.file.data.byteLength };
+          const contentType = req.file.contentType ?? "application/octet-stream";
+          const size = req.file.data instanceof Uint8Array ? req.file.data.byteLength : req.file.data.size;
+          uploads.push({ filename: req.file.filename, contentType });
+          return { id: "att_ui_42", filename: req.file.filename, contentType, size };
         },
         send: async (req) => {
           sentPayloads.push({ text: req.content.text, attachments: req.attachments });

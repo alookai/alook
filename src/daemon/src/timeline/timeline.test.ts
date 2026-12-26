@@ -967,7 +967,7 @@ describe("timeline O(1) append fast path", () => {
       const originalLstat = nodeFs.lstatSync;
       const originalFstat = nodeFs.fstatSync;
       const freezeTimestamps = <T extends fs.Stats | fs.BigIntStats>(stat: T): T => {
-        if (typeof stat.mtimeNs === "bigint") {
+        if ("mtimeNs" in stat && typeof stat.mtimeNs === "bigint") {
           return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, {
             mtimeNs: frozenStat.mtimeNs,
             ctimeNs: frozenStat.ctimeNs,
@@ -975,14 +975,24 @@ describe("timeline O(1) append fast path", () => {
         }
         return stat;
       };
-      nodeFs.lstatSync = ((target: fs.PathLike, options?: fs.StatSyncOptions) => {
+      const mutableFs = nodeFs as unknown as {
+        lstatSync: typeof nodeFs.lstatSync;
+        fstatSync: typeof nodeFs.fstatSync;
+      };
+      mutableFs.lstatSync = ((target: fs.PathLike, options?: fs.StatSyncOptions) => {
         const result = originalLstat(target, options as never);
         if (result && String(target) === file) return freezeTimestamps(result);
         return result;
       }) as typeof nodeFs.lstatSync;
-      nodeFs.fstatSync = ((fd: number, options?: fs.StatOptions) => {
+      mutableFs.fstatSync = ((fd: number, options?: fs.StatOptions) => {
         const result = originalFstat(fd, options as never);
-        if (result && typeof result.ino === "bigint" && result.ino === frozenStat.ino && result.dev === frozenStat.dev) {
+        if (
+          result
+          && typeof result.ino === "bigint"
+          && result.ino === frozenStat.ino
+          && typeof result.dev === "bigint"
+          && result.dev === frozenStat.dev
+        ) {
           return freezeTimestamps(result);
         }
         return result;
@@ -991,8 +1001,8 @@ describe("timeline O(1) append fast path", () => {
       try {
         run();
       } finally {
-        nodeFs.lstatSync = originalLstat;
-        nodeFs.fstatSync = originalFstat;
+        mutableFs.lstatSync = originalLstat;
+        mutableFs.fstatSync = originalFstat;
         syncBuiltinESMExports();
       }
     };

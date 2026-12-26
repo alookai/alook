@@ -119,11 +119,13 @@ describe("TokenMilestoneCounter", () => {
     const c = new TokenMilestoneCounter(200_000, 100_000);
     c.observeSession("   ");
     c.observeSession("sess-1");
-    expect(c.observe({ input: 150_000, output: 0, cache: 0 }, { source: "codex", index: 0 })).toBeNull();
-    expect(c.observe({ input: 150_000, output: 0, cache: 0 }, { source: "codex", index: 0 })).toBeNull();
+    const ts = "2026-01-01T00:00:00.000Z";
+    const id = (source: string, index: number) => ({ source, index, occurredAt: ts });
+    expect(c.observe({ input: 150_000, output: 0, cache: 0 }, id("codex", 0))).toBeNull();
+    expect(c.observe({ input: 150_000, output: 0, cache: 0 }, id("codex", 0))).toBeNull();
     // Blank source does not dedup; distinct index counts.
-    expect(c.observe({ input: 25_000, output: 0, cache: 0 }, { source: " ", index: 0 })).toBeNull();
-    expect(c.observe({ input: 25_000, output: 0, cache: 0 }, { source: "codex", index: 1 })).toBe(200_000);
+    expect(c.observe({ input: 25_000, output: 0, cache: 0 }, id(" ", 0))).toBeNull();
+    expect(c.observe({ input: 25_000, output: 0, cache: 0 }, id("codex", 1))).toBe(200_000);
 
     // Same sessionId preserves counter; new sessionId resets cleanly.
     c.observeSession("sess-1");
@@ -134,11 +136,11 @@ describe("TokenMilestoneCounter", () => {
     // FIFO eviction beyond 4,096 distinct identities stays bounded without breaking tracking.
     const bounded = new TokenMilestoneCounter(50_000, 10_000);
     for (let i = 0; i < 4_100; i += 1) {
-      bounded.observe({ input: 1, output: 0, cache: 0 }, { source: "s", index: i });
+      bounded.observe({ input: 1, output: 0, cache: 0 }, id("s", i));
     }
     // Index 0 was evicted; re-observing index 0 now counts again, while index 4099 is still deduped.
-    expect(bounded.observe({ input: 50_000, output: 0, cache: 0 }, { source: "s", index: 4099 })).toBeNull();
-    expect(bounded.observe({ input: 50_000, output: 0, cache: 0 }, { source: "s", index: 0 })).toBe(50_000);
+    expect(bounded.observe({ input: 50_000, output: 0, cache: 0 }, id("s", 4099))).toBeNull();
+    expect(bounded.observe({ input: 50_000, output: 0, cache: 0 }, id("s", 0))).toBe(50_000);
   });
 });
 

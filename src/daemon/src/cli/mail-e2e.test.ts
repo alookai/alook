@@ -213,7 +213,7 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
           text,
           triggeredFilters: text.includes(blockedToken) ? [{ id: "pii_1", name: "SecretTokenFilter" }] : [],
         })),
-        local: vi.fn(async () => ({ filters: [] })),
+        local: vi.fn(async () => ({ revision: 0, plugins: [] })),
       };
       const approvalCards: SendOwnerApprovalCardInput[] = [];
       const pdfBytes = Buffer.from("%PDF-1.4\nQ2 launch checklist summary\n", "utf8");
@@ -222,18 +222,23 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
         filename: "report.pdf",
         contentType: "application/pdf",
         bytes: pdfBytes,
+        size: pdfBytes.byteLength,
       });
       for (let i = 1; i <= 5; i += 1) {
+        const noteBytes = Buffer.from(`Attachment body #${i}\n`, "utf8");
         selfUploads.set("bot_e2e", `att_r4_${i}`, {
           filename: `note-${i}.txt`,
           contentType: "text/plain",
-          bytes: Buffer.from(`Attachment body #${i}\n`, "utf8"),
+          bytes: noteBytes,
+          size: noteBytes.byteLength,
         });
       }
+      const hugeBytes = Buffer.alloc(EMAIL_MAX_TOTAL_ATTACHMENT_BYTES + 1, 0x41);
       selfUploads.set("bot_e2e", "att_huge", {
         filename: "huge.bin",
         contentType: "application/octet-stream",
-        bytes: Buffer.alloc(EMAIL_MAX_TOTAL_ATTACHMENT_BYTES + 1, 0x41),
+        bytes: hugeBytes,
+        size: hugeBytes.byteLength,
       });
 
       const broker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(tmpDir, "vouchers") });

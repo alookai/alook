@@ -16,7 +16,7 @@ function managerCapturingCtx(): {
 } {
   const ctxs: LaunchContext[] = [];
   const mgr = new AgentProcessManager({
-    driverFor: () => ({ id: "codex", capabilities: {} as never, probe: async () => ({} as never) }),
+    driverFor: () => ({ id: "codex-cli", capabilities: {} as never, probe: async () => ({} as never) }),
     baseContextFor: (agentId) => ({
       agentId,
       workingDirectory: "/tmp/x",
@@ -25,7 +25,7 @@ function managerCapturingCtx(): {
     sessionFactory: ({ ctx }) => {
       ctxs.push(ctx);
       return {
-        backend: "codex" as const,
+        backend: "codex-cli" as const,
         capabilities: {} as never,
         sessionInstanceId: "agent-profile-test",
         events: {
@@ -42,7 +42,13 @@ function managerCapturingCtx(): {
         async interrupt() { return { status: "not_running" as const }; },
         async stop() { return { status: "accepted" as const, requestId: "profile-stop" }; },
         snapshot() {
-          return { sessionInstanceId: "agent-profile-test", state: "working" as const, queuedCommands: [], lastEventSequence: 0 };
+          return {
+            sessionInstanceId: "agent-profile-test",
+            state: "working" as const,
+            queuedCommands: [],
+            lastEventSequence: 0,
+            diagnostics: {} as never,
+          };
         },
         async invokeExtension() {
           return { ok: false as const, error: { category: "internal" as const, code: "unsupported", message: "unsupported", retryable: false } };

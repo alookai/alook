@@ -3,6 +3,11 @@ import * as http from "node:http";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import {
+  getBuiltinBackendCapabilities,
+  type BackendCapabilities,
+  type BackendProbe,
+} from "@alook/agent-driver";
 import { projectMachineBackends, projectModelOptions, type RuntimeReasoningCatalog } from "@alook/shared";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
 import {
@@ -296,6 +301,7 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
       probeCalls += 1;
       return {
         status: "healthy" as const,
+        capabilities: getBuiltinBackendCapabilities("codex-app"),
         reasoning: sampleCatalog(`${runtimeId}-model-v${probeCalls}`),
       };
     });
@@ -457,10 +463,10 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
   });
 
   it("falls back to cloud when machineId is unset and shares in-flight discovery dedup between WS AgentRouter and HTTP proxy", async () => {
-    let resolveProbe!: (v: { status: "healthy"; reasoning: RuntimeReasoningCatalog }) => void;
+    let resolveProbe!: (v: BackendProbe<BackendCapabilities>) => void;
     const discoverModels = vi.fn(
       () =>
-        new Promise<{ status: "healthy"; reasoning: RuntimeReasoningCatalog }>((resolve) => {
+        new Promise<BackendProbe<BackendCapabilities>>((resolve) => {
           resolveProbe = resolve;
         }),
     );
@@ -501,11 +507,11 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
         liveAgentActivities: () => [],
       } as never,
       channel: {
-        onCommand: (cb) => {
+        onCommand: (cb: (cmd: unknown) => void | Promise<void>) => {
           onCmd = cb;
         },
         reportReady: async () => {},
-        reportRuntimeModels: (frame) => wsFrames.push(frame),
+        reportRuntimeModels: (frame: HostRuntimeModelsFrame) => wsFrames.push(frame),
       } as never,
       runtimeReport: [{ id: "codex-app", status: "healthy" }],
       machineService: sharedMachine,
@@ -526,7 +532,11 @@ describe("Step 1.3: Self-machine local_first routes via shared LocalMachineServi
     const wsPromise = onCmd({ type: "runtime:discover_models", requestId: "ws-req", runtimeId: "codex-app" });
 
     await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(1));
-    resolveProbe({ status: "healthy", reasoning: sampleCatalog("deduped-model") });
+    resolveProbe({
+      status: "healthy",
+      capabilities: getBuiltinBackendCapabilities("codex-app"),
+      reasoning: sampleCatalog("deduped-model"),
+    });
 
     const [httpRes] = await Promise.all([httpReq, wsPromise]);
     expect(httpRes.status).toBe(200);
@@ -585,7 +595,7 @@ describe("Step 1.4: LocalSelfUploadCache + ext_wx_* zero-download + ACL isolatio
         selfUploads,
         pii: {
           filterWithResult: async (_botId, text) => ({ text, triggeredFilters: [] }),
-          local: async () => ({ filters: [] }),
+          local: async () => ({ revision: 0, plugins: [] }),
         },
         im: {
           sendExternalReply: async ({ agentId, externalRef, text, attachments }) => {
@@ -599,7 +609,10 @@ describe("Step 1.4: LocalSelfUploadCache + ext_wx_* zero-download + ACL isolatio
                 data: Buffer.from(a.bytes).toString("utf8"),
               })),
             });
-            return { ok: true, response: { state: "sent", externalRef } };
+            return {
+              ok: true,
+              response: { state: "sent", externalRef, platform: "wechat", messageId: "wx_1" },
+            };
           },
         },
       },

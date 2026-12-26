@@ -111,7 +111,7 @@ describe("Native V8 vs QuickJS WASM boolean parity", () => {
   });
 
   it("matches exact expected boolean outcomes and 100% V8/QuickJS parity across positive and negative corpus for all 5 rules", async () => {
-    const corpus: ReadonlyArray<readonly [string, string, boolean]> = [
+    const corpus: ReadonlyArray<readonly [Parameters<typeof byId.get>[0], string, boolean]> = [
       // builtin.secrets negatives
       ["builtin.secrets", "This describes the basic framework. More details below.", false],
       ["builtin.secrets", "We follow basic principles and Basic Information guidelines.", false],

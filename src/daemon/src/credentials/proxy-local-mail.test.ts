@@ -23,6 +23,10 @@ import { startCredentialProxy } from "./credential-proxy.js";
 import { EmailOutboundRateLimiter, executeEmailApproveSendCommand, type SendOwnerApprovalCardInput } from "./proxy-local-mail.js";
 import { isMainOnlyRoute, matchProxyRoute, resolveProxyAuditOperation } from "./route-policy.js";
 
+function makeUpload(filename: string, contentType: string, bytes: Buffer) {
+  return { filename, contentType, bytes, size: bytes.byteLength };
+}
+
 describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", () => {
   let tmpDir: string;
   let certPair: TestCertPair;
@@ -147,21 +151,28 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         text,
         triggeredFilters: text.includes(blockedSecret) ? [{ id: "f1", name: "NoSecrets" }] : [],
       }),
-      local: async () => ({ filters: [] }),
+      local: async () => ({ revision: 0, plugins: [] }),
     };
 
     const selfUploads = new LocalSelfUploadCache();
-    selfUploads.set("bot_1", "att_clean", { filename: "report.txt", contentType: "text/plain", bytes: Buffer.from("Safe summary") });
+    selfUploads.set("bot_1", "att_clean", makeUpload("report.txt", "text/plain", Buffer.from("Safe summary")));
     for (let i = 1; i <= 6; i += 1) {
-      selfUploads.set("bot_1", `att_ok_${i}`, { filename: `part-${i}.txt`, contentType: "text/plain", bytes: Buffer.from(`Safe part ${i}`) });
+      selfUploads.set("bot_1", `att_ok_${i}`, makeUpload(`part-${i}.txt`, "text/plain", Buffer.from(`Safe part ${i}`)));
     }
-    selfUploads.set("bot_1", "att_pii", { filename: "leak.txt", contentType: "text/plain", bytes: Buffer.from("Contains TOP_SECRET inside") });
-    selfUploads.set("bot_1", "att_zip", {
-      filename: "bundle.zip",
-      contentType: "application/zip",
-      bytes: Buffer.from(createPageZip([{ path: "nested/secret.txt", data: new TextEncoder().encode("Inside zip: ZIP_ARCHIVE_SECRET") }])),
-    });
-    selfUploads.set("bot_1", "att_huge", { filename: "huge.bin", contentType: "application/octet-stream", bytes: Buffer.alloc(EMAIL_MAX_TOTAL_ATTACHMENT_BYTES + 1, 0x41) });
+    selfUploads.set(
+      "bot_1",
+      "att_pii",
+      makeUpload("leak.txt", "text/plain", Buffer.from("Contains TOP_SECRET inside")),
+    );
+    const zipBytes = Buffer.from(
+      createPageZip([{ path: "nested/secret.txt", data: new TextEncoder().encode("Inside zip: ZIP_ARCHIVE_SECRET") }]),
+    );
+    selfUploads.set("bot_1", "att_zip", makeUpload("bundle.zip", "application/zip", zipBytes));
+    selfUploads.set(
+      "bot_1",
+      "att_huge",
+      makeUpload("huge.bin", "application/octet-stream", Buffer.alloc(EMAIL_MAX_TOTAL_ATTACHMENT_BYTES + 1, 0x41)),
+    );
 
     const approvalCards: SendOwnerApprovalCardInput[] = [];
     const auditEvents: Array<{ method: string; pathname: string; operation: string | null }> = [];
@@ -172,7 +183,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       localServices: { imConnectorManager: manager, pii: piiProxy, selfUploads },
       emailRateLimit: { maxRequests: 10, windowMs: 60_000 },
       onProxyRequest: (_agentId, method, pathname, _metadata, operation) => {
-        auditEvents.push({ method, pathname, operation });
+        auditEvents.push({ method, pathname, operation: operation ?? null });
       },
       sendOwnerApprovalCard: async (card) => {
         approvalCards.push(card);
@@ -540,7 +551,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         }
 
         // Bad attachment filename (header injection) -> 400 invalid_headers; missing selfUploads -> 403
-        selfUploads.set("bot_1", "att_crlf", { filename: "bad\r\nname.txt", contentType: "text/plain", bytes: Buffer.from("ok") });
+        selfUploads.set("bot_1", "att_crlf", makeUpload("bad\r\nname.txt", "text/plain", Buffer.from("ok")));
         const rBadHdr = await fetch(`${upProxy.url}${LOCAL_MAIL_PROXY_ROUTES.drafts}`, {
           method: "POST",
           headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
@@ -576,8 +587,16 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
     const realDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-mail-real-pii-"));
     const piiStore = new PiiStore(path.join(realDir, "pii-state"));
     const selfUploads = new LocalSelfUploadCache();
-    selfUploads.set("bot_real", "att_clean", { filename: "summary.txt", contentType: "text/plain", bytes: Buffer.from("Quarterly summary clean.") });
-    selfUploads.set("bot_real", "att_email", { filename: "contacts.txt", contentType: "text/plain", bytes: Buffer.from("secret-contact@example.org") });
+    selfUploads.set(
+      "bot_real",
+      "att_clean",
+      makeUpload("summary.txt", "text/plain", Buffer.from("Quarterly summary clean.")),
+    );
+    selfUploads.set(
+      "bot_real",
+      "att_email",
+      makeUpload("contacts.txt", "text/plain", Buffer.from("secret-contact@example.org")),
+    );
     const manager = new ImConnectorManager({
       stateRootDir: path.join(realDir, "im-state"),
       onStatus: () => undefined,

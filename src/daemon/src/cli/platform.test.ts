@@ -10,7 +10,11 @@ import { registerPlatformCommands } from "./platform"
 import { registerUseCommands } from "./use"
 import { createProxyServerApi } from "./proxy-server-api"
 
-async function run(args: string[], fetchImpl = vi.fn(async () => Response.json({ machines: [] })), text?: string) {
+async function run(
+  args: string[],
+  fetchImpl = vi.fn(async (_input?: string | URL | Request, _init?: RequestInit) => Response.json({ machines: [] })),
+  text?: string,
+) {
   const output = vi.fn()
   const program = new Command("alook").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
   registerPlatformCommands(program, () => createProxyServerApi({ proxyUrl: "http://proxy", voucher: "vch_private", fetchImpl }), output, async () => text)
@@ -218,7 +222,9 @@ describe("platform trigger CLI transport and zero-secret guard", () => {
   });
 
   it("routes self-only read/test/qr commands to /api/community/bots/me/webhooks*", async () => {
-    const fetchImpl = vi.fn(async () => Response.json({ ok: true }));
+    const fetchImpl = vi.fn(
+      async (_input?: string | URL | Request, _init?: RequestInit) => Response.json({ ok: true }),
+    );
     await run(["platform", "trigger", "--list"], fetchImpl);
     expect(fetchImpl.mock.calls[0][0]).toBe("http://proxy/api/community/bots/me/webhooks");
 

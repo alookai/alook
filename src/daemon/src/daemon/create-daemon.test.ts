@@ -24,19 +24,20 @@ import {
   ensureAgentWorkdir,
   parseRuntimeRawTraceAgentIds,
   resolveAgentWorkdir,
+  type RunningDaemon,
 } from "./create-daemon";
 import {
   AgentProcessManager,
   type SessionFactory,
 } from "../manager/manager-runtime";
-import type {
-  AgentEvent,
-  BuiltinBackendId,
-  BuiltinBackendSpecs,
+import {
+  getBuiltinBackendCapabilities,
+  type AgentEvent,
+  type BuiltinBackendId,
+  type BuiltinBackendSpecs,
 } from "@alook/agent-driver";
 import { AgentRouter } from "../manager/agent-router";
 import { WsControlChannel } from "../server/ws-control-channel";
-import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { CredentialBroker } from "../credentials/credential-proxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import {
@@ -414,7 +415,11 @@ function createBatchPreparedSessionFactory(opts: {
         established = true;
         await base.fire("runtime_event", { kind: "session_init", sessionId: opts.establishSessionId });
       }
-      const earlyReturn = opts.onBeforeAccept?.({ attempt, resolved, delivery });
+      const earlyReturn = opts.onBeforeAccept?.({
+        attempt,
+        resolved: resolved as Array<{ id: string; kind: "user"; text: string }>,
+        delivery,
+      });
       if (earlyReturn) return earlyReturn as never;
       const wasActive = activeTurn;
       activeTurn = true;
@@ -1034,7 +1039,7 @@ describe("createDaemon", () => {
         await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "agent_activity" && frame.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics).toMatchObject({ input: null, output: null, cache: null }));
         const stored = () => JSON.parse(readFileSync(join(workingDirectoryBase, ".telemetry", "daily-token-usage.json"), "utf8"));
         expect(stored().bots.bot_1[0].metrics.input).toBe(20);
-        const switched = vi.spyOn(AgentProcessManager.prototype, "agentBackendId").mockReturnValue("codex");
+        const switched = vi.spyOn(AgentProcessManager.prototype, "agentBackendId").mockReturnValue("codex-cli");
         await sessions[0]!.fire("agent_event", { type: "token_usage_status", source: "native", status: "unavailable" });
         await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "agent_activity" && frame.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics.input).toBe(20));
         switched.mockRestore();
@@ -2296,7 +2301,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
 
   it("piggybacks native model snapshots on existing heartbeat, idle and every resync state", async () => {
     const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
-    const ctx = await setup({ activityReassertMs: 500 }, "codex");
+    const ctx = await setup({ activityReassertMs: 500 }, "codex-cli");
     const frames = () => ctx.sockets[0]!.sent.map(frame => JSON.parse(frame));
     try {
       ctx.wake();
@@ -2409,7 +2414,8 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     const persistenceStarted = gate<void>();
     const persist = gate<void>();
     const originalRecord = DailyTokenUsageStore.prototype.record;
-    vi.spyOn(DailyTokenUsageStore.prototype, "record").mockImplementation(async function (...args) {
+    vi.spyOn(DailyTokenUsageStore.prototype, "record").mockImplementation(
+      async function (this: DailyTokenUsageStore, ...args) {
       if (args[1].input === 13) {
         persistenceStarted.resolve();
         await persist.promise;
@@ -2473,7 +2479,8 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     const read = gate<void>();
     let holdRead = false;
     const originalWindow = DailyTokenUsageStore.prototype.usageWindow;
-    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(async function (...args) {
+    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(
+      async function (this: DailyTokenUsageStore, ...args) {
       if (holdRead) { readStarted.resolve(); await read.promise; }
       return originalWindow.apply(this, args);
     });
@@ -2508,7 +2515,8 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     const read = gate<void>();
     let holdRead = false;
     const originalWindow = DailyTokenUsageStore.prototype.usageWindow;
-    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(async function (...args) {
+    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(
+      async function (this: DailyTokenUsageStore, ...args) {
       if (holdRead) {
         readStarted.resolve();
         await read.promise;
@@ -2533,7 +2541,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
         sessions.push(session);
         return session;
       },
-    }, "codex");
+    }, "codex-cli");
     const activityFrames = () => ctx.sockets[0]!.sent
       .map((raw) => JSON.parse(raw))
       .filter((frame) => frame.type === "agent_activity" && frame.agentId === "bot_1");
@@ -2589,7 +2597,8 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     const readStarted = gate<void>();
     const read = gate<void>();
     const originalWindow = DailyTokenUsageStore.prototype.usageWindow;
-    const windowSpy = vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(async function (...args) {
+    const windowSpy = vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(
+      async function (this: DailyTokenUsageStore, ...args) {
       readStarted.resolve();
       await read.promise;
       return originalWindow.apply(this, args);
@@ -2621,7 +2630,8 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     let reads = 0;
     let hold = false;
     const originalWindow = DailyTokenUsageStore.prototype.usageWindow;
-    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(async function (...args) {
+    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(
+      async function (this: DailyTokenUsageStore, ...args) {
       if (hold) {
         if (++reads === 1) throw new Error("usage read failed");
         started.resolve();
@@ -3071,7 +3081,7 @@ setInterval(()=>{
 
       const pullRoot = credentialProxyHarness.onInboxPullStart?.("bot_replay");
       wake("/demo#1234/c1", 2, "c1");
-      const pullC1 = credentialProxyHarness.onInboxPullStart?.("bot_replay");
+      credentialProxyHarness.onInboxPullStart?.("bot_replay");
       wake("/demo#1234/c2", 7, "c2");
       await vi.waitFor(() => expect(wakeAcked("c1")).toBe(true));
       await vi.waitFor(() => expect(wakeAcked("c2")).toBe(true));
@@ -3953,6 +3963,7 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
       // Intentionally put "claude" first to verify cold WeChat delivery uses botMeta.runtime ("codex"), not runtimeReport[0].
       runtimeReport: [{ id: "claude" }, { id: "codex" }],
       driverFor: (_agentId, cfg) => {
+        if (!cfg) throw new Error("expected runtime config");
         seenDriverRuntimes.push(cfg.runtime);
         return fullFakeDriver(cfg.runtime);
       },
@@ -5856,14 +5867,7 @@ describe("createDaemon — follow hydration", () => {
       version: "1.5.17",
       installMethod: "native" as const,
       updateCapability: "supported" as const,
-      capabilities: {
-        sessionModes: ["persistent" as const],
-        supportsSteering: false,
-        supportsInterrupt: true,
-        supportsResume: true,
-        supportsModelSelection: false,
-        supportsReasoningEffort: false,
-      },
+      capabilities: getBuiltinBackendCapabilities("agy"),
     }));
 
     const daemon = await makeTestDaemon(sockets, {
@@ -6003,7 +6007,7 @@ async function startReminderDaemon(opts: {
   discriminator: string;
   serverUrl?: string;
   passthroughProxyUrl?: string;
-  routes?: Parameters<typeof stubDaemonFetch>[0]["routes"];
+  routes?: NonNullable<Parameters<typeof stubDaemonFetch>[0]>["routes"];
   logger?: Parameters<typeof makeTestDaemon>[1]["logger"];
   emitTurnStartedOnSend?: boolean;
   cloneMidTurnDelivery?: "steer" | "next_turn_queue";

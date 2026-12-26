@@ -26,9 +26,8 @@ const TSC_PROJECT_FLAG_PATTERN = /(?:^|\s)(?:-p|--project)(?:\s+|=)(?:"([^"]+)"|
 const TEST_EXCLUSION_PATTERN =
   /(?:^|[/*])(?:\*\.test\.tsx?|test-harness(?:\.ts)?|__mocks__|test-runtime)(?:$|[/*])/
 const TEST_FILE_PATTERN = /\.test\.tsx?$/
-// Shrinking ratchet: cleared as follow-up PRs enable tsc on @alook/daemon and @alook/web main tests.
+// Shrinking ratchet: cleared once follow-up PR enables tsc on @alook/web main tests.
 const PENDING_TEST_EXCLUSION_TSCONFIGS = new Set([
-  "src/daemon/tsconfig.typecheck.json",
   "src/web/tsconfig.json",
 ])
 
@@ -682,6 +681,7 @@ describe("typecheck tsconfig test-file coverage contract", () => {
     expect(result.checkedConfigs).toEqual(
       expect.arrayContaining([
         "src/ws-do/tsconfig.typecheck.json",
+        "src/daemon/tsconfig.typecheck.json",
         "src/web/blog/tsconfig.json",
         "src/web/auth/tsconfig.json",
       ]),

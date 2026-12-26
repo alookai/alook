@@ -1117,19 +1117,19 @@ describe("logical delivery diagnostics", () => {
     const { session } = makeControlledSession("opencode");
     await session.start({ id: "one", kind: "user", text: "start" });
     const internals = session as unknown as {
-      activeTurn: { turnId: string; terminalOwner?: string };
+      ctx: { activeTurn: { turnId: string; terminalOwner?: string } };
       acceptTurnAdmission(admission: { turnId: string }, laneAdmission: LaneAdmission): void;
       enqueueLaneAdmission<T>(operation: () => Promise<T>): Promise<T>;
     };
 
-    const activeTurn = internals.activeTurn;
+    const activeTurn = internals.ctx.activeTurn;
     expect(() => internals.acceptTurnAdmission(
       { turnId: "stale-turn" },
       { ok: true, acceptedAs: "prompt", receipt: "stale-owner" },
     )).toThrow("stale turn");
-    internals.activeTurn = activeTurn;
+    internals.ctx.activeTurn = activeTurn;
     expect(() => internals.acceptTurnAdmission(
-      { turnId: internals.activeTurn.turnId },
+      { turnId: internals.ctx.activeTurn.turnId },
       { ok: true, acceptedAs: "prompt", receipt: "different-owner" },
     )).toThrow("prepared terminal owner");
     await expect(internals.enqueueLaneAdmission(() => {

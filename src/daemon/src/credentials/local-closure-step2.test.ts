@@ -55,14 +55,12 @@ function makeStubLocalServices(overrides: Partial<DaemonLocalServices>): DaemonL
     pii: {
       filterWithResult: async (_botId, text) => ({ text, triggeredFilters: [] }),
       filterBatchWithResult: async (_botId, texts) => ({ texts: [...texts], triggeredFilters: [] }),
-      local: async () => ({ status: "ok", data: { filters: [] } }),
+      local: async () => ({ revision: 0, plugins: [] }),
     },
     im: {
       sendExternalReply: async () => ({ ok: false, status: 503, error: "unavailable" }),
     },
-    reminders: {
-      arm: () => ({ armed: false, reason: "disabled" }),
-    },
+    follow: { applyMutation: () => {} },
     memory: {
       commit: () => ({ no: 1, reset: false }),
     },

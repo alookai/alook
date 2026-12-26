@@ -853,13 +853,13 @@ describe("createTimelineRecorder session and filesystem safety", () => {
     fs.writeFileSync(path.join(dirShort, "2026-08-29.jsonl"), barrierLine + fillerCommit + paddedTail, "utf8");
     const origReadSync = nodeFs.readSync;
     let chunkReads = 0;
-    nodeFs.readSync = ((...args: Parameters<typeof nodeFs.readSync>) => {
+    nodeFs.readSync = ((...args: unknown[]) => {
       const length = args[3];
       if (typeof length === "number" && length > 1) {
         chunkReads += 1;
         if (chunkReads === 2) return 0; // simulate mid-read short read on second chunk of fast backward pass
       }
-      return origReadSync(...args);
+      return (origReadSync as (...a: unknown[]) => number)(...args);
     }) as typeof nodeFs.readSync;
     syncBuiltinESMExports();
     try {

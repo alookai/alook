@@ -1,16 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import type { BackendCapabilities, BackendProbe } from "@alook/agent-driver";
+import {
+  getBuiltinBackendCapabilities,
+  type BackendCapabilities,
+  type BackendProbe,
+} from "@alook/agent-driver";
 import type { HostReadyRuntime } from "../server/contract.js";
 import { createRuntimeSelfHeal } from "./runtime-self-heal.js";
 
-const STUB_CAPS: BackendCapabilities = {
-  sessionModes: ["persistent"],
-  supportsSteering: false,
-  supportsInterrupt: true,
-  supportsResume: true,
-  supportsModelSelection: false,
-  supportsReasoningEffort: false,
-};
+const STUB_CAPS: BackendCapabilities = getBuiltinBackendCapabilities("agy");
 
 const HEALTHY_PROBE: BackendProbe<BackendCapabilities> = {
   status: "healthy",

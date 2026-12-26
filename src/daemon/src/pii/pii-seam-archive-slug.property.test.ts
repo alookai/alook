@@ -18,14 +18,14 @@ function createMarkerPiiProxy(marker = SECRET_MARKER): PiiProxy {
   return {
     hasEnabledFilters: () => true,
     async filterWithResult(_botId, text) {
-      return { triggeredFilters: check(text) }
+      return { text, triggeredFilters: check(text) }
     },
     async filterBatchWithResult(_botId, texts) {
       for (const text of texts) {
         const hits = check(text)
-        if (hits.length > 0) return { triggeredFilters: hits }
+        if (hits.length > 0) return { texts: [...texts], triggeredFilters: hits }
       }
-      return { triggeredFilters: [] }
+      return { texts: [...texts], triggeredFilters: [] }
     },
     async local() {
       throw new Error("unused")

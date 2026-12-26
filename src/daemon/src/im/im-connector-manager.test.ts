@@ -50,7 +50,7 @@ function createIlinkFetch(opts: {
   let qrCalls = 0;
   let pollCalls = 0;
   let sendCalls = 0;
-  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     opts.onRequest?.(url, init);
     if (url.includes("/ilink/bot/get_bot_qrcode")) {
@@ -408,10 +408,7 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
       { bytes: outPng, filename: "chart.png", contentType: "image/png", size: outPng.byteLength },
       { bytes: outPdf, filename: "summary.pdf", contentType: "application/pdf", size: outPdf.byteLength },
     ]);
-    expect(sendRes.ok).toBe(true);
-    if (sendRes.ok) {
-      expect(sendRes.response.attachmentCount).toBe(2);
-    }
+    expect(sendRes).toMatchObject({ ok: true, response: { state: "sent", attachmentCount: 2 } });
     expect(uploadedCiphertexts).toHaveLength(2);
     const pngUpload = uploadedCiphertexts.find((u) => u.mediaType === 1)!;
     const pdfUpload = uploadedCiphertexts.find((u) => u.mediaType === 3)!;

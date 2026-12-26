@@ -12,16 +12,24 @@ function fakeRecorder(resume: Record<string, string> = {}) {
     beginTurn: (agentId, owner) => calls.push(`begin:${agentId}:${owner.rootTurnId}`),
     recordAssistantMessage: (agentId, owner, text) => calls.push(`resp:${agentId}:${owner.rootTurnId}:${text}`),
     finalizeTurn: (agentId, owner) => calls.push(`final:${agentId}:${owner.rootTurnId}`),
-    fenceSession: (agentId) => calls.push(`fence:${agentId}`),
-    setSession: (agentId, sessionId) => calls.push(`session:${agentId}:${sessionId}`),
+    fenceSession: (agentId) => {
+      calls.push(`fence:${agentId}`);
+    },
+    setSession: (agentId, sessionId) => {
+      calls.push(`session:${agentId}:${sessionId}`);
+      return true;
+    },
     resumeSessionId: (agentId) => resume[agentId] ?? null,
-    forgetSession: (agentId) => calls.push(`forget:${agentId}`),
+    forgetSession: (agentId) => {
+      calls.push(`forget:${agentId}`);
+      return true;
+    },
   };
   return { rec, calls };
 }
 
 function manager(rec: TimelineRecorder, capture: { ctx?: LaunchContext }) {
-  type Event = AgentEvent<BuiltinBackendSpecs, "codex">;
+  type Event = AgentEvent<BuiltinBackendSpecs, "codex-cli">;
   const queued: Event[] = [];
   const waiters: Array<(value: IteratorResult<Event>) => void> = [];
   let resolveClosed!: (result: AgentSessionResult) => void;
@@ -41,7 +49,7 @@ function manager(rec: TimelineRecorder, capture: { ctx?: LaunchContext }) {
     sessionFactory: ({ ctx }) => {
       capture.ctx = ctx;
       return {
-        backend: "codex" as const,
+        backend: "codex-cli" as const,
         capabilities: {} as never,
         sessionInstanceId: "timeline-test",
         events: {
@@ -77,7 +85,13 @@ function manager(rec: TimelineRecorder, capture: { ctx?: LaunchContext }) {
           return { status: "accepted" as const, requestId: "test-stop" };
         },
         snapshot() {
-          return { sessionInstanceId: "timeline-test", state: "working" as const, queuedCommands: [], lastEventSequence: sequence };
+          return {
+            sessionInstanceId: "timeline-test",
+            state: "working" as const,
+            queuedCommands: [],
+            lastEventSequence: sequence,
+            diagnostics: {} as never,
+          };
         },
         async invokeExtension() {
           return { ok: false as const, error: { category: "internal" as const, code: "unsupported", message: "unsupported", retryable: false } };
@@ -219,7 +233,7 @@ describe("manager.resetSession", () => {
         const entry: (typeof sessionsCreated)[number] = { ctx, finish: (result) => finish(result), stopCalled: false, sends: [] };
         sessionsCreated.push(entry);
         return {
-          backend: "codex" as const,
+          backend: "codex-cli" as const,
           capabilities: {} as never,
           sessionInstanceId,
           events: {
@@ -233,8 +247,8 @@ describe("manager.resetSession", () => {
           async start(m: { id: string }) {
             return { status: "accepted" as const, delivery: "prompt" as const, commandId: m.id, turnId: "test-turn" };
           },
-          async send(m: { id: string; text: string }) {
-            entry.sends.push({ text: m.text, mode: m.mode });
+          async send(m: { id: string; text: string; mode?: string }) {
+            entry.sends.push({ text: m.text, mode: m.mode ?? "" });
             return { status: "accepted" as const, delivery: "steer" as const, commandId: m.id, turnId: "test-turn" };
           },
           async interrupt() { return { status: "not_running" as const }; },
@@ -243,7 +257,13 @@ describe("manager.resetSession", () => {
             return { status: "accepted" as const, requestId: "test-stop" };
           },
           snapshot() {
-            return { sessionInstanceId: "reset-test", state: "working" as const, queuedCommands: [], lastEventSequence: 0 };
+            return {
+              sessionInstanceId: "reset-test",
+              state: "working" as const,
+              queuedCommands: [],
+              lastEventSequence: 0,
+              diagnostics: {} as never,
+            };
           },
           async invokeExtension() {
             return { ok: false as const, error: { category: "internal" as const, code: "unsupported", message: "unsupported", retryable: false } };

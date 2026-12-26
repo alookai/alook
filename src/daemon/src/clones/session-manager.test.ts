@@ -288,8 +288,13 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
       },
     );
 
+  const listMemberRows = (agentId = "bot-1") => {
+    const res = runtime.listMembers(agentId);
+    if (res.visibility !== "private") throw new Error("expected private clone members");
+    return res.members;
+  };
   const hasMember = (handle: string, agentId = "bot-1") =>
-    runtime.listMembers(agentId).members.some((m) => m.handle === handle);
+    listMemberRows(agentId).some((m) => m.handle === handle);
 
   const cloneDir = (handle: string, agentId = "bot-1") =>
     cloneWorkspaceDir(workspaceRoot, agentId, handle);
@@ -322,6 +327,7 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
     changedAgents,
     sendMain,
     sendClone,
+    listMemberRows,
     hasMember,
     cloneDir,
     writeAlook,
@@ -819,7 +825,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
   });
 
   it("hibernates on idle while holding maxClones slot, lazily --resumes on @handle, and frees slot on explicit delete", async () => {
-    const { runtime, broker, sessions, openedInputs, activityEvents, sendMain, hasMember } = createTestCloneRuntime({
+    const {
+      runtime, broker, sessions, openedInputs, activityEvents, sendMain, listMemberRows, hasMember,
+    } = createTestCloneRuntime({
       storeOptions: { maxClonesPerAgent: 1 },
       idleTimeoutMs: 40,
       stuckTurnTimeoutMs: 0,
@@ -842,7 +850,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     expect(runtime.activeCloneCount()).toBe(0);
     expect(runtime.hasWorkingClones("bot-1")).toBe(false);
     expect(broker.check(`Bearer ${openedInputs[0]!.voucher.voucher}`).ok).toBe(false);
-    expect(runtime.listMembers("bot-1").members.some((m) => m.handle === c1.handle && m.online === true)).toBe(true);
+    expect(
+      listMemberRows("bot-1").some((m) => m.handle === c1.handle && m.online === true),
+    ).toBe(true);
     await expect(runtime.createClone("bot-1", "Blocked by slot")).rejects.toMatchObject({ code: "clone_limit_reached" });
 
     // Mentioning @c1 lazily spawns a resumed session with resumeSessionId === "ext-sess-1"
@@ -2437,7 +2447,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     expect(r1.sessions[0]!.closed).toBe(true);
     expect(r1.runtime.activeCloneCount()).toBe(0);
     expect(r1.runtime.listCloneSnapshots("bot-1")).toEqual([]);
-    expect(r1.runtime.listMembers("bot-1").members.map((m) => m.handle)).toEqual(["Elwira#8700"]);
+    expect(r1.listMemberRows("bot-1").map((m) => m.handle)).toEqual(["Elwira#8700"]);
     expect(r1.runtime.listDeletedClones("bot-1").map((c) => c.handle)).toEqual([c1.handle]);
 
     r1.sendMain(`@${c1.handle} @everyone do not wake`);

@@ -31,8 +31,8 @@ const runnerDiagnosticHarness = vi.hoisted(() => {
   const recover = vi.fn(async () => {});
   const shutdown = vi.fn(async () => {});
   const coordinator = { collect, recover, shutdown };
-  const createTransport = vi.fn(() => transport);
-  const createCoordinator = vi.fn(() => coordinator);
+  const createTransport = vi.fn((..._args: unknown[]) => transport);
+  const createCoordinator = vi.fn((..._args: unknown[]) => coordinator);
   return {
     upload,
     fail,
@@ -114,16 +114,21 @@ function resetDiagnosticHarness(): void {
 }
 
 function processListenerSnapshot(): Map<string, Set<(...args: never[]) => unknown>> {
-  return new Map(RUNNER_PROCESS_EVENTS.map((event) => [
-    event,
-    new Set(process.listeners(event) as Array<(...args: never[]) => unknown>),
-  ]));
+  return new Map(RUNNER_PROCESS_EVENTS.map((event) => {
+    const listeners = process.listeners(
+      event as Parameters<typeof process.listeners>[0],
+    ) as Array<(...args: never[]) => unknown>;
+    return [event, new Set(listeners)];
+  }));
 }
 
 function removeNewProcessListeners(before: Map<string, Set<(...args: never[]) => unknown>>): void {
   for (const event of RUNNER_PROCESS_EVENTS) {
     const existing = before.get(event)!;
-    for (const listener of process.listeners(event) as Array<(...args: never[]) => unknown>) {
+    const listeners = process.listeners(
+      event as Parameters<typeof process.listeners>[0],
+    ) as Array<(...args: never[]) => unknown>;
+    for (const listener of listeners) {
       if (!existing.has(listener)) process.removeListener(event, listener as never);
     }
   }

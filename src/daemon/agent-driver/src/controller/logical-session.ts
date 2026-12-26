@@ -33,7 +33,6 @@ import {
   emptySemanticAssembler,
 } from "./logical-session-types.js";
 import type {
-  ActiveTurn,
   CommandRecord,
   LogicalSessionContext,
   LogicalSessionLaunch,
@@ -212,14 +211,6 @@ implements AgentSession<Specs, Id> {
       ok: false,
       error: driverError("configuration", "unsupported_extension", "Backend has no public extensions"),
     };
-  }
-
-  private get activeTurn(): ActiveTurn | undefined {
-    return this.ctx.activeTurn;
-  }
-
-  private set activeTurn(value: ActiveTurn | undefined) {
-    this.ctx.activeTurn = value;
   }
 
   private onAdapterEvent(
