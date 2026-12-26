@@ -1343,7 +1343,7 @@ jobs:
           pnpm --filter @alook/web exec tsx scripts/build-update-qa-releases.ts \
             --web-only \
             --prev-tag "${{ steps.prev-tag.outputs.tag }}" \
-            --prev-out .ci/prev-release-web \
+            --prev-out "$GITHUB_WORKSPACE/.ci/prev-release-web" \
             --out "$RUNNER_TEMP/desktop-web-bundles"
           tar -czf "$RUNNER_TEMP/desktop-web-bundles.tar.gz" -C "$RUNNER_TEMP/desktop-web-bundles" .
           ls -lh "$RUNNER_TEMP/desktop-web-bundles.tar.gz"
@@ -1463,7 +1463,7 @@ jobs:
         run: node ../scripts/smoke-cache-reset.mjs --bundles "$env:RUNNER_TEMP/desktop-web-bundles"
 
   desktop-apple:
-    name: Desktop Rust & iOS (macos-latest)
+    name: Desktop Rust (macos-latest)
     needs: [scope, desktop-web-bundles]
     if: needs.scope.outputs.run_rust == 'true'
     runs-on: macos-latest
@@ -1485,22 +1485,15 @@ jobs:
           CI_PROJECTION_NAME: run_rust
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
-        with:
-          targets: aarch64-apple-ios
-          components: llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src/desktop/src-tauri
-          key: macos-ios-pr
+          key: macos-pr
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install desktop dependencies
-        working-directory: src/desktop
-        run: pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts
       - name: Run macOS Rust tests
         working-directory: src/desktop/src-tauri
         run: cargo test --locked
@@ -1538,6 +1531,46 @@ jobs:
       - name: Run macOS WKWebView cross-version upgrade matrix gate
         working-directory: src/desktop/src-tauri
         run: node ../scripts/smoke-cache-reset.mjs --bundles "$RUNNER_TEMP/desktop-web-bundles"
+
+  desktop-ios:
+    name: Desktop iOS (macos-latest)
+    needs: scope
+    if: needs.scope.outputs.run_rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_rust
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
+        run: node scripts/ci/runners/validate-execution-plan.mjs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          targets: aarch64-apple-ios
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src/desktop/src-tauri
+          key: ios-pr-aarch64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install desktop dependencies
+        working-directory: src/desktop
+        run: pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts
       - name: Ensure XcodeGen is installed
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
@@ -2449,6 +2482,7 @@ jobs:
       - desktop-rust-linux
       - desktop-rust
       - desktop-apple
+      - desktop-ios
       - desktop-android
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2476,6 +2510,7 @@ jobs:
           {"name":"desktop-rust-linux","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-rust-linux.result }}"},
           {"name":"desktop-rust","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-rust.result }}"},
           {"name":"desktop-apple","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-apple.result }}"},
+          {"name":"desktop-ios","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-ios.result }}"},
           {"name":"desktop-android","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-android.result }}"}
         ]
     steps:
