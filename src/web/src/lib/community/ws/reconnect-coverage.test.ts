@@ -85,6 +85,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "channelRefTarget"
       | "adminChannels"
       | "serverMyPreferences"
+      | "allServerMyPreferences"
       | "channelMessages"
       | "channelLatestMessage"
       | "channelMessagesWindow"
@@ -175,6 +176,7 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "channelRefTarget",
   "adminChannels",
   "serverMyPreferences",
+  "allServerMyPreferences",
   "channelMessages",
   "channelLatestMessage",
   "channelMessagesWindow",

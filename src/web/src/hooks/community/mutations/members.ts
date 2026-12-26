@@ -86,7 +86,14 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick" |
           if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) void queryClient.invalidateQueries({ queryKey: resource.queryKey, exact: true }, { cancelRefetch: false })
         }
         if (isRemoval) {
-          void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(input.serverId), exact: true }, { cancelRefetch: false })
+          void queryClient.invalidateQueries(
+            { queryKey: communityKeys.serverMyPreferences(input.serverId), exact: true },
+            { cancelRefetch: false },
+          )
+          void queryClient.invalidateQueries(
+            { queryKey: communityKeys.allServerMyPreferences(), exact: true },
+            { cancelRefetch: false },
+          )
         }
         if (kind === "ban") {
           void queryClient.invalidateQueries({ queryKey: communityKeys.bans(input.serverId), exact: true }, { cancelRefetch: false })
@@ -181,7 +188,14 @@ export function useAddOwnedBotToServer() {
       )
       origin.assert(original)
       void queryClient.invalidateQueries({ queryKey: communityKeys.invitableFriends(input.serverId) }, { cancelRefetch: false })
-      void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(input.serverId), exact: true }, { cancelRefetch: false })
+      void queryClient.invalidateQueries(
+        { queryKey: communityKeys.serverMyPreferences(input.serverId), exact: true },
+        { cancelRefetch: false },
+      )
+      void queryClient.invalidateQueries(
+        { queryKey: communityKeys.allServerMyPreferences(), exact: true },
+        { cancelRefetch: false },
+      )
       void queryClient.invalidateQueries({ queryKey: communityKeys.botMemberships(input.userId) }, { cancelRefetch: false })
       invalidateChannelAddableMembersForServer(queryClient, input.serverId)
     },

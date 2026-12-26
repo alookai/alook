@@ -1,5 +1,9 @@
 const WORK_THREAD_HEADER = "X-Work-Thread-Id"
-import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BOT_ACTOR_HEADER,
+  COMMUNITY_CONTRACT_HEADER,
+} from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -119,8 +123,16 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     })
     expect(q.communityMember.listServerPreferencesForUser).toHaveBeenCalledWith(expect.anything(), "human_1")
 
-    const botRes = await req.bot("GET", "/api/community/servers/my-preferences")
-    expect(botRes.status).toBe(400)
+    const contractHeaders = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
+    const unauthRes = await req.raw("GET", "/api/community/servers/my-preferences", {
+      headers: contractHeaders,
+    })
+    expect(unauthRes.status).toBe(401)
+
+    const botRes = await req.bot("GET", "/api/community/servers/my-preferences", {
+      headers: contractHeaders,
+    })
+    expect(botRes.status).toBe(401)
 
     const delegatedRes = await req.human("GET", "/api/community/servers/my-preferences", {
       headers: { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_1" },

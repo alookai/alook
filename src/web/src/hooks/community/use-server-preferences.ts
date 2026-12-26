@@ -1,7 +1,10 @@
 "use client"
 
+import { useState } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
+import { toastApiError } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { invalidateChannelAddableMembersForServer } from "./use-channel-members"
 import { useCommunityMutationOrigin } from "./community-origin"
@@ -132,4 +135,46 @@ export function useUpdateServerMyPreferences() {
       invalidateChannelAddableMembersForServer(queryClient, data.serverId)
     },
   })
+}
+
+export function useServerPrivacyMutation() {
+  const updatePrefs = useUpdateServerMyPreferences()
+  const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(() => new Map())
+
+  const updateServerPrivacy = (
+    input: { serverId: string; allowBotInPrivateWithoutOwner?: boolean; hideMyBots?: boolean },
+  ) => {
+    const { serverId } = input
+    setPendingCounts((prev) => {
+      const next = new Map(prev)
+      next.set(serverId, (next.get(serverId) ?? 0) + 1)
+      return next
+    })
+    return updatePrefs
+      .mutateAsync(input)
+      .then((res) => {
+        toast("Bot privacy updated")
+        return res
+      })
+      .catch((error) => {
+        toastApiError(error, "Failed to update bot privacy")
+        return undefined
+      })
+      .finally(() => {
+        setPendingCounts((prev) => {
+          const current = prev.get(serverId) ?? 0
+          if (current <= 0) return prev
+          const next = new Map(prev)
+          if (current === 1) next.delete(serverId)
+          else next.set(serverId, current - 1)
+          return next
+        })
+      })
+  }
+
+  return {
+    updateServerPrivacy,
+    isServerPending: (serverId: string) => (pendingCounts.get(serverId) ?? 0) > 0,
+    pendingServerIds: new Set(pendingCounts.keys()) as ReadonlySet<string>,
+  }
 }

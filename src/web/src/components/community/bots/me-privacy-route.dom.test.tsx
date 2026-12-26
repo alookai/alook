@@ -11,12 +11,21 @@ const mocks = vi.hoisted(() => ({
   goBackMobile: vi.fn(),
   useBotPii: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
-  mutatePrefs: vi.fn(),
+  updateServerPrivacy: vi.fn(),
   refetchPrefs: vi.fn(),
+  refetchServers: vi.fn(),
+  refetchBots: vi.fn(),
   servers: [
     { id: "srv-1", name: "Alook Studio", initial: "A", icon: null, official: true },
     { id: "srv-2", name: "Memobase", initial: "M", icon: null, official: false },
   ] as Array<{ id: string; name: string; initial: string; icon: string | null; official?: boolean }>,
+  serversError: false,
+  bots: [
+    { id: "bot-alli", name: "Alli", machineId: "m1" },
+    { id: "bot-moose", name: "Moose", machineId: "m1" },
+  ] as Array<{ id: string; name: string; machineId: string }>,
+  botsPending: false,
+  botsError: false,
   prefsData: {
     preferences: [
       {
@@ -58,7 +67,10 @@ vi.mock("@/hooks/community/use-servers", () => ({
   useServers: () => ({
     servers: mocks.servers,
     isPending: false,
-    isError: false,
+    isError: mocks.serversError,
+    error: mocks.serversError ? new Error("servers boom") : null,
+    isFetching: false,
+    refetch: mocks.refetchServers,
   }),
 }))
 
@@ -71,9 +83,10 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
     isFetching: false,
     refetch: mocks.refetchPrefs,
   }),
-  useUpdateServerMyPreferences: () => ({
-    mutate: mocks.mutatePrefs,
-    isPending: false,
+  useServerPrivacyMutation: () => ({
+    updateServerPrivacy: mocks.updateServerPrivacy,
+    isServerPending: () => false,
+    pendingServerIds: new Set<string>(),
   }),
 }))
 
@@ -87,13 +100,11 @@ vi.mock("@/stores/community/ws", () => ({
 
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => ({
-    bots: [
-      { id: "bot-alli", name: "Alli", machineId: "m1" },
-      { id: "bot-moose", name: "Moose", machineId: "m1" },
-    ],
-    isPending: false,
+    bots: mocks.bots,
+    isPending: mocks.botsPending,
     profilesPending: false,
-    isError: false,
+    isError: mocks.botsError,
+    refetch: mocks.refetchBots,
   }),
 }))
 
@@ -146,22 +157,19 @@ describe("MePrivacyPage", () => {
     mocks.goBackMobile.mockReset()
     mocks.useBotPii.mockReset()
     mocks.trackAnalyticsEvent.mockReset()
-    mocks.mutatePrefs.mockReset()
-    mocks.mutatePrefs.mockImplementation(
-      (
-        _args,
-        opts?: {
-          onSuccess?: (res: { joinedChannels: unknown[] }) => void
-          onSettled?: () => void
-        },
-      ) => {
-        opts?.onSuccess?.({ joinedChannels: [] })
-        opts?.onSettled?.()
-      },
-    )
+    mocks.updateServerPrivacy.mockReset()
     mocks.refetchPrefs.mockReset()
+    mocks.refetchServers.mockReset()
+    mocks.refetchBots.mockReset()
     mocks.prefsPending = false
     mocks.prefsError = false
+    mocks.serversError = false
+    mocks.botsPending = false
+    mocks.botsError = false
+    mocks.bots = [
+      { id: "bot-alli", name: "Alli", machineId: "m1" },
+      { id: "bot-moose", name: "Moose", machineId: "m1" },
+    ]
     mocks.servers = [
       { id: "srv-1", name: "Alook Studio", initial: "A", icon: null, official: true },
       { id: "srv-2", name: "Memobase", initial: "M", icon: null, official: false },
@@ -282,10 +290,10 @@ describe("MePrivacyPage", () => {
 
     // Toggle Hide my bots on srv-1
     await user.click(screen.getByTestId("community-server-hide-my-bots-switch"))
-    expect(mocks.mutatePrefs).toHaveBeenCalledWith(
-      { serverId: "srv-1", hideMyBots: true },
-      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
-    )
+    expect(mocks.updateServerPrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      hideMyBots: true,
+    })
     expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
       kind: "interaction",
       name: "privacy.visibility_toggle",
@@ -296,10 +304,10 @@ describe("MePrivacyPage", () => {
 
     // Toggle private channel permission on srv-1
     await user.click(screen.getByTestId("community-server-bot-privacy-switch"))
-    expect(mocks.mutatePrefs).toHaveBeenCalledWith(
-      { serverId: "srv-1", allowBotInPrivateWithoutOwner: false },
-      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
-    )
+    expect(mocks.updateServerPrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      allowBotInPrivateWithoutOwner: false,
+    })
 
     // Switch to srv-2 via embedded server rail
     await user.click(screen.getByTestId("privacy-visibility-rail-server-srv-2"))
@@ -319,19 +327,58 @@ describe("MePrivacyPage", () => {
     view.unmount()
   })
 
-  it("renders empty and error states cleanly in Bot Visibility", () => {
+  it("renders empty, server error, preference error, and bot-loading/error states cleanly in Bot Visibility", async () => {
+    const user = setupUser()
     mocks.servers = []
     mocks.prefsData = { preferences: [] }
     const emptyView = render(renderAt("/c/me/privacy?tab=visibility"))
     expect(screen.getByRole("heading", { name: "No servers yet", level: 2 })).toBeVisible()
     emptyView.unmount()
 
+    // Server list error must show error frame instead of "No servers yet".
+    mocks.serversError = true
+    const serverErrView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText("Could not load your servers.")).toBeVisible()
+    expect(screen.queryByRole("heading", { name: "No servers yet" })).toBeNull()
+    serverErrView.unmount()
+    mocks.serversError = false
+
+    // Preferences error shows preferences error frame.
     mocks.servers = [{ id: "srv-1", name: "Alook Studio", initial: "A", icon: null }]
     mocks.prefsData = undefined
     mocks.prefsError = true
     const errorView = render(renderAt("/c/me/privacy?tab=visibility"))
     expect(screen.getByText("Could not load bot visibility settings.")).toBeVisible()
     errorView.unmount()
+    mocks.prefsError = false
+
+    // When memberOwnedBotIds is non-empty while bots are loading or failed, never claim "None of your bots".
+    mocks.prefsData = {
+      preferences: [
+        {
+          serverId: "srv-1",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot-alli"],
+        },
+      ],
+    }
+    mocks.bots = []
+    mocks.botsPending = true
+    const loadingBotsView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByRole("status", { name: "Loading bots" })).toBeVisible()
+    expect(screen.queryByText(/None of your bots/)).toBeNull()
+    loadingBotsView.unmount()
+
+    mocks.botsPending = false
+    mocks.botsError = true
+    const botErrView = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText(/1 of your bots is in this server/)).toBeVisible()
+    expect(screen.queryByText(/None of your bots/)).toBeNull()
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(mocks.refetchBots).toHaveBeenCalledOnce()
+    botErrView.unmount()
   })
 
   it("falls back to the first server in BotVisibilityPanel and renders PrivacyPageShell without mobile header when requested", () => {
@@ -365,7 +412,7 @@ describe("MePrivacyPage", () => {
     )
     expect(screen.getByRole("heading", { name: "Alook Studio", level: 2 })).toBeVisible()
     expect(screen.getByText(/Hidden in/)).toBeVisible()
-    expect(screen.getByText(/Private-channel invites restricted in all servers/)).toBeVisible()
+    expect(screen.getByText(/Private invites off everywhere/)).toBeVisible()
     view.unmount()
   })
 })

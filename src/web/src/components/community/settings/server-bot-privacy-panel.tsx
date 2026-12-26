@@ -1,18 +1,16 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { toast } from "sonner"
 import { MessageSquareLock } from "@/components/icons/lucide"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { toastApiError } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import {
   useServerMyPreferences,
-  useUpdateServerMyPreferences,
+  useServerPrivacyMutation,
 } from "@/hooks/community/use-server-preferences"
 
 export function ServerBotPrivacyView({
@@ -86,7 +84,7 @@ export function ServerBotPrivacyView({
 
 export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
   const prefsQuery = useServerMyPreferences(serverId, true)
-  const updatePrefs = useUpdateServerMyPreferences()
+  const { updateServerPrivacy, isServerPending } = useServerPrivacyMutation()
   const [confirmAutoJoinOpen, setConfirmAutoJoinOpen] = useAtom(useCreateAtom(false))
 
   const hideMyBots = prefsQuery.data?.hideMyBots ?? true
@@ -94,31 +92,11 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
   const unattendedChannels = prefsQuery.data?.unattendedPrivateChannels ?? []
 
   const commitHideMyBotsToggle = (nextValue: boolean) => {
-    updatePrefs.mutate(
-      { serverId, hideMyBots: nextValue },
-      {
-        onSuccess: () => {
-          toast("Bot privacy updated")
-        },
-        onError: (error) => toastApiError(error, "Failed to update bot privacy"),
-      },
-    )
+    void updateServerPrivacy({ serverId, hideMyBots: nextValue })
   }
 
   const commitAllowWithoutOwnerToggle = (nextValue: boolean) => {
-    updatePrefs.mutate(
-      { serverId, allowBotInPrivateWithoutOwner: nextValue },
-      {
-        onSuccess: (res) => {
-          if (!nextValue && res.joinedChannels.length > 0) {
-            toast(`Bot privacy updated — you joined ${res.joinedChannels.length} private ${res.joinedChannels.length === 1 ? "channel" : "channels"}.`)
-          } else {
-            toast("Bot privacy updated")
-          }
-        },
-        onError: (error) => toastApiError(error, "Failed to update bot privacy"),
-      },
-    )
+    void updateServerPrivacy({ serverId, allowBotInPrivateWithoutOwner: nextValue })
   }
 
   const handleAllowWithoutOwnerToggle = (checked: boolean) => {
@@ -158,7 +136,7 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
         hideMyBots={hideMyBots}
         allowWithoutOwner={allowWithoutOwner}
         unattendedChannelCount={unattendedChannels.length}
-        disabled={updatePrefs.isPending}
+        disabled={isServerPending(serverId)}
         onToggleHideMyBots={commitHideMyBotsToggle}
         onToggleAllowWithoutOwner={handleAllowWithoutOwnerToggle}
       />

@@ -60,7 +60,7 @@ export function PrivacyPageShell({
               <TabsTrigger
                 value="filters"
                 data-testid={tid.privacyTab("filters")}
-                className="min-h-11 px-4 sm:min-h-9"
+                className="px-4"
               >
                 <Shield aria-hidden="true" className="size-4" />
                 Local Filters
@@ -68,7 +68,7 @@ export function PrivacyPageShell({
               <TabsTrigger
                 value="visibility"
                 data-testid={tid.privacyTab("visibility")}
-                className="min-h-11 px-4 sm:min-h-9"
+                className="px-4"
               >
                 <EyeOff aria-hidden="true" className="size-4" />
                 Bot Visibility

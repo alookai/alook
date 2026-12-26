@@ -16,9 +16,15 @@ vi.mock("@/lib/alook-sdk", () => ({
   },
 }))
 
+const toastMock = vi.hoisted(() => vi.fn())
+const toastApiErrorMock = vi.hoisted(() => vi.fn())
+vi.mock("sonner", () => ({ toast: toastMock }))
+vi.mock("@/lib/api/client", () => ({ toastApiError: toastApiErrorMock }))
+
 import {
   useAllServerMyPreferences,
   useServerMyPreferences,
+  useServerPrivacyMutation,
   useUpdateServerMyPreferences,
   type AllServerMyPreferencesResponse,
   type ServerMyPreferences,
@@ -36,6 +42,8 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     sdkMock.listMyPreferences.mockReset()
     sdkMock.getMyPreferences.mockReset()
     sdkMock.updateMyPreferences.mockReset()
+    toastMock.mockReset()
+    toastApiErrorMock.mockReset()
   })
 
   it("loads server preferences including memberOwnedBotIds when enabled and skips when disabled", async () => {
@@ -142,5 +150,47 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
       await result.current.update.mutateAsync({ serverId: "srv_2", hideMyBots: false })
     })
     expect(client.getQueryData<AllServerMyPreferencesResponse>(batchKey)?.preferences).toHaveLength(2)
+  })
+
+  it("handles concurrent cross-server toggles via mutateAsync without locking switches or swallowing errors", async () => {
+    const { wrapper } = setup()
+    let resolveA!: (value: unknown) => void
+    let rejectB!: (reason?: unknown) => void
+    sdkMock.updateMyPreferences
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveA = resolve }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectB = reject }))
+
+    const { result } = renderHook(() => useServerPrivacyMutation(), { wrapper })
+    let promiseA!: Promise<unknown>
+    let promiseB!: Promise<unknown>
+    act(() => {
+      promiseA = result.current.updateServerPrivacy({ serverId: "srv_a", hideMyBots: false })
+      promiseB = result.current.updateServerPrivacy({ serverId: "srv_b", hideMyBots: true })
+    })
+
+    expect(result.current.isServerPending("srv_a")).toBe(true)
+    expect(result.current.isServerPending("srv_b")).toBe(true)
+    await waitFor(() => expect(sdkMock.updateMyPreferences).toHaveBeenCalledTimes(2))
+
+    const boom = new Error("network failed")
+    await act(async () => {
+      rejectB(boom)
+      await promiseB
+    })
+    expect(result.current.isServerPending("srv_b")).toBe(false)
+    expect(result.current.isServerPending("srv_a")).toBe(true)
+    expect(toastApiErrorMock).toHaveBeenCalledWith(boom, "Failed to update bot privacy")
+
+    await act(async () => {
+      resolveA({
+        serverId: "srv_a",
+        allowBotInPrivateWithoutOwner: false,
+        hideMyBots: false,
+        joinedChannels: [],
+      })
+      await promiseA
+    })
+    expect(result.current.isServerPending("srv_a")).toBe(false)
+    expect(toastMock).toHaveBeenCalledWith("Bot privacy updated")
   })
 })
