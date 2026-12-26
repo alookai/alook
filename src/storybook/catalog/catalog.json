@@ -5253,7 +5253,6 @@
       "source": "src/web/src/components/community/messages/media/open-artifact-lazy.tsx",
       "application": "Web",
       "candidates": [
-        "LazyAlookDashboardSheetSurface",
         "LazyOpenArtifactSheet"
       ],
       "kind": "composition",
@@ -5880,6 +5879,21 @@
         }
       ],
       "reason": "AlookDashboardSheetSurface wraps AlookDashboardView with conditional R2 ETag polling and sheet corner controls for type=dashboard pages."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-dashboard-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyAlookDashboardSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Preloadable lazy loader wrapper for AlookDashboardSheetSurface"
+        }
+      ],
+      "reason": "Preloadable lazy wrapper delegating visual output to AlookDashboardSheetSurface -> AlookDashboardView."
     },
     {
       "source": "src/web/src/components/community/pages/alook-dashboard-view.tsx",

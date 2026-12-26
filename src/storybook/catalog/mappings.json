@@ -7567,6 +7567,16 @@
     ],
     "reason": "AlookDashboardSheetSurface wraps AlookDashboardView with conditional R2 ETag polling and sheet corner controls for type=dashboard pages."
   },
+  "src/web/src/components/community/pages/alook-dashboard-sheet-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Preloadable lazy loader wrapper for AlookDashboardSheetSurface"
+      }
+    ],
+    "reason": "Preloadable lazy wrapper delegating visual output to AlookDashboardSheetSurface -> AlookDashboardView."
+  },
   "src/web/src/components/community/pages/alook-dashboard-view.tsx": {
     "kind": "direct",
     "examples": [

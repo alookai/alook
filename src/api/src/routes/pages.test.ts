@@ -992,4 +992,20 @@ describe("pages & public-pages routes", () => {
     })
     expect(themePut.status).toBe(400)
   })
+
+  it("returns 409 with composite dashboard etag on empty or suffix-only ifMatch", async () => {
+    const dashPage = makePageRecord({ id: "page_dash_cas", type: "dashboard", title: "Dash" })
+    const valid = JSON.stringify({
+      datasets: { rev: { columns: [{ key: "m", label: "M", type: "number" }], rows: [[1]] } },
+      widgets: [{ id: "k1", type: "metric", dataset: "rev", value: "m" }],
+    })
+    q.communityPage.getReadableResource.mockResolvedValue(dashPage)
+    await env.COMMUNITY_MEDIA.put("docs/page_dash_cas/content.md", valid, { customMetadata: { title: "Dash" } })
+    const res = await pagesRoutes.request("https://alook.ai/page_dash_cas/doc", {
+      method: "PUT", headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ markdown: valid, ifMatch: '""' }),
+    }, env)
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as { current?: { etag: string } }).current?.etag).toContain(":")
+  })
 })

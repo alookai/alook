@@ -204,7 +204,11 @@ export async function writeDocToR2(
     sha256: computeDocSha256(bytes),
     ...(excerpt ? { excerpt } : {}),
   }
-  const expectedEtag = input.ifMatch ? normalizeDocEtag(input.ifMatch) : undefined
+  const expectedEtag = input.ifMatch !== undefined ? normalizeDocEtag(input.ifMatch) : undefined
+  if (input.ifMatch !== undefined && !expectedEtag) {
+    const current = await readDocFromR2(env, input.pageId)
+    return { ok: false, status: 409, error: "Doc was modified by another writer", current }
+  }
 
   try {
     const written = await env.COMMUNITY_MEDIA.put(

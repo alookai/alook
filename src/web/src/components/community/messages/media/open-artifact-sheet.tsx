@@ -63,7 +63,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
-import { LazyAlookDashboardSheetSurface } from "./open-artifact-lazy"
+import { LazyAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import { usePageInteractiveBridge } from "@/hooks/community/use-page-interactive-bridge"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760

@@ -255,16 +255,6 @@
   background: linear-gradient(to bottom, transparent, var(--background));
 }
 
-.dashTonePos {
-  background: color-mix(in oklab, var(--approval-pass) 12%, transparent);
-  color: var(--approval-pass);
-}
-
-.dashToneNeg {
-  background: color-mix(in oklab, var(--destructive) 12%, transparent);
-  color: var(--destructive);
-}
-
 .footer {
   position: relative;
   z-index: 2;

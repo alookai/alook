@@ -587,7 +587,9 @@ export const pagesRoutes = new Hono<AppEnv>()
       : (body.title ?? deriveDocTitle(body.markdown, access.page.title))
     const rawIfMatch = normalizeDocEtag(body.ifMatch)
     const dashTitleSuffix = buildDashboardCompositeEtag("", access.page.title)
-    const effectiveIfMatch = docType === "dashboard" && rawIfMatch.endsWith(dashTitleSuffix)
+    const effectiveIfMatch = docType === "dashboard"
+      && rawIfMatch.length > dashTitleSuffix.length
+      && rawIfMatch.endsWith(dashTitleSuffix)
       ? rawIfMatch.slice(0, -dashTitleSuffix.length)
       : body.ifMatch
     const written = await writeDocToR2(c.env, {
@@ -621,7 +623,9 @@ export const pagesRoutes = new Hono<AppEnv>()
                         )
                       : {}),
                     ...(currentThemeCss ? { themeCss: currentThemeCss } : {}),
-                    etag: written.current.etag,
+                    etag: access.page.type === "dashboard"
+                      ? buildDashboardCompositeEtag(written.current.etag, written.current.title ?? access.page.title)
+                      : written.current.etag,
                     updatedAt: written.current.updatedAt ?? access.page.createdAt,
                     ...(written.current.updatedBy ? { updatedBy: written.current.updatedBy } : {}),
                   },

@@ -110,7 +110,10 @@ function CartesianChartBody({ widget, data }: { widget: DashboardChartWidget; da
     const seriesKeys = data.series.map((s, i) => ({ key: `s${i}`, label: s.label, color: colorAt(i) }))
     const list = data.categories.map((category, ci) => {
       const row: Record<string, string | number> = { category }
-      for (let si = 0; si < data.series.length; si += 1) row[`s${si}`] = data.series[si]!.values[ci] ?? 0
+      for (let si = 0; si < data.series.length; si += 1) {
+        const raw = data.series[si]!.values[ci]
+        row[`s${si}`] = typeof raw === "number" && Number.isFinite(raw) ? raw : 0
+      }
       return row
     })
     return { rows: list, config: makeChartConfig(seriesKeys), keys: seriesKeys }
@@ -345,7 +348,9 @@ function DashboardBody({ title, content, updatedLabel, onFilterChange }: Omit<Da
         {content.filters?.length ? (
           <div className="flex flex-wrap items-center gap-3" role="search" aria-label="Dashboard filters">
             {content.filters.map((f) => {
-              const val = filterState[f.id] ?? (f.type === "search" ? "" : DASHBOARD_FILTER_ALL)
+              const val = Object.hasOwn(filterState, f.id)
+                ? filterState[f.id]!
+                : (f.type === "search" ? "" : DASHBOARD_FILTER_ALL)
               if (f.type === "search") {
                 return (
                   <div key={f.id} className="relative min-w-0 flex-1 basis-48 sm:max-w-64">

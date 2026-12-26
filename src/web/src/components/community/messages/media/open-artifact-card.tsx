@@ -20,13 +20,10 @@ import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
 import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
+import { preloadAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import tn from "@/components/brand/technostalgia-community"
 import { cn } from "@/lib/utils"
-import {
-  LazyOpenArtifactSheet,
-  preloadAlookDashboardSheetSurface,
-  preloadOpenArtifactSheet,
-} from "./open-artifact-lazy"
+import { LazyOpenArtifactSheet, preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -124,8 +121,8 @@ function DashboardCardPreview({ title, excerpt }: { title: string; excerpt?: str
       <span className={cn("grid gap-2", kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
         {kpis.map((kpi, idx) => {
           const tone = kpi.positive === true
-            ? styles.dashTonePos
-            : kpi.positive === false ? styles.dashToneNeg : "bg-muted text-muted-foreground"
+            ? "bg-approval-pass/12 text-approval-pass"
+            : kpi.positive === false ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"
           const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
           return (
             <span key={`${kpi.label}-${idx}`} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2">
