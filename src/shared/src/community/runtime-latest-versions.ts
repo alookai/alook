@@ -24,6 +24,7 @@ export interface GetRuntimeLatestVersionsOptions {
   readonly timeoutMs?: number;
   readonly freshTtlMs?: number;
   readonly kvTtlSeconds?: number;
+  readonly waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 interface StoredEntry {
@@ -107,6 +108,8 @@ async function fetchSourceLatest(
   return agent.version;
 }
 
+let inflightSwrRefresh: Promise<void> | null = null;
+
 export async function getRuntimeLatestVersions(
   opts: GetRuntimeLatestVersionsOptions = {},
 ): Promise<RuntimeLatestVersionsResponse> {
@@ -127,54 +130,71 @@ export async function getRuntimeLatestVersions(
     return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
 
-  const targets = KNOWN_RUNTIME_IDS.flatMap((id) => {
-    const source = RUNTIME_LATEST_VERSION_SOURCES[id];
-    return source.kind !== "none" ? [{ id, source }] : [];
-  });
-  const inflightByUrl = new Map<string, Promise<unknown>>();
-  const loadJson = (url: string): Promise<unknown> => {
-    let pending = inflightByUrl.get(url);
-    if (!pending) {
-      pending = fetchJsonPayload(url, fetchFn, timeoutMs);
-      inflightByUrl.set(url, pending);
-    }
-    return pending;
-  };
-  const settled = await Promise.allSettled(
-    targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, loadJson) })),
-  );
+  const refresh = async (): Promise<RuntimeLatestVersionsResponse> => {
+    const targets = KNOWN_RUNTIME_IDS.flatMap((id) => {
+      const source = RUNTIME_LATEST_VERSION_SOURCES[id];
+      return source.kind !== "none" ? [{ id, source }] : [];
+    });
+    const inflightByUrl = new Map<string, Promise<unknown>>();
+    const loadJson = (url: string): Promise<unknown> => {
+      let pending = inflightByUrl.get(url);
+      if (!pending) {
+        pending = fetchJsonPayload(url, fetchFn, timeoutMs);
+        inflightByUrl.set(url, pending);
+      }
+      return pending;
+    };
+    const settled = await Promise.allSettled(
+      targets.map(async ({ id, source }) => ({ id, version: await fetchSourceLatest(source, loadJson) })),
+    );
 
-  const fresh = new Map<KnownRuntimeId, string>();
-  for (const outcome of settled) {
-    if (outcome.status === "fulfilled") {
-      fresh.set(outcome.value.id, outcome.value.version);
+    const fresh = new Map<KnownRuntimeId, string>();
+    for (const outcome of settled) {
+      if (outcome.status === "fulfilled") {
+        fresh.set(outcome.value.id, outcome.value.version);
+      }
     }
-  }
-  if (fresh.size === 0 && cached) {
+    if (fresh.size === 0 && cached) {
+      return { versions: cached.versions, fetchedAt: cached.fetchedAt };
+    }
+
+    const fetchedAt = new Date(nowMs).toISOString();
+    const versions: Record<string, string | null> = {};
+    for (const id of KNOWN_RUNTIME_IDS) {
+      versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind !== "none"
+        ? (fresh.get(id) ?? cached?.versions[id] ?? null)
+        : null;
+    }
+
+    if (fresh.size > 0 && opts.kv) {
+      const hasMissing = targets.some(({ id }) => versions[id] === null);
+      const ttlMs = hasMissing ? Math.min(freshTtlMs, PARTIAL_TTL_MS) : freshTtlMs;
+      try {
+        await opts.kv.put(
+          RUNTIME_LATEST_VERSIONS_KV_KEY,
+          JSON.stringify({ versions, fetchedAt, expiresAt: nowMs + ttlMs }),
+          { expirationTtl: opts.kvTtlSeconds ?? RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS },
+        );
+      } catch {
+        // Cache write errors never fail the read response.
+      }
+    }
+
+    return { versions, fetchedAt };
+  };
+
+  if (cached && opts.waitUntil) {
+    if (!inflightSwrRefresh) {
+      const job = refresh()
+        .then(() => undefined, () => undefined)
+        .finally(() => {
+          if (inflightSwrRefresh === job) inflightSwrRefresh = null;
+        });
+      inflightSwrRefresh = job;
+    }
+    opts.waitUntil(inflightSwrRefresh);
     return { versions: cached.versions, fetchedAt: cached.fetchedAt };
   }
 
-  const fetchedAt = new Date(nowMs).toISOString();
-  const versions: Record<string, string | null> = {};
-  for (const id of KNOWN_RUNTIME_IDS) {
-    versions[id] = RUNTIME_LATEST_VERSION_SOURCES[id].kind !== "none"
-      ? (fresh.get(id) ?? cached?.versions[id] ?? null)
-      : null;
-  }
-
-  if (fresh.size > 0 && opts.kv) {
-    const hasMissing = targets.some(({ id }) => versions[id] === null);
-    const ttlMs = hasMissing ? Math.min(freshTtlMs, PARTIAL_TTL_MS) : freshTtlMs;
-    try {
-      await opts.kv.put(
-        RUNTIME_LATEST_VERSIONS_KV_KEY,
-        JSON.stringify({ versions, fetchedAt, expiresAt: nowMs + ttlMs }),
-        { expirationTtl: opts.kvTtlSeconds ?? RUNTIME_LATEST_VERSIONS_KV_TTL_SECONDS },
-      );
-    } catch {
-      // Cache write errors never fail the read response.
-    }
-  }
-
-  return { versions, fetchedAt };
+  return refresh();
 }

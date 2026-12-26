@@ -1,4 +1,5 @@
 export { createDb, withD1Retry, readOrStale, isRetryableD1Error, isD1OverloadError, isTransientD1Error } from "./index";
+export { createBatchPlan } from "./batch";
 export type { Database, RetryOpts } from "./index";
 export * as schema from "./schema";
 export * as queries from "./queries-index";

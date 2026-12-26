@@ -25,11 +25,11 @@ import { channelReadableSql, filterChannelVisibleUserIds, listReadableChannelsFo
 import { dmPeerReadableSql } from "./dm";
 import { MAX_FOLLOW_MARKS_PER_CHANNEL, parseBlockedByIds, unfollowMarksForUserInChannels } from "./mark";
 
-export async function hasBotChannelFollow(
+export function buildHasBotChannelFollowQuery(
   db: Database,
   data: { botId: string; channelId: string },
-): Promise<boolean> {
-  const rows = await db
+) {
+  return db
     .select({ channelId: communityBotChannelFollow.channelId })
     .from(communityBotChannelFollow)
     .where(
@@ -39,6 +39,13 @@ export async function hasBotChannelFollow(
       ),
     )
     .limit(1);
+}
+
+export async function hasBotChannelFollow(
+  db: Database,
+  data: { botId: string; channelId: string },
+): Promise<boolean> {
+  const rows = await buildHasBotChannelFollowQuery(db, data);
   return rows.length > 0;
 }
 
@@ -628,14 +635,13 @@ async function listProjectedSideThreadFollows(
           followUpdatedAt: sql<string>`coalesce(${communityMessageMark.updatedAt}, ${communityMessageMark.createdAt})`.as("projected_follow_updated_at"),
         })
         .from(communityMessageMark)
-        .innerJoin(
-          communityChannel,
-          and(eq(communityChannel.parentChannelId, communityMessageMark.channelId), eq(communityChannel.parentMessageId, communityMessageMark.messageId)),
-        )
+        .crossJoin(communityChannel)
         .where(and(
           inArray(communityMessageMark.userId, jsonTextSet(db, botIds)),
           eq(communityMessageMark.following, 1),
           inArray(communityMessageMark.channelId, batch),
+          eq(communityChannel.parentChannelId, communityMessageMark.channelId),
+          eq(communityChannel.parentMessageId, communityMessageMark.messageId),
           eq(communityChannel.type, "thread"),
           eq(communityChannel.archived, 0),
         )),

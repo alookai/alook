@@ -648,12 +648,38 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(putBody.following).toBe(true)
     expect(putBody.changed).toBe(true)
     expect(putBody.updatedAt).toBeTruthy()
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(10)
+    // 4 sync HTTP waves (auth + resolve + msg/prevMark + single db.batch) + <=2 waitUntil fanout reads
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+    expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(1)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
     slowDoGate.resolve()
     slowDoGate = null
     await flushWaitUntil()
     expect(wsDoCompleted).toBeGreaterThanOrEqual(1)
+
+    // Idempotent repeat stays <=4 waves, returns changed=false, and writes 0 duplicate task events
+    const taskCountBeforeRepeat = (
+      sqlite.prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = 'msg-2'").get() as { c: number }
+    ).c
+    expect(taskCountBeforeRepeat).toBeGreaterThanOrEqual(1)
+    budgeted.reset()
+    const repeatRes = await botJson(
+      "/api/community/messages/resolve/properties",
+      {
+        channel: "/studio#0042/general",
+        seq: 2,
+        property: { type: "mark", value: true, note: "wave3-check", follow: true },
+      },
+      undefined,
+      "PUT",
+    )
+    expect(repeatRes.status).toBe(200)
+    expect(((await repeatRes.json()) as { changed: boolean }).changed).toBe(false)
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
+    expect(
+      (sqlite.prepare("SELECT COUNT(*) AS c FROM community_bot_task_event WHERE message_id = 'msg-2'").get() as { c: number }).c,
+    ).toBe(taskCountBeforeRepeat)
+    await flushWaitUntil()
 
     budgeted.reset()
     const delRes = await botJson(
@@ -667,7 +693,9 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       "DELETE",
     )
     expect(delRes.status).toBe(200)
-    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(7)
+    // 5 sync HTTP waves (auth + resolve + msg + unmark batch + follow/done batch) + 1 waitUntil fanout read
+    expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(6)
+    expect(budgeted.counters.d1Batches).toBeGreaterThanOrEqual(2)
     expect(budgeted.counters.maxParallelD1Burst).toBeLessThanOrEqual(6)
     await flushWaitUntil()
   })
