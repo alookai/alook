@@ -1,6 +1,6 @@
 import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, canonicalCommunityUserImage, communityMessageProfileIds, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, DECISION_CARD_MESSAGE_TYPE, stripAllPiiFlagsFromAttachment, stripPiiRedactionEmbeds, type ActorVisibilityScope, type BotCreationPayload, type BotTriggerRequestPayload, type CommunityContract, type CommunityMessageAttachment, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload, type MentionType, type ServerSetupPayload } from "@alook/shared"
 import { queries, type Database, type MessageAuthorRole } from "@alook/shared/db"
-import { groupAttachments, groupReactions, projectMessageWireType, type ApiMediaEdgeContext } from "./member-dto"
+import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
 
 export type ApiReactionSummary = NonNullable<CommunityMessageResource["reactions"]>[number]
 
@@ -88,7 +88,6 @@ export interface ApiMessageContextOptions {
   serverId?: string | null
   channelType?: string | null
   profileScope?: ActorVisibilityScope
-  mediaEdge?: ApiMediaEdgeContext
 }
 
 export type ApiResourceProfileReader = (
@@ -322,7 +321,7 @@ export async function mapPostedMessageForApi(
   channelId: string,
   row: ApiMessagePayloadRow,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
-  options?: { hasAttachments?: boolean; profileScope?: ActorVisibilityScope; mediaEdge?: ApiMediaEdgeContext },
+  options?: { hasAttachments?: boolean; profileScope?: ActorVisibilityScope },
 ) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
   if (options?.hasAttachments === false && canMapPostedMessageWithoutHydration(row)) {
@@ -339,7 +338,6 @@ export async function mapPostedMessageForApi(
   }
   return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, {
     rootReactions: false,
-    mediaEdge: options?.mediaEdge,
     ...(options?.hasAttachments === false ? { skipRootAttachments: true } : {}),
     ...(row.replyToId ? { includeReplyMedia: true, includeReplyAuthorProfiles: Boolean(options?.profileScope) } : {}),
     ...(options?.profileScope
@@ -509,7 +507,7 @@ export async function loadApiMessageContext(
       : Promise.resolve(undefined),
   ])
   const allAttachmentRows = [...attachments, ...relatedMedia.attachments]
-  const attachmentsByMessage = groupAttachments(allAttachmentRows, options.mediaEdge)
+  const attachmentsByMessage = groupAttachments(allAttachmentRows)
   const reactionsByMessage: Record<string, ApiReactionSummary[] | undefined> = {
     ...rootReactionsByMessage,
     ...relatedMedia.reactionsByMessage,

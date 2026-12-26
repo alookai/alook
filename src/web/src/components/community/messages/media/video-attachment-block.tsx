@@ -1,6 +1,6 @@
 "use client"
 
-import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
+import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient } from "@tanstack/react-query"
@@ -181,36 +181,28 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const [ready, setReady] = useState(Boolean(serverPoster))
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const [sessionUrl, setSessionUrl] = useState(attachment.url)
-  const [prevAttachmentUrl, setPrevAttachmentUrl] = useState(attachment.url)
-  const [fallbackActive, setFallbackActive] = useState(false)
-  if (attachment.url !== prevAttachmentUrl) {
-    setPrevAttachmentUrl(attachment.url)
-    if (!activated && !fallbackActive) setSessionUrl(attachment.url)
-  }
-  const fallbackVideoUrl = mediaEdgeFallbackUrl(sessionUrl)
-  const fallbackAttemptedRef = useRef(false)
+  const canonicalUrl = canonicalMediaAttachmentUrl(attachment.url)
+  const [pinnedSrc, setPinnedSrc] = useState<string | null>(null)
+  const mediaSrc = pinnedSrc ?? attachment.url
+  const mediaSrcRef = useRef(mediaSrc)
+  const fallbackVideoUrl = mediaEdgeFallbackUrl(mediaSrc)
   const playGenRef = useRef(0)
-  const activeMediaSrc = useCallback(
-    () => (fallbackAttemptedRef.current && fallbackVideoUrl ? fallbackVideoUrl : sessionUrl),
-    [fallbackVideoUrl, sessionUrl],
-  )
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(() => (
     attachment.width && attachment.height && attachment.width > 0 && attachment.height > 0
       ? { width: attachment.width, height: attachment.height }
-      : readVideoMemoryDimensions(registry, attachment.url)
+      : readVideoMemoryDimensions(registry, canonicalUrl)
   ))
   const [previewState, setPreviewState] = useState<{
     url: string; registry: CommunityDbRegistry | null; poster?: string; settled: boolean
-  }>(() => ({ url: sessionUrl, registry, poster: serverPoster, settled: Boolean(serverPoster) }))
-  const previewMatches = previewState.url === sessionUrl && previewState.registry === registry
+  }>(() => ({ url: canonicalUrl, registry, poster: serverPoster, settled: Boolean(serverPoster) }))
+  const previewMatches = previewState.url === canonicalUrl && previewState.registry === registry
   const poster = serverPoster ?? (previewMatches ? previewState.poster : undefined)
   const previewSettled = Boolean(serverPoster) || (previewMatches ? previewState.settled : false)
   const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
   const probeAllowed = useVideoProbeGate(cardElement, needProbe)
   const downloadAttachment = useMemo(
-    () => (fallbackVideoUrl ? { ...attachment, url: fallbackVideoUrl } : attachment),
-    [attachment, fallbackVideoUrl],
+    () => (canonicalUrl !== attachment.url ? { ...attachment, url: canonicalUrl } : attachment),
+    [attachment, canonicalUrl],
   )
   const download = useFileDownload(downloadAttachment)
   const activatedRef = useRef(autoPlay)
@@ -247,21 +239,21 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
         if (!registry?.accountId) return null
         await registry.ready
         if (!lease.current()) return null
-        const owner = await captureVideoPreviewOwner(registry.accountId, sessionUrl)
-        const saved = owner ? await readVideoPreview(owner, sessionUrl) : null
+        const owner = await captureVideoPreviewOwner(registry.accountId, canonicalUrl)
+        const saved = owner ? await readVideoPreview(owner, canonicalUrl) : null
         if (!lease.current()) return null
         if (saved && retryVersion.current === version) {
-          writeVideoMemoryDimensions(registry, sessionUrl, { width: saved.width, height: saved.height })
+          writeVideoMemoryDimensions(registry, canonicalUrl, { width: saved.width, height: saved.height })
           if (!metadataSeen.current) setDimensions({ width: saved.width, height: saved.height })
           if (saved.poster && !activatedRef.current) {
             try {
               objectUrl = URL.createObjectURL(saved.poster)
               const resolvedPoster = objectUrl
               setPreviewState(previous => ({
-                url: sessionUrl,
+                url: canonicalUrl,
                 registry,
                 poster: resolvedPoster,
-                settled: previous.url === sessionUrl && previous.registry === registry ? previous.settled : false,
+                settled: previous.url === canonicalUrl && previous.registry === registry ? previous.settled : false,
               }))
               setReady(true)
               if (!m.posterDone) {
@@ -275,9 +267,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       } finally {
         if (lease.current()) {
           setPreviewState(previous => ({
-            url: sessionUrl,
+            url: canonicalUrl,
             registry,
-            poster: previous.url === sessionUrl && previous.registry === registry ? previous.poster : undefined,
+            poster: previous.url === canonicalUrl && previous.registry === registry ? previous.poster : undefined,
             settled: true,
           }))
         }
@@ -293,7 +285,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       }
       if (previewLease.current === lease) previewLease.current = null
     }
-  }, [mountedAt, registry, serverPoster, sessionUrl])
+  }, [canonicalUrl, mountedAt, registry, serverPoster])
 
   async function rememberPreview(media: HTMLVideoElement, frame = false) {
     const lease = previewLease.current
@@ -322,12 +314,12 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       if (controller.signal.aborted || activatedRef.current) return
     }
     if (lease.current() && currentVideo.current === media) {
-      await saveVideoPreview(owner, sessionUrl, { width, height, poster: image })
+      await saveVideoPreview(owner, canonicalUrl, { width, height, poster: image })
       if (image && !activatedRef.current && !expandedRef.current && lease.current() && currentVideo.current === media) {
         try {
           if (metrics.current.capturedUrl) URL.revokeObjectURL(metrics.current.capturedUrl)
           metrics.current.capturedUrl = URL.createObjectURL(image)
-          setPreviewState({ url: sessionUrl, registry, poster: metrics.current.capturedUrl, settled: true })
+          setPreviewState({ url: canonicalUrl, registry, poster: metrics.current.capturedUrl, settled: true })
           detachVideoElement(media)
         } catch {}
       }
@@ -340,9 +332,10 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
 
   useLayoutEffect(() => {
     expandedRef.current = expanded
+    mediaSrcRef.current = mediaSrc
     const target = expanded ? maskSlot : inlineSlot
     if (host && target && host.parentNode !== target) target.appendChild(host)
-  }, [expanded, host, inlineSlot, maskSlot])
+  }, [expanded, host, inlineSlot, maskSlot, mediaSrc])
 
   const reportPlayError = useCallback((media: HTMLVideoElement | null) => {
     const m = metrics.current
@@ -357,25 +350,25 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   }, [posterSurface])
 
   const swapToEdgeFallback = useCallback((media: HTMLVideoElement) => {
-    if (!fallbackVideoUrl || fallbackAttemptedRef.current || media.getAttribute("src") === fallbackVideoUrl) return false
-    fallbackAttemptedRef.current = true
+    if (!fallbackVideoUrl || media.getAttribute("src") === fallbackVideoUrl) return false
     if (metrics.current.plays === 0) metrics.current.ttffDone = false
     metrics.current.errDone = false
-    setFallbackActive(true)
+    setPinnedSrc(prev => prev ?? mediaSrc)
     setError(null)
-    // Swap source in-place on the existing <video> element to keep iOS Safari's gesture window intact without remounting.
+    // Swap source in-place without mutating JSX src so React commit never resets media.src mid-play.
     media.setAttribute("src", fallbackVideoUrl)
     media.load()
     return true
-  }, [fallbackVideoUrl])
+  }, [fallbackVideoUrl, mediaSrc])
 
   const startPlayback = useCallback((playing: HTMLVideoElement, startedAt: number) => {
     const m = metrics.current
     activatedRef.current = true
     m.errDone = false
+    setPinnedSrc(prev => prev ?? mediaSrc)
     setActivated(true)
     setError(null)
-    if (!playing.getAttribute("src")) playing.setAttribute("src", activeMediaSrc())
+    if (!playing.getAttribute("src")) playing.setAttribute("src", mediaSrc)
     if (!m.ttffDone) {
       m.playStart = startedAt
       m.stopFrame?.()
@@ -400,18 +393,18 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       })
     }
     runPlay(++playGenRef.current)
-  }, [activeMediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
+  }, [mediaSrc, posterSurface, reportPlayError, swapToEdgeFallback])
 
   useLayoutEffect(() => {
     if (!video) return
     const m = metrics.current
-    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) video.setAttribute("src", activeMediaSrc())
+    if (!video.getAttribute("src") && (!m.capturedUrl || activatedRef.current)) video.setAttribute("src", mediaSrcRef.current)
     return () => {
       m.stopFrame?.()
       m.stopFrame = null
       detachVideoElement(video)
     }
-  }, [activeMediaSrc, video])
+  }, [video])
 
   useVideoAutoPlay(video, autoPlay, playStartMs, startPlayback)
 
@@ -434,9 +427,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
     setActivated(false)
     setReady(false)
     setError(null)
-    setSessionUrl(attachment.url)
-    setFallbackActive(false)
-    fallbackAttemptedRef.current = false
+    setPinnedSrc(null)
     setAttempt(value => value + 1)
   }
 
@@ -448,7 +439,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const player = <VideoPlayer>
     <Container className="media-skin media-container video-skin alook-video-player" data-theme="neutral" data-preset="video" data-active={activated || undefined} data-expanded={expanded || undefined}>
       <div className="alook-video-picture">
-      <Video key={attempt} ref={bindVideo} src={sessionUrl} poster={poster}
+      <Video key={attempt} ref={bindVideo} src={mediaSrc} poster={poster}
         preload={activated || probeAllowed || attempt > 0 ? "metadata" : "none"} playsInline controls={false}
         data-testid={tid.mediaPlayer(attachment.name)} className="alook-video-element"
         onLoadedMetadata={event => {
@@ -456,7 +447,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
           metadataSeen.current = true
           if (media.videoWidth > 0 && media.videoHeight > 0) {
             const nextDims = { width: media.videoWidth, height: media.videoHeight }
-            writeVideoMemoryDimensions(registry, attachment.url, nextDims)
+            writeVideoMemoryDimensions(registry, canonicalUrl, nextDims)
             setDimensions(nextDims)
           }
           void rememberPreview(media)
@@ -533,7 +524,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       disabled={contextMenuDisabled}
       onOpen={() => {
         expandedRef.current = true
-        if (video && !video.getAttribute("src")) video.setAttribute("src", activeMediaSrc())
+        if (video && !video.getAttribute("src")) video.setAttribute("src", mediaSrc)
         setExpanded(true)
       }}
       onDownload={() => { void download.start() }}

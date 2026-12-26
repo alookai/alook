@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from "vitest"
+import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "../../src/constants/community"
+import {
+  computeMediaEdgeBucketExpiry, fetchR2MediaObject, matchesHttpIfNoneMatch, matchesHttpIfRangeEtag,
+  parseMediaByteRange, resolveEdgeInlineContentType, signMediaEdgeUrl, verifyMediaEdgePathname,
+} from "../../src/community/media-edge"
+
+const SECRET = "test-media-signing-secret-32-bytes-01"
+const SHA = "a".repeat(64)
+const FILE_KEY = `attachments/sha256/${SHA}`
+const THUMB_KEY = `attachment-thumbnails/sha256/${SHA}`
+const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
+  it("computes deterministic buckets, trims secret, and rejects all 3 non-canonical trailing-bit sig siblings", () => {
+    for (const [tier, now, exp] of [
+      ["dm", 900, 2700], ["dm", 1799, 2700], ["dm", 1800, 3600], ["private", 1800, 5400], ["public", 10800, 32400],
+    ] as const) expect(computeMediaEdgeBucketExpiry(tier, now)).toBe(exp)
+
+    const base = { channelId: "ch_1", attachmentId: "att_1", kind: "file" as const, r2Key: FILE_KEY, contentType: "video/mp4", size: 12345 }
+    const url = signMediaEdgeUrl({ ...base, tier: "private" }, ` ${SECRET}\n`, 2000)!
+    expect(url).toBe(signMediaEdgeUrl({ ...base, tier: "private" }, SECRET, 3599))
+    expect(verifyMediaEdgePathname(url, ` ${SECRET} `, 2500)).toEqual({
+      ok: true, kind: "file", r2Key: FILE_KEY, contentType: "video/mp4", size: 12345, remainingSec: 2900,
+    })
+    expect(verifyMediaEdgePathname(url, SECRET, 5400)).toEqual({ ok: false, status: 403, reason: "expired" })
+
+    const lastIdx = B64URL.indexOf(url.slice(-1))
+    const badSigs = [0, 1, 2, 3]
+      .filter((b) => b !== (lastIdx & 3))
+      .map((b) => [`${url.slice(0, -1)}${B64URL[(lastIdx & ~3) | b]}`, SECRET] as const)
+    for (const [path, sec] of [
+      ...badSigs, [url, "other-secret-that-is-long-enough"], [url.replace("/ch_1/", "/ch_2/"), SECRET],
+      [url.replace("/file/", "/thumb/"), SECRET], [`${url}A`, SECRET], ["/media/v1/not-valid", SECRET],
+    ] as const) expect(verifyMediaEdgePathname(path, sec, 2500)).toEqual({ ok: false, status: 403, reason: "invalid" })
+  })
+
+  it("enforces bidirectional key prefixes, safe MIMEs, fallback URLs, and RFC 9110 helpers", () => {
+    const mk = (kind: "file" | "thumb", r2Key: string, contentType: string) =>
+      signMediaEdgeUrl({ channelId: "c9", attachmentId: "a9", kind, r2Key, contentType, tier: "public" }, SECRET, 1000)
+    for (const [kind, r2Key, ct] of [
+      ["file", THUMB_KEY, "video/mp4"], ["thumb", FILE_KEY, "image/jpeg"], ["file", `docs/sha256/${SHA}`, "video/mp4"],
+      ["file", "attachments/ch-1/old.mp4", "video/mp4"], ["file", FILE_KEY, "text/html"],
+      ["file", FILE_KEY, "image/svg+xml"], ["file", FILE_KEY, "application/octet-stream"],
+    ] as const) expect(mk(kind, r2Key, ct)).toBeNull()
+    expect(resolveEdgeInlineContentType("clip.m4v", "application/octet-stream")).toBe("video/mp4")
+    expect(resolveEdgeInlineContentType("clip.mov", "")).toBe("video/quicktime")
+    expect(resolveEdgeInlineContentType("evil.html", "text/html")).toBeNull()
+
+    const fileUrl = mk("file", FILE_KEY, "video/mp4")!
+    const thumbUrl = mk("thumb", THUMB_KEY, "image/jpeg")!
+    expect(mediaEdgeFallbackUrl(fileUrl)).toBe("/api/community/channels/c9/attachments/a9")
+    expect(mediaEdgeFallbackUrl(thumbUrl)).toBe("/api/community/channels/c9/attachments/a9/thumbnail")
+    expect(mediaEdgeFallbackUrl("/api/community/channels/c9/attachments/a9")).toBeNull()
+    expect(canonicalMediaAttachmentUrl(fileUrl)).toBe("/api/community/channels/c9/attachments/a9")
+    expect(canonicalMediaAttachmentUrl(thumbUrl)).toBe("/api/community/channels/c9/attachments/a9")
+    expect(matchesHttpIfNoneMatch('W/"a"', '"a"')).toBe(true)
+    expect(matchesHttpIfNoneMatch("*", '"a"')).toBe(true)
+    expect(matchesHttpIfRangeEtag('W/"a"', '"a"')).toBe(false)
+    expect(parseMediaByteRange("bytes=0-9", 100)).toEqual({ offset: 0, length: 10, end: 9 })
+    expect(parseMediaByteRange("bytes=-10", 100)).toEqual({ offset: 90, length: 10, end: 99 })
+    expect(parseMediaByteRange("bytes=100-120", 100)).toBeNull()
+  })
+
+  it("fetchR2MediaObject uses onlyIf with invalid-ETag fallback, size<=0 head, If-Range, and preferHead", async () => {
+    const cancel = vi.fn(async () => undefined)
+    const get = vi.fn(async (_k: string, o?: { onlyIf?: Headers; range?: unknown }) => {
+      if (o?.onlyIf?.get("if-none-match") === '"e1"') return { size: 20, httpEtag: '"e1"' } as unknown as R2Object
+      if (o?.onlyIf?.get("if-none-match") === "bad") throw new TypeError("invalid etag")
+      return { size: 20, httpEtag: '"e1"', body: { cancel } } as unknown as R2ObjectBody
+    })
+    const head = vi.fn(async () => ({ size: 20, httpEtag: '"e1"' }) as unknown as R2Object)
+    const bucket = { get, head } as unknown as Pick<R2Bucket, "get" | "head">
+
+    expect(await fetchR2MediaObject(bucket, FILE_KEY, { ifNoneMatch: '"e1"' })).toEqual({ kind: "not-modified", etag: '"e1"' })
+    expect(await fetchR2MediaObject(bucket, FILE_KEY, { ifNoneMatch: "bad" })).toMatchObject({ kind: "ok", totalSize: 20 })
+    expect(await fetchR2MediaObject(bucket, FILE_KEY, { knownSize: 0, rangeHeader: "bytes=0-3" })).toMatchObject({
+      kind: "ok", activeRange: { offset: 0, length: 4, end: 3 }, totalSize: 20,
+    })
+    const invalidRange = await fetchR2MediaObject(bucket, FILE_KEY, { knownSize: 20, rangeHeader: "bytes=50-60" })
+    expect(invalidRange).toEqual({ kind: "range-invalid", totalSize: 20 })
+    const ifRangeFail = await fetchR2MediaObject(bucket, FILE_KEY, { knownSize: 20, rangeHeader: "bytes=0-3", ifRange: '"stale"' })
+    expect(ifRangeFail).toMatchObject({ kind: "ok", activeRange: null })
+    expect(cancel).toHaveBeenCalled()
+    get.mockClear()
+    head.mockClear()
+    expect(await fetchR2MediaObject(bucket, FILE_KEY, { isHead: true, preferHead: true })).toMatchObject({ kind: "ok" })
+    expect(head).toHaveBeenCalledTimes(1)
+    expect(get).not.toHaveBeenCalled()
+  })
+})

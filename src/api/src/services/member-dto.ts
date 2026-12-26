@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { isSystemMessageType } from "@alook/shared"
 import {
   groupAttachmentsWithUrls,
@@ -5,8 +6,8 @@ import {
   type CommunityMessageResource,
   type GroupableAttachmentRow,
 } from "@alook/shared/community-resources"
-import { signMediaEdgeUrl } from "@alook/shared/media-edge-token"
-import { resolveEdgeInlineContentType, type MediaEdgeTier } from "@alook/shared/media-edge-url"
+import { signMediaEdgeUrl, type MediaEdgeTier } from "@alook/shared/media-edge"
+import { resolveMediaContentType } from "./attachment-media"
 
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -112,43 +113,91 @@ export function projectMessageWireType(type: string | null | undefined): ApiMess
   return { type: "chat" }
 }
 
-export interface ApiMediaEdgeContext { secret: string; tier: MediaEdgeTier }
+export interface ApiMediaEdgeAccess {
+  surface?: "dm" | "group_dm" | "channel"
+  isPrivate?: boolean
+  channel?: {
+    type?: string | null
+    serverId?: string | null
+    isPrivate?: boolean | number | null
+  } | null
+}
 
-export function resolveMediaEdgeContext(
-  secret: string | undefined,
-  actor: { kind: "human" | "bot", isBot?: boolean },
-  access: {
-    surface?: "dm" | "group_dm" | "channel"
-    isPrivate?: boolean
-    channel?: { type?: string | null, serverId?: string | null, isPrivate?: boolean | number | null } | null
-  },
-): ApiMediaEdgeContext | undefined {
-  if (actor.kind !== "human" || actor.isBot || !secret?.trim()) return undefined
+const mediaEdgeStore = new AsyncLocalStorage<{
+  secret: string
+  tiers: Map<string, MediaEdgeTier>
+}>()
+
+export function resolveMediaEdgeTier(access: ApiMediaEdgeAccess): MediaEdgeTier {
   const type = access.channel?.type ?? null
-  const isDm = access.surface === "dm" || access.surface === "group_dm"
-    || type === "dm" || type === "group_dm" || !access.channel?.serverId
-  const isPublic = !isDm && access.isPrivate === false && !access.channel?.isPrivate
-  return { secret, tier: isDm ? "dm" : isPublic ? "public" : "private" }
+  const isDm =
+    access.surface === "dm"
+    || access.surface === "group_dm"
+    || type === "dm"
+    || type === "group_dm"
+    || !access.channel?.serverId
+  if (isDm) return "dm"
+  return access.isPrivate === false && !access.channel?.isPrivate ? "public" : "private"
+}
+
+export function runWithRequestMediaEdge<T>(
+  secret: string | undefined,
+  fn: () => T,
+  seed?: [channelId: string, access: ApiMediaEdgeAccess],
+): T {
+  const trimmed = secret?.trim()
+  if (!trimmed) return fn()
+  const tiers = new Map<string, MediaEdgeTier>(
+    seed ? [[seed[0], resolveMediaEdgeTier(seed[1])]] : [],
+  )
+  return mediaEdgeStore.run({ secret: trimmed, tiers }, fn)
+}
+
+export function recordMediaEdgeTier(channelId: string, access: ApiMediaEdgeAccess): void {
+  mediaEdgeStore.getStore()?.tiers.set(channelId, resolveMediaEdgeTier(access))
 }
 
 export function groupAttachments(
   attachments: GroupableAttachmentRow[],
-  mediaEdge?: ApiMediaEdgeContext,
 ): Record<string, CommunityMessageAttachment[]> {
   const grouped = groupAttachmentsWithUrls(attachments, attachmentUrl, attachmentThumbnailUrl)
-  if (!mediaEdge) return grouped
+  const store = mediaEdgeStore.getStore()
+  if (!store) return grouped
+  const fallbackTier: MediaEdgeTier =
+    store.tiers.size === 1 ? [...store.tiers.values()][0]! : "dm"
   const byId = new Map(attachments.map((row) => [`${row.messageId}:${row.id}`, row]))
   for (const [messageId, list] of Object.entries(grouped)) {
     for (const item of list) {
       const row = byId.get(`${messageId}:${item.id}`)
       if (!row || !item.url.startsWith("/api/community/channels/")) continue
-      const inlineCt = resolveEdgeInlineContentType(row.filename, row.contentType)
+      const inlineCt = resolveMediaContentType(row.filename, row.contentType)
       if (!inlineCt?.startsWith("video/")) continue
-      const base = { channelId: row.targetId, attachmentId: row.id, tier: mediaEdge.tier }
-      const signed = signMediaEdgeUrl({ ...base, kind: "file", r2Key: row.r2Key, contentType: inlineCt, size: row.size }, mediaEdge.secret)
+      const base = {
+        channelId: row.targetId,
+        attachmentId: row.id,
+        tier: store.tiers.get(row.targetId) ?? fallbackTier,
+      }
+      const signed = signMediaEdgeUrl(
+        {
+          ...base,
+          kind: "file",
+          r2Key: row.r2Key,
+          contentType: inlineCt,
+          size: row.size,
+        },
+        store.secret,
+      )
       if (signed) item.url = signed
       if (item.thumbnailUrl && row.thumbnailR2Key) {
-        const thumb = signMediaEdgeUrl({ ...base, kind: "thumb", r2Key: row.thumbnailR2Key, contentType: "image/jpeg" }, mediaEdge.secret)
+        const thumb = signMediaEdgeUrl(
+          {
+            ...base,
+            kind: "thumb",
+            r2Key: row.thumbnailR2Key,
+            contentType: "image/jpeg",
+          },
+          store.secret,
+        )
         if (thumb) item.thumbnailUrl = thumb
       }
     }

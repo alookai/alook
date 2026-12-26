@@ -1,10 +1,5 @@
 import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/shared"
-import {
-  matchesHttpIfNoneMatch,
-  matchesHttpIfRangeEtag,
-  normalizeMediaContentType,
-  parseMediaByteRange,
-} from "@alook/shared/media-edge-url"
+import { normalizeMediaContentType } from "@alook/shared/media-edge"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "./db"
 import type { ApiCommunityActor } from "../types"
@@ -24,10 +19,6 @@ const ISO_BMFF_VIDEO_EXT_MIMES: Readonly<Record<string, string>> = {
   m4v: "video/mp4",
   mov: "video/quicktime",
 }
-
-export const matchesIfNoneMatch = matchesHttpIfNoneMatch
-export const matchesIfRangeEtag = matchesHttpIfRangeEtag
-export const parseByteRange = parseMediaByteRange
 
 function filenameExtension(filename: string): string {
   const basename = filename.toLowerCase().split(/[\\/]/).pop() ?? ""

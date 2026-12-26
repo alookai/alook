@@ -17,6 +17,7 @@ import { createThreadForUser } from "./create-channels"
 import { guardDmOpen } from "./dm-guard"
 import type { ApiFanoutDeps } from "./fanout"
 import type { ApiMessageTarget } from "./message-create"
+import { recordMediaEdgeTier } from "./member-dto"
 import { requireMessageSurfaceAccess, type ApiMessageSurfaceAccess } from "./permissions"
 
 const LIVE_CHANNEL_TYPES = new Set(["text", "forum", "thread", "dm", "group_dm"])
@@ -360,42 +361,41 @@ export async function resolveMessageTarget(
     ...(resolved.canonicalRef ? { canonicalRef: resolved.canonicalRef } : {}),
   }
 
+  const okTarget = (value: ApiDoorTarget): ApiDoorResult<ApiDoorTarget> => {
+    recordMediaEdgeTier(value.target.channelId, value.access)
+    return { ok: true, value }
+  }
+
   if (ch.type === "dm") {
     if (intent === "communicate" && !resolved.canWrite) {
       return { ok: false, status: 403, error: "must be friends to send messages" }
     }
     const otherUserId = resolved.dmOtherUserId!
-    return {
-      ok: true,
-      value: {
-        target: { kind: "dm", channelId: ch.id, otherUserId },
-        isDm: true,
-        ...(resolved.dmPeerIsBot !== undefined ? { dmPeerIsBot: resolved.dmPeerIsBot } : {}),
-        access: {
-          surface: "dm",
-          dm: {
-            id: ch.id,
-            lastMessageAt: ch.lastMessageAt,
-            createdAt: ch.createdAt,
-            otherUserId,
-          },
-          channel: channelRow,
-          ...canSendField,
+    return okTarget({
+      target: { kind: "dm", channelId: ch.id, otherUserId },
+      isDm: true,
+      ...(resolved.dmPeerIsBot !== undefined ? { dmPeerIsBot: resolved.dmPeerIsBot } : {}),
+      access: {
+        surface: "dm",
+        dm: {
+          id: ch.id,
+          lastMessageAt: ch.lastMessageAt,
+          createdAt: ch.createdAt,
+          otherUserId,
         },
-        ...extraMeta,
+        channel: channelRow,
+        ...canSendField,
       },
-    }
+      ...extraMeta,
+    })
   }
   if (ch.type === "group_dm") {
-    return {
-      ok: true,
-      value: {
-        target: { kind: "group_dm", channelId: ch.id },
-        isDm: false,
-        access: { surface: "group_dm", channel: channelRow, ...canSendField },
-        ...extraMeta,
-      },
-    }
+    return okTarget({
+      target: { kind: "group_dm", channelId: ch.id },
+      isDm: false,
+      access: { surface: "group_dm", channel: channelRow, ...canSendField },
+      ...extraMeta,
+    })
   }
   if (!LIVE_CHANNEL_TYPES.has(ch.type)) {
     return { ok: false, status: 404, error: "channel not found" }
@@ -426,20 +426,17 @@ export async function resolveMessageTarget(
     : ch.type === "forum"
       ? { kind: "forum", channelId: ch.id, serverId: ch.serverId! }
       : { kind: "channel", channelId: ch.id, serverId: ch.serverId! }
-  return {
-    ok: true,
-    value: {
-      target,
-      isDm: false,
-      access: {
-        surface: "channel",
-        channel: channelRow,
-        isPrivate: resolved.caps.isPrivate,
-        ...(parentChannelRow ? { parentChannel: parentChannelRow } : {}),
-        ...canSendField,
-      },
-      ...extraMeta,
-      ...(archivedForumPost ? { archivedForumPost } : {}),
+  return okTarget({
+    target,
+    isDm: false,
+    access: {
+      surface: "channel",
+      channel: channelRow,
+      isPrivate: resolved.caps.isPrivate,
+      ...(parentChannelRow ? { parentChannel: parentChannelRow } : {}),
+      ...canSendField,
     },
-  }
+    ...extraMeta,
+    ...(archivedForumPost ? { archivedForumPost } : {}),
+  })
 }

@@ -4,7 +4,6 @@ import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityConversationEntry } from "../../services/conversation-entry"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { resolveMediaEdgeContext } from "../../services/member-dto"
 import { handleBotSend, handleHumanSend } from "../../services/message-send"
 import {
   communityMessagesReadFromPage,
@@ -129,7 +128,6 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
 
     const includeRefs = params.get("includeRefs") === "1"
-    const mediaEdge = resolveMediaEdgeContext(c.env.MEDIA_SIGNING_SECRET, actor, resolved.value.access)
 
     if (params.get("entry") === "1") {
       const boundary = params.get("newAfterSeq")
@@ -148,7 +146,6 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
         preferTail: params.get("window") === "tail",
         newAfterSeq,
         includeRefs,
-        mediaEdge,
       })
       if (!result.ok) {
         return Response.json(
@@ -166,7 +163,6 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       tag,
       contract: COMMUNITY_RESOURCE_CONTRACT_VERSION,
       includeRefs,
-      mediaEdge,
     })
     if (!result.ok) {
       return Response.json({ error: result.error, details: result.details }, { status: result.status })

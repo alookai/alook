@@ -19,7 +19,6 @@ import {
   fanOutToUsers,
 } from "../../services/fanout"
 import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
-import { resolveMediaEdgeContext } from "../../services/member-dto"
 import {
   readCommunityMessageProfiles,
   readCommunityMessageResource,
@@ -46,8 +45,6 @@ async function handleHumanGet(
   userId: string,
   messageId: string | undefined,
   contract: CommunityContract,
-  mediaSigningSecret?: string,
-  actor?: { kind: "human" | "bot", isBot?: boolean },
 ): Promise<Response> {
   if (!messageId || messageId === REF_PLACEHOLDER_ID) {
     return Response.json({ error: "missing message id" }, { status: 400 })
@@ -60,7 +57,6 @@ async function handleHumanGet(
   if (!auth.ok) return Response.json({ error: auth.error }, { status: auth.status })
   const messageServerId = auth.value.channel?.serverId ?? null
   const messageChannelType = auth.value.channel?.type ?? null
-  const mediaEdge = resolveMediaEdgeContext(mediaSigningSecret, actor ?? { kind: "human" }, auth.value)
 
   const profileScope = scopeForChannel(userId, {
     serverId: messageServerId,
@@ -76,7 +72,6 @@ async function handleHumanGet(
       serverId: messageServerId,
       channelType: messageChannelType,
       profileScope,
-      mediaEdge,
     },
   )
   const prefetchedById = new Map((prefetchedProfiles ?? []).map((p) => [p.id, p]))
@@ -168,9 +163,7 @@ export const messageItemRoutes = new Hono<AppEnv>()
     if (isAgentActor(actor)) {
       return handleBotResolve(db, actor.userId, new URL(c.req.url))
     }
-    return handleHumanGet(
-      db, actor.userId, c.req.param("id"), COMMUNITY_RESOURCE_CONTRACT_VERSION, c.env.MEDIA_SIGNING_SECRET, actor,
-    )
+    return handleHumanGet(db, actor.userId, c.req.param("id"), COMMUNITY_RESOURCE_CONTRACT_VERSION)
   })
   .delete("/:id", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!

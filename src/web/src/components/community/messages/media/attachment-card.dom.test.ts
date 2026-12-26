@@ -294,27 +294,17 @@ describe("AttachmentCard", () => {
   it("falls back once from expired /media/v1/* poster URL to canonical /api/.../thumbnail and stops on second error", () => {
     const signedThumb = "/media/v1/c/c1/a/v5/thumb/eyJrIjoiYXR0In0.c2ln"
     const videoFile = attachment({
-      name: "signed-poster.mp4",
-      url: "/media/v1/c/c1/a/v5/file/eyJrIjoiYXR0In0.c2ln",
-      contentType: "video/mp4",
-      thumbnailUrl: signedThumb,
-      width: 1280,
-      height: 720,
+      name: "signed-poster.mp4", url: "/media/v1/c/c1/a/v5/file/eyJrIjoiYXR0In0.c2ln",
+      contentType: "video/mp4", thumbnailUrl: signedThumb, width: 1280, height: 720,
     })
     let renderer: ReturnType<typeof render>
-    act(() => {
-      renderer = render(React.createElement(AttachmentCard, { attachment: videoFile }))
-    })
+    act(() => { renderer = render(React.createElement(AttachmentCard, { attachment: videoFile })) })
     const card = renderer!.getByTestId("community-media-block-signed-poster.mp4")
     const img1 = card.querySelector("img")!
     expect(img1.getAttribute("src")).toBe(signedThumb)
-
-    // First error falls back once to canonical /api/.../thumbnail
     act(() => { fireEvent.error(img1) })
     const img2 = card.querySelector("img")!
     expect(img2.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v5/thumbnail")
-
-    // Second error does not loop; hides broken img cleanly
     act(() => { fireEvent.error(img2) })
     expect(card.querySelector("img")).toBeNull()
   })

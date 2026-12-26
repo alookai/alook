@@ -38,8 +38,7 @@ const WEB_WORKER_RUNTIME_FILES = [
 
 const WEB_SHARED_RUNTIME = [
   ["@alook/shared/constants/community", "src/constants/community.ts"],
-  ["@alook/shared/media-edge-url", "src/community/media-edge-url.ts"],
-  ["@alook/shared/media-edge-token", "src/community/media-edge-token.ts"],
+  ["@alook/shared/media-edge", "src/community/media-edge.ts"],
 ] as const;
 
 function run(cmd: string, cwd: string) {

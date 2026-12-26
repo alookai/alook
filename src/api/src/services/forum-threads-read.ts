@@ -12,7 +12,6 @@ import {
   type CommunityThreadsRead,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import type { ApiMediaEdgeContext } from "./member-dto"
 import {
   loadApiMessageContext,
   mapMessageForApi,
@@ -213,7 +212,6 @@ export async function readCommunityThreadsResource(
   included?: ApiThreadsIncluded,
   page = { nextCursor: null as string | null, hasMore: false },
   contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
-  mediaEdge?: ApiMediaEdgeContext,
 ) {
   const parent = communityChannelResourceFromStorage(channel)
   const children = threads.map(communityChannelResourceFromStorage)
@@ -269,7 +267,6 @@ export async function readCommunityThreadsResource(
       replyTarget: { replyIds, channelIds: scopeIds },
       ...(initialAuthorIds.length > 0 ? { authorProfileIds: initialAuthorIds } : {}),
       serverId: parent.serverId ?? null,
-      mediaEdge,
     },
   )
   const messages = items.map((item) =>

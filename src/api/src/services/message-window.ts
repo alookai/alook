@@ -10,7 +10,6 @@ import {
   type ApiMessageReplyRow,
   type ApiResourceProfileReader,
 } from "./message-payload"
-import type { ApiMediaEdgeContext } from "./member-dto"
 import type { ApiDoorTarget } from "./resolve-ref"
 
 export interface ApiForumFeedCursor {
@@ -141,7 +140,6 @@ interface ApiEnrichMessageScope {
   isForum?: boolean
   contract?: CommunityContract
   prefetchedLatestSeq?: number
-  mediaEdge?: ApiMediaEdgeContext
 }
 
 interface ApiEnrichEntryOptions {
@@ -329,7 +327,6 @@ async function enrichMessages(
       () => Promise.resolve(batched.replyRows),
       {
         skipEmpty: true,
-        mediaEdge: scope.mediaEdge,
         prefetchedContext: {
           attachments: batched.attachments,
           reactionsByMessage: batched.reactionsByMessage,
@@ -355,7 +352,7 @@ async function enrichMessages(
                 { route: "community/messages:reply-enrichment" },
               )
             : Promise.resolve([]),
-        { skipEmpty: true, mediaEdge: scope.mediaEdge },
+        { skipEmpty: true },
       ),
       !isDm
         ? scope.isForum
@@ -521,7 +518,6 @@ export async function readCommunityMessageWindow(
     prefetchedAnchor?: { id: string; createdAt: string } | null
     hasPrefetchedAnchor?: boolean
     entryBatch?: ApiEnrichEntryOptions
-    mediaEdge?: ApiMediaEdgeContext
   },
 ): Promise<
   | {
@@ -551,7 +547,6 @@ export async function readCommunityMessageWindow(
     isForum: target.target.kind === "forum",
     contract,
     ...(target.prefetchedSeq !== undefined ? { prefetchedLatestSeq: target.prefetchedSeq } : {}),
-    mediaEdge: input.mediaEdge,
   }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 

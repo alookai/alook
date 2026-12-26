@@ -5,6 +5,7 @@ import {
   resolveOwnedBotActor,
 } from "../services/bot-auth"
 import { getPrimaryDb } from "../services/db"
+import { runWithRequestMediaEdge } from "../services/member-dto"
 import {
   API_SESSION_ACCOUNT_MISMATCH_HEADER,
   buildClearAuthCookies,
@@ -69,7 +70,14 @@ function accountMismatchResponse(): Response {
 
 async function runNextWithVary(c: Context<AppEnv>, next: Next, endAuthTiming?: (() => void) | null) {
   endAuthTiming?.()
-  await next()
+  const human = c.get("humanAuth")
+  const actor = c.get("actor")
+  const isRealHuman = Boolean((human && !human.user.isBot) || (actor?.kind === "human" && !actor.isBot))
+  if (isRealHuman) {
+    await runWithRequestMediaEdge(c.env.MEDIA_SIGNING_SECRET, () => next())
+  } else {
+    await next()
+  }
   const varied = varyPrivateResponseByCredentials(c.res)
   if (varied !== c.res) {
     c.res = undefined

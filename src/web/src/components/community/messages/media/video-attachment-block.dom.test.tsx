@@ -832,20 +832,20 @@ describe("video attachment", () => {
     expect(play).not.toHaveBeenCalled()
   })
 
-  it("syncs idle bucket rollover, falls back in-place on 403 without remounting, and keeps active playback pinned", async () => {
+  it("syncs idle rollover without detach, swaps 403 in-place, keeps active playback pinned, and ignores stale play reject", async () => {
     const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
     const errSpy = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
     const urlA = "/media/v1/c/c1/a/v-signed/file/eyJlIjoxMDAwfQ.sigA"
     const urlB = "/media/v1/c/c1/a/v-signed/file/eyJlIjoyMDAwfQ.sigB"
     const thumbA = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoxMDAwfQ.sigA"
     const thumbB = "/media/v1/c/c1/a/v-signed/thumb/eyJlIjoyMDAwfQ.sigB"
-
-    // 1) Idle urlA -> urlB syncs fresh bucket before Play; 403 swaps src IN-PLACE on the exact same <video> node!
     const view = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlA }} />)
     mounted.push(view)
-    view.rerender(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlB }} />)
     const sameVideo = view.container.querySelector("video")!
+    const removeAttrSpy = vi.spyOn(sameVideo, "removeAttribute")
+    view.rerender(<VideoAttachmentBlock attachment={{ ...attachment, name: "signed-clip.mp4", url: urlB }} />)
     expect(sameVideo.getAttribute("src")).toBe(urlB)
+    expect(removeAttrSpy).not.toHaveBeenCalledWith("src")
 
     play.mockRejectedValueOnce(new DOMException("403", "NotSupportedError"))
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Play video signed-clip.mp4" })))
@@ -854,28 +854,20 @@ describe("video attachment", () => {
     expect(play).toHaveBeenCalledTimes(2)
     expect(errSpy).not.toHaveBeenCalled()
     expect(trackSpy.mock.calls.filter(([e]) => e.outcome === "error")).toHaveLength(0)
-
-    // Second error on canonical URL surfaces UI error without looping or leaking signed URL
     await act(async () => { fireEvent.error(sameVideo) })
     expect(view.getByRole("alert")).toHaveTextContent("Couldn’t play this file")
-    expect(JSON.stringify(trackSpy.mock.calls)).not.toContain("/media/v1/")
-    expect(JSON.stringify(errSpy.mock.calls)).not.toContain("/media/v1/")
+    expect(JSON.stringify(trackSpy.mock.calls) + JSON.stringify(errSpy.mock.calls)).not.toContain("/media/v1/")
 
-    // 2) Active playback stays locked to urlA across bucket rollover + thumbnailUrl updates without detaching
-    const cardView = render(
-      <AttachmentCard attachment={{ ...attachment, name: "rollover.mp4", url: urlA, thumbnailUrl: thumbA, width: 1280, height: 720 }} />,
-    )
+    const baseCard = { ...attachment, name: "rollover.mp4", width: 1280, height: 720 }
+    const cardView = render(<AttachmentCard attachment={{ ...baseCard, url: urlA, thumbnailUrl: thumbA }} />)
     mounted.push(cardView)
     await act(async () => fireEvent.click(cardView.getByRole("button", { name: "Play video rollover.mp4" })))
     await waitFor(() => expect(cardView.container.querySelector("video")).not.toBeNull())
     const playingVideo = cardView.container.querySelector("video")!
-    cardView.rerender(
-      <AttachmentCard attachment={{ ...attachment, name: "rollover.mp4", url: urlB, thumbnailUrl: thumbB, width: 1280, height: 720 }} />,
-    )
+    cardView.rerender(<AttachmentCard attachment={{ ...baseCard, url: urlB, thumbnailUrl: thumbB }} />)
     expect(cardView.container.querySelector("video")).toBe(playingVideo)
     expect(playingVideo.getAttribute("src")).toBe(urlA)
 
-    // 3) onError firing BEFORE stale first play() promise rejects ignores stale rejection without error state
     let rejectFirstPlay!: (reason?: unknown) => void
     play.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectFirstPlay = reject }))
     const raceView = render(<VideoAttachmentBlock attachment={{ ...attachment, name: "race.mp4", url: urlA }} />)

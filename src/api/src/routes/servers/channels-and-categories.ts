@@ -2,7 +2,6 @@ import { BUSINESS_SCHEMA_VERSION, channelReorderRequestSchema, CommunityCategory
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
-import { resolveMediaEdgeContext } from "../../services/member-dto"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb } from "../../services/db"
 import { fanOutToServerMembers } from "../../services/fanout"
@@ -509,9 +508,6 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
         : visibleChannels
       let unreadIds: Set<string>
       let rawResources: Awaited<ReturnType<typeof readCommunityResourceBundle>>
-      const sidebarMediaEdge = resolveMediaEdgeContext(
-        c.env.MEDIA_SIGNING_SECRET, actor, { surface: "channel", channel: { serverId } },
-      )
       if (
         canSidebarBatch
         && typeof queries.communityBatchSidebarReads?.batchReadSidebarHydration === "function"
@@ -523,7 +519,6 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
           serverIds: [serverId],
           prefetchedChannels,
           allowMissingMessages: true,
-          mediaEdge: sidebarMediaEdge,
           sidebarHydration: {
             serverId,
             threadIds,
@@ -541,7 +536,6 @@ export const serverChannelsAndCategoriesRoutes = new Hono<AppEnv>()
             serverIds: [serverId],
             prefetchedChannels,
             allowMissingMessages: true,
-            mediaEdge: sidebarMediaEdge,
           }),
           withD1Retry(
             () =>

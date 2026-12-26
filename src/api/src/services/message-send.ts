@@ -29,7 +29,6 @@ import {
   resolvePrefetchedLocalWakes,
   scheduleDeferredBroadcast,
 } from "./message-dispatcher"
-import { resolveMediaEdgeContext } from "./member-dto"
 import {
   mapPostedMessageForApi,
   readCommunityMessageProfiles,
@@ -188,7 +187,6 @@ export async function handleHumanSend(
   }
 
   const target = resolved.value.target
-  const mediaEdge = resolveMediaEdgeContext(env.MEDIA_SIGNING_SECRET, { kind: "human" }, resolved.value.access)
   if (clientNonce?.startsWith("srv:")) {
     const rateLimited = await ensureRateLimitAllowed()
     if (rateLimited) return rateLimited
@@ -327,7 +325,6 @@ export async function handleHumanSend(
     const [mapped, localWakes, replyMapped, replyLocalWakes] = await Promise.all([
       mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract, {
         hasAttachments: created.deduped === true,
-        mediaEdge,
       }),
       created.deduped
         ? Promise.resolve(undefined)
@@ -345,7 +342,7 @@ export async function handleHumanSend(
             created.thread.id,
             { ...replyResult.row, clientNonce: replyNonce },
             contract,
-            { hasAttachments: replyResult.deduped === true || replyAttachmentIds.length > 0, mediaEdge },
+            { hasAttachments: replyResult.deduped === true || replyAttachmentIds.length > 0 },
           )
         : Promise.resolve(undefined),
       replyResult && !replyResult.deduped
@@ -458,7 +455,6 @@ export async function handleHumanSend(
           target.channelId,
           { ...replay.row, clientNonce },
           contract,
-          { mediaEdge },
         )),
         deduped: true,
       },
@@ -539,7 +535,6 @@ export async function handleHumanSend(
     mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
       hasAttachments: result.deduped === true || attachmentIds.length > 0,
       profileScope: confirmationProfileScope,
-      mediaEdge,
     }),
     result.deduped
       ? Promise.resolve(undefined)
@@ -608,10 +603,6 @@ export async function sendHumanForwardedMessage(
     serverId: "serverId" in params.target ? params.target.serverId : null,
     type: params.target.kind,
   })
-  const forwardMediaEdge = resolveMediaEdgeContext(deps.env.MEDIA_SIGNING_SECRET, { kind: "human" }, {
-    surface: params.target.kind === "dm" ? "dm" : "channel",
-    channel: { type: params.target.kind, serverId: "serverId" in params.target ? params.target.serverId : null },
-  })
   const mapped = await mapPostedMessageForApi(
     deps.db,
     params.target.channelId,
@@ -620,7 +611,6 @@ export async function sendHumanForwardedMessage(
     {
       hasAttachments: created.deduped === true || (params.attachmentIds?.length ?? 0) > 0,
       profileScope: forwardProfileScope,
-      mediaEdge: forwardMediaEdge,
     },
   )
   const { prefetchedProfiles: _ignoredForwardProfiles, ...mappedRest } = mapped as typeof mapped & {

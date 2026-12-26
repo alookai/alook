@@ -1,4 +1,4 @@
-import { canonicalMediaAttachmentUrl } from "@alook/shared/media-edge-url"
+import { canonicalMediaAttachmentUrl } from "@alook/shared/constants/community"
 import { promisifyRequest } from "idb-keyval"
 import {
   channelFenceKey,

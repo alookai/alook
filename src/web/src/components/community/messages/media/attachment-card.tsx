@@ -1,6 +1,6 @@
 "use client"
 
-import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/media-edge-url"
+import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
@@ -66,17 +66,17 @@ const VIDEO_FRAME_CLASS =
 function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: FileAttachment; contextMenuDisabled?: boolean }) {
   const [intent, setIntent] = useState<{ mode: "play" | "expand"; clickedAt: number } | null>(null)
   const [mountedAt] = useState(analyticsNowMs)
-  const [failedPosterUrl, setFailedPosterUrl] = useState<string | null>(null)
-  const [posterFallbackFor, setPosterFallbackFor] = useState<string | null>(null)
+  const [posterStep, setPosterStep] = useState<{ raw: string; step: "fallback" | "failed" } | null>(null)
   const reportedRef = useRef(false)
   const hoverCapable = useHoverCapable()
-  const downloadUrl = mediaEdgeFallbackUrl(attachment.url)
-  const downloadAttachment = downloadUrl ? { ...attachment, url: downloadUrl } : attachment
+  const canonicalUrl = canonicalMediaAttachmentUrl(attachment.url)
+  const downloadAttachment = canonicalUrl !== attachment.url ? { ...attachment, url: canonicalUrl } : attachment
   const download = useFileDownload(downloadAttachment)
   const rawPosterUrl = attachment.thumbnailUrl?.trim() || undefined
   const fallbackPosterUrl = mediaEdgeFallbackUrl(rawPosterUrl)
-  const posterUrl = rawPosterUrl && posterFallbackFor === rawPosterUrl && fallbackPosterUrl ? fallbackPosterUrl : rawPosterUrl
-  const posterFailed = Boolean(posterUrl && failedPosterUrl === posterUrl)
+  const step = rawPosterUrl && posterStep?.raw === rawPosterUrl ? posterStep.step : null
+  const posterUrl = step === "fallback" && fallbackPosterUrl ? fallbackPosterUrl : rawPosterUrl
+  const posterFailed = step === "failed"
   const preload = () => { if (!isDataSaverEnabled()) void videoAttachmentLazy.preload().catch(() => undefined) }
   const renderFrame = (body: ReactNode, extra?: string, posterCard?: boolean) => (
     <article
@@ -108,11 +108,11 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
           <img src={posterUrl} alt={attachment.name} loading="lazy" decoding="async" className="alook-video-element"
             onLoad={(event) => reportPoster(true, event.currentTarget.currentSrc)}
             onError={() => {
-              if (rawPosterUrl && fallbackPosterUrl && posterFallbackFor !== rawPosterUrl) {
-                setPosterFallbackFor(rawPosterUrl)
+              if (rawPosterUrl && fallbackPosterUrl && step !== "fallback") {
+                setPosterStep({ raw: rawPosterUrl, step: "fallback" })
                 return
               }
-              setFailedPosterUrl(posterUrl ?? null)
+              if (rawPosterUrl) setPosterStep({ raw: rawPosterUrl, step: "failed" })
               reportPoster(false)
             }} />
         )}
@@ -143,7 +143,7 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
     : attachment
   return (
     <LazyVideoAttachmentBlock
-      key={canonicalMediaAttachmentUrl(attachment.url)} attachment={activeAttachment} contextMenuDisabled={contextMenuDisabled}
+      key={canonicalUrl} attachment={activeAttachment} contextMenuDisabled={contextMenuDisabled}
       autoPlay={intent?.mode === "play"} initialExpanded={intent?.mode === "expand"}
       playStartMs={intent?.mode === "play" ? intent.clickedAt : undefined}
       loadControl={{

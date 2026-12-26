@@ -6,7 +6,6 @@ import {
   type CommunityReadStateSnapshot, type CommunityResourceBundle,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import type { ApiMediaEdgeContext } from "./member-dto"
 import { serverIconUrl } from "./list-channels"
 import {
   loadApiMessageContext,
@@ -37,7 +36,6 @@ export async function hydrateAttentionResources(
       source: string
     }>
     readState?: CommunityReadStateSnapshot
-    mediaEdge?: ApiMediaEdgeContext
   },
 ): Promise<AccountAttentionSnapshot> {
   const liveIncluded = {
@@ -59,7 +57,6 @@ export async function hydrateAttentionResources(
     messageIds: liveIncluded.messages.map((row) => row.id),
     serverIds: liveIncluded.servers.map((row) => row.id),
     includeCategories,
-    mediaEdge: opts?.mediaEdge,
     ...(prefetchedChannels ? { prefetchedChannels } : {}),
     ...(opts?.prefetchedMessages ? { prefetchedMessages: opts.prefetchedMessages } : {}),
     ...(opts?.preloadedViewerServerIds
@@ -110,7 +107,6 @@ export async function readCommunityResourceBundle(
     }
     allowMissingMessages?: boolean
     alwaysHideNonFriendBots?: boolean
-    mediaEdge?: ApiMediaEdgeContext
   },
 ): Promise<CommunityResourceBundle> {
   const channelIds = new Set(input.channelIds)
@@ -367,7 +363,6 @@ export async function readCommunityResourceBundle(
           {
             skipEmpty: true,
             rootMessages: messageRows,
-            mediaEdge: input.mediaEdge,
             ...(prefetchedContext
               ? { prefetchedContext }
               : { replyTarget: { replyIds: messageReplyIds, channelIds: allowedIds } }),

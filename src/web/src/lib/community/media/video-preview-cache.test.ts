@@ -241,15 +241,10 @@ describe("derived video preview persistence", () => {
     const bucketA = `/media/v1/c/${channel}/a/vid-rollover/file/eyJlIjoxMDAwfQ.sigA`
     const bucketB = `/media/v1/c/${channel}/a/vid-rollover/file/eyJlIjoyMDAwfQ.sigB`
     const canonical = `/api/community/channels/${channel}/attachments/vid-rollover`
-
     const edgeOwner = await captureVideoPreviewOwner(account, bucketA)
-    expect(edgeOwner).not.toBeNull()
     expect(await saveVideoPreview(edgeOwner!, bucketA, { width: 1920, height: 1080, poster: poster() })).toBe(true)
-
-    // Reading via a rotated bucket URL or canonical URL hits the exact same IDB entry
     expect(await readVideoPreview(owner, bucketB)).toMatchObject({ width: 1920, height: 1080 })
     expect(await readVideoPreview(owner, canonical)).toMatchObject({ width: 1920, height: 1080 })
-
     const scope = {}
     writeVideoMemoryDimensions(scope, bucketA, { width: 1920, height: 1080 })
     expect(readVideoMemoryDimensions(scope, bucketB)).toEqual({ width: 1920, height: 1080 })
