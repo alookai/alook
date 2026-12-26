@@ -21,11 +21,19 @@ type DeletedLocalMachineCleanupOutcome =
   | "unsupported"
   | "error"
 
+export type LocalDaemonBusyReason =
+  | "pair_in_flight"
+  | "coarse_lock"
+  | "launch_lock"
+  | "replace_lock"
+  | "pid_unknown"
+
 export type LocalDaemonMachine = {
   machineId: string
   ownerUserId: string | null
   running: boolean
   busy: boolean
+  busyReason?: LocalDaemonBusyReason | null
   hasLaunchRecord: boolean
   installSource?: "external" | "managed" | null
 }
@@ -142,6 +150,19 @@ function normalizeInstallSource(raw: unknown): "external" | "managed" | null {
   return null
 }
 
+function normalizeBusyReason(raw: unknown): LocalDaemonBusyReason | null {
+  if (
+    raw === "pair_in_flight"
+    || raw === "coarse_lock"
+    || raw === "launch_lock"
+    || raw === "replace_lock"
+    || raw === "pid_unknown"
+  ) {
+    return raw
+  }
+  return null
+}
+
 function normalizeLocalMachine(raw: unknown): LocalDaemonMachine | null {
   if (!raw || typeof raw !== "object") return null
   const r = raw as Record<string, unknown>
@@ -149,11 +170,13 @@ function normalizeLocalMachine(raw: unknown): LocalDaemonMachine | null {
   if (!machineId) return null
   const ownerUserId = typeof r.ownerUserId === "string" && r.ownerUserId.trim() ? r.ownerUserId.trim() : null
   const installSource = normalizeInstallSource(r.installSource)
+  const busyReason = normalizeBusyReason(r.busyReason)
   return {
     machineId,
     ownerUserId,
     running: r.running === true,
     busy: r.busy === true,
+    ...(busyReason ? { busyReason } : {}),
     hasLaunchRecord: r.hasLaunchRecord === true,
     ...(installSource ? { installSource } : {}),
   }
@@ -166,6 +189,7 @@ function localMachinesEqual(a: readonly LocalDaemonMachine[], b: readonly LocalD
       && item.ownerUserId === other.ownerUserId
       && item.running === other.running
       && item.busy === other.busy
+      && (item.busyReason ?? null) === (other.busyReason ?? null)
       && item.hasLaunchRecord === other.hasLaunchRecord
       && (item.installSource ?? null) === (other.installSource ?? null)
   })
