@@ -129,15 +129,14 @@ describe("handleMediaEdgeRequest", () => {
     await Promise.all(tasks.splice(0))
   })
 
-  it("dedupes 206 background fills, validates 206 PoP hits, and serves HEAD/304/416 cleanly", async () => {
-    const { bucket, head, arrayBufferSpy } = createMockR2({
+  it("dedupes concurrent 206 background cache fills without buffering in RAM", async () => {
+    const { bucket, arrayBufferSpy } = createMockR2({
       [FILE_KEY]: { bytes: PAYLOAD, etag: '"v1"' },
     })
-    const match = vi.fn(async () => undefined as Response | undefined)
     const put = vi.fn(async (_k: RequestInfo | URL, res: Response) => {
       await res.body?.cancel()
     })
-    const cache = { match, put, delete: vi.fn() } as unknown as Cache
+    const cache = { match: vi.fn(async () => undefined), put, delete: vi.fn() } as unknown as Cache
     const tasks: Promise<unknown>[] = []
     const call = (p: string, init?: RequestInit) =>
       handleMediaEdgeRequest(
@@ -159,7 +158,23 @@ describe("handleMediaEdgeRequest", () => {
     await Promise.all(tasks.splice(0))
     expect(put).toHaveBeenCalledTimes(1)
     expect(arrayBufferSpy).not.toHaveBeenCalled()
+  })
 
+  it("serves 304/416/HEAD cleanly and falls through on malformed 206 PoP cache entries", async () => {
+    const { bucket, head } = createMockR2({
+      [FILE_KEY]: { bytes: PAYLOAD, etag: '"v1"' },
+    })
+    const match = vi.fn(async () => undefined as Response | undefined)
+    const cache = { match, put: vi.fn(), delete: vi.fn() } as unknown as Cache
+    const call = (p: string, init?: RequestInit) =>
+      handleMediaEdgeRequest(
+        new Request(`https://alook.ai${p}`, init),
+        { COMMUNITY_MEDIA: bucket, MEDIA_SIGNING_SECRET: SECRET },
+        undefined,
+        { cache, nowSec: () => 11_000 },
+      )
+
+    const fileUrl = sign()
     const statusCases: Array<[RequestInit, number]> = [
       [{ headers: { "If-None-Match": '"v1"' } }, 304],
       [{ headers: { Range: "bytes=500-600" } }, 416],
@@ -171,7 +186,6 @@ describe("handleMediaEdgeRequest", () => {
     }
     expect(head).toHaveBeenCalledTimes(1)
 
-    // Malformed 206 PoP cache hit without Content-Range falls through to R2
     match.mockResolvedValueOnce(new Response(streamOf(PAYLOAD.slice(0, 5)), { status: 206 }))
     const badHit = await call(fileUrl, { headers: { Range: "bytes=0-4" } })
     expect(badHit.headers.get("Server-Timing")).toBe("edge-cache;desc=miss")

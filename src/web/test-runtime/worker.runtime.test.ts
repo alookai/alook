@@ -109,17 +109,23 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(postRes.headers.get("Allow")).toBe("GET, HEAD")
   })
 
-  it("serves /media/v1/* via same-zone 7d PoP cache HIT, handles size=0 Range, and blocks /__media-edge-cache/", async () => {
+  it("blocks direct external requests to /__media-edge-cache paths with 404 no-store", async () => {
     const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
     const r2Key = `attachments/sha256/${"c".repeat(64)}`
-    const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
-    await runtimeEnv.COMMUNITY_MEDIA!.put(r2Key, bytes, { httpMetadata: { contentType: "video/mp4" } })
     const cacheUrl = `https://alook.ai/__media-edge-cache/v1/${mediaEdgeCacheNamespace(secret)}/${r2Key}`
     for (const blockedUrl of ["https://alook.ai/__media-edge-cache", cacheUrl]) {
       const blocked = await worker.fetch(new Request(blockedUrl))
       expect(blocked.status).toBe(404)
       expect(blocked.headers.get("Cache-Control")).toBe("no-store")
     }
+  })
+
+  it("serves /media/v1/* via same-zone 7d PoP cache HIT for 206 Range, HEAD, 304, and If-Range", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const r2Key = `attachments/sha256/${"c".repeat(64)}`
+    const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
+    await runtimeEnv.COMMUNITY_MEDIA!.put(r2Key, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const cacheUrl = `https://alook.ai/__media-edge-cache/v1/${mediaEdgeCacheNamespace(secret)}/${r2Key}`
 
     const nowSec = Math.floor(Date.now() / 1000)
     const fetchEdge = (p: string, init?: RequestInit) => worker.fetch(new Request(`https://alook.ai${p}`, init))
@@ -155,9 +161,15 @@ describe("Web thin edge Worker workerd runtime", () => {
       expect(res.headers.get("Content-Range")).toBe(expectedRange)
       expect((await res.arrayBuffer()).byteLength).toBe(expectedLen)
     }
+  })
 
+  it("resolves size=0 Range via R2.head() and rejects tampered 403 and non-GET 405 on /media/v1/*", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
     const zeroKey = `attachments/sha256/${"d".repeat(64)}`
+    const bytes = new Uint8Array(Array.from({ length: 64 }, (_, i) => i))
     await runtimeEnv.COMMUNITY_MEDIA!.put(zeroKey, bytes, { httpMetadata: { contentType: "video/mp4" } })
+    const nowSec = Math.floor(Date.now() / 1000)
+    const fetchEdge = (p: string, init?: RequestInit) => worker.fetch(new Request(`https://alook.ai${p}`, init))
     const zeroSigned = signMediaEdgeUrl(
       {
         channelId: "ch-rt",
@@ -176,10 +188,10 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(zeroRange.headers.get("Content-Range")).toBe("bytes 0-7/64")
     await zeroRange.body?.cancel()
 
-    const tampered = `${signedPath.slice(0, -10)}${signedPath.at(-10) === "A" ? "B" : "A"}${signedPath.slice(-9)}`
+    const tampered = `${zeroSigned.slice(0, -10)}${zeroSigned.at(-10) === "A" ? "B" : "A"}${zeroSigned.slice(-9)}`
     const forbidden = await fetchEdge(tampered)
     expect(forbidden.status).toBe(403)
     expect(forbidden.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
-    expect((await fetchEdge(signedPath, { method: "POST" })).status).toBe(405)
+    expect((await fetchEdge(zeroSigned, { method: "POST" })).status).toBe(405)
   })
 })

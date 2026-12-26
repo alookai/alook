@@ -37,8 +37,23 @@ describe("member-dto media edge ALS signing", () => {
     const rows = [
       { ...base, id: "att-dup", messageId: "m1", targetId: "ch-1" },
       { ...base, id: "att-dup", messageId: "m2", targetId: "ch-2" },
-      { ...base, id: "att-legacy", messageId: "m1", targetId: "ch-1", r2Key: "attachments/ch-1/old.mp4", thumbnailR2Key: null },
-      { ...base, id: "att-img", messageId: "m1", targetId: "ch-1", filename: "p.jpg", contentType: "image/jpeg", thumbnailR2Key: null },
+      {
+        ...base,
+        id: "att-legacy",
+        messageId: "m1",
+        targetId: "ch-1",
+        r2Key: "attachments/ch-1/old.mp4",
+        thumbnailR2Key: null,
+      },
+      {
+        ...base,
+        id: "att-img",
+        messageId: "m1",
+        targetId: "ch-1",
+        filename: "p.jpg",
+        contentType: "image/jpeg",
+        thumbnailR2Key: null,
+      },
     ]
     expect(groupAttachments(rows).m1?.[0]?.url).toBe("/api/community/channels/ch-1/attachments/att-dup")
 

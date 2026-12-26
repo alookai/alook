@@ -219,16 +219,8 @@ const MEDIA_EDGE_PATH_RE =
   /^\/media\/v1\/c\/([A-Za-z0-9_-]{1,64})\/a\/([A-Za-z0-9_-]{1,64})\/(file|thumb)\/([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/
 
 export function parseMediaEdgePath(input: string | null | undefined) {
-  if (!input?.includes(MEDIA_EDGE_PATH_PREFIX)) return null
-  let pathname = input
-  if (!input.startsWith("/")) {
-    try {
-      pathname = new URL(input).pathname
-    } catch {
-      return null
-    }
-  }
-  const m = MEDIA_EDGE_PATH_RE.exec(pathname)
+  if (!input?.startsWith(MEDIA_EDGE_PATH_PREFIX)) return null
+  const m = MEDIA_EDGE_PATH_RE.exec(input)
   if (!m) return null
   return {
     channelId: m[1]!,

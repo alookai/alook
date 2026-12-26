@@ -16,7 +16,6 @@ const SIG_B64_LEN = 43
 const ID_SEGMENT_RE = /^[A-Za-z0-9_-]{1,64}$/
 const MEDIA_EDGE_FILE_KEY_RE = /^attachments\/sha256\/[a-f0-9]{64}$/
 const MEDIA_EDGE_THUMB_KEY_RE = /^attachment-thumbnails\/sha256\/[a-f0-9]{64}$/
-const PATH_ROOT = MEDIA_EDGE_PATH_PREFIX.slice(0, -1)
 
 export type MediaEdgeTier = "dm" | "private" | "public"
 
@@ -144,7 +143,7 @@ export function signMediaEdgeUrl(
   }
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
   const sigB64 = hmacDigestB64(secret, input.channelId, input.attachmentId, input.kind, payloadB64)
-  return [PATH_ROOT, "c", input.channelId, "a", input.attachmentId, input.kind, `${payloadB64}.${sigB64}`].join("/")
+  return `${MEDIA_EDGE_PATH_PREFIX}${["c", input.channelId, "a", input.attachmentId, input.kind, `${payloadB64}.${sigB64}`].join("/")}`
 }
 
 export function verifyMediaEdgePathname(
@@ -248,7 +247,7 @@ export interface FetchR2MediaOpts {
 export type FetchR2MediaResult =
   | { kind: "missing" }
   | { kind: "range-invalid"; totalSize: number }
-  | { kind: "not-modified"; etag: string | null }
+  | { kind: "not-modified"; etag: string | null; contentType: string | null }
   | {
       kind: "ok"
       obj: R2Object | R2ObjectBody
@@ -263,7 +262,7 @@ function isInvalidEtagError(error: unknown): boolean {
 }
 
 export async function fetchR2MediaObject(
-  bucket: Pick<R2Bucket, "get" | "head">,
+  bucket: Pick<R2Bucket, "get"> & Partial<Pick<R2Bucket, "head">>,
   r2Key: string,
   opts: FetchR2MediaOpts = {},
 ): Promise<FetchR2MediaResult> {
@@ -273,7 +272,7 @@ export async function fetchR2MediaObject(
   let knownSize = opts.knownSize ?? null
   let headObj: R2Object | null = null
   if (effectiveRange && (knownSize === null || !Number.isSafeInteger(knownSize) || knownSize <= 0)) {
-    headObj = await bucket.head(r2Key)
+    headObj = (await bucket.head?.(r2Key)) ?? null
     if (!headObj) return { kind: "missing" }
     knownSize = headObj.size
   }
@@ -284,7 +283,7 @@ export async function fetchR2MediaObject(
   let obj: R2Object | R2ObjectBody | null
   let conditionalApplied = false
   if (opts.isHead && opts.preferHead) {
-    obj = headObj ?? (await bucket.head(r2Key))
+    obj = headObj ?? (await bucket.head?.(r2Key)) ?? null
   } else if (parsedRange) {
     obj = await bucket.get(r2Key, { range: { offset: parsedRange.offset, length: parsedRange.length } })
   } else if (opts.ifNoneMatch) {
@@ -303,8 +302,8 @@ export async function fetchR2MediaObject(
   let etag = obj.httpEtag ?? null
   const body = "body" in obj ? obj.body : null
   if (opts.ifNoneMatch && ((conditionalApplied && !body) || matchesHttpIfNoneMatch(opts.ifNoneMatch, etag))) {
-    await body?.cancel().catch(() => undefined)
-    return { kind: "not-modified", etag }
+    await body?.cancel?.().catch(() => undefined)
+    return { kind: "not-modified", etag, contentType: obj.httpMetadata?.contentType ?? null }
   }
   if (!opts.isHead && !body) return { kind: "missing" }
 
@@ -312,14 +311,14 @@ export async function fetchR2MediaObject(
   if (parsedRange && ifRange && !matchesHttpIfRangeEtag(ifRange, etag)) {
     activeRange = null
     if (!opts.isHead) {
-      await body?.cancel().catch(() => undefined)
+      await body?.cancel?.().catch(() => undefined)
       obj = await bucket.get(r2Key)
       if (!obj) return { kind: "missing" }
       etag = obj.httpEtag ?? null
     }
   }
   if (opts.isHead && "body" in obj) {
-    await obj.body?.cancel().catch(() => undefined)
+    await obj.body?.cancel?.().catch(() => undefined)
   }
   return { kind: "ok", obj, etag, activeRange, totalSize: knownSize && knownSize > 0 ? knownSize : obj.size }
 }

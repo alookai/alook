@@ -3,6 +3,7 @@ import { createLogger } from "@alook/shared/logger"
 import {
   fetchR2MediaObject,
   normalizeMediaContentType,
+  resolveMediaContentType,
   SAFE_THUMBNAIL_MEDIA_EDGE_TYPES,
   type ParsedMediaByteRange,
 } from "@alook/shared/media-edge"
@@ -17,7 +18,6 @@ import {
   createAbortableStream,
   isInlineAttachmentContentType,
   isStoredMediaAttachment,
-  resolveMediaContentType,
 } from "../services/attachment-media"
 import { ATTACHMENT_REUPLOAD_HINT } from "../services/attachment-upload"
 import { contentDisposition, encodeRfc5987 } from "@alook/shared/content-disposition"

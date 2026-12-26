@@ -16,6 +16,21 @@ const FILE_KEY = `attachments/sha256/${SHA}`
 const THUMB_KEY = `attachment-thumbnails/sha256/${SHA}`
 const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
+function createR2Mock() {
+  const cancel = vi.fn(async () => undefined)
+  const get = vi.fn(async (_k: string, o?: { onlyIf?: Headers; range?: unknown }) => {
+    if (o?.onlyIf?.get("if-none-match") === '"e1"') {
+      return { size: 20, httpEtag: '"e1"', httpMetadata: { contentType: "image/webp" } } as unknown as R2Object
+    }
+    if (o?.onlyIf?.get("if-none-match") === "bad") {
+      throw new TypeError("invalid etag")
+    }
+    return { size: 20, httpEtag: '"e1"', body: { cancel } } as unknown as R2ObjectBody
+  })
+  const head = vi.fn(async () => ({ size: 20, httpEtag: '"e1"' }) as unknown as R2Object)
+  return { bucket: { get, head } as unknown as Pick<R2Bucket, "get" | "head">, get, head, cancel }
+}
+
 describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
   it("computes deterministic bucket expiries and trims secret whitespace", () => {
     const cases = [
@@ -92,7 +107,7 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
     }
   })
 
-  it("enforces bidirectional key prefixes, strict file/thumb MIMEs, fallback URLs, and RFC 9110 helpers", () => {
+  it("enforces key prefixes, file/thumb MIMEs, relative-only URL canonicalization, and RFC 9110 helpers", () => {
     const mk = (kind: "file" | "thumb", r2Key: string, contentType: string) =>
       signMediaEdgeUrl(
         { channelId: "c9", attachmentId: "a9", kind, r2Key, contentType, tier: "public" },
@@ -116,11 +131,14 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
 
     const fileUrl = mk("file", FILE_KEY, "video/mp4")!
     const thumbUrl = mk("thumb", THUMB_KEY, "image/jpeg")!
+    const crossOriginUrl = "https://evil.example/media/v1/c/c1/a/att1/file/cat.png"
     expect(mediaEdgeFallbackUrl(fileUrl)).toBe("/api/community/channels/c9/attachments/a9")
     expect(mediaEdgeFallbackUrl(thumbUrl)).toBe("/api/community/channels/c9/attachments/a9/thumbnail")
     expect(mediaEdgeFallbackUrl("/api/community/channels/c9/attachments/a9")).toBeNull()
+    expect(mediaEdgeFallbackUrl(crossOriginUrl)).toBeNull()
     expect(canonicalMediaAttachmentUrl(fileUrl)).toBe("/api/community/channels/c9/attachments/a9")
     expect(canonicalMediaAttachmentUrl(thumbUrl)).toBe("/api/community/channels/c9/attachments/a9")
+    expect(canonicalMediaAttachmentUrl(crossOriginUrl)).toBe(crossOriginUrl)
 
     expect(matchesHttpIfNoneMatch('W/"a"', '"a"')).toBe(true)
     expect(matchesHttpIfNoneMatch("*", '"a"')).toBe(true)
@@ -130,30 +148,22 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
     expect(parseMediaByteRange("bytes=100-120", 100)).toBeNull()
   })
 
-  it("fetchR2MediaObject handles onlyIf, invalid-ETag fallback, size<=0 head, weak If-Range, and HEAD", async () => {
-    const cancel = vi.fn(async () => undefined)
-    const get = vi.fn(async (_k: string, o?: { onlyIf?: Headers; range?: unknown }) => {
-      if (o?.onlyIf?.get("if-none-match") === '"e1"') {
-        return { size: 20, httpEtag: '"e1"' } as unknown as R2Object
-      }
-      if (o?.onlyIf?.get("if-none-match") === "bad") {
-        throw new TypeError("invalid etag")
-      }
-      return { size: 20, httpEtag: '"e1"', body: { cancel } } as unknown as R2ObjectBody
-    })
-    const head = vi.fn(async () => ({ size: 20, httpEtag: '"e1"' }) as unknown as R2Object)
-    const bucket = { get, head } as unknown as Pick<R2Bucket, "get" | "head">
-
+  it("fetchR2MediaObject handles conditional onlyIf with contentType and invalid-ETag fallback", async () => {
+    const { bucket } = createR2Mock()
     expect(await fetchR2MediaObject(bucket, FILE_KEY, { ifNoneMatch: '"e1"' })).toEqual({
       kind: "not-modified",
       etag: '"e1"',
+      contentType: "image/webp",
     })
     expect(await fetchR2MediaObject(bucket, FILE_KEY, { ifNoneMatch: "bad" })).toMatchObject({
       kind: "ok",
       totalSize: 20,
     })
+  })
 
-    // Weak If-Range on size=0 skips pointless R2.head() and fetches full object directly
+  it("fetchR2MediaObject handles size<=0 Range, weak/mismatched If-Range, 416, and HEAD without extra RPCs", async () => {
+    const { bucket, get, head, cancel } = createR2Mock()
+
     const weakRes = await fetchR2MediaObject(bucket, FILE_KEY, {
       knownSize: 0,
       rangeHeader: "bytes=0-3",
@@ -187,7 +197,6 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
     expect(ifRangeFail).toMatchObject({ kind: "ok", activeRange: null })
     expect(cancel).toHaveBeenCalled()
 
-    // HEAD with mismatched If-Range does not issue a second full R2.get()
     get.mockClear()
     const headMismatch = await fetchR2MediaObject(bucket, FILE_KEY, {
       isHead: true,

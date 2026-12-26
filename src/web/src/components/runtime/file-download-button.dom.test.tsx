@@ -58,4 +58,18 @@ describe("file download control", () => {
       expect.any(Object),
     ))
   })
+
+  it("never rewrites cross-origin URLs containing /media/v1/* paths into same-origin /api/... downloads", async () => {
+    service.download.mockResolvedValueOnce({ status: "started" })
+    const remoteUrl = "https://evil.example/media/v1/c/c1/a/att1/file/cat.png"
+    const view = render(<FileDownloadButton url={remoteUrl} filename="cat.png">Get cat</FileDownloadButton>)
+    await act(async () => {
+      view.getByRole("button").click()
+    })
+    await waitFor(() => expect(service.download).toHaveBeenCalledWith(
+      remoteUrl,
+      "cat.png",
+      expect.any(Object),
+    ))
+  })
 })
