@@ -1,8 +1,6 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { MessageSquareLock } from "@/components/icons/lucide"
-import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
@@ -16,14 +14,12 @@ import {
 export function ServerBotPrivacyView({
   hideMyBots,
   allowWithoutOwner,
-  unattendedChannelCount = 0,
   disabled = false,
   onToggleHideMyBots,
   onToggleAllowWithoutOwner,
 }: {
   hideMyBots: boolean
   allowWithoutOwner: boolean
-  unattendedChannelCount?: number
   disabled?: boolean
   onToggleHideMyBots: (checked: boolean) => void
   onToggleAllowWithoutOwner: (checked: boolean) => void
@@ -72,9 +68,7 @@ export function ServerBotPrivacyView({
         <MessageSquareLock className="mt-0.5 size-3.5 shrink-0" />
         <span>
           {allowWithoutOwner
-            ? unattendedChannelCount > 0
-              ? `Your bots are currently in ${unattendedChannelCount} private ${unattendedChannelCount === 1 ? "channel" : "channels"} without you. Turning this off will add you to those channels.`
-              : "Others in this server can invite your bots into private channels even if you are not a member."
+            ? "Others in this server can invite your bots into private channels even if you are not a member."
             : "Your bots only join private channels you belong to in this server."}
         </span>
       </div>
@@ -85,27 +79,9 @@ export function ServerBotPrivacyView({
 export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
   const prefsQuery = useServerMyPreferences(serverId, true)
   const { updateServerPrivacy, isServerPending } = useServerPrivacyMutation()
-  const [confirmAutoJoinOpen, setConfirmAutoJoinOpen] = useAtom(useCreateAtom(false))
 
   const hideMyBots = prefsQuery.data?.hideMyBots ?? true
   const allowWithoutOwner = prefsQuery.data?.allowBotInPrivateWithoutOwner ?? false
-  const unattendedChannels = prefsQuery.data?.unattendedPrivateChannels ?? []
-
-  const commitHideMyBotsToggle = (nextValue: boolean) => {
-    void updateServerPrivacy({ serverId, hideMyBots: nextValue })
-  }
-
-  const commitAllowWithoutOwnerToggle = (nextValue: boolean) => {
-    void updateServerPrivacy({ serverId, allowBotInPrivateWithoutOwner: nextValue })
-  }
-
-  const handleAllowWithoutOwnerToggle = (checked: boolean) => {
-    if (!checked && unattendedChannels.length > 0) {
-      setConfirmAutoJoinOpen(true)
-      return
-    }
-    commitAllowWithoutOwnerToggle(checked)
-  }
 
   if (prefsQuery.isLoading && !prefsQuery.data) {
     return (
@@ -131,29 +107,16 @@ export function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
   }
 
   return (
-    <>
-      <ServerBotPrivacyView
-        hideMyBots={hideMyBots}
-        allowWithoutOwner={allowWithoutOwner}
-        unattendedChannelCount={unattendedChannels.length}
-        disabled={isServerPending(serverId)}
-        onToggleHideMyBots={commitHideMyBotsToggle}
-        onToggleAllowWithoutOwner={handleAllowWithoutOwnerToggle}
-      />
-
-      <ConfirmDialog
-        open={confirmAutoJoinOpen}
-        onOpenChange={setConfirmAutoJoinOpen}
-        title="Join private channels with your bots?"
-        description={
-          `Turning this off will add you to ${unattendedChannels.length} private ${unattendedChannels.length === 1 ? "channel" : "channels"} where your bots are already present: ${unattendedChannels.map((c) => `#${c.channelName} (${c.bots.map((b) => b.name).join(", ")})`).join(", ")}.`
-        }
-        confirmLabel="Turn off & join channels"
-        onConfirm={() => {
-          setConfirmAutoJoinOpen(false)
-          commitAllowWithoutOwnerToggle(false)
-        }}
-      />
-    </>
+    <ServerBotPrivacyView
+      hideMyBots={hideMyBots}
+      allowWithoutOwner={allowWithoutOwner}
+      disabled={isServerPending(serverId)}
+      onToggleHideMyBots={(checked) => {
+        void updateServerPrivacy({ serverId, hideMyBots: checked })
+      }}
+      onToggleAllowWithoutOwner={(checked) => {
+        void updateServerPrivacy({ serverId, allowBotInPrivateWithoutOwner: checked })
+      }}
+    />
   )
 }

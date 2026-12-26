@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { AppSurface } from "@/components/ui/app-surface"
 import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -8,6 +8,8 @@ import { useServerRailActiveTab } from "@/hooks/community/use-server-rail-active
 import { cn } from "@/lib/utils"
 import { RailIndicator, ServerRailActiveTab } from "./rail-indicator"
 import { RailServerIcon } from "./rail-server-icon"
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
 
 export interface EmbeddedRailServerItem {
   readonly id: string
@@ -63,6 +65,23 @@ export function EmbeddedServerRailShell({
     setRailNavNode((prev) => (prev === node ? prev : node))
   }
 
+  useIsomorphicLayoutEffect(() => {
+    if (railHidden) return
+    const syncTop = () => {
+      const el = scrollRef.current
+      const nextAtTop = !el || el.scrollTop <= 0.5
+      setIsAtTop((prev) => (prev === nextAtTop ? prev : nextAtTop))
+    }
+    syncTop()
+    const el = scrollRef.current
+    const observer =
+      el && typeof ResizeObserver === "function" ? new ResizeObserver(syncTop) : null
+    if (el && observer) observer.observe(el)
+    return () => {
+      observer?.disconnect()
+    }
+  }, [railHidden, servers.length])
+
   const activeTab = useServerRailActiveTab({
     navRef,
     scrollRef,
@@ -106,7 +125,7 @@ export function EmbeddedServerRailShell({
               <ScrollAreaViewport
                 ref={scrollRef}
                 onScroll={(event) => {
-                  const nextAtTop = event.currentTarget.scrollTop <= 1
+                  const nextAtTop = event.currentTarget.scrollTop <= 0.5
                   setIsAtTop((prev) => (prev === nextAtTop ? prev : nextAtTop))
                 }}
                 className={cn(
@@ -134,6 +153,7 @@ export function EmbeddedServerRailShell({
                                   type="button"
                                   aria-label={server.name}
                                   aria-pressed={isActive}
+                                  data-embedded-rail-server=""
                                   data-slot={serverSlot}
                                   data-testid={serverTestId?.(server.id)}
                                   onClick={() => onSelectServer(server.id)}

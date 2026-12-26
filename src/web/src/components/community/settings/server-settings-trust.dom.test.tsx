@@ -43,6 +43,11 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
     mutate: mockUpdatePrefsMutate,
     isPending: false,
   }),
+  useServerPrivacyMutation: () => ({
+    updateServerPrivacy: mockUpdatePrefsMutate,
+    isServerPending: () => false,
+    pendingServerIds: new Set<string>(),
+  }),
 }))
 
 import { ServerSettings } from "./server-settings"
@@ -246,15 +251,10 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     const privacySwitch = view.getByTestId(tid.serverBotPrivacySwitch)
     await user.click(privacySwitch)
 
-    expect(view.getByText(/Join private channels with your bots/i)).toBeInTheDocument()
-    expect(view.getByText(/#ops-room \(HelperBot\)/)).toBeInTheDocument()
-    expect(mockUpdatePrefsMutate).not.toHaveBeenCalled()
-
-    await user.click(view.getByRole("button", { name: /Turn off & join channels/i }))
-    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith(
-      { serverId: "srv_1", allowBotInPrivateWithoutOwner: false },
-      expect.any(Object),
-    )
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+    })
   })
 
   it("toggles read-only posting policy inside Edit channel only for admins and renders read-only badge and banner", async () => {
