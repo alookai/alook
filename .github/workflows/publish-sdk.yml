@@ -43,14 +43,34 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          if npm view "@alook/sdk@${VERSION}" version >/dev/null 2>&1; then
+          set +e
+          VER_OUT=$(npm view "@alook/sdk@${VERSION}" version 2>&1)
+          VER_RC=$?
+          set -e
+          if [ "$VER_RC" -eq 0 ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "::notice::@alook/sdk@${VERSION} already on npm — skipping"
-          elif [ "$EVENT_NAME" = "push" ] && ! npm view "@alook/sdk" version >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::@alook/sdk is not registered on npm yet — skipping push publish until initial package registration and Trusted Publisher setup (trigger workflow_dispatch once ready)"
+          elif printf '%s' "$VER_OUT" | grep -qE 'E404|404 Not Found'; then
+            if [ "$EVENT_NAME" = "push" ]; then
+              set +e
+              PKG_OUT=$(npm view "@alook/sdk" version 2>&1)
+              PKG_RC=$?
+              set -e
+              if [ "$PKG_RC" -eq 0 ]; then
+                echo "skip=false" >> "$GITHUB_OUTPUT"
+              elif printf '%s' "$PKG_OUT" | grep -qE 'E404|404 Not Found'; then
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "::notice::@alook/sdk is not registered on npm yet (E404); skipping push publish"
+              else
+                echo "::error::Failed to query npm registry for @alook/sdk: $PKG_OUT" >&2
+                exit 1
+              fi
+            else
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Failed to query npm registry for @alook/sdk@${VERSION}: $VER_OUT" >&2
+            exit 1
           fi
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

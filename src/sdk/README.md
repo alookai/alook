@@ -69,7 +69,9 @@ Node.js 22+ and modern browsers provide a global `WebSocket`. On Node.js 20 (or 
 
 ```ts
 import WebSocket from "ws"
-const stream = client.createStream({ WebSocket: WebSocket as unknown as typeof globalThis.WebSocket })
+import type { AlookStreamWebSocketCtor } from "@alook/sdk"
+
+const stream = client.createStream({ WebSocket: WebSocket as unknown as AlookStreamWebSocketCtor })
 ```
 
 ## Error Handling

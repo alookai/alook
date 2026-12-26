@@ -3737,6 +3737,9 @@ describe("Release external-boundary idempotent retry contract", () => {
 
     expect(parsedPublishSdk.jobs.publish.if).toContain("github.ref == 'refs/heads/main'")
     expect(parsedPublishSdk.jobs.publish.permissions?.["id-token"]).toBe("write")
+    const sdkCheckStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes('npm view "@alook/sdk"'))
+    expect(sdkCheckStep?.run).toContain("E404|404 Not Found")
+    expect(sdkCheckStep?.run).toContain("exit 1")
     const sdkPackStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes("verify-packed.mjs"))
     expect(sdkPackStep?.env?.ALOOK_SDK_SKIP_PREPACK).toBe("1")
     const sdkNpmStep = parsedPublishSdk.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))

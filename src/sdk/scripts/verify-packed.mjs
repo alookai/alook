@@ -48,11 +48,20 @@ export function verifyPackedSdk(options = {}) {
     const srcPkg = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8"))
     const pubExports = srcPkg.publishConfig?.exports ?? {}
     const internalSubpaths = Object.keys(srcPkg.exports ?? {}).filter((k) => !(k in pubExports))
+    const internalStems = internalSubpaths.flatMap((sub) => {
+      const devTarget = srcPkg.exports?.[sub]
+      const devPath = typeof devTarget === "string" ? devTarget : devTarget?.import
+      return devPath?.startsWith("./src/") && devPath.endsWith(".ts")
+        ? [devPath.slice("./src/".length, -".ts".length)]
+        : []
+    })
 
     for (const entry of entries) {
       assert(!entry.startsWith("package/src/"), `source file leaked into tarball: ${entry}`)
       assert(!entry.includes(".test."), `test file leaked into tarball: ${entry}`)
-      assert(!entry.includes("internal-web-ws"), `internal adapter leaked into tarball: ${entry}`)
+      for (const stem of internalStems) {
+        assert(!entry.includes(stem), `internal adapter "${stem}" leaked into tarball: ${entry}`)
+      }
     }
 
     const pkgText = execFileSync("tar", ["-xOf", tarball, "package/package.json"], { encoding: "utf8" })
@@ -126,7 +135,13 @@ const client = createAlookClient({
     assert.equal(h.get("Authorization"), "Bearer aac_test_token")
     contractHeader = [...h.entries()].find(([k]) => k.toLowerCase().includes("contract"))
     assert.ok(contractHeader, "missing contract header")
-    const body = { contractVersion: Number(contractHeader[1]), channelId: "ch1", changed: true, targetSeq: 4, revision: 2 }
+    const body = {
+      contractVersion: Number(contractHeader[1]),
+      channelId: "ch1",
+      changed: true,
+      targetSeq: 4,
+      revision: 2,
+    }
     return new Response(
       JSON.stringify(body),
       { status: 200, headers: { "Content-Type": "application/json", [contractHeader[0]]: contractHeader[1] } },
