@@ -135,8 +135,12 @@ async function resolveChannelContentRecipientUserIdsMock(db: unknown, channelId:
   if (type === "dm") return mockListChannelMemberUserIds(db, channelId)
   return mockResolveScopeMemberUserIds(db, { scope: "channel", scopeId: channelId })
 }
+type ChannelRecipientResolution =
+  | string[]
+  | { channelType: string; serverId: string | null; recipientUserIds: string[] }
+
 export const mockResolveChannelRecipientUserIds = vi.fn<
-  (db: unknown, channelId: string) => Promise<any>
+  (db: unknown, channelId: string) => Promise<ChannelRecipientResolution>
 >(resolveChannelContentRecipientUserIdsMock)
 export const mockWithD1Retry = vi.fn(
   async (fn: () => Promise<any>, _opts?: any): Promise<any> => fn(),
