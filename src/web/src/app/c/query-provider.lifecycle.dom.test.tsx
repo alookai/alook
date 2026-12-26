@@ -314,7 +314,7 @@ describe("actual native community account provider", () => {
     await act(async () => { await registry.preload() })
     sessionStorage.clear()
     localStorage.clear()
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
     let visibility: DocumentVisibilityState = "hidden"
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility })
@@ -383,5 +383,8 @@ describe("actual native community account provider", () => {
       if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility)
       else delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState
     }
+    // Regression guard: fake timers must not hijack fake-indexeddb's setImmediate queue and
+    // strand an active transaction that deadlocks the next test's beforeEach cache clear.
+    await act(async () => { await clearAllPersistedCaches() })
   })
 })
