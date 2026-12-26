@@ -84,6 +84,7 @@ const q = vi.hoisted(() => ({
   },
   communityPage: {
     listByMessageIds: vi.fn(),
+    getHouseholdResource: vi.fn(),
     pageBindingStatement: vi.fn(),
   },
   communityThread: {
@@ -98,6 +99,7 @@ vi.mock("@alook/shared/messaging-kernel", () => mockMessagingKernelFromLegacyQue
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../../app"
+import { preparePagePublication } from "../../services/message-send-bot-helpers"
 
 const SECRET = "messages-core-test-secret"
 
@@ -557,5 +559,21 @@ describe("community/messages core, channel messages, batch, and forward routes",
       })
       expect(res.status).toBe(400)
     }
+  })
+
+  it("stamps precomputed KPI excerpt from R2 head onto dashboard alook_page embeds", async () => {
+    q.communityPage.getHouseholdResource.mockResolvedValueOnce({ id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse" })
+    const head = vi.fn(async (key: string) =>
+      key === "docs/page_dash_embed/content.md" ? { etag: "etag_1", customMetadata: { excerpt: "MRR: $12.5K ▲+25.0%" } } : null,
+    )
+    const prepared = await preparePagePublication({} as never, "bot_1", "page_dash_embed", {
+      COMMUNITY_MEDIA: { head } as unknown as R2Bucket,
+    })
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    expect(head).toHaveBeenCalledWith("docs/page_dash_embed/content.md")
+    expect(JSON.parse(prepared.embeds)).toEqual([{
+      kind: "alook_page", id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse", excerpt: "MRR: $12.5K ▲+25.0%",
+    }])
   })
 })

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
+import type { AlookDocPageKind, AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { apiFetch } from "@/lib/api/client"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
@@ -52,7 +52,7 @@ const DocHeadingSchema = z.object({
 
 const AlookDocPayloadSchema = z.object({
   id: z.string().trim().min(1),
-  type: z.enum(["docs", "slides"]),
+  type: z.enum(["docs", "slides", "dashboard"]),
   title: z.string().trim().min(1),
   markdown: z.string(),
   themeCss: z.string().optional(),
@@ -267,13 +267,22 @@ export function classifyPageViewerError(error: unknown): {
 
 export async function fetchDocContent(
   pageId: string,
-  options?: { signal?: AbortSignal; sourceMessageId?: string },
+  options?: { signal?: AbortSignal; sourceMessageId?: string; ifNoneMatch?: string; fallback?: AlookDocPayload },
 ): Promise<AlookDocPayload> {
-  const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(options?.sourceMessageId)}`,
-    { method: "GET", signal: options?.signal },
-  )
-  return AlookDocPayloadSchema.parse(data)
+  const etag = options?.ifNoneMatch?.trim()
+  const headers = etag
+    ? { "If-None-Match": etag.startsWith('"') || etag.startsWith('W/"') ? etag : `"${etag}"` }
+    : undefined
+  try {
+    const data = await apiFetch<unknown>(
+      `/api/community/pages/${encodeURIComponent(pageId)}/doc${pageQuerySuffix(options?.sourceMessageId)}`,
+      { method: "GET", ...(headers ? { headers } : {}), signal: options?.signal },
+    )
+    return AlookDocPayloadSchema.parse(data)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 304 && options?.fallback) return options.fallback
+    throw err
+  }
 }
 
 export async function saveDocContent(
@@ -380,7 +389,7 @@ export async function uploadPageAsset(
 }
 
 export function describePageType(type?: string): {
-  kind: "page" | "docs" | "slides"
+  kind: "page" | AlookDocPageKind
   label: string
 } {
   if (type === "docs") {
@@ -388,6 +397,9 @@ export function describePageType(type?: string): {
   }
   if (type === "slides") {
     return { kind: "slides", label: "Slides" }
+  }
+  if (type === "dashboard") {
+    return { kind: "dashboard", label: "Dashboard" }
   }
   return { kind: "page", label: "Page" }
 }

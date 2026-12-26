@@ -812,6 +812,37 @@
       "reason": "Static shell wrapper delegates visual output to the original InviteAcceptClient via InviteShellClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
     },
     {
+      "source": "src/web/src/app/(public-community)/d/dashboard-shell-client.tsx",
+      "application": "Web",
+      "candidates": [
+        "DashboardShellClient",
+        "PublicDashboardInner"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Public /d/:token dashboard shell mounting AlookDashboardView with 10s ETag polling"
+        }
+      ],
+      "reason": "Public route wrapper extracts the share token from /d/:token and renders AlookDashboardView directly."
+    },
+    {
+      "source": "src/web/src/app/(public-community)/d/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicDashboardPage"
+      ],
+      "kind": "nonvisual",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Static shell wrapper for DashboardShellClient; no new visual markup"
+        }
+      ],
+      "reason": "Static Next.js page shell delegating visual output to DashboardShellClient -> AlookDashboardView."
+    },
+    {
       "source": "src/web/src/app/_og/render-og-image.tsx",
       "application": "Web",
       "candidates": [
@@ -5199,7 +5230,10 @@
       "source": "src/web/src/components/community/messages/media/open-artifact-card.tsx",
       "application": "Web",
       "candidates": [
+        "DashboardCardPreview",
+        "DocExcerptPreview",
         "DocFallbackSvg",
+        "Icon",
         "MessageOpenArtifactCard",
         "OpenArtifactCard",
         "PageFallbackSvg",
@@ -5830,6 +5864,59 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-dashboard-sheet-body.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookDashboardSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Sheet surface wrapper mounting AlookDashboardView with 10s ETag polling and corner actions"
+        }
+      ],
+      "reason": "AlookDashboardSheetSurface wraps AlookDashboardView with conditional R2 ETag polling and sheet corner controls for type=dashboard pages."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-dashboard-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyAlookDashboardSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Preloadable lazy loader wrapper for AlookDashboardSheetSurface"
+        }
+      ],
+      "reason": "Preloadable lazy wrapper delegating visual output to AlookDashboardSheetSurface -> AlookDashboardView."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-dashboard-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookDashboardView",
+        "CartesianChartBody",
+        "DashboardBody",
+        "DashboardSurfaceState",
+        "Icon",
+        "MetricCard",
+        "PieDonutChart",
+        "SortIcon",
+        "TableCardBody"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Full Technostalgia live dashboard with KPI cards, Tabs/Input filter bar, charts, progress targets, sortable table, and takeaway note"
+        }
+      ],
+      "reason": "AlookDashboardView renders directly in the authored Live Dashboard ProductPulse story across light, dark, and mobile viewports."
     },
     {
       "source": "src/web/src/components/community/pages/alook-doc-editor.tsx",
@@ -11457,6 +11544,24 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/chart.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChartContainer",
+        "ChartContext",
+        "ChartTooltip",
+        "ChartTooltipContent"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Official shadcn ChartContainer and ChartTooltip rendering Recharts bar, area, and donut charts"
+        }
+      ],
+      "reason": "Official shadcn base-nova chart primitive mounted inside AlookDashboardView charts."
+    },
+    {
       "source": "src/web/src/components/ui/checkbox.tsx",
       "application": "Web",
       "candidates": [
@@ -11727,6 +11832,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/ui/progress.tsx",
+      "application": "Web",
+      "candidates": [
+        "Progress",
+        "ProgressLabel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Official shadcn Progress bars inside the Q4 Goal Attainment card"
+        }
+      ],
+      "reason": "Official shadcn base-nova progress primitive mounted inside AlookDashboardView goal attainment rows."
     },
     {
       "source": "src/web/src/components/ui/prompt-copy-preview.tsx",
@@ -12014,6 +12135,26 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/ui/table.tsx",
+      "application": "Web",
+      "candidates": [
+        "Table",
+        "TableBody",
+        "TableCell",
+        "TableHead",
+        "TableHeader",
+        "TableRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-live-dashboard--product-pulse",
+          "region": "Official shadcn Table inside the sortable Top Regional Accounts card"
+        }
+      ],
+      "reason": "Official shadcn base-nova table primitive mounted inside AlookDashboardView."
     },
     {
       "source": "src/web/src/components/ui/tabs.tsx",
@@ -12306,6 +12447,18 @@
       "title": "Web/Business/AI Builders Theme",
       "name": "Mobile Channel List",
       "source": "src/storybook/stories/business/ai-builders-theme.stories.tsx"
+    },
+    {
+      "id": "web-business-live-dashboard--product-pulse",
+      "title": "Web/Business/Live Dashboard",
+      "name": "Product Pulse",
+      "source": "src/storybook/stories/business/alook-dashboard.stories.tsx"
+    },
+    {
+      "id": "web-business-live-dashboard--chat-kpi-card-light-and-dark",
+      "title": "Web/Business/Live Dashboard",
+      "name": "Chat Kpi Card Light And Dark",
+      "source": "src/storybook/stories/business/alook-dashboard.stories.tsx"
     },
     {
       "id": "web-business-product-compositions--channels-messages-and-composer",

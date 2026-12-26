@@ -2,7 +2,7 @@
 
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import type { ReactNode } from "react"
-import { ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
+import { BarChart3, ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
 import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
 import { Avatar } from "@/components/community/community-avatar"
 import { Card } from "@/components/ui/card"
@@ -65,7 +65,9 @@ function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
       ? FileText
       : primaryPageKind === "slides"
         ? Presentation
-        : File
+        : primaryPageKind === "dashboard"
+          ? BarChart3
+          : File
   const fallbackText = !singleLineText
     ? [formatAttachmentFallbackText(item), formatPageFallbackText(item)].filter(Boolean).join(" · ")
     : ""

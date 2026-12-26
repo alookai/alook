@@ -15,14 +15,16 @@ import {
   requireMessageSurfaceCommunicationAccessBatch,
 } from "./permissions"
 
+import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
+import type { AlookDocPageKind } from "./page"
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
 export const PAGE_ASSET_MAX_BYTES = 5 * 1024 * 1024
 export const SLIDES_MAX_ASSETS = 200
 
-export function isMarkdownBackedPageType(type: string): type is "docs" | "slides" {
-  return type === "docs" || type === "slides"
+export function isDocBackedPageType(type: string): type is AlookDocPageKind {
+  return type === "docs" || type === "slides" || type === "dashboard"
 }
 
 export interface StoredDocContent {
@@ -109,6 +111,10 @@ export function buildSlideCompositeEtag(docEtag: string, themeHash?: string | nu
   return themeHash ? `${docEtag}:${themeHash.slice(0, 16)}` : docEtag
 }
 
+export function buildDashboardCompositeEtag(docEtag: string, title: string): string {
+  return `${docEtag}:${createHash("sha256").update(title).digest("hex").slice(0, 12)}`
+}
+
 function computeDocSha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex")
 }
@@ -159,6 +165,7 @@ export async function writeDocToR2(
     title: string
     updatedBy: string
     ifMatch?: string
+    type?: AlookDocPageKind
   },
 ): Promise<
   | { ok: true; etag: string; excerpt?: string; updatedAt: string; updatedBy: string; title: string }
@@ -171,9 +178,24 @@ export async function writeDocToR2(
   if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) {
     return { ok: false, status: 400, error: "Doc exceeds 512 KiB limit" }
   }
+  const isDashboard = input.type === "dashboard"
+  let resolvedTitle: string
+  let excerpt: string | undefined
+  if (isDashboard) {
+    const parsed = parseDashboardContent(input.markdown)
+    if (!parsed.ok) {
+      return { ok: false, status: 400, error: parsed.error }
+    }
+    resolvedTitle = (input.title.trim() || "Untitled dashboard").slice(0, 256)
+    excerpt = encodeDashboardCardExcerpt(parsed.data)
+  } else {
+    resolvedTitle = input.title.trim() || deriveDocTitle(input.markdown)
+    excerpt = extractDocExcerpt(input.markdown)
+  }
   const updatedAt = new Date().toISOString()
-  const resolvedTitle = input.title.trim() || deriveDocTitle(input.markdown)
-  const excerpt = extractDocExcerpt(input.markdown)
+  const contentType = isDashboard
+    ? "application/json; charset=utf-8"
+    : "text/markdown; charset=utf-8"
   const customMetadata: Record<string, string> = {
     ownerId: input.ownerUserId,
     title: resolvedTitle.slice(0, 256),
@@ -182,14 +204,18 @@ export async function writeDocToR2(
     sha256: computeDocSha256(bytes),
     ...(excerpt ? { excerpt } : {}),
   }
-  const expectedEtag = input.ifMatch ? normalizeDocEtag(input.ifMatch) : undefined
+  const expectedEtag = input.ifMatch !== undefined ? normalizeDocEtag(input.ifMatch) : undefined
+  if (input.ifMatch !== undefined && !expectedEtag) {
+    const current = await readDocFromR2(env, input.pageId)
+    return { ok: false, status: 409, error: "Doc was modified by another writer", current }
+  }
 
   try {
     const written = await env.COMMUNITY_MEDIA.put(
       docContentKey(input.pageId),
       bytes,
       {
-        httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+        httpMetadata: { contentType },
         customMetadata,
         ...(expectedEtag ? { onlyIf: { etagMatches: expectedEtag } } : {}),
       },
@@ -593,7 +619,11 @@ export async function resolvePageCreatorBot(
   },
   viewerId: string,
 ): Promise<{ id: string; name: string } | null> {
-  if (!access.canWrite || !access.page.botId || (access.page.type !== undefined && access.page.type !== "page")) {
+  if (
+    !access.page.botId
+    || (access.page.type !== undefined && access.page.type !== "page")
+    || !access.canWrite
+  ) {
     return null
   }
   const isOwner = viewerId === access.page.ownerUserId
@@ -677,7 +707,11 @@ export async function resolveDocAccess(
   fallbackDb?: Database,
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
-  if (!resolved || !isMarkdownBackedPageType(resolved.page.type)) return null
+  if (!resolved || !isDocBackedPageType(resolved.page.type)) return null
   const access = await resolvePageDelegation(db, resolved.page, resolved.linked, actor)
-  return { page: access.page, canEdit: access.canWrite, canManageShare: access.canManageShare }
+  return {
+    page: access.page,
+    canEdit: resolved.page.type === "dashboard" ? resolved.isHousehold : access.canWrite,
+    canManageShare: access.canManageShare,
+  }
 }

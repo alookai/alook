@@ -923,4 +923,55 @@ describe("OpenArtifactSheet", () => {
     expect(neutralBar.textContent).toContain("Send update from this page")
     expect(neutralBar.textContent?.toLowerCase()).not.toContain("bot")
   })
+
+  it("opens type: dashboard natively with zero iframes, surfaces parse errors, and shows revocation error immediately", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn() })
+    const dashJson = JSON.stringify({
+      datasets: {
+        k: { columns: [{ key: "q", label: "Q" }, { key: "mrr", label: "MRR", type: "currency" }], rows: [["Q1", 100000], ["Q2", 145000]] },
+      },
+      widgets: [{ id: "m1", type: "metric", title: "Total MRR", dataset: "k", value: "mrr", compareBy: "q" }],
+    })
+    const spy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({
+        id: "pg_dash_sheet", type: "dashboard", title: "Live Pulse", markdown: dashJson,
+        etag: "dash-etag-1", updatedAt: "2026-12-26T12:00:00.000Z", canEdit: false, canManageShare: true,
+      })
+      .mockResolvedValueOnce({
+        id: "pg_dash_bad", type: "dashboard", title: "Bad", markdown: "{not-json",
+        etag: "dash-etag-2", updatedAt: "2026-12-26T12:00:00.000Z", canEdit: false, canManageShare: false,
+      })
+      .mockRejectedValueOnce(new ApiError("Revoked", 403))
+    const okPage = { kind: "alook_page" as const, id: "pg_dash_sheet", type: "dashboard", title: "Live Pulse" }
+    const okView = renderCommunity(<OpenArtifactSheet page={okPage} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByText("$145K")).toBeTruthy())
+    expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
+    expect(screen.getByTestId(tid.openArtifactShareTrigger)).toBeTruthy()
+    okView.unmount()
+
+    const badView = renderCommunity(
+      <OpenArtifactSheet page={{ kind: "alook_page", id: "pg_dash_bad", type: "dashboard", title: "Bad" }} open onOpenChange={vi.fn()} />,
+    )
+    await waitFor(() => expect(screen.getByText("Could not display dashboard")).toBeTruthy())
+    badView.unmount()
+
+    const revokedPage = { kind: "alook_page" as const, id: "pg_dash_revoked", type: "dashboard", title: "Revoked" }
+    renderCommunity(<OpenArtifactSheet page={revokedPage} open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId(tid.openArtifactRevoked)).toBeTruthy())
+    expect(spy).toHaveBeenCalledTimes(3)
+  })
+
+  it("sends If-None-Match in fetchDocContent and preserves cached doc on 304", async () => {
+    const { fetchDocContent } = await import("@/lib/community/media/open-artifact")
+    const cached = {
+      id: "pg_dash_304", type: "dashboard" as const, title: "Live Pulse", markdown: "{}",
+      etag: "etag-1:abc", updatedAt: "2026-12-26T12:00:00.000Z", canEdit: false, canManageShare: true,
+    }
+    const spy = vi.spyOn(apiClient, "apiFetch").mockRejectedValueOnce(new ApiError("Not Modified", 304))
+    expect(await fetchDocContent("pg_dash_304", { ifNoneMatch: "etag-1:abc", fallback: cached })).toBe(cached)
+    expect(spy).toHaveBeenCalledWith(
+      "/api/community/pages/pg_dash_304/doc",
+      expect.objectContaining({ headers: { "If-None-Match": '"etag-1:abc"' } }),
+    )
+  })
 })

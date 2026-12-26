@@ -1049,4 +1049,17 @@ describe("Page ownership, bindings, and public share", () => {
       }, "bot")).toMatchObject({ id: "bot" });
     }
   });
+
+  it("persists title renames via updatePageTitle for dashboard pages", async () => {
+    const archive = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/dash.json", filename: "dash.json", contentType: "application/json", size: 128,
+    });
+    await createPage(store.db, {
+      id: "page-dash-rename", artifactId: "dsh_rename_1", archiveAttachmentId: archive.id,
+      ownerUserId: "owner", botId: "bot", type: "dashboard", title: "Original Dashboard", createdAt: "now",
+    });
+    expect(await updatePageTitle(store.db, "page-dash-rename", "Renamed Dashboard"))
+      .toEqual({ id: "page-dash-rename", title: "Renamed Dashboard", publicShareToken: null });
+    expect((await getOwnedPage(store.db, "page-dash-rename", "owner"))?.title).toBe("Renamed Dashboard");
+  });
 });

@@ -150,6 +150,25 @@ describe("thin edge Worker runtime", () => {
     expect(fetchedPaths).toEqual(["/404"])
   })
 
+  it("serves /d/:token from /d with private no-store, no-referrer, and noindex headers and 404s invalid paths", async () => {
+    const assets = makeAssets({ "/d": "<main>dashboard</main>", "/404": "<main>404</main>" })
+    const ok = await handler.fetch!(
+      new Request(`https://alook.ai/d/${"A".repeat(43)}`),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(ok.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(ok.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await ok.text()).toContain("dashboard")
+
+    for (const badPath of ["/d/short", `/d/${"a".repeat(42)}`, `/d/${"a".repeat(44)}`, "/d/bad.token", "/d/foo%2Fbar"]) {
+      const bad = await handler.fetch!(new Request(`https://alook.ai${badPath}`), { ASSETS: assets }, {} as ExecutionContext)
+      expect(bad.status).toBe(404)
+    }
+  })
+
   it("merges live BLOG_WORKER discovery into /sitemap.xml and /llms.txt and fails closed with 503", async () => {
     const manifest = {
       version: 1,

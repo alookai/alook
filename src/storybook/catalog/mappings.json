@@ -7536,5 +7536,85 @@
       }
     ],
     "reason": "Renders validated GenUI element trees using native Alook UI primitives."
+  },
+  "src/web/src/app/(public-community)/d/dashboard-shell-client.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Public /d/:token dashboard shell mounting AlookDashboardView with 10s ETag polling"
+      }
+    ],
+    "reason": "Public route wrapper extracts the share token from /d/:token and renders AlookDashboardView directly."
+  },
+  "src/web/src/app/(public-community)/d/page.tsx": {
+    "kind": "nonvisual",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Static shell wrapper for DashboardShellClient; no new visual markup"
+      }
+    ],
+    "reason": "Static Next.js page shell delegating visual output to DashboardShellClient -> AlookDashboardView."
+  },
+  "src/web/src/components/community/pages/alook-dashboard-sheet-body.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Sheet surface wrapper mounting AlookDashboardView with 10s ETag polling and corner actions"
+      }
+    ],
+    "reason": "AlookDashboardSheetSurface wraps AlookDashboardView with conditional R2 ETag polling and sheet corner controls for type=dashboard pages."
+  },
+  "src/web/src/components/community/pages/alook-dashboard-sheet-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Preloadable lazy loader wrapper for AlookDashboardSheetSurface"
+      }
+    ],
+    "reason": "Preloadable lazy wrapper delegating visual output to AlookDashboardSheetSurface -> AlookDashboardView."
+  },
+  "src/web/src/components/community/pages/alook-dashboard-view.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Full Technostalgia live dashboard with KPI cards, Tabs/Input filter bar, charts, progress targets, sortable table, and takeaway note"
+      }
+    ],
+    "reason": "AlookDashboardView renders directly in the authored Live Dashboard ProductPulse story across light, dark, and mobile viewports."
+  },
+  "src/web/src/components/ui/chart.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Official shadcn ChartContainer and ChartTooltip rendering Recharts bar, area, and donut charts"
+      }
+    ],
+    "reason": "Official shadcn base-nova chart primitive mounted inside AlookDashboardView charts."
+  },
+  "src/web/src/components/ui/progress.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Official shadcn Progress bars inside the Q4 Goal Attainment card"
+      }
+    ],
+    "reason": "Official shadcn base-nova progress primitive mounted inside AlookDashboardView goal attainment rows."
+  },
+  "src/web/src/components/ui/table.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-live-dashboard--product-pulse",
+        "region": "Official shadcn Table inside the sortable Top Regional Accounts card"
+      }
+    ],
+    "reason": "Official shadcn base-nova table primitive mounted inside AlookDashboardView."
   }
 }

@@ -612,4 +612,22 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
       expect.objectContaining({ sourceKind: "page", sourceId: "pg_int_1", sourceRefId: "msg_1", senderId: "member_1" }),
     )
   })
+
+  it("rejects dashboard pages with 404 on interactive /state, /send, and public /state + /viewer-token", async () => {
+    const token = "D".repeat(43)
+    const dash = basePage({ id: "pg_dash_1", type: "dashboard", title: "KPI Pulse", publicShareToken: token })
+    q.communityPage.getReadableResource.mockResolvedValue(dash)
+    q.communityPage.getReadablePage.mockResolvedValue(linkedPage({ id: "pg_dash_1", type: "dashboard", title: "KPI Pulse" }))
+    q.communityPage.getPageByPublicShareToken.mockResolvedValue(dash)
+    const hdrs = contractHeaders({ Cookie: humanCookie(), "Content-Type": "application/json" })
+    expect((await app.request("https://alook.ai/api/community/pages/pg_dash_1/state", { headers: hdrs }, env)).status).toBe(404)
+    expect((await app.request("https://alook.ai/api/community/pages/pg_dash_1/state", {
+      method: "PUT", headers: hdrs, body: JSON.stringify({ baseVersion: 0, patch: { a: 1 } }),
+    }, env)).status).toBe(404)
+    expect((await app.request("https://alook.ai/api/community/pages/pg_dash_1/send", {
+      method: "POST", headers: hdrs, body: JSON.stringify({ text: "refresh" }),
+    }, env)).status).toBe(404)
+    expect((await app.request(`https://alook.ai/api/public/pages/${token}/state`, {}, env)).status).toBe(404)
+    expect((await app.request(`https://alook.ai/api/public/pages/${token}/viewer-token`, { method: "POST" }, env)).status).toBe(404)
+  })
 })

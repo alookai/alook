@@ -3,13 +3,14 @@ import {
   ALOOK_DOC_MAX_BYTES,
   AlookPageEmbedSchema,
   deriveDocTitle,
+  type AlookDocPageKind,
 } from "../index"
 import { queries, type Database } from "../db/exports"
 import {
   deleteDocFromR2,
   deletePageAssetsFromR2,
   headDocMetadataFromR2,
-  isMarkdownBackedPageType,
+  isDocBackedPageType,
   PAGE_ASSET_MAX_BYTES,
   writeDocToR2,
   writePageAssetToR2,
@@ -522,16 +523,45 @@ function extractSlidesZip(bytes: Uint8Array): { markdown: string; themeCss?: str
   return markdown ? { markdown, ...(themeCss ? { themeCss } : {}), assets } : { error: "Slides ZIP archive requires root slides.md" }
 }
 
-async function registerMarkdownAttachment(
+function isJsonAttachment(attachment: { contentType: string | null; filename: string }): boolean {
+  const mime = (attachment.contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? ""
+  return mime === "application/json" || mime === "text/json"
+    || (mime === "text/plain" && attachment.filename.toLowerCase().endsWith(".json"))
+}
+
+const DOC_KIND_META: Record<AlookDocPageKind, {
+  label: string
+  source: string
+  missing: string
+  invalid: string
+  fallback: string
+  prefix: string
+}> = {
+  docs: {
+    label: "Doc", source: "Markdown file", missing: "Doc source file", fallback: "Untitled doc", prefix: "doc",
+    invalid: "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required",
+  },
+  slides: {
+    label: "Slides", source: "Slides source file", missing: "Slides source file", fallback: "Untitled deck", prefix: "sld",
+    invalid: "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required",
+  },
+  dashboard: {
+    label: "Dashboard", source: "Dashboard JSON file", missing: "Dashboard source file", fallback: "Untitled dashboard", prefix: "dsh",
+    invalid: "A UTF-8 Dashboard JSON file (<= 512 KiB) uploaded by this bot is required",
+  },
+}
+
+export async function registerDocBackedAttachment(
   db: Database,
   env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
   ownerUserId: string,
   botId: string,
   attachmentId: string,
-  kind: "docs" | "slides",
+  kind: AlookDocPageKind,
   title?: string,
   options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
+  const kindMeta = DOC_KIND_META[kind]
   const { identity, id } = pageIdFromAttachment(ownerUserId, attachmentId)
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
   if (existing && existing.type === kind) {
@@ -542,36 +572,28 @@ async function registerMarkdownAttachment(
       ...(meta?.etag ? { etag: meta.etag } : {}),
     }
   }
-  if (!env.COMMUNITY_MEDIA) return fail(503, kind === "slides" ? "Slides storage unavailable" : "Doc storage unavailable")
-  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
+  if (!env.COMMUNITY_MEDIA) return fail(503, `${kindMeta.label} storage unavailable`)
   const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
-    db,
-    attachmentId,
-    botId,
-    { ownUploadScope: requiredUploadScope },
+    db, attachmentId, botId, { ownUploadScope: options?.requiredUploadScope ?? "bot" },
   )
   if (!attachment || attachment.uploadScope === "remote_clone") {
     return fail(
       403,
-      kind === "slides"
-        ? "Slides source file cannot be published from a 1:1 DM or is not accessible"
-        : "Markdown file cannot be published from a 1:1 DM or is not accessible",
+      `${kindMeta.source} cannot be published from a 1:1 DM or is not accessible`,
       "ATTACHMENT_FORWARD_FORBIDDEN",
       ATTACHMENT_REUPLOAD_HINT,
     )
   }
   const isZip = kind === "slides" && attachment.contentType === "application/zip"
-  const isMd = isMarkdownAttachment(attachment)
+  const isValid = kind === "dashboard" ? isJsonAttachment(attachment) : isMarkdownAttachment(attachment)
   const maxBytes = isZip ? SLIDES_ZIP_MAX_BYTES : ALOOK_DOC_MAX_BYTES
-  if ((!isMd && !isZip) || !attachment.size || attachment.size > maxBytes) {
-    return fail(400, kind === "slides" ? "A UTF-8 slides.md file (<= 512 KiB) or Slides ZIP archive (<= 16 MiB) uploaded by this bot is required" : "A UTF-8 Markdown file (<= 512 KiB) uploaded by this bot is required")
-  }
+  if ((!isValid && !isZip) || !attachment.size || attachment.size > maxBytes) return fail(400, kindMeta.invalid)
   const cap = await checkPageCapacity(db, ownerUserId)
   if (!cap.ok) return cap.failure
   const object = await env.COMMUNITY_MEDIA.get(attachment.r2Key)
   if (!object || object.size > maxBytes) {
     await object?.body?.cancel().catch(() => undefined)
-    return fail(400, kind === "slides" ? "Slides source file unavailable" : "Doc source file unavailable")
+    return fail(400, `${kindMeta.missing} unavailable`)
   }
   let markdown: string
   let themeCss: string | undefined
@@ -589,7 +611,10 @@ async function registerMarkdownAttachment(
     await deleteDocFromR2(env, id).catch(() => {})
     if (kind === "slides") await deletePageAssetsFromR2(env, id).catch(() => {})
   }
-  const fallbackName = attachment.filename.replace(/\.(?:md|zip)$/i, "").trim() || (kind === "slides" ? "Untitled deck" : "Untitled doc")
+  const fallbackName = attachment.filename.replace(/\.(?:md|zip|json)$/i, "").trim() || kindMeta.fallback
+  const resolvedTitle = kind === "dashboard"
+    ? (title?.trim() || fallbackName)
+    : (title?.trim() || deriveDocTitle(markdown, fallbackName))
   const docWriteRef: { value: Awaited<ReturnType<typeof writeDocToR2>> | null } = { value: null }
   const writeTasks: Array<() => Promise<R2WriteOutcome>> = [
     ...assets.map((asset) => () =>
@@ -599,7 +624,14 @@ async function registerMarkdownAttachment(
       ? [() => writePageThemeCssToR2(env, { pageId: id, ownerUserId, css: themeCss })]
       : []),
     async () => {
-      const res = await writeDocToR2(env, { pageId: id, ownerUserId, markdown, title: title?.trim() || deriveDocTitle(markdown, fallbackName), updatedBy: botId })
+      const res = await writeDocToR2(env, {
+        pageId: id,
+        ownerUserId,
+        markdown,
+        title: resolvedTitle,
+        updatedBy: botId,
+        type: kind,
+      })
       docWriteRef.value = res
       return res
     },
@@ -614,40 +646,31 @@ async function registerMarkdownAttachment(
   if (writeFailure) { await cleanup(); return fail(writeFailure.status, writeFailure.error) }
   const written = docWriteRef.value
   if (!written || !written.ok) { await cleanup(); return fail(500, "Failed to write page") }
-  const embed = AlookPageEmbedSchema.safeParse({ kind: "alook_page", id, type: kind, title: written.title, ...(written.excerpt ? { excerpt: written.excerpt } : {}) })
+  const embed = AlookPageEmbedSchema.safeParse({
+    kind: "alook_page",
+    id,
+    type: kind,
+    title: written.title,
+    ...(written.excerpt ? { excerpt: written.excerpt } : {}),
+  })
   if (!embed.success) { await cleanup(); return fail(400, "Invalid Page metadata") }
   let page
   try {
-    page = await queries.communityPage.createPage(db, { id, artifactId: `${kind === "slides" ? "sld" : "doc"}_${identity}`, ownerUserId, botId, archiveAttachmentId: attachmentId, type: kind, title: embed.data.title, createdAt: written.updatedAt })
+    page = await queries.communityPage.createPage(db, {
+      id,
+      artifactId: `${kindMeta.prefix}_${identity}`,
+      ownerUserId,
+      botId,
+      archiveAttachmentId: attachmentId,
+      type: kind,
+      title: embed.data.title,
+      createdAt: written.updatedAt,
+    })
   } catch (error) {
     return handleEntitlementLimitRace(db, ownerUserId, cap.capacity, error, cleanup, true)
   }
   if (!page) { await cleanup(); return fail(404, "Publisher unavailable") }
   return { ok: true as const, page: embed.data, etag: written.etag }
-}
-
-export function registerDocAttachment(
-  db: Database,
-  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
-  ownerUserId: string,
-  botId: string,
-  attachmentId: string,
-  title?: string,
-  options?: { requiredUploadScope?: PagePublishUploadScope },
-) {
-  return registerMarkdownAttachment(db, env, ownerUserId, botId, attachmentId, "docs", title, options)
-}
-
-export function registerSlidesAttachment(
-  db: Database,
-  env: Pick<PagePublishEnv, "COMMUNITY_MEDIA">,
-  ownerUserId: string,
-  botId: string,
-  attachmentId: string,
-  title?: string,
-  options?: { requiredUploadScope?: PagePublishUploadScope },
-) {
-  return registerMarkdownAttachment(db, env, ownerUserId, botId, attachmentId, "slides", title, options)
 }
 
 export async function preparePagePublication(
@@ -658,7 +681,7 @@ export async function preparePagePublication(
 ) {
   const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
   if (!page) return { ok: false as const, status: 404, error: "Page not found" }
-  const docMeta = isMarkdownBackedPageType(page.type) && env ? await headDocMetadataFromR2(env, page.id) : null
+  const docMeta = isDocBackedPageType(page.type) && env ? await headDocMetadataFromR2(env, page.id) : null
   const embed = {
     kind: "alook_page" as const,
     id: page.id,
