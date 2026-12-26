@@ -4,7 +4,13 @@ import { act, renderHook } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
-import { useCreateServer, useJoinServer, useTransferServerOwnership, useUploadServerIcon } from "./mutations/servers"
+import {
+  useCreateServer,
+  useJoinServer,
+  useTransferServerOwnership,
+  useUpdateServer,
+  useUploadServerIcon,
+} from "./mutations/servers"
 import { useResolveOrCreateInvite, useRevokeInvite } from "./mutations/invites"
 import { useAddOwnedBotToServer, useBanMember, useUnbanMember } from "./mutations/members"
 import {
@@ -66,36 +72,40 @@ describe("community SDK mutation wiring", () => {
     ])
   })
 
-  it("routes server create, URL-decoded invite join, ownership transfer, and icon upload", async () => {
+  it("routes server create, URL-decoded invite join, update, transfer, and icon upload", async () => {
     const { wrapper } = await createWrapper()
-    apiFetch
-      .mockResolvedValueOnce({ server: { id: "s1" } })
-      .mockResolvedValueOnce({ serverId: "s1" })
-      .mockResolvedValueOnce({
-        serverId: "s1",
-        ownerId: "u2",
+    const responses = [
+      { server: { id: "s1" } },
+      { serverId: "s1" },
+      { serverId: "s1" },
+      { name: "Renamed" },
+      {
+        serverId: "s1", ownerId: "u2",
         oldOwnerMember: { id: "m1", userId: "viewer", role: "member" },
         newOwnerMember: { id: "m2", userId: "u2", role: "owner" },
-      })
-      .mockResolvedValueOnce({ url: "https://cdn.test/icon.png" })
+      },
+      { url: "https://cdn.test/icon.png" },
+    ]
+    apiFetch.mockImplementation(async (_p: string, opts?: { assertActive?: () => void }) => {
+      opts?.assertActive?.()
+      return responses.shift()
+    })
     const { result } = renderHook(() => ({
-      create: useCreateServer(),
-      join: useJoinServer(),
-      transfer: useTransferServerOwnership(),
-      uploadIcon: useUploadServerIcon(),
+      create: useCreateServer(), join: useJoinServer(), update: useUpdateServer(),
+      transfer: useTransferServerOwnership(), uploadIcon: useUploadServerIcon(),
     }), { wrapper })
-
     await act(async () => {
       await result.current.create.mutateAsync({ name: "S" })
       await result.current.join.mutateAsync({ inviteCode: "https://alook.ai/c/invite/code%201" })
+      await result.current.join.mutateAsync({ inviteCode: "https://alook.ai/c/invite/%ZZ" })
+      await result.current.update.mutateAsync({ serverId: "s1", name: "Renamed" })
       await result.current.transfer.mutateAsync({ serverId: "s1", targetUserId: "u2" })
       await result.current.uploadIcon.mutateAsync({ serverId: "s1", file: new File(["x"], "icon.png") })
     })
     expect(apiFetch.mock.calls.map(([p, o]) => `${(o as { method?: string })?.method ?? "GET"} ${p}`)).toEqual([
-      "POST /api/community/servers",
-      "POST /api/community/invites/code%201/join",
-      "POST /api/community/servers/s1/transfer-ownership",
-      "POST /api/community/servers/s1/icon",
+      "POST /api/community/servers", "POST /api/community/invites/code%201/join",
+      "POST /api/community/invites/%25ZZ/join", "PATCH /api/community/servers/s1",
+      "POST /api/community/servers/s1/transfer-ownership", "POST /api/community/servers/s1/icon",
     ])
   })
 
