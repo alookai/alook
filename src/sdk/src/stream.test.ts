@@ -1,0 +1,430 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES,
+  COMMUNITY_BROWSER_EVENT_MAX_BYTES,
+  COMMUNITY_CONTRACT_VERSION,
+  communityBrowserEventBatchType,
+  WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED,
+} from "@alook/shared/community-contract"
+import { createAlookClient } from "./client"
+import { createWebWsController } from "./internal-web-ws"
+import { createAlookStream, type AlookStreamOutboundFrame, type AlookStreamSocketLike } from "./stream"
+import { createAlookTransport, tokenAuth } from "./transport"
+
+class FakeSocket implements AlookStreamSocketLike {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static instances: FakeSocket[] = []
+  readyState = FakeSocket.CONNECTING
+  sent: string[] = []
+  closeCalls: Array<{ code?: number; reason?: string }> = []
+  throwOnSend = false
+  onopen: ((event: unknown) => void) | null = null
+  onmessage: ((event: { data: unknown }) => void) | null = null
+  onerror: ((event: unknown) => void) | null = null
+  onclose: ((event: { code?: number; reason?: string }) => void) | null = null
+
+  constructor(public readonly url: string) {
+    FakeSocket.instances.push(this)
+  }
+
+  send(data: string) {
+    if (this.throwOnSend) throw new Error("send boom")
+    this.sent.push(data)
+  }
+
+  close(code?: number, reason?: string) {
+    this.closeCalls.push({ code, reason })
+    this.readyState = 3
+  }
+
+  emitOpen() {
+    this.readyState = FakeSocket.OPEN
+    this.onopen?.({})
+  }
+
+  emitMessage(data: unknown) {
+    this.onmessage?.({ data: typeof data === "string" ? data : JSON.stringify(data) })
+  }
+
+  emitAuthOk(contract: number = COMMUNITY_CONTRACT_VERSION) {
+    this.emitOpen()
+    this.emitMessage({ type: "auth.ok", communityContract: contract })
+  }
+
+  emitClose(code = 1006, reason = "") {
+    this.readyState = 3
+    this.onclose?.({ code, reason })
+  }
+}
+
+const flush = async () => {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve()
+}
+
+const tokenRes = (body: Record<string, unknown> = { userId: "u1", token: "wst1.abc" }, status = 200) =>
+  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response
+
+describe("createAlookStream", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    FakeSocket.instances = []
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("fails fast synchronously when baseUrl is missing/invalid or WebSocket is unavailable", () => {
+    expect(() => createAlookStream({ WebSocket: FakeSocket })).toThrow("AlookStream requires baseUrl")
+    expect(() => createAlookStream({ baseUrl: "not-a-url", WebSocket: FakeSocket })).toThrow()
+    vi.stubGlobal("WebSocket", undefined)
+    expect(() => createAlookStream({ baseUrl: "https://alook.test" })).toThrow(
+      "WebSocket implementation is unavailable",
+    )
+  })
+
+  it("authenticates standalone headless stream with Bearer token and derives wss URL", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onAuth = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_secret",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      clientKind: "desktop",
+      onAuthenticated: onAuth,
+    })
+
+    stream.start()
+    await flush()
+
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe("https://alook.test/api/ws/token")
+    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer aac_secret")
+    expect(init?.credentials).toBe("omit")
+    const ws = FakeSocket.instances[0]!
+    expect(ws.url).toBe("wss://alook.test/api/ws/user?userId=u1")
+
+    ws.emitAuthOk()
+    expect(JSON.parse(ws.sent[0]!)).toEqual({
+      type: "auth",
+      token: "wst1.abc",
+      communityContract: COMMUNITY_CONTRACT_VERSION,
+      clientKind: "desktop",
+    })
+    expect(onAuth).toHaveBeenCalledWith({ isReconnect: false, reconnectDurationMs: 0 })
+    expect(stream.isAuthenticated()).toBe(true)
+    expect(stream.getPhase()).toBe("authenticated")
+    stream.close()
+  })
+
+  it("inherits client baseUrl/transport, enforces auth-gated plain send(), and unpacks batch events", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket)
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes({ userId: "u2", token: "wst1.x", wsPort: 8789 }))
+    const client = createAlookClient({ baseUrl: "http://localhost:3000", token: "aac_dev", fetch: fetchMock })
+    const onError = vi.fn()
+    const stream = client.createStream({ onError })
+    const deleted: string[] = []
+    const seenAny: string[] = []
+    const offDel = stream.on("community:message.delete", (ev) => { deleted.push(ev.messageId) })
+    const offAny = stream.onAny((ev) => { seenAny.push(ev.type) })
+
+    stream.start()
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    expect(ws.url).toBe("ws://localhost:8789/api/ws/user?userId=u2")
+
+    ws.emitOpen()
+    expect(stream.send({ type: "client.activity", active: true })).toBe(false)
+
+    ws.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    expect(stream.send([] as unknown as AlookStreamOutboundFrame)).toBe(false)
+    expect(stream.send(new Date() as unknown as AlookStreamOutboundFrame)).toBe(false)
+    expect(stream.send({ type: "" })).toBe(false)
+    expect(stream.send({ type: "community:typing", channelId: "c1" })).toBe(true)
+    expect(stream.send({ type: "client.activity", active: true })).toBe(true)
+    expect(JSON.parse(ws.sent[1]!)).toMatchObject({
+      type: "community:typing",
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+
+    ws.emitMessage({
+      type: communityBrowserEventBatchType(),
+      events: [{
+        type: "community:message.delete",
+        messageId: "m1",
+        channelId: "c1",
+        seq: 1,
+        deletedAt: "",
+        lastMessageAt: null,
+      }],
+    })
+    await flush()
+    expect(deleted).toEqual(["m1"])
+    expect(seenAny).toEqual([communityBrowserEventBatchType()])
+
+    ws.throwOnSend = true
+    expect(stream.send({ type: "client.activity", active: false })).toBe(false)
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), { phase: "send" })
+    offDel()
+    offAny()
+    stream.close()
+  })
+
+  it("isolates truthy non-Promise returns, sync throws, and async rejections without dropping frames", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onError = vi.fn()
+    const onDropped = vi.fn()
+    const events: unknown[] = []
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onError,
+      onDroppedFrame: onDropped,
+    })
+
+    stream.on("custom.ev", (m) => events.push(m) as unknown as void)
+    stream.on("custom.ev", () => { throw new Error("sync boom") })
+    stream.on("custom.ev", () => Promise.reject(new Error("async boom")))
+    const healthy = vi.fn()
+    stream.on("custom.ev", healthy)
+    const anyFn = vi.fn()
+    stream.onAny(anyFn)
+
+    stream.start()
+    await flush()
+    FakeSocket.instances[0]!.emitAuthOk()
+    FakeSocket.instances[0]!.emitMessage({ type: "custom.ev", ok: true })
+    await flush()
+
+    expect(events).toHaveLength(1)
+    expect(healthy).toHaveBeenCalledTimes(1)
+    expect(anyFn).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), { phase: "listener", eventType: "custom.ev" })
+    expect(onDropped).not.toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+    stream.close()
+  })
+
+  it("clears authenticated state on close() so subsequent start() does not fire spurious onDisconnect", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onDisconnect = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onDisconnect,
+    })
+
+    stream.start()
+    await flush()
+    const ws1 = FakeSocket.instances[0]!
+    ws1.emitAuthOk()
+    stream.close()
+    expect(ws1.onopen).toBeNull()
+    expect(ws1.onmessage).toBeNull()
+    expect(ws1.onclose).toBeNull()
+    expect(ws1.onerror).toBeTypeOf("function")
+
+    stream.start()
+    await flush()
+    FakeSocket.instances[1]!.emitAuthOk()
+    expect(onDisconnect).not.toHaveBeenCalled()
+    stream.close()
+  })
+
+  it("aborts reconnect() if re-entrant onDisconnect closes the stream", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onDisconnect: () => { stream.close() },
+    })
+
+    stream.start()
+    await flush()
+    FakeSocket.instances[0]!.emitAuthOk()
+    stream.reconnect()
+    await flush()
+
+    expect(FakeSocket.instances).toHaveLength(1)
+  })
+
+  it("runs heartbeat ping, room-renew ping, safe send error catch, and liveness timeout recovery", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onError = vi.fn()
+    const onReconnect = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      heartbeatIntervalMs: 1_000,
+      livenessIntervalMs: 500,
+      livenessTimeoutMs: 2_500,
+      roomRenewIntervalMs: 1_500,
+      onError,
+      onReconnect,
+    })
+
+    stream.start()
+    await flush()
+    const ws1 = FakeSocket.instances[0]!
+    ws1.emitAuthOk()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ws1.sent.at(-1)).toBe("ping")
+    ws1.emitMessage("pong")
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(JSON.parse(ws1.sent.at(-1)!)).toMatchObject({ type: "connection.ping", nonce: expect.any(String) })
+
+    ws1.throwOnSend = true
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), { phase: "send" })
+
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flush()
+    FakeSocket.instances[1]!.emitAuthOk()
+    expect(onReconnect).toHaveBeenCalledWith({ reconnectDurationMs: expect.any(Number) })
+    stream.close()
+  })
+
+  it("drops malformed, pre-auth, duplicate auth.ok, oversized, and contract-mismatch frames", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const dropped = vi.fn()
+    const mismatch = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onDroppedFrame: dropped,
+      onContractMismatch: mismatch,
+    })
+
+    stream.start()
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    ws.emitOpen()
+    ws.onmessage?.({ data: 123 })
+    ws.onmessage?.({ data: "{bad" })
+    ws.emitMessage([1])
+    ws.emitMessage({ type: "" })
+    ws.emitMessage({ type: "early.frame" })
+    ws.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    ws.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    ws.emitMessage({
+      type: "community:message.create",
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+      pad: "a".repeat(COMMUNITY_BROWSER_EVENT_MAX_BYTES + 10),
+    })
+    ws.emitMessage({
+      type: communityBrowserEventBatchType(),
+      pad: "b".repeat(COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES + 10),
+    })
+    ws.emitMessage({ type: "community:message.create", schemaVersion: COMMUNITY_CONTRACT_VERSION + 2 })
+    ws.emitMessage({ type: `community:events.batch.v${COMMUNITY_CONTRACT_VERSION + 1}` })
+
+    expect(dropped.mock.calls.map(([i]) => i.reason)).toEqual([
+      "invalid-json",
+      "invalid-json",
+      "non-object",
+      "missing-type",
+      "pre-auth-frame",
+      "duplicate-auth-ok",
+      "oversized",
+      "oversized",
+      "invalid-payload",
+      "invalid-payload",
+    ])
+    expect(mismatch).toHaveBeenCalledWith(COMMUNITY_CONTRACT_VERSION + 2)
+    expect(mismatch).toHaveBeenCalledWith(COMMUNITY_CONTRACT_VERSION + 1)
+    stream.close()
+  })
+
+  it("routes token/socket errors via onError with zero console.warn and handles 1008/timeouts", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const onError = vi.fn()
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(tokenRes({}, 500))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(tokenRes({}, 401))
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onError,
+    })
+
+    stream.start()
+    await flush()
+    await vi.advanceTimersByTimeAsync(1_500)
+    await flush()
+    await vi.advanceTimersByTimeAsync(3_000)
+    await flush()
+
+    expect(onError.mock.calls.map(([, c]) => c)).toEqual([
+      { phase: "token", status: 500 },
+      { phase: "token" },
+      { phase: "token", status: 401 },
+    ])
+    expect(warn).not.toHaveBeenCalled()
+    stream.close()
+  })
+
+  it("supports internal web controller validation, pause/offline, backpressure 4011, and rotation", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes({ userId: "u1", token: "refreshed" }))
+    const onValidated = vi.fn()
+    let useCached = true
+    const ctrl = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
+      WebSocket: FakeSocket,
+      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      resolveCredentials: ({ rejectedSessionTag }) => (
+        useCached && rejectedSessionTag !== "s1" ? { userId: "u1", token: "cached", sessionTag: "s1" } : undefined
+      ),
+      maxPendingAdmissions: 1,
+      onValidated,
+      onMessage: async () => new Promise<void>(() => {}),
+    })
+
+    ctrl.start()
+    await flush()
+    FakeSocket.instances[0]!.emitClose(1008, "Unauthorized")
+    await vi.advanceTimersByTimeAsync(1_500)
+    await flush()
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://alook.test/api/ws/token?refresh=1")
+
+    useCached = false
+    const ws2 = FakeSocket.instances[1]!
+    ws2.emitAuthOk()
+    expect(ctrl.send({ type: "client.activity", active: true })).toBe(true)
+    expect(ctrl.sendRaw('{"type":"client.activity","active":true}')).toBe(true)
+    ctrl.pause({ markDisconnected: true, phase: "offline" })
+    ctrl.validateConnection()
+    const ping = JSON.parse(ws2.sent.at(-1)!) as { nonce: string }
+    ws2.emitMessage({ type: "connection.pong", nonce: ping.nonce })
+    expect(onValidated).toHaveBeenCalledTimes(1)
+
+    ws2.emitMessage({ type: communityBrowserEventBatchType(), id: "1" })
+    ws2.emitMessage({ type: communityBrowserEventBatchType(), id: "2" })
+    expect(ws2.closeCalls.at(-1)).toEqual({
+      code: WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED,
+      reason: "Community admission overloaded",
+    })
+    ctrl.resetAccount()
+    ctrl.close()
+  })
+})

@@ -10,9 +10,11 @@ import type {
   CommunityMessageCreate,
 } from "./ws-events";
 
+import { MESSAGE_DELIVERY_MAX_EVENTS_PER_USER } from "./contract";
+
+export { MESSAGE_DELIVERY_MAX_EVENTS_PER_USER };
 export const MESSAGE_DELIVERY_MAX_USERS = 400;
 export const MESSAGE_DELIVERY_BODY_MAX_BYTES = 837_347;
-export const MESSAGE_DELIVERY_MAX_EVENTS_PER_USER = 5;
 
 export type MessageDeliveryBatch = {
   communityContract: typeof BUSINESS_SCHEMA_VERSION;

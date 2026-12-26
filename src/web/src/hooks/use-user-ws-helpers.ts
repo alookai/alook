@@ -11,25 +11,6 @@ export const WS_RECONNECT_INIT = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_DEL
 export const WS_RECONNECT_MAX = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_MAX_DELAY_MS) || 30_000
 export const WS_TOKEN_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_TOKEN_TIMEOUT_MS) || 10_000
 
-export type PendingConnectionValidation = {
-  ws: WebSocket
-  generation: number
-  nonce: string
-  timeout: ReturnType<typeof setTimeout>
-}
-
-export type PendingTokenAttempt = {
-  controller: AbortController
-  generation: number
-}
-
-export type CredentialRetry = {
-  rejectedSessionId: string | null
-  refreshUsed: boolean
-  stopped: boolean
-  refetchUsed: boolean
-}
-
 export function createWsConnectTelemetry() {
   let attempt: { generation: number; startedAt: number; surface: "initial" | "reconnect" } | null = null
   const clear = () => { attempt = null }
@@ -96,10 +77,6 @@ export function isCurrentWsAccount(viewerUserId: string | null | undefined): boo
   if (!viewerUserId) return false
   const current = authClient.$store.atoms.session.get()
   return current.isPending || Boolean(current.error) || current.data?.user?.id === viewerUserId
-}
-
-export function isWsCredentialRejection(event?: Pick<CloseEvent, "code" | "reason">): boolean {
-  return event?.code === 1008 && event.reason === "Unauthorized"
 }
 
 export function isPageHidden(): boolean {
