@@ -56,6 +56,7 @@ import { hasLiveMachineSocket } from "./machine-lifecycle"
 import {
   USER_SESSION_CHECK_INTERVAL_MS,
   loadActiveSdkAccessCode,
+  parseExpiryMsOrInfinity,
   refreshSockets,
 } from "./user-session-refresh"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -67,6 +68,12 @@ const MAX_UNAUTHENTICATED_PER_IP = 4
 const USER_AUTH_TIMEOUT_MS = 10_000
 const MAX_UNAUTH_USER_FRAME_BYTES = 4_096
 const MAX_AUTH_USER_FRAME_BYTES = 65_536
+const SDK_BLOCKED_WS_EVENTS = new Set<string>([
+  WS_EVENTS.BOT_AUDIT_EVENT,
+  WS_EVENTS.BOT_PII,
+  WS_EVENTS.MACHINE_ACCOUNTS,
+  WS_EVENTS.BOT_IM_STATUS,
+])
 
 function retainBackground(context: WsDurableContext, promise: Promise<unknown>): void {
   const safe = promise.catch(() => { })
@@ -544,7 +551,7 @@ export async function handleWebSocketMessage(
       sessionId: identity.sessionId,
       sessionValidUntil: Math.min(
         now + USER_SESSION_CHECK_INTERVAL_MS,
-        identity.expiresAt ? Date.parse(identity.expiresAt) : Number.MAX_SAFE_INTEGER,
+        parseExpiryMsOrInfinity(identity.expiresAt),
       ),
       name,
       discriminator,
@@ -690,10 +697,12 @@ function broadcastCommunity(
   sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION,
   preEncodedBody?: string,
 ) {
+  const blockSdk = SDK_BLOCKED_WS_EVENTS.has(event.type)
   const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
+    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
     if (!isCurrentBusinessSocket(context, ws, state)) continue
     targetSockets.push(ws)
   }

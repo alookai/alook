@@ -28,7 +28,7 @@ const BEARER_TOKEN_RE = /^\s*Bearer\s+(\S+)\s*$/i
 const SDK_ACCESS_CODE_RE = /^aac_[a-f0-9]{64}$/
 const COMMUNITY_API_PREFIX = "/api/community/"
 const SDK_WRITE_DOMAINS = new Set([
-  "users", "channels", "messages", "servers", "friends", "invites", "schedule", "pages", "memes",
+  "users", "channels", "messages", "servers", "friends", "schedule", "pages", "memes",
 ])
 const SDK_READ_ONLY_DOMAINS = new Set(["machines", "bots", "runtimes", "channel-ref", "share-image"])
 const SDK_READ_ONLY_POST_PATHS = new Set(["messages/batch", "messages/tags/batch", "channels/participants/batch"])
@@ -38,7 +38,8 @@ const SDK_FORBIDDEN_REL_RE = new RegExp(
     + "|servers/setup-requests(?:$|/)"
     + "|servers/[^/]+/(?:transfer-ownership|onboard|invites)(?:$|/)"
     + "|friends/[^/]+/owner-decision(?:$|/)"
-    + "|bots/[^/]+/webhooks/[^/]+/(?:im-qr|deliveries)(?:$|/)"
+    + "|bots/[^/]+/(?:audit-log|webhooks/[^/]+/(?:im-qr|deliveries))(?:$|/)"
+    + "|channels/[^/]+/attachments/[^/]+/preview-token(?:$|/)"
     + "|pages/[^/]+/(?:share|viewer-token)(?:$|/)"
     + ")",
   "i",
@@ -64,8 +65,8 @@ export function resolveSdkRouteAccess(
     return SDK_WRITE_DOMAINS.has(domain) || SDK_READ_ONLY_DOMAINS.has(domain) ? "sdk.read" : null
   }
   if (
-    (upper === "DELETE" && /^servers\/[^/]+$/i.test(rel))
-    || (upper === "PATCH" && /^servers\/[^/]+\/(?:members\/[^/]+|my-preferences)$/i.test(rel))
+    ((upper === "DELETE" || upper === "PATCH") && /^servers\/[^/]+$/i.test(rel))
+    || /^servers\/[^/]+\/(?:leave|members|bans|my-preferences)(?:$|\/)/i.test(rel)
   ) {
     return null
   }

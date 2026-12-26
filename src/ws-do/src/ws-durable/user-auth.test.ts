@@ -2024,6 +2024,41 @@ describe("current socket frame version admission", () => {
       expect(revRes.status).toBe(200)
       expect(await revRes.json()).toEqual({ closed: 1 })
       expect(keepWs.close).toHaveBeenCalledWith(1008, "Session revoked")
+
+      // Malformed expiresAt fails closed to immediate expiry (0, never NaN)
+      const corruptWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_bad", sessionValidUntil: 0 })
+      mockGetActiveSdkAccessCode.mockResolvedValueOnce({ ...sdkCode("code_bad", false), expiresAt: "not-a-date" })
+      await sendWsJson(durable, corruptWs, { type: "connection.ping", nonce: "p-bad" })
+      expect((corruptWs.deserializeAttachment() as { sessionValidUntil?: number }).sessionValidUntil).toBe(0)
+    })
+
+    it("withholds BOT_AUDIT_EVENT and BOT_PII broadcasts from aac:* SDK sockets while delivering to browser sockets", async () => {
+      const { durable, getWebSockets } = createDO()
+      const browserWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "sess-browser" })
+      const sdkWs = createAuthUserSocket("user-42", { targetUserId: "user-42", sessionId: "aac:code_ro", sdkReadOnly: true })
+      getWebSockets.mockReturnValue([browserWs, sdkWs])
+
+      const auditRes = await postCommunityBroadcast(durable, "user-42", {
+        type: WS_EVENTS.BOT_AUDIT_EVENT,
+        botId: "bot-1",
+        id: "evt-1",
+        kind: "tool_call",
+        payload: { tool: "bash", command: "ls" },
+        createdAt: "2026-12-26T00:00:00.000Z",
+      })
+      expect(auditRes.status).toBe(200)
+      expect(await auditRes.json()).toEqual({ sent: 1 })
+      const piiRes = await postCommunityBroadcast(durable, "user-42", {
+        type: WS_EVENTS.BOT_PII,
+        machineId: "m-1",
+        botId: "bot-1",
+        requestId: "r-1",
+        result: { status: "complete", snapshot: { revision: 1, plugins: [] } },
+      })
+      expect(piiRes.status).toBe(200)
+      expect(await piiRes.json()).toEqual({ sent: 1 })
+      expect(browserWs.send).toHaveBeenCalledTimes(2)
+      expect(sdkWs.send).not.toHaveBeenCalled()
     })
   })
 

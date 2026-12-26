@@ -341,6 +341,11 @@ it("authenticates SDK scopes, rejects expired/non-SDK codes, and blocks SDK scop
       permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }],
     }),
   ).rejects.toBeInstanceOf(OnboardingSdkPermissionError)
+  // SQL defense-in-depth: even a row forced to onboarding+sdk.read never authenticates
+  sqlite
+    .prepare("INSERT INTO automation_access_permission (code_id, permission, request_limit, period) VALUES (?, 'sdk.read', 64, 'hour')")
+    .run(onboarding.id)
+  expect(await queries.authenticateSdkAccessCode(db, "onboarding-hash")).toBeNull()
 })
 
 it("signs and verifies canonical wst1. SDK WS tickets and rejects tampered, expired, or non-JSON payloads", async () => {

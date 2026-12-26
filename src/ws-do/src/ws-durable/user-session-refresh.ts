@@ -19,6 +19,12 @@ export interface UserSessionRefreshHooks {
 
 const sessionRefreshInFlightByCtx = new WeakMap<DurableObjectState, Map<string, Promise<SessionLookupOutcome>>>()
 
+export function parseExpiryMsOrInfinity(expiresAt: string | null): number {
+  if (!expiresAt) return Number.MAX_SAFE_INTEGER
+  const parsed = Date.parse(expiresAt)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 export function loadActiveSdkAccessCode(
   context: WsDurableContext,
   codeId: string,
@@ -58,7 +64,7 @@ function lookupSessionSingleFlight(
         if (!active || !active.canRead) return { kind: "revoked" }
         return {
           kind: "ok",
-          expiresAtMs: active.expiresAt ? Date.parse(active.expiresAt) : Number.MAX_SAFE_INTEGER,
+          expiresAtMs: parseExpiryMsOrInfinity(active.expiresAt),
           sdkCanWrite: active.canWrite,
         }
       }

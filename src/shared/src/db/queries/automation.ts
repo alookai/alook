@@ -126,7 +126,11 @@ async function loadSdkAccessCode(
       ),
     )
     .innerJoin(user, and(eq(user.id, code.ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
-    .where(and(lookup, or(isNull(code.expiresAt), gt(code.expiresAt, now))))
+    .where(and(
+      lookup,
+      or(isNull(code.purpose), ne(code.purpose, "onboarding")),
+      or(isNull(code.expiresAt), gt(code.expiresAt, now)),
+    ))
   if (rows.length === 0) return null
   const { permission: _permission, ...identity } = rows[0]!
   return {
