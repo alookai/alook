@@ -1111,6 +1111,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/vitest-fake-timers-idb-contract.test.ts",
+      "prefixes": [
+        "src/",
+        "tests/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
       "prefixes": [
         "src/",

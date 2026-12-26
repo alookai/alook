@@ -11,6 +11,8 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { CommunityLayoutClient } from "./community-layout-client"
 
+const IDB_SAFE_FAKE_TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] as const
+
 const fixtures = vi.hoisted(() => ({
   user: { id: "user-a", name: "A", email: "a@example.test", avatar: "A" },
   pending: false, signedIn: true, sessionError: null as Error | null, refetch: vi.fn(async () => {}),
@@ -391,7 +393,7 @@ it("times out a stalled self-profile request and offers Try again recovery", asy
         options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true })
       })
     : normal(path, options))
-  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: [...IDB_SAFE_FAKE_TIMERS] })
   const view = render(tree())
   try {
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
@@ -439,7 +441,7 @@ it("surfaces Try again and Reload when the self-profile boot gate stalls beyond 
   fixtures.fetch.mockImplementation((path: string, options: unknown) => path === "/api/community/users/me/profile"
     ? new Promise(() => {})
     : normal(path, options))
-  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: [...IDB_SAFE_FAKE_TIMERS] })
   const view = render(tree())
   try {
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
@@ -604,7 +606,7 @@ it("gates /me/profile on onlineAccount so pending boot emits zero app.boot abort
 })
 
 it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen is blocking and refetches after a 15s TimeoutError once unblocked", async () => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: [...IDB_SAFE_FAKE_TIMERS] })
   fixtures.runtimeBootBlocking = true
   let attempt = 0
   fixtures.fetch.mockReset().mockImplementation((path: string) => {
@@ -640,7 +642,7 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
 })
 
 it("exempts BusinessSchemaMismatch from bootstrapFailed error screen and retries", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: [...IDB_SAFE_FAKE_TIMERS] })
   const { BusinessSchemaMismatch } = await import("@/lib/business-schema-lifecycle")
   fixtures.fetch.mockReset().mockImplementation((path: string) =>
     path === "/api/community/users/me/profile"

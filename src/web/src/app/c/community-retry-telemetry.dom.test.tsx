@@ -154,7 +154,7 @@ describe("CommunityLayoutClient & CommunityShell real Retry telemetry", () => {
   })
 
   it("reports online shell stall Try again in real CommunityShell", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     fixtures.signedIn = true
     const view = render(
       <CommunityShell currentUser={{ id: fixtures.user.id, email: fixtures.user.email }}>

@@ -222,6 +222,7 @@ const BASE_CI_CONTRACTS = [
   "oxlint-tsc-config",
   "process-kill-safety-contract",
   "runtime-perf-antipattern-contract",
+  "vitest-fake-timers-idb-contract",
   "vitest-mock-import-order-contract",
   "worker-analytics-contract",
   "worker-cron-contract",
@@ -2254,6 +2255,8 @@ describe("CI contract manifest coverage meta-contract", () => {
       .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
     expect(plan(["src/shared/src/analytics/events.ts"]).suites.ci_contracts)
       .toContain("scripts/ci/contracts/worker-analytics-contract.test.ts")
+    expect(plan(["src/web/src/lib/query-persister.cold-restore.test.ts"]).suites.ci_contracts)
+      .toContain("scripts/ci/contracts/vitest-fake-timers-idb-contract.test.ts")
     const waeReportPlan = plan(["scripts/analytics/wae-report.mjs"])
     expect(waeReportPlan.full).toBe(true)
     expect(waeReportPlan.full_reason).toBe("policy_change")

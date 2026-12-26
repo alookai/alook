@@ -303,7 +303,7 @@ describe("ComputerUsePermissions", () => {
   })
 
   it("polls boundedly after opening System Settings and stops once granted or after 60s", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const { mock, view } = renderPermissions()
 
     const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
@@ -381,7 +381,7 @@ describe("ComputerUsePermissions", () => {
   })
 
   it("shows the Reset hint after 4 denied poll ticks (6s) without focus and clears it once Accessibility is granted", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     const { mock, view } = renderPermissions()
 
     const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })
@@ -417,7 +417,7 @@ describe("ComputerUsePermissions", () => {
   })
 
   it("disables overlapping Open and Reset clicks while openSystemSettings is in flight and ignores stale open after Reset", async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
     let resolveOpen!: () => void
     const getStatus = vi.fn(async () => makeStatus())
     const openSystemSettings = vi.fn(() => new Promise<void>((resolve) => { resolveOpen = resolve }))
