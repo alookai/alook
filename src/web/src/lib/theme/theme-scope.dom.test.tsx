@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { useEffect, useRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   IMMUTABLE_THEME_TOKENS,
@@ -568,5 +568,134 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(hosts[0]?.contains(screen.getByText("Nested Shell Portal Dialog"))).toBe(true)
     view.unmount()
     expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(0)
+  })
+
+  it("keeps one stable portal host updated in place across null <-> server:A <-> server:B without remounting Dialog children and wipes root host cleanly on null", () => {
+    let mounts = 0
+    let unmounts = 0
+    function Probe({ label }: { label: string }) {
+      useEffect(() => {
+        mounts += 1
+        return () => {
+          unmounts += 1
+        }
+      }, [])
+      return <span data-testid="stable-dialog-probe">{label}</span>
+    }
+
+    const shellScope = createThemeScope({
+      scopeId: "shell",
+      packId: "technostalgia",
+      mode: "light",
+      inlineStyle: { "--shell-token": "#111111" },
+    })
+    const serverA = createThemeScope({
+      scopeId: "server:srv-a",
+      packId: "shipmas",
+      mode: "dark",
+      inlineStyle: { "--srv-a-token": "#aa0000" },
+    })
+    const serverB = createThemeScope({
+      scopeId: "server:srv-b",
+      packId: "ai-builders",
+      mode: "light",
+      inlineStyle: { "--srv-b-token": "#00bb00" },
+    })
+
+    const renderNested = (serverScope: ReturnType<typeof createThemeScope> | null) => (
+      <ThemeScopeProvider scope={shellScope} mountPortalHost>
+        <ThemeScopeProvider scope={serverScope} mountPortalHost>
+          <Dialog open>
+            <DialogContent>
+              <DialogTitle>Stable Portal Dialog</DialogTitle>
+              <Probe label={serverScope?.scopeId ?? "default"} />
+            </DialogContent>
+          </Dialog>
+        </ThemeScopeProvider>
+      </ThemeScopeProvider>
+    )
+
+    const view = render(renderNested(null))
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(1)
+    const initialHost = screen.getByTestId("stable-dialog-probe").closest<HTMLDivElement>(
+      `[${THEME_PORTAL_HOST_ATTR}]`,
+    )
+    expect(initialHost).not.toBeNull()
+    expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("inherited")
+    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("technostalgia")
+    expect(initialHost?.style.getPropertyValue("--shell-token")).toBe("#111111")
+
+    view.rerender(renderNested(serverA))
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(1)
+    expect(screen.getByTestId("stable-dialog-probe").closest(`[${THEME_PORTAL_HOST_ATTR}]`)).toBe(initialHost)
+    expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("server:srv-a")
+    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("shipmas")
+    expect(initialHost?.style.getPropertyValue("--srv-a-token")).toBe("#aa0000")
+    expect(initialHost?.style.getPropertyValue("--shell-token")).toBe("")
+
+    view.rerender(renderNested(serverB))
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(screen.getByTestId("stable-dialog-probe").closest(`[${THEME_PORTAL_HOST_ATTR}]`)).toBe(initialHost)
+    expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("server:srv-b")
+    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("ai-builders")
+    expect(initialHost?.style.getPropertyValue("--srv-b-token")).toBe("#00bb00")
+    expect(initialHost?.style.getPropertyValue("--srv-a-token")).toBe("")
+
+    view.rerender(renderNested(null))
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(document.body.querySelectorAll(`[${THEME_PORTAL_HOST_ATTR}="shell"]`)).toHaveLength(1)
+    expect(screen.getByTestId("stable-dialog-probe").closest(`[${THEME_PORTAL_HOST_ATTR}]`)).toBe(initialHost)
+    expect(initialHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("inherited")
+    expect(initialHost?.getAttribute(THEME_PACK_ATTR)).toBe("technostalgia")
+    expect(initialHost?.style.getPropertyValue("--shell-token")).toBe("#111111")
+    expect(initialHost?.style.getPropertyValue("--srv-b-token")).toBe("")
+    view.unmount()
+
+    // Root ThemeScopeProvider (no parent scope) clears all theme attrs/classes/vars cleanly on null.
+    mounts = 0
+    unmounts = 0
+    const rootView = render(
+      <ThemeScopeProvider scope={serverA} mountPortalHost>
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>Root Stable Dialog</DialogTitle>
+            <Probe label="root" />
+          </DialogContent>
+        </Dialog>
+      </ThemeScopeProvider>,
+    )
+    const rootHost = screen.getByTestId("stable-dialog-probe").closest<HTMLDivElement>(
+      `[${THEME_PORTAL_HOST_ATTR}]`,
+    )
+    expect(rootHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("server:srv-a")
+    expect(rootHost?.style.getPropertyValue("--srv-a-token")).toBe("#aa0000")
+
+    rootView.rerender(
+      <ThemeScopeProvider scope={null} mountPortalHost>
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>Root Stable Dialog</DialogTitle>
+            <Probe label="root-null" />
+          </DialogContent>
+        </Dialog>
+      </ThemeScopeProvider>,
+    )
+    expect(mounts).toBe(1)
+    expect(unmounts).toBe(0)
+    expect(screen.getByTestId("stable-dialog-probe").closest(`[${THEME_PORTAL_HOST_ATTR}]`)).toBe(rootHost)
+    expect(rootHost?.getAttribute(THEME_PORTAL_HOST_ATTR)).toBe("inherited")
+    expect(rootHost?.getAttribute(THEME_PACK_ATTR)).toBeNull()
+    expect(rootHost?.getAttribute(THEME_SCOPE_MODE_ATTR)).toBeNull()
+    expect(rootHost?.getAttribute("data-tn-mode")).toBeNull()
+    expect(rootHost?.className).toBe("")
+    expect(rootHost?.style.colorScheme).toBe("")
+    expect(rootHost?.style.getPropertyValue("--srv-a-token")).toBe("")
+    rootView.unmount()
   })
 })

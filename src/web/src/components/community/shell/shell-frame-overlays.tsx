@@ -76,7 +76,7 @@ export function ShellFrameOverlays({
   }
   return (
     <>
-      <ThemeScopeProvider scope={serverThemeScope} mountPortalHost={Boolean(serverThemeScope)}>
+      <ThemeScopeProvider scope={serverThemeScope} mountPortalHost>
         <div className="pointer-events-none fixed top-0 left-0 size-0" style={{ contain: "strict" }}>
           {profile && !suppressProfileCard && (
             <ProfileCard
