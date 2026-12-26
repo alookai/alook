@@ -2043,4 +2043,142 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(staleView.getByTestId("task-event-ev_stale").querySelector("[data-task-status-glyph]")).toBeNull()
     staleView.unmount()
   })
+
+  it("trims and filters blank blocker names in formatTaskBlockerLabel and formatTaskBlockerTooltip", () => {
+    const blankOnly = [{ id: "u_ws", name: "   " }]
+    const blankPair = [
+      { id: "u_e1", name: "" },
+      { id: "u_e2", name: "  " },
+    ]
+    const mixedBlockers = [
+      { id: "u_e1", name: "" },
+      { id: "u_gus", name: " Gus " },
+    ]
+    expect(formatTaskBlockerLabel(blankOnly)).toBe("")
+    expect(formatTaskBlockerTooltip(blankOnly)).toBeUndefined()
+    expect(formatTaskBlockerLabel(blankPair)).toBe("")
+    expect(formatTaskBlockerTooltip(blankPair)).toBeUndefined()
+    expect(formatTaskBlockerLabel(mixedBlockers)).toBe("Gus")
+    expect(formatTaskBlockerTooltip(mixedBlockers)).toBe("Waiting on Gus")
+  })
+
+  it("renders compact 2-line TaskRow avatars, tooltips, aria-labels, fallback markers, and filtered waiting blockers", () => {
+    const mixedRowTask = makeTask({
+      id: "r4_mixed_blk",
+      status: "blocked",
+      title: "Check edge cache invalidation",
+      latestNote: null,
+      channelName: "ops-alerts",
+      serverName: "Studio",
+      blockedBy: [
+        { id: "u_e1", name: "" },
+        { id: "u_gus", name: " Gus " },
+      ],
+    })
+    const fallbackCases = [
+      {
+        task: makeTask({
+          id: "r4_you_no_note",
+          status: "blocked",
+          title: "Approve **release** checklist",
+          latestNote: null,
+          channelName: "release-ops",
+          serverName: "Studio",
+          blockedBy: [{ id: "owner_1", name: "Owner" }],
+          participants: [
+            {
+              botId: "b1",
+              botName: "Mira",
+              botAvatar: "avatar:beam:Mira",
+              status: "blocked",
+              updatedAt: "2026-12-24T10:08:00.000Z",
+              createdAt: "2026-12-24T10:00:00.000Z",
+            },
+            {
+              botId: "b2",
+              botName: "Sam",
+              status: "running",
+              updatedAt: "2026-12-24T10:08:00.000Z",
+              createdAt: "2026-12-24T10:00:00.000Z",
+            },
+          ],
+        }),
+        title: "Approve release checklist · Mira +1 · Studio / release-ops",
+        aria: "Mira +1, Approve release checklist, Waiting on you, Studio / release-ops",
+        snippets: ["Waiting on you", "Studio / release-ops"],
+        avatars: 2,
+        fallbackGlyph: false,
+        fallbackStatus: true,
+      },
+      {
+        task: makeTask({
+          id: "r4_blk_blank",
+          status: "blocked",
+          title: "Verify staging webhook secret",
+          latestNote: null,
+          channelName: "ops-alerts",
+          serverName: "Studio",
+          blockedBy: [{ id: "u_ws", name: "   " }],
+          participants: [],
+        }),
+        title: "Verify staging webhook secret · Studio / ops-alerts",
+        aria: "Verify staging webhook secret, Blocked, Studio / ops-alerts",
+        snippets: ["Blocked", "Studio / ops-alerts"],
+        avatars: 0,
+        fallbackGlyph: true,
+        fallbackStatus: true,
+      },
+      {
+        task: makeTask({
+          id: "r4_run_note",
+          status: "running",
+          title: "Refresh cache headers",
+          latestNote: "Benchmarking **edge** latency",
+          channelName: "media-perf",
+          serverName: "Studio",
+        }),
+        title: "Refresh cache headers · Alex · Studio / media-perf · Benchmarking edge latency",
+        aria: "Alex, Refresh cache headers, Running, Benchmarking edge latency, Studio / media-perf",
+        snippets: ["Benchmarking edge latency", "Studio / media-perf"],
+        avatars: 1,
+        fallbackGlyph: false,
+        fallbackStatus: false,
+      },
+    ]
+
+    const view = render(
+      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+        <BotTasksOverview
+          tasks={[...fallbackCases.map((c) => c.task), mixedRowTask]}
+          onSelectTask={vi.fn()}
+        />
+      </CurrentUserProvider>,
+    )
+
+    for (const c of fallbackCases) {
+      const row = view.getByTestId(`overview-task-row-${c.task.id}`)
+      expect(row.getAttribute("title")).toBe(c.title)
+      expect(row.getAttribute("aria-label")).toBe(c.aria)
+      for (const snippet of c.snippets) {
+        expect(row.textContent).toContain(snippet)
+      }
+      expect(row.querySelector('[data-slot="overview-task-waiting-on"]')).toBeNull()
+      const statusFallback = row.querySelector(
+        '[data-fallback="true"]:not([data-slot="overview-task-avatar"])',
+      )
+      expect(Boolean(statusFallback)).toBe(c.fallbackStatus)
+      const av = row.querySelector('[data-slot="overview-task-avatar"]')!
+      expect(av.querySelectorAll('[data-slot="avatar"]')).toHaveLength(c.avatars)
+      expect(Boolean(av.querySelector('[data-task-status-glyph="blocked"]'))).toBe(c.fallbackGlyph)
+    }
+
+    const mixedRow = view.getByTestId("overview-task-row-r4_mixed_blk")
+    const mixedWaiting = mixedRow.querySelector('[data-slot="overview-task-waiting-on"]')!
+    expect(mixedWaiting.textContent).toContain("Waiting on")
+    expect(mixedWaiting.textContent).toContain("Gus")
+    expect(mixedWaiting.textContent).not.toContain("+1")
+    expect(mixedWaiting.getAttribute("title")).toBe("Waiting on Gus")
+    expect(mixedWaiting.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
+    view.unmount()
+  })
 })

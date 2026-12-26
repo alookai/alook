@@ -1,7 +1,8 @@
 "use client"
 
-import { Fragment, useId, useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { ChevronRight, X } from "@/components/icons/lucide"
+import { Avatar } from "@/components/community/community-avatar"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { IconButton } from "@/components/ui/icon-button"
 import {
@@ -10,15 +11,17 @@ import {
   ScrollAreaViewport,
   ScrollBar,
 } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import {
+  formatTaskBlockerLabel,
   formatTaskBotLabel,
   formatTaskLocationLabel,
+  formatTaskPlainText,
   formatTaskPreviewText,
   formatTaskTitle,
   groupTasksByPriority,
@@ -28,19 +31,23 @@ import {
 import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
 import { cn } from "@/lib/utils"
 import styles from "./message-task-pill.module.css"
-import { BotAvatarStack, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
+import { TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const MAX_VISIBLE_ROWS = 5
 
-const OVERVIEW_GROUP_LABELS: Record<BotTaskOverviewGroupKey, string> = {
-  blocked_by_you: "Blocked by you",
-  blocked: "Blocked",
-  running: "Running",
-  hold: "On hold",
+const OVERVIEW_GROUPS: Record<BotTaskOverviewGroupKey, { label: string; fallback: string }> = {
+  blocked_by_you: { label: "Blocked by you", fallback: "Waiting on you" },
+  blocked: { label: "Blocked", fallback: "Blocked" },
+  running: { label: "Running", fallback: "Working…" },
+  hold: { label: "On hold", fallback: "On hold" },
 }
 
 function compactTime(iso: string): string {
   return formatRelativeTime(iso).replace(" ago", "")
+}
+
+function botAvatarLabel(participant: BotTask["participants"][number]): string {
+  return participant.botAvatar || avatarInitial(participant.botName)
 }
 
 type FlatTaskRowProps = {
@@ -58,21 +65,31 @@ function FlatTaskRow({
   serverName,
   onSelect,
 }: FlatTaskRowProps) {
+  const meta = OVERVIEW_GROUPS[groupKey]
   const isBlockedByYou = groupKey === "blocked_by_you"
-  const isBlocked = task.status === "blocked"
   const isHold = task.status === "hold"
-  const cleanTitle = useMemo(() => formatTaskTitle(task), [task])
-  const cleanNote = useMemo(
-    () => (task.latestNote?.trim() ? formatTaskPreviewText(task.latestNote) : null),
-    [task.latestNote],
-  )
-  const location = useMemo(() => formatTaskLocationLabel(task, serverName), [serverName, task])
-  const botNames = formatTaskBotLabel(task.participants) || null
-  const waitingOnBlockers = useMemo(() => {
-    if (!isBlocked) return undefined
-    if (!isBlockedByYou) return task.blockedBy
-    return task.blockedBy?.filter((b) => b.id !== viewerUserId)
-  }, [isBlocked, isBlockedByYou, task.blockedBy, viewerUserId])
+  const primaryBot = task.participants[0]
+  const secondaryBot = task.participants[1]
+  const cleanTitle = formatTaskTitle(task)
+  const plainTitle = formatTaskPlainText(cleanTitle)
+  const cleanNote = formatTaskPreviewText(task.latestNote)
+  const plainNote = formatTaskPlainText(cleanNote)
+  const location = formatTaskLocationLabel(task, serverName)
+  const botNames = formatTaskBotLabel(task.participants)
+  const rowTooltip = [plainTitle, botNames, location, plainNote].filter(Boolean).join(" · ")
+  const waitingBlockers = isHold
+    ? task.holdBy
+    : task.status === "blocked"
+      ? (isBlockedByYou ? task.blockedBy?.filter((b) => b.id !== viewerUserId) : task.blockedBy)
+      : undefined
+  const waitingLabel = formatTaskBlockerLabel(waitingBlockers)
+  const waitingPrefix = isHold ? "Held by" : isBlockedByYou ? "Also waiting on" : "Waiting on"
+  const statusSummary = waitingLabel
+    ? `${waitingPrefix} ${waitingLabel}`
+    : cleanNote
+      ? `${meta.label}, ${plainNote}`
+      : meta.fallback
+  const ariaLabel = [botNames, plainTitle, statusSummary, location].filter(Boolean).join(", ")
 
   return (
     <button
@@ -81,22 +98,36 @@ function FlatTaskRow({
       data-testid={`overview-task-row-${task.id}`}
       data-task-status={task.status}
       data-blocked-by-you={isBlockedByYou ? "true" : undefined}
+      aria-label={ariaLabel}
+      title={rowTooltip}
       onClick={onSelect}
       className={styles.overviewRow}
     >
-      <span className={styles.overviewRowIndicator}>
-        <TaskStatusGlyph
-          status={task.status}
-          size="sm"
-          className={isBlocked && !isBlockedByYou ? "opacity-75" : undefined}
-        />
+      <span
+        data-slot="overview-task-avatar"
+        data-fallback={!primaryBot ? "true" : undefined}
+        aria-hidden="true"
+        className={styles.overviewRowAvatar}
+      >
+        {primaryBot ? (
+          <>
+            <Avatar label={botAvatarLabel(primaryBot)} seed={primaryBot.botId} size={32} />
+            {secondaryBot && (
+              <span className={styles.overviewRowAvatarBadge}>
+                <Avatar label={botAvatarLabel(secondaryBot)} seed={secondaryBot.botId} size={15} />
+              </span>
+            )}
+          </>
+        ) : (
+          <TaskStatusGlyph status={task.status} size="md" />
+        )}
       </span>
 
-      <div className={styles.overviewRowBody}>
-        <div className={styles.overviewRowTitleLine}>
-          <div className={cn(styles.overviewRowTitle, "line-clamp-2 wrap-anywhere")}>
+      <span className={styles.overviewRowBody}>
+        <span className={styles.overviewRowTitleLine}>
+          <span className={styles.overviewRowTitle}>
             <InlineMarkdown text={cleanTitle} />
-          </div>
+          </span>
           <time
             dateTime={task.updatedAt}
             className={styles.overviewRowTime}
@@ -104,122 +135,41 @@ function FlatTaskRow({
           >
             {compactTime(task.updatedAt)}
           </time>
-        </div>
+        </span>
 
-        <p
-          className={cn(
-            styles.overviewRowNote,
-            "line-clamp-1 wrap-anywhere",
-            isBlocked
-              ? "text-foreground/80"
-              : cleanNote
-                ? "text-muted-foreground"
-                : "italic text-muted-foreground/70",
-          )}
-        >
-          {cleanNote ? <InlineMarkdown text={cleanNote} /> : isHold ? "On hold" : "Working…"}
-        </p>
-
-        <div className={styles.overviewRowMeta}>
-          {botNames && (
-            <>
-              <BotAvatarStack participants={task.participants} size={15} />
-              <span className="max-w-24 min-w-0 shrink truncate font-sans font-medium text-foreground/80 sm:max-w-28">
-                {botNames}
-              </span>
-              <span aria-hidden="true" className="shrink-0 text-muted-foreground/45">·</span>
-            </>
-          )}
-          <span className="min-w-0 truncate" title={location}>
-            {location}
-          </span>
-        </div>
-
-        {isBlocked && (
-          <TaskWaitingOn
-            blockers={waitingOnBlockers}
-            prefix={isBlockedByYou ? "Also waiting on" : "Waiting on"}
-            dataSlot="overview-task-waiting-on"
-            avatarSize={14}
-            className={styles.overviewRowWaiting}
-            nameClassName="text-foreground/85"
+        <span className={styles.overviewRowStatusLine}>
+          <TaskStatusGlyph
+            status={task.status}
+            size="sm"
+            className={task.status === "blocked" && !isBlockedByYou ? "opacity-80" : undefined}
           />
-        )}
-        {isHold && (
-          <TaskWaitingOn
-            blockers={task.holdBy}
-            prefix="Held by"
-            dataSlot="overview-task-held-by"
-            avatarSize={14}
-            className={styles.overviewRowWaiting}
-            nameClassName="text-foreground/85"
-          />
-        )}
-      </div>
+
+          {waitingLabel ? (
+            <TaskWaitingOn
+              blockers={waitingBlockers}
+              prefix={waitingPrefix}
+              dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
+              avatarSize={13}
+              className={styles.overviewRowWaiting}
+              nameClassName="text-foreground/85"
+            />
+          ) : (
+            <span
+              data-fallback={!cleanNote ? "true" : undefined}
+              className={cn(
+                styles.overviewRowStatusText,
+                isBlockedByYou ? "text-foreground/85" : "text-muted-foreground",
+              )}
+            >
+              {cleanNote ? <InlineMarkdown text={cleanNote} /> : meta.fallback}
+            </span>
+          )}
+
+          <span aria-hidden="true" className={styles.overviewRowSep}>·</span>
+          <span className={styles.overviewRowLocation}>{location}</span>
+        </span>
+      </span>
     </button>
-  )
-}
-
-type TaskRowsListProps = {
-  tasks: readonly BotTask[]
-  groupKey: BotTaskOverviewGroupKey
-  viewerUserId?: string | null
-  serverNameFor: (task: BotTask) => string | undefined
-  expanded: boolean
-  isPreview: boolean
-  onToggleShowAll: (key: BotTaskOverviewGroupKey) => void
-  onSelectTask: (task: BotTask) => void
-}
-
-function TaskRowsList({
-  tasks,
-  groupKey,
-  viewerUserId,
-  serverNameFor,
-  expanded,
-  isPreview,
-  onToggleShowAll,
-  onSelectTask,
-}: TaskRowsListProps) {
-  const visible = expanded ? tasks : tasks.slice(0, MAX_VISIBLE_ROWS)
-  const hidden = tasks.length - visible.length
-  return (
-    <div className="flex flex-col gap-1.5">
-      {visible.map((t, index) => (
-        <Fragment key={`${groupKey}:${t.id}`}>
-          {index > 0 && visible[index - 1]!.status === "running" && t.status === "running" && (
-            <Separator className="mx-2 w-auto bg-border/40" />
-          )}
-          <FlatTaskRow
-            task={t}
-            groupKey={groupKey}
-            viewerUserId={viewerUserId}
-            serverName={serverNameFor(t)}
-            onSelect={() => {
-              if (!isPreview) {
-                trackAnalyticsEvent({
-                  kind: "interaction",
-                  name: "tasks_overview.open_task",
-                  surface: "tasks_card",
-                  target: groupKey,
-                })
-              }
-              onSelectTask(t)
-            }}
-          />
-        </Fragment>
-      ))}
-      {hidden > 0 && (
-        <button
-          type="button"
-          data-testid={`overview-show-more-${groupKey}`}
-          onClick={() => onToggleShowAll(groupKey)}
-          className="min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:py-1"
-        >
-          Show {hidden} more
-        </button>
-      )}
-    </div>
   )
 }
 
@@ -255,31 +205,12 @@ export function BotTasksOverview({
     (task.serverId ? serversById.get(task.serverId)?.name : undefined)
     ?? task.serverName
     ?? undefined
-  const activeTasks = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks])
-  const hasBlocked = useMemo(
-    () => activeTasks.some((t) => t.status === "blocked"),
-    [activeTasks],
-  )
-  const hasHold = useMemo(
-    () => activeTasks.some((t) => t.status === "hold"),
-    [activeTasks],
-  )
-  const hasActiveNonHold = useMemo(
-    () => activeTasks.some((t) => t.status !== "hold"),
-    [activeTasks],
-  )
-  const showSectionHeaders = hasBlocked || hasHold
   const nonEmptyGroups = useMemo(
-    () => groupTasksByPriority(activeTasks, resolvedViewerId).filter((g) => g.tasks.length > 0),
-    [activeTasks, resolvedViewerId],
+    () => groupTasksByPriority(tasks, resolvedViewerId).filter((g) => g.tasks.length > 0),
+    [tasks, resolvedViewerId],
   )
-
-  const expandGroup = (key: BotTaskOverviewGroupKey) =>
-    setExpandedGroups((prev) => {
-      const next = new Set(prev)
-      next.add(key)
-      return next
-    })
+  const showSectionHeaders = nonEmptyGroups.some((g) => g.key !== "running")
+  const hasActiveNonHold = nonEmptyGroups.some((g) => g.key !== "hold")
 
   const toggleGroupVisibility = (key: BotTaskOverviewGroupKey, currentlyExpanded: boolean) => {
     const nextExpanded = !currentlyExpanded
@@ -306,7 +237,7 @@ export function BotTasksOverview({
     >
       <header
         data-slot="bot-tasks-overview-header"
-        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-dashed border-border/60 px-4"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-dashed border-border/60 px-3"
       >
         <h3
           data-slot="bot-tasks-overview-heading"
@@ -337,8 +268,8 @@ export function BotTasksOverview({
           aria-label="Bot tasks"
           className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
         >
-          <ScrollAreaContent className="flex flex-col p-2">
-            {activeTasks.length === 0 ? (
+          <ScrollAreaContent className="flex flex-col gap-1 p-1.5">
+            {nonEmptyGroups.length === 0 ? (
               <div
                 data-slot="bot-tasks-overview-empty"
                 className="flex flex-col items-center justify-center px-4 py-12 text-center"
@@ -348,91 +279,96 @@ export function BotTasksOverview({
                 </p>
               </div>
             ) : (
-              <div className="flex flex-col gap-1">
-                {nonEmptyGroups.map((group, index) => {
-                  const label = OVERVIEW_GROUP_LABELS[group.key]
-                  const isBlockedByYouGroup = group.key === "blocked_by_you"
-                  const isBlockedGroup = group.key === "blocked"
-                  const isHoldGroup = group.key === "hold"
-                  const groupTone = isBlockedByYouGroup
-                    ? "focal"
-                    : isBlockedGroup
-                      ? "blocked"
-                      : isHoldGroup
-                        ? "hold"
-                        : "running"
-                  const defaultExpanded = isHoldGroup ? !hasActiveNonHold : true
-                  const isGroupExpanded = showSectionHeaders
-                    ? (toggledGroups[group.key] ?? defaultExpanded)
-                    : true
-                  const hasNextGroup = index < nonEmptyGroups.length - 1
-                  const listId = `${groupListIdPrefix}-${group.key}`
-                  return (
-                    <section
-                      key={group.key}
-                      data-slot="overview-status-group"
-                      data-task-group={group.key}
-                      aria-label={label}
-                      className="flex flex-col"
-                    >
-                      {showSectionHeaders && (
-                        <button
-                          type="button"
-                          data-slot="overview-group-toggle"
-                          data-testid={`overview-group-toggle-${group.key}`}
-                          aria-expanded={isGroupExpanded}
-                          aria-controls={isGroupExpanded ? listId : undefined}
-                          onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
-                          className={cn(styles.overviewGroupToggle, isGroupExpanded && "mb-1")}
-                        >
-                          <span className={styles.overviewGroupLabelWrap}>
-                            <span
-                              aria-hidden="true"
-                              data-dot-tone={groupTone}
-                              className={styles.overviewStatusDot}
-                            />
-                            <span
-                              data-slot="overview-group-heading"
-                              data-group-tone={groupTone}
-                              className={styles.overviewGroupTitle}
-                            >
-                              {label}
-                            </span>
+              nonEmptyGroups.map((group) => {
+                const meta = OVERVIEW_GROUPS[group.key]
+                const defaultExpanded = group.key === "hold" ? !hasActiveNonHold : true
+                const isGroupExpanded = showSectionHeaders
+                  ? (toggledGroups[group.key] ?? defaultExpanded)
+                  : true
+                const listId = `${groupListIdPrefix}-${group.key}`
+                const visible = expandedGroups.has(group.key)
+                  ? group.tasks
+                  : group.tasks.slice(0, MAX_VISIBLE_ROWS)
+                const hidden = group.tasks.length - visible.length
+                return (
+                  <section
+                    key={group.key}
+                    data-slot="overview-status-group"
+                    data-task-group={group.key}
+                    aria-label={meta.label}
+                    className="flex flex-col gap-0.5"
+                  >
+                    {showSectionHeaders && (
+                      <button
+                        type="button"
+                        data-slot="overview-group-toggle"
+                        data-testid={`overview-group-toggle-${group.key}`}
+                        aria-expanded={isGroupExpanded}
+                        aria-controls={isGroupExpanded ? listId : undefined}
+                        onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
+                        className={styles.overviewGroupToggle}
+                      >
+                        <span className={styles.overviewGroupToggleBar}>
+                          <span aria-hidden="true" className={styles.overviewStatusDot} />
+                          <span
+                            data-slot="overview-group-heading"
+                            className={styles.overviewGroupTitle}
+                          >
+                            {meta.label}
                           </span>
-                          <span className={styles.overviewGroupTrailing}>
-                            <span data-group-tone={groupTone} className={styles.overviewGroupCount}>
-                              {group.tasks.length}
-                            </span>
-                            <span aria-hidden="true" className={styles.overviewGroupChevronWrap}>
-                              <ChevronRight
-                                data-expanded={isGroupExpanded ? "true" : undefined}
-                                className={styles.overviewGroupChevron}
-                              />
-                            </span>
-                          </span>
-                        </button>
-                      )}
-                      {isGroupExpanded && (
-                        <div
-                          id={showSectionHeaders ? listId : undefined}
-                          className={hasNextGroup ? "pb-2" : undefined}
-                        >
-                          <TaskRowsList
-                            tasks={group.tasks}
+                          <span className={styles.overviewGroupCount}>{group.tasks.length}</span>
+                          <ChevronRight aria-hidden="true" className={styles.overviewGroupChevron} />
+                        </span>
+                      </button>
+                    )}
+                    {isGroupExpanded && (
+                      <div
+                        id={showSectionHeaders ? listId : undefined}
+                        className="flex flex-col gap-0.5"
+                      >
+                        {visible.map((t) => (
+                          <FlatTaskRow
+                            key={`${group.key}:${t.id}`}
+                            task={t}
                             groupKey={group.key}
                             viewerUserId={resolvedViewerId}
-                            serverNameFor={serverNameFor}
-                            expanded={expandedGroups.has(group.key)}
-                            isPreview={isPreview}
-                            onToggleShowAll={expandGroup}
-                            onSelectTask={onSelectTask}
+                            serverName={serverNameFor(t)}
+                            onSelect={() => {
+                              if (!isPreview) {
+                                trackAnalyticsEvent({
+                                  kind: "interaction",
+                                  name: "tasks_overview.open_task",
+                                  surface: "tasks_card",
+                                  target: group.key,
+                                })
+                              }
+                              onSelectTask(t)
+                            }}
                           />
-                        </div>
-                      )}
-                    </section>
-                  )
-                })}
-              </div>
+                        ))}
+                        {hidden > 0 && (
+                          <button
+                            type="button"
+                            data-testid={`overview-show-more-${group.key}`}
+                            onClick={() =>
+                              setExpandedGroups((prev) => new Set(prev).add(group.key))
+                            }
+                            className={cn(
+                              "min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium",
+                              "text-muted-foreground transition-colors",
+                              "hover:bg-sidebar-accent hover:text-foreground",
+                              "focus-visible:ring-2 focus-visible:ring-ring",
+                              "focus-visible:outline-none sm:min-h-7 sm:py-1",
+                            )}
+                          >
+                            Show {hidden} more
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })
             )}
           </ScrollAreaContent>
         </ScrollAreaViewport>

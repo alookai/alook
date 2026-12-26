@@ -97,9 +97,10 @@ export function TaskWaitingOn({
   className,
   nameClassName,
 }: TaskWaitingOnProps) {
-  const label = formatTaskBlockerLabel(blockers)
-  if (!label || !blockers || blockers.length === 0) return null
-  const tooltip = formatTaskBlockerTooltip(blockers, prefix)
+  const namedBlockers = blockers?.filter((b) => b.name.trim().length > 0)
+  if (!namedBlockers?.length) return null
+  const label = formatTaskBlockerLabel(namedBlockers)
+  const tooltip = formatTaskBlockerTooltip(namedBlockers, prefix)
   return (
     <span
       data-slot={dataSlot}
@@ -107,7 +108,7 @@ export function TaskWaitingOn({
       className={cn("inline-flex min-w-0 items-center gap-1.5", className)}
     >
       <span className="shrink-0">{prefix}</span>
-      <BlockerAvatarStack blockers={blockers} size={avatarSize} max={2} />
+      <BlockerAvatarStack blockers={namedBlockers} size={avatarSize} max={2} />
       <span className={cn("min-w-0 truncate font-medium", nameClassName)}>{label}</span>
     </span>
   )

@@ -196,19 +196,26 @@ export function formatTaskBotLabel(participants: readonly Pick<BotTaskParticipan
   return `${participants[0]!.botName} +${participants.length - 1}`
 }
 
-export function formatTaskBlockerLabel(blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined): string {
-  if (!blockers || blockers.length === 0) return ""
-  const first = blockers[0]!.name
-  return blockers.length === 1 ? first : `${first} +${blockers.length - 1}`
+function blockerNames(blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined): string[] {
+  return blockers ? blockers.map((b) => b.name.trim()).filter(Boolean) : []
+}
+
+export function formatTaskBlockerLabel(
+  blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined,
+): string {
+  const names = blockerNames(blockers)
+  if (names.length === 0) return ""
+  return names.length === 1 ? names[0]! : `${names[0]!} +${names.length - 1}`
 }
 
 export function formatTaskBlockerTooltip(
   blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined,
   prefix = "Waiting on",
 ): string | undefined {
-  if (!blockers || blockers.length === 0) return undefined
+  const names = blockerNames(blockers)
+  if (names.length === 0) return undefined
   const label = prefix ? `${prefix[0]!.toUpperCase()}${prefix.slice(1)}` : "Waiting on"
-  return `${label} ${blockers.map((b) => b.name).join(", ")}`
+  return `${label} ${names.join(", ")}`
 }
 
 export function formatTaskLocationLabel(

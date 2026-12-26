@@ -85,6 +85,7 @@ const CHANNEL_MESSAGES: Msg[] = [
 const BLOCKER_VIEWER = { id: "demo-gus", name: "Lin", avatar: "/landing/people/lin.webp" }
 const BLOCKER_JORDAN = { id: "tb-jordan", name: "Jordan", avatar: "avatar:beam:Jordan" }
 const BLOCKER_MAYA = { id: "tb-maya", name: "Maya", avatar: "avatar:beam:Maya" }
+const BLOCKER_CECILIA = { id: "tb-sam", name: "Cecilia", avatar: "avatar:beam:Sam" }
 
 const ALL_BOTS_TASKS: BotTask[] = [
   {
@@ -109,13 +110,41 @@ const ALL_BOTS_TASKS: BotTask[] = [
     participants: [{ botId: "tb-alex", botName: "Alex", botAvatar: "avatar:beam:Alex", status: "blocked", latestNote: "Waiting on macOS signing check before tagging", blockedBy: [BLOCKER_VIEWER, BLOCKER_JORDAN], createdAt: ago(34), updatedAt: ago(6) }],
   },
   {
-    id: "msg-api-quota", messageId: "msg-api-quota", channelId: "demo-design-review", channelName: "backend-perf",
-    serverId: "demo-studio", serverName: "Studio", messageSeq: 37,
-    title: "Audit database read budget on tasks API",
-    status: "blocked", latestNote: "Need staging read-replica credentials for benchmark",
-    blockedBy: [BLOCKER_JORDAN, BLOCKER_MAYA],
-    createdAt: ago(45), updatedAt: ago(11),
-    participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "blocked", latestNote: "Need staging read-replica credentials for benchmark", blockedBy: [BLOCKER_JORDAN, BLOCKER_MAYA], createdAt: ago(45), updatedAt: ago(11) }],
+    id: "msg-media-cache",
+    messageId: "msg-media-cache",
+    channelId: "demo-design-review",
+    channelName: "media-perf",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 42,
+    // cjk-fixture
+    title: "优化视频播放器首帧加载与缓存策略，确保弱网环境下流畅拖动进度条",
+    status: "blocked",
+    latestNote: "Media range cache track green and ready for review",
+    blockedBy: [BLOCKER_CECILIA],
+    createdAt: ago(42),
+    updatedAt: ago(24),
+    participants: [
+      {
+        botId: "tb-alex",
+        botName: "Alex",
+        botAvatar: "avatar:beam:Alex",
+        status: "blocked",
+        latestNote: "Media range cache track green and ready for review",
+        blockedBy: [BLOCKER_CECILIA],
+        createdAt: ago(42),
+        updatedAt: ago(24),
+      },
+      {
+        botId: "tb-sam",
+        botName: "Sam",
+        botAvatar: "avatar:beam:Sam",
+        status: "running",
+        latestNote: "Auditing range cache headers",
+        createdAt: ago(40),
+        updatedAt: ago(18),
+      },
+    ],
   },
   {
     id: "msg-standup", messageId: "msg-standup", channelId: "demo-design-review", channelName: "ops-alerts",
@@ -124,6 +153,31 @@ const ALL_BOTS_TASKS: BotTask[] = [
     status: "running", latestNote: "Confirming Stripe webhook before updating plan",
     createdAt: ago(58), updatedAt: ago(14),
     participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Confirming Stripe webhook before updating plan", createdAt: ago(58), updatedAt: ago(14) }],
+  },
+  {
+    id: "msg-r2-cache",
+    messageId: "msg-r2-cache",
+    channelId: "demo-design-review",
+    channelName: "media-perf",
+    serverId: "demo-studio",
+    serverName: "Studio",
+    messageSeq: 43,
+    title: "Audit range cache hit ratio across mobile sessions",
+    status: "running",
+    latestNote: null,
+    createdAt: ago(32),
+    updatedAt: ago(9),
+    participants: [
+      {
+        botId: "tb-alli",
+        botName: "Mira",
+        botAvatar: "avatar:beam:Mira",
+        status: "running",
+        latestNote: null,
+        createdAt: ago(32),
+        updatedAt: ago(9),
+      },
+    ],
   },
   {
     id: "msg-hold-billing", messageId: "msg-hold-billing", channelId: "demo-design-review", channelName: "billing",
@@ -459,6 +513,59 @@ export const DesktopTasksCardDark: Story = {
 export const MobileTasksCardLight: Story = {
   args: { breakpoint: "mobile", themeMode: "light", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
+}
+export const MobileTasksCardDark: Story = {
+  globals: { theme: "dark", viewport: { value: "mobile2" } },
+  args: { breakpoint: "mobile", themeMode: "dark", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
+  render: (args) => <TaskBoardScene {...args} />,
+  play: async ({ canvasElement }) => {
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
+      if (!el?.querySelector('[data-slot="overview-task-row"]')) throw new Error("Waiting for mobile Tasks")
+      if (el.hasAttribute("data-starting-style")) throw new Error("Waiting for popover mount")
+      if (getComputedStyle(el).transform !== "none") throw new Error("Waiting for popover entrance")
+      return el
+    })
+    await expect(window.innerWidth).toBeLessThan(640)
+    await expect(
+      document.documentElement.classList.contains("dark")
+      || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
+    ).toBe(true)
+
+    const byYou = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked_by_you"]')!
+    const blocked = popover.querySelector<HTMLElement>('[data-testid="overview-group-toggle-blocked"]')!
+    const rows = [...popover.querySelectorAll<HTMLElement>('[data-slot="overview-task-row"]')]
+    const firstRow = rows[0]!
+    const byYouRect = byYou.getBoundingClientRect()
+    const rowRect = firstRow.getBoundingClientRect()
+    await expect(byYouRect.height).toBeGreaterThanOrEqual(44)
+    await expect(byYouRect.bottom).toBeLessThanOrEqual(rowRect.top + 0.5)
+    await expect(rowRect.bottom).toBeLessThanOrEqual(rows[1]!.getBoundingClientRect().top + 0.5)
+    const rowTopHit = document.elementFromPoint(rowRect.left + 24, rowRect.top + 2)
+    await expect(rowTopHit?.closest('[data-slot="overview-task-row"]')).toBe(firstRow)
+
+    // Adjacent collapsed headers must keep >=44px non-overlapping hit boxes
+    byYou.click()
+    blocked.click()
+    await waitFor(async () => {
+      await expect(byYou.getAttribute("aria-expanded")).toBe("false")
+      await expect(blocked.getAttribute("aria-expanded")).toBe("false")
+    })
+    const c1 = byYou.getBoundingClientRect()
+    const c2 = blocked.getBoundingClientRect()
+    await expect(c1.height).toBeGreaterThanOrEqual(44)
+    await expect(c2.height).toBeGreaterThanOrEqual(44)
+    await expect(c2.top).toBeGreaterThanOrEqual(c1.bottom - 0.5)
+    await expect(document.elementFromPoint(c1.left + 24, c1.bottom - 2)?.closest("button")).toBe(byYou)
+    await expect(document.elementFromPoint(c2.left + 24, c2.top + 2)?.closest("button")).toBe(blocked)
+
+    byYou.click()
+    blocked.click()
+    await waitFor(async () => {
+      await expect(byYou.getAttribute("aria-expanded")).toBe("true")
+      await expect(blocked.getAttribute("aria-expanded")).toBe("true")
+    })
+  },
 }
 export const DesktopOverflowingRailLight: Story = {
   args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: false, initialTasksOpen: false, initialTaskId: null, overflowRail: true },
