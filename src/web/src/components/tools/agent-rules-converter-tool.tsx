@@ -114,8 +114,20 @@ export function AgentRulesConverterWorkbench() {
                     <Tabs value={claudeMode} onValueChange={(v) => { if (v === "full" || v === "pointer") setClaudeMode(v) }} className="max-w-full">
                       <div className={TOOL_TABS_SCROLL_CLASS}>
                         <TabsList size="sm" aria-label="CLAUDE.md export style" className={TOOL_TABS_LIST_CLASS}>
-                          {([{ id: "full", label: "Full CLAUDE.md", mono: false }, { id: "pointer", label: "@AGENTS.md pointer", mono: true }] as const).map((opt) => (
-                            <TabsTrigger key={opt.id} value={opt.id} className={opt.mono ? "font-mono" : undefined} data-testid={`rules-claude-${opt.id}`}>{opt.label}</TabsTrigger>
+                          {(
+                            [
+                              { id: "full", label: "Full CLAUDE.md", mono: false },
+                              { id: "pointer", label: "@AGENTS.md pointer", mono: true },
+                            ] as const
+                          ).map((opt) => (
+                            <TabsTrigger
+                              key={opt.id}
+                              value={opt.id}
+                              className={opt.mono ? "font-mono" : undefined}
+                              data-testid={`rules-claude-${opt.id}`}
+                            >
+                              {opt.label}
+                            </TabsTrigger>
                           ))}
                         </TabsList>
                       </div>
