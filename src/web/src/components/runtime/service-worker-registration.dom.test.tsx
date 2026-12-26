@@ -79,39 +79,62 @@ function stubVisibility(initial: DocumentVisibilityState) {
   }
 }
 
-function makeFakeWorker(initialState: ServiceWorkerState) {
-  return Object.assign(new EventTarget(), {
+function makeFakeWorker(initialState: ServiceWorkerState, identity?: { schemaVersion?: number; buildId?: string } | null) {
+  const worker = Object.assign(new EventTarget(), {
     state: initialState,
-    postMessage: vi.fn(),
+    postMessage: vi.fn((message: unknown, transfer?: Transferable[]) => {
+      if (identity && typeof message === "object" && message !== null && (message as { type?: unknown }).type === "alook:worker-version") {
+        const port = transfer?.[0] as MessagePort | undefined
+        port?.postMessage({
+          schemaVersion: identity.schemaVersion ?? BUSINESS_SCHEMA_VERSION,
+          ...(identity.buildId !== undefined ? { buildId: identity.buildId } : {}),
+        })
+      }
+    }),
   })
+  return worker
 }
 
 function makeFakeRegistration(opts: {
   installing?: ReturnType<typeof makeFakeWorker> | null
   waiting?: ReturnType<typeof makeFakeWorker> | null
   active?: ReturnType<typeof makeFakeWorker> | null
+  update?: ReturnType<typeof vi.fn>
+  unregister?: ReturnType<typeof vi.fn>
 } = {}) {
   return Object.assign(new EventTarget(), {
     installing: opts.installing ?? null,
     waiting: opts.waiting ?? null,
     active: opts.active ?? makeFakeWorker("activated"),
-    update: vi.fn(async () => undefined),
+    update: opts.update ?? vi.fn(async () => undefined),
+    unregister: opts.unregister ?? vi.fn(async () => true),
   })
 }
 
 function stubSwNavigator(
   reg: ReturnType<typeof makeFakeRegistration>,
-  opts: { controller?: ReturnType<typeof makeFakeWorker>; getRegistration?: ReturnType<typeof vi.fn>; register?: ReturnType<typeof vi.fn> } = {},
+  opts: {
+    controller?: ReturnType<typeof makeFakeWorker>
+    getRegistration?: ReturnType<typeof vi.fn>
+    register?: ReturnType<typeof vi.fn>
+    onLine?: boolean | (() => boolean)
+  } = {},
 ) {
   const swEvents = new EventTarget()
-  vi.stubGlobal("navigator", {
-    onLine: true,
+  const nav: Record<string, unknown> = {
     serviceWorker: Object.assign(swEvents, {
       ...(opts.controller ? { controller: opts.controller } : {}),
       getRegistration: opts.getRegistration ?? vi.fn(async () => reg),
       register: opts.register ?? vi.fn(async () => reg),
     }),
-  })
+  }
+  if (typeof opts.onLine === "function") {
+    const getOnLine = opts.onLine
+    Object.defineProperty(nav, "onLine", { configurable: true, get: () => getOnLine() })
+  } else {
+    nav.onLine = opts.onLine ?? true
+  }
+  vi.stubGlobal("navigator", nav)
   return swEvents
 }
 
@@ -1541,6 +1564,373 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
           expect(reportClientErrorSpy).not.toHaveBeenCalled()
         } finally {
           view.unmount()
+        }
+      }
+    } finally {
+      vi.doUnmock("@alook/shared/client-errors/collector")
+      vi.doUnmock("@/lib/native-window-lifecycle")
+      vi.resetModules()
+      vis.restore()
+    }
+  })
+
+  it("releases hung register()/update() after 5s deadline and avoids poisoning 60s cooldown when update() rejects or times out", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    sessionStorage.clear()
+
+    // 1. Hung container.register() unblocks registrationPromise at 5,000ms so subsequent online event retries and succeeds
+    stubLocation("https://alook.test/c/me")
+    const regAfterHang = makeFakeRegistration()
+    const registerHungOnce = vi.fn()
+      .mockImplementationOnce(() => new Promise<typeof regAfterHang>(() => {}))
+      .mockResolvedValueOnce(regAfterHang)
+    stubSwNavigator(regAfterHang, {
+      getRegistration: vi.fn(async () => undefined),
+      register: registerHungOnce,
+    })
+    const view1 = render(<ServiceWorkerRegistration />)
+    try {
+      await advance(4_999)
+      expect(registerHungOnce).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      // Still locked before 5,000ms deadline
+      expect(registerHungOnce).toHaveBeenCalledTimes(1)
+
+      await advance(1)
+      await act(async () => {
+        window.dispatchEvent(new Event("online"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(registerHungOnce).toHaveBeenCalledTimes(2)
+    } finally {
+      view1.unmount()
+    }
+
+    // 2. Hung existing.update() releases at 5,000ms and does NOT stamp 60s cooldown
+    const hungUpdate = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>(() => {}))
+      .mockResolvedValueOnce(undefined)
+    const reg2 = makeFakeRegistration({ update: hungUpdate })
+    stubSwNavigator(reg2)
+    const view2 = render(<ServiceWorkerRegistration />)
+    try {
+      await advance(5_000)
+      expect(hungUpdate).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        window.dispatchEvent(new Event("pageshow"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(hungUpdate).toHaveBeenCalledTimes(2)
+    } finally {
+      view2.unmount()
+    }
+
+    // 3. Rejected registration.update() after force-register does NOT poison 60s cooldown so immediate pageshow/online retries
+    const marker = `${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`
+    stubLocation(`https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}`)
+    const failThenOkUpdate = vi.fn()
+      .mockRejectedValueOnce(new Error("transient update failure"))
+      .mockResolvedValueOnce(undefined)
+    const reg3 = makeFakeRegistration({ update: failThenOkUpdate })
+    stubSwNavigator(reg3)
+    const view3 = render(<ServiceWorkerRegistration />)
+    try {
+      await advance()
+      expect(failThenOkUpdate).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        window.dispatchEvent(new Event("pageshow"))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(failThenOkUpdate).toHaveBeenCalledTimes(2)
+    } finally {
+      view3.unmount()
+    }
+  })
+
+  it("retries stale-controller SW updates at 1.5s and 3s (Signature 2) and escalates once to clean unregister+replace only when clean and storage works", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    sessionStorage.clear()
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+
+    try {
+      // (a) Stale controller with !installing && !waiting -> retries update() at 1.5s and +3s, then unregisters & clean-replaces
+      const marker = `${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`
+      const replace1 = stubLocation(`https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(marker)}&__alook_update_budget=1`)
+      const staleController = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+      const reg1 = makeFakeRegistration({ active: staleController })
+      stubSwNavigator(reg1, { controller: staleController })
+      const view1 = render(<ServiceWorkerRegistration />)
+      try {
+        await advance(0)
+        // Initial force-register called update() once
+        expect(reg1.update).toHaveBeenCalledTimes(1)
+        expect(reg1.unregister).not.toHaveBeenCalled()
+
+        await advance(1_499)
+        expect(reg1.update).toHaveBeenCalledTimes(1)
+        await advance(1)
+        expect(reg1.update).toHaveBeenCalledTimes(2)
+        expect(reg1.unregister).not.toHaveBeenCalled()
+
+        await advance(2_999)
+        expect(reg1.update).toHaveBeenCalledTimes(2)
+        await advance(1)
+        expect(reg1.update).toHaveBeenCalledTimes(3)
+        expect(reg1.unregister).toHaveBeenCalledTimes(1)
+        expect(replace1).toHaveBeenCalledExactlyOnceWith("https://alook.test/c/me")
+      } finally {
+        view1.unmount()
+      }
+
+      // (b) Same WEB_BUILD_ID already recorded in sessionStorage -> retries update() but MUST NOT loop unregister/replace
+      const replace2 = stubLocation("https://alook.test/c/me")
+      const reg2 = makeFakeRegistration({ active: staleController })
+      stubSwNavigator(reg2, { controller: staleController })
+      const view2 = render(<ServiceWorkerRegistration />)
+      try {
+        await advance(10_000)
+        expect(reg2.update).toHaveBeenCalledTimes(3)
+        expect(reg2.unregister).not.toHaveBeenCalled()
+        expect(replace2).not.toHaveBeenCalled()
+      } finally {
+        view2.unmount()
+      }
+
+      // (c) sessionStorage throwing skips escalation completely (zero reload loop risk)
+      sessionStorage.clear()
+      const replace3 = stubLocation("https://alook.test/c/me")
+      const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage disabled", "SecurityError")
+      })
+      const reg3 = makeFakeRegistration({ active: staleController })
+      stubSwNavigator(reg3, { controller: staleController })
+      const view3 = render(<ServiceWorkerRegistration />)
+      try {
+        await advance(10_000)
+        expect(reg3.unregister).not.toHaveBeenCalled()
+        expect(replace3).not.toHaveBeenCalled()
+      } finally {
+        view3.unmount()
+        setItemSpy.mockRestore()
+      }
+
+      // (d) Matching controller buildId === WEB_BUILD_ID -> never retries or escalates
+      sessionStorage.clear()
+      const replace4 = stubLocation("https://alook.test/c/me")
+      const currentController = makeFakeWorker("activated", { buildId: WEB_BUILD_ID })
+      const reg4 = makeFakeRegistration({ active: currentController })
+      stubSwNavigator(reg4, { controller: currentController })
+      const view4 = render(<ServiceWorkerRegistration />)
+      try {
+        await advance(10_000)
+        expect(reg4.update).toHaveBeenCalledTimes(1)
+        expect(reg4.unregister).not.toHaveBeenCalled()
+        expect(replace4).not.toHaveBeenCalled()
+      } finally {
+        view4.unmount()
+      }
+    } finally {
+      removeProbe()
+    }
+  })
+
+  it("recovers stuck waiting worker (Signature 1) at 6s only when controller is stale and page is clean/active, re-registers if state flips mid-unregister, and preserves 15s sw_waiting_stuck telemetry", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => versionJsonResponse(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)))
+    const vis = stubVisibility("visible")
+
+    const loadIsolated = async () => {
+      const reportClientErrorSpy = vi.fn()
+      let nativeHandlers: { resumed: () => void; suspended: () => void } | undefined
+      vi.resetModules()
+      vi.doMock("@alook/shared/client-errors/collector", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("@alook/shared/client-errors/collector")>()),
+        reportClientError: (...args: unknown[]) => reportClientErrorSpy(...args),
+      }))
+      vi.doMock("@/lib/native-window-lifecycle", () => ({
+        listenNativeWindowLifecycle: (handlers: { resumed: () => void; suspended: () => void }) => {
+          nativeHandlers = handlers
+          return () => { nativeHandlers = undefined }
+        },
+      }))
+      const [mod, guard] = await Promise.all([
+        import("./service-worker-registration"),
+        import("@/lib/service-worker/auto-reload-guard"),
+      ])
+      return {
+        IsolatedRegistration: mod.ServiceWorkerRegistration,
+        registerCleanProbe: guard.registerAutoReloadCleanlinessProbe,
+        registerBlocker: guard.registerAutoReloadBlocker,
+        reportClientErrorSpy,
+        getNativeHandlers: () => nativeHandlers,
+      }
+    }
+
+    try {
+      // (a) Clean visible online page with stale controller & waiting stuck 6s -> unregisters once + clean location.replace
+      {
+        sessionStorage.clear()
+        const { IsolatedRegistration, registerCleanProbe } = await loadIsolated()
+        const removeProbe = registerCleanProbe(() => true)
+        const replace = stubLocation(`https://alook.test/c/me?__alook_schema_update=${encodeURIComponent(`${BUSINESS_SCHEMA_VERSION}:${WEB_BUILD_ID}`)}`)
+        const staleController = makeFakeWorker("activated", { buildId: "prev-release-build" })
+        const waitingWorker = makeFakeWorker("installed")
+        const reg = makeFakeRegistration({ active: staleController, waiting: waitingWorker })
+        stubSwNavigator(reg, { controller: staleController })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(5_999)
+          expect(reg.unregister).not.toHaveBeenCalled()
+          expect(replace).not.toHaveBeenCalled()
+          await advance(1)
+          expect(reg.unregister).toHaveBeenCalledTimes(1)
+          expect(replace).toHaveBeenCalledExactlyOnceWith("https://alook.test/c/me")
+        } finally {
+          view.unmount()
+          removeProbe()
+        }
+      }
+
+      // (b) Dirty page with stale controller -> NEVER unregisters or reloads, and 15s sw_waiting_stuck still fires
+      {
+        sessionStorage.clear()
+        const { IsolatedRegistration, registerCleanProbe, registerBlocker, reportClientErrorSpy } = await loadIsolated()
+        const removeProbe = registerCleanProbe(() => true)
+        const removeBlocker = registerBlocker(() => true)
+        const replace = stubLocation("https://alook.test/c/me")
+        const staleController = makeFakeWorker("activated", { buildId: "prev-release-build" })
+        const reg = makeFakeRegistration({ active: staleController, waiting: makeFakeWorker("installed") })
+        stubSwNavigator(reg, { controller: staleController })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(14_999)
+          expect(reg.unregister).not.toHaveBeenCalled()
+          expect(replace).not.toHaveBeenCalled()
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+          await advance(1)
+          expect(reg.unregister).not.toHaveBeenCalled()
+          expect(replace).not.toHaveBeenCalled()
+          expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+          expect(reportClientErrorSpy).toHaveBeenCalledWith(
+            "Service worker waiting activation timed out",
+            expect.objectContaining({ code: "sw_waiting_stuck" }),
+          )
+        } finally {
+          view.unmount()
+          removeBlocker()
+          removeProbe()
+        }
+      }
+
+      // (c) Offline / hidden / frozen / native-suspended page -> NEVER unregisters or reloads
+      for (const mode of ["offline", "hidden", "frozen", "suspended"] as const) {
+        sessionStorage.clear()
+        vis.set("visible")
+        const { IsolatedRegistration, registerCleanProbe, getNativeHandlers } = await loadIsolated()
+        const removeProbe = registerCleanProbe(() => true)
+        const replace = stubLocation("https://alook.test/c/me")
+        const staleController = makeFakeWorker("activated", { buildId: "prev-release-build" })
+        const reg = makeFakeRegistration({ active: staleController, waiting: makeFakeWorker("installed") })
+        let online = true
+        stubSwNavigator(reg, { controller: staleController, onLine: () => online })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(1_000)
+          if (mode === "offline") {
+            online = false
+            await act(async () => { window.dispatchEvent(new Event("offline")) })
+          } else if (mode === "hidden") {
+            vis.set("hidden")
+            await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+          } else if (mode === "frozen") {
+            await act(async () => { document.dispatchEvent(new Event("freeze")) })
+          } else {
+            await act(async () => { getNativeHandlers()?.suspended() })
+          }
+          await advance(10_000)
+          expect(reg.unregister, mode).not.toHaveBeenCalled()
+          expect(replace, mode).not.toHaveBeenCalled()
+        } finally {
+          view.unmount()
+          removeProbe()
+        }
+      }
+
+      // (d) Page flips dirty OR hidden DURING await registration.unregister() -> MUST NOT reload and MUST re-register /sw.js!
+      for (const flip of ["dirty", "hidden"] as const) {
+        sessionStorage.clear()
+        vis.set("visible")
+        const { IsolatedRegistration, registerCleanProbe, registerBlocker } = await loadIsolated()
+        let dirty = false
+        const removeProbe = registerCleanProbe(() => true)
+        const removeBlocker = registerBlocker(() => dirty)
+        const replace = stubLocation("https://alook.test/c/me")
+        const staleController = makeFakeWorker("activated", { buildId: "prev-release-build" })
+        let resolveUnregister!: (value: boolean) => void
+        const unregister = vi.fn(() => new Promise<boolean>(resolve => { resolveUnregister = resolve }))
+        const reg = makeFakeRegistration({ active: staleController, waiting: makeFakeWorker("installed"), unregister })
+        const registerSpy = vi.fn(async () => reg)
+        stubSwNavigator(reg, { controller: staleController, register: registerSpy })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(6_000)
+          expect(unregister).toHaveBeenCalledTimes(1)
+          const registerCallsBeforeFlip = registerSpy.mock.calls.length
+          if (flip === "dirty") {
+            dirty = true
+          } else {
+            vis.set("hidden")
+            await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+          }
+          await act(async () => {
+            resolveUnregister(true)
+            await vi.advanceTimersByTimeAsync(0)
+          })
+          expect(replace, flip).not.toHaveBeenCalled()
+          expect(registerSpy.mock.calls.length, flip).toBe(registerCallsBeforeFlip + 1)
+          expect(registerSpy).toHaveBeenLastCalledWith("/sw.js", { scope: "/", updateViaCache: "none" })
+        } finally {
+          view.unmount()
+          removeBlocker()
+          removeProbe()
+        }
+      }
+
+      // (e) Matching controller buildId === WEB_BUILD_ID -> never unregisters/reloads at 6s, and 15s sw_waiting_stuck still fires
+      {
+        sessionStorage.clear()
+        vis.set("visible")
+        const { IsolatedRegistration, registerCleanProbe, reportClientErrorSpy } = await loadIsolated()
+        const removeProbe = registerCleanProbe(() => true)
+        const replace = stubLocation("https://alook.test/c/me")
+        const currentController = makeFakeWorker("activated", { buildId: WEB_BUILD_ID })
+        const reg = makeFakeRegistration({ active: currentController, waiting: makeFakeWorker("installed") })
+        stubSwNavigator(reg, { controller: currentController })
+        const view = render(<IsolatedRegistration />)
+        try {
+          await advance(14_999)
+          expect(reg.unregister).not.toHaveBeenCalled()
+          expect(replace).not.toHaveBeenCalled()
+          expect(reportClientErrorSpy).not.toHaveBeenCalled()
+          await advance(1)
+          expect(reg.unregister).not.toHaveBeenCalled()
+          expect(replace).not.toHaveBeenCalled()
+          expect(reportClientErrorSpy).toHaveBeenCalledTimes(1)
+          expect(reportClientErrorSpy).toHaveBeenCalledWith(
+            "Service worker waiting activation timed out",
+            expect.objectContaining({ code: "sw_waiting_stuck" }),
+          )
+        } finally {
+          view.unmount()
+          removeProbe()
         }
       }
     } finally {

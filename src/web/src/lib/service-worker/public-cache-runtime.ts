@@ -5,8 +5,42 @@ import { createPublicWorkerScriptResponsePlugin } from "./worker-script-response
 
 const WARM_PUBLIC_ASSETS_MAX_CONCURRENCY = 4
 const WARM_PUBLIC_ASSET_TIMEOUT_MS = 6_000
+const EXPIRATION_WAIT_UNTIL_TIMEOUT_MS = 3_000
 
 export type PublicRuntimeLimits = Record<keyof ReturnType<typeof publicWorkerRuntimeCacheNames>, { maxEntries: number; maxAgeSeconds: number }>
+
+function cancelUnusedBody(response: Response | null | undefined): void {
+  const body = response?.body
+  if (!body || body.locked || typeof body.cancel !== "function") return
+  try {
+    void Promise.resolve(body.cancel()).catch(() => {})
+  } catch {}
+}
+
+function boundExpirationWork<T>(work: Promise<T>): Promise<T | undefined> {
+  return new Promise<T | undefined>((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve(undefined)
+    }, EXPIRATION_WAIT_UNTIL_TIMEOUT_MS)
+    work.then(
+      value => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      },
+      error => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
 
 function waitForStaleExpiration(expiration: ExpirationPlugin): SerwistPlugin {
   let pendingUpdate: Promise<void> = Promise.resolve()
@@ -16,8 +50,9 @@ function waitForStaleExpiration(expiration: ExpirationPlugin): SerwistPlugin {
       const event = new Proxy(options.event, {
         get(target, property) {
           if (property === "waitUntil") return (promise: Promise<unknown>) => {
-            pending.push(promise)
-            target.waitUntil(promise)
+            const bounded = boundExpirationWork(promise)
+            pending.push(bounded)
+            target.waitUntil(bounded)
           }
           return Reflect.get(target, property, target)
         },
@@ -27,9 +62,12 @@ function waitForStaleExpiration(expiration: ExpirationPlugin): SerwistPlugin {
       return response
     },
     cacheDidUpdate: options => {
-      const next = pendingUpdate.catch(() => undefined).then(() => expiration.cacheDidUpdate(options))
-      pendingUpdate = next
-      return next
+      cancelUnusedBody(options.newResponse)
+      const next = boundExpirationWork(
+        pendingUpdate.catch(() => undefined).then(() => expiration.cacheDidUpdate(options)),
+      )
+      pendingUpdate = next.then(() => undefined, () => undefined)
+      return next.then(() => undefined)
     },
   }
 }
@@ -48,7 +86,13 @@ export function createPublicRuntimeCaching(origin: string, limits: PublicRuntime
       fetchOptions: { credentials: "omit", redirect: "error", ...(kind === "images" ? { cache: "no-cache" as const } : {}) },
       plugins: [
         createPublicWorkerScriptResponsePlugin(origin),
-        { cacheWillUpdate: async ({ request, response }) => isPublicAssetResponse(request, response) ? response : null },
+        {
+          cacheWillUpdate: async ({ request, response }) => {
+            if (isPublicAssetResponse(request, response)) return response
+            cancelUnusedBody(response)
+            return null
+          },
+        },
         waitForStaleExpiration(new ExpirationPlugin({ ...limits[kind] })),
       ],
     }),
@@ -114,7 +158,11 @@ export async function warmPublicAssets(
       })
       try {
         const [responsePromise, donePromise] = assetsHandler.handleAll({ request: warmRequest, event })
-        const settled = Promise.allSettled([responsePromise, donePromise]).then(() => undefined)
+        const cancelWarmedResponse = responsePromise.then(
+          warmed => { cancelUnusedBody(warmed) },
+          () => undefined,
+        )
+        const settled = Promise.allSettled([cancelWarmedResponse, donePromise]).then(() => undefined)
         await Promise.race([settled, timeoutPromise])
       } catch {
         // Best-effort warming must never reject or disrupt worker lifecycle.
