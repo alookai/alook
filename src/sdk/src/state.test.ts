@@ -619,6 +619,35 @@ describe("createAlookState", () => {
     expect(next.unreadByChannel.c1?.mentionCount).toBe(1)
     state.close()
   })
+
+  it("delivers post-H2 WS frames immediately when a slower overlapping H1 finishes later", async () => {
+    const gates: Array<(r: Response) => void> = []
+    let hold = false
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/profile": () =>
+        hold ? new Promise<Response>((r) => { gates.push(r) }) : jsonRes(fx.me),
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    ws.emitAuthOk()
+
+    hold = true
+    const h1 = state.hydrate()
+    const h2 = state.hydrate()
+    await flush()
+    gates[1]!(jsonRes(fx.me))
+    await h2
+
+    ws.emitEvent({ type: "community:machine.status", machineId: "mach1", status: "offline", lastSeenAt: "2026" })
+    expect(state.getSnapshot().machines.mach1?.status).toBe("offline")
+
+    gates[0]!(jsonRes(fx.me))
+    await h1
+    expect(state.getSnapshot().machines.mach1?.status).toBe("offline")
+    state.close()
+  })
 })
 
 describe("applyStreamEvent reducer", () => {

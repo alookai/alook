@@ -143,7 +143,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
   let hasClosed = false
   let gen = 0
   let hydrateSeq = 0
-  let hydratingDepth = 0
+  let hydratingSeq: number | null = null
   let startPromise: Promise<AlookStateSnapshot> | null = null
   let activeAbort: AbortController | null = null
   const listeners = new Set<AlookStateListener>()
@@ -258,7 +258,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       ? frame.events.filter(isCommunityEventCandidate)
       : isCommunityEventCandidate(frame) ? [frame] : []
     if (!events.length) return
-    if (hydratingDepth > 0) {
+    if (hydratingSeq !== null) {
       bufferedEvents.push(...events)
       return
     }
@@ -286,7 +286,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     const win = scheduleWindow(includeSchedules)
     const bufStart = bufferedEvents.length
     let committed = false
-    hydratingDepth += 1
+    hydratingSeq = seq
     try {
       const [me, srvs, dms, att, marks, friendsRes, machs, bots, schedules] = await Promise.all([
         client.me.getProfile({ signal }),
@@ -335,7 +335,10 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
 
       const replayed = bufferedEvents.slice(bufStart)
       committed = true
-      if (hydratingDepth === 1) bufferedEvents.length = 0
+      if (hydratingSeq === seq) {
+        hydratingSeq = null
+        bufferedEvents.length = 0
+      }
       applyEvents(applyAttentionSnapshot({
         ...snapshot, hydrated: true, hydratedAt: Date.now(), me, servers, channels, channelsByServer,
         categoriesByServer: includeCategories ? categoriesByServer : snapshot.categoriesByServer,
@@ -349,8 +352,8 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       }, att, marks, seenMentions), replayed)
       return snapshot
     } finally {
-      hydratingDepth -= 1
-      if (hydratingDepth === 0) {
+      if (hydratingSeq === seq) {
+        hydratingSeq = null
         const leftover = !committed && !isStale(g, seq) && bufferedEvents.length ? bufferedEvents.splice(0) : []
         bufferedEvents.length = 0
         if (leftover.length) applyEvents(snapshot, leftover)
@@ -441,6 +444,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       activeAbort = null
       pendingRefreshes.clear()
       dirtyRefreshes.clear()
+      hydratingSeq = null
       bufferedEvents.length = 0
       unsubStream?.()
       unsubStream = null
