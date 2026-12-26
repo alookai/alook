@@ -218,6 +218,7 @@ const decodeHandle = (match: RegExpExecArray) => ({ handle: decodeSegment(match[
 const decodeChannelId = (match: RegExpExecArray) => ({ channelId: decodeSegment(match[1]!) });
 const getReadElseSend = (method: string) => (method === "GET" ? "read" : "send");
 const nonGetMainOnly = (method: string) => method !== "GET";
+const methodAudit = (map: Readonly<Record<string, string>>) => (method: string) => map[method] ?? null;
 
 export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   // ── Local-only daemon routes (`/__alook/local/*`) ──────────────────────
@@ -381,7 +382,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     /^\/api\/community\/channels\/[^/]+\/members(?:\/self)?$/,
     "server",
     {
-      auditOperation: (method) => (method === "GET" ? "channelMember" : null),
+      auditOperation: methodAudit({ GET: "channelMember" }),
       mainOnly: nonGetMainOnly,
     },
   ),
@@ -404,12 +405,11 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     getReadElseSend,
     {
       params: (match) => ({ messageId: decodeSegment(match[1]!) }),
-      auditOperation: (method) => (
-        method === "GET" ? "messagePropertyList"
-          : method === "PUT" ? "messagePropertySet"
-          : method === "DELETE" ? "messagePropertyRemove"
-          : null
-      ),
+      auditOperation: methodAudit({
+        GET: "messagePropertyList",
+        PUT: "messagePropertySet",
+        DELETE: "messagePropertyRemove",
+      }),
       propertyAuditQuery: true,
       channelScoped: "property",
       requestTransform: (method) => (method === "PUT" ? "piiJsonStrings" : undefined),
@@ -432,7 +432,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   }),
   cloudRoute("users.marks", ["GET"], /^\/api\/community\/users\/me\/marks$/, "read", { auditOperation: "markList" }),
   cloudRoute("users.profile", ["GET", "PATCH"], /^\/api\/community\/users\/me\/profile$/, "profile", {
-    auditOperation: (method) => (method === "PATCH" ? "profileBioUpdate" : null),
+    auditOperation: methodAudit({ PATCH: "profileBioUpdate" }),
     requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
   }),
   cloudRoute("users.avatar", ["POST"], /^\/api\/community\/users\/me\/avatar$/, "profile", {
@@ -511,7 +511,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     requestTransform: "piiJsonStrings",
   }),
   cloudRoute("schedule.events.collection", ["GET", "POST"], /^\/api\/community\/schedule\/events$/, getReadElseSend, {
-    auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
+    auditOperation: methodAudit({ GET: "scheduleList", POST: "scheduleCreate" }),
     channelScoped: "schedule",
     requestTransform: (method) => (method === "POST" ? "piiJsonStrings" : undefined),
   }),
@@ -521,12 +521,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     /^\/api\/community\/schedule\/events\/[^/]+$/,
     getReadElseSend,
     {
-      auditOperation: (method) => (
-        method === "GET" ? "scheduleGet"
-          : method === "PATCH" ? "scheduleUpdate"
-          : method === "DELETE" ? "scheduleDelete"
-          : null
-      ),
+      auditOperation: methodAudit({ GET: "scheduleGet", PATCH: "scheduleUpdate", DELETE: "scheduleDelete" }),
       mainOnly: nonGetMainOnly,
       requestTransform: (method) => (method === "PATCH" ? "piiJsonStrings" : undefined),
     },
