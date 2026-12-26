@@ -51,7 +51,7 @@ describe("SignInMobileTypewriter", () => {
     delete (window as Window & { DeviceMotionEvent?: unknown }).DeviceMotionEvent
   })
 
-  it("mounts TypewriterVisual only on mobile", () => {
+  it("mounts TypewriterVisual only on mobile", async () => {
     mockMatchMedia({ mobile: false })
     const desktop = render(createElement(SignInMobileTypewriter))
     expect(screen.queryByTestId("typewriter-visual-stub")).toBeNull()
@@ -59,7 +59,7 @@ describe("SignInMobileTypewriter", () => {
 
     mockMatchMedia({ mobile: true })
     const mobile = render(createElement(SignInMobileTypewriter))
-    expect(screen.getByTestId("typewriter-visual-stub")).toBeVisible()
+    expect(await screen.findByTestId("typewriter-visual-stub")).toBeVisible()
     expect(screen.getByTestId("sign-in-mobile-typewriter")).toBeVisible()
     mobile.unmount()
     expect(screen.queryByTestId("typewriter-visual-stub")).toBeNull()
