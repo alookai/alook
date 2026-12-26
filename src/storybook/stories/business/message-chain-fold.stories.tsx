@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
@@ -10,16 +10,11 @@ import { MessageChainFoldRow } from "@/components/community/messages/message-cha
 import { Composer } from "@/components/community/messages/composer/composer"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
 import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
-import { UserSettings } from "@/components/community/settings/user-settings"
 import { InboxMessagePreview } from "@/components/community/shell/inbox/inbox-message-preview"
 import { AppSurface } from "@/components/ui/app-surface"
-import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { DEMO_CHANNELS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
-import { useOptionalOpenUserSettings } from "@/hooks/community/use-open-user-settings"
-import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { flattenMessageItems, type FlatItem } from "@/lib/community/messages/message-list-items"
 import { tid } from "@/lib/community/testids"
-import type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 import type { Msg } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 
@@ -161,51 +156,8 @@ function DesktopLightSideBySideScene() {
   )
 }
 
-function StoryUserSettingsHost({ children }: { children: ReactNode }) {
-  const registry = useOptionalCommunityDbRegistry()
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [initialTab, setInitialTab] = useState<UserSettingsInitialTab>("profile")
-  const openUserSettings = useCallback((tab?: UserSettingsInitialTab) => {
-    setInitialTab(typeof tab === "string" ? tab : "profile")
-    setSettingsOpen(true)
-  }, [])
-  useEffect(() => {
-    registry?.runtime.ui.actions.registerUiHandlers({ openUserSettings })
-  }, [openUserSettings, registry])
-  return (
-    <>
-      {children}
-      <Dialog open={settingsOpen} onOpenChange={(open) => { setSettingsOpen(open); if (!open) setInitialTab("profile") }}>
-        <DialogContent
-          data-alook="settings-dialog"
-          className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl"
-          showCloseButton={false}
-        >
-          <UserSettings
-            initialTab={initialTab}
-            billingEnabled={false}
-            computerUseEnabled={false}
-            onClose={() => { setSettingsOpen(false); setInitialTab("profile") }}
-            userId={VIEWER_ID}
-            userName="Gus"
-            userEmail="gus@alook.ai"
-            aboutMe="Building Alook."
-            avatar={DEMO_PROFILES.get(VIEWER_ID)?.avatar ?? "G"}
-            statusEmoji={null}
-            statusText={null}
-            onSave={fn()}
-            onLogout={fn()}
-            onAccountDeleted={async () => {}}
-          />
-        </DialogContent>
-      </Dialog>
-    </>
-  )
-}
-
 function InboxCardPreviewPane({ label, defaultExpanded }: { label: string; defaultExpanded: boolean }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => (defaultExpanded ? new Set(["topic-a-step-1"]) : new Set()))
-  const openFoldSettings = useOptionalOpenUserSettings("appearance")
   const items = flattenMessageItems(
     VIEWER_CENTRIC_CHANNEL, undefined, false, false, false, VIEWER_ID, undefined, undefined, false, undefined, undefined, true,
     { enabled: true, viewerUserId: VIEWER_ID, expandedGroups: expanded },
@@ -227,7 +179,6 @@ function InboxCardPreviewPane({ label, defaultExpanded }: { label: string; defau
                 avatarSize={32} groupId={item.groupId} memberIds={item.memberIds}
                 onToggleGroup={(groupId) => setExpanded((prev) => (prev.has(groupId) ? new Set() : new Set([groupId])))}
                 onJumpTo={fn()}
-                onOpenFoldSettings={openFoldSettings}
               />
             </div>
           ) : (
@@ -244,7 +195,7 @@ const meta = {
   component: MessageChainFoldRow,
   tags: ["ai-generated"],
   parameters: { layout: "fullscreen" },
-  decorators: [(Story) => <AccountFixtures><StoryUserSettingsHost><Story /></StoryUserSettingsHost></AccountFixtures>],
+  decorators: [(Story) => <AccountFixtures><Story /></AccountFixtures>],
 } satisfies Meta<typeof MessageChainFoldRow>
 
 export default meta

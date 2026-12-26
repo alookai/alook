@@ -274,7 +274,7 @@ function Shell({
   const scopeDomProps = hydratedScope ? getThemeScopeDomProps(hydratedScope) : null
   const InviteBackdrop = useThemePackDecorations(hydratedScope?.packId)?.inviteBackdrop
   return (
-    <ThemeScopeProvider scope={hydratedScope} mountPortalHost={Boolean(hydratedScope)}>
+    <ThemeScopeProvider scope={hydratedScope} mountPortalHost>
       <InviteShellFrame
         scopeDomProps={scopeDomProps}
         backdrop={InviteBackdrop && hydratedScope ? <InviteBackdrop mode={hydratedScope.mode} /> : null}

@@ -123,7 +123,7 @@ export function AppSettingsSpecimens({ accountId }: { mode: "light" | "dark"; ac
         </Specimen>
         <Specimen
           label="AppearanceSettings — Concept B Tactile Swatch Deck"
-          note="Live personal theme controls: Light/Dark/System, Style (Technostalgia / Clean Warm), 6 OKLCH specimen presets (AL-01..AL-06), and global Server-Theme Policy."
+          note="Live personal theme controls: Light/Dark/System, 6 OKLCH specimen presets (AL-01..AL-06), Text size, and Style (Technostalgia / Clean Warm)."
         >
           <div data-slot="m2a-appearance-specimen" style={{ maxWidth: 580, marginInline: "auto", padding: 28 }}>
             <AppearanceSettings />

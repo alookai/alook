@@ -319,7 +319,7 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
       hasUnread={false} inboxOpen={extension === "inbox"} onInboxOpenChange={(open) => setExtension(open ? "inbox" : "none")}
       onOpenProfile={() => setExtension((current) => current === "profile" ? "none" : "profile")} onEditProfile={() => setExtension("profile")}
       extension={{ active: extension, inbox, profile: selfProfile, onDismiss: () => setExtension("none") }} />}
-    overlays={<ThemeScopeProvider scope={activeServerThemeScope} mountPortalHost={Boolean(activeServerThemeScope)}>
+    overlays={<ThemeScopeProvider scope={activeServerThemeScope} mountPortalHost>
       {!annotationRemoved && !homePage && conversation === "demo-general" && (
         <LandingShellBotAnnotation scrollRoot={scrollRoot} visible={!annotationDismissed} onExited={() => setAnnotationRemoved(true)} />
       )}

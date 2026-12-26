@@ -45,6 +45,17 @@ export interface PersonalAppearanceState {
 
 const DEFAULT_GLOBAL_SERVER_THEME_POLICY: GlobalServerThemePolicy = "follow"
 
+/**
+ * Global Server themes UI is currently hidden in Appearance settings; always resolve
+ * live runtime callers to "follow" so previously stored "personal-only" / "accent-only"
+ * localStorage values never trap users while keeping the policy engine intact.
+ */
+export function resolveRuntimeGlobalServerThemePolicy(
+  _storedPolicy?: GlobalServerThemePolicy,
+): GlobalServerThemePolicy {
+  return DEFAULT_GLOBAL_SERVER_THEME_POLICY
+}
+
 const VALID_STYLES = new Set<PersonalStylePack>(["technostalgia", "clean-warm"])
 const VALID_PRESETS = new Set<PersonalPalettePresetId>([
   "cobalt",
