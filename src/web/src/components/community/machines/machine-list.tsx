@@ -472,7 +472,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 tooltip="How machines work"
                 aria-label="How machines work"
                 onClick={() => setHelpOpen(true)}
-                className="text-muted-foreground hover:text-foreground max-sm:after:-inset-1.5"
+                className="text-muted-foreground hover:text-foreground"
               >
                 <HelpCircle className="size-5" />
               </IconButton>

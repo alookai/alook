@@ -22,7 +22,7 @@ function SliderControl({ className, ...props }: SliderPrimitive.Control.Props) {
   return (
     <SliderPrimitive.Control
       data-slot="slider-control"
-      className={cn("relative flex w-full touch-none items-center py-2 max-sm:py-4", className)}
+      className={cn("relative flex w-full touch-none items-center py-2 max-sm:min-h-11 pointer-coarse:min-h-11", className)}
       {...props}
     />
   )
@@ -56,7 +56,7 @@ function SliderThumb({ className, ...props }: SliderPrimitive.Thumb.Props) {
     <SliderPrimitive.Thumb
       data-slot="slider-thumb"
       className={cn(
-        "block size-4 max-sm:size-5 shrink-0 touch-none rounded-full border border-primary bg-background shadow-sm outline-none transition-[color,box-shadow] focus-visible:ring-4 focus-visible:ring-ring/50 has-focus-visible:ring-4 has-focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_input]:outline-none",
+        "alook-control-touch block size-4 max-sm:size-5 shrink-0 touch-none rounded-full border border-primary bg-background shadow-sm outline-none transition-[color,box-shadow] focus-visible:ring-4 focus-visible:ring-ring/50 has-focus-visible:ring-4 has-focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_input]:outline-none",
         className
       )}
       {...props}

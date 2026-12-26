@@ -25,6 +25,19 @@ import {
   type ThemeParityViolation,
   type ThemeParityViolationKind,
 } from "./theme-parity-audit"
+import {
+  checkEditableInputFontFloor,
+  checkMobileTouchTargets,
+  computeEffectiveHitBox,
+  type EffectiveHitBox,
+  type TouchTargetViolation,
+  type TouchTargetViolationKind,
+} from "./touch-target-audit"
+import {
+  checkThemePackParity,
+  type ThemePackParityViolation,
+  type ThemePackParityViolationKind,
+} from "./theme-pack-parity-audit"
 
 export {
   checkKeyboardFocusGeometry,
@@ -45,6 +58,15 @@ export {
   installThemeParityTransitionFreeze,
   type ThemeParityViolation,
   type ThemeParityViolationKind,
+  checkEditableInputFontFloor,
+  checkMobileTouchTargets,
+  computeEffectiveHitBox,
+  type EffectiveHitBox,
+  type TouchTargetViolation,
+  type TouchTargetViolationKind,
+  checkThemePackParity,
+  type ThemePackParityViolation,
+  type ThemePackParityViolationKind,
 }
 
 export type VirtualRowOverlapViolation = {
@@ -108,6 +130,10 @@ export type GeometryAuditResult = {
   keyboardFocusViolations: KeyboardFocusGeometryViolation[]
   keyboardFocusSampled: number
   keyboardFocusVisibleMatched: number
+  touchTargetViolations: TouchTargetViolation[]
+  touchTargetSampled: number
+  inputFontSampled: number
+  themePackParityViolations: ThemePackParityViolation[]
 }
 
 export type ThemeParityResult = {
@@ -155,6 +181,10 @@ export type UniversalAuditOptions = {
   skipRoundedChildCornerClipCheck?: boolean
   skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
+  enforceTouchTargetAudit?: boolean
+  skipTouchTargetAudit?: boolean
+  enforceThemePackParityAudit?: boolean
+  skipThemePackParityAudit?: boolean
   htmlPreviewSettleTimeoutMs?: number
   maxHitTestSamples?: number
   maxKeyboardFocusSamples?: number
@@ -562,9 +592,23 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const lucideIconBorderRadiusViolations: LucideIconBorderRadiusViolation[] = []
   const roundedChildCornerClipViolations: RoundedChildCornerClippingViolation[] = []
   const keyboardFocusViolations: KeyboardFocusGeometryViolation[] = []
+  const touchTargetViolations: TouchTargetViolation[] = []
+  const themePackParityViolations: ThemePackParityViolation[] = []
   let hitTestSampled = 0
   let keyboardFocusSampled = 0
   let keyboardFocusVisibleMatched = 0
+  let touchTargetSampled = 0
+  let inputFontSampled = 0
+
+  const runMobileTouchChecks = (stage: string) => {
+    if (options.skipTouchTargetAudit) return
+    const touch = checkMobileTouchTargets(root, stage)
+    touchTargetSampled += touch.sampled
+    touchTargetViolations.push(...touch.violations)
+    const fontFloor = checkEditableInputFontFloor(root, stage)
+    inputFontSampled += fontFloor.sampled
+    touchTargetViolations.push(...fontFloor.violations)
+  }
 
   const inspectStage = async (stage: string, includeImagesAndHitTest: boolean) => {
     stagesChecked.push(stage)
@@ -756,12 +800,23 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   }
   await waitAnimationFrames(2)
   await inspectStage("baseline", true)
+  if (window.innerWidth < 640) {
+    runMobileTouchChecks("baseline")
+  }
+
+  let themePackParityChecked = false
+  const runThemePackParityPass = async (stage: string) => {
+    if (!options.enforceThemePackParityAudit || options.skipThemePackParityAudit || themePackParityChecked) return
+    themePackParityChecked = true
+    themePackParityViolations.push(...(await checkThemePackParity(root, surface, stage)))
+  }
 
   // If a non-modal popup (DropdownMenu / Select / ContextMenu / Popover) is open at baseline,
   // run the Light-vs-Dark parity & dark corner-clipping pass BEFORE viewport resize perturbations
   // (since Base UI menus/selects intentionally close on window resize).
   if (hasVisibleOpenPopupOverlay(root)) {
     await runThemeParityPass()
+    await runThemePackParityPass("baseline")
   }
 
   const initialWidth = options.initialViewport?.width ?? window.innerWidth
@@ -774,7 +829,12 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       const targetHeight = width <= 420 ? 844 : initialHeight
       await options.setViewport(width, targetHeight)
       await waitAnimationFrames(3)
-      await inspectStage(`viewport:${width}x${targetHeight}`, false)
+      const stageLabel = `viewport:${width}x${targetHeight}`
+      await inspectStage(stageLabel, false)
+      if (width <= 420) {
+        runMobileTouchChecks(stageLabel)
+        await runThemePackParityPass(stageLabel)
+      }
     }
     await options.setViewport(initialWidth, initialHeight)
     await waitAnimationFrames(3)
@@ -813,6 +873,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   }
 
   await runThemeParityPass()
+  await runThemePackParityPass("baseline")
 
   const perturbationDurationMs = performance.now() - perturbationStart
   const domNodeCount = root.querySelectorAll("*").length
@@ -855,6 +916,10 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       keyboardFocusViolations,
       keyboardFocusSampled,
       keyboardFocusVisibleMatched,
+      touchTargetViolations,
+      touchTargetSampled,
+      inputFontSampled,
+      themePackParityViolations,
     },
     runtime,
     performance: performanceMetrics,

@@ -22,6 +22,10 @@ type StoryAuditParameters = {
   skipRoundedChildCornerClipCheck?: boolean
   skipKeyboardFocusGeometryCheck?: boolean
   skipThemeParity?: boolean
+  enforceTouchTargetAudit?: boolean
+  skipTouchTargetAudit?: boolean
+  enforceThemePackParityAudit?: boolean
+  skipThemePackParityAudit?: boolean
   allowConsoleErrorPatterns?: Array<string | RegExp>
   allowFailedAssetPatterns?: Array<string | RegExp>
 }
@@ -172,6 +176,9 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
     )
 
     const canvas = context.canvasElement instanceof HTMLElement ? context.canvasElement : undefined
+    const isFoundationStory = context.title.startsWith("Web/Foundations/")
+    const enforceTouchTargetAudit = auditParams.enforceTouchTargetAudit ?? isFoundationStory
+    const enforceThemePackParityAudit = auditParams.enforceThemePackParityAudit ?? isFoundationStory
     const report = await runUniversalStoryAudit({
       storyId: context.id,
       title: context.title,
@@ -188,6 +195,10 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       skipRoundedChildCornerClipCheck: auditParams.skipRoundedChildCornerClipCheck ?? false,
       skipKeyboardFocusGeometryCheck: auditParams.skipKeyboardFocusGeometryCheck ?? false,
       skipThemeParity: auditParams.skipThemeParity ?? false,
+      enforceTouchTargetAudit,
+      skipTouchTargetAudit: auditParams.skipTouchTargetAudit ?? !enforceTouchTargetAudit,
+      enforceThemePackParityAudit,
+      skipThemePackParityAudit: auditParams.skipThemePackParityAudit ?? !enforceThemePackParityAudit,
       mountDurationMs,
       runtimeCollector: state?.runtime,
       performanceCollector: state?.perf,
@@ -259,6 +270,18 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       const sample = report.geometry.keyboardFocusViolations[0]!
       hardFailures.push(
         `keyboard focus geometry (${report.geometry.keyboardFocusViolations.length}): ${formatKeyboardFocusViolationSample(sample)}`,
+      )
+    }
+    if (enforceTouchTargetAudit && report.geometry.touchTargetViolations.length > 0) {
+      const sample = report.geometry.touchTargetViolations[0]!
+      hardFailures.push(
+        `mobile touch target (${report.geometry.touchTargetViolations.length}): [${sample.stage}] ${sample.kind} ${sample.selector} visual=${sample.visualSize} effective=${sample.effectiveSize} (${sample.detail})`,
+      )
+    }
+    if (enforceThemePackParityAudit && report.geometry.themePackParityViolations.length > 0) {
+      const sample = report.geometry.themePackParityViolations[0]!
+      hardFailures.push(
+        `clean-warm vs technostalgia parity (${report.geometry.themePackParityViolations.length}): [${sample.stage}] ${sample.kind} ${sample.selector} cw=${sample.cleanWarmValue} tn=${sample.technostalgiaValue} (${sample.detail})`,
       )
     }
     if (report.performance.domNodeCount > MAX_SAFE_DOM_NODES) {

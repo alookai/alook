@@ -74,12 +74,12 @@ function Calendar({
           defaultClassNames.nav,
         ),
         button_previous: cn(
-          buttonVariants({ variant: buttonVariant }),
+          buttonVariants({ variant: buttonVariant, size: "icon" }),
           "size-(--cell-size) p-0 text-muted-foreground select-none hover:bg-accent hover:text-foreground aria-disabled:opacity-40",
           defaultClassNames.button_previous,
         ),
         button_next: cn(
-          buttonVariants({ variant: buttonVariant }),
+          buttonVariants({ variant: buttonVariant, size: "icon" }),
           "size-(--cell-size) p-0 text-muted-foreground select-none hover:bg-accent hover:text-foreground aria-disabled:opacity-40",
           defaultClassNames.button_next,
         ),

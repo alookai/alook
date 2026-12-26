@@ -1273,7 +1273,7 @@ export const InboxPopover = memo(function InboxPopover({
             size="icon-sm"
             tooltip="Mark all read"
             onClick={onMarkAllRead}
-            className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground dark:hover:bg-foreground/9 after:absolute after:-inset-1.5 after:rounded-full sm:after:hidden"
+            className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground dark:hover:bg-foreground/9"
           >
             <CheckCheck aria-hidden="true" className="size-4" />
           </IconButton>

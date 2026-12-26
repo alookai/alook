@@ -106,7 +106,7 @@ export function DmMentionGroupDialog({
             disabled={pending}
             data-testid={tid.dmMentionGroupMute}
             onClick={onMute}
-            className="relative h-8 rounded-full px-3 text-xs font-medium text-muted-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 hover:text-foreground sm:h-7 sm:after:hidden"
+            className="h-8 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground sm:h-7"
           >
             Don&apos;t remind me
           </Button>

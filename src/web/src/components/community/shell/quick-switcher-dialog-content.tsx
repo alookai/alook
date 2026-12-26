@@ -349,7 +349,7 @@ function QuickSwitcherPaletteBody({
                 handleSelect(activeItem)
               }
             }}
-            className="h-9 min-w-0 flex-1 border-none bg-transparent px-0.5 text-base text-foreground caret-primary shadow-none outline-none placeholder:text-muted-foreground/60"
+            className="alook-touch-input h-9 min-w-0 flex-1 max-sm:min-h-11 pointer-coarse:min-h-11 border-none bg-transparent px-0.5 text-base text-foreground caret-primary shadow-none outline-none placeholder:text-muted-foreground/60"
           />
           {query ? (
             <div className="flex shrink-0 items-center gap-1.5">

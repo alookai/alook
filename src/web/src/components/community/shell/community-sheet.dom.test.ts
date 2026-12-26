@@ -107,9 +107,12 @@ describe("CommunitySheet contracts", () => {
     expect((clamped.style as Record<string, string>)["--community-sheet-width"]).toBe("320px")
   })
 
-  it("keeps its 44px mobile close available", () => {
+  it("keeps its compact close button aligned with SheetContent without mobile size-11 bloat", () => {
     const { renderer } = renderSheet()
-    expect(renderer.getByRole("button", { name: "Close" }).className).toContain("size-11")
+    const closeBtn = renderer.getByRole("button", { name: "Close" })
+    expect(closeBtn.className).toContain("top-3")
+    expect(closeBtn.className).toContain("right-3")
+    expect(closeBtn.className).not.toContain("size-11")
   })
 
   it("keeps the header to title and description, and routes every close entry through one request", () => {

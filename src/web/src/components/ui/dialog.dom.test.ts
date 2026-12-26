@@ -63,11 +63,12 @@ describe("DialogContent", () => {
     }
   })
 
-  it("keeps the close affordance touch-safe on mobile", () => {
+  it("keeps the close affordance compact visually with mobile 44px touch expansion", () => {
     render(createElement(Dialog, { defaultOpen: true }, createElement(DialogContent, null, createElement(DialogTitle, null, "Dialog body"))))
 
-    expect(screen.getByRole("button", { name: "Close" }))
-      .toHaveClass("size-11", "sm:size-7")
+    const closeBtn = screen.getByRole("button", { name: "Close" })
+    expect(closeBtn).toHaveClass("size-7", "alook-icon-touch", "max-sm:after:absolute")
+    expect(closeBtn).not.toHaveClass("size-11")
   })
 
   it("prevents horizontal popup scrollbars from negative-margin footers while allowing long titles to wrap", () => {

@@ -152,7 +152,7 @@ function ActiveSessionsLiveList({
                             tooltip={isExpanded ? "Collapse tasks" : "Expand tasks"}
                             aria-expanded={isExpanded}
                             aria-controls={isExpanded ? folderId : undefined}
-                            className="relative z-10 ml-2 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
+                            className="relative z-10 ml-2 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
                             onClick={(e) => { e.stopPropagation(); toggle(key) }}
                           >
                             <ChevronRight className={cn("size-3.5 transition-transform duration-150 motion-reduce:transition-none", isExpanded && "rotate-90")} />
@@ -212,7 +212,7 @@ function ActiveSessionsPopoverBodyView({
             data-testid={tid.serverRailActiveSessionsClose}
             aria-label="Close active sessions"
             tooltip="Close"
-            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground max-sm:after:-inset-2 sm:size-6"
+            className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
             onClick={onClose}
           >
             <X className="size-3.5" />

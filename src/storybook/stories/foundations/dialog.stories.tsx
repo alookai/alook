@@ -8,3 +8,4 @@ const meta = { title: "Web/Foundations/Dialog", component: Dialog, tags: ["autod
 export default meta
 type Story = StoryObj<typeof meta>
 export const OpenAndClose: Story = {}
+export const Open: Story = { args: { defaultOpen: true } }

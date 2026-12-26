@@ -138,7 +138,7 @@ function ToastClose({
       data-slot="message-notification-close"
       render={render ?? <Button variant="ghost" size="icon-sm" />}
       className={cn(
-        "relative col-start-3 row-start-1 size-11 shrink-0 text-muted-foreground after:absolute after:-inset-2 after:content-[''] hover:text-foreground sm:col-start-4 sm:size-7",
+        "col-start-3 row-start-1 shrink-0 text-muted-foreground hover:text-foreground sm:col-start-4",
         className,
       )}
       {...props}

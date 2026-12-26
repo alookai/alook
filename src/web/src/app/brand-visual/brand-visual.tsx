@@ -476,7 +476,7 @@ export function BrandVisual() {
                         onChange={(event) => setComposerDraft(event.target.value)}
                         placeholder="Message #general"
                         aria-label="Mobile composer preview"
-                        className="block h-6 w-full bg-transparent text-base leading-6 text-foreground placeholder:text-muted-foreground outline-none"
+                        className="alook-touch-input block h-6 w-full bg-transparent text-base leading-6 text-foreground placeholder:text-muted-foreground outline-none"
                       />
                     </div>
                     <ComposerSendButton
