@@ -7,6 +7,7 @@ import type { ThemeRippleOrigin } from "@/lib/theme/theme-ripple"
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
 const SYSTEM_COLOR_SCHEME_QUERY = "(prefers-color-scheme: dark)"
+const CHANGE_EVENT = "change"
 
 const reducedMotionListeners = new Set<() => void>()
 let activeReducedMotionMql: MediaQueryList | null = null
@@ -19,21 +20,20 @@ function subscribeReducedMotion(listener: () => void): () => void {
   if (typeof window === "undefined" || !window.matchMedia) return () => {}
   if (!reducedMotionListeners.size) {
     activeReducedMotionMql = window.matchMedia(REDUCED_MOTION_QUERY)
-    activeReducedMotionMql.addEventListener("change", handleReducedMotionChange)
+    activeReducedMotionMql.addEventListener(CHANGE_EVENT, handleReducedMotionChange)
   }
   reducedMotionListeners.add(listener)
   return () => {
     if (reducedMotionListeners.delete(listener) && !reducedMotionListeners.size && activeReducedMotionMql) {
-      activeReducedMotionMql.removeEventListener("change", handleReducedMotionChange)
+      activeReducedMotionMql.removeEventListener(CHANGE_EVENT, handleReducedMotionChange)
       activeReducedMotionMql = null
     }
   }
 }
 
 function getReducedMotionSnapshot(): boolean {
-  return activeReducedMotionMql
-    ? activeReducedMotionMql.matches
-    : typeof window !== "undefined" && Boolean(window.matchMedia?.(REDUCED_MOTION_QUERY).matches)
+  const mql = activeReducedMotionMql ?? (typeof window !== "undefined" ? window.matchMedia?.(REDUCED_MOTION_QUERY) : undefined)
+  return Boolean(mql?.matches)
 }
 
 export function useReducedMotion() {
@@ -43,32 +43,67 @@ export function useReducedMotion() {
 type ThemeRippleRunner = (typeof import("@/lib/theme/theme-ripple"))["runThemeRippleTransition"]
 
 let loadedRipple: ThemeRippleRunner | null = null
-let pendingRipple: Promise<ThemeRippleRunner> | null = null
+let pendingRipple: Promise<ThemeRippleRunner | null> | null = null
 
-export function loadThemeRipple(): Promise<ThemeRippleRunner> {
+export function preloadThemeRipple(): Promise<ThemeRippleRunner | null> {
   return (pendingRipple ??= import("@/lib/theme/theme-ripple").then(
     (m) => (loadedRipple = m.runThemeRippleTransition),
+    () => (pendingRipple = null),
   ))
 }
 
 function runThemeRipple(nextMode: ThemeMode, apply: () => void, origin?: ThemeRippleOrigin): void {
   const opts = { nextMode, apply, origin }
   if (loadedRipple) loadedRipple(opts)
-  else void loadThemeRipple().then((run) => run(opts), apply)
+  else void preloadThemeRipple().then((run) => (run ? run(opts) : apply()))
 }
 
 export function toggleThemeRipple(
   resolvedTheme: string | undefined,
   setTheme: (theme: string) => void,
-  origin: MouseEvent<HTMLButtonElement>,
+  event: MouseEvent<HTMLButtonElement>,
 ): void {
   const nextMode: ThemeMode = resolvedTheme === "dark" ? "light" : "dark"
-  runThemeRipple(nextMode, () => setTheme(nextMode), origin)
+  // Snapshot origin synchronously before async module load; React nulls currentTarget after dispatch.
+  const x = event.clientX
+  const y = event.clientY
+  const rect = x || y ? null : event.currentTarget?.getBoundingClientRect()
+  runThemeRipple(
+    nextMode,
+    () => setTheme(nextMode),
+    x || y
+      ? { x, y }
+      : rect && (rect.width || rect.height)
+        ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+        : undefined,
+  )
+}
+
+export function useThemeRippleTrigger() {
+  const { resolvedTheme, setTheme } = useTheme()
+  return [
+    resolvedTheme,
+    {
+      onPointerEnter: preloadThemeRipple,
+      onFocus: preloadThemeRipple,
+      onClick: toggleThemeRipple.bind(null, resolvedTheme, setTheme),
+    },
+  ] as const
 }
 
 type LegacyMediaQueryListener = (this: MediaQueryList, ev: MediaQueryListEvent) => unknown
 
-interface LegacyMediaQueryTarget {
+interface WrappedMediaQueryTarget {
+  addEventListener?: (
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ) => void
+  removeEventListener?: (
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions,
+  ) => void
   addListener?: (listener: LegacyMediaQueryListener | null) => void
   removeListener?: (listener: LegacyMediaQueryListener | null) => void
 }
@@ -77,45 +112,47 @@ let bridgeCount = 0
 let activeSystemCount = 0
 let origMatchMedia: typeof window.matchMedia | null = null
 let wrappedMatchMedia: typeof window.matchMedia | null = null
+const wrappedSystemMqls = new WeakSet<MediaQueryList>()
 
 function wrapSystemMql(mql: MediaQueryList): MediaQueryList {
-  const map = new Map<unknown, EventListener>()
-  const legacy = mql as Partial<Pick<MediaQueryList, "addEventListener" | "removeEventListener">> & LegacyMediaQueryTarget
-  const { addEventListener: addEv, removeEventListener: remEv, addListener: addLg, removeListener: remLg } = legacy
+  if (wrappedSystemMqls.has(mql)) return mql
+  wrappedSystemMqls.add(mql)
 
-  const bind = (
-    add: boolean,
-    std: MediaQueryList["addEventListener"] | undefined,
-    leg: LegacyMediaQueryTarget["addListener"] | undefined,
-  ) => (
-    type: string,
-    fn: LegacyMediaQueryListener | EventListenerOrEventListenerObject | null,
-    opts?: boolean | AddEventListenerOptions,
-  ) => {
-    if (!fn) return
-    let cb = fn as EventListener
-    if (type === "change") {
-      cb = map.get(fn) ?? (add
-        ? ((ev: Event) => {
-            const e = ev as MediaQueryListEvent
-            const call = () => (typeof fn === "function" ? fn.call(mql, e) : fn.handleEvent(e))
-            if (activeSystemCount > 0) runThemeRipple(e.matches ? "dark" : "light", call)
-            else call()
-          })
-        : cb)
-      if (add) map.set(fn, cb)
-      else map.delete(fn)
+  const map = new Map<unknown, EventListener>()
+  const target = mql as WrappedMediaQueryTarget
+
+  for (const add of [true, false]) {
+    const prefix = add ? "add" : "remove"
+    const evKey = `${prefix}EventListener` as const
+    const lgKey = `${prefix}Listener` as const
+    const std = target[evKey]
+    const leg = target[lgKey]
+    const wrapped = (
+      type: string,
+      fn: LegacyMediaQueryListener | EventListenerOrEventListenerObject | null,
+      opts?: boolean | EventListenerOptions,
+    ) => {
+      if (!fn) return
+      let cb = fn as EventListener
+      if (type === CHANGE_EVENT) {
+        cb = map.get(fn) ?? (add
+          ? ((ev: Event) => {
+              const e = ev as MediaQueryListEvent
+              const call = () => (typeof fn === "function" ? fn.call(mql, e) : fn.handleEvent(e))
+              if (activeSystemCount) runThemeRipple(e.matches ? "dark" : "light", call)
+              else call()
+            })
+          : cb)
+        if (add) map.set(fn, cb)
+        else map.delete(fn)
+      }
+      if (std) std.call(mql, type, cb, opts)
+      else leg?.call(mql, cb as LegacyMediaQueryListener)
     }
-    if (std) std.call(mql, type, cb, opts)
-    else leg?.call(mql, cb as LegacyMediaQueryListener)
+    target[lgKey] = (fn) => wrapped(CHANGE_EVENT, fn)
+    if (std) target[evKey] = wrapped
   }
 
-  const addFn = bind(true, addEv, addLg)
-  const remFn = bind(false, remEv, remLg)
-  legacy.addListener = (fn) => addFn("change", fn)
-  legacy.removeListener = (fn) => remFn("change", fn)
-  if (addEv) mql.addEventListener = addFn
-  if (remEv) mql.removeEventListener = remFn
   return mql
 }
 
@@ -125,27 +162,28 @@ export function SystemThemeRippleBridge() {
 
   useEffect(() => {
     if (!enabled || theme !== "system") return
-    activeSystemCount += 1
+    activeSystemCount++
     return () => {
-      activeSystemCount -= 1
+      activeSystemCount--
     }
   }, [enabled, theme])
 
   // Child useEffect inside NextThemesProvider runs strictly before NextThemesProvider's
   // parent useEffect calls window.matchMedia("(prefers-color-scheme: dark)").addListener().
   useEffect(() => {
-    if (!enabled || !window.matchMedia) return
+    const win = window
+    if (!enabled || !win.matchMedia) return
     if (!bridgeCount++) {
-      const base = (origMatchMedia = window.matchMedia)
-      window.matchMedia = wrappedMatchMedia = ((q: string) => {
-        const mql = base.call(window, q)
+      const base = (origMatchMedia = win.matchMedia)
+      win.matchMedia = wrappedMatchMedia = ((q: string) => {
+        const mql = base.call(win, q)
         return q === SYSTEM_COLOR_SCHEME_QUERY && mql ? wrapSystemMql(mql) : mql
       }) as typeof window.matchMedia
     }
 
     return () => {
-      if (!--bridgeCount && origMatchMedia) {
-        if (window.matchMedia === wrappedMatchMedia) window.matchMedia = origMatchMedia
+      if (!--bridgeCount) {
+        if (origMatchMedia && win.matchMedia === wrappedMatchMedia) win.matchMedia = origMatchMedia
         origMatchMedia = wrappedMatchMedia = null
       }
     }

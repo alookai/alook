@@ -1,4 +1,4 @@
-import { StrictMode } from "react"
+import { StrictMode, type MouseEvent } from "react"
 import { useTheme } from "next-themes"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
@@ -6,7 +6,7 @@ import { Logo } from "@/components/brand/logo"
 import { ThemeProvider } from "@/components/theme/theme-provider"
 import { ThemeToggle } from "@/components/theme/theme-toggle"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { loadThemeRipple } from "@/hooks/use-reduced-motion"
+import { preloadThemeRipple } from "@/hooks/use-reduced-motion"
 import { THEME_MODE_ATTR, THEME_SWITCHING_ATTR } from "@/lib/theme/registry-core"
 import {
   THEME_SYSTEM_MEDIA_QUERY,
@@ -355,7 +355,7 @@ describe("theme ripple core helper", () => {
 
 describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () => {
   it("runs click-origin and keyboard-center ripple on ThemeToggle and BrandLogo", async () => {
-    await loadThemeRipple()
+    await preloadThemeRipple()
     const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
     const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
     window.matchMedia = vi.fn((query: string) =>
@@ -420,7 +420,7 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
   })
 
   it("defers next-themes matchMedia mutation into startViewTransition on OS change, supports addEventListener, and restores window.matchMedia on unmount", async () => {
-    await loadThemeRipple()
+    await preloadThemeRipple()
     const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
     const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
     const baseMatchMedia = vi.fn((query: string) =>
@@ -528,5 +528,177 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
     expect(colorMql.legacyListeners.size).toBe(0)
     expect(colorMql.eventListeners.size).toBe(0)
     expect(window.matchMedia).toBe(baseMatchMedia)
+  })
+
+  it("snapshots keyboard currentTarget center synchronously before async theme-ripple chunk load", async () => {
+    vi.resetModules()
+    const runSpy = vi.fn()
+    vi.doMock("@/lib/theme/theme-ripple", () => ({
+      runThemeRippleTransition: runSpy,
+    }))
+
+    try {
+      const { toggleThemeRipple } = await import("@/hooks/use-reduced-motion")
+      const setTheme = vi.fn()
+      const button = document.createElement("button")
+      vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+        left: 80,
+        top: 120,
+        width: 40,
+        height: 20,
+        right: 120,
+        bottom: 140,
+        x: 80,
+        y: 120,
+        toJSON: () => ({}),
+      })
+
+      const syntheticEvent = {
+        clientX: 0,
+        clientY: 0,
+        currentTarget: button as HTMLButtonElement | null,
+      }
+
+      toggleThemeRipple("light", setTheme, syntheticEvent as unknown as MouseEvent<HTMLButtonElement>)
+      // Simulate React nulling currentTarget immediately after synchronous event dispatch
+      syntheticEvent.currentTarget = null
+
+      await vi.waitFor(() => {
+        expect(runSpy).toHaveBeenCalledTimes(1)
+      })
+      expect(runSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nextMode: "dark",
+          origin: { x: 100, y: 130 },
+        }),
+      )
+      // Invoking apply forwards to setTheme("dark")
+      const callArg = runSpy.mock.calls[0]?.[0] as { apply: () => void }
+      callArg.apply()
+      expect(setTheme).toHaveBeenCalledWith("dark")
+    } finally {
+      vi.doUnmock("@/lib/theme/theme-ripple")
+      vi.resetModules()
+    }
+  })
+
+  it("preloads theme-ripple on BrandLogo pointer enter and focus", async () => {
+    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
+    window.matchMedia = vi.fn(() => colorMql) as unknown as typeof window.matchMedia
+
+    const view = render(
+      <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="light" enableSystem>
+        <Logo iconOnly />
+      </ThemeProvider>,
+    )
+
+    const logoBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="brand-logo"]')!
+    expect(logoBtn).toBeTruthy()
+    fireEvent.pointerEnter(logoBtn)
+    fireEvent.focus(logoBtn)
+    await expect(preloadThemeRipple()).resolves.toBeTypeOf("function")
+    view.unmount()
+  })
+
+  it("wraps a singleton MediaQueryList at most once across repeated window.matchMedia calls", async () => {
+    await preloadThemeRipple()
+    const singletonColorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
+    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
+    window.matchMedia = vi.fn((query: string) =>
+      query === THEME_SYSTEM_MEDIA_QUERY ? singletonColorMql : reducedMql,
+    ) as unknown as typeof window.matchMedia
+
+    const startViewTransitionMock = vi.fn((cb: () => void) => {
+      cb()
+      return {
+        ready: Promise.resolve(),
+        finished: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      } as unknown as ViewTransition
+    })
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+
+    const view = render(
+      <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="system" enableSystem>
+        <div />
+      </ThemeProvider>,
+    )
+
+    // Repeated calls returning the exact same singleton MQL must not nest wrappers
+    const firstRead = window.matchMedia(THEME_SYSTEM_MEDIA_QUERY)
+    const wrappedAddEventListener = firstRead.addEventListener
+    const wrappedRemoveEventListener = firstRead.removeEventListener
+    const secondRead = window.matchMedia(THEME_SYSTEM_MEDIA_QUERY)
+    const thirdRead = window.matchMedia(THEME_SYSTEM_MEDIA_QUERY)
+    expect(firstRead).toBe(singletonColorMql)
+    expect(secondRead).toBe(singletonColorMql)
+    expect(thirdRead).toBe(singletonColorMql)
+    expect(secondRead.addEventListener).toBe(wrappedAddEventListener)
+    expect(thirdRead.addEventListener).toBe(wrappedAddEventListener)
+    expect(secondRead.removeEventListener).toBe(wrappedRemoveEventListener)
+    expect(thirdRead.removeEventListener).toBe(wrappedRemoveEventListener)
+
+    const listener = vi.fn()
+    thirdRead.addEventListener("change", listener)
+
+    act(() => {
+      singletonColorMql.fireChange(true)
+    })
+
+    // Listener fired once (not nested-wrapped) and transition triggered once (no-op on second listener since root is already dark)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(startViewTransitionMock).toHaveBeenCalledTimes(1)
+
+    thirdRead.removeEventListener("change", listener)
+    view.unmount()
+  })
+
+  it("resets pendingRipple after a transient chunk import rejection, falls back to setTheme, and retries cleanly", async () => {
+    vi.resetModules()
+    let importAttempts = 0
+    const runSpy = vi.fn((opts: { apply: () => void }) => opts.apply())
+
+    vi.doMock("@/lib/theme/theme-ripple", () => {
+      importAttempts += 1
+      if (importAttempts === 1) {
+        throw new Error("Simulated transient chunk load error")
+      }
+      return {
+        runThemeRippleTransition: runSpy,
+      }
+    })
+
+    try {
+      const { toggleThemeRipple, preloadThemeRipple: freshPreload } = await import("@/hooks/use-reduced-motion")
+      const setTheme = vi.fn()
+      const fakeEvent = {
+        clientX: 40,
+        clientY: 60,
+        currentTarget: document.createElement("button"),
+      } as unknown as MouseEvent<HTMLButtonElement>
+
+      // First attempt fails chunk load -> falls back directly to setTheme("dark") and clears pendingRipple
+      toggleThemeRipple("light", setTheme, fakeEvent)
+      await vi.waitFor(() => {
+        expect(setTheme).toHaveBeenCalledWith("dark")
+      })
+      expect(importAttempts).toBe(1)
+      expect(runSpy).not.toHaveBeenCalled()
+
+      // Second attempt retries cleanly and runs runThemeRippleTransition
+      setTheme.mockClear()
+      toggleThemeRipple("dark", setTheme, fakeEvent)
+      await vi.waitFor(() => {
+        expect(runSpy).toHaveBeenCalledTimes(1)
+      })
+      expect(importAttempts).toBe(2)
+      expect(setTheme).toHaveBeenCalledWith("light")
+      await expect(freshPreload()).resolves.toBe(runSpy)
+    } finally {
+      vi.doUnmock("@/lib/theme/theme-ripple")
+      vi.resetModules()
+    }
   })
 })

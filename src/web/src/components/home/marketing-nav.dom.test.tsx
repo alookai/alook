@@ -86,6 +86,7 @@ it("closes mobile navigation with Escape and restores its disclosure focus", () 
 it("keeps sticky subpage navigation single-row and collapses links into the ellipsis menu below lg", () => {
   const { container } = render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
   const brand = screen.getByRole("link", { name: "Alook home" });
+  expect(brand).toHaveAttribute("data-slot", "brand-logo");
   expect(brand).toHaveClass("shrink-0", "whitespace-nowrap");
   expect(brand).toHaveTextContent("Alook");
   expect(brand.querySelector('img[src="/alook.svg"]')).toHaveAttribute("alt", "");
