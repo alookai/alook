@@ -52,6 +52,21 @@ export function archiveKeeps(relPath: string): boolean {
   return true;
 }
 
+const PRECOMPRESSED_ZIP_EXT_RE =
+  /\.(?:png|jpe?g|webp|gif|avif|mp4|webm|mp3|ogg|m4a|woff2|zip|gz|br|zst)$/i;
+const MIN_DEFLATE_BYTES = 64;
+const PRECOMPRESSED_PROBE_MIN_BYTES = 8192;
+const PRECOMPRESSED_PROBE_SLICE_BYTES = 4096;
+
+function isLikelyIncompressiblePrecompressedAsset(entryPath: string, raw: Buffer): boolean {
+  if (raw.length < PRECOMPRESSED_PROBE_MIN_BYTES || !PRECOMPRESSED_ZIP_EXT_RE.test(entryPath)) {
+    return false;
+  }
+  const probeOffset = Math.floor((raw.length - PRECOMPRESSED_PROBE_SLICE_BYTES) / 2);
+  const sample = raw.subarray(probeOffset, probeOffset + PRECOMPRESSED_PROBE_SLICE_BYTES);
+  return zlib.deflateRawSync(sample).length >= Math.floor(sample.length * 0.96);
+}
+
 export interface PageZipInputEntry {
   path: string;
   data: Uint8Array;
@@ -67,8 +82,10 @@ export function createPageZip(entries: readonly PageZipInputEntry[], enclosingDi
     const nameBytes = Buffer.from(fullName, "utf8");
     const raw = Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength);
     const checksum = crc32(raw);
-    const deflated = zlib.deflateRawSync(raw);
-    const useDeflate = deflated.length < raw.length;
+    const shouldTryDeflate =
+      raw.length >= MIN_DEFLATE_BYTES && !isLikelyIncompressiblePrecompressedAsset(entry.path, raw);
+    const deflated = shouldTryDeflate ? zlib.deflateRawSync(raw) : null;
+    const useDeflate = deflated !== null && deflated.length < raw.length;
     const method = useDeflate ? 8 : 0;
     const payload = useDeflate ? deflated : raw;
 
@@ -108,7 +125,10 @@ export function createPageZip(entries: readonly PageZipInputEntry[], enclosingDi
   eocd.writeUInt32LE(centralSize, 12);
   eocd.writeUInt32LE(offset, 16);
 
-  return new Uint8Array(Buffer.concat([...localParts, ...centralParts, eocd]));
+  const archive = Buffer.concat([...localParts, ...centralParts, eocd]);
+  return archive.byteOffset === 0 && archive.buffer.byteLength === archive.byteLength
+    ? new Uint8Array(archive.buffer, 0, archive.byteLength)
+    : new Uint8Array(archive);
 }
 
 export interface InspectedZipEntry {

@@ -236,4 +236,30 @@ describe("page-zip canonical EOCD & contiguity validation", () => {
     expect(nested.files).toHaveLength(1);
     expect(extractPageZipEntry(outerZip, nested.files[0]!).equals(inner)).toBe(true);
   });
+
+  it("stores incompressible precompressed media without wasteful deflate while still compressing synthetic and container assets", () => {
+    const incompressible = new Uint8Array(32 * 1024);
+    let seed = 0x12345678;
+    for (let i = 0; i < incompressible.length; i += 1) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      incompressible[i] = seed >>> 24;
+    }
+    const compressible = new Uint8Array(32 * 1024);
+    const hybridPdf = new Uint8Array(32 * 1024);
+    hybridPdf.set(incompressible.subarray(0, 4096), 14 * 1024);
+    const html = new TextEncoder().encode("<html><body>" + "hello world ".repeat(400) + "</body></html>");
+    const fixtures = [
+      { path: "assets/photo.png", data: incompressible, method: 0 },
+      { path: "assets/blank.png", data: compressible, method: 8 },
+      { path: "assets/report.pdf", data: hybridPdf, method: 8 },
+      { path: "index.html", data: html, method: 8 },
+    ];
+    const zip = createPageZip(fixtures.map(({ path, data }) => ({ path, data })), "page");
+    const byPath = new Map(readPageZipEntries(zip).files.map((entry) => [entry.path, entry]));
+    for (const fixture of fixtures) {
+      const entry = byPath.get(fixture.path)!;
+      expect(entry.method).toBe(fixture.method);
+      expect(extractPageZipEntry(zip, entry).equals(Buffer.from(fixture.data))).toBe(true);
+    }
+  });
 });

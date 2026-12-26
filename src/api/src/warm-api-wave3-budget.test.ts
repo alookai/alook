@@ -2188,4 +2188,98 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     expect(todoAfterDel).toEqual({ dismissed_at: null, answered_at: null })
     await flushWaitUntil()
   })
+
+  it("Group DM side-thread multi-bot send reuses shared channelRef (0 per-bot D1 lookups) and batches cold localWakes", async () => {
+    const now = "2026-12-26T04:00:00.000Z"
+    const groupId = "gdmw3001"
+    const openerId = "msg-group-dm-opener-w3"
+    const threadId = "ch-group-dm-thread-w3"
+    const botIds = Array.from({ length: 8 }, (_, i) => `b-scale-${i + 1}`)
+
+    const insertChannel = sqlite.prepare(`
+      INSERT INTO community_channel (
+        id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id,
+        message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission,
+        last_seq, last_visible_seq
+      )
+      VALUES (?, NULL, NULL, ?, ?, '', 0, ?, 'u-bob', ?, 0, ?, ?, ?, 'everyone', 'write', ?, ?)
+    `)
+    insertChannel.run(groupId, "Group Chat", "group_dm", null, 1, null, now, now, 1, 1)
+    sqlite.prepare(`
+      INSERT INTO community_message (id, channel_id, author_id, content, type, mention_type, reply_to_id, embeds, created_at, seq)
+      VALUES (?, ?, 'u-bob', 'Kickoff thread', 'default', NULL, NULL, NULL, ?, 1)
+    `).run(openerId, groupId, now)
+    insertChannel.run(threadId, "Side Thread", "thread", groupId, 0, openerId, now, now, 0, 0)
+
+    const insertMember = sqlite.prepare(`
+      INSERT OR IGNORE INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread)
+      VALUES (?, ?, ?, ?, 'added', ?, 0)
+    `)
+    for (const uid of ["u-bob", "b-main", ...botIds]) {
+      insertMember.run(`cm-acc-${groupId}-${uid}`, groupId, uid, "access", now)
+      insertMember.run(`cm-not-${threadId}-${uid}`, threadId, uid, "notify", now)
+      upsertCursor(uid, threadId, 0, { participating: 1, updatedRev: 1 })
+    }
+
+    const singleSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannel")
+    const batchSpy = vi.spyOn(queries.communityAgentInbox, "resolveUnreadNoticeChannelsBatch")
+    const threadSingleCalls = () => singleSpy.mock.calls.filter((call) => call[1]?.channelId === threadId)
+    const expectGroupThreadWakes = (wakes?: Array<{ unreadNotice: { channel: string } }>) => {
+      expect(wakes?.length).toBe(8)
+      expect(wakes?.every((wake) => wake.unreadNotice.channel === `/.group/${groupId}/#1`)).toBe(true)
+    }
+    try {
+      const mentions = botIds.map((_, i) => `@scalebot${i + 1}#${3001 + i}`).join(" ")
+      // Ref-based send (channelRef already resolved): 0 single AND 0 batch D1 ref lookups across sync + async wakes
+      const refSendRes = await botJson("/api/community/channels/resolve/messages", {
+        channel: `/.group/${groupId}/#1`,
+        content: { text: `Ref ping ${mentions}` },
+        nonce: "nonce-group-dm-thread-ref-w3",
+      })
+      expect(refSendRes.status).toBe(200)
+      await flushWaitUntil()
+      expect(threadSingleCalls()).toHaveLength(0)
+      expect(batchSpy).toHaveBeenCalledTimes(0)
+
+      // ID-based human send (no pre-resolved canonicalRef): batches per-phase instead of N serial per-bot lookups
+      const sendRes = await humanJson(
+        `/api/community/channels/${threadId}/messages`,
+        { content: `Ping ${mentions} in group thread`, nonce: "nonce-group-dm-thread-w3" },
+        "tok-bob",
+        { [LOCAL_MACHINE_ID_HEADER]: "mach-10" },
+      )
+      expect(sendRes.status).toBe(201)
+      const sendBody = (await sendRes.json()) as {
+        message: { id: string; seq: number }
+        localWakes?: Array<{ unreadNotice: { channel: string } }>
+      }
+      expectGroupThreadWakes(sendBody.localWakes)
+      await flushWaitUntil()
+      expect(threadSingleCalls()).toHaveLength(0)
+      expect(batchSpy).toHaveBeenCalledTimes(2)
+
+      // Cold path (no prefetched channelRef): 8-bot resolution batches into 1 resolveUnreadNoticeChannelsBatch call
+      singleSpy.mockClear()
+      batchSpy.mockClear()
+      expectGroupThreadWakes(await buildLocalMachineWakeCommands(createDb(budgeted.d1), sendBody.message.id, "mach-10"))
+      expect(threadSingleCalls()).toHaveLength(0)
+      expect(batchSpy).toHaveBeenCalledTimes(1)
+
+      // Batch lookup failure falls back cleanly instead of throwing
+      batchSpy.mockRejectedValueOnce(new Error("simulated batch ref lookup failure"))
+      expect(await buildLocalMachineWakeCommands(createDb(budgeted.d1), sendBody.message.id, "mach-10")).toEqual([])
+    } finally {
+      singleSpy.mockRestore()
+      batchSpy.mockRestore()
+      for (const table of [
+        "community_mention",
+        "community_message",
+        "account_channel_cursor",
+        "community_channel_member",
+      ]) {
+        sqlite.prepare(`DELETE FROM ${table} WHERE channel_id IN (?, ?)`).run(groupId, threadId)
+      }
+      sqlite.prepare(`DELETE FROM community_channel WHERE id IN (?, ?)`).run(threadId, groupId)
+    }
+  })
 })

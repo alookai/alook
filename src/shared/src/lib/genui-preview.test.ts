@@ -4,6 +4,7 @@ import remarkParse from "remark-parse"
 import type { Root } from "mdast"
 import { CHAT_REMARK_PLUGINS } from "./chat-markdown"
 import { isGenUiFile, MAX_GENUI_BYTES, replaceGenUiMarkers, selectGenUiPreviews } from "./genui-preview"
+import { selectHtmlPreviews } from "./html-preview"
 
 const parser = unified().use(remarkParse).use(CHAT_REMARK_PLUGINS).freeze()
 
@@ -43,5 +44,16 @@ describe("genui-preview markers", () => {
     expect(selectGenUiPreviews("[alook-ui](ui_big)", [tooBig]).size).toBe(0)
     expect(selectGenUiPreviews("plain text", [valid]).size).toBe(0)
     expect(selectGenUiPreviews("[alook-ui](ui_1)", []).size).toBe(0)
+  })
+
+  it("short-circuits non-matching, oversized, or unreferenced markers without losing valid markdown selection", () => {
+    const png = { id: "png_1", name: "shot.png", contentType: "image/png", sizeBytes: 1000 }
+    const ui = { id: "ui_1", name: "a.jsx", contentType: "text/jsx", sizeBytes: 400 }
+    const html = { id: "html_1", name: "preview.html", contentType: "text/html", sizeBytes: 1200 }
+
+    expect(selectGenUiPreviews("[alook-ui](png_1)", [png]).size).toBe(0)
+    expect(selectGenUiPreviews("[alook-ui](other_id)", [ui]).size).toBe(0)
+    expect([...selectGenUiPreviews("- item\n  ```\n\n[alook-ui](ui_1)", [ui]).keys()]).toEqual(["ui_1"])
+    expect([...selectHtmlPreviews("Intro\n\n[alook-html-preview](html_1)", [html]).keys()]).toEqual(["html_1"])
   })
 })
