@@ -313,9 +313,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       rawHeaders[canonicalHeaderNames[key.toLowerCase()] ?? key] = value
     })
     const doFetch = resolveFetch()
-    const response = await doFetch(prepared.url, { ...prepared.requestInit, headers: rawHeaders })
-    qualify()
-    return response
+    return doFetch(prepared.url, { ...prepared.requestInit, headers: rawHeaders })
   }
 
   const fetchResponse = async (rawPath: string, options?: AlookRequestOptions): Promise<Response> => {

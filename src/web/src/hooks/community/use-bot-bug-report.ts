@@ -282,7 +282,7 @@ export function useBotBugReport({ agentId, open }: { agentId: string; open: bool
       const token = origin.begin().token
       const response = await origin.runWith(
         token,
-        (options) => webSdk.bots.getDiagnosticsReport(reportId!, options),
+        (options) => webSdk.bots.getDiagnosticsReport(reportId!, { ...options, method: "GET" }),
         { signal },
       )
       origin.assert(token)

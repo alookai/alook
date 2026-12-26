@@ -229,7 +229,14 @@ function useBotIdFacade<TResult>(native: ReturnType<typeof useBotCommand<BotIdIn
   return { ...native, mutate, mutateAsync }
 }
 export function useDeleteBot() {
-  const native = useBotCommand<BotIdInput, void>("delete-command", async ({ id }, context) => { await context.run((options) => webSdk.bots.delete(id, options)); await context.removeProfile(id) }, botIdSurfaceKeys)
+  const native = useBotCommand<BotIdInput, void>(
+    "delete-command",
+    async ({ id }, context) => {
+      await context.run((options) => webSdk.bots.delete(id, options))
+      await context.removeProfile(id)
+    },
+    botIdSurfaceKeys,
+  )
   return useBotIdFacade<void>(native)
 }
 

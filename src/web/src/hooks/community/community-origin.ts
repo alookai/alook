@@ -52,7 +52,10 @@ export function useCommunityMutationOrigin() {
     ...options,
     ...origin,
     signal: options?.signal && origin.signal ? AbortSignal.any([options.signal, origin.signal]) : options?.signal ?? origin.signal,
-    assertActive: () => { origin.assertActive?.(); options?.assertActive?.() },
+    assertActive: () => {
+      origin.assertActive?.()
+      options?.assertActive?.()
+    },
   })
   const runWith = async <T,>(
     token: ReturnType<typeof begin>["token"],

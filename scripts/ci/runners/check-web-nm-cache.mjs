@@ -15,6 +15,7 @@ const REQUIRED_DIRS = [
   "src/queue-worker/node_modules",
   "src/api/node_modules",
   "src/shared/node_modules",
+  "src/sdk/node_modules",
   "src/ui-perf-check/node_modules",
   "tests/utils/node_modules",
 ]
@@ -41,6 +42,8 @@ export function checkWebNmCache(root = process.cwd()) {
   if (typeof sharp !== "function") throw new Error("sharp module is incomplete")
   const queueWorkerReq = createRequire(resolve(root, "src/queue-worker/package.json"))
   queueWorkerReq.resolve("@alook/shared")
+  const sdkReq = createRequire(resolve(root, "src/sdk/package.json"))
+  sdkReq.resolve("@alook/shared")
   const uiPerfReq = createRequire(resolve(root, "src/ui-perf-check/package.json"))
   uiPerfReq.resolve("typescript")
   const wranglerReq = createRequire(webReq.resolve("wrangler"))

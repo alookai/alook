@@ -124,6 +124,7 @@ export async function confirmLocalMachineDeletedOnPrimary(
   if (isBrowserOffline()) return "keep"
   try {
     await webSdk.machines.get(machineId, {
+      method: "GET",
       authenticationAccount: accountId,
       ...(signal ? { signal } : {}),
     })

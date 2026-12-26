@@ -90,6 +90,21 @@ describe("@alook/sdk transport", () => {
     const rawRes = await transport.fetchRaw("/api/community/raw", { method: "POST" })
     expect(rawRes.status).toBe(202)
     expect(await rawRes.text()).toBe("raw-body")
+
+    const inFlightController = new AbortController()
+    const deferredTransport = createAlookTransport({
+      auth: cookieAuth(),
+      fetch: vi.fn(async () => {
+        inFlightController.abort()
+        return new Response("settled", { status: 200, headers: okHeaders })
+      }) as unknown as typeof fetch,
+    })
+    const settledRaw = await deferredTransport.fetchRaw("/api/community/raw", {
+      method: "POST",
+      signal: inFlightController.signal,
+    })
+    expect(settledRaw.status).toBe(200)
+    expect(await settledRaw.text()).toBe("settled")
   })
 
   it("handles auth-free transport account header, network errors, 409 mismatch, 401, 429, 500, and structured errors", async () => {
