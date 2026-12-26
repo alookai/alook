@@ -26,6 +26,7 @@ import {
 import { runWeChatQrLogin } from "./wechat-ilink-auth.js";
 import { runWeChatPollLoop } from "./wechat-ilink-polling.js";
 import { sendWeChatMessage } from "./wechat-ilink-outbound.js";
+import { isAllowedSender } from "./wechat-ilink-protocol.js";
 
 export type {
   WeChatAdapterCallbacks,
@@ -128,6 +129,14 @@ export class WeChatIlinkAdapter {
 
   updateConfig(next: DaemonImTriggerConfig): void {
     this.config = next;
+    let pruned = false;
+    for (const [ref, entry] of Object.entries(this.state.replyRefs)) {
+      if (!isAllowedSender(next, entry.peerUserId, this.state.ownerUserId)) {
+        delete this.state.replyRefs[ref];
+        pruned = true;
+      }
+    }
+    if (pruned) this.saveState();
     if (!next.enabled) {
       this.stopPollLoop();
     } else if (this.state.token && !this.stopped) {

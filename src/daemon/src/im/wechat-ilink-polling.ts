@@ -221,6 +221,11 @@ export async function runWeChatPollLoop(
           : [];
         if (signal.aborted || ctx.isStopped()) return;
         if (!text && attachments.length === 0) continue;
+        // Re-check policy after async media downloads so a concurrent lockdown never persists a revoked replyRef.
+        if (!isAllowedSender(ctx.getConfig(), senderId, ctx.state.ownerUserId)) {
+          ctx.dedup.markSeen([idDedupKey, contentDedupKey]);
+          continue;
+        }
 
         const ref = newWeChatReplyRef();
         const contextToken = typeof msg.context_token === "string" ? msg.context_token : "";

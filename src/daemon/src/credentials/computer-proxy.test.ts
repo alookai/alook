@@ -109,6 +109,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     const readOnlyReg = broker.mint("bot-ro", "launch-ro", ["read"], "crk_test_key");
     const rwReg = broker.mint("bot-rw", "launch-rw", ["read", "send"], "crk_test_key");
     const cloneReg = broker.mintClone("bot-1", "Bot#0001#1111", "crk_test_key");
+    const readOnlyCloneReg = broker.mintClone("bot-1", "Bot#0001#2222", "crk_test_key", ["read"]);
 
     const providerCalls: string[] = [];
     const proxy: RunningProxy = await startCredentialProxy(broker, {
@@ -225,7 +226,29 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       },
     });
 
-    // Local clone allowed on read and mutation ops, preserves ComputerError details, and maps unknown Node ENOENT -> accessibility_error.
+    // Read-only local clone is allowed on reads, denied 403 on mutations (single and batch)
+    expect((await postComputer(proxy.url, readOnlyCloneReg.voucher, { op: "status" })).status).toBe(200);
+    const roCloneBefore = providerCalls.length;
+    const roCloneMut = await postComputer(proxy.url, readOnlyCloneReg.voucher, {
+      op: "writeClipboard",
+      params: { text: "secret" },
+    });
+    expect(roCloneMut.status).toBe(403);
+    expect(await roCloneMut.json()).toMatchObject({ code: "permission_denied" });
+    const roCloneBatch = await postComputer(proxy.url, readOnlyCloneReg.voucher, [
+      { op: "observe", params: { app: "Notes" } },
+      { op: "click", params: { app: "Notes", elementIndex: 2 } },
+    ]);
+    expect(roCloneBatch.status).toBe(403);
+    expect(await roCloneBatch.json()).toMatchObject({ code: "permission_denied" });
+    expect(providerCalls).toHaveLength(roCloneBefore);
+
+    // Local clone with "send" cap is allowed on read & mutation ops, and maps unknown ENOENT -> accessibility_error.
+    const cloneMut = await postComputer(proxy.url, cloneReg.voucher, {
+      op: "writeClipboard",
+      params: { text: "ok" },
+    });
+    expect(cloneMut.status).toBe(200);
     const staleRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "StaleTest" } });
     expect(staleRes.status).toBe(409);
     expect(await staleRes.json()).toEqual({

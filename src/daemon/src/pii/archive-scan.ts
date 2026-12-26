@@ -6,6 +6,7 @@ import {
   ARCHIVE_MAX_TOTAL_BYTES,
   findPdfHeaderAtStart,
   findPdfHeaderOffset,
+  hasPdfContinuationStructure,
   hasPreamblePdfMagic,
   hasPrefixAt,
   isPdfVersionAt,
@@ -27,6 +28,7 @@ const BZIP2_EOS_MAGIC = [0x17, 0x72, 0x45, 0x38, 0x50, 0x90] as const;
 
 const ZIP_MIME_TYPES = new Set(["application/zip", "application/x-zip", "application/x-zip-compressed"]);
 const GZIP_MIME_TYPES = new Set(["application/gzip", "application/x-gzip"]);
+const TAR_MIME_TYPES = new Set(["application/x-tar", "application/tar", "application/x-gtar"]);
 const PDF_MIME_TYPES = new Set(["application/pdf", "application/x-pdf"]);
 const UNSUPPORTED_MIME_KINDS: Readonly<Record<string, UnsupportedArchiveKind>> = {
   "application/x-bzip2": "bzip2", "application/bzip2": "bzip2", "application/x-xz": "xz",
@@ -36,10 +38,10 @@ const UNSUPPORTED_MIME_KINDS: Readonly<Record<string, UnsupportedArchiveKind>> =
 };
 
 type UnsupportedArchiveKind = "bzip2" | "xz" | "zstd" | "7z" | "rar" | "lz4";
-type ArchiveKind = "zip" | "gzip" | "pdf" | UnsupportedArchiveKind;
+type ArchiveKind = "zip" | "gzip" | "tar" | "pdf" | UnsupportedArchiveKind;
 
 const EXTENSION_KINDS: readonly (readonly [string, ArchiveKind])[] = [
-  [".zip", "zip"], [".gz", "gzip"], [".tgz", "gzip"], [".pdf", "pdf"],
+  [".zip", "zip"], [".gz", "gzip"], [".tgz", "gzip"], [".tar", "tar"], [".pdf", "pdf"],
   [".bz2", "bzip2"], [".tbz2", "bzip2"], [".tbz", "bzip2"], [".xz", "xz"], [".txz", "xz"],
   [".zstd", "zstd"], [".zst", "zstd"], [".tzst", "zstd"], [".7z", "7z"], [".rar", "rar"], [".lz4", "lz4"],
 ];
@@ -59,6 +61,74 @@ const UNSUPPORTED_MAGIC: readonly (readonly [readonly number[], UnsupportedArchi
   [[0x52, 0x61, 0x72, 0x21, 0x1a, 0x07], "rar"],
   [[0x04, 0x22, 0x4d, 0x18], "lz4"],
 ];
+
+function parseTarOctal(bytes: Uint8Array, start: number, len: number): number | null {
+  let i = start;
+  const end = start + len;
+  while (i < end && (bytes[i] === 0x20 || bytes[i] === 0x00)) i += 1;
+  let value = 0;
+  let digits = 0;
+  while (i < end && bytes[i] !== 0x20 && bytes[i] !== 0x00) {
+    const ch = bytes[i]!;
+    if (ch < 0x30 || ch > 0x37) return null;
+    value = value * 8 + (ch - 0x30);
+    digits += 1;
+    if (!Number.isSafeInteger(value)) return null;
+    i += 1;
+  }
+  while (i < end) {
+    if (bytes[i] !== 0x20 && bytes[i] !== 0x00) return null;
+    i += 1;
+  }
+  return digits > 0 ? value : null;
+}
+
+function parseTarSize(bytes: Uint8Array, offset: number): number | null {
+  const first = bytes[offset + 124]!;
+  if ((first & 0x80) !== 0) {
+    if ((first & 0x40) !== 0) return null;
+    let size = first & 0x7f;
+    for (let i = 1; i < 12; i += 1) {
+      size = size * 256 + bytes[offset + 124 + i]!;
+      if (!Number.isSafeInteger(size)) return null;
+    }
+    return size;
+  }
+  return parseTarOctal(bytes, offset + 124, 12);
+}
+
+function isTarZeroBlock(bytes: Uint8Array, offset: number): boolean {
+  for (let i = 0; i < 512; i += 1) {
+    if (bytes[offset + i] !== 0) return false;
+  }
+  return true;
+}
+
+function isTarHeaderBlock(bytes: Uint8Array, offset: number): boolean {
+  if (offset + 512 > bytes.byteLength || isTarZeroBlock(bytes, offset)) return false;
+  const expected = parseTarOctal(bytes, offset + 148, 8);
+  if (expected === null) return false;
+  let unsignedSum = 0;
+  let signedSum = 0;
+  for (let i = 0; i < 512; i += 1) {
+    const b = i >= 148 && i < 156 ? 0x20 : bytes[offset + i]!;
+    unsignedSum += b;
+    signedSum += b < 128 ? b : b - 256;
+  }
+  if (expected !== unsignedSum && expected !== signedSum) return false;
+  const hasUstar = hasPrefixAt(bytes, offset + 257, [0x75, 0x73, 0x74, 0x61, 0x72]);
+  if (hasUstar) return true;
+  const typeflag = bytes[offset + 156]!;
+  const validType = typeflag === 0 || (typeflag >= 0x30 && typeflag <= 0x7a);
+  return validType && parseTarOctal(bytes, offset + 100, 8) !== null && parseTarSize(bytes, offset) !== null;
+}
+
+function readTarString(bytes: Uint8Array, start: number, len: number): string {
+  let end = start;
+  const limit = start + len;
+  while (end < limit && bytes[end] !== 0) end += 1;
+  return Buffer.from(bytes.buffer, bytes.byteOffset + start, end - start).toString("utf8");
+}
 
 function detectLeadingMagicKind(bytes: Uint8Array): ArchiveKind | null {
   if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
@@ -84,6 +154,7 @@ function detectLeadingMagicKind(bytes: Uint8Array): ArchiveKind | null {
     if (hasPrefixAt(bytes, 0, magic)) return kind;
   }
   if (findPdfHeaderAtStart(bytes) >= 0) return "pdf";
+  if (isTarHeaderBlock(bytes, 0)) return "tar";
   return null;
 }
 
@@ -100,20 +171,28 @@ export function detectArchiveKinds(
 
   const leadingKind = detectLeadingMagicKind(bytes);
   add(leadingKind);
+  if (isTarHeaderBlock(bytes, 0)) add("tar");
   add(archiveKindFromFilename(filename));
   add(archiveKindFromFilename(altFilename));
 
   const mediaType = contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (ZIP_MIME_TYPES.has(mediaType)) add("zip");
   else if (GZIP_MIME_TYPES.has(mediaType)) add("gzip");
+  else if (TAR_MIME_TYPES.has(mediaType)) add("tar");
   else if (PDF_MIME_TYPES.has(mediaType)) add("pdf");
   else add(UNSUPPORTED_MIME_KINDS[mediaType]);
 
-  // Skip preamble PDF detection when leading magic is already ZIP so stored PDF entries inside valid ZIPs are scanned by scanZipArchive.
-  if (leadingKind !== "zip" && !kinds.includes("pdf") && hasPreamblePdfMagic(bytes)) {
+  // Skip outer PDF/ZIP polyglot heuristics when leading magic is already ZIP or TAR
+  // so valid container entries (including stored PDFs/ZIPs) are scanned recursively by the container parser.
+  const isContainerMagic = leadingKind === "zip" || leadingKind === "tar";
+  if (!isContainerMagic && !kinds.includes("pdf") && hasPreamblePdfMagic(bytes)) {
     add("pdf");
   }
-  if (!kinds.includes("zip") && findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0) {
+  if (
+    !isContainerMagic
+    && !kinds.includes("zip")
+    && findEocdOffset(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) >= 0
+  ) {
     add("zip");
   }
   return kinds;
@@ -371,10 +450,220 @@ async function scanGzipArchive(
     throw unscannableArchiveError("GZIP total decompressed size limit exceeded");
   }
   state.totalBytes += decompressed.byteLength;
-  const innerName = filename && filename.toLowerCase().endsWith(".gz")
-    ? filename.slice(0, -3) || undefined
-    : undefined;
+  const lower = filename?.toLowerCase() ?? "";
+  const innerName = lower.endsWith(".tgz")
+    ? `${filename!.slice(0, -4)}.tar`
+    : lower.endsWith(".gz")
+      ? filename!.slice(0, -3) || undefined
+      : undefined;
   await callbacks.scanBytes(decompressed, innerName, depth + 1, state);
+}
+
+function parsePaxRecords(entryBytes: Uint8Array): { path?: string; size?: number } {
+  let pos = 0;
+  let path: string | undefined;
+  let size: number | undefined;
+  while (pos < entryBytes.byteLength) {
+    let spaceIdx = pos;
+    while (spaceIdx < entryBytes.byteLength && entryBytes[spaceIdx]! >= 0x30 && entryBytes[spaceIdx]! <= 0x39) {
+      spaceIdx += 1;
+    }
+    if (spaceIdx === pos || spaceIdx >= entryBytes.byteLength || entryBytes[spaceIdx] !== 0x20) {
+      throw unscannableArchiveError("corrupt PAX extended header");
+    }
+    const lenStr = Buffer.from(entryBytes.buffer, entryBytes.byteOffset + pos, spaceIdx - pos).toString("ascii");
+    const recLen = Number(lenStr);
+    const minLen = (spaceIdx - pos) + 3;
+    if (!Number.isSafeInteger(recLen) || recLen < minLen || pos + recLen > entryBytes.byteLength) {
+      throw unscannableArchiveError("corrupt PAX record length");
+    }
+    if (entryBytes[pos + recLen - 1] !== 0x0a) {
+      throw unscannableArchiveError("unterminated PAX record");
+    }
+    const bodyStart = spaceIdx + 1;
+    const bodyLen = pos + recLen - 1 - bodyStart;
+    const record = Buffer.from(entryBytes.buffer, entryBytes.byteOffset + bodyStart, bodyLen).toString("utf8");
+    const eqIdx = record.indexOf("=");
+    if (eqIdx <= 0) throw unscannableArchiveError("malformed PAX key/value");
+    const key = record.slice(0, eqIdx);
+    const val = record.slice(eqIdx + 1);
+    if (key.startsWith("GNU.sparse.")) {
+      throw unscannableArchiveError("GNU sparse TAR entries are not supported");
+    }
+    if (key === "path") path = val;
+    if (key === "size") {
+      if (!/^\d+$/.test(val)) throw unscannableArchiveError("corrupt PAX entry size");
+      const parsed = Number(val);
+      if (!Number.isSafeInteger(parsed)) throw unscannableArchiveError("corrupt PAX entry size");
+      size = parsed;
+    }
+    pos += recLen;
+  }
+  return { path, size };
+}
+
+async function scanTarArchive(
+  bytes: Uint8Array,
+  depth: number,
+  state: ArchiveScanState,
+  callbacks: ArchiveScanCallbacks,
+): Promise<void> {
+  if (bytes.byteLength < 512) throw unscannableArchiveError("truncated TAR archive");
+  let offset = 0;
+  let pendingName: string | undefined;
+  let pendingSize: number | undefined;
+  const regularSpans: Array<{ start: number; end: number }> = [];
+  while (offset < bytes.byteLength) {
+    callbacks.assertBudget();
+    if (offset + 512 > bytes.byteLength) throw unscannableArchiveError("truncated TAR header");
+    if (isTarZeroBlock(bytes, offset)) {
+      let tail = offset + 512;
+      while (tail + 512 <= bytes.byteLength && isTarZeroBlock(bytes, tail)) tail += 512;
+      if (tail < bytes.byteLength) {
+        const remainder = bytes.subarray(tail);
+        if (remainder.some((b) => b !== 0)) {
+          await callbacks.scanBytes(remainder, undefined, depth + 1, state);
+        }
+      }
+      break;
+    }
+    if (!isTarHeaderBlock(bytes, offset)) throw unscannableArchiveError("corrupt TAR header checksum");
+    const typeflag = bytes[offset + 156]!;
+    if (typeflag === 0x67) throw unscannableArchiveError("PAX global TAR headers are not supported");
+    if (typeflag === 0x53) throw unscannableArchiveError("GNU sparse TAR entries are not supported");
+    const isMetaHeader = typeflag === 0x78 || typeflag === 0x58 || typeflag === 0x4c || typeflag === 0x4b;
+
+    const headerSize = parseTarSize(bytes, offset);
+    if (headerSize === null) throw unscannableArchiveError("corrupt TAR entry size");
+    const size = isMetaHeader ? headerSize : (pendingSize ?? headerSize);
+    if (!isMetaHeader) pendingSize = undefined;
+    if (size < 0 || size > ARCHIVE_MAX_ENTRY_BYTES) {
+      throw unscannableArchiveError(`TAR entry exceeds ${ARCHIVE_MAX_ENTRY_BYTES} byte limit`);
+    }
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + size;
+    if (dataEnd > bytes.byteLength) throw unscannableArchiveError("truncated TAR entry payload");
+    const nextOffset = dataStart + Math.ceil(size / 512) * 512;
+    for (let p = dataEnd; p < Math.min(nextOffset, bytes.byteLength); p += 1) {
+      if (bytes[p] !== 0) throw unscannableArchiveError("non-zero TAR block padding");
+    }
+
+    state.totalEntries += 1;
+    if (state.totalEntries > ARCHIVE_MAX_ENTRIES) {
+      throw unscannableArchiveError(`archive entry count exceeds limit of ${ARCHIVE_MAX_ENTRIES}`);
+    }
+    if (state.totalBytes + size > ARCHIVE_MAX_TOTAL_BYTES) {
+      throw unscannableArchiveError(`archive total decompressed size exceeds ${ARCHIVE_MAX_TOTAL_BYTES} byte limit`);
+    }
+    state.totalBytes += size;
+    const rawName = readTarString(bytes, offset, 100);
+    const prefix = readTarString(bytes, offset + 345, 155);
+    const linkname = readTarString(bytes, offset + 157, 100);
+    const headerName = prefix ? `${prefix}/${rawName}` : rawName;
+    const targetName = isMetaHeader ? headerName : (pendingName ?? headerName);
+    if (!isMetaHeader) pendingName = undefined;
+    if (headerName) await callbacks.scanText(headerName);
+    if (!isMetaHeader && targetName && targetName !== headerName) await callbacks.scanText(targetName);
+    if (linkname) await callbacks.scanText(linkname);
+
+    const entryBytes = bytes.subarray(dataStart, dataEnd);
+    if (isMetaHeader) {
+      const metaText = Buffer.from(entryBytes.buffer, entryBytes.byteOffset, entryBytes.byteLength).toString("utf8");
+      if (metaText) await callbacks.scanText(metaText);
+      if (typeflag === 0x4c) pendingName = metaText.replace(/\0+$/, "");
+      if (typeflag === 0x78 || typeflag === 0x58) {
+        const pax = parsePaxRecords(entryBytes);
+        if (pax.path !== undefined) pendingName = pax.path;
+        if (pax.size !== undefined) pendingSize = pax.size;
+      }
+    } else if (size > 0) {
+      regularSpans.push({ start: dataStart, end: dataEnd });
+      await callbacks.scanBytes(entryBytes, targetName || undefined, depth + 1, state);
+    }
+    offset = nextOffset;
+  }
+  assertNoTarPdfPolyglot(bytes, regularSpans);
+  assertNoTarZipPolyglot(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), regularSpans);
+}
+
+function isPlausibleZipEocdAt(buf: Buffer, pos: number): boolean {
+  const diskNum = buf.readUInt16LE(pos + 4);
+  const cdStartDisk = buf.readUInt16LE(pos + 6);
+  const diskEntries = buf.readUInt16LE(pos + 8);
+  const totalEntries = buf.readUInt16LE(pos + 10);
+  const cdSize = buf.readUInt32LE(pos + 12);
+  const cdOffset = buf.readUInt32LE(pos + 16);
+  if (diskNum !== 0 || cdStartDisk !== 0 || diskEntries !== totalEntries || cdOffset + cdSize > pos) {
+    return false;
+  }
+  if (totalEntries === 0) return cdSize === 0;
+  const directValid = cdOffset + 46 <= pos && buf.readUInt32LE(cdOffset) === CENTRAL_DIR_HEADER_SIG;
+  const shiftedCd = pos - cdSize;
+  const shiftedValid =
+    shiftedCd >= cdOffset
+    && shiftedCd + 46 <= pos
+    && buf.readUInt32LE(shiftedCd) === CENTRAL_DIR_HEADER_SIG;
+  return directValid || shiftedValid;
+}
+
+function assertNoTarZipPolyglot(
+  buf: Buffer,
+  regularSpans: readonly { start: number; end: number }[],
+): void {
+  const minOffset = Math.max(0, buf.length - 22 - 65535);
+  for (
+    let pos = buf.indexOf(EOCD_SIG_BYTES, minOffset);
+    pos >= 0 && pos <= buf.length - 22;
+    pos = buf.indexOf(EOCD_SIG_BYTES, pos + 1)
+  ) {
+    const commentLen = buf.readUInt16LE(pos + 20);
+    if (pos + 22 + commentLen > buf.length) continue;
+    if (pos >= 20 && buf.readUInt32LE(pos - 20) === ZIP64_EOCD_LOCATOR_SIG) {
+      throw unscannableArchiveError("TAR archive contains split ZIP polyglot");
+    }
+    if (!isPlausibleZipEocdAt(buf, pos)) continue;
+    const cdSize = buf.readUInt32LE(pos + 12);
+    const cdOffset = buf.readUInt32LE(pos + 16);
+    const enclosing = regularSpans.find((s) => pos >= s.start && pos + 22 + commentLen <= s.end);
+    const innerEocd = enclosing ? findEocdOffset(buf.subarray(enclosing.start, enclosing.end)) : -1;
+    const exactZeroSfx = enclosing !== undefined && enclosing.start + cdOffset + cdSize === pos;
+    const directOuterCdCollision =
+      cdOffset !== pos - cdSize
+      && cdOffset + 46 <= pos
+      && buf.readUInt32LE(cdOffset) === CENTRAL_DIR_HEADER_SIG;
+    if (!enclosing || innerEocd !== pos - enclosing.start || !exactZeroSfx || directOuterCdCollision) {
+      throw unscannableArchiveError("TAR archive contains split ZIP polyglot");
+    }
+  }
+}
+
+function assertNoTarPdfPolyglot(
+  bytes: Uint8Array,
+  regularSpans: readonly { start: number; end: number }[],
+): void {
+  if (!hasPreamblePdfMagic(bytes)) return;
+  const pdfAt = findPdfHeaderOffset(bytes, 1024);
+  const first = regularSpans[0];
+  if (pdfAt !== 512 || first?.start !== 512) {
+    throw unscannableArchiveError("TAR archive contains PDF polyglot header");
+  }
+  const firstBuf = Buffer.from(bytes.buffer, bytes.byteOffset + 512, first.end - 512);
+  if (!firstBuf.includes("%%EOF")) {
+    throw unscannableArchiveError("TAR archive contains split PDF polyglot");
+  }
+  let cursor = first.end;
+  for (let i = 1; i < regularSpans.length; i += 1) {
+    const span = regularSpans[i]!;
+    if (findPdfHeaderAtStart(bytes.subarray(span.start, span.end)) >= 0) {
+      if (hasPdfContinuationStructure(bytes.subarray(cursor, span.start))) {
+        throw unscannableArchiveError("TAR archive contains split PDF polyglot");
+      }
+      cursor = span.end;
+    }
+  }
+  if (hasPdfContinuationStructure(bytes.subarray(cursor))) {
+    throw unscannableArchiveError("TAR archive contains split PDF polyglot");
+  }
 }
 
 export async function scanArchiveBytes(
@@ -392,6 +681,8 @@ export async function scanArchiveBytes(
     await scanZipArchive(bytes, depth, state, callbacks);
   } else if (kind === "gzip") {
     await scanGzipArchive(bytes, filename, depth, state, callbacks);
+  } else if (kind === "tar") {
+    await scanTarArchive(bytes, depth, state, callbacks);
   } else if (kind === "pdf") {
     await scanPdfDocument(bytes, depth, state, callbacks);
   } else {
