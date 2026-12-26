@@ -61,7 +61,10 @@ describe("useThreads / threadsQueryFn", () => {
     apiFetchMock.mockResolvedValueOnce(page("ch_1", "forum", "t_1", "m1", "t", "root", "Full first message preview"))
     const { threadsQueryFn } = await import("./use-channel-panels")
     const data = await threadsQueryFn("ch_1", qc)()
-    expect(apiFetchMock).toHaveBeenCalledWith("/api/community/channels/ch_1/threads?include=parentMessage,firstMessage,tags,participants&archived=false", expect.objectContaining({ authenticationAccount: "viewer", signal: undefined }))
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/ch_1/threads?include=parentMessage%2CfirstMessage%2Ctags%2Cparticipants&archived=false",
+      expect.objectContaining({ authenticationAccount: "viewer", signal: undefined }),
+    )
     expect(apiFetchMock).not.toHaveBeenCalledWith("/api/community/channels/ch_1/posts")
     expect(data.threads).toHaveLength(1)
     expect(project(data)[0]?.parent.text).toBe("Full first message preview")

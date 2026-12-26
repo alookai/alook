@@ -201,7 +201,7 @@ describe("SignupTracker account-owned initiation", () => {
     expect(mocks.track).toHaveBeenCalledExactlyOnceWith({ event: "sign_up", method: "google", entrySource: "web_direct" }, expect.any(Function))
   })
 
-  it("attributes sign_up to web_landing, invite, and desktop (Tauri) entry sources accurately", () => {
+  it("attributes sign_up to web_landing, invite, and desktop (Tauri) entry sources accurately", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal("fetch", fetchMock)
     try {
@@ -220,13 +220,13 @@ describe("SignupTracker account-owned initiation", () => {
       mount("/c/me", true)
       expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "google", entrySource: "web_landing" }, expect.any(Function))
       expect(sessionStorage.getItem("alook:auth-entry-source")).toBeNull()
-      expect(fetchMock).toHaveBeenCalledWith(
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
         "/api/community/analytics/attribution",
         expect.objectContaining({
           method: "POST",
           body: expect.stringContaining('"firstLandingPage":"/blog/openclaw"'),
         }),
-      )
+      ))
 
       const originalPath = window.location.pathname
       window.history.replaceState(null, "", "/c/invite/abc123?autojoin=1")
@@ -235,13 +235,13 @@ describe("SignupTracker account-owned initiation", () => {
         render(<SignupTracker skipOnboarding />)
         expect(mocks.track).toHaveBeenLastCalledWith({ event: "sign_up", method: "email", entrySource: "invite" })
         expect(mocks.armFirstHumanMessageActivation).toHaveBeenLastCalledWith({ accountId: null, entrySource: "invite" })
-        expect(fetchMock).toHaveBeenLastCalledWith(
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
           "/api/community/analytics/attribution",
           expect.objectContaining({
             method: "POST",
             body: expect.stringContaining('"entrySource":"invite"'),
           }),
-        )
+        ))
       } finally {
         window.history.replaceState(null, "", originalPath)
       }
@@ -256,24 +256,24 @@ describe("SignupTracker account-owned initiation", () => {
 
       document.cookie = "is_new_signup=email_otp; path=/"
       mount("/c/me", true)
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/community/analytics/attribution",
         expect.objectContaining({
           method: "POST",
           body: expect.stringContaining('"clientType":"desktop"'),
         }),
-      )
+      ))
 
       mocks.mobile = true
       document.cookie = "is_new_signup=email_otp; path=/"
       mount("/c/me", true)
-      expect(fetchMock).toHaveBeenLastCalledWith(
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
         "/api/community/analytics/attribution",
         expect.objectContaining({
           method: "POST",
           body: expect.stringContaining('"clientType":"mobile"'),
         }),
-      )
+      ))
     } finally {
       vi.unstubAllGlobals()
       localStorage.clear()

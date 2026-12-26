@@ -533,10 +533,10 @@ it("hydrates cross-device first_human_message activation from /me/profile on fre
     // First real message on this new device stamps /first-human-message strictly once
     captureFirstHumanMessage("user-a", "dm")
     captureFirstHumanMessage("user-a", "dm")
-    expect(nativeFetch).toHaveBeenCalledExactlyOnceWith(
+    await waitFor(() => expect(nativeFetch).toHaveBeenCalledExactlyOnceWith(
       "/api/community/analytics/first-human-message",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ conversationType: "dm" }) }),
-    )
+    ))
     expect(localStorage.getItem("alook:first-human-message-pending")).toBeNull()
   } finally {
     view.unmount()

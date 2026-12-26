@@ -24,10 +24,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
       const result = await api.read(path)
       options?.assertActive?.()
       return result
-    } catch (error) {
-      options?.assertActive?.()
-      throw error
-    }
+    } catch (error) { options?.assertActive?.(); throw error }
   },
 }))
 vi.mock("../shell/community-pending-frame",()=>({CommunityPendingFrame:()=>createElement("div",{role:"status"},"Loading")}))

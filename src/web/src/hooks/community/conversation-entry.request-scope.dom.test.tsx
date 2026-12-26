@@ -50,7 +50,7 @@ it("retains hidden message and panel caches without starting requests, then load
   await waitFor(() => expect(load.mock.calls.map(([url]) => String(url))).toHaveLength(3))
   expect(load.mock.calls.map(([url]) => String(url))).toEqual(expect.arrayContaining([
     "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=1&includeRefs=1", "/api/community/channels/c1/pins",
-    "/api/community/channels/c1/threads?include=parentMessage,firstMessage,tags,participants&archived=false",
+    "/api/community/channels/c1/threads?include=parentMessage%2CfirstMessage%2Ctags%2Cparticipants&archived=false",
   ]))
   expect(hook.result.current.feed.messages.map(message => message.id)).toEqual(["m1"])
   hook.unmount()
@@ -111,7 +111,10 @@ it("reads the complete active threads only on panel demand and keeps pin status 
   expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/community/channels/c1/pins"])
   requested = true; hook.rerender()
   await waitFor(() => expect(hook.result.current.threads.isSuccess).toBe(true))
-  expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/community/channels/c1/pins", "/api/community/channels/c1/threads?include=parentMessage,firstMessage,tags,participants&archived=false"])
+  expect(load.mock.calls.map(([url]) => url)).toEqual([
+    "/api/community/channels/c1/pins",
+    "/api/community/channels/c1/threads?include=parentMessage%2CfirstMessage%2Ctags%2Cparticipants&archived=false",
+  ])
   requested = false; hook.rerender()
   expect(hook.result.current.threads.data?.threads).toEqual([])
   hook.unmount()

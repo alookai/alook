@@ -386,14 +386,8 @@ describe("mobile notification HTTP adapter", () => {
     expect(fetchImpl).toHaveBeenCalledWith(
       `/api/community/notifications/devices/${installationId}`,
       {
-        method: "DELETE",
-        cache: "no-store",
-        credentials: "same-origin",
-        signal: undefined,
-        headers: {
-          "Content-Type": "application/json",
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        },
+        method: "DELETE", cache: "no-store", credentials: "same-origin", signal: undefined,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
       },
     )
 

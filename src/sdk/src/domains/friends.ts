@@ -28,7 +28,7 @@ export function createFriendsDomain(t: AlookTransport) {
     blockUser: (userId: string, opts?: Opts) => t.post<void>(`${USERS}/${enc(userId)}/block`, undefined, opts),
     unblockUser: (userId: string, opts?: Opts) => t.post<void>(`${USERS}/${enc(userId)}/unblock`, undefined, opts),
     searchUsers: <T = unknown>(query: string, opts?: Opts) =>
-      t.get<T>(`${USERS}/search`, { ...opts, query: { q: query } }),
+      t.get<T>(`${USERS}/search?q=${enc(query)}`, opts),
     getUserProfile: <T = unknown>(userId: string, serverId?: string | null, opts?: Opts) =>
       t.get<T>(`${USERS}/${enc(userId)}/profile`, serverId ? { ...opts, query: { serverId } } : opts),
   }

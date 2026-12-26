@@ -79,6 +79,9 @@ describe("@alook/sdk transport", () => {
     expect((fetchMock.mock.calls[4]?.[1] as RequestInit).body).toBe(stream)
     expect(await cookie.delete("/api/community/delete")).toBeUndefined()
     expect((await cookie.fetchRaw("/api/community/raw", { method: "POST" })).status).toBe(202)
+    expect(hdr(fetchMock.mock.calls[6]?.[1] as RequestInit, "Content-Type")).toBeNull()
+    await cookie.fetchRaw("/api/community/raw", { method: "POST", body: JSON.stringify({ a: 1 }) })
+    expect(hdr(fetchMock.mock.calls[7]?.[1] as RequestInit, "Content-Type")).toBe("application/json")
   })
 
   it("keeps fetchRaw settled on mid-flight abort and guards GET in bindTransportMethods", async () => {

@@ -1,6 +1,6 @@
+import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { currentCommunityEventFixture, dmListRowFixture } from "@/test/community-resource-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
-import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityFriendBlock,

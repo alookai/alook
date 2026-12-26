@@ -211,12 +211,10 @@ export function useBillingCore(
     retry: false,
     mutationFn: async ({ action, original }: { action: BillingAction; original: Original }) => {
       original.assertView()
-      const body = action.priceId
-        ? {
-          priceId: action.priceId,
-          ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}),
-        }
-        : undefined
+      const body = action.priceId ? {
+        priceId: action.priceId,
+        ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}),
+      } : undefined
       const requestRedirect = () => original.run(
         (o) => webSdk.workspace.postBillingAction(action.kind, body, o), { assertActive: original.assertView },
       )
