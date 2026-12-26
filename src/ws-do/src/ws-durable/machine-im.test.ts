@@ -68,6 +68,75 @@ function makeContext() {
 }
 
 const identity = { userId: "owner_1", machineId: "mach_1", credentialHash: "hash_1" }
+const SENT_ONE = () => ({ sent: 1, unsupported: 0 })
+const SENT_OFFLINE = () => ({ sent: 0, unsupported: 0 })
+const DIGEST_64 = "a".repeat(64)
+
+const imFrame = (overrides: Record<string, unknown> = {}) => ({
+  type: "im_status",
+  botId: "bot_1",
+  triggerId: "bwh_1",
+  provider: "wechat",
+  ...overrides,
+})
+
+const emailConnectCmd = (requestId: string, triggerId = "bwh_email_1") => ({
+  type: "email:connect" as const,
+  requestId,
+  botId: "bot_1",
+  triggerId,
+  provider: "gmail" as const,
+  accountEmail: "owner@example.test",
+  appPassword: "abcdefghijklmnop",
+})
+
+const emailConnectResult = (requestId: string, overrides: Record<string, unknown> = {}) => ({
+  type: "email:connect_result",
+  requestId,
+  botId: "bot_1",
+  triggerId: "bwh_email_1",
+  provider: "gmail",
+  ok: true,
+  accountEmail: "owner@example.test",
+  status: "connected",
+  ...overrides,
+})
+
+const approveSendCmd = (requestId: string, approvalId: string, decision: "approve" | "reject" = "approve") => ({
+  type: "email:approve_send" as const,
+  requestId,
+  botId: "bot_1",
+  approvalId,
+  decision,
+  digest: DIGEST_64,
+})
+
+const approveSendResult = (requestId: string, approvalId: string, overrides: Record<string, unknown> = {}) => ({
+  type: "email:approve_send_result",
+  requestId,
+  botId: "bot_1",
+  approvalId,
+  ok: true,
+  status: "approved",
+  ...overrides,
+})
+
+const makeSocket = (emailConnector: boolean) => ({
+  deserializeAttachment: () => ({ type: "community-machine", authenticated: true, imConnector: true, emailConnector }),
+  send: vi.fn(),
+})
+
+const postControlIm = (ctx: never, body: unknown, hooks: any) =>
+  handleMachineControlFetch(
+    ctx,
+    new Request("http://internal/im?wait=1", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    new URL("http://internal/im?wait=1"),
+    hooks,
+  )
 
 describe("ws-do machine-im handler", () => {
   beforeEach(() => {
@@ -82,42 +151,29 @@ describe("ws-do machine-im handler", () => {
     const context = makeContext()
     const waitPromise = waitForImQrStart(
       context,
-      {
-        type: "im:qr_start",
-        requestId: "req_1",
-        botId: "bot_1",
-        triggerId: "bwh_1",
-        provider: "wechat",
-      },
-      () => ({ sent: 1, unsupported: 0 }),
+      { type: "im:qr_start", requestId: "req_1", botId: "bot_1", triggerId: "bwh_1", provider: "wechat" },
+      SENT_ONE,
     )
 
     const handled = await handleImStatusFrame(
       context,
-      {
-        type: "im_status",
+      imFrame({
         requestId: "req_1",
-        botId: "bot_1",
-        triggerId: "bwh_1",
-        provider: "wechat",
         status: "pending",
         sessionId: "qr_sess_1",
         qrUrl: "https://ilinkai.weixin.qq.com/qr/1",
         expiresAt: "2030-01-01T00:05:00.000Z",
-      },
+      }),
       identity,
     )
     expect(handled).toBe(true)
 
     const waited = await waitPromise
     expect(waited.ok).toBe(true)
-    if (waited.ok) {
-      expect(waited.frame.qrUrl).toBe("https://ilinkai.weixin.qq.com/qr/1")
-    }
+    if (waited.ok) expect(waited.frame.qrUrl).toBe("https://ilinkai.weixin.qq.com/qr/1")
 
     const cached = await getCachedImQrStatus(context, "bwh_1")
-    expect(cached?.qrStatus).toBe("pending")
-    expect(cached?.sessionId).toBe("qr_sess_1")
+    expect(cached).toMatchObject({ qrStatus: "pending", sessionId: "qr_sess_1" })
     expect(mocks.updateBotImDaemonStatus).not.toHaveBeenCalled()
     expect(mocks.notify).toHaveBeenCalledWith(
       context,
@@ -132,82 +188,36 @@ describe("ws-do machine-im handler", () => {
     )
 
     // Confirmed status persists connected + botAccountLabel in D1.
-    await handleImStatusFrame(
-      context,
-      {
-        type: "im_status",
-        botId: "bot_1",
-        triggerId: "bwh_1",
-        provider: "wechat",
-        status: "confirmed",
-        botAccountLabel: "wx_bot@im.bot",
-      },
-      identity,
-    )
+    await handleImStatusFrame(context, imFrame({ status: "confirmed", botAccountLabel: "wx_bot@im.bot" }), identity)
     expect(mocks.updateBotImDaemonStatus).toHaveBeenCalledWith(
       expect.anything(),
       "owner_1",
       "bot_1",
       "bwh_1",
-      expect.objectContaining({
-        daemonStatus: "connected",
-        botAccountLabel: "wx_bot@im.bot",
-        daemonLastError: null,
-      }),
+      expect.objectContaining({ daemonStatus: "connected", botAccountLabel: "wx_bot@im.bot", daemonLastError: null }),
     )
   })
 
   it("drops frames when bot is bound to a different machine or epoch is stale", async () => {
     const context = makeContext()
     mocks.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", machineId: "mach_other" })
-    expect(
-      await handleImStatusFrame(
-        context,
-        {
-          type: "im_status",
-          botId: "bot_1",
-          triggerId: "bwh_1",
-          provider: "wechat",
-          status: "session_expired",
-        },
-        identity,
-      ),
-    ).toBe(true)
+    expect(await handleImStatusFrame(context, imFrame({ status: "session_expired" }), identity)).toBe(true)
     expect(mocks.notify).not.toHaveBeenCalled()
     expect(mocks.updateBotImDaemonStatus).not.toHaveBeenCalled()
 
     mocks.transitionMachineSessionEpoch.mockResolvedValueOnce({ type: "stale_epoch" })
-    await handleImStatusFrame(
-      context,
-      {
-        type: "im_status",
-        botId: "bot_1",
-        triggerId: "bwh_1",
-        provider: "wechat",
-        status: "session_expired",
-      },
-      identity,
-    )
+    await handleImStatusFrame(context, imFrame({ status: "session_expired" }), identity)
     expect(mocks.notify).not.toHaveBeenCalled()
   })
 
   it("drops unknown/foreign triggerId without writing storage, deletes expired entries on read, and bounds im-qr:* cache (RedTeam P2-7)", async () => {
     const context = makeContext()
     mocks.getBotWebhookById.mockResolvedValueOnce(null)
-    expect(
-      await handleImStatusFrame(
-        context,
-        {
-          type: "im_status",
-          botId: "bot_1",
-          triggerId: "bwh_forged",
-          provider: "wechat",
-          status: "pending",
-          qrUrl: "https://example.test/qr",
-        },
-        identity,
-      ),
-    ).toBe(true)
+    expect(await handleImStatusFrame(
+      context,
+      imFrame({ triggerId: "bwh_forged", status: "pending", qrUrl: "https://example.test/qr" }),
+      identity,
+    )).toBe(true)
     expect(context.ctx.storage.put).not.toHaveBeenCalled()
     expect(mocks.notify).not.toHaveBeenCalled()
 
@@ -229,17 +239,7 @@ describe("ws-do machine-im handler", () => {
 
     // Writing > MAX_IM_QR_CACHE_ENTRIES evicts oldest keys and bounds storage size.
     for (let i = 0; i < MAX_IM_QR_CACHE_ENTRIES + 4; i += 1) {
-      await handleImStatusFrame(
-        context,
-        {
-          type: "im_status",
-          botId: "bot_1",
-          triggerId: `bwh_${i}`,
-          provider: "wechat",
-          status: "pending",
-        },
-        identity,
-      )
+      await handleImStatusFrame(context, imFrame({ triggerId: `bwh_${i}`, status: "pending" }), identity)
     }
     expect(context.store.size).toBeLessThanOrEqual(MAX_IM_QR_CACHE_ENTRIES)
   })
@@ -255,63 +255,15 @@ describe("ws-do machine-im handler", () => {
     })
     const secretAppPassword = "abcd efgh ijkl mnop"
 
-    const offline = await waitForEmailConnect(
-      {
-        type: "email:connect",
-        requestId: "emreq_offline",
-        botId: "bot_1",
-        triggerId: "bwh_email_1",
-        provider: "gmail",
-        accountEmail: "owner@example.test",
-        appPassword: "abcdefghijklmnop",
-      },
-      () => ({ sent: 0, unsupported: 0 }),
-    )
-    expect(offline).toEqual({ ok: false, code: "machine_offline" })
-
-    const waitPromise = waitForEmailConnect(
-      {
-        type: "email:connect",
-        requestId: "emreq_1",
-        botId: "bot_1",
-        triggerId: "bwh_email_1",
-        provider: "gmail",
-        accountEmail: "owner@example.test",
-        appPassword: "abcdefghijklmnop",
-      },
-      () => ({ sent: 1, unsupported: 0 }),
-    )
-
-    const handled = await handleEmailConnectResultFrame(
-      context,
-      {
-        type: "email:connect_result",
-        requestId: "emreq_1",
-        botId: "bot_1",
-        triggerId: "bwh_email_1",
-        provider: "gmail",
-        ok: true,
-        accountEmail: "owner@example.test",
-        status: "connected",
-      },
-      identity,
-    )
-    expect(handled).toBe(true)
-
-    const waited = await waitPromise
-    expect(waited).toEqual({
-      ok: true,
-      frame: {
-        type: "email:connect_result",
-        requestId: "emreq_1",
-        botId: "bot_1",
-        triggerId: "bwh_email_1",
-        provider: "gmail",
-        ok: true,
-        accountEmail: "owner@example.test",
-        status: "connected",
-      },
+    expect(await waitForEmailConnect(emailConnectCmd("emreq_offline"), SENT_OFFLINE)).toEqual({
+      ok: false,
+      code: "machine_offline",
     })
+
+    const waitPromise = waitForEmailConnect(emailConnectCmd("emreq_1"), SENT_ONE)
+    const okFrame = emailConnectResult("emreq_1")
+    expect(await handleEmailConnectResultFrame(context, okFrame, identity)).toBe(true)
+    expect(await waitPromise).toEqual({ ok: true, frame: okFrame })
 
     expect(context.ctx.storage.put).not.toHaveBeenCalled()
     expect(context.store.size).toBe(0)
@@ -361,97 +313,34 @@ describe("ws-do machine-im handler", () => {
   })
 
   it("gates email:connect on email-connector-v1 capability, sends to single socket only, and relays email:approve_send in memory (P0-1, P0-4)", async () => {
-    const legacySocket = {
-      deserializeAttachment: () => ({ type: "community-machine", authenticated: true, imConnector: true, emailConnector: false }),
-      send: vi.fn(),
-    }
+    const legacySocket = makeSocket(false)
     const baseCtx = makeContext()
     const legacyCtx = { ...baseCtx, ctx: { ...baseCtx.ctx, getWebSockets: () => [legacySocket] } } as never
     const noopHooks = { recordPendingRestarts: vi.fn(), clearRuntimeErrorOverlay: vi.fn(), fanOutMachineUpdated: vi.fn() }
 
-    const unsupportedRes = await handleMachineControlFetch(
+    const unsupportedRes = await postControlIm(
       legacyCtx,
-      new Request("http://internal/im?wait=1", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          type: "email:connect",
-          requestId: "req_legacy",
-          botId: "bot_1",
-          triggerId: "bwh_email_1",
-          provider: "gmail",
-          accountEmail: "owner@example.test",
-          appPassword: "abcd efgh ijkl mnop",
-        }),
-      }),
-      new URL("http://internal/im?wait=1"),
+      { ...emailConnectCmd("req_legacy"), appPassword: "abcd efgh ijkl mnop" },
       noopHooks,
     )
     expect(await unsupportedRes!.json()).toEqual({ ok: false, code: "unsupported" })
     expect(legacySocket.send).not.toHaveBeenCalled()
 
-    const sock1 = {
-      deserializeAttachment: () => ({ type: "community-machine", authenticated: true, imConnector: true, emailConnector: true }),
-      send: vi.fn(),
-    }
-    const sock2 = {
-      deserializeAttachment: () => ({ type: "community-machine", authenticated: true, imConnector: true, emailConnector: true }),
-      send: vi.fn(),
-    }
+    const sock1 = makeSocket(true)
+    const sock2 = makeSocket(true)
     const multiCtx = { ...baseCtx, ctx: { ...baseCtx.ctx, getWebSockets: () => [sock1, sock2] } } as never
-    const approvePromise = handleMachineControlFetch(
-      multiCtx,
-      new Request("http://internal/im?wait=1", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          type: "email:approve_send",
-          requestId: "req_ap_1",
-          botId: "bot_1",
-          approvalId: "emap_1",
-          decision: "approve",
-          digest: "a".repeat(64),
-        }),
-      }),
-      new URL("http://internal/im?wait=1"),
-      noopHooks,
-    )
+    const approvePromise = postControlIm(multiCtx, approveSendCmd("req_ap_1", "emap_1"), noopHooks)
     await new Promise((r) => setTimeout(r, 5))
     expect(sock1.send).toHaveBeenCalledTimes(1)
     expect(sock2.send).not.toHaveBeenCalled()
 
-    await handleEmailApproveSendResultFrame(
-      baseCtx,
-      {
-        type: "email:approve_send_result",
-        requestId: "req_ap_1",
-        botId: "bot_1",
-        approvalId: "emap_1",
-        ok: true,
-        status: "approved",
-        messageId: "<sent@example.test>",
-      },
-      identity,
-    )
-    expect(await (await approvePromise)!.json()).toEqual({
-      ok: true,
-      frame: {
-        type: "email:approve_send_result",
-        requestId: "req_ap_1",
-        botId: "bot_1",
-        approvalId: "emap_1",
-        ok: true,
-        status: "approved",
-        messageId: "<sent@example.test>",
-      },
-    })
+    const approvedFrame = approveSendResult("req_ap_1", "emap_1", { messageId: "<sent@example.test>" })
+    await handleEmailApproveSendResultFrame(baseCtx, approvedFrame, identity)
+    expect(await (await approvePromise)!.json()).toEqual({ ok: true, frame: approvedFrame })
     expect(baseCtx.ctx.storage.put).not.toHaveBeenCalled()
 
     // Sanitized error mapping in handleEmailApproveSendResultFrame (P2-2): raw error text is never forwarded
-    const errWait = waitForEmailApproveSend(
-      { type: "email:approve_send", requestId: "req_ap_err", botId: "bot_1", approvalId: "emap_2", decision: "approve", digest: "a".repeat(64) },
-      () => ({ sent: 1, unsupported: 0 }),
-    )
+    const errWait = waitForEmailApproveSend(approveSendCmd("req_ap_err", "emap_2"), SENT_ONE)
     await handleEmailApproveSendResultFrame(
       baseCtx,
       {
@@ -478,23 +367,16 @@ describe("ws-do machine-im handler", () => {
       },
     })
 
-    expect(await waitForEmailApproveSend(
-      { type: "email:approve_send", requestId: "req_off", botId: "bot_1", approvalId: "emap_1", decision: "reject", digest: "a".repeat(64) },
-      () => ({ sent: 0, unsupported: 0 }),
-    )).toEqual({ ok: false, code: "machine_offline" })
+    expect(await waitForEmailApproveSend(approveSendCmd("req_off", "emap_1", "reject"), SENT_OFFLINE))
+      .toEqual({ ok: false, code: "machine_offline" })
 
     // Unsupported receipt + timeout expiry + machine-frames routing for email:connect_result & email:approve_send_result
-    expect(await waitForEmailApproveSend(
-      { type: "email:approve_send", requestId: "req_unsup", botId: "bot_1", approvalId: "emap_1", decision: "reject", digest: "a".repeat(64) },
-      () => ({ sent: 0, unsupported: 1 }),
-    )).toEqual({ ok: false, code: "unsupported" })
+    expect(await waitForEmailApproveSend(approveSendCmd("req_unsup", "emap_1", "reject"), () => ({ sent: 0, unsupported: 1 })))
+      .toEqual({ ok: false, code: "unsupported" })
 
     vi.useFakeTimers()
     try {
-      const timeoutP = waitForEmailApproveSend(
-        { type: "email:approve_send", requestId: "req_to", botId: "bot_1", approvalId: "emap_to", decision: "approve", digest: "a".repeat(64) },
-        () => ({ sent: 1, unsupported: 0 }),
-      )
+      const timeoutP = waitForEmailApproveSend(approveSendCmd("req_to", "emap_to"), SENT_ONE)
       await vi.advanceTimersByTimeAsync(31_000)
       expect(await timeoutP).toEqual({ ok: false, code: "timeout" })
     } finally {
@@ -502,30 +384,17 @@ describe("ws-do machine-im handler", () => {
     }
 
     // Route email:connect_result and email:approve_send_result through handleCommunityMachineMessage + assert real waiter resolution & DB updates
-    const frameCtx = {
-      ...baseCtx,
-      machineIdentityCache: { value: identity },
-    }
+    const frameCtx = { ...baseCtx, machineIdentityCache: { value: identity } }
     mocks.getBotOwnedBy.mockResolvedValue({ id: "bot_1", machineId: "mach_1" })
     mocks.transitionMachineSessionEpoch.mockResolvedValue({ type: "renewed" })
     mocks.getBotWebhookById.mockResolvedValue({ id: "bwh_1", category: "email" })
     mocks.updateBotImDaemonStatus.mockClear()
     const fakeWs = {} as WebSocket
 
-    const connectWait = waitForEmailConnect(
-      { type: "email:connect", requestId: "r_f1", botId: "bot_1", triggerId: "bwh_1", provider: "gmail", accountEmail: "owner@example.test", appPassword: "abcdefghijklmnop" },
-      () => ({ sent: 1, unsupported: 0 }),
-    )
-    await handleCommunityMachineMessage(
-      frameCtx,
-      fakeWs,
-      { type: "email:connect_result", requestId: "r_f1", botId: "bot_1", triggerId: "bwh_1", provider: "gmail", ok: true, accountEmail: "owner@example.test", status: "connected" },
-      noopHooks,
-    )
-    expect(await connectWait).toEqual({
-      ok: true,
-      frame: { type: "email:connect_result", requestId: "r_f1", botId: "bot_1", triggerId: "bwh_1", provider: "gmail", ok: true, accountEmail: "owner@example.test", status: "connected" },
-    })
+    const connectWait = waitForEmailConnect(emailConnectCmd("r_f1", "bwh_1"), SENT_ONE)
+    const connectFrame = emailConnectResult("r_f1", { triggerId: "bwh_1" })
+    await handleCommunityMachineMessage(frameCtx, fakeWs, connectFrame, noopHooks)
+    expect(await connectWait).toEqual({ ok: true, frame: connectFrame })
     expect(mocks.updateBotImDaemonStatus).toHaveBeenCalledWith(
       expect.anything(),
       "owner_1",
@@ -539,41 +408,21 @@ describe("ws-do machine-im handler", () => {
       }),
     )
 
-    const approveWait = waitForEmailApproveSend(
-      { type: "email:approve_send", requestId: "r_f2", botId: "bot_1", approvalId: "emap_f2", decision: "reject", digest: "a".repeat(64) },
-      () => ({ sent: 1, unsupported: 0 }),
-    )
-    await handleCommunityMachineMessage(
-      frameCtx,
-      fakeWs,
-      { type: "email:approve_send_result", requestId: "r_f2", botId: "bot_1", approvalId: "emap_f2", ok: true, status: "rejected" },
-      noopHooks,
-    )
-    expect(await approveWait).toEqual({
-      ok: true,
-      frame: { type: "email:approve_send_result", requestId: "r_f2", botId: "bot_1", approvalId: "emap_f2", ok: true, status: "rejected" },
-    })
+    const approveWait = waitForEmailApproveSend(approveSendCmd("r_f2", "emap_f2", "reject"), SENT_ONE)
+    const rejectFrame = approveSendResult("r_f2", "emap_f2", { status: "rejected" })
+    await handleCommunityMachineMessage(frameCtx, fakeWs, rejectFrame, noopHooks)
+    expect(await approveWait).toEqual({ ok: true, frame: rejectFrame })
 
     // Non-matching frame returns false; DB error logs warning without throwing
     expect(await handleEmailConnectResultFrame(baseCtx, { type: "other" }, identity)).toBe(false)
     expect(await handleEmailApproveSendResultFrame(baseCtx, { type: "other" }, identity)).toBe(false)
     baseCtx.log.warn.mockClear()
     mocks.getBotOwnedBy.mockRejectedValueOnce(new Error("db down"))
-    expect(
-      await handleEmailConnectResultFrame(
-        baseCtx,
-        { type: "email:connect_result", requestId: "r_err", botId: "bot_1", triggerId: "bwh_1", provider: "gmail", ok: true, accountEmail: "owner@example.test", status: "connected" },
-        identity,
-      ),
-    ).toBe(true)
+    expect(await handleEmailConnectResultFrame(baseCtx, emailConnectResult("r_err", { triggerId: "bwh_1" }), identity)).toBe(true)
     expect(baseCtx.log.warn).toHaveBeenCalledWith("email connect result frame unavailable", { machineId: "mach_1" })
     mocks.getBotOwnedBy.mockRejectedValueOnce(new Error("db down"))
     expect(
-      await handleEmailApproveSendResultFrame(
-        baseCtx,
-        { type: "email:approve_send_result", requestId: "r_err2", botId: "bot_1", approvalId: "emap_e", ok: true, status: "rejected" },
-        identity,
-      ),
+      await handleEmailApproveSendResultFrame(baseCtx, approveSendResult("r_err2", "emap_e", { status: "rejected" }), identity),
     ).toBe(true)
     expect(baseCtx.log.warn).toHaveBeenCalledWith("email approve send result frame unavailable", { machineId: "mach_1" })
   })

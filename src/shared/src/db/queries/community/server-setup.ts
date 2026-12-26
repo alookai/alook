@@ -31,14 +31,41 @@ import { assertValidServerSetupTransition, canTransitionServerSetup } from "../.
 
 export { ServerSetupError } from "../../../community/server-setup"
 
+const USER_PREVIEW_COLUMNS = {
+  id: user.id,
+  name: user.name,
+  discriminator: user.discriminator,
+  image: user.image,
+  avatarVersion: user.avatarVersion,
+}
+
+type SetupActorRow = {
+  id: string
+  name: string
+  discriminator: string
+  image: string | null
+  avatarVersion: number
+}
+
+function toMemberPreview(
+  actor: SetupActorRow,
+  isBot: boolean,
+  isOwner?: true,
+): ServerSetupMemberPreview {
+  return {
+    userId: actor.id,
+    name: actor.name,
+    discriminator: actor.discriminator,
+    image: actor.image,
+    avatarVersion: actor.avatarVersion,
+    isBot,
+    ...(isOwner ? { isOwner: true } : {}),
+  }
+}
+
 async function assertRequesterAndOwner(db: Database, ownerId: string, requesterId: string) {
-  const owners = await db.select({
-    id: user.id,
-    name: user.name,
-    discriminator: user.discriminator,
-    image: user.image,
-    avatarVersion: user.avatarVersion,
-  })
+  const owners = await db
+    .select(USER_PREVIEW_COLUMNS)
     .from(user)
     .where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
     .limit(1)
@@ -49,13 +76,8 @@ async function assertRequesterAndOwner(db: Database, ownerId: string, requesterI
   if (requesterId === ownerId) {
     return { requester: owner, owner }
   }
-  const requesters = await db.select({
-    id: user.id,
-    name: user.name,
-    discriminator: user.discriminator,
-    image: user.image,
-    avatarVersion: user.avatarVersion,
-  })
+  const requesters = await db
+    .select(USER_PREVIEW_COLUMNS)
     .from(user)
     .where(and(eq(user.id, requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
     .limit(1)
@@ -68,13 +90,7 @@ async function assertRequesterAndOwner(db: Database, ownerId: string, requesterI
 
 async function resolveOwnedBots(db: Database, ownerId: string, handles: readonly string[]) {
   const ownedBots = await db
-    .select({
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-    })
+    .select(USER_PREVIEW_COLUMNS)
     .from(user)
     .where(and(eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
 
@@ -103,9 +119,9 @@ async function resolveOwnedBots(db: Database, ownerId: string, handles: readonly
 
 function buildNormalizedSpec(
   input: ServerSetupSubmit,
-  owner: { id: string; name: string; discriminator: string; image: string | null; avatarVersion: number },
-  requester: { id: string; name: string; discriminator: string; image: string | null; avatarVersion: number },
-  resolvedBots: ReadonlyMap<string, { id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }>,
+  owner: SetupActorRow,
+  requester: SetupActorRow,
+  resolvedBots: ReadonlyMap<string, SetupActorRow>,
 ): ServerSetupStoredSpec {
   const serverSlug = slugify(input.name)
   if (!serverSlug) {
@@ -113,35 +129,13 @@ function buildNormalizedSpec(
   }
 
   const memberMap = new Map<string, ServerSetupMemberPreview>()
-  memberMap.set(owner.id, {
-    userId: owner.id,
-    name: owner.name,
-    discriminator: owner.discriminator,
-    image: owner.image,
-    avatarVersion: owner.avatarVersion,
-    isBot: false,
-    isOwner: true,
-  })
+  memberMap.set(owner.id, toMemberPreview(owner, false, true))
   if (requester.id !== owner.id) {
-    memberMap.set(requester.id, {
-      userId: requester.id,
-      name: requester.name,
-      discriminator: requester.discriminator,
-      image: requester.image,
-      avatarVersion: requester.avatarVersion,
-      isBot: true,
-    })
+    memberMap.set(requester.id, toMemberPreview(requester, true))
   }
   for (const bot of resolvedBots.values()) {
     if (!memberMap.has(bot.id)) {
-      memberMap.set(bot.id, {
-        userId: bot.id,
-        name: bot.name,
-        discriminator: bot.discriminator,
-        image: bot.image,
-        avatarVersion: bot.avatarVersion,
-        isBot: true,
-      })
+      memberMap.set(bot.id, toMemberPreview(bot, true))
     }
   }
 

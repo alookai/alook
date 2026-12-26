@@ -165,6 +165,35 @@ export async function listBotChannelFollowsForMachine(
   const followedChannelIds = [...new Set(rows.map((r) => r.channelId))];
   const followedBotIds = [...new Set(rows.map((r) => r.botId))];
 
+  const queryFollowingMarks = (
+    ids: string[],
+    matchCol: typeof communityMessageMark.channelId | typeof communityMessageMark.messageId,
+  ) =>
+    chunkedIn(
+      ids,
+      (batch) =>
+        db
+          .select({
+            botId: communityMessageMark.userId,
+            channelId: communityMessageMark.channelId,
+            messageId: communityMessageMark.messageId,
+            seq: communityMessage.seq,
+            createdAt: communityMessageMark.createdAt,
+            blocked: communityMessageMark.blocked,
+            blockedBy: communityMessageMark.blockedBy,
+          })
+          .from(communityMessageMark)
+          .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
+          .where(
+            and(
+              inArray(communityMessageMark.userId, jsonTextSet(db, followedBotIds)),
+              eq(communityMessageMark.following, 1),
+              inArray(matchCol, batch),
+            ),
+          ),
+      maxInParams(4),
+    );
+
   const [dmMemberRows, parentChannels, parentMessages, channelMarkRows, openerMarkRows] = await Promise.all([
     chunkedIn(dmChannelIds, (ids) =>
       db
@@ -201,54 +230,8 @@ export async function listBotChannelFollowsForMachine(
         .from(communityMessage)
         .where(inArray(communityMessage.id, ids)),
     ),
-    chunkedIn(
-      followedChannelIds,
-      (ids) =>
-        db
-          .select({
-            botId: communityMessageMark.userId,
-            channelId: communityMessageMark.channelId,
-            messageId: communityMessageMark.messageId,
-            seq: communityMessage.seq,
-            createdAt: communityMessageMark.createdAt,
-            blocked: communityMessageMark.blocked,
-            blockedBy: communityMessageMark.blockedBy,
-          })
-          .from(communityMessageMark)
-          .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
-          .where(
-            and(
-              inArray(communityMessageMark.userId, jsonTextSet(db, followedBotIds)),
-              eq(communityMessageMark.following, 1),
-              inArray(communityMessageMark.channelId, ids),
-            ),
-          ),
-      maxInParams(4),
-    ),
-    chunkedIn(
-      parentMessageIds,
-      (ids) =>
-        db
-          .select({
-            botId: communityMessageMark.userId,
-            channelId: communityMessageMark.channelId,
-            messageId: communityMessageMark.messageId,
-            seq: communityMessage.seq,
-            createdAt: communityMessageMark.createdAt,
-            blocked: communityMessageMark.blocked,
-            blockedBy: communityMessageMark.blockedBy,
-          })
-          .from(communityMessageMark)
-          .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
-          .where(
-            and(
-              inArray(communityMessageMark.userId, jsonTextSet(db, followedBotIds)),
-              inArray(communityMessageMark.messageId, ids),
-              eq(communityMessageMark.following, 1),
-            ),
-          ),
-      maxInParams(4),
-    ),
+    queryFollowingMarks(followedChannelIds, communityMessageMark.channelId),
+    queryFollowingMarks(parentMessageIds, communityMessageMark.messageId),
   ]);
 
   const marksByBotChannel = new Map<string, typeof channelMarkRows>();

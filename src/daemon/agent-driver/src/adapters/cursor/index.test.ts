@@ -74,6 +74,31 @@ interface FakeServer {
   readonly prompts: RpcMessage[];
 }
 
+async function openCursorLane(overrides: Partial<AdapterLaunchContext> = {}) {
+  const lane = await new CursorDriver().openLane(baseCtx(overrides));
+  const events = eventsFrom(lane);
+  return { lane, events };
+}
+
+function namedModelCtx(name: string, sessionId?: string): Partial<AdapterLaunchContext> {
+  return {
+    config: {
+      ...(sessionId ? { sessionId } : {}),
+      runtimeConfig: { model: { kind: "named", name } },
+    },
+  };
+}
+
+async function startPendingHandshake() {
+  const messages: RpcMessage[] = [];
+  onClientMessage = (_process, message) => { messages.push(message); };
+  const lane = await new CursorDriver().openLane(baseCtx());
+  const obs = attachLaneObservers(lane);
+  const starting = lane.start({ text: "must not admit" });
+  await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
+  return { lane, starting, process: spawned[0]!, ...obs };
+}
+
 function attachLaneObservers(lane: RuntimeLane) {
   const events = eventsFrom(lane);
   const errors: Error[] = [];
@@ -483,22 +508,12 @@ describe("CursorDriver persistent ACP transport", () => {
       omitLoadSessionId: true,
       modelOptions: [{ value: "composer-2.5[fast=true]", name: "composer-2.5" }],
     });
-    const lane = await new CursorDriver().openLane(baseCtx({ config: {
-      sessionId: "persistent-session",
-      runtimeConfig: { model: { kind: "named", name: "composer-2.5[fast=true]" } },
-    } }));
-    eventsFrom(lane);
+    const { lane } = await openCursorLane(namedModelCtx("composer-2.5[fast=true]", "persistent-session"));
 
-    await expect(lane.start({ text: "resume", sessionId: "persistent-session" })).resolves.toMatchObject({
-      ok: true,
-    });
+    await expect(lane.start({ text: "resume", sessionId: "persistent-session" })).resolves.toMatchObject({ ok: true });
     expect(lane.currentSessionId).toBe("persistent-session");
     expect(server.messages.map((message) => message.method)).toEqual([
-      "initialize",
-      "authenticate",
-      "session/load",
-      "session/set_config_option",
-      "session/prompt",
+      "initialize", "authenticate", "session/load", "session/set_config_option", "session/prompt",
     ]);
     expect(server.messages.find((message) => message.method === "session/load")?.params).toMatchObject({
       sessionId: "persistent-session",
@@ -507,30 +522,21 @@ describe("CursorDriver persistent ACP transport", () => {
 
   it("rejects non-missing load failures, invalid new ids, and mismatched resumed ids", async () => {
     installServer({ sessionId: "legacy", loadError: "Permission denied" });
-    const loadFailure = await new CursorDriver().openLane(baseCtx({ config: {
-      sessionId: "legacy",
-      runtimeConfig: { model: { kind: "default" } },
-    } }));
-    eventsFrom(loadFailure);
-    await expect(loadFailure.start({ text: "resume", sessionId: "legacy" }))
-      .rejects.toThrow("Permission denied");
+    const { lane: loadFailure } = await openCursorLane({ config: { sessionId: "legacy", runtimeConfig: { model: { kind: "default" } } } });
+    await expect(loadFailure.start({ text: "resume", sessionId: "legacy" })).rejects.toThrow("Permission denied");
 
     installServer({ sessionId: "" });
-    const invalid = await new CursorDriver().openLane(baseCtx());
-    eventsFrom(invalid);
+    const { lane: invalid } = await openCursorLane();
     await expect(invalid.start({ text: "new" })).rejects.toThrow("valid session id");
 
     installServer({ omitNewSessionId: true });
-    const missing = await new CursorDriver().openLane(baseCtx());
-    eventsFrom(missing);
+    const { lane: missing } = await openCursorLane();
     await expect(missing.start({ text: "new" })).rejects.toThrow("valid session id");
 
     installServer({ sessionId: "different" });
-    const mismatched = await new CursorDriver().openLane(baseCtx({ config: {
-      sessionId: "requested",
-      runtimeConfig: { model: { kind: "default" } },
-    } }));
-    eventsFrom(mismatched);
+    const { lane: mismatched } = await openCursorLane({
+      config: { sessionId: "requested", runtimeConfig: { model: { kind: "default" } } },
+    });
     await expect(mismatched.start({ text: "resume", sessionId: "requested" })).resolves.toMatchObject({
       ok: false,
       reason: "reset_required",
@@ -636,13 +642,8 @@ describe("CursorDriver persistent ACP transport", () => {
 
   it("launches only an exact ACP option value and never maps its display name", async () => {
     const exactValue = "gpt-5.6-sol[reasoning=medium]";
-    const server = installServer({
-      modelOptions: [[{ value: exactValue, name: "gpt-5.6-sol" }]],
-    });
-    const lane = await new CursorDriver().openLane(baseCtx({
-      config: { runtimeConfig: { model: { kind: "named", name: exactValue } } },
-    }));
-    eventsFrom(lane);
+    const server = installServer({ modelOptions: [[{ value: exactValue, name: "gpt-5.6-sol" }]] });
+    const { lane } = await openCursorLane(namedModelCtx(exactValue));
     await expect(lane.start({ text: "configured" })).resolves.toMatchObject({ ok: true });
     expect(server.messages.find((message) => message.method === "session/set_config_option")?.params).toEqual({
       sessionId: "cursor-acp-session",
@@ -651,13 +652,8 @@ describe("CursorDriver persistent ACP transport", () => {
     });
     expect(server.prompts).toHaveLength(1);
 
-    const bareNameServer = installServer({
-      modelOptions: [{ value: exactValue, name: "gpt-5.6-sol" }],
-    });
-    const bareName = await new CursorDriver().openLane(baseCtx({
-      config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
-    }));
-    eventsFrom(bareName);
+    const bareNameServer = installServer({ modelOptions: [{ value: exactValue, name: "gpt-5.6-sol" }] });
+    const { lane: bareName } = await openCursorLane(namedModelCtx("gpt-5.6-sol"));
     await expect(bareName.start({ text: "configured" })).resolves.toMatchObject({
       ok: false,
       reason: "incompatible_configuration",
@@ -669,10 +665,7 @@ describe("CursorDriver persistent ACP transport", () => {
 
   it("fails closed when requested model configuration is absent or rejected", async () => {
     installServer();
-    const absent = await new CursorDriver().openLane(baseCtx({
-      config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
-    }));
-    eventsFrom(absent);
+    const { lane: absent } = await openCursorLane(namedModelCtx("gpt-5.6-sol"));
     await expect(absent.start({ text: "configured" })).resolves.toMatchObject({
       ok: false,
       reason: "incompatible_configuration",
@@ -688,10 +681,7 @@ describe("CursorDriver persistent ACP transport", () => {
         }
       },
     });
-    const rejected = await new CursorDriver().openLane(baseCtx({
-      config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
-    }));
-    eventsFrom(rejected);
+    const { lane: rejected } = await openCursorLane(namedModelCtx("gpt-5.6-sol"));
     await expect(rejected.start({ text: "configured" })).resolves.toMatchObject({
       ok: false,
       reason: "incompatible_configuration",
@@ -713,10 +703,7 @@ describe("CursorDriver persistent ACP transport", () => {
         }
       },
     });
-    const lane = await new CursorDriver().openLane(baseCtx({
-      config: { runtimeConfig: { model: { kind: "named", name: "gpt-5.6-sol" } } },
-    }));
-    eventsFrom(lane);
+    const { lane } = await openCursorLane(namedModelCtx("gpt-5.6-sol"));
     await expect(lane.start({ text: "must not prompt" })).resolves.toMatchObject({
       ok: false,
       reason: "incompatible_configuration",
@@ -1224,14 +1211,7 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("keeps a handshake process error under failed-start ownership", async () => {
-    const messages: RpcMessage[] = [];
-    onClientMessage = (_process, message) => { messages.push(message); };
-    const lane = await new CursorDriver().openLane(baseCtx());
-    const { errors, exits } = attachLaneObservers(lane);
-    const starting = lane.start({ text: "must not admit" });
-    await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
-    const process = spawned[0]!;
-
+    const { starting, process, errors, exits } = await startPendingHandshake();
     process.emit("error", new Error("EIO"));
 
     await expect(starting).rejects.toThrow("EIO");
@@ -1241,14 +1221,7 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("keeps same-tick handshake error then exit under failed-start ownership", async () => {
-    const messages: RpcMessage[] = [];
-    onClientMessage = (_process, message) => { messages.push(message); };
-    const lane = await new CursorDriver().openLane(baseCtx());
-    const { errors, exits } = attachLaneObservers(lane);
-    const starting = lane.start({ text: "must not admit" });
-    await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
-    const process = spawned[0]!;
-
+    const { starting, process, errors, exits } = await startPendingHandshake();
     process.emit("error", new Error("EIO"));
     process.finish(17, null);
 
@@ -1259,14 +1232,7 @@ describe("CursorDriver persistent ACP transport", () => {
   });
 
   it("keeps a bare handshake exit under failed-start ownership", async () => {
-    const messages: RpcMessage[] = [];
-    onClientMessage = (_process, message) => { messages.push(message); };
-    const lane = await new CursorDriver().openLane(baseCtx());
-    const { errors, exits } = attachLaneObservers(lane);
-    const starting = lane.start({ text: "must not admit" });
-    await vi.waitFor(() => expect(messages.map((message) => message.method)).toEqual(["initialize"]));
-    const process = spawned[0]!;
-
+    const { starting, process, errors, exits } = await startPendingHandshake();
     process.finish(17, null);
 
     await expect(starting).rejects.toThrow("Cursor ACP process exited");

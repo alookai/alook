@@ -984,4 +984,132 @@ describe("desktop-runtime-boot store", () => {
       vi.useRealTimers()
     }
   })
+
+  it("distinguishes ipc_watchdog_timeout vs ipc_poll_timeout (N-1 safe ipcFailureReason) and resets poll inactivity timer on byte progress up to 1260s cap", async () => {
+    vi.useFakeTimers()
+    const sendBeacon = vi.fn(() => true)
+    try {
+      // 1) Channel watchdog timeout emits ipc_watchdog_timeout + stallStage=boot_watchdog + elapsedMs while keeping ipcFailureReason=ipc_timeout.
+      resetDesktopRuntimeBootForTest()
+      vi.stubGlobal("navigator", { onLine: true, sendBeacon })
+      const channels: StubChannel[] = []
+      vi.stubGlobal("window", {
+        location: { hostname: "alook.ai", pathname: "/c" },
+        __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.120" },
+        __TAURI__: {
+          core: {
+            Channel: class extends StubChannel {
+              constructor() {
+                super()
+                channels.push(this)
+              }
+            },
+          },
+        },
+      })
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_listen") {
+          return {
+            registrationId: 1,
+            snapshot: { phase: "downloading", downloadedBytes: 100, totalBytes: 1000, errorMessage: null, retryable: false },
+          }
+        }
+        return undefined
+      })
+
+      const unsub1 = subscribeDesktopRuntimeBoot(() => {})
+      await vi.advanceTimersByTimeAsync(0)
+      sendBeacon.mockClear()
+      await vi.advanceTimersByTimeAsync(120_000)
+
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
+      expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+      const wdPayloads = await Promise.all(
+        sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }),
+      )
+      expect(wdPayloads.flatMap((p) => p.events)).toContainEqual(
+        expect.objectContaining({
+          kind: "native_boot_failed",
+          code: "ipc_watchdog_timeout",
+          message: "Desktop runtime boot watchdog timed out",
+          state: expect.objectContaining({
+            ipcFailureReason: "ipc_timeout",
+            stallStage: "boot_watchdog",
+            elapsedMs: 120_000,
+          }),
+        }),
+      )
+      unsub1()
+
+      // 2) Status polling resets its 120s inactivity timer when downloadedBytes advances past 120s, then fires ipc_poll_timeout after 120s of inactivity.
+      resetDesktopRuntimeBootForTest()
+      sendBeacon.mockClear()
+      vi.stubGlobal("window", {
+        location: { hostname: "alook.ai", pathname: "/c" },
+        __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.120" },
+        __TAURI__: { core: {} },
+      })
+      let polledBytes = 100
+      let freezeAt = 160_000
+      const startMs = Date.now()
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_status") {
+          if (Date.now() - startMs < freezeAt) polledBytes += 10
+          return { phase: "downloading", downloadedBytes: polledBytes, totalBytes: 10_000_000, errorMessage: null, retryable: false }
+        }
+        return undefined
+      })
+
+      const unsub2 = subscribeDesktopRuntimeBoot(() => {})
+      await vi.advanceTimersByTimeAsync(160_000)
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+
+      await vi.advanceTimersByTimeAsync(119_500)
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
+      expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+
+      const pollPayloads = await Promise.all(
+        sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }),
+      )
+      expect(pollPayloads.flatMap((p) => p.events)).toContainEqual(
+        expect.objectContaining({
+          kind: "native_boot_failed",
+          code: "ipc_poll_timeout",
+          message: "Desktop runtime boot status poll timed out",
+          state: expect.objectContaining({
+            ipcFailureReason: "ipc_timeout",
+            stallStage: "boot_status_poll",
+            elapsedMs: expect.any(Number),
+          }),
+        }),
+      )
+      unsub2()
+
+      // 3) Overall 1260s wall cap terminates polling even when bytes continuously advance.
+      resetDesktopRuntimeBootForTest()
+      sendBeacon.mockClear()
+      polledBytes = 100
+      freezeAt = 2_000_000
+      const wallStart = Date.now()
+      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "desktop_runtime_boot_status") {
+          polledBytes += 50
+          return { phase: "downloading", downloadedBytes: polledBytes, totalBytes: 999_999_999, errorMessage: null, retryable: false }
+        }
+        return undefined
+      })
+      const unsub3 = subscribeDesktopRuntimeBoot(() => {})
+      await vi.advanceTimersByTimeAsync(1_259_500)
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
+      expect(Date.now() - wallStart).toBeGreaterThanOrEqual(1_260_000)
+      unsub3()
+    } finally {
+      resetDesktopRuntimeBootForTest()
+      vi.useRealTimers()
+    }
+  })
 })

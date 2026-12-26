@@ -33,17 +33,12 @@
 .field { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; }
 .online { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-size: 12px; }
 .online svg { color: var(--status-online); }
-.botRow { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
-.botRow + .botRow { border-top: 1px solid var(--border); }
-.botRow small { display: block; color: var(--muted-foreground); font-size: 12px; }
 .demoCaption { position: absolute; top: -48px; right: 12px; z-index: 1; }
 .controls { display: flex; flex-shrink: 0; gap: 4px; }
 .invite { display: grid; gap: 16px; }
 .invite p { font-size: 14px; }
-.inviteUrl { font-family: var(--font-mono); overflow-wrap: anywhere; font-size: 12px; background: var(--muted); padding: 12px; border-radius: var(--radius-sm); }
 .close { margin-top: 64px; padding-top: 32px; border-top: 1px solid var(--border); }
 .close h2 { font-size: 24px; font-weight: 600; margin-bottom: 16px; }
-.sample { margin: 24px 0; padding-left: 24px; border-left: 1px solid var(--border); font-size: 16px; line-height: 1.75; }
 .actions { display: flex; align-items: center; gap: 24px; margin-top: 32px; font-size: 14px; }
 .page a:focus-visible, .page button:focus-visible, .page summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
 @media (max-width: 1023px) {

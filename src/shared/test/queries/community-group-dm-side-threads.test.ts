@@ -3,97 +3,71 @@ import { describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
+  makeCardEmbeds,
+  seedChannelMembers,
+  seedChannels,
+  seedMessages,
+  seedUsers,
+} from "../helpers/community-fixtures";
+import {
   accountChannelCursor,
   communityBotChannelFollow,
-  communityChannel,
-  communityChannelMember,
   communityMention,
-  communityMessage,
   communityNotificationSetting,
   communityQuestionTodo,
   communityUserProfile,
 } from "../../src/db/community-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
-import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { markAllDmsRead } from "../../src/db/queries/community/read-state";
 import { listFollowingBotsForParentMessage, listFollowingBotsForUserDms } from "../../src/db/queries/community/bot-follow";
 import { AccountAttentionProjectionSchema } from "../../src/community/attention";
-import {
-  buildDecisionCardEmbed,
-  DECISION_CARD_MESSAGE_TYPE,
-  DecisionCardInputSchema,
-  type DecisionCardAssignee,
-} from "../../src/community/decision-card";
+import { DECISION_CARD_MESSAGE_TYPE } from "../../src/community/decision-card";
 
-function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Approve rollout") {
-  const embed = buildDecisionCardEmbed(
-    DecisionCardInputSchema.parse({
-      summary,
-      questions: [
-        {
-          id: "q1",
-          question: "Ship?",
-          options: [
-            { id: "yes", label: "Yes" },
-            { id: "no", label: "No" },
-          ],
-        },
-      ],
-    }),
-    assignees,
-  );
-  return JSON.stringify([embed]);
-}
+const T0 = "2026-12-01T00:00:00.000Z";
 
 describe("group_dm side threads across attention, markAllDmsRead, and DM following bots", () => {
   it("projects ordinary unreads, mentions, mute precedence, preserved assigned question_todo, and markAllDmsRead", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
-      await db.insert(user).values([
+      await seedUsers(db, [
         { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001" },
         { id: "author", name: "Author", email: "author@example.test", discriminator: "0002" },
         { id: "peer", name: "Peer", email: "peer@example.test", discriminator: "0003" },
-      ]).run();
-
-      await db.insert(communityChannel).values([
-        { id: "gdm_live", serverId: null, name: "Launch Crew", type: "group_dm", creatorId: "author", createdAt: "2026-12-01T00:00:00.000Z" },
-        { id: "gdm_muted", serverId: null, name: "Muted Crew", type: "group_dm", creatorId: "author", createdAt: "2026-12-01T00:00:00.000Z" },
-      ]).run();
-
-      await db.insert(communityMessage).values([
+      ]);
+      await seedChannels(db, [
+        { id: "gdm_live", serverId: null, name: "Launch Crew", type: "group_dm", creatorId: "author", createdAt: T0 },
+        { id: "gdm_muted", serverId: null, name: "Muted Crew", type: "group_dm", creatorId: "author", createdAt: T0 },
+      ]);
+      await seedMessages(db, [
         { id: "op_live_1", channelId: "gdm_live", authorId: "author", content: "Release checklist", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
         { id: "op_live_2", channelId: "gdm_live", authorId: "author", content: "Muted side thread opener", seq: 2, createdAt: "2026-12-01T00:02:00.000Z" },
         { id: "op_muted_1", channelId: "gdm_muted", authorId: "author", content: "Inherited mute opener", seq: 1, createdAt: "2026-12-01T00:03:00.000Z" },
         { id: "op_muted_2", channelId: "gdm_muted", authorId: "author", content: "Explicit override opener", seq: 2, createdAt: "2026-12-01T00:04:00.000Z" },
-      ]).run();
-
-      await db.insert(communityChannel).values([
+      ]);
+      await seedChannels(db, [
         { id: "th_live", serverId: null, name: "Release notes", type: "thread", parentChannelId: "gdm_live", parentMessageId: "op_live_1", creatorId: "author", lastMessageAt: "2026-12-01T00:10:00.000Z", createdAt: "2026-12-01T00:01:30.000Z" },
         { id: "th_child_muted", serverId: null, name: "Noisy side thread", type: "thread", parentChannelId: "gdm_live", parentMessageId: "op_live_2", creatorId: "author", lastMessageAt: "2026-12-01T00:11:00.000Z", createdAt: "2026-12-01T00:02:30.000Z" },
         { id: "th_parent_muted", serverId: null, name: "Inherits mute", type: "thread", parentChannelId: "gdm_muted", parentMessageId: "op_muted_1", creatorId: "author", lastMessageAt: "2026-12-01T00:12:00.000Z", createdAt: "2026-12-01T00:03:30.000Z" },
         { id: "th_override_all", serverId: null, name: "Explicit unmute", type: "thread", parentChannelId: "gdm_muted", parentMessageId: "op_muted_2", creatorId: "author", lastMessageAt: "2026-12-01T00:13:00.000Z", createdAt: "2026-12-01T00:04:30.000Z" },
-      ]).run();
-
-      await db.insert(communityChannelMember).values([
-        { id: "acc_v1", channelId: "gdm_live", userId: "viewer", relation: "access", source: "explicit" },
-        { id: "acc_a1", channelId: "gdm_live", userId: "author", relation: "access", source: "explicit" },
-        { id: "acc_p1", channelId: "gdm_live", userId: "peer", relation: "access", source: "explicit" },
-        { id: "acc_v2", channelId: "gdm_muted", userId: "viewer", relation: "access", source: "explicit" },
-        { id: "acc_a2", channelId: "gdm_muted", userId: "author", relation: "access", source: "explicit" },
+      ]);
+      await seedChannelMembers(db, [
+        { id: "acc_v1", channelId: "gdm_live", userId: "viewer", source: "explicit" },
+        { id: "acc_a1", channelId: "gdm_live", userId: "author", source: "explicit" },
+        { id: "acc_p1", channelId: "gdm_live", userId: "peer", source: "explicit" },
+        { id: "acc_v2", channelId: "gdm_muted", userId: "viewer", source: "explicit" },
+        { id: "acc_a2", channelId: "gdm_muted", userId: "author", source: "explicit" },
         { id: "not_live", channelId: "th_live", userId: "viewer", relation: "notify", source: "added", hasUnread: 1 },
         { id: "not_cmuted", channelId: "th_child_muted", userId: "viewer", relation: "notify", source: "added", hasUnread: 1 },
         { id: "not_pmuted", channelId: "th_parent_muted", userId: "viewer", relation: "notify", source: "added", hasUnread: 1 },
         { id: "not_override", channelId: "th_override_all", userId: "viewer", relation: "notify", source: "added", hasUnread: 1 },
-      ]).run();
-
+      ]);
       await db.insert(communityNotificationSetting).values([
-        { id: "ns_gdm_muted", userId: "viewer", channelId: "gdm_muted", level: "nothing", updatedAt: "2026-12-01T00:00:00.000Z" },
-        { id: "ns_th_muted", userId: "viewer", channelId: "th_child_muted", level: "nothing", updatedAt: "2026-12-01T00:00:00.000Z" },
-        { id: "ns_th_override", userId: "viewer", channelId: "th_override_all", level: "all", updatedAt: "2026-12-01T00:00:00.000Z" },
+        { id: "ns_gdm_muted", userId: "viewer", channelId: "gdm_muted", level: "nothing", updatedAt: T0 },
+        { id: "ns_th_muted", userId: "viewer", channelId: "th_child_muted", level: "nothing", updatedAt: T0 },
+        { id: "ns_th_override", userId: "viewer", channelId: "th_override_all", level: "all", updatedAt: T0 },
       ]).run();
-
-      await db.insert(communityMessage).values([
+      await seedMessages(db, [
         { id: "m_live_1", channelId: "th_live", authorId: "author", content: "Ordinary update", seq: 1, createdAt: "2026-12-01T00:09:00.000Z" },
         { id: "m_live_2", channelId: "th_live", authorId: "author", content: "Hey @Viewer#0001 check this", seq: 2, createdAt: "2026-12-01T00:10:00.000Z" },
         { id: "m_cmuted_1", channelId: "th_child_muted", authorId: "author", content: "Muted mention @Viewer#0001", seq: 1, createdAt: "2026-12-01T00:11:00.000Z" },
@@ -119,24 +93,12 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
         },
         { id: "m_pmuted_1", channelId: "th_parent_muted", authorId: "author", content: "Parent muted @Viewer#0001", seq: 1, createdAt: "2026-12-01T00:12:00.000Z" },
         { id: "m_override_1", channelId: "th_override_all", authorId: "author", content: "Explicitly unmuted @Viewer#0001", seq: 1, createdAt: "2026-12-01T00:13:00.000Z" },
-      ]).run();
-
-      for (const [channelId, seq] of [
-        ["gdm_live", 2],
-        ["gdm_muted", 2],
-        ["th_live", 3],
-        ["th_child_muted", 2],
-        ["th_parent_muted", 1],
-        ["th_override_all", 1],
-      ] as const) {
-        sqlite.prepare("UPDATE community_channel SET last_seq = ?, last_visible_seq = ? WHERE id = ?").run(seq, seq, channelId);
-      }
-      await db.insert(accountChannelCursor).values([
-        { accountId: "viewer", channelId: "th_live", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
-        { accountId: "viewer", channelId: "th_child_muted", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
-        { accountId: "viewer", channelId: "th_parent_muted", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
-        { accountId: "viewer", channelId: "th_override_all", participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0 },
-      ]).onConflictDoNothing().run();
+      ]);
+      await db.insert(accountChannelCursor).values(
+        ["th_live", "th_child_muted", "th_parent_muted", "th_override_all"].map((channelId) => ({
+          accountId: "viewer", channelId, participating: 1, floorSeq: 0, readSeq: 0, hasUnread: 1, updatedRev: 0,
+        })),
+      ).onConflictDoNothing().run();
 
       await db.insert(communityMention).values([
         { id: "men_live", messageId: "m_live_2", channelId: "th_live", userId: "viewer", kind: "mention", read: 0, createdAt: "2026-12-01T00:10:00.000Z" },
@@ -214,42 +176,36 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
   it("includes readable active following bots on group_dm side threads in listFollowingBotsForUserDms", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
-      await db.insert(user).values([
+      await seedUsers(db, [
         { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
         { id: "bot_in", name: "BotIn", email: "botin@example.test", discriminator: "0010", isBot: true, ownerUserId: "viewer" },
         { id: "bot_out", name: "BotOut", email: "botout@example.test", discriminator: "0011", isBot: true, ownerUserId: "viewer" },
-      ]).run();
-      await db.insert(communityMachine).values({
-        id: "m1",
-        userId: "viewer",
-        displayName: "Dev Mac",
-      }).run();
+      ]);
+      await db.insert(communityMachine).values({ id: "m1", userId: "viewer", displayName: "Dev Mac" }).run();
       await db.insert(communityBotBinding).values([
-        { userId: "bot_in", machineId: "m1", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
-        { userId: "bot_out", machineId: "m1", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
+        { userId: "bot_in", machineId: "m1", runtime: "codex", isActive: true, createdAt: T0 },
+        { userId: "bot_out", machineId: "m1", runtime: "codex", isActive: true, createdAt: T0 },
       ]).run();
-      await db.insert(communityUserProfile).values([
-        { userId: "bot_in", statusEmoji: "⚡", statusText: "Running" },
-      ]).run();
-      await db.insert(communityChannel).values([
-        { id: "gdm_1", serverId: null, name: "Crew", type: "group_dm", creatorId: "viewer", createdAt: "2026-12-01T00:00:00.000Z" },
-        { id: "gdm_other", serverId: null, name: "Other", type: "group_dm", creatorId: "bot_out", createdAt: "2026-12-01T00:00:00.000Z" },
-      ]).run();
-      await db.insert(communityMessage).values([
+      await db.insert(communityUserProfile).values([{ userId: "bot_in", statusEmoji: "⚡", statusText: "Running" }]).run();
+      await seedChannels(db, [
+        { id: "gdm_1", serverId: null, name: "Crew", type: "group_dm", creatorId: "viewer", createdAt: T0 },
+        { id: "gdm_other", serverId: null, name: "Other", type: "group_dm", creatorId: "bot_out", createdAt: T0 },
+      ]);
+      await seedMessages(db, [
         { id: "op_1", channelId: "gdm_1", authorId: "viewer", content: "Root", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
         { id: "op_2", channelId: "gdm_1", authorId: "viewer", content: "Root 2", seq: 2, createdAt: "2026-12-01T00:01:30.000Z" },
         { id: "op_other", channelId: "gdm_other", authorId: "bot_out", content: "Other root", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
-      ]).run();
-      await db.insert(communityChannel).values([
+      ]);
+      await seedChannels(db, [
         { id: "th_gdm_1", serverId: null, name: "Side thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_1", creatorId: "viewer", createdAt: "2026-12-01T00:02:00.000Z" },
         { id: "th_gdm_archived", serverId: null, name: "Archived", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_2", creatorId: "viewer", archived: 1, createdAt: "2026-12-01T00:02:00.000Z" },
         { id: "th_gdm_other", serverId: null, name: "Private other", type: "thread", parentChannelId: "gdm_other", parentMessageId: "op_other", creatorId: "bot_out", createdAt: "2026-12-01T00:02:00.000Z" },
-      ]).run();
-      await db.insert(communityChannelMember).values([
-        { id: "m_v", channelId: "gdm_1", userId: "viewer", relation: "access", source: "explicit" },
-        { id: "m_b", channelId: "gdm_1", userId: "bot_in", relation: "access", source: "explicit" },
-        { id: "m_o", channelId: "gdm_other", userId: "bot_out", relation: "access", source: "explicit" },
-      ]).run();
+      ]);
+      await seedChannelMembers(db, [
+        { id: "m_v", channelId: "gdm_1", userId: "viewer", source: "explicit" },
+        { id: "m_b", channelId: "gdm_1", userId: "bot_in", source: "explicit" },
+        { id: "m_o", channelId: "gdm_other", userId: "bot_out", source: "explicit" },
+      ]);
       await db.insert(communityBotChannelFollow).values([
         { id: "f1", botId: "bot_in", channelId: "gdm_1", serverId: null, updatedAt: "2026-12-01T00:03:00.000Z" },
         { id: "f2", botId: "bot_in", channelId: "th_gdm_1", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
@@ -278,44 +234,44 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
   it("projects parent group_dm follow marks onto side threads in listFollowingBotsForUserDms without scans or duplicates", async () => {
     const { db, sqlite } = createMigratedDb();
     try {
-      await db.insert(user).values([
+      await seedUsers(db, [
         { id: "viewer", name: "Viewer", email: "viewer@example.test", discriminator: "0001", isBot: false },
         { id: "other_owner", name: "OtherOwner", email: "other@example.test", discriminator: "0002", isBot: false },
         { id: "bot_in", name: "BotIn", email: "botin@example.test", discriminator: "0010", isBot: true, ownerUserId: "viewer" },
         { id: "bot_out", name: "BotOut", email: "botout@example.test", discriminator: "0011", isBot: true, ownerUserId: "viewer" },
         { id: "bot_foreign", name: "BotForeign", email: "botf@example.test", discriminator: "0012", isBot: true, ownerUserId: "other_owner" },
-      ]).run();
+      ]);
       await db.insert(communityMachine).values([
         { id: "m1", userId: "viewer", displayName: "Dev Mac" },
         { id: "m2", userId: "other_owner", displayName: "Other Mac" },
       ]).run();
       await db.insert(communityBotBinding).values([
-        { userId: "bot_in", machineId: "m1", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
-        { userId: "bot_out", machineId: "m1", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
-        { userId: "bot_foreign", machineId: "m2", runtime: "codex", isActive: true, createdAt: "2026-12-01T00:00:00.000Z" },
+        { userId: "bot_in", machineId: "m1", runtime: "codex", isActive: true, createdAt: T0 },
+        { userId: "bot_out", machineId: "m1", runtime: "codex", isActive: true, createdAt: T0 },
+        { userId: "bot_foreign", machineId: "m2", runtime: "codex", isActive: true, createdAt: T0 },
       ]).run();
-      await db.insert(communityChannel).values([
-        { id: "gdm_1", serverId: null, name: "Crew", type: "group_dm", creatorId: "viewer", createdAt: "2026-12-01T00:00:00.000Z" },
-        { id: "gdm_other", serverId: null, name: "Other", type: "group_dm", creatorId: "bot_out", createdAt: "2026-12-01T00:00:00.000Z" },
-      ]).run();
-      await db.insert(communityMessage).values([
+      await seedChannels(db, [
+        { id: "gdm_1", serverId: null, name: "Crew", type: "group_dm", creatorId: "viewer", createdAt: T0 },
+        { id: "gdm_other", serverId: null, name: "Other", type: "group_dm", creatorId: "bot_out", createdAt: T0 },
+      ]);
+      await seedMessages(db, [
         { id: "op_proj", channelId: "gdm_1", authorId: "viewer", content: "Root proj", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
         { id: "op_both", channelId: "gdm_1", authorId: "viewer", content: "Root both", seq: 2, createdAt: "2026-12-01T00:01:30.000Z" },
         { id: "op_arch", channelId: "gdm_1", authorId: "viewer", content: "Root arch", seq: 3, createdAt: "2026-12-01T00:01:40.000Z" },
         { id: "op_other", channelId: "gdm_other", authorId: "bot_out", content: "Other root", seq: 1, createdAt: "2026-12-01T00:01:00.000Z" },
-      ]).run();
-      await db.insert(communityChannel).values([
+      ]);
+      await seedChannels(db, [
         { id: "th_proj", serverId: null, name: "Projected thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_proj", creatorId: "viewer", createdAt: "2026-12-01T00:02:00.000Z" },
         { id: "th_both", serverId: null, name: "Both thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_both", creatorId: "viewer", createdAt: "2026-12-01T00:02:00.000Z" },
         { id: "th_arch", serverId: null, name: "Archived thread", type: "thread", parentChannelId: "gdm_1", parentMessageId: "op_arch", creatorId: "viewer", archived: 1, createdAt: "2026-12-01T00:02:00.000Z" },
         { id: "th_other", serverId: null, name: "No viewer access", type: "thread", parentChannelId: "gdm_other", parentMessageId: "op_other", creatorId: "bot_out", createdAt: "2026-12-01T00:02:00.000Z" },
-      ]).run();
-      await db.insert(communityChannelMember).values([
-        { id: "m_v", channelId: "gdm_1", userId: "viewer", relation: "access", source: "explicit" },
-        { id: "m_b", channelId: "gdm_1", userId: "bot_in", relation: "access", source: "explicit" },
-        { id: "m_f", channelId: "gdm_1", userId: "bot_foreign", relation: "access", source: "explicit" },
-        { id: "m_o", channelId: "gdm_other", userId: "bot_out", relation: "access", source: "explicit" },
-      ]).run();
+      ]);
+      await seedChannelMembers(db, [
+        { id: "m_v", channelId: "gdm_1", userId: "viewer", source: "explicit" },
+        { id: "m_b", channelId: "gdm_1", userId: "bot_in", source: "explicit" },
+        { id: "m_f", channelId: "gdm_1", userId: "bot_foreign", source: "explicit" },
+        { id: "m_o", channelId: "gdm_other", userId: "bot_out", source: "explicit" },
+      ]);
       await db.insert(communityBotChannelFollow).values([
         { botId: "bot_in", channelId: "gdm_1", serverId: null, updatedAt: "2026-12-01T00:03:00.000Z" },
         { botId: "bot_in", channelId: "th_both", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },

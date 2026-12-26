@@ -14,27 +14,22 @@ import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/an
 import type { BotTask } from "@/lib/community/models/bot-task"
 import { tid } from "@/lib/community/testids"
 
-vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
-  useCanonicalCommunityIdentity: (userId: string | null | undefined) => (
-    userId === "u-maya"
-      ? { userId, name: "Maya", discriminator: "", avatar: "M", avatarVersion: 0 }
-      : userId === "u-jordan"
-        ? { userId, name: "Jordan", discriminator: "", avatar: "J", avatarVersion: 0 }
-        : userId === "u-me"
-          ? { userId, name: "Viewer", discriminator: "", avatar: "V", avatarVersion: 0 }
-          : undefined
-  ),
-  useCanonicalCommunityProfile: (userId: string | null | undefined) => (
-    userId === "u-maya"
-      ? { userId, name: "Maya", discriminator: "", avatar: "M", avatarVersion: 0 }
-      : userId === "u-jordan"
-        ? { userId, name: "Jordan", discriminator: "", avatar: "J", avatarVersion: 0 }
-        : userId === "u-me"
-          ? { userId, name: "Viewer", discriminator: "", avatar: "V", avatarVersion: 0 }
-          : undefined
-  ),
-}))
+vi.mock("@/lib/community-db/projections", async (importOriginal) => {
+  const identities: Record<string, { name: string; avatar: string }> = {
+    "u-maya": { name: "Maya", avatar: "M" },
+    "u-jordan": { name: "Jordan", avatar: "J" },
+    "u-me": { name: "Viewer", avatar: "V" },
+  }
+  const lookupIdentity = (userId: string | null | undefined) => {
+    const entry = userId ? identities[userId] : undefined
+    return entry ? { userId, ...entry, discriminator: "", avatarVersion: 0 } : undefined
+  }
+  return {
+    ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
+    useCanonicalCommunityIdentity: lookupIdentity,
+    useCanonicalCommunityProfile: lookupIdentity,
+  }
+})
 
 vi.mock("@/components/community/social/community-invite-card", () => ({
   CommunityInviteCard: () => React.createElement("div", { "data-testid": "forbidden-invite-card" }, "Invite"),
@@ -63,31 +58,50 @@ function triggerContainerResize(width: number, height: number) {
   }
 }
 
+const makeMsg = (overrides: Partial<Msg> & Pick<Msg, "id" | "seq" | "authorId" | "authorName" | "content">): Msg => ({
+  type: "chat",
+  createdAt: `2026-12-21T10:${String(overrides.seq).padStart(2, "0")}:00.000Z`,
+  ...overrides,
+})
+
+const makeTask = (overrides: Partial<BotTask> & Pick<BotTask, "id" | "status">): BotTask => ({
+  messageId: overrides.id,
+  channelId: "ch1",
+  title: "Task",
+  latestNote: "",
+  createdAt: "2026-12-21T10:00:00.000Z",
+  updatedAt: "2026-12-21T10:05:00.000Z",
+  participants: [],
+  ...overrides,
+})
+
+const getTicks = (container: HTMLElement | Document) =>
+  container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
+const getTickById = (container: HTMLElement | Document, id: string) =>
+  container.querySelector<HTMLButtonElement>(`[data-slot="timeline-tick"][data-timeline-anchor-id="${id}"]`)
+const getPreviewCard = (container: HTMLElement | Document) =>
+  container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')
+
 const SAMPLE_MESSAGES: Msg[] = [
-  { id: "m1", type: "chat", seq: 1, authorId: "u-maya", authorName: "Maya", content: "Root topic for quote chain", createdAt: "2026-12-21T10:00:00.000Z" },
-  {
+  makeMsg({ id: "m1", seq: 1, authorId: "u-maya", authorName: "Maya", content: "Root topic for quote chain" }),
+  makeMsg({
     id: "m2",
-    type: "chat",
     seq: 2,
     authorId: "u-alex",
     authorName: "Alex",
     content: "First quote reply",
     replyTo: { id: "m1", authorId: "u-maya", authorName: "Maya", text: "Root topic for quote chain" },
-    createdAt: "2026-12-21T10:01:00.000Z",
-  },
-  {
+  }),
+  makeMsg({
     id: "m3",
-    type: "chat",
     seq: 3,
     authorId: "u-sam",
     authorName: "Sam",
     content: "Latest reply in chain",
     replyTo: { id: "m2", authorId: "u-alex", authorName: "Alex", text: "First quote reply" },
-    createdAt: "2026-12-21T10:02:00.000Z",
-  },
-  {
+  }),
+  makeMsg({
     id: "m4",
-    type: "chat",
     seq: 4,
     authorId: "u-jordan",
     authorName: "Jordan",
@@ -101,17 +115,8 @@ const SAMPLE_MESSAGES: Msg[] = [
         { id: "u-priya", name: "Priya", avatar: null, avatarVersion: 0 },
       ],
     },
-    createdAt: "2026-12-21T10:05:00.000Z",
-  },
-  {
-    id: "m5",
-    type: "chat",
-    seq: 5,
-    authorId: "u-me",
-    authorName: "Viewer",
-    content: "My standalone note without replies",
-    createdAt: "2026-12-21T10:08:00.000Z",
-  },
+  }),
+  makeMsg({ id: "m5", seq: 5, authorId: "u-me", authorName: "Viewer", content: "My standalone note without replies" }),
 ]
 
 const toFlatItems = (messages: readonly Msg[]): FlatItem[] =>
@@ -246,9 +251,8 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
 
   it("renders real read-only Message previews safely with 0 iframes, 0 remote/duplicate images, uncached external author, and safe short-pane clamp", () => {
     const richMessages: Msg[] = [
-      {
+      makeMsg({
         id: "m-rich",
-        type: "chat",
         seq: 1,
         authorId: "u-maya",
         authorName: "Maya",
@@ -258,66 +262,56 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
           { id: "att-html", kind: "file", name: "demo.html", contentType: "text/html", size: "512 B", sizeBytes: 512, url: "https://cdn.example.test/demo.html" },
         ],
         embeds: [{ title: "Embed card", desc: "Should not fetch", image: { url: "https://cdn.example.test/og.png" } }],
-        createdAt: "2026-12-21T10:00:00.000Z",
-      },
-      {
+      }),
+      makeMsg({
         id: "m-rich-reply",
-        type: "chat",
         seq: 2,
         authorId: "u-alex",
         authorName: "Alex",
         content: "Looks good",
         replyTo: { id: "m-rich", authorId: "u-maya", authorName: "Maya", text: "Check" },
-        createdAt: "2026-12-21T10:01:00.000Z",
-      },
-      {
+      }),
+      makeMsg({
         id: "m-ext-reply",
-        type: "chat",
         seq: 3,
         authorId: "u-sam",
         authorName: "Sam",
         content: "Replying to uncached external root",
         replyTo: { id: "m-ext-0", authorId: "u-uncached", authorName: "Elena", text: "Earlier uncached root" },
-        createdAt: "2026-12-21T10:02:00.000Z",
-      },
-      {
+      }),
+      makeMsg({
         id: "m-deleted-root",
-        type: "chat",
         seq: 4,
         authorId: "u-maya",
         authorName: "Maya",
         content: "Secret deleted content",
         deletedAt: "2026-12-21T10:03:00.000Z",
-        createdAt: "2026-12-21T10:02:30.000Z",
-      },
-      {
+      }),
+      makeMsg({
         id: "m-deleted-reply",
-        type: "chat",
         seq: 5,
         authorId: "u-alex",
         authorName: "Alex",
         content: "Still discussing it",
         replyTo: { id: "m-deleted-root", authorId: "u-maya", authorName: "Maya", text: "Secret deleted content" },
-        createdAt: "2026-12-21T10:03:30.000Z",
-      },
+      }),
     ]
 
     const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
     const view = renderCommunity(<Harness messages={richMessages} initialHeight={140} capsuleHeight={40} />)
-    const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
+    const ticks = getTicks(view.container)
     expect(ticks).toHaveLength(3)
 
     // 1. Rich root preview strips attachments/embeds/invites/mermaid & avoids getBoundingClientRect / <Message>
     rectSpy.mockClear()
     fireEvent.pointerEnter(ticks[0]!, { pointerType: "mouse" })
     expect(rectSpy).not.toHaveBeenCalled()
-    const card = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    const card = getPreviewCard(view.container)!
     expect(card).toHaveClass("pointer-events-auto")
     expect(card.style.transform).toBe("translate3d(0, calc(50px - 50%), 0)")
     expect(card.querySelector('[data-community-message-body]')).toBeNull()
     expect(card.querySelector('[data-slot="timeline-preview-body"]')).toHaveClass("line-clamp-3")
-    expect(card.querySelectorAll("iframe")).toHaveLength(0)
-    expect(card.querySelectorAll("img")).toHaveLength(0)
+    expect(card.querySelectorAll("iframe, img")).toHaveLength(0)
     expect(card.querySelectorAll(`[data-testid="${tid.messageImage("m-rich", 0)}"]`)).toHaveLength(0)
     expect(card.querySelector('[data-testid="forbidden-invite-card"]')).toBeNull()
     expect(card.textContent).toContain("Maya")
@@ -325,13 +319,13 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
 
     // 2. Uncached external root preserves authorName instead of "Deleted user"
     fireEvent.pointerEnter(ticks[1]!, { pointerType: "mouse" })
-    const extCard = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    const extCard = getPreviewCard(view.container)!
     expect(extCard.textContent).toContain("Elena")
     expect(extCard.textContent).not.toContain("Deleted user")
 
     // 3. Soft-deleted root with live reply renders plain text without DeletedMessageRow / duplicate testid
     fireEvent.pointerEnter(ticks[2]!, { pointerType: "mouse" })
-    const delCard = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    const delCard = getPreviewCard(view.container)!
     expect(delCard.textContent).toContain("Original message deleted")
     expect(delCard.querySelector(`[data-testid="${tid.messageDeleted("m-deleted-root")}"]`)).toBeNull()
     view.unmount()
@@ -340,12 +334,12 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
   it("renders participant avatars, unified reply count, Thread icon, omits empty footer, and dismisses preview immediately on click or Enter", () => {
     const onJump = vi.fn()
     const view = renderCommunity(<Harness onJump={onJump} />)
-    const ticks = view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')
+    const ticks = getTicks(view.container)
     expect(ticks).toHaveLength(3)
 
     // Quote chain preview
     fireEvent.pointerEnter(ticks[0]!, { pointerType: "mouse" })
-    const card = view.container.querySelector('[data-slot="timeline-preview-card"]')!
+    const card = getPreviewCard(view.container)!
     expect(card.textContent).toContain("2 replies")
     expect(card.textContent).not.toMatch(/Thread\s*\(/i)
     expect(card.textContent).toContain("Sam: Latest reply in chain")
@@ -354,7 +348,7 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     // Click immediately dismisses preview card
     fireEvent.click(ticks[0]!)
     expect(onJump).toHaveBeenCalledWith("m1", 1)
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    expect(getPreviewCard(view.container)).toBeNull()
 
     // Standalone Thread preview renders subtle EntityIcon before thread title
     fireEvent.pointerEnter(ticks[1]!, { pointerType: "mouse" })
@@ -371,9 +365,9 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     // Keyboard focus-visible + Enter dismisses preview card
     vi.spyOn(ticks[2]!, "matches").mockImplementation((sel: string) => sel === ":focus-visible")
     fireEvent.focus(ticks[2]!)
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).not.toBeNull()
+    expect(getPreviewCard(view.container)).not.toBeNull()
     fireEvent.click(ticks[2]!)
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    expect(getPreviewCard(view.container)).toBeNull()
     view.unmount()
   })
 
@@ -528,18 +522,14 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
 
   it("renders Bot Task semantic status dot and preview status badge on timeline ticks", () => {
     const botTasksByMessageId = new Map([
-      ["m4", {
-        id: "m4", messageId: "m4", channelId: "ch1", title: "Ship phase 2", status: "blocked" as const,
-        latestNote: "Waiting on Gus", createdAt: "2026-12-21T10:03:00.000Z", updatedAt: "2026-12-21T10:05:00.000Z", participants: [],
-      }],
+      ["m4", makeTask({ id: "m4", title: "Ship phase 2", status: "blocked", latestNote: "Waiting on Gus" })],
     ])
     const view = renderCommunity(<Harness botTasksByMessageId={botTasksByMessageId} />)
-    const tick = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="m4"]')
+    const tick = getTickById(view.container, "m4")
     expect(tick).not.toBeNull()
     expect(tick?.getAttribute("data-task-status")).toBe("blocked")
     expect(tick?.getAttribute("aria-label")).toContain("Blocked task")
-    const dot = tick?.querySelector('[data-slot="timeline-tick-task-dot"]')
-    expect(dot?.getAttribute("data-task-status")).toBe("blocked")
+    expect(tick?.querySelector('[data-slot="timeline-tick-task-dot"]')?.getAttribute("data-task-status")).toBe("blocked")
 
     fireEvent.pointerEnter(tick!, { pointerType: "mouse" })
     const previewTask = view.container.querySelector('[data-slot="timeline-preview-task"]')
@@ -553,9 +543,8 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     const sendBeacon = vi.fn((_url: string | URL, _data?: BodyInit | null) => true)
     Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: sendBeacon })
 
-    const manyMessages: Msg[] = Array.from({ length: 28 }, (_, i) => ({
+    const manyMessages: Msg[] = Array.from({ length: 28 }, (_, i) => makeMsg({
       id: `ms-${i + 1}`,
-      type: "chat",
       seq: i + 1,
       authorId: "u-me",
       authorName: "Maya",
@@ -563,18 +552,13 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
         // cjk-fixture: verify multi-paragraph CJK blank lines collapse before line-clamp-3
         ? "@Mira#6011 包括比如说 server daemon侧的埋点\n\n\n\n比如api的端到端延时\n\n第三段完整保留"
         : `Checkpoint message ${i + 1}`,
-      createdAt: `2026-12-21T10:${String(i).padStart(2, "0")}:00.000Z`,
     }))
-    const blockedTask: BotTask = {
+    const blockedTask = makeTask({
       id: "ms-7",
-      messageId: "ms-7",
-      channelId: "ch1",
       title: "Daemon telemetry audit",
       status: "blocked",
       latestNote: "Need visual sign-off",
       blockedBy: [{ id: "u-owner", name: "Lin" }],
-      createdAt: "2026-12-21T10:06:00.000Z",
-      updatedAt: "2026-12-21T10:25:00.000Z",
       participants: [{
         botId: "b-mira",
         botName: "Mira",
@@ -584,7 +568,7 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
         createdAt: "2026-12-21T10:06:00.000Z",
         updatedAt: "2026-12-21T10:25:00.000Z",
       }],
-    }
+    })
     const onJump = vi.fn()
     const onOpenTask = vi.fn()
     const firstVisibleIndexRef = { current: 27 }
@@ -599,10 +583,7 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
       />,
     )
 
-    const getSampledIds = () =>
-      [...view.container.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')].map((b) =>
-        b.getAttribute("data-timeline-anchor-id"),
-      )
+    const getSampledIds = () => [...getTicks(view.container)].map((b) => b.getAttribute("data-timeline-anchor-id"))
     const idsBeforeScroll = getSampledIds()
     expect(idsBeforeScroll).toContain("ms-7")
 
@@ -618,9 +599,9 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     }
 
     // Hover blocked tick -> verify collapsed blank lines & #NNNN stripped & line-clamp-3
-    const blockedTick = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="ms-7"]')!
+    const blockedTick = getTickById(view.container, "ms-7")!
     fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
-    const card = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
+    const card = getPreviewCard(view.container)!
     expect(card.querySelector('[data-slot="timeline-preview-bridge"]')).not.toBeNull()
     const body = card.querySelector<HTMLElement>('[data-slot="timeline-preview-body"]')!
     expect(body).toHaveClass("line-clamp-3")
@@ -634,7 +615,7 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     act(() => { vi.advanceTimersByTime(100) })
     fireEvent.pointerEnter(card)
     act(() => { vi.advanceTimersByTime(250) })
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).not.toBeNull()
+    expect(getPreviewCard(view.container)).not.toBeNull()
 
     // Clicking Task block opens TaskDetail, dismisses preview, and emits zero-PII telemetry
     const taskBtn = card.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-task-button"]')!
@@ -642,25 +623,23 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     expect(taskBtn.textContent).toContain("Lin")
     fireEvent.click(taskBtn)
     expect(onOpenTask).toHaveBeenCalledWith(blockedTask)
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    expect(getPreviewCard(view.container)).toBeNull()
 
     // Clicking message body inside card jumps to message and emits timeline.jump (timeline_preview)
     fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
-    const msgBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-message-button"]')!
-    fireEvent.click(msgBtn)
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-message-button"]')!)
     expect(onJump).toHaveBeenCalledWith("ms-7", 7)
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    expect(getPreviewCard(view.container)).toBeNull()
 
     // Leaving card without re-entering dismisses after 200ms grace delay; Escape dismisses immediately
     fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
-    const reopened = view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!
-    fireEvent.keyDown(reopened, { key: "Escape" })
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    fireEvent.keyDown(getPreviewCard(view.container)!, { key: "Escape" })
+    expect(getPreviewCard(view.container)).toBeNull()
 
     fireEvent.pointerEnter(blockedTick, { pointerType: "mouse" })
-    fireEvent.pointerLeave(view.container.querySelector<HTMLElement>('[data-slot="timeline-preview-card"]')!)
+    fireEvent.pointerLeave(getPreviewCard(view.container)!)
     act(() => { vi.advanceTimersByTime(220) })
-    expect(view.container.querySelector('[data-slot="timeline-preview-card"]')).toBeNull()
+    expect(getPreviewCard(view.container)).toBeNull()
 
     flushAnalyticsEvents()
     expect(sendBeacon).toHaveBeenCalledTimes(1)
@@ -691,13 +670,9 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
     // Clicking Task block when onOpenTask is undefined emits zero timeline.open_task telemetry
     sendBeacon.mockClear()
     const noHandlerView = renderCommunity(
-      <Harness
-        messages={manyMessages}
-        botTasksByMessageId={new Map([["ms-7", blockedTask]])}
-        initialHeight={260}
-      />,
+      <Harness messages={manyMessages} botTasksByMessageId={new Map([["ms-7", blockedTask]])} initialHeight={260} />,
     )
-    fireEvent.pointerEnter(noHandlerView.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="ms-7"]')!, { pointerType: "mouse" })
+    fireEvent.pointerEnter(getTickById(noHandlerView.container, "ms-7")!, { pointerType: "mouse" })
     fireEvent.click(noHandlerView.container.querySelector<HTMLButtonElement>('[data-slot="timeline-preview-task-button"]')!)
     flushAnalyticsEvents()
     expect(sendBeacon).not.toHaveBeenCalled()
@@ -707,18 +682,22 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
   })
 
   it("renders quiet hollow hold tick dot, ranks hold between running and done, and displays On hold badge in hover preview", () => {
-    const holdTask: BotTask = {
+    const holdTask = makeTask({
       id: "m1",
-      messageId: "m1",
       channelId: "ch-1",
       title: "Deferred billing export",
       status: "hold",
       latestNote: "Revisit after Q1 pricing",
       holdBy: [{ id: "u-lin", name: "Lin" }],
-      createdAt: "2026-12-21T10:00:00.000Z",
-      updatedAt: "2026-12-21T10:05:00.000Z",
-      participants: [{ botId: "b1", botName: "Mira", status: "hold", holdBy: [{ id: "u-lin", name: "Lin" }], createdAt: "2026-12-21T10:00:00.000Z", updatedAt: "2026-12-21T10:05:00.000Z" }],
-    }
+      participants: [{
+        botId: "b1",
+        botName: "Mira",
+        status: "hold",
+        holdBy: [{ id: "u-lin", name: "Lin" }],
+        createdAt: "2026-12-21T10:00:00.000Z",
+        updatedAt: "2026-12-21T10:05:00.000Z",
+      }],
+    })
     const doneTask: BotTask = { ...holdTask, id: "m2", messageId: "m2", status: "done" }
     const view = renderCommunity(
       <Harness
@@ -728,10 +707,9 @@ describe("MessageTimelineRail & useMessageTimeline", () => {
       />,
     )
     // m2 replies to m1 so both share anchor m1 -> hold outranks done
-    const tick = view.container.querySelector<HTMLButtonElement>('[data-slot="timeline-tick"][data-timeline-anchor-id="m1"]')!
+    const tick = getTickById(view.container, "m1")!
     expect(tick.getAttribute("data-task-status")).toBe("hold")
-    const dot = tick.querySelector('[data-slot="timeline-tick-task-dot"]')!
-    expect(dot.getAttribute("data-task-status")).toBe("hold")
+    expect(tick.querySelector('[data-slot="timeline-tick-task-dot"]')?.getAttribute("data-task-status")).toBe("hold")
 
     fireEvent.pointerEnter(tick, { pointerType: "mouse" })
     const previewBadge = view.container.querySelector('[data-slot="timeline-preview-card"] [data-slot="task-status-badge"]')!

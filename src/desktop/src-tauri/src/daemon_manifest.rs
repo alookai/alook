@@ -398,6 +398,7 @@ pub(crate) fn validate_trusted_bindings(
     Ok(())
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedStreamVerifier {
     keys: Vec<PublicKey>,
     signature: Signature,

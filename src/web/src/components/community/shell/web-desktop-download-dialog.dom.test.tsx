@@ -193,37 +193,29 @@ describe("WebDesktopDownloadPrompt", () => {
 
   it("stays closed while machines or bots are pending, errored, incomplete, or restoring from IDB", () => {
     mocks.machines.isPending = true
-    const { view } = renderPrompt()
+    const { rerender } = renderPrompt()
     expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
 
-    mocks.machines.isPending = false
-    mocks.machines.data = { complete: true, source: "restored_idb" }
-    mocks.machines.isFetching = true
-    view.rerender(
-      <CommunityTestProvider client={new QueryClient()}>
-        <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" />
-      </CommunityTestProvider>,
-    )
-    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
-
-    mocks.machines.isFetching = false
-    mocks.machines.data = { complete: false, source: "network" }
-    view.rerender(
-      <CommunityTestProvider client={new QueryClient()}>
-        <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" />
-      </CommunityTestProvider>,
-    )
-    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
-
-    mocks.machines.data = { complete: true, source: "network" }
-    mocks.bots.data = { complete: true, source: "restored_idb" }
-    mocks.bots.isFetching = true
-    view.rerender(
-      <CommunityTestProvider client={new QueryClient()}>
-        <WebDesktopDownloadPrompt accountId="acct-1" breakpoint="desktop" />
-      </CommunityTestProvider>,
-    )
-    expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    for (const mutate of [
+      () => {
+        mocks.machines.isPending = false
+        mocks.machines.data = { complete: true, source: "restored_idb" }
+        mocks.machines.isFetching = true
+      },
+      () => {
+        mocks.machines.isFetching = false
+        mocks.machines.data = { complete: false, source: "network" }
+      },
+      () => {
+        mocks.machines.data = { complete: true, source: "network" }
+        mocks.bots.data = { complete: true, source: "restored_idb" }
+        mocks.bots.isFetching = true
+      },
+    ]) {
+      mutate()
+      rerender()
+      expect(screen.queryByTestId(tid.webDesktopDownloadDialog)).toBeNull()
+    }
   })
 
   it("stays suppressed when machines > 0, bots > 0, another shell overlay is open, or another DOM dialog exists", () => {
@@ -465,48 +457,26 @@ describe("WebDesktopDownloadPrompt", () => {
   })
 
   it("renders matching platform icons and fallback installer sizes when catalog installers are empty", () => {
-    const { rerender } = render(
-      <WebDesktopDownloadDialog
-        open
-        onDismiss={() => {}}
-        environment={{ platform: "windows", architecture: "x64" }}
-        installers={[]}
-      />,
+    const cases: Array<[DownloadEnvironment, string | null]> = [
+      [{ platform: "windows", architecture: "x64" }, "~5 MB"],
+      [{ platform: "macos", architecture: "unknown" }, "~10 MB"],
+      [{ platform: "linux", architecture: "x64" }, null],
+      [{ platform: "unknown", architecture: "unknown" }, null],
+    ]
+    const view = render(
+      <WebDesktopDownloadDialog open onDismiss={() => {}} environment={cases[0]![0]} installers={[]} />,
     )
-    const primaryWin = screen.getByTestId(tid.webDesktopDownloadPrimary)
-    expect(primaryWin.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
-    expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("~5 MB")
-
-    rerender(
-      <WebDesktopDownloadDialog
-        open
-        onDismiss={() => {}}
-        environment={{ platform: "macos", architecture: "unknown" }}
-        installers={[]}
-      />,
-    )
-    expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="macos"]')).not.toBeNull()
-    expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent("~10 MB")
-
-    rerender(
-      <WebDesktopDownloadDialog
-        open
-        onDismiss={() => {}}
-        environment={{ platform: "linux", architecture: "x64" }}
-        installers={[]}
-      />,
-    )
-    expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="linux"]')).not.toBeNull()
-    expect(screen.queryByTestId("web-desktop-download-size")).toBeNull()
-
-    rerender(
-      <WebDesktopDownloadDialog
-        open
-        onDismiss={() => {}}
-        environment={{ platform: "unknown", architecture: "unknown" }}
-        installers={[]}
-      />,
-    )
-    expect(screen.getByTestId(tid.webDesktopDownloadPrimary).querySelector('[data-platform-icon="unknown"]')).not.toBeNull()
+    for (const [environment, expectedSize] of cases) {
+      view.rerender(
+        <WebDesktopDownloadDialog open onDismiss={() => {}} environment={environment} installers={[]} />,
+      )
+      const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
+      expect(primary.querySelector(`[data-platform-icon="${environment.platform}"]`)).not.toBeNull()
+      if (expectedSize) {
+        expect(screen.getByTestId("web-desktop-download-size")).toHaveTextContent(expectedSize)
+      } else if (environment.platform === "linux") {
+        expect(screen.queryByTestId("web-desktop-download-size")).toBeNull()
+      }
+    }
   })
 })

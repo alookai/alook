@@ -315,16 +315,6 @@ export async function listMessagesByChannelAndSeqPairs(
   ).flat();
 }
 
-export async function syncOwnerAckReadStateBatch(
-  db: Database,
-  userId: string,
-  messages: ReadonlyArray<CanonicalReadTarget>,
-) {
-  const deduped = dedupeLatestByChannel(messages);
-  if (deduped.length === 0) return { changed: false, revision: 0, changedChannelIds: [] as string[] };
-  return commitBulkReadTargets(db, userId, deduped, true);
-}
-
 export function buildBumpReadCursorsBatchStatements(
   db: Database,
   userId: string,

@@ -1,4 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  buildDiscoveryMockSlot,
+  createMockForumOpenersSlotAdder,
+  createMockGroupDmSummaryLoader,
+  createUnreadBucketSlotAdder,
+  mapMockUnreadMentionRow,
+  mockBatchDb as mockDb,
+} from "./__tests__/attention-mock-helpers"
 
 const mocks = vi.hoisted(() => ({
   listVisibleTopLevelChannelsForUser: vi.fn(),
@@ -22,77 +30,28 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("../../../community/kernel/discovery", () => ({
-  addAccountDiscoverySlots: (plan: any) => {
-    const slot = plan.add(
-      Promise.resolve().then(async () => {
-        const [visibleTopLevelChannels, dmChannelIds, dmSummaries, unreadDms, groupDmChannelIds, settings, friends] =
-          await Promise.all([
-            mocks.listVisibleTopLevelChannelsForUser(),
-            mocks.listReadableDmChannelIds(),
-            mocks.listReadableDmSummariesByChannelIds(),
-            mocks.listEligibleUnreadDms(),
-            mocks.listGroupDmChannelIdsForUser(),
-            mocks.loadUserNotificationSettingLookup(),
-            mocks.listActionableIncomingRequests(),
-          ])
-        const dmPeerByChannelId = new Map<string, any>()
-        for (const r of [...(unreadDms ?? []), ...(dmSummaries ?? [])]) {
-          if (r.channelId) dmPeerByChannelId.set(r.channelId, r)
-        }
-        return {
-          rawFriendships: (friends ?? []).map((f: any) => ({
-            id: f.id,
-            status: "pending",
-            requesterId: f.userId,
-            addresseeId: "user_1",
-            createdAt: f.createdAt,
-            reqName: f.name,
-            reqDiscriminator: f.discriminator,
-            reqImage: f.image,
-            reqAvatarVersion: f.avatarVersion,
-          })),
-          discovery: {
-            visibleTopLevelChannels: visibleTopLevelChannels ?? [],
-            candidateTopLevelIds: (visibleTopLevelChannels ?? []).map((c: any) => c.id),
-            dmChannelIds: dmChannelIds ?? [],
-            candidateDmIds: dmChannelIds ?? [],
-            dmPeerByChannelId,
-            groupDmChannelIds: groupDmChannelIds ?? [],
-            candidateGroupDmIds: groupDmChannelIds ?? [],
-            candidateServerThreads: [],
-            candidateGroupDmThreads: [],
-            channelById: new Map(),
-            serverSummaryById: new Map(),
-            notificationSettings: {
-              byChannelId: settings?.byChannelId ?? new Map(),
-              byServerId: settings?.byServerId ?? new Map(),
-              serverDefaultByServerId: settings?.serverDefaultByServerId ?? new Map(),
-              channelDefaultByChannelId: settings?.channelDefaultByChannelId ?? new Map(),
-            },
-          },
-        }
-      }),
-    )
-    return (res: any) => res.get(slot)
-  },
+  addAccountDiscoverySlots: (plan: any) =>
+    buildDiscoveryMockSlot({
+      visible: mocks.listVisibleTopLevelChannelsForUser,
+      readableDmIds: mocks.listReadableDmChannelIds,
+      readableDmSummaries: mocks.listReadableDmSummariesByChannelIds,
+      dms: mocks.listEligibleUnreadDms,
+      groupDmIds: mocks.listGroupDmChannelIdsForUser,
+      notificationSettings: mocks.loadUserNotificationSettingLookup,
+      friends: mocks.listActionableIncomingRequests,
+    })(plan),
 }))
 vi.mock("./inbox-unread-helpers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./inbox-unread-helpers")>()
-  let callIndex = 0
   return {
     ...actual,
     buildChannelsByIdsQuery: mocks.getChannelsByIds,
-    addUnreadBucketSlots: (plan: any) => {
-      const idx = callIndex++ % 4
-      const fn = [
-        mocks.listEligibleUnreadChannels,
-        mocks.listEligibleUnreadDms,
-        mocks.listEligibleUnreadGroupDms,
-        mocks.listEligibleUnreadGroupDmThreads,
-      ][idx]!
-      const slot = plan.add(Promise.resolve().then(() => fn()))
-      return (res: any) => res.get(slot) ?? []
-    },
+    addUnreadBucketSlots: createUnreadBucketSlotAdder({
+      channels: mocks.listEligibleUnreadChannels,
+      dms: mocks.listEligibleUnreadDms,
+      groupDms: mocks.listEligibleUnreadGroupDms,
+      groupDmThreads: mocks.listEligibleUnreadGroupDmThreads,
+    }),
   }
 })
 vi.mock("./channel", () => ({
@@ -101,19 +60,12 @@ vi.mock("./channel", () => ({
 }))
 vi.mock("./group-dm", () => ({
   listGroupDmChannelIdsForUser: mocks.listGroupDmChannelIdsForUser,
-  listGroupDmSummariesByChannelIds: (db: unknown, ids: unknown, opts?: { plan?: any }) => {
-    if (opts?.plan) {
-      const slot = opts.plan.add(Promise.resolve().then(() => mocks.listGroupDmSummariesByChannelIds(db, ids)))
-      return (res: any) => res.get(slot) ?? []
-    }
-    return mocks.listGroupDmSummariesByChannelIds(db, ids)
-  },
+  listGroupDmSummariesByChannelIds: (...args: [unknown, unknown, { plan?: any }?]) =>
+    createMockGroupDmSummaryLoader(mocks.listGroupDmSummariesByChannelIds)(...args),
 }))
 vi.mock("./inbox", () => ({
-  addUnreadForumOpenersSlots: (plan: any, ...args: unknown[]) => {
-    const slot = plan.add(Promise.resolve().then(() => mocks.listUnreadForumOpeners(...args)))
-    return (res: any) => res.get(slot) ?? []
-  },
+  addUnreadForumOpenersSlots: (plan: any, ...args: unknown[]) =>
+    createMockForumOpenersSlotAdder(mocks.listUnreadForumOpeners)(plan, ...args),
   buildThreadOpenersByChildIdsQuery: mocks.listThreadOpenersByChildIds,
   mapThreadOpenerRows: (rows: unknown[]) => rows,
   listPendingQuestionMessages: mocks.listPendingQuestionMessages,
@@ -132,41 +84,16 @@ vi.mock("./mention", async (importOriginal) => {
   return {
     ...actual,
     buildUnreadMentionsBatchQuery: () =>
-      Promise.resolve().then(async () => {
-        const rows = (await mocks.listUnreadMentions()) ?? []
-        return rows.map((r: any) => ({
-          mentionId: r.mention.id,
-          mentionKind: r.mention.kind,
-          mentionCreatedAt: r.message.createdAt,
-          msgId: r.message.id,
-          msgChannelId: r.message.channelId,
-          msgType: r.message.type,
-          msgSeq: r.message.seq,
-          msgCreatedAt: r.message.createdAt,
-          msgContent: r.message.content,
-          channelServerId: null,
-          channelParentChannelId: null,
-          authorId: r.author.id,
-          authorName: r.author.name,
-          authorDiscriminator: r.author.discriminator,
-          authorImage: r.author.image,
-          authorAvatarVersion: r.author.avatarVersion,
-        }))
-      }),
+      Promise.resolve().then(async () =>
+        ((await mocks.listUnreadMentions()) ?? []).map((r: any) => mapMockUnreadMentionRow(r, null)),
+      ),
     buildUnreadMentionScopesAnchorScopedQuery: mocks.listUnreadMentionScopes,
     filterUnreadMentionScopes: (rows: unknown[]) => rows,
-    deriveMentionScopesFromRows: (rows: any[]) =>
-      mocks.listUnreadMentionScopes.mock.calls.length > 0 || mocks.listUnreadMentionScopes.getMockImplementation()
-        ? actual.deriveMentionScopesFromRows(rows)
-        : actual.deriveMentionScopesFromRows(rows),
+    deriveMentionScopesFromRows: (rows: any[]) => actual.deriveMentionScopesFromRows(rows),
     listUnreadMentions: mocks.listUnreadMentions,
   }
 })
 vi.mock("./server", () => ({ getServersByIds: mocks.getServersByIds }))
-
-const mockDb = {
-  batch: (stmts: Promise<unknown>[]) => Promise.all(stmts),
-} as never
 
 import { DEFAULT_ATTENTION_ITEM_LIMIT, getAccountAttentionProjection } from "./attention"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../../community/decision-card"
