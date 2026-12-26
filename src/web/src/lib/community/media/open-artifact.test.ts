@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
 import {
+  AlookDocConflictError,
   buildPageCoverUrl,
   classifyPageViewerError,
   describePageType,
@@ -9,11 +10,13 @@ import {
   fetchDocContent,
   fetchPageViewerToken,
   resolvePageHostPreconnectOrigin,
+  saveDocContent,
   type AlookDocPayload,
 } from "./open-artifact"
 
 describe("open-artifact", () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -125,5 +128,27 @@ describe("open-artifact", () => {
       { headers: { "If-None-Match": 'W/"etag-1"' }, signal: undefined },
     )
     await expect(fetchDocContent("pg_dash_1", { fallback })).rejects.toThrow("Server Error")
+  })
+
+  it("refetches latest doc snapshot in saveDocContent when 409 omits current and tolerates refetch error", async () => {
+    const conflictRes = () => Response.json({ code: "DOC_ETAG_CONFLICT", error: "Conflict" }, { status: 409 })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(conflictRes()).mockResolvedValueOnce(conflictRes()))
+    vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({
+        id: "pg_1", type: "docs", title: "Latest", markdown: "# new", themeCss: "h1{}",
+        doc: { type: "doc", content: [] }, headings: [{ id: "h1", level: 1, text: "new" }],
+        etag: "e2", updatedAt: "2026-12-26T12:00:00.000Z", updatedBy: "u2",
+        canEdit: true, canManageShare: true,
+      })
+      .mockRejectedValueOnce(new Error("offline"))
+
+    const err1 = await saveDocContent("pg_1", { markdown: "# old", ifMatch: "e1" }).catch((e) => e)
+    expect(err1).toBeInstanceOf(AlookDocConflictError)
+    expect((err1 as AlookDocConflictError).current).toMatchObject({
+      title: "Latest", etag: "e2", themeCss: "h1{}", updatedBy: "u2",
+    })
+    const err2 = await saveDocContent("pg_1", { markdown: "# old", ifMatch: "e1" }).catch((e) => e)
+    expect(err2).toBeInstanceOf(AlookDocConflictError)
+    expect((err2 as AlookDocConflictError).current).toBeUndefined()
   })
 })
