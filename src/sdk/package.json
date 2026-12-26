@@ -36,6 +36,7 @@
     "./errors": "./src/errors.ts",
     "./read-target": "./src/read-target.ts",
     "./read-response": "./src/read-response.ts",
+    "./state": "./src/state.ts",
     "./stream": "./src/stream.ts",
     "./internal/web-ws": "./src/internal-web-ws.ts",
     "./transport": "./src/transport.ts"
@@ -64,6 +65,10 @@
       "./read-response": {
         "types": "./dist/read-response.d.ts",
         "import": "./dist/read-response.js"
+      },
+      "./state": {
+        "types": "./dist/state.d.ts",
+        "import": "./dist/state.js"
       },
       "./stream": {
         "types": "./dist/stream.d.ts",
