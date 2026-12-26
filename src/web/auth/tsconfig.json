@@ -7,8 +7,8 @@
     "tsBuildInfoFile": "../node_modules/.cache/tsc/auth.tsbuildinfo",
     "lib": ["DOM", "ES2024"],
     "plugins": [],
-    "types": ["../cloudflare-env.d.ts", "node"]
+    "types": ["node"]
   },
-  "include": ["**/*.ts", "../src/raw.d.ts"],
+  "include": ["**/*.ts", "../cloudflare-env.d.ts", "../src/raw.d.ts"],
   "exclude": ["node_modules"]
 }

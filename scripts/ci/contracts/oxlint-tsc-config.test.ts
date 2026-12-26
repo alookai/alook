@@ -460,6 +460,12 @@ function validateTypecheckTestCoverage(
     }
   }
 
+  for (const relConfig of [...allowlist].sort()) {
+    if (!targets.has(relConfig)) {
+      violations.push(`${relConfig}: unknown entry in pending test-exclusion allowlist`)
+    }
+  }
+
   return { checkedConfigs, violations }
 }
 
@@ -720,6 +726,11 @@ describe("typecheck tsconfig test-file coverage contract", () => {
       }),
       "packages/narrow-include/tsconfig.json": JSON.stringify({
         include: ["src/index.ts"],
+        references: [{ path: "./tsconfig.lint-extra.json" }],
+      }),
+      "packages/narrow-include/tsconfig.lint-extra.json": JSON.stringify({
+        compilerOptions: { composite: true },
+        include: ["src/**/*.test.ts"],
       }),
       "packages/narrow-include/src/index.ts": "export {}\n",
       "packages/narrow-include/src/index.test.ts": "export {}\n",
@@ -735,7 +746,7 @@ describe("typecheck tsconfig test-file coverage contract", () => {
 
     const result = validateTypecheckTestCoverage(
       fixture,
-      new Set(["packages/clean-stale/tsconfig.json"]),
+      new Set(["packages/clean-stale/tsconfig.json", "packages/missing/tsconfig.json"]),
     )
     expect(result.violations).toEqual([
       'packages/clean-stale/tsconfig.json: stale entry in pending test-exclusion allowlist',
@@ -743,6 +754,7 @@ describe("typecheck tsconfig test-file coverage contract", () => {
       'packages/direct-excl/tsconfig.typecheck.json: omits test file packages/direct-excl/src/a.test.ts from typecheck',
       'packages/inherited-excl/tsconfig.json: excludes test files via "src/__mocks__"',
       'packages/narrow-include/tsconfig.json: omits test file packages/narrow-include/src/index.test.ts from typecheck',
+      'packages/missing/tsconfig.json: unknown entry in pending test-exclusion allowlist',
     ])
   })
 })
