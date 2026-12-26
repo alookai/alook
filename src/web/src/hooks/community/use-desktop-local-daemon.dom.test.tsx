@@ -2411,4 +2411,135 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       })
     }
   })
+
+  it("emits 0-PII telemetry with distinct internal codes across all 7 previously silent generic boot error sites while keeping UI copy unchanged", async () => {
+    const readyListen = { registrationId: 1, snapshot: makeBootSnapshot("ready") }
+    const scenarios: Array<{
+      name: string
+      expectedCode: string
+      setup: () => void
+    }> = [
+      {
+        name: "account_sync_failed",
+        expectedCode: "account_sync_failed",
+        setup: () => {
+          mocks.syncedAccount.current = null
+          mocks.syncDesktopActiveAccount.mockRejectedValue(new Error("sync failed"))
+          mockTauri({ desktop_runtime_boot_listen: readyListen })
+        },
+      },
+      {
+        name: "machine_busy",
+        expectedCode: "machine_busy",
+        setup: () => {
+          mocks.syncDesktopActiveAccount.mockResolvedValue(true)
+          mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 1 }
+          mockTauri({
+            desktop_runtime_boot_listen: readyListen,
+            daemon_local_machines: [makeLocalRecord({ busy: true })],
+          })
+        },
+      },
+      {
+        name: "account_sync_mismatch",
+        expectedCode: "account_sync_mismatch",
+        setup: () => {
+          mocks.syncDesktopActiveAccount.mockResolvedValue(true)
+          mocks.syncedAccount.current = { userId: "u_other", authGeneration: 1 }
+          mockTauri({
+            desktop_runtime_boot_listen: readyListen,
+            daemon_local_machines: [makeLocalRecord()],
+          })
+        },
+      },
+      {
+        name: "start_busy",
+        expectedCode: "start_busy",
+        setup: () => {
+          mocks.syncDesktopActiveAccount.mockResolvedValue(true)
+          mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 1 }
+          mocks.onlineAccount.current = false
+          mockTauri({
+            desktop_runtime_boot_listen: readyListen,
+            daemon_local_machines: [makeLocalRecord()],
+            daemon_start_local: { success: false, busy: true },
+          })
+        },
+      },
+      {
+        name: "start_failed",
+        expectedCode: "start_failed",
+        setup: () => {
+          mocks.syncDesktopActiveAccount.mockResolvedValue(true)
+          mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 1 }
+          mocks.onlineAccount.current = false
+          mockTauri({
+            desktop_runtime_boot_listen: readyListen,
+            daemon_local_machines: [makeLocalRecord()],
+            daemon_start_local: { success: false, busy: false, alreadyRunning: false },
+          })
+        },
+      },
+      {
+        name: "pair_in_progress",
+        expectedCode: "pair_in_progress",
+        setup: () => {
+          mocks.syncDesktopActiveAccount.mockResolvedValue(true)
+          mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 1 }
+          mocks.onlineAccount.current = true
+          mockTauri({
+            desktop_runtime_boot_listen: readyListen,
+            daemon_local_machines: [],
+            daemon_auto_pair_eligibility: {
+              eligible: true,
+              pairGuardBlocked: false,
+              pairInProgress: true,
+              hasOwnedLocalMachine: false,
+              discoveryUnknown: false,
+            },
+          })
+        },
+      },
+      {
+        name: "unexpected_boot_error",
+        expectedCode: "unexpected_boot_error",
+        setup: () => {
+          mocks.syncDesktopActiveAccount.mockResolvedValue(undefined)
+          mocks.syncedAccount.current = { userId: "u_alice", authGeneration: 1 }
+          mocks.refreshLocalBridgeStatus.mockImplementationOnce(() => {
+            throw new Error("boom /Users/alice")
+          })
+          mockTauri({ desktop_runtime_boot_listen: readyListen })
+        },
+      },
+    ]
+
+    for (const scenario of scenarios) {
+      resetDesktopRuntimeBootForTest()
+      resetDesktopLocalDaemonForTest()
+      mocks.reportClientError.mockClear()
+      mocks.refreshLocalBridgeStatus.mockResolvedValue({ available: false })
+      scenario.setup()
+
+      const view = renderBootHarness()
+      await waitFor(() => {
+        expect(screen.getByTestId("phase")).toHaveTextContent("error")
+        expect(screen.getByTestId("error-message")).toHaveTextContent("Check your connection and try again.")
+        expect(screen.getByTestId("connection-outcome-detail")).toHaveTextContent(
+          `"reason":"${scenario.expectedCode}"`,
+        )
+      })
+      expect(mocks.reportClientError).toHaveBeenCalledWith(
+        expect.not.stringContaining("/Users/"),
+        expect.objectContaining({
+          kind: "native_boot_failed",
+          code: scenario.expectedCode,
+          boundary: "desktop_runtime_boot",
+          noStack: true,
+          breadcrumbs: [],
+        }),
+      )
+      view.unmount()
+    }
+  })
 })

@@ -274,6 +274,21 @@ export function useDesktopRuntimeBoot({
       externalReusedReportedRef.current.add(key)
       reportExternalBridgeReused(durationMs)
     }
+    const commitSilentGenericBootError = (
+      reason: string,
+      message: string,
+      checkOffline = false,
+    ) => {
+      if (checkOffline && isBrowserOffline()) {
+        commitStage(makeOfflineBootErrorStage())
+        return
+      }
+      reportDesktopBootClientError(message, {
+        kind: "native_boot_failed",
+        code: reason,
+      })
+      commitStage(makeGenericBootErrorStage(reason))
+    }
 
     const run = async () => {
       try {
@@ -286,7 +301,13 @@ export function useDesktopRuntimeBoot({
           return
         }
         if (!synced) {
-          if (nativeReady) commitStage(isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage())
+          if (nativeReady) {
+            commitSilentGenericBootError(
+              "account_sync_failed",
+              "Desktop account sync failed (account_sync_failed)",
+              true,
+            )
+          }
           return
         }
         if (!nativeReady) {
@@ -367,13 +388,18 @@ export function useDesktopRuntimeBoot({
             return
           }
           if (owned.busy) {
-            commitStage(makeGenericBootErrorStage())
+            commitSilentGenericBootError(
+              "machine_busy",
+              "Desktop local daemon busy (machine_busy)",
+            )
             return
           }
           const syncedSnapshot = getSyncedDesktopAccountSnapshot()
           if (!syncedSnapshot || syncedSnapshot.userId !== accountId) {
-            commitStage(
-              isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
+            commitSilentGenericBootError(
+              "account_sync_mismatch",
+              "Desktop account snapshot mismatch (account_sync_mismatch)",
+              true,
             )
             return
           }
@@ -481,7 +507,10 @@ export function useDesktopRuntimeBoot({
             )
             if (isStepCancelled()) return
             if (started.busy) {
-              commitStage(makeGenericBootErrorStage())
+              commitSilentGenericBootError(
+                "start_busy",
+                "Desktop local start busy (start_busy)",
+              )
               return
             }
             if (started.success && !started.alreadyRunning) {
@@ -500,8 +529,10 @@ export function useDesktopRuntimeBoot({
               commitStage({ kind: "discovery_unknown", reason: "bridge_unavailable" })
               return
             }
-            commitStage(
-              isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
+            commitSilentGenericBootError(
+              "start_failed",
+              "Desktop local start failed (start_failed)",
+              true,
             )
             return
           } catch {
@@ -514,7 +545,7 @@ export function useDesktopRuntimeBoot({
               kind: "native_boot_failed",
               code: "native_boot_failed",
             })
-            commitStage(makeGenericBootErrorStage())
+            commitStage(makeGenericBootErrorStage("launch_error_or_timeout"))
             return
           } finally {
             runToken.inFlight = false
@@ -587,7 +618,10 @@ export function useDesktopRuntimeBoot({
           }
 
           if (outcome.kind === "pair_in_progress") {
-            commitStage(makeGenericBootErrorStage())
+            commitSilentGenericBootError(
+              "pair_in_progress",
+              "Desktop auto-pair already in progress (pair_in_progress)",
+            )
             return
           }
 
@@ -599,7 +633,9 @@ export function useDesktopRuntimeBoot({
               state: { endpoint: "/api/community/machines/pair" },
             })
             commitStage(
-              offline ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
+              offline
+                ? makeOfflineBootErrorStage()
+                : makeGenericBootErrorStage("pair_submit_failed"),
             )
             return
           }
@@ -614,7 +650,7 @@ export function useDesktopRuntimeBoot({
               code: "native_boot_failed",
               state: { endpoint: "/api/community/machines/pair" },
             })
-            commitStage(makeGenericBootErrorStage())
+            commitStage(makeGenericBootErrorStage("pair_request_failed"))
             return
           }
 
@@ -635,14 +671,16 @@ export function useDesktopRuntimeBoot({
             code: "native_boot_failed",
             state: { endpoint: "/api/community/machines/pair" },
           })
-          commitStage(makeGenericBootErrorStage())
+          commitStage(makeGenericBootErrorStage("pair_timeout"))
         } finally {
           runToken.inFlight = false
         }
       } catch {
         if (isAbortedByLifecycle()) return
-        commitStage(
-          isBrowserOffline() ? makeOfflineBootErrorStage() : makeGenericBootErrorStage(),
+        commitSilentGenericBootError(
+          "unexpected_boot_error",
+          "Desktop boot failed (unexpected_boot_error)",
+          true,
         )
       }
     }

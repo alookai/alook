@@ -88,7 +88,8 @@ const SHELL_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)
 const BOOT_RETRY_WEB_RELOAD_STORAGE_KEY = "alook:boot-retry-web-reload"
 const BOOT_RETRY_WEB_RELOAD_MAX_TIMEOUT_MS = 2_000
 const BOOT_STATUS_POLL_INTERVAL_MS = 250
-const BOOT_STATUS_POLL_MAX_MS = 120_000
+const BOOT_STATUS_POLL_STALL_MS = 120_000
+const BOOT_STATUS_POLL_MAX_MS = 1_260_000
 const BOOT_NON_TERMINAL_WATCHDOG_MS = 120_000
 
 let currentSnapshot: DesktopRuntimeBootSnapshot = INITIAL_CHECKING_SNAPSHOT
@@ -99,6 +100,7 @@ let activeRegistrationId: number | null = null
 let activeChannel: TauriChannel<unknown> | null = null
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null
+let bootAttemptStartedAt = 0
 let connectGeneration = 0
 let retryInFlight: Promise<DesktopRuntimeBootSnapshot> | null = null
 let retrySeq = 0
@@ -182,14 +184,28 @@ export function getLastDesktopBootIpcFailureReason(): BootIpcFailureReason | nul
   return lastBootIpcFailureReason
 }
 
-function recordBootIpcFailure(reason: BootIpcFailureReason): void {
+function recordBootIpcFailure(
+  reason: BootIpcFailureReason,
+  details?: {
+    code?: string
+    message?: string
+    stallStage?: "boot_watchdog" | "boot_status_poll"
+    elapsedMs?: number
+  },
+): void {
   lastBootIpcFailureReason = reason
-  reportDesktopBootClientError("Desktop runtime boot IPC failed", {
+  const elapsedMs =
+    typeof details?.elapsedMs === "number" && Number.isFinite(details.elapsedMs)
+      ? Math.min(86_400_000, Math.max(0, Math.round(details.elapsedMs)))
+      : undefined
+  reportDesktopBootClientError(details?.message ?? "Desktop runtime boot IPC failed", {
     kind: "native_boot_failed",
-    code: reason,
+    code: details?.code ?? reason,
     force: true,
     state: {
       ipcFailureReason: reason,
+      ...(details?.stallStage ? { stallStage: details.stallStage } : {}),
+      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     },
   })
 }
@@ -351,7 +367,16 @@ function armNonTerminalWatchdog(generation: number): void {
     clearStatusPollTimer()
     retryInFlight = null
     retrySeq += 1
-    recordBootIpcFailure("ipc_timeout")
+    const elapsedMs =
+      bootAttemptStartedAt > 0
+        ? Date.now() - bootAttemptStartedAt
+        : BOOT_NON_TERMINAL_WATCHDOG_MS
+    recordBootIpcFailure("ipc_timeout", {
+      code: "ipc_watchdog_timeout",
+      message: "Desktop runtime boot watchdog timed out",
+      stallStage: "boot_watchdog",
+      elapsedMs,
+    })
     commitSnapshot({
       phase: "error",
       downloadedBytes: currentSnapshot.downloadedBytes,
@@ -365,6 +390,7 @@ function armNonTerminalWatchdog(generation: number): void {
 function detachActiveChannel(): void {
   clearStatusPollTimer()
   clearWatchdogTimer()
+  bootAttemptStartedAt = 0
   retryInFlight = null
   retrySeq += 1
   const regId = activeRegistrationId
@@ -382,6 +408,7 @@ function detachActiveChannel(): void {
 function startBoundedStatusPolling(generation: number): void {
   clearStatusPollTimer()
   const startedAt = Date.now()
+  let lastProgressAt = startedAt
 
   const pollOnce = () => {
     if (generation !== connectGeneration || refCount <= 0 || bootOutdated) return
@@ -389,6 +416,8 @@ function startBoundedStatusPolling(generation: number): void {
     void tauriInvoke<unknown>("desktop_runtime_boot_status")
       .then((snap) => {
         if (generation !== connectGeneration || refCount <= 0) return
+        const prevPhase = currentSnapshot.phase
+        const prevBytes = currentSnapshot.downloadedBytes
         const normalized = normalizeBootSnapshot(snap)
         if (snapshotVersion === beforeVersion || !isTerminalBootPhase(currentSnapshot.phase)) {
           commitSnapshot(normalized)
@@ -397,9 +426,22 @@ function startBoundedStatusPolling(generation: number): void {
           clearStatusPollTimer()
           return
         }
-        if (Date.now() - startedAt >= BOOT_STATUS_POLL_MAX_MS) {
+        const now = Date.now()
+        if (currentSnapshot.phase !== prevPhase || currentSnapshot.downloadedBytes !== prevBytes) {
+          lastProgressAt = now
+        }
+        if (
+          now - lastProgressAt >= BOOT_STATUS_POLL_STALL_MS
+          || now - startedAt >= BOOT_STATUS_POLL_MAX_MS
+        ) {
           clearStatusPollTimer()
-          recordBootIpcFailure("ipc_timeout")
+          clearWatchdogTimer()
+          recordBootIpcFailure("ipc_timeout", {
+            code: "ipc_poll_timeout",
+            message: "Desktop runtime boot status poll timed out",
+            stallStage: "boot_status_poll",
+            elapsedMs: now - startedAt,
+          })
           commitSnapshot({
             phase: "error",
             downloadedBytes: currentSnapshot.downloadedBytes,
@@ -441,6 +483,7 @@ function startChannelConnection(): void {
   if (activeChannel !== null) return
 
   const generation = ++connectGeneration
+  bootAttemptStartedAt = Date.now()
   armNonTerminalWatchdog(generation)
   const ChannelCtor =
     typeof window !== "undefined"
@@ -527,6 +570,7 @@ export function retryDesktopRuntimeBootNative(): Promise<DesktopRuntimeBootSnaps
   const retryGen = connectGeneration
   const myRetrySeq = ++retrySeq
   clearStatusPollTimer()
+  bootAttemptStartedAt = Date.now()
   commitSnapshot(INITIAL_CHECKING_SNAPSHOT, { allowReset: true })
   armNonTerminalWatchdog(retryGen)
   const retryVersion = snapshotVersion

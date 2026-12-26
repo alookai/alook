@@ -56,6 +56,7 @@ use tauri::{ipc::Channel, AppHandle, Manager, State, WebviewWindow};
 
 const BOOT_PROGRESS_THROTTLE_INTERVAL: Duration = Duration::from_millis(60);
 const BOOT_PROGRESS_THROTTLE_BYTES: u64 = 64 * 1024;
+const BOOT_PROGRESS_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const FORCE_STARTUP_PREWARM_ENV: &str = "ALOOK_FORCE_STARTUP_PREWARM";
 
 const RECEIPT_POLL_TIMEOUT: Duration = Duration::from_secs(12);
@@ -262,9 +263,21 @@ impl<T> BootStreamCore<T> {
         self.listeners.retire();
     }
 
+    #[cfg(test)]
     fn prepare_publish(
         &mut self,
+        next: DesktopRuntimeBootSnapshot,
+    ) -> Option<(u64, T, DesktopRuntimeBootSnapshot)>
+    where
+        T: Clone,
+    {
+        self.prepare_publish_inner(next, false)
+    }
+
+    fn prepare_publish_inner(
+        &mut self,
         mut next: DesktopRuntimeBootSnapshot,
+        force_emit_same: bool,
     ) -> Option<(u64, T, DesktopRuntimeBootSnapshot)>
     where
         T: Clone,
@@ -288,7 +301,7 @@ impl<T> BootStreamCore<T> {
                 self.peak_downloaded_bytes = next.downloaded_bytes;
             }
         }
-        if self.snapshot == next {
+        if self.snapshot == next && !force_emit_same {
             return None;
         }
         self.snapshot = next;
@@ -305,7 +318,22 @@ impl<T> BootStreamCore<T> {
     ) where
         T: Clone,
     {
-        if let Some((reg_id, channel, snapshot)) = self.prepare_publish(next) {
+        if let Some((reg_id, channel, snapshot)) = self.prepare_publish_inner(next, false) {
+            if !send(&channel, &snapshot) {
+                self.unlisten(reg_id);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn publish_heartbeat(
+        &mut self,
+        next: DesktopRuntimeBootSnapshot,
+        send: impl FnOnce(&T, &DesktopRuntimeBootSnapshot) -> bool,
+    ) where
+        T: Clone,
+    {
+        if let Some((reg_id, channel, snapshot)) = self.prepare_publish_inner(next, true) {
             if !send(&channel, &snapshot) {
                 self.unlisten(reg_id);
             }
@@ -344,6 +372,9 @@ pub(crate) fn should_emit_boot_progress(
     }
     if total_bytes.is_some_and(|total| total > 0 && next_bytes >= total) {
         return true;
+    }
+    if next_bytes == last_emit_bytes {
+        return now.saturating_duration_since(prev_at) >= BOOT_PROGRESS_HEARTBEAT_INTERVAL;
     }
     now.saturating_duration_since(prev_at) >= BOOT_PROGRESS_THROTTLE_INTERVAL
         || next_bytes.saturating_sub(last_emit_bytes) >= BOOT_PROGRESS_THROTTLE_BYTES
@@ -404,6 +435,7 @@ struct BootProvisionFailure {
     stage: NativeBootFailureStage,
     host_url: Option<String>,
     versions: (Option<String>, Option<String>, Option<String>),
+    dl_summary: Option<String>,
     raw_error: String,
 }
 
@@ -417,14 +449,23 @@ impl BootProvisionFailure {
             stage,
             host_url,
             versions: (None, None, None),
+            dl_summary: None,
             raw_error: raw_error.into(),
         }
+    }
+
+    fn with_dl_summary(mut self, summary: String) -> Self {
+        if !summary.is_empty() {
+            self.dl_summary = Some(summary);
+        }
+        self
     }
 
     fn report(&self, coordinator: Option<&DaemonCoordinatorState>, op: &str, source: &str, fallback_ver: Option<&str>, started: Instant) {
         BootTelemetryContext::new(op, source, self.stage, started.elapsed().as_millis() as u64)
             .host(self.host_url.as_deref())
             .versions(self.versions.0.as_deref().or(fallback_ver), self.versions.1.as_deref(), self.versions.2.as_deref().or(fallback_ver))
+            .dl_summary(self.dl_summary.as_deref())
             .report(coordinator, &self.raw_error);
     }
 }
@@ -438,12 +479,13 @@ pub(crate) struct BootTelemetryContext<'a> {
     pub(crate) to_version: Option<&'a str>,
     pub(crate) running_version: Option<&'a str>,
     pub(crate) detail: Option<&'a str>,
+    pub(crate) dl_summary: Option<&'a str>,
     pub(crate) elapsed_ms: u64,
 }
 
 impl<'a> BootTelemetryContext<'a> {
     pub(crate) fn new(op: &'a str, source: &'a str, stage: NativeBootFailureStage, elapsed_ms: u64) -> Self {
-        Self { op, source, stage, host_url: None, from_version: None, to_version: None, running_version: None, detail: None, elapsed_ms }
+        Self { op, source, stage, host_url: None, from_version: None, to_version: None, running_version: None, detail: None, dl_summary: None, elapsed_ms }
     }
     pub(crate) fn host(mut self, host_url: Option<&'a str>) -> Self { self.host_url = host_url; self }
     pub(crate) fn versions(mut self, from: Option<&'a str>, to: Option<&'a str>, running: Option<&'a str>) -> Self {
@@ -451,6 +493,10 @@ impl<'a> BootTelemetryContext<'a> {
     }
     pub(crate) fn detail(mut self, detail: Option<&'a str>) -> Self {
         self.detail = detail;
+        self
+    }
+    pub(crate) fn dl_summary(mut self, dl_summary: Option<&'a str>) -> Self {
+        self.dl_summary = dl_summary;
         self
     }
     fn report(&self, coordinator: Option<&DaemonCoordinatorState>, raw_error: &str) {
@@ -502,8 +548,19 @@ fn select_failed_download_host_url(
     primary_url.to_string()
 }
 
+fn strip_urls_for_classification(raw: &str) -> String {
+    raw.split_whitespace()
+        .filter(|tok| {
+            let trimmed = tok.trim_matches(|c| matches!(c, '\'' | '"' | '(' | ')' | '[' | ']' | '<' | '>'));
+            !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
 pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
-    let lower = raw_error.to_ascii_lowercase();
+    let lower = strip_urls_for_classification(raw_error);
     for reason in [
         "corrupt_current_json", "symlink_rejected", "non_regular_file", "io_error",
         "below_security_floor", "missing_node", "missing_slot", "shim_install_failed",
@@ -515,6 +572,8 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
         "shell_env_non_posix_shell", "shell_lookup_failed",
         "shell_path_missing", "external_cli_probe_failed", "managed_root_unavailable",
         "runtime_probe_join_error",
+        "header_timeout", "idle_timeout", "total_timeout",
+        "stream_truncated", "stream_read_failed",
     ] {
         if lower.contains(reason) { return reason; }
     }
@@ -597,6 +656,14 @@ pub(crate) fn format_boot_telemetry_message_enriched(ctx: &BootTelemetryContext<
         parts.push(d.to_string());
     }
     parts.push(format!("elapsedMs={}", ctx.elapsed_ms));
+    if let Some(dl) = ctx.dl_summary.map(str::trim).filter(|d| {
+        !d.is_empty()
+            && d.len() <= 112
+            && d.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b',' | b':' | b'/' | b'-'))
+    }) {
+        parts.push(format!("dl={dl}"));
+    }
     join_telemetry_tokens(parts)
 }
 
@@ -653,7 +720,19 @@ impl DaemonCoordinatorState {
     }
 
     pub(crate) fn publish_boot(&self, next: DesktopRuntimeBootSnapshot) {
-        let delivery = self.boot.lock().ok().and_then(|mut g| g.prepare_publish(next));
+        self.publish_boot_inner(next, false);
+    }
+
+    pub(crate) fn publish_boot_heartbeat(&self, next: DesktopRuntimeBootSnapshot) {
+        self.publish_boot_inner(next, true);
+    }
+
+    fn publish_boot_inner(&self, next: DesktopRuntimeBootSnapshot, force_emit_same: bool) {
+        let delivery = self
+            .boot
+            .lock()
+            .ok()
+            .and_then(|mut g| g.prepare_publish_inner(next, force_emit_same));
         if let Some((reg_id, channel, snapshot)) = delivery {
             if channel.send(snapshot).is_err() {
                 if let Ok(mut g) = self.boot.lock() { g.unlisten(reg_id); }
@@ -1598,17 +1677,23 @@ async fn provision_or_upgrade_managed_runtime(
                 clamped,
                 active_total,
             ) {
+                let is_heartbeat = clamped == last_emit_bytes;
                 last_emit_at = Some(now);
                 last_emit_bytes = clamped;
                 if let Some(c) = coordinator {
-                    c.publish_boot(DesktopRuntimeBootSnapshot {
+                    let snap = DesktopRuntimeBootSnapshot {
                         phase: DesktopRuntimeBootPhase::Downloading,
                         downloaded_bytes: clamped,
                         total_bytes: active_total,
                         current_asset: Some(DesktopRuntimeBootAsset::Runtime),
                         error_message: None,
                         retryable: false,
-                    });
+                    };
+                    if is_heartbeat {
+                        c.publish_boot_heartbeat(snap);
+                    } else {
+                        c.publish_boot(snap);
+                    }
                 }
             }
         };
@@ -1627,17 +1712,20 @@ async fn provision_or_upgrade_managed_runtime(
         )
         .await
         .map_err(|err| {
-            let host = select_failed_download_host_url(
-                &err,
-                &node_target.url,
-                node_target.fallback_url.as_deref(),
-            );
-            let stage = if err.contains("SHA-256 mismatch") {
+            let host = err.failed_url.clone().unwrap_or_else(|| {
+                select_failed_download_host_url(
+                    &err.message,
+                    &node_target.url,
+                    node_target.fallback_url.as_deref(),
+                )
+            });
+            let stage = if err.is_verification_failure() {
                 NativeBootFailureStage::Verification
             } else {
                 NativeBootFailureStage::RuntimeDownload
             };
-            BootProvisionFailure::new(stage, Some(host), err)
+            let dl_summary = err.format_dl_summary();
+            BootProvisionFailure::new(stage, Some(host), err.message).with_dl_summary(dl_summary)
         })?;
         let actual_node_size = fs::metadata(node_archive.path())
             .map(|m| m.len())
@@ -1755,17 +1843,23 @@ async fn provision_or_upgrade_managed_runtime(
                 clamped,
                 active_total,
             ) {
+                let is_heartbeat = clamped == last_emit_bytes;
                 last_emit_at = Some(now);
                 last_emit_bytes = clamped;
                 if let Some(c) = coordinator {
-                    c.publish_boot(DesktopRuntimeBootSnapshot {
+                    let snap = DesktopRuntimeBootSnapshot {
                         phase: DesktopRuntimeBootPhase::Downloading,
                         downloaded_bytes: clamped,
                         total_bytes: active_total,
                         current_asset: Some(DesktopRuntimeBootAsset::Connector),
                         error_message: None,
                         retryable: false,
-                    });
+                    };
+                    if is_heartbeat {
+                        c.publish_boot_heartbeat(snap);
+                    } else {
+                        c.publish_boot(snap);
+                    }
                 }
             }
         };
@@ -1784,17 +1878,20 @@ async fn provision_or_upgrade_managed_runtime(
         )
         .await
         .map_err(|err| {
-            let host = select_failed_download_host_url(
-                &err,
-                &daemon.url,
-                daemon.fallback_url.as_deref(),
-            );
-            let stage = if err.contains("SHA-256 mismatch") || err.contains("Minisign") {
+            let host = err.failed_url.clone().unwrap_or_else(|| {
+                select_failed_download_host_url(
+                    &err.message,
+                    &daemon.url,
+                    daemon.fallback_url.as_deref(),
+                )
+            });
+            let stage = if err.is_verification_failure() {
                 NativeBootFailureStage::Verification
             } else {
                 NativeBootFailureStage::ConnectorDownload
             };
-            BootProvisionFailure::new(stage, Some(host), err)
+            let dl_summary = err.format_dl_summary();
+            BootProvisionFailure::new(stage, Some(host), err.message).with_dl_summary(dl_summary)
         })?;
         let actual_slot_size = fs::metadata(tarball_file.path())
             .map(|m| m.len())
@@ -1856,6 +1953,7 @@ async fn provision_or_upgrade_managed_runtime(
         stage: NativeBootFailureStage::CurrentPointer,
         host_url: None,
         versions: (prev_ptr.as_ref().map(|p| p.current_slot.clone()), Some(daemon.version.clone()), prev_ptr.as_ref().map(|p| p.current_slot.clone())),
+        dl_summary: None,
         raw_error: err,
     })?;
 
@@ -4607,5 +4705,91 @@ mod tests {
         assert_eq!(coordinator.claim_boot_telemetry_key("shell_env", "shell_env_timeout"), None);
         assert_eq!(coordinator.begin_next_boot_attempt(), 2);
         assert_eq!(coordinator.claim_boot_telemetry_key("shell_env", "shell_env_timeout"), Some(2));
+    }
+
+    #[test]
+    fn download_error_reason_telemetry_dl_summary_and_failover_heartbeat_contracts() {
+        // Download errors with .tar.gz / .zip URLs must NEVER misclassify as extract_failed.
+        assert_eq!(
+            classify_boot_error_reason(
+                "download idle_timeout for https://releases.alook.ai/node/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz"
+            ),
+            "idle_timeout"
+        );
+        assert_eq!(
+            classify_boot_error_reason(
+                "download header_timeout for https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip"
+            ),
+            "header_timeout"
+        );
+        assert_eq!(
+            classify_boot_error_reason(
+                "download total_timeout for https://releases.alook.ai/daemon/alook-daemon-0.2.0.tar.gz"
+            ),
+            "total_timeout"
+        );
+        assert_eq!(
+            classify_boot_error_reason(
+                "download stream_truncated for https://releases.alook.ai/node.tar.gz: wrote 100 of 200 bytes"
+            ),
+            "stream_truncated"
+        );
+        assert_eq!(
+            classify_boot_error_reason(
+                "download stream_read_failed for https://releases.alook.ai/node.tar.gz: connection reset"
+            ),
+            "stream_read_failed"
+        );
+        assert_eq!(
+            classify_boot_error_reason(
+                "download failed for https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip: unexpected EOF"
+            ),
+            "unknown"
+        );
+        assert_eq!(classify_boot_error_reason("failed to unpack node.tar.gz"), "extract_failed");
+
+        // Enriched telemetry places elapsedMs= BEFORE dl= and rejects non-allowlisted dl strings.
+        let summary = "p:http_503/120ms/0B/r0,f:idle_timeout/30100ms/1048576B/r3";
+        let formatted = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("provision", "foreground", NativeBootFailureStage::RuntimeDownload, 30220)
+                .host(Some("https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz"))
+                .versions(Some("0.1.9"), Some("0.2.0"), Some("0.1.9"))
+                .dl_summary(Some(summary)),
+            "download idle_timeout for https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz",
+        );
+        assert!(formatted.len() <= 256, "exceeded 256 cap: {}", formatted.len());
+        let elapsed_pos = formatted.find("elapsedMs=30220").expect("missing elapsedMs");
+        let dl_pos = formatted.find(&format!("dl={summary}")).expect("missing dl summary");
+        assert!(elapsed_pos < dl_pos, "elapsedMs must precede dl=: {formatted}");
+        assert!(formatted.contains("reason=idle_timeout"));
+
+        let rejected = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("provision", "foreground", NativeBootFailureStage::RuntimeDownload, 100)
+                .dl_summary(Some("bad /Users/alice secret")),
+            "download idle_timeout for https://releases.alook.ai/node.tar.gz",
+        );
+        assert!(!rejected.contains("dl="));
+        assert!(!rejected.contains("alice"));
+
+        // Failover catch-up heartbeat: clamped equal bytes emit at 5s (not 60ms), and publish_heartbeat bypasses dedup.
+        let t0 = Instant::now();
+        assert!(!should_emit_boot_progress(Some(t0), 500, t0 + Duration::from_secs(4), 500, Some(1000)));
+        assert!(should_emit_boot_progress(Some(t0), 500, t0 + Duration::from_secs(5), 500, Some(1000)));
+        let mut core = BootStreamCore::<u32>::default();
+        let _ = core.listen(1);
+        let snap = DesktopRuntimeBootSnapshot {
+            phase: DesktopRuntimeBootPhase::Downloading,
+            downloaded_bytes: 500,
+            total_bytes: Some(1000),
+            current_asset: Some(DesktopRuntimeBootAsset::Runtime),
+            error_message: None,
+            retryable: false,
+        };
+        let mut emitted = 0usize;
+        core.publish(snap.clone(), |_, _| { emitted += 1; true });
+        core.publish(snap.clone(), |_, _| { emitted += 1; true });
+        assert_eq!(emitted, 1);
+        core.publish_heartbeat(snap, |_, _| { emitted += 1; true });
+        assert_eq!(emitted, 2);
     }
 }

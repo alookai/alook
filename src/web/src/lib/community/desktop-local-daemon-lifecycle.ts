@@ -17,7 +17,7 @@ export type LocalBootStage =
   | { kind: "reconnect_required"; machineId?: string; reason: "missing_launch_record" | "auth_rejected" }
   | { kind: "incompatible_shell" }
   | { kind: "discovery_unknown"; reason: string }
-  | { kind: "error"; message: string; offline: boolean }
+  | { kind: "error"; message: string; offline: boolean; reason?: string }
 
 function isNonBlockingLocalBootStage(stage: LocalBootStage): boolean {
   return stage.kind === "connected" || stage.kind === "no_local_needed" || stage.kind === "reconnect_required" || stage.kind === "incompatible_shell"
@@ -27,8 +27,13 @@ export function makeOfflineBootErrorStage(): LocalBootStage {
   return { kind: "error", message: OFFLINE_BOOT_ERROR_MESSAGE, offline: true }
 }
 
-export function makeGenericBootErrorStage(): LocalBootStage {
-  return { kind: "error", message: GENERIC_BOOT_ERROR_MESSAGE, offline: false }
+export function makeGenericBootErrorStage(reason?: string): LocalBootStage {
+  return {
+    kind: "error",
+    message: GENERIC_BOOT_ERROR_MESSAGE,
+    offline: false,
+    ...(reason ? { reason } : {}),
+  }
 }
 
 export interface DesktopRuntimeBootStateProjection {
