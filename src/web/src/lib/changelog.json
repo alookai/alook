@@ -1,5 +1,17 @@
 [
   {
+    "version": "v0.1.124",
+    "date": "2026-12-26",
+    "summary": "Desktop Runtime Resilience, Windows Startup Fix, Native Dashboards & Mobile Polish",
+    "highlights": [
+      "**Desktop Managed Runtime & Windows Startup Fix**: Hardened managed Node runtime downloads with 30s idle read timeouts, safe HTTP Range/If-Range resume, and granular stage telemetry; replaced Windows PowerShell PATH probing with instant Win32 Registry lookup and degraded fallback to prevent first-launch setup stalls.",
+      "**Native Dashboards & Owner SDK**: Added native Dashboard Alook Pages (backend, CLI, prompt discovery, single-renderer public share, and responsive drawer layout), scaffolded `@alook/sdk` with Owner `aac_*` read/write scopes, and migrated community Web REST domains onto the unified client.",
+      "**Mobile Touch Targets, Themes & Appearance Polish**: Converged horizontal tabs and core primitives onto 44px mobile touch targets, kept server theme portals stable across theme switches, fixed Light/Dark view-transition ripple CSSOM with Home-logo OS auto-switch, simplified Personal Appearance settings, and made Inbox native notification dismissal optimistic.",
+      "**Media Edge Delivery, Reply Folding & Reliability**: Added signed global edge `/media/v1/*` delivery with MP4 faststart and poster-first video cards, expanded intermediate reply folding across rich attachments and threads, hardened PDF/ZIP PII scanning and managed-slot QuickJS staging, added 200k+100k memory reminders, and synced latest Qwen/GLM/DeepSeek model pricing."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.124"
+  },
+  {
     "version": "v0.1.123",
     "date": "2026-12-26",
     "summary": "Bot Side Chats, Personal Themes & Complete Workbench Cleanup",

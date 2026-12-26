@@ -91,7 +91,9 @@ describe("model pricing", () => {
       ["grok-4.7", "opencode", [2, 6, 0.5, 2]],
       ["deepseek-v4-pro-0813", undefined, [1.32, 3.96, 0.044, 1.32]],
       ["qwen4-max", undefined, [1.5, 4.5, 0.15, 1.875]],
+      ["qwen3.8-omni-flash", "opencode", [0.15, 0.47, 0.016, 0.15]],
       ["qwen3.7-max", "opencode", [2.5, 7.5, 0.25, 3.125]],
+      ["qwen3.6-plus", "opencode", [0.5, 3, 0.05, 0.625]],
       ["kimi-k3.2-flash", "opencode", [0.3, 1.2, 0.006, 0.3]],
       ["kimi-k2.7-code", "opencode", [0.95, 4, 0.19, 0.95]],
       ["kimi-k2.7-code-highspeed", "opencode", [1.9, 8, 0.38, 1.9]],
@@ -99,17 +101,26 @@ describe("model pricing", () => {
       ["MiniMax-M4", undefined, [0.8, 3.1, 0.05, 0.8]],
       ["MiniMax-M4-Highspeed", undefined, [1.6, 6.2, 0.1, 1.6]],
       ["glm-5.4", undefined, [1.4, 4.4, 0.26, 1.4]],
+      ["glm-4.7-flash", "opencode", [0, 0, 0, 0]],
+      ["glm-4.6", "opencode", [0.6, 2.2, 0.11, 0.6]],
+      ["deepseek-v4-flash-0731", "opencode", [0.3, 1.2, 0.006, 0.3]],
     ]);
     expectCanonical([
       ["kimi-k2-6", "opencode", "kimi-k2.6"],
       ["openrouter/google/gemini-3.5-flash", "opencode", "gemini-3.5-flash"],
       ["deepseek-v4.1-flash-1214", undefined, "deepseek-v4.1-flash"],
+      ["deepseek-v4-flash-0731", undefined, "deepseek-v4.1-flash"],
+      ["openrouter/deepseek/deepseek-v4-flash-0731", "opencode", "deepseek-v4.1-flash"],
       ["deepseek-flash", undefined, "deepseek-v4.1-flash"],
+      ["openrouter/qwen/qwen3.8-omni-flash", "opencode", "qwen3.8-omni-flash"],
       ["openrouter/qwen/qwen3.7-max", "opencode", "qwen3.7-max"],
       ["qwen3.7-max-preview", "opencode", "qwen3.7-max"],
       ["qwen3.7-max-2026-06-08", "opencode", "qwen3.7-max"],
+      ["openrouter/qwen/qwen3.6-plus", "opencode", "qwen3.6-plus"],
       ["openrouter/qwen/qwen3.8-max-0902", "opencode", "qwen3.8-max"],
       ["openrouter/z-ai/glm-5.3-flashx-legal", "opencode", "glm-5.3-flashx"],
+      ["openrouter/z-ai/glm-4.7-flash", "opencode", "glm-4.7-flash"],
+      ["openrouter/z-ai/glm-4.6", "opencode", "glm-4.6"],
       ["k3.2-flash", undefined, "kimi-k3.2-flash"],
       ["moonshotai/kimi-k3.2-flash", "opencode", "kimi-k3.2-flash"],
       ["gpt-5.6", "codex", "gpt-5.6-sol"],
@@ -290,6 +301,37 @@ describe("model pricing", () => {
     // 1M * $3 + 0.5M * $15 + 1M * $0.30 + 0.2M * $3.75 = 3 + 7.5 + 0.3 + 0.75 = $11.55
     expect(estimate!.usd).toBeCloseTo(11.55, 6);
     expect(estimate!.cacheSplitKnown).toBe(true);
+  });
+
+  it("prices free glm-4.7-flash as $0.00 and qwen3.8-omni-flash with implicit cache read and mirrored write", () => {
+    const freeEstimate = estimateBreakdownCostUsd({
+      backendId: "opencode",
+      model: "openrouter/z-ai/glm-4.7-flash",
+      metrics: {
+        input: 1_000_000,
+        output: 500_000,
+        cache: 250_000,
+      },
+    });
+    expect(freeEstimate).not.toBeNull();
+    expect(freeEstimate!.usd).toBe(0);
+    expect(freeEstimate!.cacheSplitKnown).toBe(true);
+
+    const omniEstimate = estimateBreakdownCostUsd({
+      backendId: "opencode",
+      model: "openrouter/qwen/qwen3.8-omni-flash",
+      metrics: {
+        input: 1_000_000,
+        output: 1_000_000,
+        cache: 1_500_000,
+        cacheRead: 1_000_000,
+        cacheWrite: 500_000,
+      },
+    });
+    expect(omniEstimate).not.toBeNull();
+    // 1M * $0.15 + 1M * $0.47 + 1M * $0.016 + 0.5M * $0.15 = 0.15 + 0.47 + 0.016 + 0.075 = $0.711
+    expect(omniEstimate!.usd).toBeCloseTo(0.711, 6);
+    expect(omniEstimate!.cacheSplitKnown).toBe(true);
   });
 
   it("falls back conservatively to cacheRead rate when legacy breakdown omits cache split", () => {

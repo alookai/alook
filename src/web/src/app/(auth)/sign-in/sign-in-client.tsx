@@ -12,25 +12,15 @@ import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTurnstile } from "@/hooks/use-turnstile"
 import { signIn, signUp, authClient } from "@/lib/auth-client"
-import {
-  normalizeLoginMethod,
-  rememberLastLoginMethod,
-  type LoginMethod,
-} from "@/lib/last-login-method"
+import { normalizeLoginMethod, rememberLastLoginMethod, type LoginMethod } from "@/lib/last-login-method"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
 import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldSeparator,
-} from "@/components/ui/field"
+import { Field, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
+import { LazySignInOtpField, preloadSignInOtpField, SignInEmailField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
 import { SignInTermsNotice } from "./sign-in-terms"
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
@@ -693,7 +683,15 @@ function SignInForm({
                   ) : null}
 
                 <div className="relative">
-                  <Button variant="outline" size="lg" type="button" aria-describedby={isEmailLastUsed ? "last-used-email-badge" : undefined} className="h-11 w-full justify-start px-4 text-sm font-medium" disabled={!hydrated} onClick={() => switchMethodsStep("email")}>
+                  <Button
+                    variant="outline" size="lg" type="button" disabled={!hydrated}
+                    aria-describedby={isEmailLastUsed ? "last-used-email-badge" : undefined}
+                    className="h-11 w-full justify-start px-4 text-sm font-medium"
+                    onClick={() => {
+                      if (isProd) preloadSignInOtpField()
+                      switchMethodsStep("email")
+                    }}
+                  >
                     <span className="flex items-center gap-2"><span className="grid h-9 w-6 place-items-center"><Mail className="size-4" aria-hidden /></span>Continue with email</span>
                   </Button>
                   {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
@@ -736,7 +734,10 @@ function SignInForm({
                       <SignInEmailField
                         email={email}
                         error={isProd ? emailFeedback : emailError}
-                        onFocus={() => { if (turnstileEnabled) setEmailTurnstileActivated(true) }}
+                        onFocus={() => {
+                          if (isProd) preloadSignInOtpField()
+                          if (turnstileEnabled) setEmailTurnstileActivated(true)
+                        }}
                         onChange={(event) => {
                           const nextValue = event.target.value
                           setEmail(nextValue)
@@ -821,7 +822,7 @@ function SignInForm({
                     <strong className="font-medium text-foreground">{email}</strong>
                   </p>
                 </div>
-                <SignInOtpField
+                <LazySignInOtpField
                   code={code}
                   error={otpError}
                   loading={loading || isTransitioning}
