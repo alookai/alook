@@ -380,6 +380,7 @@ export function useComposerController(
   )
   const editor = useEditor({
     immediatelyRender: false,
+    injectCSS: false,
     editable: active,
     extensions,
     editorProps,

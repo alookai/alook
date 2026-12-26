@@ -256,6 +256,7 @@ export function useAlookDocEditor({
 
   const editor = useEditor({
     immediatelyRender: false,
+    injectCSS: false,
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4, 5, 6] },

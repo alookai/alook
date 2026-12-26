@@ -1,9 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { useIsRestoring, type QueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { IsRestoringProvider, QueryClientProvider, useIsRestoring, type QueryClient } from "@tanstack/react-query"
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools"
-import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client"
+import { useCoalescedQueryPersist } from "@/hooks/use-coalesced-query-persist"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { createQueryClient } from "@/lib/query-client"
 import { isAbortError } from "@/lib/errors"
@@ -52,6 +52,10 @@ registerAccountCacheResetHook(clearKnownLoadedImageSources)
 registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
 registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
+
+const COMMUNITY_DEHYDRATE_OPTIONS = {
+  shouldDehydrateQuery: shouldDehydrateCommunityQuery,
+} as const
 
 function createRestoreGate() {
   let release!: () => void
@@ -142,6 +146,65 @@ function ScopedQueryProvider({
   const [restore] = useState(() => createCommunityRestorePersister(persister, userId))
   const active = useSelector(communityDb.runtime.lifecycle, (state) => state.active)
   const router = useRouter()
+  const settleRestoredAccount = async (input: CommunityRestoredCollections, warmPreviews: boolean) => {
+    try {
+      if (!communityDb.runtime.lifecycle.get().active) {
+        queryClient.clear()
+        return
+      }
+      await restoreCommunityCollections(communityDb, input)
+      communityDb.captureRestoredCollections(input)
+      const profiles = communityDb.runtime.ws.get()
+      if (profiles.profileViewerId !== userId) communityDb.runtime.ws.actions.activateProfileAccount(userId)
+      if (warmPreviews && userId && communityDb.runtime.lifecycle.get().active) {
+        const generation = communityDb.runtime.lifecycle.get().generation
+        const isCurrent = () => {
+          const state = communityDb.runtime.lifecycle.get()
+          return state.active && state.generation === generation
+        }
+        try {
+          await cacheTransaction("readonly", async (store) => {
+            await Promise.all([
+              warmHtmlPreviewMemoryHeights(queryClient, userId, { store, isCurrent }),
+              warmGenUiMemorySources(queryClient, userId, { store, isCurrent }),
+              warmVideoMemoryDimensions(communityDb, userId, { store, isCurrent }),
+            ])
+          }, { timeoutMs: IDB_RESTORE_TIMEOUT_MS })
+        } catch {}
+      }
+    } finally {
+      discardCommunityRestoreReplacements(communityDb)
+      restoreGate.release()
+    }
+    try {
+      await communityDb.preload()
+      restoreConversationDisplayWindows(communityDb, input)
+    } catch (error: unknown) {
+      if (!isAbortError(error)) console.error("Community collection preload failed", error)
+    }
+  }
+  const { isRestoring, flush: flushCoalescedPersist, stop: stopCoalescedPersist } = useCoalescedQueryPersist({
+    queryClient,
+    persister: restore.persister,
+    maxAge: PERSIST_MAX_AGE_MS,
+    buster: PERSIST_BUSTER,
+    dehydrateOptions: COMMUNITY_DEHYDRATE_OPTIONS,
+    coalesceMs: persister.dehydrateCoalesceMs ?? 0,
+    onSuccess: async () => {
+      const input = restore.takeCollections()
+      let current = false
+      try {
+        current = await persister.isCurrent()
+      } catch {
+        current = false
+      }
+      await settleRestoredAccount(current ? input : {}, current)
+    },
+    onError: async () => {
+      restore.takeCollections()
+      await settleRestoredAccount({}, false)
+    },
+  })
   useLayoutEffect(() => {
     bindAccountLocalStorageOwner(userId)
     communityDb.bindAuthentication(sessionViewer, persister.retireAccount, persister.retireChannels, persister.retireAuxiliaryScopes, persister.captureAuxiliaryReadEpoch)
@@ -155,7 +218,10 @@ function ScopedQueryProvider({
   }, [communityDb, queryClient, session.data?.user.id, session.error, session.isPending])
   useLayoutEffect(() => {
     const unregisterOwner = registerBusinessSchemaOwner(async invalidatePersisted => {
-      if (!invalidatePersisted) persister.stopPersisting()
+      if (!invalidatePersisted) {
+        stopCoalescedPersist()
+        persister.stopPersisting()
+      }
       restoreGate.release()
       retireCommunityAccount(communityDb, { clearLocalStorage: false, clearAttachmentSessions: invalidatePersisted })
       if (invalidatePersisted) await communityDb.retireDisk()
@@ -167,7 +233,7 @@ function ScopedQueryProvider({
       unregisterProbe()
       unregisterOwner()
     }
-  }, [communityDb, persister, restoreGate])
+  }, [communityDb, persister, restoreGate, stopCoalescedPersist])
   const identityRetired = useRef(false)
   const identityChanged = isRejectedSession(session.error) || !session.isPending && !session.error && session.data?.user.id !== userId
   useEffect(() => {
@@ -210,75 +276,32 @@ function ScopedQueryProvider({
     })
     window.location.reload()
   }, [communityDb, sessionViewer, userId])
-  usePersistedAccountLifecycle(persister, onRetired)
+  const lifecyclePersister = useMemo(() => ({
+    isCurrent: persister.isCurrent,
+    getRetirementStatus: persister.getRetirementStatus,
+    flushPendingPersist: () => {
+      const pendingDehydrate = flushCoalescedPersist()
+      const pendingWrite = persister.flushPendingPersist?.()
+      if (!pendingDehydrate) return pendingWrite ?? Promise.resolve()
+      return Promise.all([pendingDehydrate, pendingWrite]).then(() => undefined)
+    },
+  }), [flushCoalescedPersist, persister])
+  usePersistedAccountLifecycle(lifecyclePersister, onRetired)
   const hydrated = useHydratedClient()
   const showDevtools = process.env.NODE_ENV !== "production" && hydrated && new URLSearchParams(window.location.search).get("query-devtools") === "1"
-  const settleRestoredAccount = async (input: CommunityRestoredCollections, warmPreviews: boolean) => {
-    try {
-      if (!communityDb.runtime.lifecycle.get().active) { queryClient.clear(); return }
-      await restoreCommunityCollections(communityDb, input)
-      communityDb.captureRestoredCollections(input)
-      const profiles = communityDb.runtime.ws.get()
-      if (profiles.profileViewerId !== userId) communityDb.runtime.ws.actions.activateProfileAccount(userId)
-      if (warmPreviews && userId && communityDb.runtime.lifecycle.get().active) {
-        const generation = communityDb.runtime.lifecycle.get().generation
-        const isCurrent = () => {
-          const state = communityDb.runtime.lifecycle.get()
-          return state.active && state.generation === generation
-        }
-        try {
-          await cacheTransaction("readonly", async (store) => {
-            await Promise.all([
-              warmHtmlPreviewMemoryHeights(queryClient, userId, { store, isCurrent }),
-              warmGenUiMemorySources(queryClient, userId, { store, isCurrent }),
-              warmVideoMemoryDimensions(communityDb, userId, { store, isCurrent }),
-            ])
-          }, { timeoutMs: IDB_RESTORE_TIMEOUT_MS })
-        } catch {}
-      }
-    } finally {
-      discardCommunityRestoreReplacements(communityDb)
-      restoreGate.release()
-    }
-    try {
-      await communityDb.preload()
-      restoreConversationDisplayWindows(communityDb, input)
-    } catch (error: unknown) {
-      if (!isAbortError(error)) console.error("Community collection preload failed", error)
-    }
-  }
 
   return (
-    <PersistQueryClientProvider
-      client={queryClient}
-      onSuccess={async () => {
-        const input = restore.takeCollections()
-        let current = false
-        try {
-          current = await persister.isCurrent()
-        } catch {
-          current = false
-        }
-        await settleRestoredAccount(current ? input : {}, current)
-      }}
-      onError={async () => { restore.takeCollections(); await settleRestoredAccount({}, false) }}
-      persistOptions={{
-        persister: restore.persister,
-        maxAge: PERSIST_MAX_AGE_MS,
-        buster: PERSIST_BUSTER,
-        dehydrateOptions: {
-          shouldDehydrateQuery: shouldDehydrateCommunityQuery,
-        },
-      }}
-    >
-      {active && !identityChanged ? <CommunityDbRuntime
-        onRestoreComplete={restoreGate.release}
-        queryClient={queryClient}
-        registry={communityDb}
-      >
-        {children}
-        {showDevtools ? <ReactQueryDevtools initialIsOpen={false} /> : null}
-      </CommunityDbRuntime> : null}
-    </PersistQueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <IsRestoringProvider value={isRestoring}>
+        {active && !identityChanged ? <CommunityDbRuntime
+          onRestoreComplete={restoreGate.release}
+          queryClient={queryClient}
+          registry={communityDb}
+        >
+          {children}
+          {showDevtools ? <ReactQueryDevtools initialIsOpen={false} /> : null}
+        </CommunityDbRuntime> : null}
+      </IsRestoringProvider>
+    </QueryClientProvider>
   )
 }

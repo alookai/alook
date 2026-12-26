@@ -22,10 +22,12 @@ function ensureMicrotaskNotifyScheduler(): void {
  * safe (no module-scoped client shared across requests), and gives tests a
  * fresh client per render.
  *
- * `gcTime` matches the persister's `maxAge` so TanStack doesn't garbage-collect
- * inactive queries before the persister has a chance to write them out — the
- * TanStack docs are explicit that `gcTime >= maxAge` or restore returns empty
- * caches for anything the user hasn't touched in the current session.
+ * Default `gcTime` is `Infinity` so TanStack Query never schedules/clears 24h
+ * `setTimeout` GC timers whenever views unmount/remount across channel switches,
+ * while still satisfying TanStack's `gcTime >= maxAge` requirement for persistence.
+ * Persisted cache retention remains bounded by `PERSIST_MAX_AGE_MS` in the
+ * persister `maxAge` and staleness checks, and queries that intentionally opt into
+ * bounded retention override `gcTime` explicitly.
  */
 export function createQueryClient(): QueryClient {
   ensureMicrotaskNotifyScheduler()
@@ -33,7 +35,7 @@ export function createQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 5_000,
-        gcTime: typeof window === "undefined" ? Infinity : PERSIST_MAX_AGE_MS,
+        gcTime: Infinity,
         refetchOnWindowFocus: false,
         retry: 1,
       },
