@@ -947,6 +947,8 @@ describe("OpenArtifactSheet", () => {
     await waitFor(() => expect(screen.getByText("$145K")).toBeTruthy())
     expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
     expect(screen.getByTestId(tid.openArtifactShareTrigger)).toBeTruthy()
+    const sheetHeader = document.querySelector("header")!
+    expect(sheetHeader.parentElement).toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18")
     okView.unmount()
 
     const badView = renderCommunity(

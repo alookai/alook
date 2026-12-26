@@ -166,7 +166,9 @@ export function formatDashboardValue(value: CellValue | undefined, col?: Partial
   } catch {
     out = n.toFixed(maxFrac);
   }
-  return col?.unit ? `${out}${col.unit}` : out;
+  if (!col?.unit) return out;
+  const sep = /^[\s%°'"′″‰℃℉]/.test(col.unit) ? "" : "\u00A0";
+  return `${out}${sep}${col.unit}`;
 }
 
 export function getDashboardFilterOptions(datasets: Record<string, DashboardDataset>, field: string): string[] {

@@ -110,13 +110,25 @@ function DocExcerptPreview({ title, excerpt }: { title: string; excerpt: string 
   )
 }
 
-function DashboardCardPreview({ title, excerpt }: { title: string; excerpt?: string }) {
-  const kpis = parseDashboardCardExcerpt(excerpt)
+type DashboardCardKpi = ReturnType<typeof parseDashboardCardExcerpt>[number]
+
+function DashboardCardPreview({
+  title,
+  excerpt,
+  kpis,
+}: {
+  title: string
+  excerpt?: string
+  kpis: readonly DashboardCardKpi[]
+}) {
   if (!kpis.length) return <DocExcerptPreview title={title} excerpt={excerpt ?? "Dashboard"} />
   return (
     <span
       data-dashboard-preview="true"
-      className={cn("relative z-1 flex size-full flex-col justify-center overflow-hidden p-2 text-left text-foreground", tn.grid)}
+      className={cn(
+        "relative z-1 flex min-h-full w-full flex-col justify-center p-2 text-left text-foreground",
+        tn.grid,
+      )}
     >
       <span className={cn("grid gap-2", kpis.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
         {kpis.map((kpi, idx) => {
@@ -125,10 +137,16 @@ function DashboardCardPreview({ title, excerpt }: { title: string; excerpt?: str
             : kpi.positive === false ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground"
           const Icon = kpi.deltaDirection === "up" ? TrendingUp : kpi.deltaDirection === "down" ? TrendingDown : MinusIcon
           return (
-            <span key={`${kpi.label}-${idx}`} className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2">
-              <span className="truncate font-mono text-xs leading-tight text-muted-foreground">{kpi.label}</span>
-              <span className="flex items-baseline justify-between gap-1.5">
-                <span className="truncate font-mono text-sm font-bold leading-none tracking-tight tabular-nums text-foreground">
+            <span
+              key={`${kpi.label}-${idx}`}
+              className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2 py-2"
+            >
+              <span className="truncate font-mono text-xs leading-snug text-muted-foreground">{kpi.label}</span>
+              <span className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-1">
+                <span className={cn(
+                  "min-w-0 max-w-full truncate font-mono text-sm font-bold leading-snug",
+                  "tracking-tight tabular-nums text-foreground",
+                )}>
                   {kpi.formattedValue}
                 </span>
                 {kpi.deltaText ? (
@@ -169,6 +187,7 @@ export function OpenArtifactCard({
   const isDoc = typeInfo.kind === "docs"
   const isSlides = typeInfo.kind === "slides"
   const isDashboard = typeInfo.kind === "dashboard"
+  const dashboardKpis = isDashboard ? parseDashboardCardExcerpt(page.excerpt) : []
   const isNativeMarkdown = isDoc || isSlides
   const coverUrl = isDoc || isDashboard ? null : buildPageCoverUrl(page.id, sourceMessageId)
   const preconnectOrigin = isNativeMarkdown || isDashboard ? null : resolvePageHostPreconnectOrigin()
@@ -229,9 +248,9 @@ export function OpenArtifactCard({
     >
       <span className={styles.surface}>
         <span className={styles.viewportWrap} aria-hidden="true">
-          <span className={styles.viewport}>
+          <span className={cn(styles.viewport, dashboardKpis.length > 0 && styles.viewportDashboard)}>
             {isDashboard ? (
-              <DashboardCardPreview title={page.title} excerpt={page.excerpt} />
+              <DashboardCardPreview title={page.title} excerpt={page.excerpt} kpis={dashboardKpis} />
             ) : isNativeMarkdown ? (
               page.excerpt ? (
                 <DocExcerptPreview title={page.title} excerpt={page.excerpt} />

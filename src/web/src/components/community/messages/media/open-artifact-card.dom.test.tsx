@@ -249,11 +249,17 @@ describe("OpenArtifactCard", () => {
     expect(kpiBtn.getAttribute("data-page-type")).toBe("dashboard")
     expect(kpiBtn.getAttribute("data-has-cover")).toBe("false")
     expect(kpiBtn.querySelector("img")).toBeNull()
-    expect(kpiBtn.querySelector('[data-dashboard-preview="true"]')).not.toBeNull()
+    const kpiPreview = kpiBtn.querySelector('[data-dashboard-preview="true"]')!
+    expect(kpiPreview).not.toBeNull()
+    expect(kpiPreview.parentElement?.className).toMatch(/viewportDashboard/)
+    const valueRow = screen.getByText("$225K").parentElement!
+    expect(valueRow).toHaveClass("flex-wrap", "items-baseline", "justify-between")
     expect(kpiBtn.textContent).toMatch(/\$225K.*\+17\.0%.*Dashboard|Dashboard.*\$225K.*\+17\.0%/)
     const fallbackBtn = screen.getByTestId(tid.openArtifactCard("pg_dash_fallback"))
     expect(fallbackBtn.querySelector("img")).toBeNull()
-    expect(fallbackBtn.querySelector(`[data-testid="${tid.docCardExcerpt}"]`)).not.toBeNull()
+    const fallbackExcerpt = fallbackBtn.querySelector(`[data-testid="${tid.docCardExcerpt}"]`)!
+    expect(fallbackExcerpt).not.toBeNull()
+    expect(fallbackExcerpt.parentElement?.className).not.toMatch(/viewportDashboard/)
     expect(fallbackBtn.textContent).toContain("Plain description without KPI pairs.")
     fireEvent.pointerDown(kpiBtn)
     expect(onPrefetch).toHaveBeenCalledTimes(1)
