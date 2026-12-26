@@ -1,5 +1,7 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
+import { useRef } from "react"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 
 import { useCommunityCommandMutation, type CommunityCommandArgs } from "../use-community-command-mutation"
 import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
@@ -50,7 +52,7 @@ export type CreateChannelResult = { channel: CommunityChannelResource }
 async function persistTreeChange<T>(
   origin: ReturnType<typeof useCommunityMutationOrigin>,
   queryClient: ReturnType<typeof useQueryClient>,
-  args: CommunityCommandArgs<{ serverId: string }>,
+  args: CommunityCommandArgs<{ serverId: string | null; parentChannelId?: string | null }>,
   optimistic: (registry: NonNullable<typeof origin.registry>) => void,
   persist: (proof: CommunityFreshQueryProof, options: ReturnType<typeof communityRequestOptions>) => Promise<T>,
 ): Promise<T> {
@@ -62,8 +64,24 @@ async function persistTreeChange<T>(
   await registry!.preload()
   origin.assert(original)
   await Promise.all([
-    queryClient.cancelQueries({ queryKey: communityKeys.server(serverId), exact: true, predicate: (query) => args.resources.includes(query) }),
-    queryClient.cancelQueries({ queryKey: communityKeys.channelRefDirectory(), exact: true, predicate: (query) => args.resources.includes(query) }),
+    ...(serverId !== null
+      ? [queryClient.cancelQueries({
+          queryKey: communityKeys.server(serverId),
+          exact: true,
+          predicate: (query) => args.resources.includes(query),
+        })]
+      : args.parentChannelId
+        ? [queryClient.cancelQueries({
+            queryKey: communityKeys.threads(args.parentChannelId),
+            exact: true,
+            predicate: (query) => args.resources.includes(query),
+          })]
+        : []),
+    queryClient.cancelQueries({
+      queryKey: communityKeys.channelRefDirectory(),
+      exact: true,
+      predicate: (query) => args.resources.includes(query),
+    }),
   ])
   origin.assert(original)
   const token = beginCommunityCommandRevision(queryClient, original)
@@ -78,11 +96,19 @@ async function persistTreeChange<T>(
   return result
 }
 
-function settleTree(origin: ReturnType<typeof useCommunityMutationOrigin>, queryClient: ReturnType<typeof useQueryClient>, args: CommunityCommandArgs<{ serverId: string | null }>, error: unknown) {
+function settleTree(
+  origin: ReturnType<typeof useCommunityMutationOrigin>,
+  queryClient: ReturnType<typeof useQueryClient>,
+  args: CommunityCommandArgs<{ serverId: string | null; parentChannelId?: string | null }>,
+  error: unknown,
+) {
   if (isAbortError(error) || !origin.registry?.runtime.lifecycle.get().active) return
   if (args.serverId) {
     void queryClient.invalidateQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) })
     invalidateChannelRefDirectory(queryClient, args)
+  } else if (args.parentChannelId) {
+    void queryClient.invalidateQueries({ queryKey: communityKeys.threads(args.parentChannelId), exact: true })
+    void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
   }
 }
 
@@ -235,20 +261,37 @@ export function useRenameChannel() {
   })
 }
 
-export type DeleteChannelArgs = { serverId: string; channelId: string }
+export type DeleteChannelArgs = { serverId: string | null; channelId: string; parentChannelId?: string | null }
 
 export function useDeleteChannel() {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
+  const settledTokens = useRef(new WeakSet<object>())
+  const settleOnce = (args: CommunityCommandArgs<DeleteChannelArgs>, error: unknown) => {
+    if (settledTokens.current.has(args.original)) return
+    settledTokens.current.add(args.original)
+    settleTree(origin, queryClient, args, error)
+  }
   return useCommunityCommandMutation<void, Error, DeleteChannelArgs>(origin, {
     scope: { id: "community-tree-commands" },
     mutationFn: (args) => persistTreeChange(origin, queryClient, args, (db) => {
       if (db.collections.channels.has(args.channelId)) db.collections.channels.delete(args.channelId)
     }, async (proof, options) => {
-      await apiFetch(`/api/community/channels/${args.channelId}`, { method: "DELETE", ...options })
+      await measureAnalyticsOperation(
+        "channel.delete",
+        () => apiFetch(`/api/community/channels/${args.channelId}`, { method: "DELETE", ...options }),
+        { surface: args.serverId === null ? "dm_sidechat" : "server_channel" },
+      )
       origin.assert(proof.token)
-      await completeCommunityPublication(origin.registry!, () => retireCommunityChannelReading(origin.registry!, args.channelId, { reason: "resource-deleted", serverId: args.serverId }))
+      await completeCommunityPublication(
+        origin.registry!,
+        () => retireCommunityChannelReading(origin.registry!, args.channelId, {
+          reason: "resource-deleted",
+          serverId: args.serverId,
+        }),
+      )
+      if (args.serverId === null && args.parentChannelId) settleOnce(args, null)
     }),
-    onSettled: (_data, error, args) => settleTree(origin, queryClient, args, error),
+    onSettled: (_data, error, args) => settleOnce(args, error),
   })
 }
 

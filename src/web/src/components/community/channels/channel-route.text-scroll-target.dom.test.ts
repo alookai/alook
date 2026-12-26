@@ -319,6 +319,7 @@ vi.mock("@/stores/community/ws", async (importOriginal) => ({ ...await importOri
     selector({ userStatuses: new Map() }),
 }))
 vi.mock("@/hooks/community/mutations", () => ({
+  useDeleteChannel: () => ({ mutateAsync: vi.fn(async () => {}) }),
   useRenameChannel: () => ({ mutateAsync: vi.fn(async () => {}) }),
   useSendMessage: () => ({ mutateAsync: vi.fn() }),
   useToggleReactionApi: () => vi.fn(),

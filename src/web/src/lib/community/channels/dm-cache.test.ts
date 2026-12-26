@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
-import { dmSummaryFromInbox, findCachedActiveDmId } from "./dm-cache"
+import {
+  closeDesktopSlotTab,
+  dmSummaryFromInbox,
+  exitDeletedBotChatTarget,
+  findCachedActiveDmId,
+} from "./dm-cache"
 
 it("projects a provisional Inbox peer without claiming canonical presence", () => {
   expect(dmSummaryFromInbox({ channelId: "dm-new", otherUserId: "peer", otherUserName: "New peer", otherUserDiscriminator: "2222", otherUserAvatar: "N", lastMessageAt: "2026-08-24T05:00:00.000Z" })).toEqual({ id: "dm-new", userId: "peer", name: "New peer", discriminator: "2222", avatar: "N", status: "offline", preview: "", activityAt: "2026-08-24T05:00:00.000Z", unread: false })
@@ -108,5 +113,60 @@ describe("findCachedActiveDmId", () => {
 
     owner.registry.cleanup()
     expect(findCachedActiveDmId(owner.client, "peer-active")).toBeNull()
+  })
+})
+
+describe("closeDesktopSlotTab and exitDeletedBotChatTarget", () => {
+  it("handles valid, malformed, and missing slot/actions inputs safely", () => {
+    const closeTab = vi.fn()
+    const closeActiveTab = vi.fn()
+
+    expect(closeDesktopSlotTab('["u1","tab-1"]', { closeTab, closeActiveTab })).toBe(true)
+    expect(closeTab).toHaveBeenCalledExactlyOnceWith("tab-1", { force: true })
+    expect(closeActiveTab).not.toHaveBeenCalled()
+
+    expect(closeDesktopSlotTab("{bad-json", { closeTab, closeActiveTab })).toBe(true)
+    expect(closeActiveTab).toHaveBeenCalledExactlyOnceWith({ force: true })
+
+    expect(closeDesktopSlotTab(null, null)).toBe(false)
+    expect(closeDesktopSlotTab('["u1","tab-1"]', null)).toBe(false)
+  })
+
+  it("skips navigation when tab is no longer owned or liveActiveDmId moved, and falls back when tabActions is absent", () => {
+    const onFallbackNavigate = vi.fn()
+    const closeTab = vi.fn()
+    const closeActiveTab = vi.fn()
+
+    exitDeletedBotChatTarget({
+      channelId: "chat-1",
+      focusedDesktop: true,
+      startingPath: null,
+      startingSlot: '["u1","tab-1"]',
+      tabActions: { closeTab, closeActiveTab, ownsTab: () => false },
+      onFallbackNavigate,
+    })
+    expect(closeTab).not.toHaveBeenCalled()
+    expect(onFallbackNavigate).not.toHaveBeenCalled()
+
+    exitDeletedBotChatTarget({
+      channelId: "chat-1",
+      focusedDesktop: false,
+      startingPath: null,
+      startingSlot: null,
+      tabActions: null,
+      liveActiveDmId: "dm-parent",
+      onFallbackNavigate,
+    })
+    expect(onFallbackNavigate).not.toHaveBeenCalled()
+
+    exitDeletedBotChatTarget({
+      channelId: "chat-1",
+      focusedDesktop: true,
+      startingPath: null,
+      startingSlot: '["u1","tab-1"]',
+      tabActions: null,
+      onFallbackNavigate,
+    })
+    expect(onFallbackNavigate).toHaveBeenCalledOnce()
   })
 })

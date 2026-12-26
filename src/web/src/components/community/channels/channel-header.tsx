@@ -33,6 +33,7 @@ import { ServerIcon } from "@/components/community/server-icon"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import { tid } from "@/lib/community/testids"
+import { DELETE_BOT_CHAT_DIALOG_COPY } from "@/lib/community/channels/dm-cache"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "./message-header"
 import { useConversationActivity } from "@/contexts/view-activity"
 
@@ -79,7 +80,8 @@ export type ChannelNotifLevel = typeof USE_SERVER_DEFAULT | NotifLevel
 export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
-  onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
+  onRename, onLeave, showLeave, onDissolve, onDelete, deleteLabel, deleteTitle, deleteDescription, deleteTestId,
+  leaveDescription, leaveDisabledReason,
   leadingIcon, badge, secondaryTopic, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
   titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false, isReadOnly = false,
 }: {
@@ -101,6 +103,11 @@ export function ChannelHeader({
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
   onDissolve?: () => void | Promise<void>
+  onDelete?: () => void | Promise<void>
+  deleteLabel?: string
+  deleteTitle?: string
+  deleteDescription?: string
+  deleteTestId?: string
   leaveDescription?: string
   leaveDisabledReason?: string
   leadingIcon?: ReactNode
@@ -200,12 +207,12 @@ export function ChannelHeader({
             } : {})}
             data-slot="channel-header-topic"
             title={topicLabel}
-            className={`min-w-0 max-w-full text-sm font-normal text-muted-foreground${topicInteractive
+            className={`flex min-w-0 max-w-full items-center text-sm font-normal text-muted-foreground${topicInteractive
               ? " relative rounded px-1 py-0.5 -my-0.5 transition-colors hover:bg-accent hover:text-foreground"
                 + " focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 + " max-sm:after:absolute max-sm:after:-inset-y-2.5 max-sm:after:inset-x-0"
               : ""}`}
-          ><span className="block truncate">{topicLabel}</span></TopicTag>
+          ><span className="min-w-0 truncate">{topicLabel}</span></TopicTag>
         </span>
       ) : (
         <span
@@ -269,6 +276,11 @@ export function ChannelHeader({
         onLeave={onLeave}
         showLeave={showLeave}
         onDissolve={onDissolve}
+        onDelete={onDelete}
+        deleteLabel={deleteLabel}
+        deleteTitle={deleteTitle}
+        deleteDescription={deleteDescription}
+        deleteTestId={deleteTestId}
         leaveDescription={leaveDescription}
         leaveDisabledReason={leaveDisabledReason}
       />
@@ -285,7 +297,9 @@ export function ChannelHeader({
 }
 
 function ChannelOverflowMenu({
-  channel, kind, rightPanel, onToggle, showThreads, showPinned, onMobileRename, mobileRenameLabel, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
+  channel, kind, rightPanel, onToggle, showThreads, showPinned, onMobileRename, mobileRenameLabel,
+  onLeave, showLeave, onDissolve, onDelete, deleteLabel, deleteTitle, deleteDescription, deleteTestId,
+  leaveDescription, leaveDisabledReason,
 }: {
   channel: string
   kind: EntityKind
@@ -298,10 +312,15 @@ function ChannelOverflowMenu({
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
   onDissolve?: () => void | Promise<void>
+  onDelete?: () => void | Promise<void>
+  deleteLabel?: string
+  deleteTitle?: string
+  deleteDescription?: string
+  deleteTestId?: string
   leaveDescription?: string
   leaveDisabledReason?: string
 }) {
-  const [confirmTarget, setConfirmTarget] = useAtom(useCreateAtom<{ channel: string; mode: "leave" | "dissolve" } | null>(null))
+  const [confirmTarget, setConfirmTarget] = useAtom(useCreateAtom<{ channel: string; mode: "leave" | "dissolve" | "delete" } | null>(null))
   const [leaving, setLeaving] = useState(false)
   const leavingRef = useRef(false)
   const active = useConversationActivity()
@@ -310,13 +329,15 @@ function ChannelOverflowMenu({
   const confirmMode = confirmTarget?.mode ?? "leave"
   const hasLeaveAction = Boolean(onLeave) || Boolean(showLeave)
   const hasDissolveAction = Boolean(onDissolve)
-  const hasDesktopItems = showThreads || showPinned || hasLeaveAction || hasDissolveAction || Boolean(leaveDisabledReason)
+  const hasDeleteAction = Boolean(onDelete)
+  const hasDesktopItems = showThreads || showPinned || hasLeaveAction || hasDissolveAction
+    || hasDeleteAction || Boolean(leaveDisabledReason)
   const showMenu = hasDesktopItems || Boolean(onMobileRename)
   const activeInside = (rightPanel === "threads" && showThreads) || (rightPanel === "pinned" && showPinned)
   useEffect(() => { setConfirmTarget(null) }, [active, channel, setConfirmTarget])
 
   const confirmAction = async () => {
-    const fn = confirmMode === "dissolve" ? onDissolve : onLeave
+    const fn = confirmMode === "dissolve" ? onDissolve : confirmMode === "delete" ? onDelete : onLeave
     if (!active || !fn || leavingRef.current) return
     leavingRef.current = true
     setLeaving(true)
@@ -382,7 +403,8 @@ function ChannelOverflowMenu({
               <span className="flex-1">{mobileRenameLabel ?? "Rename"}</span>
             </DropdownMenuItem>
           )}
-          {(hasLeaveAction || hasDissolveAction || leaveDisabledReason) && (showThreads || showPinned || onMobileRename) && (
+          {(hasLeaveAction || hasDissolveAction || hasDeleteAction || leaveDisabledReason)
+            && (showThreads || showPinned || onMobileRename) && (
             <DropdownMenuSeparator className={!(showThreads || showPinned) ? "sm:hidden" : undefined} />
           )}
           {hasLeaveAction && !leaveDisabledReason && (
@@ -408,28 +430,60 @@ function ChannelOverflowMenu({
               <span className="flex-1">Dissolve group</span>
             </DropdownMenuItem>
           )}
+          {hasDeleteAction && (
+            <DropdownMenuItem
+              variant="destructive"
+              data-testid={deleteTestId}
+              onClick={() => setConfirmTarget({ channel, mode: "delete" })}
+            >
+              <Trash2 className="size-4" />
+              <span className="flex-1">{deleteLabel ?? "Delete"}</span>
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>}
-      {confirmOpen && (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => { if (!open && !leaving) setConfirmTarget(null) }}
-          title={confirmMode === "dissolve" ? `Dissolve ${channel}?` : `Leave /${channel}?`}
-          description={
-            confirmMode === "dissolve"
-              ? "This permanently deletes the group chat, all messages, and attachments for every member. This action cannot be undone."
-              : leaveDescription ?? (kind === "thread"
-                ? "You'll stop receiving notifications for new replies."
-                : "You'll lose access until you're added back.")
-          }
-          confirmLabel={confirmMode === "dissolve" ? "Dissolve Group" : "Leave"}
-          loadingLabel={confirmMode === "dissolve" ? "Dissolving…" : "Leaving…"}
-          loading={leaving}
-          confirmDisabled={confirmMode === "dissolve" ? !onDissolve : !onLeave}
-          confirmVariant="destructive"
-          onConfirm={() => { void confirmAction() }}
-        />
-      )}
+      {confirmOpen && (() => {
+        const copy = confirmMode === "dissolve"
+          ? {
+              title: `Dissolve ${channel}?`,
+              description: "This permanently deletes the group chat, all messages, and attachments"
+                + " for every member. This action cannot be undone.",
+              confirmLabel: "Dissolve Group",
+              loadingLabel: "Dissolving…",
+              disabled: !onDissolve,
+            }
+          : confirmMode === "delete"
+            ? {
+                title: deleteTitle ?? `Delete ${channel}?`,
+                description: deleteDescription ?? DELETE_BOT_CHAT_DIALOG_COPY.description,
+                confirmLabel: deleteLabel ?? "Delete",
+                loadingLabel: "Deleting…",
+                disabled: !onDelete,
+              }
+            : {
+                title: `Leave /${channel}?`,
+                description: leaveDescription ?? (kind === "thread"
+                  ? "You'll stop receiving notifications for new replies."
+                  : "You'll lose access until you're added back."),
+                confirmLabel: "Leave",
+                loadingLabel: "Leaving…",
+                disabled: !onLeave,
+              }
+        return (
+          <ConfirmDialog
+            open
+            onOpenChange={(open) => { if (!open && !leaving) setConfirmTarget(null) }}
+            title={copy.title}
+            description={copy.description}
+            confirmLabel={copy.confirmLabel}
+            loadingLabel={copy.loadingLabel}
+            loading={leaving}
+            confirmDisabled={copy.disabled}
+            confirmVariant="destructive"
+            onConfirm={() => { void confirmAction() }}
+          />
+        )
+      })()}
     </>
   )
 }

@@ -8,6 +8,8 @@ import { ConversationActivityContext } from "@/contexts/view-activity"
 import { act, fireEvent, renderHook } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
+import { tid } from "@/lib/community/testids"
 import { ThreadChannelSurface } from "./thread-channel-surface"
 import { ChannelHeader, ChannelHeaderSkeleton } from "./channel-header"
 import { CommunityPanel } from "../shell/community-panel"
@@ -25,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   breakpoint: "desktop" as "desktop" | "mobile",
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
   apiFetch: vi.fn(),
+  deleteChannel: vi.fn(),
   renameChannel: vi.fn(),
   toastApiError: vi.fn(),
   toggleReaction: vi.fn(),
@@ -48,6 +51,7 @@ vi.mock("@/hooks/community/use-channel-message-feed", () => ({
   useChannelMessageFeed: vi.fn(),
 }))
 vi.mock("@/hooks/community/mutations", () => ({
+  useDeleteChannel: () => ({ mutateAsync: mocks.deleteChannel }),
   useRenameChannel: () => ({ mutateAsync: mocks.renameChannel }),
   useToggleReactionApi: () => mocks.toggleReaction,
 }))
@@ -226,6 +230,7 @@ describe("ThreadChannelSurface ownership", () => {
     mockedUseClaimThreadOpenerReadHandoff.mockReset()
     mockedUseChannelMessageFeed.mockReturnValue(feed())
     mocks.apiFetch.mockResolvedValue({})
+    mocks.deleteChannel.mockReset().mockResolvedValue(undefined)
     mocks.renameChannel.mockReset().mockResolvedValue({})
   })
 
@@ -649,4 +654,136 @@ it("keeps thread headers free of personal pin buttons", async () => {
   const view = render(renderSurface({ parentIsForum: true }))
   expect(view.queryByTestId("community-thread-header-pin-toggle")).toBeNull()
   view.unmount()
+})
+
+describe("ThreadChannelSurface DM chat header delete", () => {
+  beforeEach(() => {
+    mocks.breakpoint = "desktop"
+    mockedUseChannelMessageFeed.mockReturnValue(feed())
+    mocks.deleteChannel.mockReset().mockResolvedValue(undefined)
+  })
+
+  it("omits onDelete for regular server threads and wires Delete chat for DM child chats", async () => {
+    const onNavigateParent = vi.fn()
+    const regularView = render(renderSurface({ onNavigateParent }))
+    expect(mockedChannelHeader.mock.calls.at(-1)![0].onDelete).toBeUndefined()
+    regularView.unmount()
+
+    const dmView = render(renderSurface({
+      channelId: "chat_1",
+      serverId: null,
+      serverParam: null,
+      parentChannelId: "dm_1",
+      isDmSidechat: true,
+      sidechatPeer: { userId: "bot_1", name: "Evan You", avatar: "EY", presence: "online" },
+      onNavigateParent,
+    }))
+    const headerProps = mockedChannelHeader.mock.calls.at(-1)![0]
+    expect(headerProps).toMatchObject({
+      deleteLabel: "Delete chat",
+      deleteTitle: "Delete chat?",
+      deleteTestId: tid.dmBotSidechatHeaderDelete,
+    })
+    await act(async () => { await headerProps.onDelete?.() })
+    expect(mocks.deleteChannel).toHaveBeenCalledWith({ serverId: null, channelId: "chat_1", parentChannelId: "dm_1" })
+    expect(consumeVoluntaryGroupDmExit("chat_1")).toBe(true)
+    expect(onNavigateParent).toHaveBeenCalledOnce()
+    dmView.unmount()
+  })
+
+  it("closes active focused desktop tab on DM chat delete and rolls back voluntary exit flag on failure", async () => {
+    const closeActiveTab = vi.fn()
+    const onNavigateParent = vi.fn()
+    const err = new Error("delete failed")
+    mocks.deleteChannel.mockRejectedValueOnce(err)
+    const view = render(
+      React.createElement(DesktopTabsActionsContext, { value: { closeActiveTab } as never },
+        React.createElement(DesktopSlotContext, { value: JSON.stringify(["viewer_1", "tab_1"]) },
+          renderSurface({
+            channelId: "chat_2",
+            serverId: null,
+            serverParam: null,
+            parentChannelId: "dm_1",
+            isDmSidechat: true,
+            sidechatPeer: { userId: "bot_1", name: "Evan You", avatar: "EY", presence: "online" },
+            onNavigateParent,
+          }),
+        ),
+      ),
+    )
+
+    const onDelete = mockedChannelHeader.mock.calls.at(-1)![0].onDelete!
+    await expect(onDelete()).rejects.toBe(err)
+    expect(consumeVoluntaryGroupDmExit("chat_2")).toBe(false)
+    expect(mocks.toastApiError).toHaveBeenCalledWith(err, "Failed to delete chat")
+    expect(closeActiveTab).not.toHaveBeenCalled()
+
+    await act(async () => { await onDelete() })
+    expect(consumeVoluntaryGroupDmExit("chat_2")).toBe(true)
+    expect(closeActiveTab).toHaveBeenCalledWith({ force: true })
+    expect(onNavigateParent).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("uses idempotent closeTab by slot id and skips double close when DmRoute already closed the tab mid-delete", async () => {
+    const closeTab = vi.fn()
+    const closeActiveTab = vi.fn()
+    const onNavigateParent = vi.fn()
+    let tabOwned = true
+    const ownsTab = vi.fn(() => tabOwned)
+    let resolveDelete!: () => void
+    mocks.deleteChannel.mockImplementation(() => new Promise<void>((res) => { resolveDelete = res }))
+    const bridge = { closeTab, closeActiveTab, ownsTab } as never
+    const view = render(
+      React.createElement(DesktopTabsActionsContext, { value: bridge },
+        React.createElement(DesktopSlotContext, { value: JSON.stringify(["viewer_1", "tab_chat"]) },
+          renderSurface({
+            channelId: "chat_3",
+            serverId: null,
+            serverParam: null,
+            parentChannelId: "dm_1",
+            isDmSidechat: true,
+            sidechatPeer: { userId: "bot_1", name: "Evan You", avatar: "EY", presence: "online" },
+            onNavigateParent,
+          }),
+        ),
+      ),
+    )
+
+    const onDelete = mockedChannelHeader.mock.calls.at(-1)![0].onDelete!
+    let pending!: Promise<void>
+    act(() => { pending = onDelete() })
+    // Simulate WS / DmRoute closing tab_chat before mutateAsync resolves.
+    tabOwned = false
+    await act(async () => {
+      resolveDelete()
+      await pending
+    })
+    expect(closeTab).not.toHaveBeenCalled()
+    expect(closeActiveTab).not.toHaveBeenCalled()
+    expect(onNavigateParent).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
+
+    // When tab_chat is still owned on resolve, closeTab targets tab_chat specifically (never closeActiveTab).
+    tabOwned = true
+    act(() => { pending = onDelete() })
+    await act(async () => {
+      resolveDelete()
+      await pending
+    })
+    expect(closeTab).toHaveBeenCalledExactlyOnceWith("tab_chat", { force: true })
+    expect(closeActiveTab).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
+
+    // If the surface unmounts mid-flight (DmRoute exited before resolve), skip navigation cleanly.
+    act(() => { pending = onDelete() })
+    view.unmount()
+    await act(async () => {
+      resolveDelete()
+      await pending
+    })
+    expect(closeTab).toHaveBeenCalledTimes(1)
+    expect(onNavigateParent).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
+  })
 })

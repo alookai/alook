@@ -38,6 +38,7 @@ vi.mock("@/hooks/community/use-channel-message-feed", async original => {
 })
 vi.mock("@/hooks/community/use-channel-panels", () => ({ usePins: () => ({pins: [], isLoading: false}), useThreads: () => ({threads: [], isLoading: false}) }))
 vi.mock("@/hooks/community/mutations", () => ({
+  useDeleteChannel: () => ({ mutateAsync: vi.fn(async () => {}) }),
   useRenameChannel: () => ({ mutateAsync: vi.fn(async () => {}) }),
   usePinThread: () => ({ mutate: vi.fn() }),
   useSendMessage: () => ({mutateAsync: vi.fn()}), useSetChannelNotif: () => ({mutate: vi.fn()}),

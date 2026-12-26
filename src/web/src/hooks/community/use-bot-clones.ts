@@ -19,13 +19,38 @@ const EMPTY_BOT_CLONES: readonly BotCloneSummary[] = Object.freeze([])
 
 const absentRuntimeStore = createStore({
   botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+  channelAccessScopes: new Map<string, { revoked?: boolean }>(),
 })
+
+export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
+
+function filterLiveBotClones(
+  clones: readonly BotCloneSummary[],
+  scopes: ReadonlyMap<string, { revoked?: boolean }>,
+): readonly BotCloneSummary[] {
+  if (clones.length === 0 || scopes.size === 0) return clones
+  const hasRevoked = clones.some(
+    (task) => !isSyntheticCloneId(task.id) && Boolean(scopes.get(task.id)?.revoked),
+  )
+  return hasRevoked
+    ? clones.filter((task) => isSyntheticCloneId(task.id) || !scopes.get(task.id)?.revoked)
+    : clones
+}
+
+function sameCloneList(a: readonly BotCloneSummary[], b: readonly BotCloneSummary[]): boolean {
+  return a === b || (a.length === b.length && a.every((task, index) => task === b[index]))
+}
 
 export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
   const registry = useOptionalCommunityDbRegistry()
   return useSelector(
     botId ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore,
-    (state) => (botId ? (state.botRuntimeById.get(botId)?.clones ?? EMPTY_BOT_CLONES) : EMPTY_BOT_CLONES),
+    (state) => {
+      if (!botId) return EMPTY_BOT_CLONES
+      const clones = state.botRuntimeById.get(botId)?.clones
+      return clones?.length ? filterLiveBotClones(clones, state.channelAccessScopes) : EMPTY_BOT_CLONES
+    },
+    { compare: sameCloneList },
   )
 }
 

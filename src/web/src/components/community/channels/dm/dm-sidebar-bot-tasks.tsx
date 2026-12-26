@@ -1,8 +1,20 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useRef, useState, type ReactElement } from "react"
 import type { BotCloneSummary } from "@alook/shared"
+import { Trash2 } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
+import { OpenInNewTabMenuItem, useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
+import { isSyntheticCloneId } from "@/hooks/community/use-bot-clones"
+import { DELETE_BOT_CHAT_DIALOG_COPY } from "@/lib/community/channels/dm-cache"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import {
   formatSessionModelLabel,
   resolveKnownRuntimeLogoProvider,
@@ -15,9 +27,52 @@ import styles from "./dm-sidebar-bot-tasks.module.css"
 
 const DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT = 5
 
-export const isNavigableSidechatId = (id: string) => id.trim().length > 0 && !/^c_[0-9a-f]{16}$/.test(id)
+export const isNavigableSidechatId = (id: string) => id.trim().length > 0 && !isSyntheticCloneId(id)
 
 export type BotSidechatRowItem = BotCloneSummary & { unread?: boolean; historical?: boolean }
+
+function SidechatRowWithMenu({
+  taskId, canOpenInTab, onRequestDelete, children,
+}: {
+  taskId: string
+  canOpenInTab: boolean
+  onRequestDelete?: (taskId: string) => void
+  children: ReactElement
+}) {
+  const [menuActivated, setMenuActivated] = useState(false)
+  const activateMenu = useCallback(() => { if (!menuActivated) setMenuActivated(true) }, [menuActivated])
+  if (!canOpenInTab && !onRequestDelete) return children
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        onPointerEnter={activateMenu}
+        onFocusCapture={activateMenu}
+        onContextMenuCapture={activateMenu}
+        onPointerDownCapture={activateMenu}
+        onTouchStartCapture={activateMenu}
+        onKeyDownCapture={activateMenu}
+        render={<div className="flex w-full min-w-0" />}
+      >
+        {children}
+      </ContextMenuTrigger>
+      {menuActivated && (
+        <ContextMenuContent className="w-44">
+          <OpenInNewTabMenuItem href={dmHref(taskId)} />
+          {onRequestDelete && (
+            <ContextMenuItem
+              variant="destructive"
+              data-testid={tid.dmBotSidechatDelete(taskId)}
+              onClick={() => onRequestDelete(taskId)}
+            >
+              <Trash2 className="size-4" />
+              <span>{DELETE_BOT_CHAT_DIALOG_COPY.label}</span>
+            </ContextMenuItem>
+          )}
+        </ContextMenuContent>
+      )}
+    </ContextMenu>
+  )
+}
 
 export function DmSidebarBotTasksFolder({
   botId,
@@ -28,6 +83,8 @@ export function DmSidebarBotTasksFolder({
   fallbackModelLabel = null,
   activeSidechatId = null,
   onOpenSidechat,
+  onDeleteSidechat,
+  onDeleteDialogOpenChange,
   testIds,
   className,
 }: {
@@ -39,6 +96,8 @@ export function DmSidebarBotTasksFolder({
   fallbackModelLabel?: string | null
   activeSidechatId?: string | null
   onOpenSidechat?: (channelId: string) => void
+  onDeleteSidechat?: (channelId: string) => void | Promise<void>
+  onDeleteDialogOpenChange?: (open: boolean) => void
   testIds?: {
     folder: string
     row: (taskId: string) => string
@@ -47,7 +106,46 @@ export function DmSidebarBotTasksFolder({
   className?: string
 }) {
   const [showAll, setShowAll] = useState(defaultShowAll)
-  if (!expanded || tasks.length === 0) return null
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const deletingRef = useRef(false)
+  const canOpenInTab = Boolean(useOptionalDesktopTabActions()?.openInTab)
+  const setDeleteTarget = useCallback((nextId: string | null) => {
+    setConfirmDeleteId(nextId)
+    onDeleteDialogOpenChange?.(nextId !== null)
+  }, [onDeleteDialogOpenChange])
+  const showFolderList = expanded && tasks.length > 0
+  if (!showFolderList && !confirmDeleteId) return null
+
+  const confirmDelete = async () => {
+    if (!confirmDeleteId || !onDeleteSidechat || deletingRef.current) return
+    deletingRef.current = true
+    setDeleting(true)
+    try {
+      await onDeleteSidechat(confirmDeleteId)
+      setDeleteTarget(null)
+    } catch {
+      // Caller surfaces toastApiError; keep dialog open so user can retry or cancel.
+    } finally {
+      deletingRef.current = false
+      setDeleting(false)
+    }
+  }
+
+  const deleteDialog = confirmDeleteId ? (
+    <ConfirmDialog
+      open
+      onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(null) }}
+      title={DELETE_BOT_CHAT_DIALOG_COPY.title}
+      description={DELETE_BOT_CHAT_DIALOG_COPY.description}
+      confirmLabel={DELETE_BOT_CHAT_DIALOG_COPY.label}
+      loadingLabel="Deleting…"
+      loading={deleting}
+      confirmDisabled={!onDeleteSidechat}
+      confirmVariant="destructive"
+      onConfirm={() => { void confirmDelete() }}
+    />
+  ) : null
 
   const folderId = testIds?.folder ?? tid.dmBotTasksFolder(botId)
   const hasOverflow = tasks.length > DM_SIDEBAR_BOT_TASKS_DEFAULT_LIMIT
@@ -60,14 +158,16 @@ export function DmSidebarBotTasksFolder({
   const parentDisplayModel = formatSessionModelLabel(fallbackModelProvider, fallbackModelLabel)
 
   return (
-    <div
-      id={folderId}
-      data-slot="dm-bot-tasks-folder"
-      data-testid={folderId}
-      role="region"
-      aria-label="Chats"
-      className={cn(styles.folder, className)}
-    >
+    <>
+      {showFolderList ? (
+        <div
+          id={folderId}
+          data-slot="dm-bot-tasks-folder"
+          data-testid={folderId}
+          role="region"
+          aria-label="Chats"
+          className={cn(styles.folder, className)}
+        >
       <ul data-slot="dm-bot-tasks-list" className={styles.list}>
         {visibleTasks.map((task) => {
           const working = task.status === "working"
@@ -82,63 +182,74 @@ export function DmSidebarBotTasksFolder({
             || (parentDisplayModel && displayModelLabel && displayModelLabel !== parentDisplayModel),
           )
           const RowTag = interactive ? "button" : "div"
-          return (
-            <li key={task.id} className="flex min-w-0">
-              <RowTag
-                {...(interactive ? {
-                  type: "button" as const, "aria-current": isActive ? ("page" as const) : undefined,
-                  onClick: () => onOpenSidechat!(task.id),
-                } : {})}
-                data-slot="dm-bot-tasks-row" data-task-status={task.status} data-active={isActive ? "true" : undefined}
-                data-testid={testIds ? testIds.row(task.id) : tid.dmBotTasksRow(task.id)}
-                title={`${working ? "Working" : "Idle"} — ${task.purpose}`}
-                className={cn(
-                  styles.row, "w-full min-w-0 border-0 bg-transparent text-left text-inherit",
-                  interactive && cn(
-                    styles.rowHover,
-                    "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
-                    "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
-                  ),
-                  isActive && cn(styles.rowActive, "bg-sidebar-accent text-foreground"),
-                )}
-              >
-                <span aria-hidden="true" className={styles.indicator}>
-                  {working ? <BotTaskSpinner /> : <span data-slot="dm-bot-task-idle-dot" className={styles.idleDot} />}
-                </span>
-                <span className="sr-only">{working ? "Working:" : "Idle:"}</span>
-                <span className={styles.body}>
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span
-                      data-slot="dm-bot-tasks-purpose"
-                      className={cn(
-                        styles.purpose, "flex-1",
-                        isActive || showUnread
-                          ? "font-medium text-foreground"
-                          : cn("font-normal", working ? styles.purposeWorking : styles.purposeIdle),
-                      )}
-                    >{task.purpose}</span>
-                    {showUnread && (
-                      <span data-slot="dm-bot-sidechat-unread" aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
+          const rowEl = (
+            <RowTag
+              {...(interactive ? {
+                type: "button" as const, "aria-current": isActive ? ("page" as const) : undefined,
+                onClick: () => onOpenSidechat!(task.id),
+              } : {})}
+              data-slot="dm-bot-tasks-row" data-task-status={task.status} data-active={isActive ? "true" : undefined}
+              data-testid={testIds ? testIds.row(task.id) : tid.dmBotTasksRow(task.id)}
+              title={`${working ? "Working" : "Idle"} — ${task.purpose}`}
+              className={cn(
+                styles.row, "w-full min-w-0 border-0 bg-transparent text-left text-inherit",
+                interactive && cn(
+                  styles.rowHover,
+                  "cursor-pointer transition-colors duration-150 motion-reduce:transition-none",
+                  "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
+                ),
+                isActive && cn(styles.rowActive, "bg-sidebar-accent text-foreground"),
+              )}
+            >
+              <span aria-hidden="true" className={styles.indicator}>
+                {working ? <BotTaskSpinner /> : <span data-slot="dm-bot-task-idle-dot" className={styles.idleDot} />}
+              </span>
+              <span className="sr-only">{working ? "Working:" : "Idle:"}</span>
+              <span className={styles.body}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    data-slot="dm-bot-tasks-purpose"
+                    className={cn(
+                      styles.purpose, "flex-1",
+                      isActive || showUnread
+                        ? "font-medium text-foreground"
+                        : cn("font-normal", working ? styles.purposeWorking : styles.purposeIdle),
                     )}
-                  </span>
-                  {(modelProvider || displayModelLabel) && (
-                    <span
-                      data-slot="dm-bot-task-meta" data-cross-model={isCrossModel ? "true" : undefined} title={modelTitle}
-                      className={cn(styles.meta, isCrossModel && styles.metaCrossModel, !working && styles.metaIdle)}
-                    >
-                      {modelProvider && (
-                        <span data-slot="dm-bot-task-model-icon" data-provider={modelProvider} aria-hidden="true"
-                          className={styles.metaIcon}>
-                          <ProviderLogo provider={modelProvider} className="size-2.75 shrink-0" />
-                        </span>
-                      )}
-                      {displayModelLabel && (
-                        <span data-slot="dm-bot-task-model-label" className={styles.metaLabel}>{displayModelLabel}</span>
-                      )}
-                    </span>
+                  >{task.purpose}</span>
+                  {showUnread && (
+                    <span data-slot="dm-bot-sidechat-unread" aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
                   )}
                 </span>
-              </RowTag>
+                {(modelProvider || displayModelLabel) && (
+                  <span
+                    data-slot="dm-bot-task-meta" data-cross-model={isCrossModel ? "true" : undefined} title={modelTitle}
+                    className={cn(styles.meta, isCrossModel && styles.metaCrossModel, !working && styles.metaIdle)}
+                  >
+                    {modelProvider && (
+                      <span data-slot="dm-bot-task-model-icon" data-provider={modelProvider} aria-hidden="true"
+                        className={styles.metaIcon}>
+                        <ProviderLogo provider={modelProvider} className="size-2.75 shrink-0" />
+                      </span>
+                    )}
+                    {displayModelLabel && (
+                      <span data-slot="dm-bot-task-model-label" className={styles.metaLabel}>{displayModelLabel}</span>
+                    )}
+                  </span>
+                )}
+              </span>
+            </RowTag>
+          )
+          return (
+            <li key={task.id} className="flex min-w-0">
+              {interactive ? (
+                <SidechatRowWithMenu
+                  taskId={task.id}
+                  canOpenInTab={canOpenInTab}
+                  onRequestDelete={onDeleteSidechat ? setDeleteTarget : undefined}
+                >
+                  {rowEl}
+                </SidechatRowWithMenu>
+              ) : rowEl}
             </li>
           )
         })}
@@ -157,6 +268,9 @@ export function DmSidebarBotTasksFolder({
           {showAll ? "Show fewer" : "Show more"}
         </button>
       )}
-    </div>
+        </div>
+      ) : null}
+      {deleteDialog}
+    </>
   )
 }

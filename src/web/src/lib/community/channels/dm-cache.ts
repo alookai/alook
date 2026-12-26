@@ -1,10 +1,74 @@
 import type { QueryClient } from "@tanstack/react-query"
+import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
+import { readCommunityApplicationPathname } from "@/lib/community/navigation/application-location"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import { communityKeys } from "@/lib/query-keys"
 import type { UnreadDm } from "../models/inbox"
 import type { DM } from "../models/people"
+
+export const DELETE_BOT_CHAT_DIALOG_COPY = {
+  label: "Delete chat",
+  title: "Delete chat?",
+  description: "This permanently deletes this chat and its messages. This action cannot be undone.",
+} as const
+
+function parseDesktopSlotTabId(slotId: string | null): string | null {
+  if (!slotId) return null
+  try {
+    const parsed: unknown = JSON.parse(slotId)
+    return Array.isArray(parsed) && typeof parsed[1] === "string" ? parsed[1] : null
+  } catch {
+    return null
+  }
+}
+
+export function closeDesktopSlotTab(
+  slotId: string | null,
+  tabActions: Pick<DesktopTabNavigationBridge, "closeTab" | "closeActiveTab"> | null | undefined,
+): boolean {
+  const tabId = parseDesktopSlotTabId(slotId)
+  if (tabId && tabActions?.closeTab) {
+    tabActions.closeTab(tabId, { force: true })
+    return true
+  }
+  if (tabActions?.closeActiveTab) {
+    tabActions.closeActiveTab({ force: true })
+    return true
+  }
+  return false
+}
+
+export function exitDeletedBotChatTarget({
+  channelId,
+  focusedDesktop,
+  startingPath,
+  startingSlot,
+  tabActions,
+  liveActiveDmId,
+  onFallbackNavigate,
+}: {
+  channelId: string
+  focusedDesktop: boolean
+  startingPath: string | null
+  startingSlot: string | null
+  tabActions: Pick<DesktopTabNavigationBridge, "closeTab" | "closeActiveTab" | "ownsTab"> | null
+  liveActiveDmId?: string | null
+  onFallbackNavigate: () => void
+}): void {
+  if (liveActiveDmId !== undefined && liveActiveDmId !== channelId) return
+  const targetPath = dmHref(channelId)
+  const livePath = readCommunityApplicationPathname()
+  if (startingPath === targetPath && livePath !== null && livePath !== targetPath) return
+  if (focusedDesktop) {
+    const tabId = parseDesktopSlotTabId(startingSlot)
+    if (tabId && tabActions?.ownsTab && !tabActions.ownsTab(tabId, targetPath)) return
+    if (closeDesktopSlotTab(startingSlot, tabActions)) return
+  }
+  onFallbackNavigate()
+}
 
 export function normalizeSidechatTopic(topic: string | null | undefined): string {
   const clean = topic?.trim() || ""

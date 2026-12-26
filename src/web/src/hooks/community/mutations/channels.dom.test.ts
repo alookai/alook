@@ -1,4 +1,5 @@
 import { channelResourceFixture, categoryResourceFixture, serverRailResponseFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { createElement, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -244,6 +245,90 @@ describe("canonical category commands and channel deletion", () => {
     expect(Boolean(registry.collections.attentionScopes.get("c1")?.ordinaryUnread)).toBe(true)
     expect(Boolean(registry.collections.attentionScopes.get("c1")?.ordinaryUnread)).toBe(true)
     expect(registry.collections.channels.has("c1")).toBe(true)
+  })
+  it("deletes a DM child chat with serverId=null, revokes reading scope, settles exactly once, and emits zero-PII analytics", async () => {
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      await seed()
+      await registry.collections.channels.utils.writeInsert([
+        {
+          id: "ch_dm_1", serverId: null, categoryId: null, name: "Chat 1", type: "thread", topic: "", position: 0,
+          parentChannelId: "dm_1", parentMessageId: null, creatorId: "viewer", messageCount: 1, archived: false,
+          muted: false, lastMessageAt: "2026-10-01T00:00:00.000Z", createdAt: "2026-10-01T00:00:00.000Z",
+          tags: [], pending: false,
+        },
+      ])
+      seedCommunityAttentionScope(client, { channelId: "ch_dm_1", serverId: null, parentChannelId: "dm_1", seq: 2 })
+      client.setQueryData(communityKeys.threads("dm_1"), { ids: ["ch_dm_1"] })
+      client.setQueryData(communityKeys.dms(), { ids: ["dm_1"] })
+      const cancel = vi.spyOn(client, "cancelQueries")
+      const invalidate = vi.spyOn(client, "invalidateQueries")
+      api.mockResolvedValueOnce(undefined)
+
+      const rendered = mount(commands.useDeleteChannel)
+      await act(async () => {
+        await rendered.result.current.command.mutateAsync({
+          serverId: null, channelId: "ch_dm_1", parentChannelId: "dm_1",
+        })
+      })
+      expect(cancel).toHaveBeenCalledWith(expect.objectContaining({ queryKey: communityKeys.threads("dm_1"), exact: true }))
+      expect(api).toHaveBeenCalledWith("/api/community/channels/ch_dm_1", expect.objectContaining({ method: "DELETE" }))
+      expect(registry.collections.channels.has("ch_dm_1")).toBe(false)
+      expect(registry.runtime.ws.state.channelAccessScopes.get("ch_dm_1")?.revoked).toBe(true)
+      expect(Boolean(registry.collections.attentionScopes.get("ch_dm_1")?.ordinaryUnread)).toBe(false)
+      const threadCalls = invalidate.mock.calls.filter(
+        ([arg]) => JSON.stringify(arg?.queryKey) === JSON.stringify(communityKeys.threads("dm_1")),
+      )
+      const dmCalls = invalidate.mock.calls.filter(
+        ([arg]) => JSON.stringify(arg?.queryKey) === JSON.stringify(communityKeys.dms()),
+      )
+      expect(threadCalls).toHaveLength(1)
+      expect(dmCalls).toHaveLength(1)
+
+      api.mockResolvedValueOnce(undefined)
+      await act(async () => {
+        await rendered.result.current.command.mutateAsync({ serverId: "s1", channelId: "c1" })
+      })
+      const events = await analytics.flushAndRead()
+      expect(events.map((e) => [e.kind, e.name, e.surface, e.outcome])).toEqual([
+        ["operation", "channel.delete", "dm_sidechat", "ok"],
+        ["operation", "channel.delete", "server_channel", "ok"],
+      ])
+    } finally {
+      analytics.restore()
+    }
+  })
+  it("rolls back DM child chat deletion on failure, settles once, and handles serverId=null without parentChannelId", async () => {
+    await seed()
+    await registry.collections.channels.utils.writeInsert([
+      {
+        id: "ch_dm_2", serverId: null, categoryId: null, name: "Chat 2", type: "thread", topic: "", position: 0,
+        parentChannelId: "dm_1", parentMessageId: null, creatorId: "viewer", messageCount: 0, archived: false,
+        muted: false, lastMessageAt: null, createdAt: "2026-10-01T00:00:00.000Z", tags: [], pending: false,
+      },
+    ])
+    const invalidate = vi.spyOn(client, "invalidateQueries")
+    api.mockRejectedValueOnce(new Error("500"))
+    const rendered = mount(commands.useDeleteChannel)
+    await act(async () => {
+      await expect(rendered.result.current.command.mutateAsync({
+        serverId: null, channelId: "ch_dm_2", parentChannelId: "dm_1",
+      })).rejects.toThrow("500")
+    })
+    expect(registry.collections.channels.has("ch_dm_2")).toBe(true)
+    expect(registry.runtime.ws.state.channelAccessScopes.get("ch_dm_2")?.revoked).toBeFalsy()
+    expect(invalidate.mock.calls.filter(
+      ([arg]) => JSON.stringify(arg?.queryKey) === JSON.stringify(communityKeys.threads("dm_1")),
+    )).toHaveLength(1)
+    expect(invalidate.mock.calls.filter(
+      ([arg]) => JSON.stringify(arg?.queryKey) === JSON.stringify(communityKeys.dms()),
+    )).toHaveLength(1)
+
+    api.mockResolvedValueOnce(undefined)
+    await act(async () => {
+      await rendered.result.current.command.mutateAsync({ serverId: null, channelId: "ch_dm_2" })
+    })
+    expect(registry.collections.channels.has("ch_dm_2")).toBe(false)
   })
   it("removes a category optimistically", async () => {
     await seed(); const held = deferred(), rendered = mount(commands.useDeleteCategory), pending = start(rendered.result.current.command, { serverId: "s1", categoryId: "cat_2" })

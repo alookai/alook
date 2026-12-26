@@ -14,8 +14,10 @@ import { communityKeys } from "@/lib/query-keys"
 import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
 import { DmSidebar } from "./dm-sidebar"
-import { isNavigableSidechatId } from "./dm-sidebar-bot-tasks"
+import { DmSidebarBotTasksFolder, isNavigableSidechatId } from "./dm-sidebar-bot-tasks"
 import { ChannelHeader } from "../channel-header"
+import { DesktopSlotContext, DesktopTabsActionsContext } from "@/contexts/community/desktop-tabs"
+import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { toast } from "sonner"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
@@ -212,5 +214,267 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect((v as { measure: ReturnType<typeof vi.fn> }).measure).toHaveBeenCalledOnce()
     expect((v as { measureElement: ReturnType<typeof vi.fn> }).measureElement).toHaveBeenCalledWith(el)
     el.remove()
+  })
+
+  it("deletes sidebar bot chats via ContextMenu + ConfirmDialog, excludes c_<16hex>, and rolls back exit flag on error", async () => {
+    const onPickDm = vi.fn()
+    const dm = makeDm({ hasSidechats: true })
+    let failDelete = false
+    apiFetchMock.mockImplementation((_url: unknown, init?: { method?: string }) => {
+      if (init?.method === "DELETE") return failDelete ? Promise.reject(new Error("")) : Promise.resolve(undefined)
+      return Promise.resolve(makeThreadsRead("dm-alli", [
+        { id: "ch-live-1", name: "Fix OAuth callback" },
+        { id: "ch-hist-1", name: "Older topic" },
+      ]))
+    })
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    renderCommunity(<DmSidebar dms={[dm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    await act(async () => {
+      await seedProfiles(registry)
+      await registry.collections.channels.utils.writeInsert([
+        makeChannelRow("ch-live-1", "Fix OAuth callback"),
+        makeChannelRow("ch-hist-1", "Older topic"),
+      ])
+      setClones(registry, [
+        makeTask(),
+        makeTask({ id: "c_0123456789abcdef", purpose: "Offline task", status: "idle", model: null }),
+      ])
+    })
+
+    fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
+    await waitFor(() => expect(screen.getByTestId(tid.dmBotTasksRow("ch-hist-1"))).toBeInTheDocument())
+    expect(screen.queryByTestId(tid.dmBotSidechatDelete("ch-hist-1"))).toBeNull()
+
+    // Synthetic c_<16hex> row is non-navigable and has no Delete chat context menu.
+    const synthRow = screen.getByTestId(tid.dmBotTasksRow("c_0123456789abcdef"))
+    fireEvent.pointerEnter(synthRow)
+    fireEvent.contextMenu(synthRow)
+    expect(screen.queryByText("Delete chat")).toBeNull()
+
+    // Open ContextMenu on persisted row -> Cancel closes dialog without DELETE.
+    const histRow = screen.getByTestId(tid.dmBotTasksRow("ch-hist-1"))
+    fireEvent.pointerEnter(histRow)
+    fireEvent.contextMenu(histRow)
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-hist-1")))
+    expect(await screen.findByText("Delete chat?")).toBeVisible()
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByText("Delete chat?")).toBeNull())
+    expect(apiFetchMock).not.toHaveBeenCalledWith("/api/community/channels/ch-hist-1", expect.objectContaining({ method: "DELETE" }))
+
+    // Failed DELETE rolls back voluntary exit flag, surfaces toast, and keeps dialog open for retry.
+    failDelete = true
+    fireEvent.pointerEnter(histRow)
+    fireEvent.contextMenu(histRow)
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-hist-1")))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete chat" }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to delete chat"))
+    expect(consumeVoluntaryGroupDmExit("ch-hist-1")).toBe(false)
+    expect(screen.getByText("Delete chat?")).toBeVisible()
+
+    // Retry succeeds: DELETE called, inactive chat does NOT leak into voluntaryGroupDmExits, dialog closes.
+    failDelete = false
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat" }))
+    await waitFor(() => expect(screen.queryByText("Delete chat?")).toBeNull())
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/ch-hist-1",
+      expect.objectContaining({ method: "DELETE" }),
+    )
+    expect(consumeVoluntaryGroupDmExit("ch-hist-1")).toBe(false)
+  })
+
+  it("keeps ConfirmDialog mounted while deleting the sole sub-chat and handles failure without unmounting", async () => {
+    let resolveDelete!: () => void
+    let rejectDelete!: (err: unknown) => void
+    let pendingDelete = new Promise<void>((res, rej) => {
+      resolveDelete = res
+      rejectDelete = rej
+    })
+    const dm = makeDm({ hasSidechats: false })
+    apiFetchMock.mockImplementation((_url: unknown, init?: { method?: string }) =>
+      init?.method === "DELETE"
+        ? pendingDelete
+        : Promise.resolve(makeThreadsRead("dm-alli", [{ id: "ch-sole-1", name: "Only chat" }])),
+    )
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    renderCommunity(<DmSidebar dms={[dm]} activeDm="dm-alli" onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    await act(async () => {
+      await seedProfiles(registry)
+      ingestDms(registry, { conversations: [dmListRowFixture({
+        id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", status: "online", preview: "",
+      })] })
+      await registry.collections.channels.utils.writeInsert([makeChannelRow("ch-sole-1", "Only chat")])
+    })
+
+    fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
+    const soleRow = await screen.findByTestId(tid.dmBotTasksRow("ch-sole-1"))
+    fireEvent.pointerEnter(soleRow)
+    fireEvent.contextMenu(soleRow)
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-sole-1")))
+    const dialogEl = await screen.findByRole("dialog")
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat" }))
+
+    // Optimistic delete removes the sole row, yet ConfirmDialog keeps the exact same DOM node with Deleting… state.
+    await waitFor(() => expect(screen.queryByTestId(tid.dmBotTasksRow("ch-sole-1"))).toBeNull())
+    expect(screen.getByRole("dialog")).toBe(dialogEl)
+    expect(screen.getByRole("button", { name: "Deleting…" })).toBeDisabled()
+
+    // Rejecting rolls back the row and re-enables confirm cleanly without unmounting/remounting the dialog.
+    await act(async () => { rejectDelete(new Error("")) })
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to delete chat"))
+    expect(screen.getByRole("dialog")).toBe(dialogEl)
+    expect(screen.getByRole("button", { name: "Delete chat" })).toBeEnabled()
+    expect(screen.getByTestId(tid.dmBotTasksRow("ch-sole-1"))).toBeInTheDocument()
+
+    // Retry succeeds and closes dialog cleanly.
+    pendingDelete = new Promise<void>((res) => { resolveDelete = res })
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat" }))
+    await act(async () => { resolveDelete() })
+    await waitFor(() => expect(screen.queryByText("Delete chat?")).toBeNull())
+  })
+
+  it("skips duplicate tab close or parent navigation when WS/DmRoute already exited the active chat mid-delete", async () => {
+    const onPickDm = vi.fn()
+    const closeTab = vi.fn()
+    const closeActiveTab = vi.fn()
+    const openInTab = vi.fn(() => true)
+    let tabOwned = true
+    const ownsTab = vi.fn(() => tabOwned)
+    let resolveDelete: (() => void) | undefined
+    const dm = makeDm({ hasSidechats: true })
+    apiFetchMock.mockImplementation((_url: unknown, init?: { method?: string }) =>
+      init?.method === "DELETE"
+        ? new Promise<void>((res) => { resolveDelete = res })
+        : Promise.resolve(makeThreadsRead("dm-alli", [
+            { id: "ch-race-1", name: "Race chat 1" },
+            { id: "ch-race-2", name: "Race chat 2" },
+          ])),
+    )
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    const bridge = { openInTab, closeTab, closeActiveTab, ownsTab } as never
+    const view = renderCommunity(
+      <DesktopTabsActionsContext.Provider value={bridge}>
+        <DesktopSlotContext.Provider value='["viewer","tab-1"]'>
+          <DmSidebar dms={[dm]} activeDm="ch-race-1" onPickDm={onPickDm} onShowFriends={vi.fn()} />
+        </DesktopSlotContext.Provider>
+      </DesktopTabsActionsContext.Provider>,
+    )
+    await act(async () => {
+      await seedProfiles(registry)
+      ingestDms(registry, { conversations: [dmListRowFixture({
+        id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", status: "online", preview: "",
+      })] })
+      await registry.collections.channels.utils.writeInsert([
+        makeChannelRow("ch-race-1", "Race chat 1"),
+        makeChannelRow("ch-race-2", "Race chat 2"),
+      ])
+    })
+
+    const row1 = await screen.findByTestId(tid.dmBotTasksRow("ch-race-1"))
+    fireEvent.pointerEnter(row1)
+    fireEvent.contextMenu(row1)
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-race-1")))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete chat" }))
+    await waitFor(() => expect(resolveDelete).toBeTypeOf("function"))
+
+    // Simulate DmRoute already closing tab-1 before DELETE resolves.
+    tabOwned = false
+    await act(async () => { resolveDelete?.() })
+    await waitFor(() => expect(screen.queryByText("Delete chat?")).toBeNull())
+    expect(closeTab).not.toHaveBeenCalled()
+    expect(closeActiveTab).not.toHaveBeenCalled()
+    expect(onPickDm).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("ch-race-1")).toBe(true)
+
+    // Non-tab mode: activeDm already moved back to parent DM mid-flight -> no duplicate onPickDm.
+    resolveDelete = undefined
+    view.rerender(<DmSidebar dms={[dm]} activeDm="ch-race-2" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    const row2 = await screen.findByTestId(tid.dmBotTasksRow("ch-race-2"))
+    fireEvent.pointerEnter(row2)
+    fireEvent.contextMenu(row2)
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-race-2")))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete chat" }))
+    await waitFor(() => expect(resolveDelete).toBeTypeOf("function"))
+    view.rerender(<DmSidebar dms={[dm]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    await act(async () => { resolveDelete?.() })
+    await waitFor(() => expect(screen.queryByText("Delete chat?")).toBeNull())
+    expect(onPickDm).not.toHaveBeenCalled()
+    expect(consumeVoluntaryGroupDmExit("ch-race-2")).toBe(true)
+  })
+
+  it("navigates back to parent DM or closes focused tab on active chat delete and hides deleted live chat across heartbeats", async () => {
+    const onPickDm = vi.fn()
+    const closeActiveTab = vi.fn()
+    const openInTab = vi.fn(() => true)
+    const dm = makeDm({ hasSidechats: true })
+    apiFetchMock.mockImplementation((_url: unknown, init?: { method?: string }) =>
+      init?.method === "DELETE"
+        ? Promise.resolve(undefined)
+        : Promise.resolve(makeThreadsRead("dm-alli", [{ id: "ch-live-1", name: "Fix OAuth callback" }])),
+    )
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    const view = renderCommunity(<DmSidebar dms={[dm]} activeDm="ch-live-1" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    await act(async () => {
+      await seedProfiles(registry)
+      ingestDms(registry, { conversations: [dmListRowFixture({
+        id: "dm-alli", userId: "bot-alli", name: "Alli", discriminator: "6011", avatar: "A", status: "online", preview: "",
+      })] })
+      await registry.collections.channels.utils.writeInsert([makeChannelRow("ch-live-1", "Fix OAuth callback")])
+      setClones(registry, [makeTask()])
+    })
+
+    const liveRow = await screen.findByTestId(tid.dmBotTasksRow("ch-live-1"))
+    fireEvent.touchStart(liveRow)
+    fireEvent.contextMenu(liveRow)
+    fireEvent.click(await screen.findByTestId(tid.dmBotSidechatDelete("ch-live-1")))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete chat" }))
+    await waitFor(() => expect(onPickDm).toHaveBeenCalledWith("dm-alli"))
+    expect(consumeVoluntaryGroupDmExit("ch-live-1")).toBe(true)
+    expect(registry.runtime.ws.state.channelAccessScopes.get("ch-live-1")?.revoked).toBe(true)
+
+    // Subsequent agent_status heartbeat still reporting ch-live-1 must keep it hidden.
+    await act(async () => {
+      setClones(registry, [makeTask({ purpose: "Still working heartbeat" })])
+    })
+    view.rerender(<DmSidebar dms={[makeDm()]} activeDm="dm-alli" onPickDm={onPickDm} onShowFriends={vi.fn()} />)
+    expect(screen.queryByTestId(tid.dmBotTasksRow("ch-live-1"))).toBeNull()
+    expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
+
+    // Focused desktop tab: right-click includes Open in new tab, and deleting active chat closes the tab.
+    await act(async () => {
+      await registry.collections.channels.utils.writeInsert([makeChannelRow("ch-live-2", "Second task")])
+      setClones(registry, [makeTask({ id: "ch-live-2", purpose: "Second task" })])
+    })
+    view.rerender(
+      <DesktopTabsActionsContext.Provider value={{ openInTab, closeActiveTab } as never}>
+        <DesktopSlotContext.Provider value='["viewer","tab-1"]'>
+          <DmSidebar dms={[dm]} activeDm="ch-live-2" onPickDm={onPickDm} onShowFriends={vi.fn()} />
+        </DesktopSlotContext.Provider>
+      </DesktopTabsActionsContext.Provider>,
+    )
+    const row2 = await screen.findByTestId(tid.dmBotTasksRow("ch-live-2"))
+    fireEvent.pointerEnter(row2)
+    fireEvent.contextMenu(row2)
+    expect(await screen.findByText("Open in new tab")).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId(tid.dmBotSidechatDelete("ch-live-2")))
+    fireEvent.click(await screen.findByRole("button", { name: "Delete chat" }))
+    await waitFor(() => expect(closeActiveTab).toHaveBeenCalledWith({ force: true }))
+    expect(consumeVoluntaryGroupDmExit("ch-live-2")).toBe(true)
+  })
+
+  it("renders standalone DmSidebarBotTasksFolder cleanly without menu actions", () => {
+    const onOpenSidechat = vi.fn()
+    renderCommunity(
+      <DmSidebarBotTasksFolder
+        botId="bot-alli"
+        tasks={[makeTask()]}
+        expanded
+        onOpenSidechat={onOpenSidechat}
+      />,
+    )
+    const row = screen.getByTestId(tid.dmBotTasksRow("ch-live-1"))
+    fireEvent.contextMenu(row)
+    expect(screen.queryByText("Delete chat")).toBeNull()
+    fireEvent.click(row)
+    expect(onOpenSidechat).toHaveBeenCalledWith("ch-live-1")
   })
 })

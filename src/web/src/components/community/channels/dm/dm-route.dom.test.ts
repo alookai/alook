@@ -11,6 +11,7 @@ import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorS
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ingestDms } from "@/lib/community-db/sync"
 import { CommunityRouteContext, type CommunityNavigationController } from "@/contexts/community/route-frame"
+import { DesktopSlotContext, DesktopTabsActionsContext } from "@/contexts/community/desktop-tabs"
 import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community/mobile-page-back"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 
@@ -425,6 +426,24 @@ describe("DM sidechat & group DM thread mobile swipe-back and backdrop alignment
       act(() => (threadSurfaceProps.last?.onNavigateParent as () => void)())
       expect(navPush).toHaveBeenCalledExactlyOnceWith("/c/me/dm-bot")
       expect(goBackMobile).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("closes only the owning desktop slot tab on denied exit instead of calling closeActiveTab", async () => {
+    const closeTab = vi.fn()
+    const closeActiveTab = vi.fn()
+    mocks.breakpoint = "desktop"
+    mocks.verification = { status: "denied", identityKnown: false, retrying: false, retry: vi.fn(), denialCode: undefined }
+    const view = render(React.createElement(
+      DesktopTabsActionsContext.Provider, { value: { closeTab, closeActiveTab } as never },
+      React.createElement(DesktopSlotContext.Provider, { value: JSON.stringify(["u1", "tab-deleted"]) },
+        React.createElement(DmRoute, { dmId: "th-deleted" })),
+    ))
+    try {
+      await waitFor(() => expect(closeTab).toHaveBeenCalledExactlyOnceWith("tab-deleted", { force: true }))
+      expect(closeActiveTab).not.toHaveBeenCalled()
     } finally {
       view.unmount()
     }

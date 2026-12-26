@@ -191,6 +191,7 @@ vi.mock("@/hooks/community/use-channel-posters", () => ({
 vi.mock("@/hooks/community/mutations", () => ({
   useSendMessage: () => ({ mutateAsync: vi.fn() }),
   useUploadFile: () => ({ mutateAsync: vi.fn() }),
+  useDeleteChannel: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRenameChannel: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSetChannelNotif: () => ({ mutate: vi.fn() }),
   useToggleReactionApi: () => vi.fn(),
