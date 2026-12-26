@@ -83,7 +83,7 @@ export function useDesktopMachinePair({
 
   const runtimeCapability = capability.data ?? (capability.error ? {
     available: false,
-    reason: nativeErrorMessage(capability.error, "Alook couldn't check the local runtime on this computer."),
+    reason: nativeErrorMessage(capability.error, "Alook couldn't check automatic setup on this computer."),
     nodeVersion: null,
   } : null)
   const checkingRuntime = enabled && capability.isPending

@@ -832,7 +832,8 @@ export function useDesktopLocalReconnect({
         if (!capability?.available) {
           return {
             status: "fallback",
-            reason: capability?.reason ?? "Alook's local runtime is unavailable on this computer. Try restarting Alook or reconnect manually.",
+            reason: capability?.reason
+              ?? "Automatic setup isn't available on this computer. Try restarting Alook or reconnect manually.",
           }
         }
 

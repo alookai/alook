@@ -107,7 +107,8 @@ export function BotRemoteMachinesField({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="text-sm font-medium text-foreground">Work on other machines</div>
         <p className="text-xs leading-snug text-muted-foreground">
-          Let this bot run tasks and edit files on your other online machines. Turn off to keep it on this machine only.
+          Let this bot run tasks and edit files on your other online machines. Turn off to keep it on its main machine
+          only.
         </p>
       </div>
       <Switch

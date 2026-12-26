@@ -4,7 +4,7 @@ export function SlugHint({ slug, invalid, changed }: SlugPreview) {
   if (invalid) {
     return (
       <p className="mt-1.5 text-xs text-destructive">
-        Include at least one letter or number (spaces, /, and # alone can&apos;t be saved).
+        Include at least one letter or number (spaces, -, /, and # alone can&apos;t be saved).
       </p>
     )
   }

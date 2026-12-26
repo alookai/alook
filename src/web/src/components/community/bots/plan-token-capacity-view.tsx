@@ -253,8 +253,7 @@ function PlanCapacityNonReadyPanel({ estimates, tones }: { estimates: readonly P
                   {progressPct > 0 && <div className={cn("h-full rounded-full opacity-65", tone.dotBg)} style={{ width: `${progressPct}%` }} />}
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  Collecting data · {formatCollectingPct(est.totalQuotaDeltaPct)} of {MIN_QUOTA_DELTA_PCT}% quota used
-                  so far
+                  Collecting data · {formatCollectingPct(est.totalQuotaDeltaPct)} of {MIN_QUOTA_DELTA_PCT}% usage needed
                 </span>
               </div>
             ) : (
@@ -467,7 +466,8 @@ function PlanCapacityComparisonPanel({
               <span aria-hidden="true">·</span>
               <span>
                 {est.status === "collecting"
-                  ? `Collecting usage (${formatCollectingPct(est.totalQuotaDeltaPct)} / ${MIN_QUOTA_DELTA_PCT}%)`
+                  ? `Collecting data · ${formatCollectingPct(est.totalQuotaDeltaPct)} `
+                    + `of ${MIN_QUOTA_DELTA_PCT}% usage needed`
                   : "Pricing unavailable for the recorded models in this window"}
               </span>
             </div>

@@ -1067,7 +1067,7 @@ describe("machine daemon update UI", () => {
     fireEvent.click(singleView.getByRole("button", { name: "Delete machine" }))
     expect(
       singleView.getByText(
-        'This machine still hosts a bot ("Alli"). Delete it in My Bots first, then you can remove the machine.',
+        'This machine still hosts a bot ("Alli"). Delete it in My Bots first, then you can delete the machine.',
       ),
     ).toBeInTheDocument()
     singleView.unmount()
@@ -1080,7 +1080,7 @@ describe("machine daemon update UI", () => {
     fireEvent.click(multiView.getByRole("button", { name: "Delete machine" }))
     expect(
       multiView.getByText(
-        "This machine still hosts 2 bots (Alli, Evan). Delete them in My Bots first, then you can remove the machine.",
+        "This machine still hosts 2 bots (Alli, Evan). Delete them in My Bots first, then you can delete the machine.",
       ),
     ).toBeInTheDocument()
   })

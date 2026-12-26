@@ -245,7 +245,11 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(window.localStorage.getItem("alook-server-theme-mode-overrides")).toBe(
       JSON.stringify({ "srv-theme-1": "dark" }),
     )
-    expect(screen.getByText(/Viewing Shipmas HQ in Shipmas's full dark theme/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "Viewing Shipmas HQ in Shipmas's full dark theme while keeping your light sidebar and account bar.",
+      ),
+    ).toBeInTheDocument()
 
     await user.click(darkOptIn)
     expect(darkOptIn).toHaveAttribute("aria-checked", "false")

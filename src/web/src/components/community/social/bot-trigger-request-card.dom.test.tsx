@@ -931,4 +931,30 @@ describe("BotTriggerRequestCard", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false")
     expect(screen.queryByText("Connect in Gmail")).toBeNull()
   })
+
+  it("shows below-hint on updateCredentials only when secret inputs are rendered", () => {
+    const slackUpdateReq = requestFixture({
+      requestId: "req-sl-creds",
+      action: "update",
+      provider: "slack",
+      category: "im",
+      targetTriggerId: "wh-sl-1",
+      targetName: "Slack",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+
+    const { rerender } = renderCard(slackUpdateReq, "msg-sl-1", "owner-1")
+    expect(screen.getByText("Update key (you'll enter it below)")).toBeInTheDocument()
+
+    rerender(
+      <BotTriggerRequestCard
+        request={{ ...slackUpdateReq, status: "declined" }}
+        messageId="msg-sl-1"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(screen.getByText("Update key")).toBeInTheDocument()
+    expect(screen.queryByText("Update key (you'll enter it below)")).toBeNull()
+  })
 })

@@ -658,7 +658,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             botsToDelete.length === 1
               ? `a bot ("${botsToDelete[0].name}")`
               : `${botsToDelete.length} bots (${botsToDelete.map((b) => b.name).join(", ")})`
-          }. Delete ${botsToDelete.length === 1 ? "it" : "them"} in My Bots first, then you can remove the machine.`
+          }. Delete ${botsToDelete.length === 1 ? "it" : "them"} in My Bots first, then you can delete the machine.`
           : "Alook on this machine will disconnect right away. "
             + "You'll need to connect it again if you want to use it later."}
         cancelLabel={botsToDelete.length > 0 ? "Close" : "Cancel"}

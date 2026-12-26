@@ -150,7 +150,7 @@ function Harness({
   bots?: readonly ScheduleActor[]
   boundMessage?: ScheduleBoundMessageState
   onOpenSource?: (source: ScheduleOccurrenceItem["event"]["sourceMessage"]) => void
-  onAskBot?: (botId: string, prompt?: string) => void
+  onAskBot?: ((botId: string, prompt?: string) => void) | null
   onOpenBots?: () => void
 }) {
   const [view, setView] = useState<ScheduleViewMode>(initialView)
@@ -168,7 +168,7 @@ function Harness({
       occurrences={makeFixtureOccurrences()}
       boundMessage={boundMessage}
       onOpenSource={onOpenSource}
-      onAskBot={onAskBot}
+      onAskBot={onAskBot ?? undefined}
       onOpenBots={onOpenBots}
     />
   )
@@ -671,5 +671,25 @@ describe("ScheduleWorkspace", () => {
     } finally {
       view.unmount()
     }
+  })
+
+  it("mentions asking the bot below on unavailable messages only when canAskBot is true", async () => {
+    const user = setupUser()
+    const withAction = render(<Harness initialView="agenda" onAskBot={vi.fn()} />)
+    await user.click(withAction.getByTestId(tid.scheduleEvent("sch_2")))
+    expect(
+      withAction.getByText(
+        "This message was deleted or your bot lost access to its channel. "
+          + "Ask your bot below to pick a new chat or cancel this task.",
+      ),
+    ).toBeInTheDocument()
+    withAction.unmount()
+
+    const readOnly = render(<Harness initialView="agenda" onAskBot={null} />)
+    await user.click(readOnly.getByTestId(tid.scheduleEvent("sch_2")))
+    expect(
+      readOnly.getByText("This message was deleted or your bot lost access to its channel."),
+    ).toBeInTheDocument()
+    expect(readOnly.queryByText(/Ask your bot below/i)).toBeNull()
   })
 })

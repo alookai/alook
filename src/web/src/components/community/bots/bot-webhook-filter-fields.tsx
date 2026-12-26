@@ -458,8 +458,8 @@ export function BotWebhookFilterFields({
           </div>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Wakes your bot on the first alert, then skips repeats during the cooldown. Leave blank to group repeats by
-          event type.
+          Wakes your bot on the first alert, then skips repeats during the cooldown. Leave Group by field blank to
+          group repeats by event type.
         </p>
       </div>
     </div>

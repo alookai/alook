@@ -23,12 +23,6 @@ const WEBHOOK_NAMED_PROVIDERS = BOT_WEBHOOK_PROVIDERS.filter(
     BOT_WEBHOOK_PROVIDER_META[provider].category === "webhook" && provider !== "generic",
 )
 
-const EMAIL_PROVIDER_COPY: Partial<Record<BotWebhookProvider, { description: string }>> = {
-  gmail: {
-    description: "Read selected emails, save drafts, and reply with your approval.",
-  },
-}
-
 export function BotTriggerProviderChooser({
   category,
   canGoBack,
@@ -78,7 +72,6 @@ export function BotTriggerProviderChooser({
         <div className="space-y-2">
           {EMAIL_PROVIDERS.map((provider) => {
             const meta = BOT_WEBHOOK_PROVIDER_META[provider]
-            const copy = EMAIL_PROVIDER_COPY[provider]
             return (
               <Button
                 key={provider}
@@ -94,7 +87,7 @@ export function BotTriggerProviderChooser({
                 <span className="min-w-0 flex-1 whitespace-normal">
                   <span className="block text-sm font-medium text-foreground">{meta.label}</span>
                   <span className="block text-xs text-muted-foreground">
-                    {copy?.description ?? meta.shortDescription}
+                    {meta.shortDescription}
                   </span>
                 </span>
               </Button>

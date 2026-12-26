@@ -521,6 +521,7 @@ export function BotTriggerRequestCard({
         request={effectiveRequest}
         showFeishuAppIdRow={!showSecretInputs || !isFeishuFamilyProvider(effectiveRequest.provider)}
         showEmailAccountRow={!showSecretInputs}
+        showSecretInputs={showSecretInputs}
       />
 
       {showSecretInputs ? (

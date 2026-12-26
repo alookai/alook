@@ -53,10 +53,12 @@ export function BotTriggerProposalDetails({
   request,
   showFeishuAppIdRow,
   showEmailAccountRow = false,
+  showSecretInputs = false,
 }: {
   request: BotTriggerRequestPayload
   showFeishuAppIdRow: boolean
   showEmailAccountRow?: boolean
+  showSecretInputs?: boolean
 }) {
   const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
 
@@ -141,7 +143,9 @@ export function BotTriggerProposalDetails({
         label: "Credentials",
         value: meta.category === "email"
           ? "Update Google App Password"
-          : "Update key (you'll enter it below)",
+          : showSecretInputs
+            ? "Update key (you'll enter it below)"
+            : "Update key",
       },
       u.accountEmail !== undefined && { key: "accountEmail", label: "Account", value: u.accountEmail, mono: true },
       u.outboundPolicy !== undefined && { key: "outboundPolicy", label: "Sending", value: formatEmailOutboundPolicyLabel(u.outboundPolicy) },

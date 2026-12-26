@@ -137,10 +137,12 @@ function BoundMessageRendered({ message }: { message: ScheduleBoundMessage }) {
 function BoundMessageSection({
   source,
   boundMessage,
+  canAskBot = false,
   onOpenSource,
 }: {
   source: ScheduleSourceMessageView
   boundMessage?: ScheduleBoundMessageState
+  canAskBot?: boolean
   onOpenSource?: (source: ScheduleSourceMessageView) => void
 }) {
   const unavailable = !source.accessible || boundMessage?.status === "unavailable"
@@ -171,8 +173,10 @@ function BoundMessageSection({
             </span>
             <span className="text-xs leading-relaxed text-muted-foreground">
               {source.unavailableReason
-                ?? "This message was deleted or moved to a chat your bot can no longer reach. "
-                  + "Ask your bot below to pick a new chat or cancel this task."}
+                ?? (canAskBot
+                  ? "This message was deleted or your bot lost access to its channel. "
+                    + "Ask your bot below to pick a new chat or cancel this task."
+                  : "This message was deleted or your bot lost access to its channel.")}
             </span>
           </div>
         </div>
@@ -362,6 +366,7 @@ export function ScheduleDetailSheet({
           <BoundMessageSection
             source={event.sourceMessage}
             boundMessage={boundMessage}
+            canAskBot={canAskBot}
             onOpenSource={onOpenSource}
           />
         </div>

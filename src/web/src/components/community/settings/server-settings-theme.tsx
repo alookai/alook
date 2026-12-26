@@ -408,7 +408,8 @@ export function ServerSettingsPersonalAppearance({
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {darkOptedIn
-                ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your light rail and account bar.`
+                ? `Viewing ${serverName} in ${serverPack.label}'s full dark theme while keeping your `
+                  + "light sidebar and account bar."
                 : `Using your light background with ${serverPack.label}'s accent colors.`}
             </p>
           </div>

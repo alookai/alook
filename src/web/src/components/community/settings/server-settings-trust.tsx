@@ -50,12 +50,12 @@ const DEFAULT_NOTIFICATION_OPTIONS: ReadonlyArray<{
   {
     value: "all",
     label: "All messages",
-    hint: "Notify members and wake bots for every new message unless overridden.",
+    hint: "Notify members and wake bots for every new message.",
   },
   {
     value: "mentions",
     label: "Only @mentions",
-    hint: "Only notify members and wake bots when someone mentions @them or replies, unless overridden.",
+    hint: "Only notify members and wake bots when someone @mentions them or replies.",
   },
 ]
 

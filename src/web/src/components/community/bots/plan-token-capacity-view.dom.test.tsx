@@ -165,7 +165,9 @@ describe("PlanTokenCapacityCard", () => {
     // Toggle Antigravity ON alongside ready agents -> compact collecting footnote below chart
     fireEvent.click(agyBadge)
     expect(agyBadge.getAttribute("aria-pressed")).toBe("true")
-    expect(getByTestId(tid.botPlanCapacityRow("m1:agy")).textContent).toContain("Collecting usage (2.4% / 5%)")
+    expect(getByTestId(tid.botPlanCapacityRow("m1:agy")).textContent).toContain(
+      "Collecting data · 2.4% of 5% usage needed",
+    )
     fireEvent.click(agyBadge)
     expect(agyBadge.getAttribute("aria-pressed")).toBe("false")
 
@@ -396,7 +398,7 @@ describe("PlanTokenCapacityCard", () => {
     expect(getByTestId(tid.botPlanCapacityAgent("m1:cursor")).textContent).toContain("No pricing")
 
     const collectingPanel = within(getByTestId(tid.botPlanCapacityRow("m1:claude")))
-    expect(collectingPanel.getByText("Collecting data · 4.9% of 5% quota used so far")).toBeTruthy()
+    expect(collectingPanel.getByText("Collecting data · 4.9% of 5% usage needed")).toBeTruthy()
 
     fireEvent.click(getByTestId(tid.botPlanCapacityAgent("m1:cursor")))
     fireEvent.click(getByTestId(tid.botPlanCapacityAgent("m1:claude")))
