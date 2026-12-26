@@ -14,7 +14,7 @@ import { isSystemMessageType } from "./message-types"
 const id = z.string().min(1)
 const nullableId = id.nullable()
 export const COMMUNITY_CONVERSATION_ANCHOR_MISSING = "conversation_anchor_missing"
-export const COMMUNITY_INBOX_CONTEXT_HEADER = "x-alook-inbox-context"
+export { COMMUNITY_INBOX_CONTEXT_HEADER } from "./contract"
 const storedArchivedSchema = z.union([z.boolean(), z.literal(0), z.literal(1)]).transform((value) => value === true || value === 1)
 
 export const CommunityServerResourceSchema = z.object({

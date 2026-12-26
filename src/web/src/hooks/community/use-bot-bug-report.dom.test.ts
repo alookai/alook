@@ -8,8 +8,6 @@ import { communityKeys } from "@/lib/query-keys"
 import {
   BUG_REPORT_POLL_INTERVAL_MS,
   bugReportErrorMessage,
-  buildBugReportCreateRequest,
-  buildBugReportStatusRequest,
   createActionFromApiError,
   initialBugReportState,
   projectOwnerBugReport,
@@ -98,21 +96,6 @@ afterEach(() => {
 })
 
 describe("bug-report frontend adapter", () => {
-  it("locks the POST and GET owner-route shapes without a real route", () => {
-    expect(buildBugReportCreateRequest("bot_1", "00000000-0000-4000-8000-000000000001")).toEqual({
-      path: "/api/community/bots/bot_1/diagnostics",
-      init: {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientNonce: "00000000-0000-4000-8000-000000000001" }),
-      },
-    })
-    expect(buildBugReportStatusRequest("dbr_test123")).toEqual({
-      path: "/api/community/diagnostics/dbr_test123",
-      init: { method: "GET" },
-    })
-  })
-
   it("projects only owner-visible status fields and drops storage and machine metadata", () => {
     const projected = projectOwnerBugReport({
       reportId: "dbr_test123",

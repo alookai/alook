@@ -25,6 +25,7 @@ import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
+import { webSdk } from "@/lib/alook-sdk"
 
 const BotTriggerDecisionResponseSchema = z.object({
   botTrigger: BotTriggerRequestPayloadSchema,
@@ -42,10 +43,6 @@ export type BotTriggerDecisionResponse = z.infer<typeof BotTriggerDecisionRespon
 export type BotTriggerDecisionMutationInput = BotTriggerDecisionInput & {
   requestId: string
   messageId: string
-}
-
-function webhooksBasePath(botId: string) {
-  return `/api/community/bots/${encodeURIComponent(botId)}/webhooks`
 }
 
 export function useBotTriggerDecision() {
@@ -79,13 +76,9 @@ export function useBotTriggerDecision() {
         ...(feishuVerificationToken !== undefined ? { feishuVerificationToken } : {}),
         ...(feishuEncryptKey !== undefined ? { feishuEncryptKey } : {}),
       })
-      const raw = await origin.request<unknown>(
+      const raw = await origin.runWith(
         original,
-        `/api/community/bots/trigger-requests/${encodeURIComponent(requestId)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        },
+        (options) => webSdk.bots.decideTriggerRequest(requestId, payload, options),
       )
       const parsed = BotTriggerDecisionResponseSchema.parse(raw)
       if (parsed.botTrigger.requestId !== requestId) {
@@ -130,13 +123,9 @@ function useBotWebhookPatchMutation<TInput extends { triggerId: string }>(
     retry: false,
     mutationFn: async ({ original, ...input }) => {
       const typedInput = input as unknown as TInput
-      const raw = await origin.request<unknown>(
+      const raw = await origin.runWith(
         original,
-        `${webhooksBasePath(botId)}/${encodeURIComponent(typedInput.triggerId)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(buildBody(typedInput)),
-        },
+        (options) => webSdk.bots.updateWebhook(botId, typedInput.triggerId, buildBody(typedInput), options),
       )
       const updated = BotWebhookUpdateResponseSchema.parse(raw)
       origin.assert(original)
@@ -184,10 +173,9 @@ export function useBotTriggerStartImQr(botId: string) {
     mutationKey: ["community", "bot-trigger", "start-im-qr", botId],
     retry: false,
     mutationFn: async ({ triggerId, original }) => {
-      const raw = await origin.request<unknown>(
+      const raw = await origin.runWith(
         original,
-        `${webhooksBasePath(botId)}/${encodeURIComponent(triggerId)}/im-qr`,
-        { method: "POST" },
+        (options) => webSdk.bots.startImQr(botId, triggerId, options),
       )
       const started = BotImQrStartResponseSchema.parse(raw)
       origin.assert(original)
@@ -227,13 +215,9 @@ export function useBotTriggerConnectEmail(botId: string) {
     mutationKey: ["community", "bot-trigger", "connect-email", botId],
     retry: false,
     mutationFn: async ({ triggerId, accountEmail, appPassword, original }) => {
-      const raw = await origin.request<unknown>(
+      const raw = await origin.runWith(
         original,
-        `/api/community/bots/${encodeURIComponent(botId)}/triggers/${encodeURIComponent(triggerId)}/email/connect`,
-        {
-          method: "POST",
-          body: JSON.stringify({ accountEmail, appPassword }),
-        },
+        (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, { accountEmail, appPassword }, options),
       )
       const result = EmailConnectResultSchema.parse(raw)
       origin.assert(original)
@@ -274,13 +258,9 @@ export function useEmailSendApprovalDecision(botId: string) {
       })
       let raw: unknown
       try {
-        raw = await origin.request<unknown>(
+        raw = await origin.runWith(
           original,
-          `/api/community/bots/${encodeURIComponent(botId)}/email-approvals/${encodeURIComponent(embed.approvalId)}/decide`,
-          {
-            method: "POST",
-            body: JSON.stringify(payload),
-          },
+          (options) => webSdk.bots.decideEmailApproval(botId, embed.approvalId, payload, options),
         )
       } catch (err) {
         if (err instanceof ApiError && err.status === 410) {

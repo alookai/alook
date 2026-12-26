@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { BotCreationPayloadSchema, type BotCreationPayload } from "@alook/shared"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
+import { webSdk } from "@/lib/alook-sdk"
 import { publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { invalidateBotSurfaces } from "../use-bots"
 
@@ -21,9 +22,9 @@ export function useBotCreationDecision() {
     mutationKey: ["community", "bot-creation", "decision"],
     retry: false,
     mutationFn: async ({ requestId, messageId, decision, original }) => {
-      const data = await origin.request<{ botCreation: BotCreationPayload }>(original,
-        `/api/community/bots/creation-requests/${encodeURIComponent(requestId)}`,
-        { method: "PATCH", body: JSON.stringify({ decision }) },
+      const data = await origin.runWith(
+        original,
+        (options) => webSdk.bots.decideCreationRequest(requestId, decision, options),
       )
       const botCreation = BotCreationPayloadSchema.parse(data.botCreation)
       if (botCreation.requestId !== requestId) throw new Error("The request changed. Reload this conversation before trying again.")

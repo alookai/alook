@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import { useQuery, type QueryClient } from "@tanstack/react-query"
 import type { CommunityBotFollowUpdate } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
@@ -265,11 +266,9 @@ function useCanonicalSidebarFollowingBots(
   }, [liveProfiles, rawChannels])
 }
 
-async function fetchNormalizedFollowingBots(
-  url: string,
-  signal?: AbortSignal,
-): Promise<SidebarFollowingBotsResponse> {
-  const data = await apiFetch<SidebarFollowingBotsResponse>(url, { signal })
+function normalizeFollowingBotsResponse(
+  data: SidebarFollowingBotsResponse,
+): SidebarFollowingBotsResponse {
   if (data?.channels) {
     const normalized: Record<string, ChannelFollowingBotRelation[]> = {}
     for (const [chId, list] of Object.entries(data.channels)) {
@@ -290,10 +289,12 @@ export function useServerFollowingBots(
     queryKey: serverId
       ? communityKeys.serverFollowingBots(serverId)
       : communityKeys.serverFollowingBots("__none__"),
-    queryFn: ({ signal }) =>
-      fetchNormalizedFollowingBots(
-        `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
-        signal,
+    queryFn: async ({ signal }) =>
+      normalizeFollowingBotsResponse(
+        await apiFetch<SidebarFollowingBotsResponse>(
+          `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
+          { signal },
+        ),
       ),
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
@@ -308,8 +309,8 @@ export function useDmFollowingBots(
   const active = enabled && onlineAccount
   const query = useQuery({
     queryKey: communityKeys.dmFollowingBots(),
-    queryFn: ({ signal }) =>
-      fetchNormalizedFollowingBots("/api/community/users/me/dms/following-bots", signal),
+    queryFn: async ({ signal }) =>
+      normalizeFollowingBotsResponse(await webSdk.me.getDmFollowingBots<SidebarFollowingBotsResponse>({ signal })),
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })

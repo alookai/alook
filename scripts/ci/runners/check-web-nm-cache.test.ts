@@ -19,6 +19,7 @@ function seedBaseWorkspace(root: string) {
     "src/queue-worker/node_modules/@alook/shared",
     "src/api/node_modules",
     "src/shared/node_modules",
+    "src/sdk/node_modules/@alook/shared",
     "src/ui-perf-check/node_modules/typescript",
     "tests/utils/node_modules",
   ]) {
@@ -27,6 +28,8 @@ function seedBaseWorkspace(root: string) {
   writeFileSync(join(root, "src/web/package.json"), JSON.stringify({ name: "@alook/web" }))
   writeFileSync(join(root, "src/queue-worker/package.json"), JSON.stringify({ name: "@alook/queue-worker" }))
   writeFileSync(join(root, "src/queue-worker/node_modules/@alook/shared/index.js"), "module.exports = {}\n")
+  writeFileSync(join(root, "src/sdk/package.json"), JSON.stringify({ name: "@alook/sdk" }))
+  writeFileSync(join(root, "src/sdk/node_modules/@alook/shared/index.js"), "module.exports = {}\n")
   writeFileSync(join(root, "src/ui-perf-check/package.json"), JSON.stringify({ name: "@alook/ui-perf-check" }))
   writeFileSync(join(root, "src/ui-perf-check/node_modules/typescript/index.js"), "module.exports = {}\n")
   writeFileSync(join(root, "src/web/node_modules/sharp/index.js"), "module.exports = () => ({})\n")
@@ -56,6 +59,7 @@ describe("checkWebNmCache", () => {
         "src/queue-worker/node_modules",
         "src/api/node_modules",
         "src/shared/node_modules",
+        "src/sdk/node_modules",
         "src/ui-perf-check/node_modules",
         "tests/utils/node_modules",
       ]) {

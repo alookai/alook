@@ -145,10 +145,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -326,10 +327,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -412,6 +414,7 @@ jobs:
             src/email-worker/node_modules/.cache/tsc
             src/queue-worker/node_modules/.cache/tsc
             src/shared/node_modules/.cache/tsc
+            src/sdk/node_modules/.cache/tsc
             src/storybook/node_modules/.cache/tsc
             src/web/node_modules/.cache/tsc
             src/ws-do/node_modules/.cache/tsc
@@ -463,6 +466,7 @@ jobs:
             src/email-worker/node_modules/.cache/tsc
             src/queue-worker/node_modules/.cache/tsc
             src/shared/node_modules/.cache/tsc
+            src/sdk/node_modules/.cache/tsc
             src/storybook/node_modules/.cache/tsc
             src/web/node_modules/.cache/tsc
             src/ws-do/node_modules/.cache/tsc
@@ -1254,10 +1258,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -1691,10 +1696,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -1889,10 +1895,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -2008,10 +2015,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -2126,10 +2134,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |
@@ -2266,10 +2275,11 @@ jobs:
             src/ws-do/node_modules
             src/queue-worker/node_modules
             src/shared/node_modules
+            src/sdk/node_modules
             src/api/node_modules
             src/ui-perf-check/node_modules
             tests/utils/node_modules
-          key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Check Web workspace cache readiness
         id: web-nm-check
         run: |

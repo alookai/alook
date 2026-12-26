@@ -63,7 +63,8 @@ let cancelSchemaWatchdog = () => {}, removeLoopListeners = () => {}, lastPhase: 
 
 export class BusinessSchemaMismatch extends Error {
   constructor(public expectedVersion = BUSINESS_SCHEMA_VERSION as number, message = "This page needs an update") {
-    super(message); this.name = "BusinessSchemaMismatch"
+    super(message)
+    this.name = "BusinessSchemaMismatch"
   }
 }
 

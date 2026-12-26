@@ -45,7 +45,7 @@ export function communityRequestOptions(queryClient: QueryClient, token: Communi
   } }
 }
 
-async function loadCommunityRequest<T>(
+export async function loadCommunityRequest<T>(
   load: (options: ApiRequestOptions) => Promise<T>,
   token: CommunityLiveSnapshotToken,
   signal?: AbortSignal,

@@ -11,7 +11,8 @@ import {
   QueryObserver,
   useQueryClient,
 } from "@tanstack/react-query"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import type { ApiRequestOptions } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import {
@@ -25,10 +26,7 @@ import {
 const EMPTY_DIRECTORY = Object.freeze([]) as unknown as ChannelRefDirectory
 
 export const channelRefDirectoryQueryFn = async (options: ApiRequestOptions): Promise<{ directory: ChannelRefDirectory; resources: CommunityResourceBundle }> => {
-  const data = await apiFetch<{ directory: ChannelRefDirectory; resources: CommunityResourceBundle }>(
-    "/api/community/users/me/channel-directory", options,
-  )
-  return data
+  return webSdk.me.getChannelDirectory<{ directory: ChannelRefDirectory; resources: CommunityResourceBundle }>(options)
 }
 
 export function useChannelRefDirectory(enabled = true): {

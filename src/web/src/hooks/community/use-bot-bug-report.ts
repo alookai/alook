@@ -5,6 +5,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useCommunityMutationOrigin } from "./community-origin"
+import { webSdk } from "@/lib/alook-sdk"
 
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
@@ -131,24 +132,6 @@ function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
 }
 
-export function buildBugReportCreateRequest(agentId: string, clientNonce: string) {
-  return {
-    path: `/api/community/bots/${agentId}/diagnostics`,
-    init: {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientNonce }),
-    },
-  }
-}
-
-export function buildBugReportStatusRequest(reportId: string) {
-  return {
-    path: `/api/community/diagnostics/${reportId}`,
-    init: { method: "GET" },
-  }
-}
-
 export function projectOwnerBugReport(value: unknown): OwnerBugReport | null {
   if (!isRecord(value)) return null
   if (typeof value.reportId !== "string" || !value.reportId.startsWith("dbr_")) return null
@@ -254,8 +237,11 @@ export function useBotBugReport({ agentId, open }: { agentId: string; open: bool
     mutationKey: createKey,
     mutationFn: async ({ nonce, token, assert }: { nonce: string; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
       assert()
-      const request = buildBugReportCreateRequest(agentId, nonce)
-      const response = await origin.request<unknown>(token, request.path, { ...request.init, signal: assert.signal, assertActive: assert })
+      const response = await origin.runWith(
+        token,
+        (options) => webSdk.bots.createDiagnosticsReport(agentId, nonce, options),
+        { signal: assert.signal, assertActive: assert },
+      )
       assert()
       const report = reportFromEnvelope(response)
       if (!report) throw new InvalidBugReportPayloadError("Invalid diagnostics response")
@@ -276,8 +262,11 @@ export function useBotBugReport({ agentId, open }: { agentId: string; open: bool
     retry: false,
     queryFn: async ({ signal }) => {
       const token = origin.begin().token
-      const request = buildBugReportStatusRequest(reportId!)
-      const response = await origin.request<unknown>(token, request.path, { ...request.init, signal })
+      const response = await origin.runWith(
+        token,
+        (options) => webSdk.bots.getDiagnosticsReport(reportId!, { ...options, method: "GET" }),
+        { signal },
+      )
       origin.assert(token)
       const report = reportFromEnvelope(response)
       if (!report) throw new InvalidBugReportPayloadError("Invalid diagnostics response")

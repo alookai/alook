@@ -7,6 +7,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { handleRuntimeModels, type RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 import { useCommunityMutationOrigin } from "./community-origin"
+import { webSdk } from "@/lib/alook-sdk"
 
 export type { RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 
@@ -40,9 +41,11 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
     ownedRequest.current = requestId
     queryClient.setQueryData<RuntimeModelsState>(queryKey, { requestId, status: "pending", transport: "http" })
     const { token } = origin.begin()
-    void origin.request<{ requestId: string; machineId: string; backendId: string; source: string; observedAt: string; result: unknown }>(token, `/api/community/machines/${encodeURIComponent(machineId)}/discover-models?wait=1`, {
-      method: "POST", body: JSON.stringify({ requestId, runtimeId, ...(refresh ? { refresh: true } : {}) }), signal: AbortSignal.timeout(55_000),
-    }).then(async (response) => {
+    void origin.runWith(
+      token,
+      (options) => webSdk.machines.discoverModels(machineId, { requestId, runtimeId, refresh, wait: true }, options),
+      { signal: AbortSignal.timeout(55_000) },
+    ).then(async (response) => {
       origin.assert(token)
       const result = RuntimeModelDiscoveryResultSchema.safeParse(response.result)
       if (response.requestId !== requestId || response.machineId !== machineId || response.backendId !== runtimeId || !result.success

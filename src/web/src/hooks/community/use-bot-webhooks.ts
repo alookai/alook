@@ -27,10 +27,7 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
-
-function webhooksBasePath(botId: string) {
-  return `/api/community/bots/${encodeURIComponent(botId)}/webhooks`
-}
+import { webSdk } from "@/lib/alook-sdk"
 
 function toLastDelivery(delivery: BotWebhookDelivery): BotWebhookSummary["lastDelivery"] {
   return {
@@ -66,10 +63,10 @@ export function useBotWebhooks(
     queryFn: async ({ signal }) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(webhooksBasePath(botId), {
-        signal: AbortSignal.any([signal, view.signal]),
-        assertActive: view,
-      })
+      const raw = await origin.run(
+        (options) => webSdk.bots.listWebhooks(botId, options),
+        { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
+      )
       view()
       return BotWebhookListResponseSchema.parse(raw)
     },
@@ -81,12 +78,10 @@ export function useBotWebhooks(
     mutationFn: async (input) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(webhooksBasePath(botId), {
-        method: "POST",
-        body: JSON.stringify(input),
-        signal: view.signal,
-        assertActive: view,
-      })
+      const raw = await origin.run(
+        (options) => webSdk.bots.createWebhook(botId, input, options),
+        { signal: view.signal, assertActive: view },
+      )
       view()
       return BotWebhookCreateResponseSchema.parse(raw)
     },
@@ -111,14 +106,9 @@ export function useBotWebhooks(
     mutationFn: async ({ webhookId, input }) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(webhookId)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(input),
-          signal: view.signal,
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.updateWebhook(botId, webhookId, input, options),
+        { signal: view.signal, assertActive: view },
       )
       view()
       return BotWebhookUpdateResponseSchema.parse(raw)
@@ -142,13 +132,9 @@ export function useBotWebhooks(
     mutationFn: async (webhookId) => {
       const view = source.capture()
       view()
-      await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(webhookId)}`,
-        {
-          method: "DELETE",
-          signal: view.signal,
-          assertActive: view,
-        },
+      await origin.run(
+        (options) => webSdk.bots.deleteWebhook(botId, webhookId, options),
+        { signal: view.signal, assertActive: view },
       )
       view()
     },
@@ -176,13 +162,9 @@ export function useBotWebhooks(
     mutationFn: async (webhookId) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(webhookId)}/test`,
-        {
-          method: "POST",
-          signal: view.signal,
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.testWebhook(botId, webhookId, options),
+        { signal: view.signal, assertActive: view },
       )
       view()
       return BotWebhookTestResponseSchema.parse(raw)
@@ -229,14 +211,9 @@ export function useBotWebhooks(
     mutationFn: async ({ webhookId, senderId }) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(webhookId)}/allow-sender`,
-        {
-          method: "POST",
-          body: JSON.stringify({ senderId }),
-          signal: view.signal,
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.allowWebhookSender(botId, webhookId, senderId, options),
+        { signal: view.signal, assertActive: view },
       )
       view()
       return BotImAllowSenderResponseSchema.parse(raw)
@@ -258,13 +235,9 @@ export function useBotWebhooks(
     mutationFn: async (triggerId) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(triggerId)}/im-qr`,
-        {
-          method: "POST",
-          signal: view.signal,
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.startImQr(botId, triggerId, options),
+        { signal: view.signal, assertActive: view },
       )
       view()
       return BotImQrStartResponseSchema.parse(raw)
@@ -301,14 +274,9 @@ export function useBotWebhooks(
     mutationFn: async ({ triggerId, input }) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `/api/community/bots/${encodeURIComponent(botId)}/triggers/${encodeURIComponent(triggerId)}/email/connect`,
-        {
-          method: "POST",
-          body: JSON.stringify(input),
-          signal: view.signal,
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, input, options),
+        { signal: view.signal, assertActive: view },
       )
       view()
       return EmailConnectResultSchema.parse(raw)
@@ -377,12 +345,9 @@ export function useBotWebhookDeliveries(
     queryFn: async ({ signal }) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(webhookId!)}/deliveries`,
-        {
-          signal: AbortSignal.any([signal, view.signal]),
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.listWebhookDeliveries(botId, webhookId!, options),
+        { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
       )
       view()
       return BotWebhookDeliveriesResponseSchema.parse(raw)
@@ -419,12 +384,9 @@ export function useBotImQrStatus(
     queryFn: async ({ signal }) => {
       const view = source.capture()
       view()
-      const raw = await origin.fetch<unknown>(
-        `${webhooksBasePath(botId)}/${encodeURIComponent(triggerId!)}/im-qr`,
-        {
-          signal: AbortSignal.any([signal, view.signal]),
-          assertActive: view,
-        },
+      const raw = await origin.run(
+        (options) => webSdk.bots.getImQrStatus(botId, triggerId!, options),
+        { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
       )
       view()
       return BotImQrStatusResponseSchema.parse(raw)

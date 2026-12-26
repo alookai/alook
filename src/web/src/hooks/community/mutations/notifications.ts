@@ -8,6 +8,7 @@ import { useCallback } from "react"
 import { useMutation,useQueryClient,type Query } from "@tanstack/react-query"
 import { normalizeNotifLevel,USE_SERVER_DEFAULT } from "@alook/shared"
 import { useCommunityMutationOrigin } from "../community-origin"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityViewSource } from "../use-community-view-source"
 import { communityKeys } from "@/lib/query-keys"
 import { notificationSettingKey } from "@/lib/community-db/schema"
@@ -40,10 +41,11 @@ function useNotificationCommand(kind: "server" | "channel") {
       const target = { serverId: kind === "server" ? id : null, channelId: kind === "channel" ? id : null }
       const key = notificationSettingKey(target), level = input.level === USE_SERVER_DEFAULT ? null : normalizeNotifLevel(input.level)
       const persist = async () => {
-        await origin.request(token, `/api/community/users/me/notifications/${kind}/${id}`, {
-          method: level === null ? "DELETE" : "PUT", signal, assertActive: assert,
-          ...(level === null ? {} : { body: JSON.stringify({ level }) }),
-        })
+        await origin.runWith(
+          token,
+          (options) => webSdk.me.setNotificationSetting(kind, id, level, options),
+          { signal, assertActive: assert },
+        )
         assert()
         await completeCommunityPublication(client, () => publishCommunityNotificationSetting(client, target, level, { token, signal }))
       }

@@ -212,6 +212,22 @@
       "app_artifact": false
     },
     {
+      "name": "@alook/sdk",
+      "root": "src/sdk",
+      "static": true,
+      "build": false,
+      "knip": true,
+      "unit_root": "src/sdk",
+      "coverage_roots": [
+        "src/sdk/**/*.{ts,tsx,js,jsx}"
+      ],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": true
+    },
+    {
       "name": "@alook/shared",
       "root": "src/shared",
       "static": true,
@@ -681,6 +697,7 @@
     "src/db-query-check/package.json",
     "src/desktop/package.json",
     "src/email-worker/package.json",
+    "src/sdk/package.json",
     "src/shared/package.json",
     "src/queue-worker/package.json",
     "src/ui-perf-check/package.json",
@@ -1119,6 +1136,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/web-sdk-transport-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/web-view-effect-contract.test.ts",
       "prefixes": [
         "src/web/src/components/",
@@ -1213,6 +1236,11 @@
     "scripts/ci/contracts/workspace-version-cohort.test.ts"
   ],
   "unit_tasks": {
+    "@alook/sdk#test": {
+      "projects": [
+        "@alook/sdk"
+      ]
+    },
     "@alook/shared#test": {
       "projects": [
         "@alook/shared"

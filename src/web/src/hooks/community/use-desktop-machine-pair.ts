@@ -3,6 +3,7 @@
 import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { webSdk } from "@/lib/alook-sdk"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCancelTimerOnConnected } from "@/hooks/community/use-desktop-pair-sync"
@@ -108,10 +109,10 @@ export function useDesktopMachinePair({
       let machineKey = key
       if (!machineKey) {
         if (!token) throw new Error("Missing pairing origin token")
-        const pair = await origin.request<{ tokenId: string; expiresAt: string }>(
+        const pair = await origin.runWith(
           token,
-          "/api/community/machines/pair",
-          { method: "POST", signal: assert.signal, assertActive: assert },
+          (options) => webSdk.machines.pair(options),
+          { signal: assert.signal, assertActive: assert },
         )
         assert()
         machineKey = pair.tokenId

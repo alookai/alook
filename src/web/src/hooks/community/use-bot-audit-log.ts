@@ -1,5 +1,6 @@
 "use client"
-import { fetchBotDirectory } from "@/lib/community/bots/bot-directory-read"
+import { loadBotDirectory } from "@/lib/community/bots/bot-directory-read"
+import { webSdk } from "@/lib/alook-sdk"
 
 import { useMemo } from "react"
 import {
@@ -102,15 +103,23 @@ function useBotAuditLogQuery(
       const resource = qc.getQueryCache().find({ queryKey, exact: true })
       const { pageParam } = context
       const cursor = pageParam as AuditLogPage["nextCursor"]
-      const search = new URLSearchParams()
-      search.set("limit", String(mode === "text" ? 10 : mode === "wake_trigger" ? WAKE_TRIGGER_PAGE_SIZE : PAGE_SIZE))
-      if (mode === "text") search.set("kind", "text")
-      else if (mode === "wake_trigger") search.set("kind", "wake_trigger")
-      if (cursor) {
-        search.set("beforeCreatedAt", cursor.beforeCreatedAt)
-        search.set("beforeId", cursor.beforeId)
+      const page = {
+        ...await loadBotDirectory<AuditLogPage>(
+          context,
+          (options) => webSdk.bots.getAuditLog<AuditLogPage>(
+            botId!,
+            {
+              limit: mode === "text" ? 10 : mode === "wake_trigger" ? WAKE_TRIGGER_PAGE_SIZE : PAGE_SIZE,
+              ...(mode === "text"
+                ? { kind: "text" as const }
+                : mode === "wake_trigger" ? { kind: "wake_trigger" as const } : {}),
+              ...(cursor ? { beforeCreatedAt: cursor.beforeCreatedAt, beforeId: cursor.beforeId } : {}),
+            },
+            options,
+          ),
+        ),
+        authoritative: true,
       }
-      const page = { ...await fetchBotDirectory<AuditLogPage>(context, `/api/community/bots/${botId}/audit-log?${search.toString()}`), authoritative: true }
       if (context.signal.aborted || resource && qc.getQueryCache().find({ queryKey, exact: true }) !== resource) throw new DOMException("Retired activity read", "AbortError")
       if (cursor) return page
       const retained = qc.getQueryData<InfiniteData<AuditLogPage>>(queryKey)

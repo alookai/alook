@@ -1377,13 +1377,14 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).toContain("if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'")
     for (const job of webNmCachedJobs) {
       const definition = ciJob(job)
-      expect(definition, job).toContain("key: web-nm-v2-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
+      expect(definition, job).toContain("key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
       expect(definition, job).toContain("src/queue-worker/node_modules")
+      expect(definition, job).toContain("src/sdk/node_modules")
       expect(definition, job).toContain("src/ui-perf-check/node_modules")
       expect(definition, job).toContain("node scripts/ci/runners/check-web-nm-cache.mjs")
       expect(definition, job).not.toContain("cache: pnpm")
     }
-    expect(ciJob("storybook-audit")).not.toContain("web-nm-v2-")
+    expect(ciJob("storybook-audit")).not.toContain("web-nm-v3-")
     const linuxUnit = ciJob("test-linux-unit")
     expect(linuxUnit).toContain("path: node_modules/.cache/vitest-fs-cache")
     expect(linuxUnit).toContain("id: vitest-fs-cache")

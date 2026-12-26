@@ -5,7 +5,7 @@ import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { useIsMutating, useQueryClient } from "@tanstack/react-query"
 import { projectServerRailCommit, type ServerRailCommand, type ServerRailCommitResponse } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import { serverRailMutationKey, mutateCommunityServerRail, readCommunityServerRail } from "@/lib/community-db/server-rail"
@@ -40,16 +40,13 @@ export function useServerRailCommit() {
       const transaction = registry!.dbClient.createTransaction({ mutationFn: async () => {
         try {
           assertUI?.()
-          response = await apiFetch<ServerRailCommitResponse>("/api/community/users/me/server-rail", {
-            method: "PATCH", body: JSON.stringify({ commands }),
-            ...(() => {
-              const options = communityRequestOptions(queryClient, token, undefined, () => origin.assert(original))
-              return { ...options, onUnauthorized: async () => {
-                try { assertUI?.() } catch { return false }
-                return options.onUnauthorized ? options.onUnauthorized() : false
-              } }
-            })(),
-          })
+          response = await webSdk.me.commitServerRail(commands, (() => {
+            const options = communityRequestOptions(queryClient, token, undefined, () => origin.assert(original))
+            return { ...options, onUnauthorized: async () => {
+              try { assertUI?.() } catch { return false }
+              return options.onUnauthorized ? options.onUnauthorized() : false
+            } }
+          })())
           origin.assert(original)
           for (const command of commands) if (command.kind === "create-folder" && !response.createdFolderIds[command.clientId]) throw new Error("Missing confirmed folder identity")
           const confirmed = projectServerRailCommit(snapshot, { commands }, (id) => response!.createdFolderIds[id]!)
