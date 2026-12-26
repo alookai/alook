@@ -44,6 +44,7 @@ const q = vi.hoisted(() => ({
     getBotWebhookById: vi.fn(),
     updateBotWebhook: vi.fn(),
     deleteBotWebhook: vi.fn(),
+    deleteBotImReplyRefsByTrigger: vi.fn(async () => undefined),
     getLatestDeliveryForWebhook: vi.fn(),
     allowBotImTriggerSender: vi.fn(),
     updateBotImDaemonStatus: vi.fn(),
@@ -1073,5 +1074,109 @@ describe("community bots webhook and IM trigger routes", () => {
     } finally {
       fetchSpy.mockRestore()
     }
+  })
+
+  it("revokes Cloud IM replyRefs when access narrows and blocks pairing regen outside empty allowlist", async () => {
+    const db = {} as never
+    const bot = { id: "bot-1", machineId: "mach-1" }
+    const urlReq = new Request("https://alook.ai/api/community/bots/bot-1/webhooks/wh-sl")
+    const updatedConfigs: Array<Record<string, unknown> | undefined> = []
+    q.communityBotWebhook.updateBotWebhook.mockImplementation(
+      async (
+        _db: unknown,
+        _owner: string,
+        _botId: string,
+        _id: string,
+        patch: { config?: Record<string, unknown> },
+      ) => {
+        updatedConfigs.push(patch.config)
+        return makeWebhookRow({
+          id: "wh-sl",
+          provider: "slack",
+          category: "im",
+          config: (patch.config as StoredBotWebhook["config"] | undefined) ?? { ...DEFAULT_BOT_IM_CONFIG },
+        })
+      },
+    )
+
+    // 1. Narrowing anyone -> allowlist revokes all replyRefs and issues pairing code when allowlist is empty
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        id: "wh-sl",
+        provider: "slack",
+        category: "im",
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "anyone", allowedSenders: [] },
+      }),
+    )
+    const narrowedRes = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      accessPolicy: "allowlist",
+    })
+    expect(narrowedRes.ok).toBe(true)
+    expect(q.communityBotWebhook.deleteBotImReplyRefsByTrigger).toHaveBeenCalledTimes(1)
+    expect(q.communityBotWebhook.deleteBotImReplyRefsByTrigger).toHaveBeenCalledWith(db, "wh-sl")
+    expect(updatedConfigs.at(-1)?.pairingCode).toMatch(/^\d{6}$/)
+
+    // 2. Removing a sender from allowlist revokes replyRefs; adding one does not
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        id: "wh-sl",
+        provider: "slack",
+        category: "im",
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["U_A", "U_B"] },
+      }),
+    )
+    await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      allowedSenders: ["U_A"],
+    })
+    expect(q.communityBotWebhook.deleteBotImReplyRefsByTrigger).toHaveBeenCalledTimes(2)
+
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        id: "wh-sl",
+        provider: "slack",
+        category: "im",
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["U_A"] },
+      }),
+    )
+    await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      allowedSenders: ["U_A", "U_C"],
+    })
+    expect(q.communityBotWebhook.deleteBotImReplyRefsByTrigger).toHaveBeenCalledTimes(2)
+
+    // 3. regeneratePairingCode cannot activate a pairing code when allowedSenders is non-empty or policy is anyone
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        id: "wh-sl",
+        provider: "slack",
+        category: "im",
+        config: {
+          ...DEFAULT_BOT_IM_CONFIG,
+          accessPolicy: "allowlist",
+          allowedSenders: ["U_A"],
+          pairingCode: "123456",
+          pairingExpiresAtMs: Date.now() + 60_000,
+        },
+      }),
+    )
+    const blockedRegen = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      regeneratePairingCode: true,
+    })
+    expect(blockedRegen.ok).toBe(true)
+    expect(updatedConfigs.at(-1)?.pairingCode).toBeNull()
+
+    // 4. regeneratePairingCode still issues a fresh code when allowlist is empty
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeWebhookRow({
+        id: "wh-sl",
+        provider: "slack",
+        category: "im",
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: [] },
+      }),
+    )
+    const allowedRegen = await executeUpdateBotWebhook(makeEnv(), db, urlReq, "owner-1", bot, "wh-sl", {
+      regeneratePairingCode: true,
+    })
+    expect(allowedRegen.ok).toBe(true)
+    expect(updatedConfigs.at(-1)?.pairingCode).toMatch(/^\d{6}$/)
   })
 })

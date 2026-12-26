@@ -445,7 +445,11 @@ async function handleCloudImInbound(
       ownerUserId: webhook.ownerUserId,
       triggerId: webhook.id,
       platform: msg.platform,
-      targetJson: JSON.stringify(msg.replyTarget),
+      targetJson: JSON.stringify({
+        ...msg.replyTarget,
+        senderId: msg.senderId,
+        ...(msg.senderUsername ? { senderUsername: msg.senderUsername } : {}),
+      }),
     })
   }
 

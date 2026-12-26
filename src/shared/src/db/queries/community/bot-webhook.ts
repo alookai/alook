@@ -559,6 +559,15 @@ export function buildSoftDeleteBotWebhookStatements(
   ] as const
 }
 
+export async function deleteBotImReplyRefsByTrigger(
+  db: Database,
+  triggerId: string,
+): Promise<void> {
+  await db
+    .delete(communityBotImReplyRef)
+    .where(eq(communityBotImReplyRef.triggerId, triggerId))
+}
+
 export async function deleteBotWebhook(
   db: Database,
   ownerUserId: string,
@@ -577,9 +586,7 @@ export async function deleteBotWebhook(
     .returning({ id: communityBotWebhook.id })
   if (rows.length === 0) return false
   await deletePrivateInboxEventsForSource(db, "webhook", webhookId)
-  await db
-    .delete(communityBotImReplyRef)
-    .where(eq(communityBotImReplyRef.triggerId, webhookId))
+  await deleteBotImReplyRefsByTrigger(db, webhookId)
   return true
 }
 

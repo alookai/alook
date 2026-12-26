@@ -10,10 +10,16 @@ export interface ApiExternalSendEnv {
   CACHE_KV?: KVNamespace
 }
 
+interface ApiCloudImReplySenderMeta {
+  senderId?: string
+  senderUsername?: string
+}
+
 export type ApiCloudImReplyTarget =
-  | { platform: "telegram"; chatId: string; replyToMessageId?: number; messageThreadId?: number }
-  | { platform: "feishu"; chatId: string; messageId?: string }
-  | { platform: "slack"; channel: string; threadTs?: string }
+  | ({ platform: "telegram"; chatId: string; replyToMessageId?: number; messageThreadId?: number }
+      & ApiCloudImReplySenderMeta)
+  | ({ platform: "feishu"; chatId: string; messageId?: string } & ApiCloudImReplySenderMeta)
+  | ({ platform: "slack"; channel: string; threadTs?: string } & ApiCloudImReplySenderMeta)
 
 export interface ApiImOutboundAttachment {
   bytes: Uint8Array

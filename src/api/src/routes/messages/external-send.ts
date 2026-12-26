@@ -16,6 +16,7 @@ import {
 import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
 import { decryptOutboundImCreds } from "../../services/bot-im-control"
 import { getPrimaryDb } from "../../services/db"
+import { isImSenderAllowed } from "../../services/webhooks/bot-im-shared"
 import type { AppEnv } from "../../types"
 import { parseValidatedJsonBody, requireBotActor } from "../route-helpers"
 
@@ -85,6 +86,13 @@ export const messageExternalSendRoutes = new Hono<AppEnv>().post(
       target = JSON.parse(refRow.targetJson) as ApiCloudImReplyTarget
     } catch {
       return c.json({ error: "Corrupted reply target" }, 500)
+    }
+
+    if (
+      target.senderId
+      && !isImSenderAllowed(trigger.config, target.senderId, target.senderUsername)
+    ) {
+      return c.json({ error: "IM recipient is no longer allowed by access policy" }, 403)
     }
 
     const attachmentIds = body.attachments ?? []
