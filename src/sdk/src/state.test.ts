@@ -5,48 +5,17 @@ import {
   communityBrowserEventBatchType,
 } from "@alook/shared/community-contract"
 import { createAlookClient } from "./client"
-import { createAlookState, type AlookStateErrorContext, type AlookStateSnapshot } from "./state"
+import { FakeSocket } from "./domain-test-helpers"
 import {
-  applyStreamEvent,
-  createEmptyStateSnapshot,
   type AlookStateBot,
+  type AlookStateErrorContext,
   type AlookStateServer,
-} from "./state-reducer"
-import { createAlookStream, type AlookStreamSocketLike } from "./stream"
+  type AlookStateSnapshot,
+} from "./state"
+import { applyStreamEvent, createEmptyStateSnapshot } from "./state-reducer"
 
 const C = COMMUNITY_CONTRACT_VERSION
 const BATCH_TYPE = communityBrowserEventBatchType(C)
-
-class FakeSocket implements AlookStreamSocketLike {
-  static readonly CONNECTING = 0
-  static readonly OPEN = 1
-  static instances: FakeSocket[] = []
-  readyState = FakeSocket.CONNECTING
-  sent: string[] = []
-  onopen: ((e: unknown) => void) | null = null
-  onmessage: ((e: { data: unknown }) => void) | null = null
-  onerror: ((e: unknown) => void) | null = null
-  onclose: ((e: { code?: number; reason?: string }) => void) | null = null
-  constructor(public readonly url: string) { FakeSocket.instances.push(this) }
-  send(data: string) { this.sent.push(data) }
-  close() { this.readyState = 3 }
-  emitAuthOk() {
-    this.readyState = FakeSocket.OPEN
-    this.onopen?.({})
-    this.onmessage?.({ data: JSON.stringify({ type: "auth.ok", communityContract: C }) })
-  }
-  emitEvent(frame: Record<string, unknown>) {
-    const needsVer = typeof frame.type === "string"
-      && frame.type.startsWith("community:")
-      && !frame.type.startsWith("community:events.batch")
-      && frame.schemaVersion === undefined
-    this.onmessage?.({ data: JSON.stringify(needsVer ? { ...frame, schemaVersion: C } : frame) })
-  }
-  emitClose(code = 1006) {
-    this.readyState = 3
-    this.onclose?.({ code, reason: "" })
-  }
-}
 
 const flush = async () => {
   for (let i = 0; i < 32; i += 1) await Promise.resolve()
@@ -63,10 +32,16 @@ const mkProfile = (id: string, name: string) => ({
   aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null,
 })
 
-const mkCh = (id: string, serverId: string | null, pos = 0, type: "text" | "dm" = "text") => ({
+const mkCh = (
+  id: string,
+  serverId: string | null,
+  pos = 0,
+  type: "text" | "dm" | "group_dm" | "thread" = "text",
+) => ({
   id, type, serverId, categoryId: null, name: type === "dm" ? null : `ch-${id}`, topic: "",
-  parentChannelId: null, parentMessageId: null, creatorId: "u1", position: pos, archived: false,
-  createdAt: "2026-01-01T00:00:00.000Z", lastMessageAt: "2026-01-01T00:00:00.000Z", messageCount: 1,
+  parentChannelId: type === "thread" ? "c1" : null, parentMessageId: null, creatorId: "u1",
+  position: pos, archived: false, createdAt: "2026-01-01T00:00:00.000Z",
+  lastMessageAt: "2026-01-01T00:00:00.000Z", messageCount: 1,
 })
 
 const mkMsg = (id: string, channelId: string, seq: number, authorId = "u2", content = "hi") => ({
@@ -87,11 +62,10 @@ function makeFixtures() {
     id: "s1", name: "HQ", discriminator: "0001", description: null, icon: null, official: false,
     ownerId: "u1", createdAt: "2026-01-01T00:00:00.000Z", invitePolicy: "everyone",
     privateChannelCreatePolicy: "everyone", defaultNotificationLevel: "all", theme: null,
-    unreadSources: [{ channelId: "c1", lastUnreadSeq: 2 }],
-    mentionSources: [{ channelId: "c1", count: 1, lastSeq: 2 }],
   }
   const ch1 = mkCh("c1", "s1", 1)
   const dmCh = mkCh("dm1", null, 0, "dm")
+  const gdmCh = mkCh("gdm1", null, 0, "group_dm")
   const bot: AlookStateBot = {
     id: "b1", name: "Helper", discriminator: "9000", description: "bot", image: null,
     avatarVersion: 1, statusEmoji: null, statusText: null, presence: "online", ownerUserId: "u1",
@@ -111,34 +85,42 @@ function makeFixtures() {
     memberships: [mkMemRel("dm1", "u1"), mkMemRel("dm1", "u2")],
     preview: "hello", activityAt: "2026-01-01T00:00:00.000Z", pinnedAt: null, unread: true, lastUnreadSeq: 3,
   }
-  const msgPage = (messages: ReturnType<typeof mkMsg>[], latestSeq = 1) => ({
+  const gdm = {
+    kind: "group_dm" as const, id: "gdm1", channel: gdmCh, name: "Crew", creatorId: "u1",
+    memberCount: 2, memberPreviews: [friend], preview: "yo",
+    activityAt: "2026-01-01T00:00:00.000Z", pinnedAt: null, unread: false,
+  }
+  const msgPage = (messages: ReturnType<typeof mkMsg>[], latestSeq = 1, olderCursor: string | null = null) => ({
     contractVersion: C, channelId: "c1", profiles: [friend], messages,
-    page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq },
+    page: { olderCursor, newerCursor: null, hasMoreOlder: Boolean(olderCursor), hasMoreNewer: false, latestSeq },
     surfaceReceipt: { channelId: "c1", surfaceKind: "channel" },
   })
-  return { me, friend, srv, ch1, dmCh, dm, bot, machine, bundle, msgPage }
+  const att = (scopes: unknown[], items: unknown[] = [], revision = 5) => ({
+    scopes, items, limit: 50, truncated: false,
+    included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+    resources: bundle,
+    readState: {
+      revision,
+      readStates: [{ channelId: "c1", lastReadMessageId: "m1", lastReadAt: null, lastReadSeq: 1 }],
+    },
+  })
+  return { me, friend, srv, ch1, dmCh, gdmCh, dm, gdm, bot, machine, bundle, msgPage, att }
 }
 
-function createMockFetch(overrides?: Record<string, () => Response | Promise<Response>>) {
+function createMockFetch(overrides?: Record<string, (url: URL) => Response | Promise<Response>>) {
   const fx = makeFixtures()
   const calls: string[] = []
   const cat = { id: "cat1", serverId: "s1", name: "Gen", position: 0, private: false, creatorId: "u1" }
-  const scope = {
-    scopeId: "c1", channelId: "c1", serverId: "s1", ordinaryUnread: true, lastUnreadSeq: 2, attentionCount: 1,
-  }
-  const readState = {
-    revision: 5,
-    readStates: [{ channelId: "c1", lastReadMessageId: "m1", lastReadAt: null, lastReadSeq: 1 }],
-  }
   const mark = {
     id: "mk1", server: "HQ", serverId: "s1", channel: "ch-c1",
     channelId: "c1", parentChannelId: null, m: { id: "m1" },
   }
   const mem = { ...fx.friend, id: "mem1", userId: "u2", role: "member", status: "online", sub: "" }
   const fetcher: typeof fetch = vi.fn(async (input) => {
-    const key = new URL(typeof input === "string" ? input : (input as Request).url).pathname
+    const url = new URL(typeof input === "string" ? input : (input as Request).url)
+    const key = url.pathname
     calls.push(key)
-    if (overrides?.[key]) return overrides[key]()
+    if (overrides?.[key]) return overrides[key](url)
     const data: Record<string, unknown> = {
       "/api/ws/token": { userId: "u1", token: "wst1.tok" },
       "/api/community/users/me/profile": fx.me,
@@ -146,12 +128,22 @@ function createMockFetch(overrides?: Record<string, () => Response | Promise<Res
       "/api/community/servers/s1/channels": { channels: [fx.ch1] },
       "/api/community/servers/s1/categories": { categories: [cat] },
       "/api/community/servers/s1/presence": { online: ["u1", "u2"], offline: [] },
-      "/api/community/users/me/dms": { conversations: [fx.dm] },
-      "/api/community/users/me/attention": {
-        scopes: [scope], items: [], limit: 50, truncated: false,
-        included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
-        resources: fx.bundle, readState,
-      },
+      "/api/community/users/me/dms": { conversations: [fx.dm, fx.gdm] },
+      "/api/community/users/me/attention": fx.att(
+        [
+          { scopeId: "c1", channelId: "c1", serverId: "s1", ordinaryUnread: true, lastUnreadSeq: 2, attentionCount: 1 },
+          {
+            scopeId: "dm1", channelId: "dm1", serverId: null,
+            ordinaryUnread: true, lastUnreadSeq: 3, attentionCount: 0,
+          },
+        ],
+        [
+          {
+            id: "att1", kind: "mention", sourceId: "m1", scopeId: "c1",
+            messageId: "m1", actorUserId: "u2", createdAt: "2026",
+          },
+        ],
+      ),
       "/api/community/users/me/marks": { marked: [mark], limit: 50 },
       "/api/community/friends/accepted": {
         contractVersion: C, friends: [{ id: "fr1", userId: "u2", sub: "" }], resources: fx.bundle,
@@ -176,11 +168,10 @@ function createMockFetch(overrides?: Record<string, () => Response | Promise<Res
   return { fetcher, calls, fx }
 }
 
-const apply = (s: AlookStateSnapshot, ev: Record<string, unknown>) =>
-  applyStreamEvent(s, ev as { type: string })
-
 const mkClient = (fetcher: typeof fetch) =>
   createAlookClient({ baseUrl: "https://alook.ai", token: "aac_test", fetch: fetcher })
+const apply = (s: AlookStateSnapshot, ev: Record<string, unknown>, seen = new Set<string>()) =>
+  applyStreamEvent(s, ev as { type: string }, seen)
 
 describe("createAlookState", () => {
   beforeEach(() => {
@@ -191,20 +182,17 @@ describe("createAlookState", () => {
     vi.useRealTimers()
   })
 
-  it("hydrates the full Owner view via client.createState and loads channel/members", async () => {
-    const state = mkClient(createMockFetch().fetcher).createState({ stream: { WebSocket: FakeSocket } })
+  it("hydrates Owner view, deduplicates concurrent start(), and loads channel/members", async () => {
+    const { fetcher, calls } = createMockFetch()
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
 
-    const snap = await state.start()
-    expect(snap.hydrated).toBe(true)
-    expect(snap.me?.id).toBe("u1")
-    expect(snap.serverIds).toEqual(["s1"])
-    expect(snap.channels.c1?.name).toBe("ch-c1")
-    expect(snap.categoriesByServer.s1).toHaveLength(1)
-    expect(snap.friends.accepted).toHaveLength(1)
-    expect(snap.machines.mach1?.displayName).toBe("Studio")
-    expect(snap.bots.b1?.name).toBe("Helper")
-    expect(snap.marks[0]?.messageId).toBe("m1")
-    expect(snap.unreadByChannel.c1?.unread).toBe(true)
+    const [s1, s2] = await Promise.all([state.start(), state.start()])
+    expect(s1).toBe(s2)
+    expect(calls.filter((c) => c === "/api/community/users/me/profile")).toHaveLength(1)
+    expect(s1.me?.id).toBe("u1")
+    expect(Object.keys(s1.servers)).toEqual(["s1"])
+    expect(s1.unreadByChannel.c1?.mentionCount).toBe(1)
+    expect(s1.marks[0]?.messageId).toBe("m1")
 
     await state.loadChannel("c1")
     await state.loadMembers("s1")
@@ -215,62 +203,275 @@ describe("createAlookState", () => {
     state.close()
   })
 
-  it("supports opt-out flags, explicit schedule window, and external stream", async () => {
-    const { fetcher, calls } = createMockFetch()
-    const ext = createAlookStream({
-      baseUrl: "https://alook.ai", token: "aac_test", fetch: fetcher, WebSocket: FakeSocket,
+  it("clears unread and DM badges when read_state.advanced refreshes attention", async () => {
+    let cleared = false
+    const unreadScope = {
+      scopeId: "c1", channelId: "c1", serverId: "s1",
+      ordinaryUnread: true, lastUnreadSeq: 2, attentionCount: 1,
+    }
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/attention": () =>
+        cleared ? jsonRes(fx.att([], [], 6)) : jsonRes(fx.att([unreadScope], [], 5)),
     })
-    ext.start()
-    await flush()
-    FakeSocket.instances[0]!.emitAuthOk()
-
-    const state = createAlookState(mkClient(fetcher), {
-      stream: ext,
-      includeSchedules: { from: "2026-01-01T00:00:00.000Z", to: "2026-01-02T00:00:00.000Z" },
-      includePresence: false, includeMarks: false, includeFriends: false,
-      includeCategories: false, includeBots: false, includeMachines: false,
-    })
-    expect(state.getSnapshot().phase).toBe("authenticated")
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
     await state.start()
-    expect(calls).not.toContain("/api/community/bots")
-    expect(calls).not.toContain("/api/community/machines")
+    await flush()
+    expect(state.getSnapshot().unreadByChannel.c1?.unread).toBe(true)
+
+    cleared = true
+    FakeSocket.instances[0]!.emitAuthOk()
+    FakeSocket.instances[0]!.emitEvent({ type: "community:read_state.advanced", revision: 6, inboxChanged: true })
+    await flush()
+    expect(state.getSnapshot().unreadByChannel.c1).toBeUndefined()
+    expect(state.getSnapshot().dms.every((d) => !d.unread)).toBe(true)
     state.close()
-    expect(ext.isAuthenticated()).toBe(true)
-    ext.close()
   })
 
-  it("applies WS batches atomically and auto-reconciles on reconnect", async () => {
+  it("buffers in-flight WS events during hydrate and preserves live tail on pagination", async () => {
+    let resolveProfile!: (res: Response) => void
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/profile": () => new Promise<Response>((r) => { resolveProfile = r }),
+      "/api/community/channels/c1/messages": (url) => (
+        url.searchParams.get("cursor")
+          ? jsonRes(fx.msgPage([mkMsg("m0", "c1", 0)], 0, null))
+          : jsonRes(fx.msgPage([mkMsg("m1", "c1", 1)], 1, "cur_0"))
+      ),
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    const startP = state.start()
+    await flush()
+    FakeSocket.instances[0]!.emitAuthOk()
+    FakeSocket.instances[0]!.emitEvent({
+      type: "community:machine.status", machineId: "mach1", status: "offline", lastSeenAt: "2026",
+    })
+    resolveProfile(jsonRes(fx.me))
+    await startP
+    expect(state.getSnapshot().machines.mach1?.status).toBe("offline")
+
+    await state.loadChannel("c1")
+    FakeSocket.instances[0]!.emitEvent({
+      type: "community:message.create", channelId: "c1", serverId: "s1",
+      message: mkMsg("m2", "c1", 2), profiles: [fx.friend],
+    })
+    await flush()
+    await state.loadChannel("c1", { cursor: "cur_0" })
+    expect(state.getSnapshot().messagesByChannel.c1?.messages.map((m) => m.id)).toEqual(["m0", "m1", "m2"])
+    state.close()
+  })
+
+  it("guards concurrent loadChannel ordering", async () => {
+    let resolveFirstLoad!: (res: Response) => void
+    let loadN = 0
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/channels/c1/messages": () => {
+        loadN += 1
+        return loadN === 1
+          ? new Promise<Response>((r) => { resolveFirstLoad = r })
+          : jsonRes(fx.msgPage([mkMsg("m2", "c1", 2)], 2))
+      },
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    const p1 = state.loadChannel("c1")
+    const p2 = state.loadChannel("c1")
+    await p2
+    resolveFirstLoad(jsonRes(fx.msgPage([mkMsg("m1", "c1", 1)], 1)))
+    expect(await p1).toBeNull()
+    expect(state.getSnapshot().messagesByChannel.c1?.messages.map((m) => m.id)).toEqual(["m2"])
+    state.close()
+  })
+
+  it("replays trailing dirty refreshes and handles server_rail/schedule hints", async () => {
+    let resolveAtt!: (res: Response) => void
+    let attN = 0
+    const { fetcher, calls, fx } = createMockFetch({
+      "/api/community/users/me/attention": () => {
+        attN += 1
+        if (attN === 2) return new Promise<Response>((r) => { resolveAtt = r })
+        return jsonRes(fx.att([], [], attN + 4))
+      },
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    ws.emitAuthOk()
+    ws.emitEvent({ type: "community:read_state.advanced", revision: 10, inboxChanged: true })
+    await flush()
+    ws.emitEvent({ type: "community:read_state.advanced", revision: 11, inboxChanged: true })
+    resolveAtt(jsonRes(fx.att([], [], 10)))
+    await flush()
+    expect(attN).toBe(3)
+
+    ws.emitEvent({ type: "community:schedule.changed" })
+    ws.emitEvent({ type: "community:server_rail.changed" })
+    await flush()
+    expect(calls.filter((c) => c === "/api/community/schedule/events").length).toBeGreaterThanOrEqual(2)
+    expect(calls.filter((c) => c === "/api/community/servers").length).toBeGreaterThanOrEqual(2)
+    state.close()
+  })
+
+  it("closes leaked WS on failed start() and tolerates single-server 403", async () => {
+    const errors: AlookStateErrorContext[] = []
+    let resolveProfile!: (res: Response) => void
+    let failProfile = true
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/profile": () =>
+        failProfile ? new Promise<Response>((r) => { resolveProfile = r }) : jsonRes(fx.me),
+      "/api/community/servers": () => jsonRes({ servers: [fx.srv, { ...fx.srv, id: "s_gone" }] }),
+      "/api/community/servers/s_gone/channels": () => jsonRes({ error: "forbidden" }, 403),
+    })
+    const state = mkClient(fetcher).createState({
+      stream: { WebSocket: FakeSocket }, onError: (_e, c) => errors.push(c),
+    })
+    const failedStart = state.start()
+    await flush()
+    expect(FakeSocket.instances).toHaveLength(1)
+    resolveProfile(jsonRes({ error: "fail" }, 500))
+    await expect(failedStart).rejects.toThrow()
+    expect(FakeSocket.instances[0]!.closeCalls.length).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(FakeSocket.instances).toHaveLength(1)
+
+    failProfile = false
+    await state.start()
+    expect(Object.keys(state.getSnapshot().servers)).toEqual(["s1"])
+    expect(errors.some((e) => e.phase === "hydrate" && e.targetId === "s_gone")).toBe(true)
+    state.close()
+  })
+
+  it("emits disconnected on close(), skips post-close HTTP, and recovers from 1008", async () => {
+    const { fetcher, calls } = createMockFetch()
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    const phases: string[] = []
+    state.subscribe((s) => { phases.push(s.phase) })
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    ws.emitAuthOk()
+    ws.emitClose(1008, "Unauthorized")
+    state.close()
+    expect(phases.at(-1)).toBe("disconnected")
+
+    const before = calls.length
+    expect(await state.loadChannel("c1")).toBeNull()
+    await state.hydrate()
+    await state.reconcile()
+    expect(calls.length).toBe(before)
+
+    await state.start()
+    await flush()
+    expect(FakeSocket.instances.length).toBeGreaterThanOrEqual(2)
+    state.close()
+  })
+
+  it("preserves marks/friends on stale responses and handles friend offline & new DM refresh", async () => {
+    let staleMarks = false
+    let friendOff = false
+    const mark = {
+      id: "mk1", server: "HQ", serverId: "s1", channel: "ch-c1",
+      channelId: "c1", parentChannelId: null, m: { id: "m1" },
+    }
+    const { fetcher, fx } = createMockFetch({
+      "/api/community/users/me/marks": () =>
+        jsonRes(staleMarks ? { marked: [], stale: true } : { marked: [mark] }),
+      "/api/community/friends/presence": () =>
+        jsonRes(friendOff ? { online: [], offline: ["u2"] } : { online: ["u2"], offline: [] }),
+    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    await state.start()
+    await flush()
+    const ws = FakeSocket.instances[0]!
+    ws.emitAuthOk()
+
+    staleMarks = true
+    friendOff = true
+    ws.emitEvent({ type: "community:inbox.changed", revision: 9, inboxChanged: true, reason: "read_all" })
+    ws.emitEvent({ type: "community:friend.remove", friendshipId: "fr1" })
+    ws.emitEvent({
+      type: "community:message.create", channelId: "dm_new",
+      message: mkMsg("m9", "dm_new", 1), profiles: [fx.friend],
+    })
+    await flush()
+    expect(state.getSnapshot().marks).toHaveLength(1)
+    expect(state.getSnapshot().presence.onlineUserIds).not.toContain("u2")
+    state.close()
+  })
+
+  it("isolates subscriber errors and respects mid-tick unsubscribe", async () => {
+    const errors: AlookStateErrorContext[] = []
+    const { fetcher } = createMockFetch()
+    const state = mkClient(fetcher).createState({
+      stream: { WebSocket: FakeSocket },
+      includeSchedules: false, includePresence: false, includeMarks: false,
+      includeFriends: false, includeCategories: false, includeBots: false, includeMachines: false,
+      onError: (_e, c) => errors.push(c),
+    })
+    let bCalled = 0
+    let unsubB: () => void = () => {}
+    state.subscribe(() => {
+      unsubB()
+      throw new Error("sync")
+    })
+    unsubB = state.subscribe(() => { bCalled += 1 })
+    state.subscribe(async () => { throw new Error("async") })
+
+    await state.start()
+    await flush()
+    expect(bCalled).toBe(0)
+    expect(errors.filter((e) => e.phase === "subscriber")).toHaveLength(4)
+    state.close()
+  })
+
+  it("distinguishes loadChannel/loadMembers/loadChannelMembers reconcile error phases", async () => {
+    let fail = false
+    const errors: AlookStateErrorContext[] = []
+    const base = createMockFetch()
+    const orFail = (p: string) => () => (fail ? jsonRes({ error: "fail" }, 500) : base.fetcher(`https://alook.ai${p}`))
+    const { fetcher } = createMockFetch({
+      "/api/community/channels/c1/messages": orFail("/api/community/channels/c1/messages"),
+      "/api/community/servers/s1/members": orFail("/api/community/servers/s1/members"),
+      "/api/community/channels/c1/members": orFail("/api/community/channels/c1/members"),
+    })
+    const state = mkClient(fetcher).createState({
+      stream: { WebSocket: FakeSocket },
+      includeSchedules: { from: "2026-01-01T00:00:00.000Z", to: "2026-01-02T00:00:00.000Z" },
+      onError: (_e, c) => errors.push(c),
+    })
+    await state.start()
+    await state.loadChannel("c1")
+    await state.loadMembers("s1")
+    await state.loadChannelMembers("c1")
+    fail = true
+    await state.reconcile()
+    expect(errors.slice(-3).map((e) => e.phase)).toEqual(["loadChannel", "loadMembers", "loadChannelMembers"])
+    state.close()
+  })
+
+  it("auto-reconciles on reconnect and handles atomic WS batches", async () => {
     let listCalls = 0
     const { fetcher, fx } = createMockFetch({
       "/api/community/channels/c1/messages": () => {
         listCalls += 1
-        const msgs = listCalls === 1
-          ? [mkMsg("m1", "c1", 1)]
-          : [mkMsg("m1", "c1", 1), mkMsg("m3", "c1", 3, "u2", "missed")]
+        const msgs = listCalls === 1 ? [mkMsg("m1", "c1", 1)] : [mkMsg("m1", "c1", 1), mkMsg("m3", "c1", 3)]
         return jsonRes(fx.msgPage(msgs, listCalls === 1 ? 1 : 3))
       },
     })
-    const reconnects: number[] = []
-    const state = mkClient(fetcher).createState({
-      stream: { WebSocket: FakeSocket, onReconnect: (i) => reconnects.push(i.reconnectDurationMs) },
-    })
+    const state = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
     await state.start()
     await state.loadChannel("c1")
     await flush()
     FakeSocket.instances[0]!.emitAuthOk()
 
-    let notifyCount = 0
-    const unsub = state.subscribe(() => { notifyCount += 1 })
+    let notifies = 0
+    const unsub = state.subscribe(() => { notifies += 1 })
     const msgEv = {
       type: "community:message.create", schemaVersion: C, channelId: "c1",
       serverId: "s1", message: mkMsg("m2", "c1", 2), profiles: [fx.friend],
     }
-    const rxEv = {
-      type: "community:reaction.add", schemaVersion: C, channelId: "c1", messageId: "m2", userId: "u1", emoji: "🔥",
-    }
-    FakeSocket.instances[0]!.emitEvent({ type: BATCH_TYPE, events: [msgEv, rxEv] })
+    FakeSocket.instances[0]!.emitEvent({ type: BATCH_TYPE, events: [msgEv, msgEv] })
     await flush()
-    expect(notifyCount).toBe(1)
+    expect(notifies).toBe(1)
     unsub()
 
     FakeSocket.instances[0]!.emitClose(1006)
@@ -279,138 +480,7 @@ describe("createAlookState", () => {
     FakeSocket.instances[1]!.emitAuthOk()
     await flush()
     await flush()
-    expect(reconnects).toHaveLength(1)
     expect(state.getSnapshot().messagesByChannel.c1?.messages.map((m) => m.id)).toEqual(["m1", "m3"])
-    state.close()
-  })
-
-  it("handles dirty-hint refreshes, deduping, and refresh errors", async () => {
-    const errors: AlookStateErrorContext[] = []
-    let failSchedules = false
-    const { fetcher, calls } = createMockFetch({
-      "/api/community/schedule/events": () => (
-        failSchedules
-          ? jsonRes({ error: "boom" }, 500)
-          : jsonRes({ events: [{ id: "ev2" }], occurrences: [], creators: {} })
-      ),
-    })
-    const state = mkClient(fetcher).createState({
-      stream: { WebSocket: FakeSocket }, includePresence: false, onError: (_e, c) => errors.push(c),
-    })
-    await state.start()
-    await flush()
-    const ws = FakeSocket.instances[0]!
-    ws.emitAuthOk()
-    ws.emitEvent({ type: "community:read_state.advanced", revision: 5, inboxChanged: true })
-    ws.emitEvent({ type: "community:read_state.advanced", revision: 6, inboxChanged: true })
-    ws.emitEvent({ type: "community:read_state.advanced", revision: 7, inboxChanged: true })
-    ws.emitEvent({ type: "community:inbox.changed", revision: 8, inboxChanged: true, reason: "read_all" })
-    ws.emitEvent({ type: "community:friend.accept", friendshipId: "fr1" })
-    ws.emitEvent({ type: "community:server_rail.changed" })
-    ws.emitEvent({ type: "community:schedule.changed", eventId: "ev2", reason: "updated" })
-    ws.emitEvent({ type: "non-community.frame" })
-    await flush()
-    failSchedules = true
-    ws.emitEvent({ type: "community:schedule.changed", eventId: "ev3", reason: "created" })
-    await flush()
-
-    expect(calls.filter((c) => c === "/api/community/users/me/attention").length).toBeGreaterThanOrEqual(2)
-    expect(calls.filter((c) => c === "/api/community/friends/accepted").length).toBeGreaterThanOrEqual(2)
-    expect(errors.some((e) => e.phase === "refresh" && e.targetId === "schedules")).toBe(true)
-    state.close()
-  })
-
-  it("skips disabled refresh hints and reports top-level reconnect failure", async () => {
-    const errors: AlookStateErrorContext[] = []
-    let failProfile = false
-    const { fetcher, calls, fx } = createMockFetch({
-      "/api/community/users/me/profile": () => (failProfile ? jsonRes({ error: "down" }, 500) : jsonRes(fx.me)),
-    })
-    const state = mkClient(fetcher).createState({
-      stream: { WebSocket: FakeSocket }, includeSchedules: false, includeFriends: false,
-      onError: (_e, c) => errors.push(c),
-    })
-    await state.start()
-    await flush()
-    FakeSocket.instances[0]!.emitAuthOk()
-    FakeSocket.instances[0]!.emitEvent({ type: "community:schedule.changed", eventId: "e", reason: "created" })
-    FakeSocket.instances[0]!.emitEvent({ type: "community:friend.remove", friendshipId: "fr1" })
-    await flush()
-    expect(calls).not.toContain("/api/community/schedule/events")
-
-    failProfile = true
-    FakeSocket.instances[0]!.emitClose(1006)
-    await vi.advanceTimersByTimeAsync(2_000)
-    await flush()
-    FakeSocket.instances[1]!.emitAuthOk()
-    await flush()
-    expect(errors.some((e) => e.phase === "reconcile")).toBe(true)
-    state.close()
-  })
-
-  it("guards stale hydrates, post-close loads, restart, and subscriber errors", async () => {
-    let resolveFirst!: (res: Response) => void
-    let profileCalls = 0
-    const { fetcher, fx } = createMockFetch({
-      "/api/community/users/me/profile": () => {
-        profileCalls += 1
-        return profileCalls === 1
-          ? new Promise<Response>((r) => { resolveFirst = r })
-          : jsonRes({ ...fx.me, name: "FreshOwner" })
-      },
-    })
-    const errors: AlookStateErrorContext[] = []
-    const state = mkClient(fetcher).createState({
-      stream: { WebSocket: FakeSocket },
-      onError: (_e, c) => errors.push(c),
-    })
-
-    const names: string[] = []
-    state.subscribe(() => { throw new Error("sync boom") })
-    state.subscribe(async () => { throw new Error("async boom") })
-    state.subscribe((s) => { if (s.me) names.push(s.me.name) })
-
-    const p1 = state.hydrate()
-    const p2 = state.hydrate()
-    await p2
-    resolveFirst(jsonRes({ ...fx.me, name: "StaleOwner" }))
-    await p1
-    await flush()
-    expect(state.getSnapshot().me?.name).toBe("FreshOwner")
-    expect(names).toEqual(["FreshOwner"])
-    expect(errors.filter((e) => e.phase === "subscriber")).toHaveLength(2)
-
-    state.close()
-    state.close()
-    expect(await state.loadChannel("c1")).toBeNull()
-    await state.start()
-    expect(state.getSnapshot().hydrated).toBe(true)
-    state.close()
-  })
-
-  it("isolates partial reconcile load failures", async () => {
-    let fail = false
-    const errors: AlookStateErrorContext[] = []
-    const base = createMockFetch()
-    const failOr = (path: string) =>
-      () => (fail ? jsonRes({ error: "fail" }, 500) : base.fetcher(`https://alook.ai${path}`))
-    const { fetcher } = createMockFetch({
-      "/api/community/channels/c1/messages": failOr("/api/community/channels/c1/messages"),
-      "/api/community/servers/s1/members": failOr("/api/community/servers/s1/members"),
-      "/api/community/channels/c1/members": failOr("/api/community/channels/c1/members"),
-    })
-    const state = mkClient(fetcher).createState({
-      stream: { WebSocket: FakeSocket },
-      onError: (_e, c) => errors.push(c),
-    })
-
-    await state.start()
-    await state.loadChannel("c1")
-    await state.loadMembers("s1")
-    await state.loadChannelMembers("c1")
-    fail = true
-    await state.reconcile()
-    expect(errors.map((e) => e.phase)).toEqual(["loadChannel", "loadMembers", "loadMembers"])
     state.close()
   })
 })
@@ -420,12 +490,19 @@ describe("applyStreamEvent reducer", () => {
     const fx = makeFixtures()
     return {
       ...createEmptyStateSnapshot(),
-      hydrated: true, me: fx.me, serverIds: ["s1"], servers: { s1: fx.srv },
-      channels: { c1: fx.ch1, dm1: fx.dmCh }, channelsByServer: { s1: ["c1"] },
+      hydrated: true, me: fx.me, servers: { s1: fx.srv },
+      channels: { c1: fx.ch1, dm1: fx.dmCh, gdm1: fx.gdmCh }, channelsByServer: { s1: ["c1"] },
       categoriesByServer: {
         s1: [{ id: "cat1", serverId: "s1", name: "Gen", position: 0, private: false, creatorId: "u1" }],
       },
-      dms: [{ ...fx.dm, unread: false }], machines: { mach1: fx.machine }, bots: { b1: fx.bot },
+      dms: [{ ...fx.dm, unread: false }, fx.gdm], machines: { mach1: fx.machine }, bots: { b1: fx.bot },
+      marks: [
+        {
+          id: "mk1", server: "HQ", serverId: "s1", channel: "ch-c1",
+          channelId: "c1", parentChannelId: null, messageId: "m1",
+        },
+      ],
+      presence: { onlineUserIds: ["u1"], byServer: { s1: ["u1", "u2"] } },
       messagesByChannel: {
         c1: {
           messages: [mkMsg("m1", "c1", 1)], profiles: { u2: fx.friend },
@@ -439,111 +516,86 @@ describe("applyStreamEvent reducer", () => {
     }
   }
 
-  it("reduces message create, update, and delete idempotently", () => {
+  it("handles @mention batch (+1 idempotent) and ignores passive muted bumps", () => {
+    const seen = new Set<string>()
+    let s = baseState()
+    s = apply(
+      s,
+      { type: "community:unread.bump", userId: "u1", channelId: "c1", serverId: "s1", passive: true },
+      seen,
+    ).state
+    expect(s.unreadByChannel.c1).toBeUndefined()
+
+    const bump = { type: "community:unread.bump", userId: "u1", channelId: "c1", serverId: "s1", isMention: true }
+    const mention = {
+      type: "community:mention.create", userId: "u1", messageId: "m9", channelId: "c1", authorName: "Friend",
+    }
+    s = apply(s, bump, seen).state
+    s = apply(s, mention, seen).state
+    expect(s.unreadByChannel.c1?.mentionCount).toBe(1)
+    s = apply(s, bump, seen).state
+    s = apply(s, mention, seen).state
+    expect(s.unreadByChannel.c1?.mentionCount).toBe(1)
+  })
+
+  it("handles >10 reactions accurately on add and non-sampled remove", () => {
+    let s = baseState()
+    const sampled = Array.from({ length: 10 }, (_, i) => `u${i + 1}`)
+    const rxMsg = { ...mkMsg("m1", "c1", 1), reactions: [{ emoji: "🔥", count: 12, me: true, userIds: sampled }] }
+    s = { ...s, messagesByChannel: { c1: { ...s.messagesByChannel.c1!, messages: [rxMsg] } } }
+    s = apply(
+      s,
+      { type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "u13", emoji: "🔥" },
+    ).state
+    expect(s.messagesByChannel.c1?.messages[0]?.reactions?.[0]?.count).toBe(13)
+    s = apply(
+      s,
+      { type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "u11", emoji: "🔥" },
+    ).state
+    expect(s.messagesByChannel.c1?.messages[0]?.reactions?.[0]?.count).toBe(12)
+    s = apply(
+      s,
+      { type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "u1", emoji: "🔥" },
+    ).state
+    expect(s.messagesByChannel.c1?.messages[0]?.reactions?.[0]?.me).toBe(false)
+    expect(s.messagesByChannel.c1?.messages[0]?.reactions?.[0]?.count).toBe(11)
+  })
+
+  it("cleans marks/messageCount on deletes, keeps child threads out of top-level, and syncs group_dm rename", () => {
     const fx = makeFixtures()
     let s = baseState()
-    const ev = {
+    const dup = apply(s, {
       type: "community:message.create", channelId: "c1", serverId: "s1",
-      message: mkMsg("m2", "c1", 2, "u2", "yo"), profiles: [fx.friend],
-    }
-    s = apply(s, ev).state
-    s = apply(s, ev).state
-    expect(s.messagesByChannel.c1?.messages).toHaveLength(2)
-
-    s = apply(s, { ...ev, channelId: "dm1", serverId: undefined, message: mkMsg("m3", "dm1", 1, "u2", "dm") }).state
-    expect(s.dms[0]?.preview).toBe("dm")
-    s = apply(s, {
-      type: "community:message.updated", channelId: "c1", messageId: "m2", botCreation: { requestId: "r1" },
+      message: mkMsg("m1", "c1", 1), profiles: [fx.friend],
     }).state
-    expect(s.messagesByChannel.c1?.messages[1]?.botCreation).toBeDefined()
+    expect(dup).toBe(s)
 
-    const del = { type: "community:message.delete", channelId: "c1", messageId: "m2", seq: 2, deletedAt: "2026" }
-    s = apply(s, { ...del, lastMessageAt: null }).state
-    expect(s.messagesByChannel.c1?.messages.map((m) => m.id)).toEqual(["m1"])
-    expect(apply(s, { ...del, channelId: "x", lastMessageAt: null }).changed).toBe(false)
+    s = apply(s, {
+      type: "community:channel.child_create", parentChannelId: "c1", channel: mkCh("th1", "s1", 0, "thread"),
+    }).state
+    expect(s.channels.th1).toBeDefined()
+    expect(s.channelsByServer.s1).toEqual(["c1"])
+
+    s = apply(s, {
+      type: "community:channel.update", serverId: null, channelId: "gdm1", changes: { name: "NewCrew" },
+    }).state
+    const gdm = s.dms.find((d) => d.id === "gdm1")
+    expect(gdm && "kind" in gdm ? gdm.name : null).toBe("NewCrew")
+
+    s = apply(s, {
+      type: "community:message.delete", channelId: "c1", messageId: "m1",
+      seq: 1, deletedAt: "2026", lastMessageAt: null,
+    }).state
+    expect(s.marks).toEqual([])
+    expect(s.channels.c1?.messageCount).toBe(0)
   })
 
-  it("reduces reactions idempotently across add and remove", () => {
-    let s = baseState()
-    const rx = { channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" }
-    s = apply(s, { type: "community:reaction.add", ...rx }).state
-    expect(apply(s, { type: "community:reaction.add", ...rx }).changed).toBe(false)
-    s = apply(s, { type: "community:reaction.add", ...rx, userId: "u2" }).state
-    expect(s.messagesByChannel.c1?.messages[0]?.reactions?.[0]?.count).toBe(2)
-
-    s = apply(s, { type: "community:reaction.remove", ...rx }).state
-    s = apply(s, { type: "community:reaction.remove", ...rx, userId: "u2" }).state
-    expect(s.messagesByChannel.c1?.messages[0]?.reactions).toEqual([])
-    expect(apply(s, { type: "community:reaction.remove", ...rx, userId: "u2" }).changed).toBe(false)
-  })
-
-  it("reduces channel CRUD, reorder, pins, and membership", () => {
-    let s = baseState()
-    s = apply(s, { type: "community:channel.create", serverId: "s1", channel: mkCh("c2", "s1", 0) }).state
-    s = apply(s, { type: "community:channel.update", serverId: "s1", channelId: "c2", changes: { name: "x" } }).state
-    s = apply(s, {
-      type: "community:channel.reorder", serverId: "s1",
-      channels: [{ id: "c2", position: 5 }, { id: "c1", position: 1 }],
-    }).state
-    expect(s.channelsByServer.s1).toEqual(["c1", "c2"])
-    s = apply(s, { type: "community:channel_pin.changed", channelId: "dm1", pinnedAt: "2026-01-02" }).state
-    expect(s.dms[0]?.pinnedAt).toBe("2026-01-02")
-
-    const mem = {
-      type: "community:channel.membership.change", channelId: "c1", serverId: "s1",
-      userId: "u3", relation: "access", present: true,
-    }
-    s = apply(s, mem).state
-    expect(apply(s, mem).changed).toBe(false)
-    s = apply(s, { ...mem, present: false }).state
-    expect(s.membersByChannel.c1).toHaveLength(1)
-    s = apply(s, { type: "community:channel.delete", serverId: "s1", channelId: "c2" }).state
-    expect(s.channels.c2).toBeUndefined()
-  })
-
-  it("reduces category CRUD and reorder", () => {
-    let s = baseState()
-    const cat2 = { id: "cat2", serverId: "s1", name: "Ops", position: 1, private: false, creatorId: "u1" }
-    s = apply(s, { type: "community:category.create", serverId: "s1", category: cat2 }).state
-    s = apply(s, {
-      type: "community:category.update", serverId: "s1", categoryId: "cat2", changes: { name: "Dev" },
-    }).state
-    s = apply(s, {
-      type: "community:category.reorder", serverId: "s1",
-      categories: [{ id: "cat2", position: 0 }, { id: "cat1", position: 2 }],
-    }).state
-    expect(s.categoriesByServer.s1?.map((c) => c.id)).toEqual(["cat2", "cat1"])
-    s = apply(s, { type: "community:category.delete", serverId: "s1", categoryId: "cat2" }).state
-    expect(s.categoriesByServer.s1?.map((c) => c.id)).toEqual(["cat1"])
-  })
-
-  it("reduces server and member updates", () => {
-    let s = baseState()
-    s = apply(s, { type: "community:server.update", serverId: "s1", changes: { name: "HQ2" } }).state
-    const member = {
-      id: "mem2", userId: "u3", name: "New", discriminator: "2222",
-      avatar: null, avatarVersion: 1, role: "member", joinedAt: "2026-01-01",
-    }
-    s = apply(s, { type: "community:member.join", serverId: "s1", member, online: true }).state
-    s = apply(s, {
-      type: "community:member.update", serverId: "s1", memberId: "mem2", changes: { role: "admin" },
-    }).state
-    expect(s.membersByServer.s1?.find((m) => m.userId === "u3")?.role).toBe("admin")
-    s = apply(s, { type: "community:member.leave", serverId: "s1", userId: "u3" }).state
-    s = apply(s, { type: "community:server.delete", serverId: "s1" }).state
-    expect(s.serverIds).toEqual([])
-  })
-
-  it("reduces presence snapshots, status, identity, and profile updates", () => {
-    let s = baseState()
-    s = apply(s, { type: "community:presence.update", userId: "u2", online: true }).state
+  it("evicts server on self member.leave, validates roles, and updates presence/identity/bots/machines", () => {
+    let s = { ...baseState(), membersByServer: {} }
     s = apply(s, { type: "community:presence.update", userId: "u2", online: false }).state
-    expect(s.presence.byServer.s1).toEqual([])
-    s = apply(s, {
-      type: "community:presence.snapshot", serverId: "s1", onlineUserIds: ["u1"],
-      scopeUserIds: ["u2"], botStatuses: [{ userId: "b1", statusEmoji: "🤖", statusText: "ready" }],
-    }).state
-    expect(s.bots.b1?.statusText).toBe("ready")
+    expect(s.presence.byServer.s1).toEqual(["u1"])
+    s = apply(s, { type: "community:presence.update", userId: "b1", online: false }).state
+    expect(s.bots.b1?.presence).toBe("offline")
 
     s = apply(s, { type: "community:status.update", userId: "u1", statusEmoji: "⚡", statusText: "go" }).state
     s = apply(s, { type: "community:identity.update", userId: "u1", avatar: "/a.png", avatarVersion: 2 }).state
@@ -552,40 +604,75 @@ describe("applyStreamEvent reducer", () => {
       aboutMe: "hi", bannerColor: "#000", kind: "human", ownerUserId: null,
     }).state
     expect(s.me?.name).toBe("Owner2")
-    expect(apply(s, { type: "community:typing.start", channelId: "c1", userId: "u2" }).changed).toBe(false)
+
+    const badJoin = {
+      type: "community:member.join", serverId: "s1",
+      member: {
+        id: "m9", userId: "u9", name: "X", discriminator: "0001",
+        avatar: null, avatarVersion: 1, role: "superadmin", joinedAt: "2026",
+      },
+    }
+    const s0 = baseState()
+    expect(apply(s0, badJoin).state).toBe(s0)
+
+    s = apply(baseState(), { type: "community:member.leave", serverId: "s1", userId: "u1" }).state
+    expect(s.servers.s1).toBeUndefined()
+    expect(s.marks).toEqual([])
   })
 
-  it("reduces machine create, status, and remove events", () => {
+  it("reduces channel CRUD and routes structural reorder/category events to servers refresh", () => {
+    let s = baseState()
+    const steps: Record<string, unknown>[] = [
+      { type: "community:channel.create", serverId: "s1", channel: mkCh("c2", "s1", 0) },
+      { type: "community:channel.child_update", channelId: "c2", changes: { topic: "t" } },
+      { type: "community:channel_pin.changed", channelId: "dm1", pinnedAt: "2026-01-02" },
+      {
+        type: "community:channel.membership.change", channelId: "c1",
+        serverId: "s1", userId: "u3", relation: "access", present: true,
+      },
+      {
+        type: "community:channel.membership.change", channelId: "c1",
+        serverId: "s1", userId: "u3", relation: "access", present: false,
+      },
+      { type: "community:channel.delete", serverId: "s1", channelId: "c2" },
+    ]
+    for (const ev of steps) s = apply(s, ev).state
+    expect(s.channels.c2).toBeUndefined()
+    expect(apply(s, { type: "community:channel.reorder", serverId: "s1", channels: [] }).refresh).toBe("servers")
+    expect(apply(s, { type: "community:category.delete", serverId: "s1", categoryId: "cat1" }).refresh).toBe("servers")
+  })
+
+  it("reduces server, member, message.updated, machine, bot, and reaction-removal edge cases", () => {
     const fx = makeFixtures()
     let s = baseState()
-    s = apply(s, { type: "community:machine.created", machine: { ...fx.machine, id: "mach2" }, tokenId: "t1" }).state
-    expect(s.machines.mach2?.id).toBe("mach2")
-    s = apply(s, { type: "community:machine.status", machineId: "mach1", status: "offline", lastSeenAt: "2026" }).state
-    expect(s.machines.mach1?.status).toBe("offline")
-    s = apply(s, { type: "community:machine.removed", machineId: "mach1" }).state
-    expect(s.machines.mach1).toBeUndefined()
-  })
-
-  it("reduces bot runtimes, model revision, tasks, and unreads", () => {
-    let s = baseState()
-    const rt = { botId: "b1", machineId: "mach1", online: true, state: "working", clones: [] }
-    s = apply(s, { type: "community:bot.runtime_snapshot", bots: [rt] }).state
-    s = apply(s, { type: "community:bot.runtime_update", bots: [], removedBotIds: ["b1"] }).state
-    expect(s.botRuntimes.b1).toBeUndefined()
-    s = apply(s, { type: "community:bot.model_changed", botId: "b1", runtimeConfigRevision: 4 }).state
-    s = apply(s, {
-      type: "community:bot_task.update", botId: "b1", channelId: "c1",
-      messageId: "m1", state: "running", updatedAt: "2026",
-    }).state
+    const steps: Record<string, unknown>[] = [
+      { type: "community:message.updated", channelId: "c1", messageId: "m1", approval: { status: "approved" } },
+      { type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
+      { type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
+      { type: "community:server.update", serverId: "s1", changes: { name: "HQ2" } },
+      {
+        type: "community:member.join", serverId: "s1", online: true,
+        member: {
+          id: "m3", userId: "u3", name: "Three", discriminator: "0003",
+          avatar: null, avatarVersion: 1, role: "member", joinedAt: "2026",
+        },
+      },
+      { type: "community:member.update", serverId: "s1", memberId: "m3", userId: "u3", changes: { role: "admin" } },
+      { type: "community:member.leave", serverId: "s1", userId: "u3" },
+      { type: "community:machine.created", machine: { ...fx.machine, id: "m2" }, tokenId: "t" },
+      { type: "community:machine.updated", machine: { ...fx.machine, id: "m2", displayName: "M2" } },
+      { type: "community:machine.removed", machineId: "mach1" },
+      { type: "community:bot.model_changed", botId: "b1", runtimeConfigRevision: 4 },
+      {
+        type: "community:presence.snapshot", serverId: "s1", onlineUserIds: ["u1"], scopeUserIds: ["u2"],
+        botStatuses: [{ userId: "b1", statusEmoji: "🤖", statusText: "ok" }],
+      },
+      { type: "community:server.delete", serverId: "s1" },
+    ]
+    for (const ev of steps) s = apply(s, ev).state
+    expect(s.servers.s1).toBeUndefined()
+    expect(s.machines.m2?.displayName).toBe("M2")
     expect(s.bots.b1?.runtimeConfigRevision).toBe(4)
-    expect(s.botTasks.m1?.state).toBe("running")
-
-    s = apply(s, {
-      type: "community:unread.bump", userId: "u1", channelId: "c1", serverId: "s1", isMention: true,
-    }).state
-    s = apply(s, {
-      type: "community:mention.create", userId: "u1", messageId: "m1", channelId: "c1", authorName: "Friend",
-    }).state
-    expect(s.unreadByChannel.c1?.mentionCount).toBe(2)
+    expect(s.bots.b1?.statusText).toBe("ok")
   })
 })

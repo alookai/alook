@@ -66,6 +66,10 @@
         "types": "./dist/read-response.d.ts",
         "import": "./dist/read-response.js"
       },
+      "./state": {
+        "types": "./dist/state.d.ts",
+        "import": "./dist/state.js"
+      },
       "./stream": {
         "types": "./dist/stream.d.ts",
         "import": "./dist/stream.js"

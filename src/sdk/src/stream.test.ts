@@ -7,62 +7,15 @@ import {
   WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED,
 } from "@alook/shared/community-contract"
 import { createAlookClient } from "./client"
+import { FakeSocket } from "./domain-test-helpers"
 import { createWebWsController } from "./internal-web-ws"
 import {
   ALOOK_STREAM_DEFAULTS,
   createAlookStream,
   type AlookStreamOptions,
   type AlookStreamOutboundFrame,
-  type AlookStreamSocketLike,
 } from "./stream"
 import { createAlookTransport, tokenAuth } from "./transport"
-
-class FakeSocket implements AlookStreamSocketLike {
-  static readonly CONNECTING = 0
-  static readonly OPEN = 1
-  static instances: FakeSocket[] = []
-  readyState = FakeSocket.CONNECTING
-  sent: string[] = []
-  closeCalls: Array<{ code?: number; reason?: string }> = []
-  throwOnSend = false
-  onopen: ((event: unknown) => void) | null = null
-  onmessage: ((event: { data: unknown }) => void) | null = null
-  onerror: ((event: unknown) => void) | null = null
-  onclose: ((event: { code?: number; reason?: string }) => void) | null = null
-
-  constructor(public readonly url: string) {
-    FakeSocket.instances.push(this)
-  }
-
-  send(data: string) {
-    if (this.throwOnSend) throw new Error("send boom")
-    this.sent.push(data)
-  }
-
-  close(code?: number, reason?: string) {
-    this.closeCalls.push({ code, reason })
-    this.readyState = 3
-  }
-
-  emitOpen() {
-    this.readyState = FakeSocket.OPEN
-    this.onopen?.({})
-  }
-
-  emitMessage(data: unknown) {
-    this.onmessage?.({ data: typeof data === "string" ? data : JSON.stringify(data) })
-  }
-
-  emitAuthOk(contract: number = COMMUNITY_CONTRACT_VERSION) {
-    this.emitOpen()
-    this.emitMessage({ type: "auth.ok", communityContract: contract })
-  }
-
-  emitClose(code = 1006, reason = "") {
-    this.readyState = 3
-    this.onclose?.({ code, reason })
-  }
-}
 
 const flush = async () => {
   for (let i = 0; i < 8; i += 1) await Promise.resolve()

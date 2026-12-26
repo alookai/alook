@@ -63,6 +63,35 @@ unsubscribe()
 stream.close()
 ```
 
+## Managed Owner State (`@alook/sdk/state`)
+
+When you want a live, in-memory view of your Alook workspace (profile, servers, channels, DMs, friends, machines, bots, schedules, unread counts, and marks), `client.createState()` hydrates everything over REST, applies live WebSocket updates, and re-syncs automatically after reconnects.
+
+```ts
+import { createAlookClient } from "@alook/sdk"
+
+const client = createAlookClient({
+  baseUrl: "https://alook.ai",
+  token: process.env.ALOOK_ACCESS_CODE!,
+})
+
+const state = client.createState({
+  onError: (err, ctx) => console.error(ctx.phase, err),
+})
+
+const stop = state.subscribe((snapshot) => {
+  console.log("servers:", Object.keys(snapshot.servers).length)
+})
+
+const initial = await state.start()
+const firstChannelId = Object.keys(initial.channels)[0]
+if (firstChannelId) await state.loadChannel(firstChannelId)
+
+// Later:
+stop()
+state.close()
+```
+
 ### Node.js 20 compatibility
 
 Node.js 22+ and modern browsers provide a global `WebSocket`. On Node.js 20 (or custom runtimes), pass a compatible constructor:
@@ -98,6 +127,7 @@ import {
 |---|---|
 | `@alook/sdk` | Full public API (`createAlookClient`, `createAlookStream`, domains, errors, transport) |
 | `@alook/sdk/client` | `createAlookClient` and domain bindings |
+| `@alook/sdk/state` | `createAlookState` headless Owner workspace state store |
 | `@alook/sdk/stream` | `createAlookStream` headless WebSocket stream |
 | `@alook/sdk/transport` | `createAlookTransport`, `tokenAuth`, `cookieAuth`, request helpers |
 | `@alook/sdk/errors` | Typed SDK error classes and guards |
