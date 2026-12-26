@@ -80,7 +80,10 @@ export function dispatchManagerEvent(
   const completed = new Set<ManagerEffect>();
   const deferSends = (agentId?: string): void => {
     const remaining = effects.filter((candidate): candidate is Extract<ManagerEffect, { type: "send" }> =>
-      candidate.type === "send" && !completed.has(candidate) && (agentId === undefined || candidate.agentId === agentId));
+      candidate.type === "send"
+      && !completed.has(candidate)
+      && !candidate.message.ephemeral
+      && (agentId === undefined || candidate.agentId === agentId));
     for (const id of new Set(remaining.map((candidate) => candidate.agentId))) {
       const batch = remaining.filter((candidate) => candidate.agentId === id);
       batch.forEach((candidate) => completed.add(candidate));

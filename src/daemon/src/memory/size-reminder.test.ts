@@ -5,190 +5,275 @@ import {
 } from "@alook/shared/analytics";
 import { describe, expect, it } from "vitest";
 import {
+  buildCloneMemoryTokenReminderPrompt,
+  buildMainMemoryTokenReminderPrompt,
   buildMemorySizeReminderPrompt,
   DEFAULT_MEMORY_SIZE_REMINDER_MAX_NO_PROGRESS,
+  DEFAULT_MEMORY_TOKEN_REMINDER_START,
+  DEFAULT_MEMORY_TOKEN_REMINDER_STEP,
   formatMemorySizeKiB,
+  formatTokenMilestone,
   MEMORY_SIZE_REMINDER_THRESHOLD_BYTES,
-  MemorySizeReminder,
-  type MemorySizeReminderOptions,
+  MemoryReminder,
+  TokenMilestoneCounter,
+  type MemoryReminderOptions,
   type MemorySizeTelemetryEvent,
+  type MemoryTokenTelemetryEvent,
 } from "./size-reminder.js";
 
-function makeHarness(overrides: Partial<MemorySizeReminderOptions> = {}) {
-  let nowMs = 1_000_000;
+function makeHarness(overrides: Partial<MemoryReminderOptions> = {}) {
   const deliveries: Array<{ agentId: string; id: string; text: string }> = [];
-  const telemetry: MemorySizeTelemetryEvent[] = [];
+  const sizeTelemetry: MemorySizeTelemetryEvent[] = [];
+  const tokenTelemetry: MemoryTokenTelemetryEvent[] = [];
   const logs: Array<{ level: string; msg: string; fields?: Record<string, unknown> }> = [];
-  const reminder = new MemorySizeReminder({
+  const reminder = new MemoryReminder({
     deliver: (agentId, msg) => {
       deliveries.push({ agentId, ...msg });
       return true;
     },
-    now: () => nowMs,
-    onTelemetry: (ev) => telemetry.push(ev),
+    onSizeTelemetry: (ev) => sizeTelemetry.push(ev),
+    onTokenTelemetry: (ev) => tokenTelemetry.push(ev),
     onLog: (level, msg, fields) => logs.push({ level, msg, fields }),
     ...overrides,
   });
-  return {
-    reminder,
-    deliveries,
-    telemetry,
-    logs,
-    advance: (deltaMs: number) => { nowMs += deltaMs; },
-  };
+  return { reminder, deliveries, sizeTelemetry, tokenTelemetry, logs };
 }
 
-describe("formatMemorySizeKiB & buildMemorySizeReminderPrompt", () => {
-  it("formats sizes cleanly including 16 KiB + 1 byte and omits any Red Lines exemption", () => {
+describe("memory reminder formatters & prompts", () => {
+  it("formats sizes and token milestones and anchors all 3 prompts to ./memory.md without Red Lines exemption", () => {
     expect(formatMemorySizeKiB(0)).toBe("0.0 KiB");
     expect(formatMemorySizeKiB(-10)).toBe("0.0 KiB");
     expect(formatMemorySizeKiB(Number.NaN)).toBe("0.0 KiB");
     expect(formatMemorySizeKiB(MEMORY_SIZE_REMINDER_THRESHOLD_BYTES)).toBe("16.0 KiB");
     expect(formatMemorySizeKiB(MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1)).toBe("16.1 KiB");
-    expect(formatMemorySizeKiB(19_866)).toBe("19.4 KiB");
     expect(formatMemorySizeKiB(2_049, 2_048)).toBe("2.1 KiB");
     expect(buildMemorySizeReminderPrompt(2_049, 2_048)).toContain("2.1 KiB (target <= 2 KiB)");
 
-    const prompt = buildMemorySizeReminderPrompt(19_866);
-    expect(prompt).toBe(
-      "[Memory Size Reminder] Your `memory.md` is now 19.4 KiB (target <= 16 KiB); "
+    expect(formatTokenMilestone(0)).toBe("0");
+    expect(formatTokenMilestone(500)).toBe("500");
+    expect(formatTokenMilestone(200_000)).toBe("200k");
+    expect(formatTokenMilestone(250_500)).toBe("250.5k");
+
+    const sizePrompt = buildMemorySizeReminderPrompt(19_866);
+    expect(sizePrompt).toBe(
+      "[Memory Size Reminder] Your `./memory.md` is now 19.4 KiB (target <= 16 KiB); "
       + "read `@alook-memory.md` to deduplicate/trim stale or redundant entries and move multi-step detail into `experiences/` "
       + "(no need to reply).",
     );
-    expect(prompt).not.toContain("preserving");
-    expect(prompt).not.toContain("Red Lines");
+    const mainPrompt = buildMainMemoryTokenReminderPrompt(200_000);
+    expect(mainPrompt).toBe(
+      "[Memory Reminder] 200k new tokens in this session. Re-check `./memory.md` and matching `experiences/` "
+      + "to keep following your memory, and clean up stale, duplicate, or useless entries (no need to reply to this reminder).",
+    );
+    const clonePrompt = buildCloneMemoryTokenReminderPrompt(300_000);
+    expect(clonePrompt).toBe(
+      "[Memory Compliance Reminder] 300k new tokens in this session. Re-check `./memory.md` and matching `experiences/` "
+      + "to keep following your memory. Do not edit memory directly—report needed updates to the main bot in `/.local/clones` "
+      + "(no need to reply to this reminder).",
+    );
+    for (const p of [sizePrompt, mainPrompt, clonePrompt]) {
+      expect(p).toContain("`./memory.md`");
+      expect(p).not.toContain("preserving");
+      expect(p).not.toContain("Red Lines");
+    }
+    expect(mainPrompt).not.toContain("KiB");
+    expect(clonePrompt).not.toContain("clean up");
   });
 });
 
-describe("MemorySizeReminder", () => {
-  it("enforces exact 16384 vs 16385 byte threshold, reminds even when unchanged, and skips closing or ineligible turns", async () => {
-    let eligible = true;
-    const h = makeHarness({ canDeliver: () => eligible });
+describe("TokenMilestoneCounter", () => {
+  it("ignores cache/invalid usage, skips 100k, triggers 200k/300k/400k, and collapses multi-step jumps", () => {
+    expect(DEFAULT_MEMORY_TOKEN_REMINDER_START).toBe(200_000);
+    expect(DEFAULT_MEMORY_TOKEN_REMINDER_STEP).toBe(100_000);
+    const c = new TokenMilestoneCounter();
 
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES });
-    await h.reminder.observeTurnFinish("bot-1", {
-      sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1,
-      sessionClosing: true,
-    });
-    eligible = false;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1 });
-    expect(h.deliveries).toHaveLength(0);
-    expect(h.telemetry).toHaveLength(0);
-    expect(h.logs).toHaveLength(0);
+    expect(c.observe({ input: 0, output: 0, cache: 500_000, cacheRead: 500_000, cacheWrite: 100_000 })).toBeNull();
+    expect(c.observe({ input: -50, output: Number.NaN, cache: 0 })).toBeNull();
+    expect(c.observe({ input: 100_000, output: 0, cache: 900_000 })).toBeNull();
+    expect(c.observe({ input: 99_999, output: 0, cache: 0 })).toBeNull();
+    expect(c.peek()).toBeNull();
 
-    // Once eligible, any turn above 16 KiB reminds immediately.
-    eligible = true;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1 });
-    expect(h.deliveries).toHaveLength(1);
-    expect(h.deliveries[0]!.text).toContain("16.1 KiB (target <= 16 KiB)");
-    expect(h.telemetry).toEqual([{ surface: "memory", target: "initial", outcome: "ok", value: 17 }]);
+    // Crossing 200k -> pending 200k; committing advances threshold to 300k.
+    expect(c.observe({ input: 1, output: 0, cache: 0 })).toBe(200_000);
+    expect(c.observe({ input: 50_000, output: 0, cache: 0 })).toBeNull();
+    expect(c.peek()).toBe(200_000);
+    c.commit(200_000);
+    expect(c.peek()).toBeNull();
+
+    // Single jump across 300k and 400k collapses to 400k.
+    expect(c.observe({ input: 120_000, output: 80_000, cache: 0 })).toBe(400_000);
+    c.commit(400_000);
+    expect(c.peek()).toBeNull();
+
+    // Reverting 400k restores pending 400k; stale revert after committing 500k is ignored.
+    c.revert(400_000);
+    expect(c.peek()).toBe(400_000);
+    c.commit(400_000);
+    expect(c.observe({ input: 100_000, output: 0, cache: 0 })).toBe(500_000);
+    c.commit(500_000);
+    c.revert(400_000);
+    expect(c.peek()).toBeNull();
   });
 
-  it("reminds continuously with zero cooldown while memory.md stays > 16 KiB and stops once <= 16 KiB or deleted", async () => {
-    const h = makeHarness();
+  it("deduplicates by TokenUsageIdentity with bounded FIFO eviction, ignores whitespace sources, and resets on session change", () => {
+    const c = new TokenMilestoneCounter(200_000, 100_000);
+    c.observeSession("   ");
+    c.observeSession("sess-1");
+    expect(c.observe({ input: 150_000, output: 0, cache: 0 }, { source: "codex", index: 0 })).toBeNull();
+    expect(c.observe({ input: 150_000, output: 0, cache: 0 }, { source: "codex", index: 0 })).toBeNull();
+    // Blank source does not dedup; distinct index counts.
+    expect(c.observe({ input: 25_000, output: 0, cache: 0 }, { source: " ", index: 0 })).toBeNull();
+    expect(c.observe({ input: 25_000, output: 0, cache: 0 }, { source: "codex", index: 1 })).toBe(200_000);
 
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
-    h.advance(1_000);
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 21 * 1024 });
-    h.advance(1_000);
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
-    h.advance(1_000);
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 17 * 1024 });
-    expect(h.deliveries).toHaveLength(4);
-    expect(h.telemetry).toEqual([
-      { surface: "memory", target: "initial", outcome: "ok", value: 25 },
-      { surface: "memory", target: "repeat", outcome: "ok", durationMs: 1_000, value: 21 },
-      { surface: "memory", target: "repeat", outcome: "ok", durationMs: 1_000, value: 18 },
-      { surface: "memory", target: "repeat", outcome: "ok", durationMs: 1_000, value: 17 },
-    ]);
+    // Same sessionId preserves counter; new sessionId resets cleanly.
+    c.observeSession("sess-1");
+    expect(c.peek()).toBe(200_000);
+    c.observeSession("sess-2");
+    expect(c.peek()).toBeNull();
 
-    // Drop to exact 16 KiB clears state immediately -> regrowth starts fresh as initial.
-    await h.reminder.observeTurnFinish("bot-1", {
-      sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES,
-      sessionClosing: true,
-    });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
-    expect(h.deliveries).toHaveLength(5);
-    expect(h.telemetry[4]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 18 });
-
-    // Deletion (sizeBytes: null) also clears state immediately.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: null });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
-    expect(h.deliveries).toHaveLength(6);
-    expect(h.telemetry[5]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 18 });
+    // FIFO eviction beyond 4,096 distinct identities stays bounded without breaking tracking.
+    const bounded = new TokenMilestoneCounter(50_000, 10_000);
+    for (let i = 0; i < 4_100; i += 1) {
+      bounded.observe({ input: 1, output: 0, cache: 0 }, { source: "s", index: i });
+    }
+    // Index 0 was evicted; re-observing index 0 now counts again, while index 4099 is still deduped.
+    expect(bounded.observe({ input: 50_000, output: 0, cache: 0 }, { source: "s", index: 4099 })).toBeNull();
+    expect(bounded.observe({ input: 50_000, output: 0, cache: 0 }, { source: "s", index: 0 })).toBe(50_000);
   });
+});
 
-  it("circuit-breaks after 3 consecutive zero-progress reminder turns and settles pendingReminderTurn on !canDeliver", async () => {
+describe("MemoryReminder", () => {
+  it("enforces exact 16384 vs 16385 threshold, zero-cooldown continuous reminding, and 3-turn zero-progress circuit breaker", () => {
     let eligible = true;
     const h = makeHarness({ canDeliver: () => eligible });
     expect(DEFAULT_MEMORY_SIZE_REMINDER_MAX_NO_PROGRESS).toBe(3);
 
-    // Real turn -> Reminder #1 (pendingReminderTurn=true, noProgress=0).
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 24 * 1024 });
-    // Reminder #1 turn makes no progress -> noProgress=1 -> Reminder #2.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 24 * 1024 });
-    // Reminder #2 turn makes no progress -> noProgress=2 -> Reminder #3.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
-    expect(h.deliveries).toHaveLength(3);
-
-    // Reminder #3 turn still makes no progress -> noProgress=3 -> pauses self-chaining.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
-    expect(h.deliveries).toHaveLength(3);
-    expect(h.logs.some((l) => l.msg.includes("consecutive zero-progress"))).toBe(true);
-
-    // Next real turn (pendingReminderTurn is now false) immediately resumes reminding.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
-    expect(h.deliveries).toHaveLength(4);
-
-    // Reminder turn finishes while a real turn already started (!canDeliver): must clear pendingReminderTurn
-    // so the subsequent real turn finishes cleanly as a real turn and reminds without false pause.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1, sessionClosing: true });
     eligible = false;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES + 1 });
+    expect(h.deliveries).toHaveLength(0);
+
     eligible = true;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 25 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 21 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
+    expect(h.deliveries).toHaveLength(3);
+    expect(h.sizeTelemetry).toEqual([
+      { surface: "memory", target: "initial", outcome: "ok", value: 25 },
+      { surface: "memory", target: "repeat", outcome: "ok", value: 21 },
+      { surface: "memory", target: "repeat", outcome: "ok", value: 18 },
+    ]);
+
+    // 3 consecutive zero-progress reminder turns pause self-chaining; next real turn resumes.
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
+    expect(h.deliveries).toHaveLength(5);
+    expect(h.logs.some((l) => l.msg.includes("consecutive zero-progress"))).toBe(true);
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
+    expect(h.deliveries).toHaveLength(6);
+
+    // Settling pendingReminderTurn when !canDeliver avoids false pause on next real turn.
+    eligible = false;
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
+    eligible = true;
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 18 * 1024 });
     expect(h.deliveries).toHaveLength(7);
 
-    // Making even partial progress (25 -> 24 KiB) resets consecutiveNoProgress back to 0.
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 24 * 1024 });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 24 * 1024 });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 24 * 1024 });
-    expect(h.deliveries).toHaveLength(10);
+    // Trimming <= 16 KiB or deletion clears state immediately -> regrowth starts as initial.
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: MEMORY_SIZE_REMINDER_THRESHOLD_BYTES });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 20 * 1024 });
+    expect(h.sizeTelemetry.at(-1)).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 20 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: null });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 20 * 1024 });
+    expect(h.sizeTelemetry.at(-1)).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 20 });
   });
 
-  it("handles delivery rejection/errors cleanly, scrubs warn logs, and keeps telemetry fail-open and WAE-valid", async () => {
+  it("latches main-bot token milestones while busy, prioritizes size reminder, and gates post-turn usage", () => {
+    let idle = false;
+    const h = makeHarness({ canDeliver: () => idle });
+
+    // During a busy turn, crossing 200k latches without firing mid-turn.
+    h.reminder.observeMainSession("bot-1", "s1");
+    h.reminder.observeTurnStart("bot-1");
+    h.reminder.observeTokenUsage("bot-1", { input: 210_000, output: 0, cache: 0 });
+    expect(h.deliveries).toHaveLength(0);
+
+    // Interrupted/failed turn (cancelPending) must NOT flush even after session becomes idle.
+    h.reminder.cancelPending("bot-1");
+    idle = true;
+    h.reminder.observeTokenUsage("bot-1", { input: 10_000, output: 0, cache: 0 });
+    expect(h.deliveries).toHaveLength(0);
+
+    // Clean idle turn with memory.md > 16 KiB sends size reminder first and keeps 200k latched for next clean turn.
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 20 * 1024 });
+    expect(h.deliveries).toHaveLength(1);
+    expect(h.deliveries[0]!.id).toContain(":memory-size:");
+
+    // Next clean idle turn under 16 KiB flushes the latched 200k token reminder.
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 8 * 1024 });
+    expect(h.deliveries).toHaveLength(2);
+    expect(h.deliveries[1]!.text).toContain("[Memory Reminder] 200k new tokens");
+
+    // Post-turn_end terminal token_usage arriving while clean & idle flushes 300k immediately.
+    h.reminder.observeTokenUsage("bot-1", { input: 90_000, output: 0, cache: 0 });
+    expect(h.deliveries).toHaveLength(3);
+    expect(h.deliveries[2]!.text).toContain("300k new tokens");
+
+    // clearSession resets token counter and suppresses idle flush until next clean turn.
+    h.reminder.clearSession("bot-1");
+    h.reminder.observeTokenUsage("bot-1", { input: 200_000, output: 0, cache: 0 });
+    expect(h.deliveries).toHaveLength(3);
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 4 * 1024 });
+    expect(h.deliveries).toHaveLength(4);
+    expect(h.deliveries[3]!.text).toContain("200k new tokens");
+
+    // clearAgent and stop() cleanly drop state and ignore further events.
+    h.reminder.clearAgent("bot-1");
+    h.reminder.stop();
+    h.reminder.observeMainSession("bot-1", "s2");
+    h.reminder.observeTurnStart("bot-1");
+    h.reminder.observeTokenUsage("bot-1", { input: 300_000, output: 0, cache: 0 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 24 * 1024 });
+    expect(h.deliveries).toHaveLength(4);
+  });
+
+  it("handles delivery rejections/throws fail-open with scrubbed logs and WAE-valid size & token telemetry", () => {
     let mode: "reject" | "throw_secret" | "throw_raw" | "ok" = "reject";
     let throwTelemetry = false;
     const h = makeHarness({
       thresholdBytes: 0,
       maxConsecutiveNoProgress: -1,
+      startTokens: 0,
+      stepTokens: -5,
       deliver: () => {
-        if (mode === "throw_secret") {
-          throw new Error(`boom\nBearer secretTok123 aac_key999 ${"x".repeat(220)}`);
-        }
+        if (mode === "throw_secret") throw new Error(`boom\nBearer secretTok123 aac_key999 ${"x".repeat(220)}`);
         if (mode === "throw_raw") throw "raw-failure";
         return mode === "ok";
       },
-      onTelemetry: (ev) => {
-        h.telemetry.push(ev);
+      onSizeTelemetry: (ev) => {
+        h.sizeTelemetry.push(ev);
+        if (throwTelemetry) throw new Error("telemetry broke");
+      },
+      onTokenTelemetry: (ev) => {
+        h.tokenTelemetry.push(ev);
         if (throwTelemetry) throw new Error("telemetry broke");
       },
     });
 
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
-    expect(h.telemetry[0]).toEqual({
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
+    expect(h.sizeTelemetry[0]).toEqual({
       surface: "memory",
       target: "initial",
       outcome: "error",
       errorCode: "deliver_rejected",
       value: 40,
     });
-    expect(h.logs[0]?.msg).toBe("memory size reminder delivery failed");
 
     mode = "throw_secret";
     throwTelemetry = true;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
     const loggedErr = String(h.logs[1]?.fields?.error ?? "");
     expect(loggedErr).not.toContain("secretTok123");
     expect(loggedErr).not.toContain("aac_key999");
@@ -197,90 +282,38 @@ describe("MemorySizeReminder", () => {
 
     mode = "throw_raw";
     throwTelemetry = false;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 2 * 1024 * 1024 });
+    h.reminder.observeTokenUsage("bot-1", { input: 200_000, output: 0, cache: 0 });
     expect(h.logs[2]?.fields?.error).toBe("raw-failure");
-    expect(h.telemetry[2]?.value).toBe(ANALYTICS_PUBLIC_MAX_VALUE);
+    expect(h.tokenTelemetry[0]).toEqual({
+      surface: "main",
+      target: "deliver",
+      outcome: "error",
+      errorCode: "deliver_threw",
+      value: 200,
+    });
 
-    // Failures never recorded prior state -> subsequent ok delivery still fires as initial.
+    // Delivery failure did NOT commit 200k -> subsequent ok delivery fires 200k and commits.
     mode = "ok";
-    throwTelemetry = true;
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
-    expect(h.telemetry[3]).toEqual({ surface: "memory", target: "initial", outcome: "ok", value: 40 });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 38 * 1024 });
-    expect(h.telemetry[4]).toEqual({ surface: "memory", target: "repeat", outcome: "ok", value: 38 });
+    h.reminder.observeTurnFinish("bot-1", { sizeBytes: 4 * 1024 });
+    expect(h.tokenTelemetry[1]).toEqual({ surface: "main", target: "deliver", outcome: "ok", value: 200 });
 
-    for (const ev of h.telemetry) {
+    for (const ev of h.sizeTelemetry) {
       const parsed = parseAnalyticsEvent(
         { kind: "operation", name: "daemon.memory_size_reminder", ...ev },
         { actorId: "u_owner", clientType: "daemon", platform: "macos" },
       );
       expect(parsed).not.toBeNull();
       expect(isPrivacyOptOutExempt(parsed!.kind)).toBe(true);
-      expect(Number.isInteger(parsed!.value)).toBe(true);
       expect(parsed!.value).toBeLessThanOrEqual(ANALYTICS_PUBLIC_MAX_VALUE);
     }
-  });
-
-  it("deduplicates concurrent in-flight delivery and handles cancelPending, clearAgent, and stop() mid-flight cleanly", async () => {
-    let resolveDeliver: ((ok: boolean) => void) | null = null;
-    let rejectDeliver: ((err: unknown) => void) | null = null;
-    let deliverCalls = 0;
-    const h = makeHarness({
-      deliver: () => {
-        deliverCalls += 1;
-        return new Promise<boolean>((resolve, reject) => {
-          resolveDeliver = resolve;
-          rejectDeliver = reject;
-        });
-      },
-    });
-
-    const p1 = h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
-    await h.reminder.observeTurnFinish("bot-1", { sizeBytes: 50 * 1024 });
-    expect(deliverCalls).toBe(1);
-
-    h.reminder.clearAgent("bot-1");
-    resolveDeliver!(true);
-    await p1;
-    expect(h.telemetry).toHaveLength(1);
-
-    const p2 = h.reminder.observeTurnFinish("bot-1", { sizeBytes: 40 * 1024 });
-    h.reminder.cancelPending("bot-1");
-    resolveDeliver!(false);
-    await p2;
-    expect(h.telemetry).toHaveLength(1);
-    expect(h.logs).toHaveLength(0);
-
-    const p3 = h.reminder.observeTurnFinish("bot-2", { sizeBytes: 40 * 1024 });
-    h.reminder.stop();
-    rejectDeliver!(new Error("stopped"));
-    await p3;
-    expect(h.telemetry).toHaveLength(1);
-    expect(h.logs).toHaveLength(0);
-
-    await h.reminder.observeTurnFinish("bot-3", { sizeBytes: 40 * 1024 });
-    expect(deliverCalls).toBe(3);
-  });
-
-  it("isolates per-bot state across cancelPending/clearAgent and uses default Date.now clock", async () => {
-    const delivered: string[] = [];
-    const reminder = new MemorySizeReminder({
-      maxConsecutiveNoProgress: 1,
-      deliver: (agentId) => {
-        delivered.push(agentId);
-        return true;
-      },
-    });
-    await reminder.observeTurnFinish("bot-a", { sizeBytes: 40 * 1024 });
-    await reminder.observeTurnFinish("bot-b", { sizeBytes: 40 * 1024 });
-    expect(delivered).toEqual(["bot-a", "bot-b"]);
-
-    // cancelPending clears pendingReminderTurn on bot-a so the next turn reminds immediately instead of pausing;
-    // bot-b still hits maxConsecutiveNoProgress=1 and pauses.
-    reminder.cancelPending("bot-a");
-    await reminder.observeTurnFinish("bot-a", { sizeBytes: 40 * 1024 });
-    await reminder.observeTurnFinish("bot-b", { sizeBytes: 40 * 1024 });
-    expect(delivered).toEqual(["bot-a", "bot-b", "bot-a"]);
-    reminder.stop();
+    for (const ev of h.tokenTelemetry) {
+      const parsed = parseAnalyticsEvent(
+        { kind: "operation", name: "daemon.memory_token_reminder", ...ev },
+        { actorId: "u_owner", clientType: "daemon", platform: "macos" },
+      );
+      expect(parsed).not.toBeNull();
+      expect(isPrivacyOptOutExempt(parsed!.kind)).toBe(true);
+      expect(parsed!.value).toBeLessThanOrEqual(ANALYTICS_PUBLIC_MAX_VALUE);
+    }
   });
 });

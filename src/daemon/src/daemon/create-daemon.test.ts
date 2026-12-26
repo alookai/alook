@@ -6004,7 +6004,6 @@ async function startReminderDaemon(opts: {
   logger?: Parameters<typeof makeTestDaemon>[1]["logger"];
   emitTurnStartedOnSend?: boolean;
   cloneMidTurnDelivery?: "steer" | "next_turn_queue";
-  memoryTokenReminderConfig?: Parameters<typeof makeTestDaemon>[1]["memoryTokenReminderConfig"];
 }) {
   const root = makeTempWorkdir(`daemon-reminder-${opts.botId}-`, opts.botId);
   const sockets: FakeSocket[] = [];
@@ -6064,8 +6063,6 @@ async function startReminderDaemon(opts: {
     capabilities: ["read", "send"],
     ...(opts.logger ? { logger: opts.logger } : {}),
     runningLivenessClock: clock.clock,
-    memorySizeReminderClock: { now: clock.clock.now },
-    ...(opts.memoryTokenReminderConfig ? { memoryTokenReminderConfig: opts.memoryTokenReminderConfig } : {}),
   });
   sockets[0]!.emit("open");
   return {
@@ -6297,7 +6294,7 @@ describe("memory size reminder integration", () => {
 
       await vi.waitFor(() => expect(h.sizeReminders()).toHaveLength(1));
       expect(h.sizeReminders()[0]!.text.endsWith(
-        "] [Memory Size Reminder] Your `memory.md` is now 19.4 KiB (target <= 16 KiB); "
+        "] [Memory Size Reminder] Your `./memory.md` is now 19.4 KiB (target <= 16 KiB); "
         + "read `@alook-memory.md` to deduplicate/trim stale or redundant entries and move multi-step detail into `experiences/` "
         + "(no need to reply).",
       )).toBe(true);
@@ -6337,15 +6334,7 @@ describe("memory size reminder integration", () => {
       await h.daemon.stop();
       expect(recordedOpEvents.filter((e) => e.name === "daemon.memory_size_reminder")).toEqual([
         { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 20 },
-        {
-          kind: "operation",
-          name: "daemon.memory_size_reminder",
-          surface: "memory",
-          target: "repeat",
-          outcome: "ok",
-          durationMs: 60_000,
-          value: 18,
-        },
+        { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "repeat", outcome: "ok", value: 18 },
         { kind: "operation", name: "daemon.memory_size_reminder", surface: "memory", target: "initial", outcome: "ok", value: 20 },
       ]);
     } finally {
@@ -6555,19 +6544,36 @@ describe("memory token reminder integration", () => {
       await drainEventTasks();
       expect(h.tokenReminders()).toHaveLength(0);
 
-      // Crossing 200k triggers main memory reminder without inbox pull or wake footer.
+      // Crossing 200k while busy latches; interrupted turn must NOT wake main bot.
       await h.mainSessions[0]!.fire("agent_event", {
         type: "token_usage",
         source: "codex",
         usage: { input: 80_000, output: 20_000, cache: 0 },
       });
+      await drainEventTasks();
+      expect(h.tokenReminders()).toHaveLength(0);
+      await h.mainSessions[0]!.fire("agent_event", {
+        type: "turn_completed",
+        turnId: "daemon-test-turn",
+        commandIds: [],
+        result: { outcome: "interrupted" },
+      });
+      await drainEventTasks();
+      expect(h.tokenReminders()).toHaveLength(0);
+
+      // Next clean turn flushes the latched 200k reminder at idle turn end without inbox pull or wake footer.
+      h.sockets[0]!.emit("message", makeEventFrame("bot_tok", "work 2", { launchId: "launch_tok_1" }, "codex"));
+      await vi.waitFor(() => expect(h.mainDelivered.some((m) => m.text.includes("work 2"))).toBe(true));
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.tokenReminders()).toHaveLength(1));
       expect(h.tokenReminders()[0]!.text).toContain("[Memory Reminder] 200k new tokens in this session.");
       expect(h.tokenReminders()[0]!.text).toContain("clean up stale, duplicate, or useless entries");
       expect(h.tokenReminders()[0]!.text).not.toContain("alook inbox pull");
       expect(inboxPullUrls).toHaveLength(0);
 
-      // Crossing 300k triggers 300k reminder.
+      // Finish the reminder turn cleanly, then post-turn_end terminal 300k usage flushes on clean idle session.
+      await h.mainSessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
       await h.mainSessions[0]!.fire("agent_event", {
         type: "token_usage",
         source: "codex",
@@ -6632,6 +6638,7 @@ describe("memory token reminder integration", () => {
         source: "codex",
         usage: { input: 50_000, output: 0, cache: 0 },
       });
+      await h.mainSessions[2]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.tokenReminders()).toHaveLength(3));
       expect(h.tokenReminders()[2]!.text).toContain("200k new tokens");
 
@@ -6641,6 +6648,7 @@ describe("memory token reminder integration", () => {
         source: "codex",
         usage: { input: 100_000, output: 0, cache: 0 },
       });
+      await h.mainSessions[2]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(h.tokenReminders()).toHaveLength(4));
       h.sockets[0]!.emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_tok" }));
       await h.mainSessions[2]!.fire("agent_event", {

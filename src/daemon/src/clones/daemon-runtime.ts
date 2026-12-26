@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-import type { CloneMemoryTokenReminderController } from "../memory/token-reminder.js";
+import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
 import type { DaemonBot } from "../daemon/daemon-types.js";
 import type { Logger } from "../logger.js";
@@ -40,7 +40,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
-  memoryTokenReminder?: CloneMemoryTokenReminderController;
+  onCloneMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
@@ -219,7 +219,7 @@ export function createDaemonLocalCloneRuntime(
     onClonesChanged: deps.onClonesChanged,
     onCloneTokenUsage: deps.onCloneTokenUsage,
     onCloneProviderQuota: deps.onCloneProviderQuota,
-    memoryTokenReminder: deps.memoryTokenReminder,
+    onMemoryTokenTelemetry: deps.onCloneMemoryTokenTelemetry,
     activeAccountIdFor: deps.activeAccountIdFor,
     onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: deps.onRuntimeSessionEstablished,

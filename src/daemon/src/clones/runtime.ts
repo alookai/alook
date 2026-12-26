@@ -10,7 +10,7 @@ import {
   selectActiveCloneBackendId,
   selectActiveCloneModel,
 } from "./clone-snapshots.js";
-import type { CloneMemoryTokenReminderController } from "../memory/token-reminder.js";
+import { TokenMilestoneCounter, type MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -25,6 +25,7 @@ import {
 import { formatLocalUnreadPrompt } from "./prompt.js";
 import {
   canSteerEntry,
+  cloneEntryKey as entryKey,
   flushCloneEntry,
   type ActiveCloneEntry,
   type CloneEventHost,
@@ -131,7 +132,7 @@ export interface LocalCloneRuntimeOptions {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
-  memoryTokenReminder?: CloneMemoryTokenReminderController;
+  onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
@@ -154,14 +155,11 @@ const DEFAULT_CLONE_INACTIVITY_DELETE_MS = 6 * 60 * 60_000;
 const DEFAULT_CLONE_MAX_LIFETIME_MS = 72 * 60 * 60_000;
 const DEFAULT_CLONE_STUCK_TURN_TIMEOUT_MS = 60 * 60_000;
 
-function entryKey(agentId: string, handle: string): string {
-  return `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
-}
-
 export class LocalCloneRuntime {
   readonly store: LocalClonesStore;
   private readonly workspaceRootDir: string;
   private readonly entries = new Map<string, ActiveCloneEntry>();
+  private readonly tokenCounters = new Map<string, TokenMilestoneCounter>();
   private readonly inFlightStarts = new Map<string, InFlightCloneStart>();
   private readonly inFlightHibernations = new Map<string, Promise<void>>();
   private readonly inFlightStops = new Map<string, Set<Promise<void>>>();
@@ -228,7 +226,8 @@ export class LocalCloneRuntime {
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
-      memoryTokenReminder: opts.memoryTokenReminder,
+      tokenCounters: this.tokenCounters,
+      onMemoryTokenTelemetry: opts.onMemoryTokenTelemetry,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
       onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
       onRuntimeError: opts.onRuntimeError,
@@ -285,7 +284,7 @@ export class LocalCloneRuntime {
     for (const handle of handles) {
       try {
         this.opts.broker.revokeClone(agentId, handle);
-        this.eventHost.memoryTokenReminder?.clearClone(agentId, handle);
+        this.tokenCounters.delete(entryKey(agentId, handle));
         cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, handle));
       } catch (err) {
         this.opts.onError?.(agentId, handle, err);
@@ -609,7 +608,7 @@ export class LocalCloneRuntime {
           this.opts.broker.revokeClone(agentId, clean);
         }
         if (!isSoft) {
-          this.eventHost.memoryTokenReminder?.clearClone(agentId, resolvedHandle);
+          this.tokenCounters.delete(entryKey(agentId, resolvedHandle));
           cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
           if (this.store.listPreservedCloneHandles(agentId).length === 0) {
             try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
@@ -716,7 +715,7 @@ export class LocalCloneRuntime {
     await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
     this.clearAgentGcTimers(agentId);
     this.store.wipeAgent(agentId);
-    this.eventHost.memoryTokenReminder?.clearAgentClones(agentId);
+    for (const k of this.tokenCounters.keys()) if (k.startsWith(keyPrefix)) this.tokenCounters.delete(k);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
     if (hadClones && !this.closing) {
       this.opts.onClonesChanged?.(agentId);
@@ -917,7 +916,7 @@ export class LocalCloneRuntime {
     const { agentId, handle } = entry;
     entry.discardTokenReminder = true;
     this.store.setCloneExternalSessionId(agentId, handle, null);
-    this.eventHost.memoryTokenReminder?.clearClone(agentId, handle);
+    this.tokenCounters.delete(entryKey(agentId, handle));
     void this.hibernateEntry(entry);
     if (!this.closing && this.store.getClone(agentId, handle)) {
       this.wakeClone(agentId, handle);
@@ -957,7 +956,7 @@ export class LocalCloneRuntime {
       entry.pendingAccountRollover = false;
       entry.discardTokenReminder = true;
       this.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
-      this.eventHost.memoryTokenReminder?.clearClone(entry.agentId, entry.handle);
+      this.tokenCounters.delete(entryKey(entry.agentId, entry.handle));
       void this.hibernateEntry(entry).catch(() => {});
       return;
     }

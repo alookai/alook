@@ -622,6 +622,8 @@ export function createMemoryTurnTracker(deps: {
     },
 
     fenceReminder(agentId) {
+      baselines.delete(agentId);
+      turnReminderStartGen.delete(agentId);
       reminderGenerations.set(agentId, (reminderGenerations.get(agentId) ?? 0) + 1);
     },
 

@@ -21,8 +21,7 @@ import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js
 import { DM_SERVER, parseRef } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
-import type { MemorySizeReminder } from "../memory/size-reminder.js";
-import type { MemoryTokenReminder } from "../memory/token-reminder.js";
+import type { MemoryReminder } from "../memory/size-reminder.js";
 import type { MemoryTurnTracker } from "../memory/turn-diff.js";
 import { writeStatusFile } from "../util/status-file.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
@@ -59,10 +58,9 @@ export interface DaemonManagerOptionsDeps {
   inboxAckBeacons: InboxAckBeaconStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
-  memorySizeReminder?: Pick<MemorySizeReminder, "cancelPending">;
-  memoryTokenReminder?: Pick<
-    MemoryTokenReminder,
-    "observeMainSession" | "observeMainTokenUsage" | "cancelPendingMain" | "clearMain"
+  memoryReminder?: Pick<
+    MemoryReminder,
+    "observeMainSession" | "observeTurnStart" | "observeTokenUsage" | "cancelPending" | "clearSession"
   >;
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
@@ -228,7 +226,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     tickIntervalMs: opts.tickIntervalMs ?? 2000,
     onAgentSession: (info) => {
       telemetry.clearTokenUsageAvailability(info.agentId);
-      deps.memoryTokenReminder?.observeMainSession(info.agentId, info.sessionId);
+      deps.memoryReminder?.observeMainSession(info.agentId, info.sessionId);
       void channel.reportAgentSession(info);
     },
     onAgentActivity: (info) => {
@@ -254,7 +252,10 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       channel.recordAgentActivity(agentId, "idle");
     },
     onTurnStarted: ({ agentId }) => {
-      if (!deps.isStopping()) deps.memoryTurnTracker?.beginTurn(agentId);
+      if (!deps.isStopping()) {
+        deps.memoryReminder?.observeTurnStart(agentId);
+        deps.memoryTurnTracker?.beginTurn(agentId);
+      }
     },
     onTurnCompleted: ({ agentId, ok, interrupted, sessionClosing, sessionId, launchId }) => {
       if (!sessionClosing) {
@@ -262,7 +263,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
       }
       if (!deps.isStopping()) {
-        if (!ok || interrupted) deps.memorySizeReminder?.cancelPending(agentId);
+        if (!ok || interrupted) deps.memoryReminder?.cancelPending(agentId);
         void deps.memoryTurnTracker?.finishTurn(agentId, {
           sessionId,
           launchId,
@@ -280,7 +281,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onTokenUsage: (info) => {
       telemetry.recordTokenUsage(info);
       if (!deps.isStopping() && deps.botSync.hasBot(info.agentId)) {
-        void deps.memoryTokenReminder?.observeMainTokenUsage(info.agentId, info.usage, info.identity);
+        deps.memoryReminder?.observeTokenUsage(info.agentId, info.usage, info.identity);
       }
     },
     onProviderQuota: telemetry.handleProviderQuota,
@@ -313,9 +314,8 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     },
     onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten }) => {
       deps.memoryTurnTracker?.clearAgent(agentId);
-      deps.memorySizeReminder?.cancelPending(agentId);
-      if (sessionForgotten) deps.memoryTokenReminder?.clearMain(agentId);
-      else deps.memoryTokenReminder?.cancelPendingMain(agentId);
+      if (sessionForgotten) deps.memoryReminder?.clearSession(agentId);
+      else deps.memoryReminder?.cancelPending(agentId);
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
     },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,
