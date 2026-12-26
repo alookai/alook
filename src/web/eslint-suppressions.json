@@ -36,7 +36,7 @@
   },
   "src/components/community/bots/bot-activity-row.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 7
+      "count": 6
     }
   },
   "src/components/community/bots/bot-form-fields.tsx": {
@@ -51,7 +51,7 @@
   },
   "src/components/community/channels/forum/forum-post-item.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 4
+      "count": 1
     }
   },
   "src/components/community/channels/forum/forum-post-list.tsx": {
@@ -66,7 +66,7 @@
   },
   "src/components/community/channels/forum/post-tag-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 4
+      "count": 2
     }
   },
   "src/components/community/channels/sidebar/channel-sidebar.tsx": {
@@ -74,29 +74,14 @@
       "count": 1
     }
   },
-  "src/components/community/machines/machine-card.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/members/add-members-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/community/messages/decision-card.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 7
-    }
-  },
-  "src/components/community/messages/markdown/message-body-view.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/community/messages/markdown/message-body.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
+      "count": 6
     }
   },
   "src/components/community/messages/media/code-preview.tsx": {
@@ -126,7 +111,7 @@
   },
   "src/components/community/people-picker.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 4
+      "count": 2
     }
   },
   "src/components/community/presence-status.tsx": {
@@ -135,11 +120,6 @@
     }
   },
   "src/components/community/schedule/schedule-bot-notice.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/community/schedule/schedule-detail-sheet.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
@@ -201,7 +181,7 @@
   },
   "src/components/community/shell/rail/sortable-server.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/community/shell/rail/use-server-rail-dnd.tsx": {
@@ -221,7 +201,7 @@
   },
   "src/components/community/social/invite-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/home/hero-section.tsx": {

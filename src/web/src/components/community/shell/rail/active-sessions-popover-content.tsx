@@ -100,7 +100,7 @@ function ActiveSessionsLiveList({
                           />
                         </span>
                         <div className="pointer-events-none relative z-10 ml-3 min-w-0 flex-1 text-left">
-                          <div className="truncate text-sm leading-tight font-semibold text-foreground">{group.name}</div>
+                          <div className="truncate text-sm leading-snug font-semibold text-foreground">{group.name}</div>
                           <div
                             data-slot="active-sessions-bot-meta"
                             className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-tight text-muted-foreground/80"

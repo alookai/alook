@@ -58,8 +58,8 @@ function PostTagEditorBody({
   const atTagLimit = ordinaryTagCount >= MAX_FORUM_TAGS_PER_POST
   const content = (
     <>
-      <div className="space-y-1">
-        <p className="text-[11px] font-medium tracking-[0.12em] text-muted-foreground">TAGS</p>
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-muted-foreground">Tags</p>
 
         <div
           className="flex flex-wrap items-center gap-1.5"

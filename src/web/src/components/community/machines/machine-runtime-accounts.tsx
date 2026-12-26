@@ -401,9 +401,9 @@ export function MachineRuntimeAccountsSection({
         </div>
       </div>
 
-      <Card size="sm" data-slot="runtime-auto-switch-card" className="gap-0 p-3">
+      <div data-slot="runtime-auto-switch-card" className="flex flex-col gap-3 rounded-xl bg-muted/35 p-3.5">
         <div className="flex min-w-0 items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <label htmlFor={autoSwitchId} className="cursor-pointer text-sm font-medium text-foreground select-none">
               {reactiveOnly ? "Auto-switch on rate limit" : "Auto-switch"}
             </label>
@@ -421,7 +421,7 @@ export function MachineRuntimeAccountsSection({
           />
         </div>
         {!reactiveOnly && pool.autoSwitchEnabled ? (
-          <div className="mt-2.5 flex min-w-0 items-center justify-between gap-3 border-t border-border/60 pt-2.5">
+          <div className="flex min-w-0 items-center justify-between gap-3">
             <span className="truncate text-xs font-medium text-muted-foreground">Switch threshold</span>
             <Select
               value={String(pool.switchThresholdPercent)}
@@ -445,7 +445,7 @@ export function MachineRuntimeAccountsSection({
             </Select>
           </div>
         ) : null}
-      </Card>
+      </div>
 
       <div className="flex min-w-0 flex-col gap-2.5">
         {failedFlowError ? (

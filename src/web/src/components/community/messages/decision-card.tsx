@@ -582,7 +582,7 @@ export function DecisionCard({
         <span>Answered</span>
       </Badge>
     ) : (
-      <Badge variant="secondary" className="shrink-0 text-[11px] font-medium text-muted-foreground">
+      <Badge variant="secondary" className="shrink-0 text-2xs font-medium tabular-nums text-muted-foreground">
         {card.questions.length === 1 ? "Question" : `${card.questions.length} questions`}
       </Badge>
     )
@@ -601,13 +601,13 @@ export function DecisionCard({
           onOpenProfile={onOpenProfile}
         />
       ))}
-      <span>
+      <span className="tabular-nums">
         {respondedAssigneeCount}/{card.assignees.length} responded
       </span>
     </div>
   ) : (
     respondedUserIds.size > 0 && (
-      <p data-testid={tid.decisionCardResponders} className="text-xs text-muted-foreground">
+      <p data-testid={tid.decisionCardResponders} className="text-xs tabular-nums text-muted-foreground">
         {respondedUserIds.size === 1
           ? "1 person responded"
           : `${respondedUserIds.size} people responded`}
@@ -655,7 +655,7 @@ export function DecisionCard({
     return wrapCardFrame(
       <>
         {header && (
-          <div className="border-b border-border/60 pb-3">
+          <div className="pb-1">
             {header}
           </div>
         )}
@@ -687,7 +687,7 @@ export function DecisionCard({
   const expandedBody = (
     <>
       {header && (
-        <div className="border-b border-border/60 pb-2.5">
+        <div className="pb-0.5">
           {header}
         </div>
       )}

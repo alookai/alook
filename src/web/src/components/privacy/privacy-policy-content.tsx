@@ -20,7 +20,7 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
         </a>
       </p>
 
-      <div className="prose prose-neutral max-w-none space-y-8 text-[1.0625rem] leading-relaxed dark:prose-invert">
+      <div className="prose prose-neutral max-w-[65ch] space-y-8 text-[1.0625rem] leading-relaxed dark:prose-invert">
         <section>
           <h2 className="mt-10 mb-4 text-xl font-semibold">Interpretation and Definitions</h2>
           <p className="text-foreground/80">

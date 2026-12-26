@@ -7,7 +7,7 @@ export function TermsContent({ className }: { className?: string }) {
   return (
     <div className={cn(className)} data-terms-version={TERMS_OF_SERVICE.version}>
       <p className="mb-12 text-sm text-muted-foreground">Last updated: {TERMS_OF_SERVICE.lastUpdated}</p>
-      <div className="prose prose-neutral max-w-none space-y-8 text-[1.0625rem] leading-relaxed dark:prose-invert">
+      <div className="prose prose-neutral max-w-[65ch] space-y-8 text-[1.0625rem] leading-relaxed dark:prose-invert">
         <section>
           <h2 className="mt-10 mb-4 text-xl font-semibold">Using Alook</h2>
           <p className="text-foreground/80">

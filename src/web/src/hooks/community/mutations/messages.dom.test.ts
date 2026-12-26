@@ -276,7 +276,7 @@ describe("useSendMessage — happy path", () => {
     const attachment = { id: "file_1", filename: "notes.txt", contentType: "text/plain", size: 1024 }
     const remoteAttachment = { id: attachment.id, kind: "file" as const, name: attachment.filename,
       url: "/api/community/channels/ch_1/attachments/file_1", contentType: attachment.contentType,
-      sizeBytes: attachment.size, size: "1.0 KB" }
+      sizeBytes: attachment.size, size: "1.0\u00A0KB" }
     const wireAttachment = { id: attachment.id, name: remoteAttachment.name, url: remoteAttachment.url, contentType: remoteAttachment.contentType, sizeBytes: remoteAttachment.sizeBytes, thumbnailUrl: null, width: null, height: null }
     const revoke = vi.fn(), originalRevoke = URL.revokeObjectURL
     URL.revokeObjectURL = revoke

@@ -110,11 +110,11 @@ function LandingReleaseHeatmap({
         <p className="m-0 inline-flex items-baseline gap-1.5 text-foreground">
           <span className={cn(heatmapStyles.countValue, "leading-none tabular-nums")}>{windowData.totalReleases}</span>
           <span className="text-sm font-medium leading-tight text-muted-foreground">
-            {windowData.totalReleases === 1 ? "release" : "releases"} in {days} days
+            {windowData.totalReleases === 1 ? "release" : "releases"} in {days}{"\u00A0"}days
           </span>
         </p>
         <span className="whitespace-nowrap font-mono text-xs leading-tight tabular-nums text-muted-foreground">
-          {windowData.activeDays} active {windowData.activeDays === 1 ? "day" : "days"}
+          {windowData.activeDays}{"\u00A0"}active{"\u00A0"}{windowData.activeDays === 1 ? "day" : "days"}
         </span>
       </div>
       <div className={heatmapStyles.bezel}>
@@ -167,7 +167,7 @@ function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
         href={`/changelog#${entry.version}`}
         prefetch={false}
         data-testid={`landing-release-card-${entry.version}`}
-        className="group flex min-h-11 items-baseline gap-4 rounded-lg py-4 text-sm text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
+        className="group flex min-h-11 items-baseline gap-4 rounded-xl px-3 -mx-3 py-3 text-sm text-foreground transition-colors duration-150 hover:bg-foreground/4 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none sm:text-base"
       >
         <time dateTime={entry.date} className="w-14 shrink-0 font-mono text-xs text-muted-foreground tabular-nums sm:text-sm">
           {formatShortReleaseDate(entry.date)}
@@ -231,7 +231,7 @@ export function LandingReleaseSection({
               Recently <HandAccent>shipped</HandAccent>
             </h2>
             <LandingReleaseHeatmap entries={entries} selectedDate={selectedDate} onSelectDate={handleSelectDate} />
-            <div className={cn("border-t border-border/70 pt-4", heatmapStyles.ctaWrap)}>
+            <div className={cn("pt-6", heatmapStyles.ctaWrap)}>
               <p className="text-balance text-base font-medium leading-snug text-foreground">
                 We use Alook to ship Alook — and we ship a lot.
               </p>
@@ -275,24 +275,24 @@ export function LandingReleaseSection({
                   </Button>
                 </div>
                 {selectedEntries.length > 0 ? (
-                  <ul className="divide-y divide-border/70 border-y border-border/70">
+                  <ul className="space-y-1">
                     {selectedEntries.map((entry) => <ReleaseRow key={entry.version} entry={entry} />)}
                   </ul>
                 ) : (
-                  <p className="border-y border-border/70 px-1 py-7 text-sm leading-relaxed text-muted-foreground">
+                  <p className="px-1 py-7 text-sm leading-relaxed text-muted-foreground">
                     No releases shipped on {selectedLabel}.
                   </p>
                 )}
               </div>
             ) : (
               <div key="latest" className={hasInteracted ? heatmapStyles.slidePane : undefined}>
-                <ul className="divide-y divide-border/70 border-y border-border/70">
+                <ul className="space-y-1">
                   {recentReleases.map((entry, index) => {
                     if (index > 0) return <ReleaseRow key={entry.version} entry={entry} />
                     const leadTitle = leadReleaseTitle(entry.summary)
                     const extraCount = Math.max(0, getHighlightCount(entry) - 1)
                     return (
-                      <li key={entry.version} className="py-6">
+                      <li key={entry.version} className="pb-5 pt-1">
                         <div className="flex items-baseline gap-4">
                           <time dateTime={entry.date} className="w-14 shrink-0 font-mono text-xs font-medium text-foreground tabular-nums sm:text-sm">
                             {formatShortReleaseDate(entry.date)}

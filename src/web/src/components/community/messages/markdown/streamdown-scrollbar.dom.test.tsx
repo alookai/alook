@@ -122,7 +122,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
 
     const content = blockquote.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
     expect(content.className).toContain("line-clamp-2")
-    expect(content.className).toContain("max-h-10")
+    expect(content.className).not.toContain("max-h-10")
     expect(content.style.maskImage).toBe("")
     expect(blockquote.getAttribute("role")).toBeNull()
 
@@ -290,14 +290,15 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
       expect(multiBq).toHaveAttribute("data-expanded", "true")
       expect(multiBq.className).toContain("w-fit")
       expect(multiBq.className).toContain("max-w-full")
-      expect(multiContent.className).not.toContain("max-h-10")
+      expect(multiContent.className).not.toContain("line-clamp-2")
 
       const collapseBtn = multiLineView!.getByRole("button", { name: "Collapse quote" })
       act(() => {
         fireEvent.click(collapseBtn)
       })
       expect(multiBq.getAttribute("data-expanded")).toBeNull()
-      expect(multiContent.className).toContain("max-h-10")
+      expect(multiContent.className).toContain("line-clamp-2")
+      expect(multiContent.className).not.toContain("max-h-10")
       multiLineView!.unmount()
     } finally {
       globalThis.ResizeObserver = OriginalResizeObserver

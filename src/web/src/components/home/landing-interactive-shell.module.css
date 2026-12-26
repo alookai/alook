@@ -41,5 +41,5 @@
   .skeletonUserVisual { width: 36px; height: 36px; }
 }
 
-.demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 0 auto clamp(20px, 2.6dvh, 32px); color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(2.125rem, 3.2vw, 3.5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 1.02; text-wrap: balance; }
-@media (max-width: 639px) { .demoHeading { margin: 0 12px 20px; font-size: clamp(1.875rem, 8.2vw, 2.375rem); line-height: 1.04; } }
+.demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 0 auto clamp(20px, 2.6dvh, 32px); color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(2.125rem, 3.2vw, 3.5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 1.1; text-wrap: balance; }
+@media (max-width: 639px) { .demoHeading { margin: 0 12px 20px; font-size: clamp(1.875rem, 8.2vw, 2.375rem); line-height: 1.1; } }

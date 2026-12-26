@@ -61,7 +61,7 @@ export function BotParallelTasksList({
               />
             </div>
           ) : (
-            <ul className="flex flex-col divide-y divide-border/40">
+            <ul className="flex flex-col gap-1.5">
               {orderedTasks.map((task) => {
                 const isWorking = task.status === "working"
                 const timestamp = isWorking ? (task.workingSince ?? task.createdAt) : task.createdAt
@@ -83,7 +83,7 @@ export function BotParallelTasksList({
                     key={task.id}
                     data-testid={tid.botMarkStickerTaskRow(task.id)}
                     data-status={task.status}
-                    className="flex min-w-0 items-start gap-2.5 px-2 py-2.5 transition-colors duration-150 first:pt-2 hover:bg-accent/40"
+                    className="flex min-w-0 items-start gap-2.5 rounded-lg px-2 py-2 transition-colors duration-150 hover:bg-accent/40"
                   >
                     <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
                       {isWorking ? (

@@ -182,7 +182,7 @@ function BoundMessageSection({
       ) : (
         <div className="flex flex-col gap-2">
           {source.excerpt ? (
-            <p className="max-w-[65ch] text-[15px] leading-snug whitespace-pre-wrap text-foreground">
+            <p className="max-w-[65ch] text-base leading-relaxed whitespace-pre-wrap text-foreground">
               {source.excerpt}
             </p>
           ) : (
@@ -288,8 +288,8 @@ export function ScheduleDetailSheet({
       ) : undefined}
     >
       {event && displayed ? (
-        <div className="flex flex-col divide-y divide-border/50">
-          <section className="flex flex-col gap-4 px-4 py-4 sm:px-6">
+        <div className="flex flex-col gap-7 py-2">
+          <section className="flex flex-col gap-4 px-4 py-2 sm:px-6">
             <div className="flex flex-wrap items-center gap-1.5">
               <ScheduleRecurrenceBadge recurrence={event.recurrence} />
               <ScheduleSourceStatusBadge source={event.sourceMessage} runStatus={runStatus} />
@@ -305,7 +305,7 @@ export function ScheduleDetailSheet({
             {occurrenceAck?.ackResult ? (
               <div
                 data-schedule-ack-result="sheet"
-                className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-3.5 py-2.5 dark:bg-white/5"
+                className="flex flex-col gap-1.5 rounded-r-lg border-l-2 border-approval-pass/60 bg-muted/35 px-3.5 py-2.5 dark:bg-white/5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground">

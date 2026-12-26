@@ -279,7 +279,7 @@ export function ScheduleWorkspace({
                     key={monthHeadingKey}
                     className={cn(
                       dateDirection !== 0 && styles.contentFadeIn,
-                      "truncate text-lg leading-tight font-semibold tracking-tight text-foreground sm:text-xl",
+                      "truncate text-lg leading-snug font-semibold tracking-tight text-foreground sm:text-xl",
                     )}
                   >
                     <span className="sm:hidden">{headingParts.monthShort}</span>

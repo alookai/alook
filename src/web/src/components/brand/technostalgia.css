@@ -801,7 +801,7 @@ body[data-landing-page] {
 @media (max-width: 639px) {
   .alook-tn .landing .hero-section :where(h1) {
     font-size: clamp(30px, 8.6vw, 38px) !important;
-    line-height: 1.02 !important;
+    line-height: 1.1 !important;
   }
 
   .alook-tn .landing [data-slot="landing-closing"] h2 {

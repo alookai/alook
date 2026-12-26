@@ -81,9 +81,9 @@ export function EmailSendApprovalCard({
       data-approval-status={status}
       data-message-interactive-surface=""
     >
-      <article className="relative flex w-full min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3.5" aria-label={subjectTitle}>
+      <article className="relative flex w-full min-w-0 flex-col gap-3.5 rounded-xl border border-border bg-card p-3.5" aria-label={subjectTitle}>
         <div className="flex items-start gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-border/70 bg-secondary/50">
+          <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary/50">
             <WebhookProviderIcon provider="gmail" className="size-5" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -137,12 +137,12 @@ export function EmailSendApprovalCard({
         ) : null}
 
         {summary.attachments.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
+          <div className="flex flex-wrap gap-1.5">
             {summary.attachments.map((file, idx) => (
               <div
                 key={`${file.filename}:${file.size}:${idx}`}
                 title={`${file.filename} (${file.contentType})`}
-                className="flex max-w-full items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1 text-xs"
+                className="flex max-w-full items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-xs"
               >
                 <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 truncate font-medium text-foreground">{file.filename}</span>
@@ -151,10 +151,10 @@ export function EmailSendApprovalCard({
             ))}
           </div>
         ) : summary.attachmentCount > 0 ? (
-          <div className="flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
-            <div className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1 text-xs">
+          <div className="flex flex-wrap gap-1.5">
+            <div className="flex items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-xs">
               <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="font-medium text-foreground">
+              <span className="font-medium tabular-nums text-foreground">
                 {summary.attachmentCount === 1 ? "1 attachment" : `${summary.attachmentCount} attachments`}
               </span>
             </div>
@@ -162,12 +162,12 @@ export function EmailSendApprovalCard({
         ) : null}
 
         {status === "approved" ? (
-          <div className="flex items-center gap-1.5 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <CircleCheck aria-hidden className="size-3.5 shrink-0 text-status-online" />
             <span>{resolvedLabel ? `Sent · ${resolvedLabel}` : "Sent"}</span>
           </div>
         ) : status === "rejected" || status === "expired" ? (
-          <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             {status === "rejected" ? "Declined — email was not sent." : "Approval expired — email was not sent."}
           </div>
         ) : null}

@@ -23,7 +23,6 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
@@ -288,21 +287,19 @@ export function BotEmailTriggerFields({
   isEdit: boolean; alreadyConnected: boolean; disabled: boolean
 }) {
   return (
-    <div className="space-y-5">
+    <div className="space-y-7">
       <EmailAccountCredentialInputs
         accountEmail={draft.accountEmail} appPassword={draft.appPassword}
         onAccountEmailChange={(accountEmail) => onChange({ ...draft, accountEmail })}
         onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
         isEdit={isEdit} alreadyConnected={alreadyConnected} disabled={disabled}
       />
-      <Separator />
       <PolicyRadioGroup
         label={`When ${botName} sends an email`} name="email-outbound-policy"
         value={draft.outboundPolicy} options={OUTBOUND_OPTIONS} disabled={disabled}
         testIdFor={tid.botEmailOutboundPolicy}
         onChange={(outboundPolicy) => onChange({ ...draft, outboundPolicy })}
       />
-      <Separator />
       <div className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="bot-email-allowed-senders">Allowed senders</Label>

@@ -130,7 +130,7 @@ export default async function BlogPostPage({
                   </span>
                   <span className="min-w-0 py-1 pl-1 sm:pl-0">
                     <span className="block text-sm text-muted-foreground">Next Blog</span>
-                    <span className="mt-1 block font-sans text-lg font-semibold leading-snug text-pretty">{nextTopicBridge.post.title}</span>
+                    <span className="mt-1 block font-sans text-lg font-semibold leading-snug text-balance">{nextTopicBridge.post.title}</span>
                     <span className="mt-1 block text-sm text-muted-foreground">{nextTopicBridge.topic.label}</span>
                   </span>
                   <span className="tn-blog-key mr-1" aria-hidden="true"><ArrowRight size={16} /></span>
@@ -138,7 +138,7 @@ export default async function BlogPostPage({
               </aside>
             )}
 
-            <div className="mt-10 border-t border-border pt-6">
+            <div className="mt-12">
               <Link href="/blog" className="tn-blog-back inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
                 <ArrowLeft className="size-3.5" />
                 More blogs

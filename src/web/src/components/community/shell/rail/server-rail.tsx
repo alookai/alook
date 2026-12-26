@@ -587,7 +587,7 @@ function ServerRailContent({
               data-testid={tid.homeRailUnreadBadge}
               aria-hidden="true"
               className={[
-                "pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold leading-none text-primary-foreground ring-2",
+                "pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-2xs font-bold leading-none tabular-nums text-primary-foreground ring-2",
                 isHomeActive ? "ring-(--shell-active-sidebar-bg,var(--sidebar))" : "ring-(--app-frame)",
               ].join(" ")}
             >

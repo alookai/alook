@@ -90,7 +90,7 @@ const ForumPostTitle = memo(function ForumPostTitle({
       data-testid={tid.forumThreadTitle(postId)}
       aria-label={`${name}${seq === undefined ? "" : ` #${seq}`}${archived ? " (Archived)" : ""}`}
       title={name}
-      className="w-full min-w-0 max-w-full self-center text-[15px] font-semibold leading-snug"
+      className="w-full min-w-0 max-w-full self-center text-base font-semibold leading-snug"
     >
       <span className="flex min-w-0 max-w-full items-baseline">
         {pinned && (
@@ -109,7 +109,7 @@ const ForumPostTitle = memo(function ForumPostTitle({
         {seq === undefined ? null : (
           <span
             data-testid={tid.forumThreadSeq(postId)}
-            className="ml-1.5 shrink-0 whitespace-nowrap font-mono text-[13px] font-medium text-muted-foreground"
+            className="ml-1.5 shrink-0 whitespace-nowrap font-mono text-13 font-medium tabular-nums text-muted-foreground"
           >
             <span className="opacity-60">#</span>{seq}
           </span>
@@ -185,14 +185,14 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
         {actions}
 
         {hasPreview && (
-          <p data-slot="community-forum-post-preview" className="col-span-full row-start-2 line-clamp-2 text-[13.5px] text-muted-foreground">{p.preview}</p>
+          <p data-slot="community-forum-post-preview" className="col-span-full row-start-2 line-clamp-2 text-13 text-muted-foreground">{p.preview}</p>
         )}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <Avatar label={author.avatar} seed={p.authorId} size={20} />
         <span data-slot="community-forum-post-author" title={author.name} className="min-w-0 max-w-[min(12rem,40%)] shrink-0 truncate py-0.5 -my-0.5 font-medium text-foreground" suppressHydrationWarning>{author.name}</span>
         <span className="shrink-0" aria-hidden>·</span>
-        <span className="shrink-0" suppressHydrationWarning>Active {formatRelativeTime(p.lastMessageAt)}</span>
+        <span className="shrink-0 tabular-nums" suppressHydrationWarning>Active {formatRelativeTime(p.lastMessageAt)}</span>
         {hasOrdinaryTags && <span className="shrink-0 max-sm:hidden" aria-hidden>·</span>}
         <ForumTagSummary tags={p.tags} />
         <span className="ml-auto flex shrink-0 items-center gap-2">
@@ -207,10 +207,10 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
                   <Avatar key={member.id} label={avatar} seed={member.id} size={19} ringColor="var(--background)" />
                 )
               })}
-              {overflow > 0 && <AvatarGroupCount className="size-4.75 text-[10px]">+{overflow}</AvatarGroupCount>}
+              {overflow > 0 && <AvatarGroupCount className="size-4.75 text-[0.625rem] tabular-nums">+{overflow}</AvatarGroupCount>}
             </AvatarGroup>
           )}
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1 tabular-nums">
             <MessagesSquare className="size-3.5" /> {Math.max(0, p.messageCount)}
           </span>
         </span>

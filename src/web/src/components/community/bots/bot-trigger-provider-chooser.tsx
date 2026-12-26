@@ -6,10 +6,9 @@ import {
   type BotTriggerCategory,
   type BotWebhookProvider,
 } from "@alook/shared"
-import { ChevronLeft, ChevronRight, Mail } from "@/components/icons/lucide"
+import { ChevronLeft, Mail } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { tid } from "@/lib/community/testids"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -89,7 +88,7 @@ export function BotTriggerProviderChooser({
                 title={disabled ? disabledReason : undefined}
                 data-testid={tid.botWebhookProviderSelect(provider)}
                 onClick={() => onSelect(provider)}
-                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal hover:border-foreground/20 disabled:opacity-60"
+                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal hover:bg-accent/50 disabled:opacity-60"
               >
                 <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
                 <span className="min-w-0 flex-1 whitespace-normal">
@@ -98,7 +97,6 @@ export function BotTriggerProviderChooser({
                     {copy?.description ?? meta.shortDescription}
                   </span>
                 </span>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               </Button>
             )
           })}
@@ -107,7 +105,7 @@ export function BotTriggerProviderChooser({
             variant="ghost"
             disabled
             title="Outlook is coming soon"
-            className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal disabled:opacity-60"
+            className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal disabled:opacity-60"
           >
             <Mail className="size-5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 whitespace-normal">
@@ -143,14 +141,13 @@ export function BotTriggerProviderChooser({
                 title={disabled ? disabledReason : undefined}
                 data-testid={tid.botWebhookProviderSelect(provider)}
                 onClick={() => onSelect(provider)}
-                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal hover:border-foreground/20"
+                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal hover:bg-accent/50"
               >
                 <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
                 <span className="min-w-0 flex-1 whitespace-normal">
                   <span className="block text-sm font-medium text-foreground">{meta.label}</span>
                   <span className="block text-xs text-muted-foreground">{meta.shortDescription}</span>
                 </span>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               </Button>
             )
           })}
@@ -175,7 +172,7 @@ export function BotTriggerProviderChooser({
               title={disabled ? disabledReason : undefined}
               data-testid={tid.botWebhookProviderSelect(provider)}
               onClick={() => onSelect(provider)}
-              className="stagger-fade h-auto min-h-11 w-full justify-start gap-2 rounded-lg border border-border/50 px-3 py-2 text-left hover:border-foreground/20"
+              className="stagger-fade h-auto min-h-11 w-full justify-start gap-2 rounded-xl bg-muted/30 px-3 py-2.5 text-left hover:bg-accent/50"
             >
               <WebhookProviderIcon provider={provider} className="size-4 shrink-0" />
               <span className="min-w-0 truncate">{meta.label}</span>
@@ -184,8 +181,6 @@ export function BotTriggerProviderChooser({
         })}
       </div>
 
-      <Separator />
-
       <Button
         type="button"
         variant="ghost"
@@ -193,14 +188,13 @@ export function BotTriggerProviderChooser({
         title={disabled ? disabledReason : undefined}
         data-testid={tid.botWebhookProviderSelect("generic")}
         onClick={() => onSelect("generic")}
-        className="h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2 text-left font-normal hover:border-foreground/20"
+        className="mt-2 h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal hover:bg-accent/50"
       >
         <WebhookProviderIcon provider="generic" className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 whitespace-normal">
           <span className="block text-sm font-medium text-foreground">{genericMeta.label}</span>
           <span className="block text-xs text-muted-foreground">{genericMeta.shortDescription}</span>
         </span>
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       </Button>
     </section>
   )

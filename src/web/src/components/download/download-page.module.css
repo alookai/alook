@@ -15,9 +15,8 @@
 .sectionLead > p:last-child, .mobileCopy > p, .browser p:not(.eyebrow) { max-width: 52ch; margin-top: 16px; color: var(--landing-text-muted); line-height: 1.7; }
 .desktopBody { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: start; gap: 48px; }
 .desktopMedia { position: sticky; top: 32px; overflow: hidden; border: 1px solid var(--landing-border); border-radius: var(--radius); background: var(--background); }
-.platformList { min-width: 0; }
-.platform { padding-block: 16px; border-top: 1px solid var(--landing-border); scroll-margin-top: 24px; }
-.platform:last-child { border-bottom: 1px solid var(--landing-border); }
+.platformList { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.platform { scroll-margin-top: 24px; }
 .platform summary { display: flex; min-height: 44px; align-items: center; gap: 16px; cursor: pointer; list-style: none; }
 .platform summary::-webkit-details-marker { display: none; }
 .platform summary::after { content: "+"; margin-left: auto; font-size: 24px; font-weight: 400; }

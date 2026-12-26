@@ -102,7 +102,7 @@
   font-family: var(--font-crt);
   font-size: clamp(2.65rem, 4.4vw, 4.5rem);
   font-weight: 400;
-  line-height: 1;
+  line-height: 1.1;
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
@@ -666,7 +666,7 @@
 
   .intro h2 {
     font-size: 2.25rem;
-    line-height: 1.02;
+    line-height: 1.1;
   }
 
   .intro p {

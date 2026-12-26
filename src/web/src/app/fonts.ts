@@ -7,6 +7,7 @@ export const dmSans = localFont({
   style: "normal",
   display: "swap",
   preload: true,
+  adjustFontFallback: "Arial",
 });
 
 export const dmMono = localFont({
@@ -25,24 +26,8 @@ export const dmMono = localFont({
   variable: "--font-dm-mono",
   display: "swap",
   preload: true,
-});
-
-export const instrumentSerif = localFont({
-  src: [
-    {
-      path: "./fonts/instrument-serif-latin-400.woff2",
-      weight: "400",
-      style: "normal",
-    },
-    {
-      path: "./fonts/instrument-serif-latin-400-italic.woff2",
-      weight: "400",
-      style: "italic",
-    },
-  ],
-  variable: "--font-instrument-serif",
-  display: "swap",
-  preload: false,
+  adjustFontFallback: false,
+  fallback: ["ui-monospace", "SFMono-Regular", "Menlo", "Monaco", "Consolas", "monospace"],
 });
 
 export const caveat = localFont({
@@ -51,16 +36,8 @@ export const caveat = localFont({
   weight: "400 700",
   style: "normal",
   display: "swap",
-  preload: false,
-});
-
-export const vt323 = localFont({
-  src: "./fonts/vt323-latin-400.woff2",
-  variable: "--font-vt323",
-  weight: "400",
-  style: "normal",
-  display: "swap",
-  preload: false,
+  preload: true,
+  adjustFontFallback: false,
 });
 
 export const literata = localFont({
@@ -70,4 +47,5 @@ export const literata = localFont({
   style: "normal",
   display: "swap",
   preload: false,
+  adjustFontFallback: "Times New Roman",
 });

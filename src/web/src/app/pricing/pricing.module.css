@@ -52,7 +52,7 @@
   font-size: 15.5px;
   line-height: 1.5;
   text-align: center;
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 
 .plans {
@@ -122,6 +122,7 @@
   color: var(--muted-foreground);
   font-size: 15px;
   line-height: 1.6;
+  font-variant-numeric: tabular-nums;
 }
 
 .limit strong {
@@ -504,6 +505,7 @@
   color: color-mix(in oklab, var(--house-ink) 72%, transparent);
   font-size: 15px;
   line-height: 1.6;
+  font-variant-numeric: tabular-nums;
 }
 
 .houseLimit strong {
@@ -788,7 +790,7 @@
 .includedGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 20px 28px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -798,11 +800,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--tn-line, var(--border));
-  border-radius: 14px;
-  background: var(--tn-paper-raised, var(--landing-bg));
-  box-shadow: var(--e1, 0 10px 24px -20px rgb(60 45 20 / 28%));
+  padding: 6px 0;
 }
 
 .includedIcon {
@@ -841,13 +839,12 @@
 .faqGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 48px;
-  margin: 40px 0 0;
+  gap: 32px 48px;
+  margin: 36px 0 0;
 }
 
 .faqItem {
-  padding: 32px 0;
-  border-top: 1px solid var(--border);
+  padding: 0;
 }
 
 .faqItem dt {
@@ -859,7 +856,7 @@
 
 .faqItem dd {
   max-width: 54ch;
-  margin: 16px 0 0;
+  margin: 8px 0 0;
   color: var(--muted-foreground);
   font-size: 15px;
   line-height: 1.6;
@@ -1101,14 +1098,11 @@
 }
 
 /* Machine-label kicker */
-.eyebrow { font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 11px; letter-spacing: 0.16em; }
+.eyebrow { font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 12px; letter-spacing: 0.02em; }
 
 /* The ghost mark is printed on the grid, not pasted over it. */
 .ghostMark { mix-blend-mode: multiply; }
 :global(.dark) .ghostMark, [data-tn-mode="dark"] .ghostMark { mix-blend-mode: screen; }
-
-/* FAQ reads like the brand FAQ: hairline rows on paper */
-.faqItem { border-top-color: var(--tn-line, var(--border)) !important; }
 
 /* FAQ sits on a paper card, not straight on the grid, so it reads (Gus #2415). */
 .faq {
@@ -1122,12 +1116,6 @@
 :global(.dark) .faq,
 [data-tn-mode="dark"] .faq {
   background: #0b0b0c;
-}
-
-:global(.dark) .includedItem,
-[data-tn-mode="dark"] .includedItem {
-  background: #111113;
-  border-color: rgb(140 160 200 / 18%);
 }
 
 :global(.dark) .includedIcon,

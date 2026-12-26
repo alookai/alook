@@ -195,7 +195,20 @@ describe("useMessage / messageQueryFn", () => {
     ingestMessages(registry, "channel-1", [message, messageResourceFixture({ id: "m_0", channelId: "channel-1", authorId: "u_0", content: "parent" })])
     client.setQueryData(communityKeys.channelMessages("channel-1"), { pages: [{ ids: [message.id], hasMoreOlder: false, hasMoreNewer: false }], pageParams: [{ mode: "newest" }] })
     const { channelId: _channelId, replyToId: _replyToId, clientNonce: _clientNonce, ...view } = message
-    expect(findCachedMessage(client, message.id)).toMatchObject({ ...view, replyTo: { ...message.replyTo, text: "parent" }, authorAvatar: "A", attachments: [{ kind: "file", name: "notes.txt", url: "/notes.txt", sizeBytes: 1024, size: "1.0 KB" }] })
+    expect(findCachedMessage(client, message.id)).toMatchObject({
+      ...view,
+      replyTo: { ...message.replyTo, text: "parent" },
+      authorAvatar: "A",
+      attachments: [
+        {
+          kind: "file",
+          name: "notes.txt",
+          url: "/notes.txt",
+          sizeBytes: 1024,
+          size: "1.0\u00A0KB",
+        },
+      ],
+    })
     expect(findCachedMessage(client, "missing")).toBeUndefined()
   })
 

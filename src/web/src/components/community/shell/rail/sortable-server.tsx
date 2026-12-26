@@ -133,7 +133,7 @@ function SortableServerImpl({
         {server.mentions > 0 && !(preview === "combine" && combineWith) && (
           <span
             data-testid={tid.railUnreadBadge(server.id)}
-            className="pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold text-primary-foreground ring-2 ring-(--app-frame)"
+            className="pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-2xs font-bold tabular-nums text-primary-foreground ring-2 ring-(--app-frame)"
           >
             <NumberTicker value={server.mentions} />
           </span>

@@ -101,7 +101,7 @@ export function ServerSettingsChannelsView({
       {!channels && !isError && <ServerSettingsChannelsSkeleton />}
       {channels?.length === 0 && <EmptyState icon={Hash} label="No channels yet." />}
       {channels && channels.length > 0 && (
-        <div data-testid={tid.settingsChannelsServerDefault} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border border-border/50 bg-muted/35 px-3 py-2 text-xs">
+        <div data-testid={tid.settingsChannelsServerDefault} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl bg-muted/35 px-3.5 py-2.5 text-xs">
           <div className="flex min-w-0 items-center gap-2">
             <Bell className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="text-muted-foreground">Server default:</span>

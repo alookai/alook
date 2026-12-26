@@ -239,13 +239,13 @@ export function MessageBodyView({
       data-community-message-body
       data-message-body-streaming={streaming ? "true" : undefined}
       data-share-pending={pendingPlugins ? "true" : undefined}
-      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
+      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-base text-foreground"
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId} streaming={streaming}>
         <HtmlPreviewAttachments.Provider value={selected}>
           <GenUiPreviewContext.Provider value={genUiContext}>
             <Streamdown
-              className="message-markdown-blocks flex flex-col gap-2 space-y-0"
+              className="message-markdown-blocks block space-y-0"
               mode={streaming || useStaticHastCache ? "streaming" : "static"}
               parseIncompleteMarkdown={streaming}
               isAnimating={Boolean(streaming)}

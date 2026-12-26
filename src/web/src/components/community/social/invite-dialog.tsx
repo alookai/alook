@@ -127,7 +127,7 @@ export const InviteFriendRow = memo(function InviteFriendRow({
         ringColor="var(--tn-sticker-face, var(--popover))"
       />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[15px] font-semibold tracking-[-0.01em]">{friend.name}</div>
+        <div className="truncate text-base font-semibold leading-snug tracking-[-0.01em]">{friend.name}</div>
         <div className="truncate text-xs text-muted-foreground">
           {friend.discriminator ? (
             <span className="font-mono">#{friend.discriminator} · </span>
@@ -478,7 +478,7 @@ export function InviteDialog({
               {editingLink && (
                 <div
                   data-slot="invite-link-settings"
-                  className="mt-2 space-y-1.5 border-t border-border/50 pt-2"
+                  className="mt-3 space-y-2"
                 >
                   <div className="grid grid-cols-2 items-end gap-2 sm:flex">
                     <div className="min-w-0 flex-1 space-y-0.5">

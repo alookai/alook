@@ -38,11 +38,11 @@ export function formatRelativeTime(iso: string): string {
   const diffMs = Date.now() - d.getTime()
   const mins = Math.floor(diffMs / 60_000)
   if (mins < 1) return "now"
-  if (mins < 60) return `${mins}m ago`
+  if (mins < 60) return `${mins}m\u00A0ago`
   const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return `${hours}h\u00A0ago`
   const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
+  if (days < 7) return `${days}d\u00A0ago`
   return DATE_FMT.format(d)
 }
 
@@ -57,11 +57,11 @@ export function formatExpiryTime(iso: string, nowMs = Date.now()): string {
   const diffMs = d.getTime() - nowMs
   if (diffMs <= 0) return "expired"
   const mins = Math.ceil(diffMs / 60_000)
-  if (mins < 60) return mins <= 1 ? "in <1m" : `in ${mins}m`
+  if (mins < 60) return mins <= 1 ? "in\u00A0<1m" : `in\u00A0${mins}m`
   const hours = Math.round(diffMs / 3_600_000)
-  if (hours < 24) return `in ${hours}h`
+  if (hours < 24) return `in\u00A0${hours}h`
   const days = Math.round(diffMs / 86_400_000)
-  if (days <= 30) return `in ${days}d`
+  if (days <= 30) return `in\u00A0${days}d`
   return `on ${DATE_FMT.format(d)}`
 }
 
@@ -74,12 +74,12 @@ export function formatAwakeDuration(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ""
   const mins = Math.floor((Date.now() - d.getTime()) / 60_000)
-  if (mins < 1) return "Awake <1m"
-  if (mins < 60) return `Awake ${mins}m`
+  if (mins < 1) return "Awake\u00A0<1m"
+  if (mins < 60) return `Awake\u00A0${mins}m`
   const hours = Math.floor(mins / 60)
-  if (hours < 24) return `Awake ${hours}h`
+  if (hours < 24) return `Awake\u00A0${hours}h`
   const days = Math.floor(hours / 24)
-  return `Awake ${days}d`
+  return `Awake\u00A0${days}d`
 }
 
 export function dateKey(iso: string | undefined): string {

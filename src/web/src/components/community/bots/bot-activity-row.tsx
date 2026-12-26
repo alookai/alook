@@ -301,7 +301,7 @@ function RowBody({ event }: { event: AuditEvent }) {
   return (
     <TruncatedAuditLog
       fullText={fullText}
-      className="text-[12.5px] text-muted-foreground"
+      className="text-13 text-muted-foreground"
     >
       {text}
     </TruncatedAuditLog>

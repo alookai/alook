@@ -181,7 +181,7 @@ describe("AttachmentPreviewSheet", () => {
     expect(download.tagName).toBe("BUTTON")
     expect(download.textContent).toContain("Download")
     expect(renderer.container.querySelector("footer")?.contains(download)).toBe(true)
-    expect(renderer.container.querySelector("p")?.textContent).toContain("text/markdown · 128 B")
+    expect(renderer.container.querySelector("p")?.textContent).toContain("text/markdown · 128\u00A0B")
     await act(async () => {
       download.click()
       await Promise.resolve()

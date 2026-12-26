@@ -322,7 +322,7 @@ export function CreateChannelDialog({
                 {advancedOpen && (
                   <div
                     id={advancedPanelId}
-                    className="mt-2.5 space-y-3 rounded-lg border border-border/60 bg-muted/25 p-3"
+                    className="mt-2.5 space-y-3 rounded-xl bg-muted/30 p-3"
                   >
                     {permissionFields}
                   </div>

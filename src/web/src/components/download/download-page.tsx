@@ -38,7 +38,7 @@ function InstallerChoices({ platform, catalog, loading = false, showLinuxArm64 =
       const installer = catalog.installers.find(item => item.id === target.id)
       return <li key={target.id}>
         {installer ? <a href={installer.url} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform, delivery: "direct_installer" })} data-variant="secondary" className={`${INSTALLER} ${styles.installer}`}>
-          <span><strong>{target.label}</strong><small>{target.format} · v{installer.version} · {(installer.bytes / 1_000_000).toFixed(1)} MB</small></span>
+          <span><strong>{target.label}</strong><small className="tabular-nums">{target.format} · v{installer.version} · {(installer.bytes / 1_000_000).toFixed(1)}{"\u00A0"}MB</small></span>
           <ArrowDown size={18} aria-hidden="true" />
         </a> : <span className={styles.unavailable}><strong>{target.label} · {target.format}</strong><small>{loading ? "Loading…" : "Not available right now"}</small></span>}
       </li>

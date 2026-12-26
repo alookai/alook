@@ -101,7 +101,7 @@ export function BotErrorCard({
               >
                 <CircleAlert className="size-3" strokeWidth={2} />
               </span>
-              <span className="truncate text-sm font-medium leading-tight tracking-tight text-foreground">
+              <span className="truncate text-sm font-medium leading-snug tracking-tight text-foreground">
                 {title}
               </span>
             </div>
@@ -140,7 +140,7 @@ export function BotErrorCard({
           )}
         </div>
 
-        <div className="flex w-full items-center justify-between gap-x-3 gap-y-1 border-t border-border/50 bg-muted/25 px-3.5 py-1.5 text-xs leading-snug text-muted-foreground dark:bg-muted/15">
+        <div className="flex w-full items-center justify-between gap-x-3 gap-y-1 bg-muted/25 px-3.5 py-1.5 text-xs leading-snug text-muted-foreground dark:bg-muted/15">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
             {showModel ? (
               <span className="max-w-full truncate font-mono">{card.model}</span>

@@ -361,7 +361,7 @@ function MarkdownBlockquoteView({
           data-slot="message-blockquote-content"
           className={cn(
             "min-w-0 flex-1 overflow-hidden",
-            !effectiveExpanded && "line-clamp-2 max-h-10",
+            !effectiveExpanded && "line-clamp-2",
           )}
         >
           {bodyChildren}

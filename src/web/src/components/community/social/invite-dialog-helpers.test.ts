@@ -45,10 +45,10 @@ describe("formatInviteLinkSummary", () => {
 
   it("formats bounded links with singular/plural use count and future expiry", () => {
     expect(formatInviteLinkSummary({ uses: 0, maxUses: 1, expiresAt: "2026-12-10T13:00:00.000Z" }, now)).toBe(
-      "Expires in 1h · 0 / 1 use",
+      "Expires in\u00A01h · 0 / 1 use",
     )
     expect(formatInviteLinkSummary({ uses: 3, maxUses: 10, expiresAt: "2026-12-17T12:00:00.000Z" }, now)).toBe(
-      "Expires in 7d · 3 / 10 uses",
+      "Expires in\u00A07d · 3 / 10 uses",
     )
   })
 

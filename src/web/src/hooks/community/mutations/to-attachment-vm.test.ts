@@ -73,7 +73,7 @@ describe("toAttachmentVm", () => {
       url: "/api/community/channels/c1/attachments/att_2",
       contentType: "application/pdf",
       sizeBytes: 2048,
-      size: "2.0 KB",
+      size: "2.0\u00A0KB",
     })
   })
 
@@ -88,7 +88,14 @@ describe("toAttachmentVm", () => {
         width: 1920,
         height: 1080,
       })
-      expect(result).toEqual({ kind: "file", name: "unsafe.img", url: "/api/community/channels/c1/attachments/att_3", contentType, sizeBytes: 2048, size: "2.0 KB" })
+      expect(result).toEqual({
+        kind: "file",
+        name: "unsafe.img",
+        url: "/api/community/channels/c1/attachments/att_3",
+        contentType,
+        sizeBytes: 2048,
+        size: "2.0\u00A0KB",
+      })
     },
   )
 })

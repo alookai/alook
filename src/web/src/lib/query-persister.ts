@@ -562,7 +562,7 @@ function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024) return `${bytes}\u00A0B`
   const units = ["KB", "MB", "GB"] as const
   let value = bytes / 1024
   let unitIndex = 0
@@ -570,7 +570,7 @@ export function formatBytes(bytes: number): string {
     value /= 1024
     unitIndex += 1
   }
-  return `${Number(value.toFixed(1))} ${units[unitIndex]}`
+  return `${Number(value.toFixed(1))}\u00A0${units[unitIndex]}`
 }
 
 const strippedSelfProfileReadSchema = CommunitySelfProfileReadSchema.strip()

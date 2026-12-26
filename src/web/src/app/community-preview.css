@@ -82,10 +82,9 @@
   line-height: 24px;
 }
 
-/* Community chat markdown — messages span the full row width. */
-.markdown-chat p,
-.markdown-chat [data-md-p] {
-  max-width: none;
+/* Community chat markdown — prose aligns to 65ch while tables/code/media stay full width. */
+.markdown-chat :is(p, [data-md-p], ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 65ch;
 }
 
 .markdown-chat blockquote {
@@ -123,8 +122,12 @@
   user-select: text;
 }
 
-.markdown-chat .message-markdown-blocks > * {
-  margin-block: 0 !important;
+.markdown-chat .message-markdown-blocks > :first-child {
+  margin-top: 0;
+}
+
+.markdown-chat .message-markdown-blocks > :last-child {
+  margin-bottom: 0;
 }
 
 /* Shared ComposerSendButton motion (Chat Composer + Inbox Inline Reply + Preview). */

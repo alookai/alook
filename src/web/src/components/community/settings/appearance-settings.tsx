@@ -7,7 +7,6 @@ import { useTheme } from "next-themes"
 import { Card } from "@/components/ui/card"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
-import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
@@ -243,9 +242,9 @@ export function AppearanceSettings() {
         </div>
       </FieldSet>
 
-      {/* 3. Settings Form — reused @/components/ui Card, Separator, Label, Switch, Tabs */}
-      <Card className="gap-0 bg-card/40 py-0" data-slot="appearance-settings-group">
-        <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+      {/* 3. Settings Form — grouped Technostalgia panels matching Theme/Palette tiles, without internal hairlines */}
+      <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
           <Label id="appearance-text-size-label">Text size</Label>
           <Tabs
             value={activeScaleId}
@@ -268,9 +267,7 @@ export function AppearanceSettings() {
           </Tabs>
         </div>
 
-        <Separator />
-
-        <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
           <Label id="appearance-server-themes-label">Server themes</Label>
           <Tabs
             value={activeServerPolicy}
@@ -292,9 +289,7 @@ export function AppearanceSettings() {
           </Tabs>
         </div>
 
-        <Separator />
-
-        <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-4 py-2">
           <Label id="appearance-style-label">Style</Label>
           <Tabs
             value={activeStyle}

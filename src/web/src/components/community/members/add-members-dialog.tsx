@@ -72,7 +72,7 @@ export const AddMemberRow = memo(function AddMemberRow({
         size={38}
         ringColor="var(--tn-sticker-face, var(--popover))"
       />
-      <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">
+      <div className="min-w-0 flex-1 truncate text-base font-semibold leading-snug tracking-[-0.01em]">
         {displayName(candidate)}
         {isHiddenOwnBot && <HiddenBotBadge userId={candidate.userId} className="ml-1.5 align-middle" />}
         {candidate.disabledReason && (

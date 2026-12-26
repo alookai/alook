@@ -16,7 +16,6 @@ import {
 } from "@/components/ui/dialog"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -400,8 +399,6 @@ export function ReactionDetailsDialog({
           </div>
         </div>
       </DialogHeader>
-
-      <Separator className="shrink-0" />
 
       {reactions.length > 0 && selectedEmoji && (
         <Tabs className="shrink-0" value={selectedEmoji} onValueChange={onSelectedEmojiChange}>

@@ -575,15 +575,15 @@ body[data-tn-page-mode="dark"] {
 .alook-tn :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"]),
 .alook-tn:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"]) {
   color: var(--tn-text) !important;
-  font-size: 22px !important;
+  font-size: 1.375rem !important;
   font-weight: 750 !important;
   letter-spacing: -0.02em !important;
-  line-height: 1.2 !important;
+  line-height: 1.25 !important;
 }
 
 @media (max-width: 39.99rem) {
   .alook-tn :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"]) {
-    font-size: 20px !important;
+    font-size: 1.25rem !important;
   }
 }
 
@@ -1320,9 +1320,9 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn :is([data-slot="active-sessions-live-heading"], [data-slot="bot-tasks-overview-heading"]) {
   font-family: var(--font-brand);
-  font-size: 22px !important;
+  font-size: 1.375rem !important;
   font-weight: 700 !important;
-  line-height: 1 !important;
+  line-height: 1.2 !important;
   letter-spacing: -0.01em !important;
   color: var(--foreground) !important;
 }
@@ -1408,7 +1408,7 @@ body[data-tn-page-mode="dark"] {
 
 /* Message header identity */
 .alook-tn [data-slot="message-header-identity"] > span[title] {
-  font-size: 15px !important;
+  font-size: 0.9375rem !important;
   letter-spacing: -0.01em;
 }
 
@@ -1954,7 +1954,7 @@ body[data-tn-page-mode="dark"] {
   background-color: var(--tn-sticker-probe-bg) !important;
   color: var(--tn-text) !important;
   font-family: var(--font-sans) !important;
-  font-size: 13.5px !important;
+  font-size: 0.84375rem !important;
   box-shadow: none !important;
   filter: var(--tn-sticker-shadow) !important;
 }
@@ -2056,7 +2056,7 @@ body[data-tn-page-mode="dark"] {
 }
 
 .alook-tn [data-sonner-toast][data-styled="true"] [data-description] {
-  font-size: 13px !important;
+  font-size: 0.8125rem !important;
   line-height: 1.4 !important;
   color: var(--tn-muted) !important;
 }

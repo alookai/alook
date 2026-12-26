@@ -230,7 +230,7 @@ export function ComputerUsePermissions({
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/40 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <Button
             type="button"
             variant="ghost"

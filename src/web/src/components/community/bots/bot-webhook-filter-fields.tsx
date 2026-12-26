@@ -24,7 +24,6 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { tid } from "@/lib/community/testids"
@@ -354,7 +353,7 @@ export function BotWebhookFilterFields({
   const missingWindowForKeyPath = Boolean(keyPathTrimmed && !draft.coalesceWindowSec.trim())
 
   return (
-    <div className="space-y-4 pt-1">
+    <div className="space-y-7 pt-1">
       <div className="space-y-1.5">
         <Label htmlFor="bot-webhook-event-filter" className="text-xs text-muted-foreground">Events to allow</Label>
         <Textarea
@@ -368,8 +367,6 @@ export function BotWebhookFilterFields({
           {EVENT_HINTS[provider] ?? "Comma or newline separated. Match an exact event (event.action) or a parent prefix (event). Leave empty to allow all."}
         </p>
       </div>
-
-      <Separator />
 
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -421,8 +418,6 @@ export function BotWebhookFilterFields({
           ) : null}
         </div>
       </div>
-
-      <Separator />
 
       <div className="space-y-2.5">
         <span className="block text-xs font-medium text-foreground">Limit duplicate alerts</span>

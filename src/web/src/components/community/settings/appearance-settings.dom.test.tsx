@@ -1,3 +1,4 @@
+import appearanceStylesCss from "./appearance-settings.module.css?raw"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
 import {
@@ -92,6 +93,15 @@ it("renders Theme -> Palette -> Settings Form using shared ThemePackSwatch and U
   fireEvent.click(cleanWarmTab)
   expect(cleanWarmTab).toHaveAttribute("aria-selected", "true")
   expect(readPersonalAppearance().stylePack).toBe("clean-warm")
+})
+
+it("keeps palette cards container-adaptive with rem typography and ellipsis protection", () => {
+  expect(appearanceStylesCss).toContain("repeat(auto-fit, minmax(min(100%, 148px), 1fr))")
+  expect(appearanceStylesCss).not.toMatch(/@media\s*\(\s*min-width:\s*640px\s*\)/)
+  expect(appearanceStylesCss).toMatch(/\.paletteName\s*\{[^}]*font-size:\s*0\.8125rem/)
+  expect(appearanceStylesCss).toMatch(/\.paletteName\s*\{[^}]*overflow:\s*hidden/)
+  expect(appearanceStylesCss).toMatch(/\.paletteName\s*\{[^}]*text-overflow:\s*ellipsis/)
+  expect(appearanceStylesCss).toMatch(/\.modeLabel\s*\{[^}]*font-size:\s*0\.75rem/)
 })
 
 it("updates root text scale from the Text size Tabs control", () => {

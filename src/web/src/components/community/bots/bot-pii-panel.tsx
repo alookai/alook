@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotSelectMenuContent, BotSelectMenuItem } from "./bot-select-menu"
 
@@ -90,17 +89,14 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, children 
             <PiiLocalInfoPopover />
           </div>
           {bots.length ? (
-            <div className="flex flex-col gap-6">
-              <div className="flex flex-col items-start gap-2">
-                <label id="pii-bot-label" className="text-sm font-medium">Bot</label>
-                <div className="w-full sm:max-w-xs">
-                  <Select value={selectedId} onValueChange={value => { if (value) onSelect(value) }} items={bots.map(bot => ({ value: bot.id, label: bot.name }))}>
-                    <SelectTrigger aria-labelledby="pii-bot-label" data-testid="pii-bot-select" className="min-h-12 w-full px-4"><SelectValue>{selected ? <><AgentAvatar name={selected.name} avatarUrl={selected.image} seed={selected.id} size={32} className="size-8 [&_svg]:size-full!" alt="" /><span className="truncate text-base font-medium">{selected.name}</span></> : null}</SelectValue></SelectTrigger>
-                    <BotSelectMenuContent>{bots.map(bot => <BotSelectMenuItem key={bot.id} value={bot.id}><span className="flex min-w-0 items-center gap-2"><AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} className="size-6 [&_svg]:size-full!" alt="" /><span className="truncate">{bot.name}</span></span></BotSelectMenuItem>)}</BotSelectMenuContent>
-                  </Select>
-                </div>
+            <div className="flex flex-col items-start gap-2 pb-2">
+              <label id="pii-bot-label" className="text-sm font-medium">Bot</label>
+              <div className="w-full sm:max-w-xs">
+                <Select value={selectedId} onValueChange={value => { if (value) onSelect(value) }} items={bots.map(bot => ({ value: bot.id, label: bot.name }))}>
+                  <SelectTrigger aria-labelledby="pii-bot-label" data-testid="pii-bot-select" className="min-h-12 w-full px-4"><SelectValue>{selected ? <><AgentAvatar name={selected.name} avatarUrl={selected.image} seed={selected.id} size={32} className="size-8 [&_svg]:size-full!" alt="" /><span className="truncate text-base font-medium">{selected.name}</span></> : null}</SelectValue></SelectTrigger>
+                  <BotSelectMenuContent>{bots.map(bot => <BotSelectMenuItem key={bot.id} value={bot.id}><span className="flex min-w-0 items-center gap-2"><AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} className="size-6 [&_svg]:size-full!" alt="" /><span className="truncate">{bot.name}</span></span></BotSelectMenuItem>)}</BotSelectMenuContent>
+                </Select>
               </div>
-              <Separator />
             </div>
           ) : null}
           {bots.length ? children : (

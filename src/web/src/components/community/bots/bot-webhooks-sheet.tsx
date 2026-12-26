@@ -33,7 +33,6 @@ import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
@@ -740,8 +739,7 @@ function TriggerForm({
       ) : null}
 
       {isIm ? (
-        <div className="space-y-4">
-          <Separator />
+        <div className="space-y-4 pt-2">
           <div className="space-y-2">
             <Label>Who can reach {botName}</Label>
             <RadioGroup
@@ -749,7 +747,7 @@ function TriggerForm({
               name="im-access-policy"
               aria-label={`Who can reach ${botName}`}
               onValueChange={(value) => setAccessPolicy(value as BotImAccessPolicy)}
-              className="flex flex-col gap-2"
+              className="flex flex-col gap-1.5"
             >
               {(
                 [
@@ -775,10 +773,10 @@ function TriggerForm({
                     data-selected={selected || undefined}
                     data-testid={tid.botImAccessPolicy(option.value)}
                     className={cn(
-                      "flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
+                      "flex w-full cursor-pointer items-start gap-2.5 rounded-lg p-2.5 transition-colors",
                       selected
-                        ? "border-primary bg-primary/5"
-                        : "border-border/50 hover:border-foreground/20",
+                        ? "bg-primary/8"
+                        : "hover:bg-accent/40",
                       pending && "pointer-events-none opacity-40",
                     )}
                   >

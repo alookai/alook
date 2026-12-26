@@ -166,9 +166,9 @@
   border-radius: 999px;
   background: linear-gradient(var(--surface-raised, var(--card)), color-mix(in oklab, var(--muted) 75%, var(--card)));
   color: var(--foreground);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 1.5;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 90%),
     0 1.5px 0 color-mix(in oklab, var(--border) 95%, rgb(120 95 60 / 35%)),

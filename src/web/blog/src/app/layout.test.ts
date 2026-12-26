@@ -21,9 +21,6 @@ vi.mock("@/app/fonts", () => ({
   caveat: { variable: "caveat" },
   dmMono: { variable: "dm-mono" },
   dmSans: { variable: "dm-sans" },
-  instrumentSerif: { variable: "instrument-serif" },
-  literata: { variable: "literata" },
-  vt323: { variable: "vt323" },
 }));
 
 const seo = vi.hoisted(() => ({

@@ -286,7 +286,7 @@ export function BotTokenUsagePanel({
                     )}
                     title={(
                       <span className="flex min-w-0 items-center gap-2">
-                        <span title={item.name} className="truncate text-sm font-medium leading-tight text-foreground">
+                        <span title={item.name} className="truncate text-sm font-medium leading-snug text-foreground">
                           {item.name}
                         </span>
                         <span

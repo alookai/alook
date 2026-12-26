@@ -272,7 +272,7 @@ export function InboxUnreadIndicator({ count, fallbackCount = 0, partial = false
     <>
       <span id={descriptionId} className="sr-only">{description ?? (count > 0 ? `${count}${partial ? "+" : ""} unread conversations or requests` : "No unread items")}</span>
       <span className={`${styles.indicator} ${styles.motion}`} data-unread={total > 0 && !open} data-count={count} data-partial={partial} aria-hidden="true" data-slot="inbox-unread-indicator">
-        <span className={`${styles.circle} ${styles.countMotion}`} data-slot="inbox-unread-circle">
+        <span className={`${styles.circle} ${styles.countMotion} tabular-nums`} data-slot="inbox-unread-circle">
           {overflow && showOverflowCount ? <span data-slot="inbox-unread-overflow-count">99+</span> : overflow || partial ? <InboxUnreadOverflowIcon /> : <NumberTicker value={displayCount} duration={220} />}
         </span>
         <span className={`${styles.icon} ${styles.iconMotion}`}><Inbox className="size-4.5" /></span>

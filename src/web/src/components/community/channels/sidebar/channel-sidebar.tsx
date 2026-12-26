@@ -584,7 +584,7 @@ function ChannelSidebarContent({
               onTouchStart={onOpenSettings || onOpenNotifications ? preloadServerSettings : undefined}
               className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1"
             >
-              <span data-slot="community-sidebar-server-name" className="min-w-0 truncate pr-1 font-brand text-[1.75rem] leading-none font-bold">{serverName || "\u00a0"}</span>
+              <span data-slot="community-sidebar-server-name" className="min-w-0 truncate py-0.5 -my-0.5 pr-1 font-brand text-[1.75rem] leading-tight font-bold">{serverName || "\u00a0"}</span>
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
             </DropdownMenuTrigger>
             {hasHeaderMenu && (

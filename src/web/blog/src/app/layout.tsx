@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { AnalyticsConsent } from "@/components/runtime/analytics-consent";
 import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
-import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "@/app/fonts";
+import { caveat, dmMono, dmSans } from "@/app/fonts";
 import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
@@ -18,7 +18,7 @@ export default function BlogRootLayout({
 	return (
 		<html
 			lang="en"
-			className={`${dmSans.variable} ${dmMono.variable} ${instrumentSerif.variable} ${caveat.variable} ${vt323.variable} ${literata.variable} h-full antialiased`}
+			className={`${dmSans.variable} ${dmMono.variable} ${caveat.variable} h-full antialiased`}
 			suppressHydrationWarning
 		>
 			<head>

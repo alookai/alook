@@ -44,7 +44,7 @@
   color: var(--muted-foreground);
   font-size: 17px;
   line-height: 1.6;
-  text-wrap: balance;
+  text-wrap: pretty;
 }
 
 .heroLinks {
@@ -129,12 +129,14 @@
 .versionBadge {
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .date {
   color: var(--muted-foreground);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .entryCard {
@@ -218,8 +220,6 @@
   justify-content: center;
   gap: 8px 16px;
   margin-top: 56px;
-  padding-top: 24px;
-  border-top: 1px solid var(--tn-line, var(--border));
   color: var(--muted-foreground);
   font-size: 14px;
 }

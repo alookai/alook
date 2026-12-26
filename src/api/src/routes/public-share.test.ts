@@ -98,6 +98,45 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}"`)
     expect(html).not.toContain('<script>alert("x")</script>')
     expect(html).toContain("Launch &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; Brief")
+    expect(html).toContain("text-autospace:normal")
+    expect(html).toContain("font-kerning:normal")
+    expect(html).toContain("font-optical-sizing:auto")
+  })
+
+  it("emits text-autospace and min(65ch, 40ic) measure on public Doc HTML", async () => {
+    const mdRecord = {
+      etag: "doc_typo_etag",
+      httpEtag: '"doc_typo_etag"',
+      customMetadata: {},
+      text: async () => "# Brief\n\nMixed script spacing check.",
+    }
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: {
+        head: vi.fn(async (key: string) => (key === "docs/page_doc_typo/content.md" ? mdRecord : null)),
+        get: vi.fn(async (key: string) => (key === "docs/page_doc_typo/content.md" ? mdRecord : null)),
+      } as unknown as R2Bucket,
+    })
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc_typo",
+      artifactId: "doc_public_typo",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "docs",
+      title: "Typography Brief",
+      createdAt: "2026-12-23T00:00:00.000Z",
+    })
+    const res = await app.request(
+      `https://alook.page/p/${validToken}`,
+      { headers: { "cf-connecting-ip": "203.0.113.2" } },
+      env,
+    )
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).toContain("text-autospace: normal")
+    expect(html).toContain("font-kerning: normal")
+    expect(html).toContain("font-optical-sizing: auto")
+    expect(html).toContain("max-width: min(65ch, 40ic)")
   })
 
   it("returns 404 for malformed or revoked tokens, 429 on rate limit, and 503 when page host is unavailable", async () => {

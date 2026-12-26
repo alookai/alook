@@ -59,7 +59,7 @@
 
 @media (min-width: 1024px) {
   .layoutWithToc[data-fullscreen="true"] {
-    grid-template-columns: minmax(0, 68ch) 200px;
+    grid-template-columns: minmax(0, min(65ch, 40ic)) 200px;
     justify-content: center;
     gap: 40px;
   }
@@ -67,7 +67,7 @@
 
 .article {
   width: 100%;
-  max-width: 68ch;
+  max-width: min(65ch, 40ic);
   margin: 0 auto;
   min-width: 0;
 }
@@ -77,9 +77,7 @@
 }
 
 .headerBlock {
-  margin-bottom: 24px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
+  margin-bottom: 28px;
 }
 
 .docTitle {
@@ -91,6 +89,7 @@
   line-height: 1.2;
   color: var(--foreground);
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 @media (min-width: 640px) {
@@ -191,6 +190,10 @@
   margin-block: 0.95rem;
 }
 
+.prose p {
+  text-wrap: pretty;
+}
+
 .prose h1,
 .prose h2,
 .prose h3,
@@ -199,19 +202,21 @@
 .prose h6 {
   font-family: var(--font-sans);
   font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.28;
   color: var(--foreground);
-  margin: 2rem 0 0.7rem;
   scroll-margin-top: 1.5rem;
+  text-wrap: balance;
 }
 
-.prose h1 { font-size: 1.5rem; }
-.prose h2 { font-size: 1.25rem; }
-.prose h3 { font-size: 1.0625rem; margin-top: 1.6rem; }
-.prose h4 { font-size: 1rem; margin-top: 1.4rem; }
-.prose h5 { font-size: 0.9375rem; margin-top: 1.25rem; }
-.prose h6 { font-size: 0.875rem; margin-top: 1.2rem; color: var(--muted-foreground); }
+.prose h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.025em; margin: 2.25rem 0 0.65rem; }
+.prose h2 { font-size: 1.25rem; line-height: 1.25; letter-spacing: -0.02em; margin: 2rem 0 0.55rem; }
+.prose h3 { font-size: 1.0625rem; line-height: 1.3; letter-spacing: -0.015em; margin: 1.65rem 0 0.45rem; }
+.prose h4 { font-size: 1rem; line-height: 1.35; letter-spacing: -0.01em; margin: 1.4rem 0 0.35rem; }
+.prose h5 { font-size: 0.9375rem; line-height: 1.35; letter-spacing: 0; margin: 1.25rem 0 0.3rem; }
+.prose h6 { font-size: 0.875rem; line-height: 1.4; letter-spacing: 0; margin: 1.2rem 0 0.25rem; color: var(--muted-foreground); }
+
+.prose :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote) {
+  margin-top: 0;
+}
 
 .prose a {
   color: var(--primary);
@@ -328,7 +333,7 @@
 .prose blockquote {
   margin-inline: 0;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--border);
+  border: 0;
   border-left: 3px solid color-mix(in oklab, var(--primary) 65%, transparent);
   border-radius: 0 var(--radius) var(--radius) 0;
   background: color-mix(in oklab, var(--muted) 45%, var(--card));
@@ -516,13 +521,8 @@
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--border);
-  border-right: 1px solid var(--border);
   overflow-wrap: break-word;
   word-break: normal;
-}
-
-.prose tr > :last-child {
-  border-right: 0;
 }
 
 .prose tbody tr:last-child td {

@@ -79,7 +79,7 @@ export function GroupDmHero({
       <GroupDmAvatar members={group.memberPreviews} size={56} />
       <div>
         <h2 className="font-heading text-2xl font-medium tracking-tight text-foreground">{group.displayName}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-1 text-sm tabular-nums text-muted-foreground">
           Temporary group chat · {group.memberCount} / {MAX_GROUP_DM_MEMBERS} members.
         </p>
       </div>
