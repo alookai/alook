@@ -63,8 +63,7 @@ vi.mock("@/lib/last-login-method", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/last-login-method")>()),
   rememberLastLoginMethod: mocks.rememberLastLoginMethod,
 }))
-vi.mock("./sign-in-fields", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./sign-in-fields")>()),
+vi.mock("./sign-in-otp-field", () => ({
   SignInOtpField: ({
     autoFocus = true,
     error,

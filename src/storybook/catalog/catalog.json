@@ -640,6 +640,7 @@
       "source": "src/web/src/app/(auth)/sign-in/sign-in-client.tsx",
       "application": "Web",
       "candidates": [
+        "LazySignInOtpField",
         "LazySignInProductGallery",
         "ProductGallery",
         "SignInForm",
@@ -660,8 +661,7 @@
       "source": "src/web/src/app/(auth)/sign-in/sign-in-fields.tsx",
       "application": "Web",
       "candidates": [
-        "SignInEmailField",
-        "SignInOtpField"
+        "SignInEmailField"
       ],
       "kind": "composition",
       "examples": [
@@ -697,6 +697,21 @@
       "examples": [
         {
           "story": "web-pages-sign-in--page",
+          "region": "Original sign-in client, email/code fields, terms notice, social controls and mobile artwork. Server/auth/navigation acceptance is not claimed."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/(auth)/sign-in/sign-in-otp-field.tsx",
+      "application": "Web",
+      "candidates": [
+        "SignInOtpField"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-sign-in--email-and-code",
           "region": "Original sign-in client, email/code fields, terms notice, social controls and mobile artwork. Server/auth/navigation acceptance is not claimed."
         }
       ],

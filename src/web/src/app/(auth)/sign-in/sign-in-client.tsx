@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
-import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
+import { SignInEmailField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
 import { SignInTermsNotice } from "./sign-in-terms"
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
@@ -40,6 +40,13 @@ import { DEV_PASSWORD } from "@alook/shared/constants"
 import { isTauri } from "@alook/shared/mode"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
 import { ArrowLeft, ArrowRight, CircleCheck, Mail } from "lucide-react"
+
+const loadSignInOtpField = () =>
+  import("./sign-in-otp-field").then((module) => ({
+    default: module.SignInOtpField,
+  }))
+
+const LazySignInOtpField = lazy(loadSignInOtpField)
 
 const LazySignInProductGallery = lazy(() =>
   import("./sign-in-gallery").then((module) => ({
@@ -693,7 +700,18 @@ function SignInForm({
                   ) : null}
 
                 <div className="relative">
-                  <Button variant="outline" size="lg" type="button" aria-describedby={isEmailLastUsed ? "last-used-email-badge" : undefined} className="h-11 w-full justify-start px-4 text-sm font-medium" disabled={!hydrated} onClick={() => switchMethodsStep("email")}>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    type="button"
+                    aria-describedby={isEmailLastUsed ? "last-used-email-badge" : undefined}
+                    className="h-11 w-full justify-start px-4 text-sm font-medium"
+                    disabled={!hydrated}
+                    onClick={() => {
+                      if (isProd) void loadSignInOtpField().catch(() => {})
+                      switchMethodsStep("email")
+                    }}
+                  >
                     <span className="flex items-center gap-2"><span className="grid h-9 w-6 place-items-center"><Mail className="size-4" aria-hidden /></span>Continue with email</span>
                   </Button>
                   {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
@@ -736,7 +754,10 @@ function SignInForm({
                       <SignInEmailField
                         email={email}
                         error={isProd ? emailFeedback : emailError}
-                        onFocus={() => { if (turnstileEnabled) setEmailTurnstileActivated(true) }}
+                        onFocus={() => {
+                          if (isProd) void loadSignInOtpField().catch(() => {})
+                          if (turnstileEnabled) setEmailTurnstileActivated(true)
+                        }}
                         onChange={(event) => {
                           const nextValue = event.target.value
                           setEmail(nextValue)
@@ -821,13 +842,22 @@ function SignInForm({
                     <strong className="font-medium text-foreground">{email}</strong>
                   </p>
                 </div>
-                <SignInOtpField
-                  code={code}
-                  error={otpError}
-                  loading={loading || isTransitioning}
-                  autoFocus={!deferOtpFocus}
-                  onChange={handleVerifyCode}
-                />
+                <Suspense
+                  fallback={
+                    <div
+                      data-slot="sign-in-otp-field"
+                      className="mx-auto h-11 w-66 sm:h-10 sm:w-60"
+                    />
+                  }
+                >
+                  <LazySignInOtpField
+                    code={code}
+                    error={otpError}
+                    loading={loading || isTransitioning}
+                    autoFocus={!deferOtpFocus}
+                    onChange={handleVerifyCode}
+                  />
+                </Suspense>
                 <p className="text-center text-xs text-muted-foreground">
                   Didn&apos;t get it? Check your spam folder or resend.
                 </p>

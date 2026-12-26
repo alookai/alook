@@ -2,7 +2,8 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
-import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
+import { SignInEmailField } from "./sign-in-fields"
+import { SignInOtpField } from "./sign-in-otp-field"
 
 describe("sign-in field errors and focus policy", () => {
   it("renders an email error once after its input, hides the visual label for screen readers, and omits initial autofocus", () => {
