@@ -1763,4 +1763,17 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
     expect(settled.state.agents.a.turnActive).toBe(false);
     expect(settled.state.agents.a.idleSince).toBe(5);
   });
+
+  it("drops ephemeral inbox reminders on exit instead of spawning a zombie session", () => {
+    let s = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" }, completeAt: 3 });
+    s = reduceManager(s, {
+      type: "queue_delivery",
+      agentId: "a",
+      messages: [{ id: "a:memory-token:200000:1", text: "[Memory Reminder] 200k", ephemeral: true }],
+    }).state;
+    const exited = reduceManager(s, { type: "exit", agentId: "a", terminationSemantics: "owner_request" });
+    expect(exited.state.agents.a.status).toBe("idle");
+    expect(exited.state.agents.a.inbox).toEqual([]);
+    expect(exited.effects).toEqual([]);
+  });
 });

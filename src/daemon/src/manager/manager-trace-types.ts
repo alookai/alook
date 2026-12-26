@@ -262,6 +262,7 @@ export interface ManagerRuntimeOpts {
   onTurnCompleted?: (info: {
     agentId: string;
     ok: boolean;
+    interrupted?: boolean;
     sessionClosing?: boolean;
     sessionId?: string | null;
     launchId?: string | null;
@@ -321,7 +322,10 @@ export interface ManagerRuntimeOpts {
     context?: UnreadDeliveryContext,
   ) => Promise<PreparedUnreadDelivery>;
   onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
-  onSessionBoundaryReset?: (agentId: string, options: { preservePending: boolean; dropLaunchId?: string }) => void;
+  onSessionBoundaryReset?: (
+    agentId: string,
+    options: { preservePending: boolean; dropLaunchId?: string; sessionForgotten?: boolean },
+  ) => void;
   onAgentTeardown?: (agentId: string, reason: "stop" | "reset" | "nap" | "model_switch" | "runtime_config" | "idle_stop" | "stalled" | "force_exit" | "crash") => void | Promise<void>;
   onAgentIdleSettled?: (agentId: string) => void;
   /**

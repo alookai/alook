@@ -27,6 +27,7 @@ import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../m
 import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { MemorySizeReminder } from "../memory/size-reminder.js";
+import { MemoryTokenReminder } from "../memory/token-reminder.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
@@ -428,6 +429,22 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const tunnelReplayGuard = new TunnelReplayGuard();
   const computerController = createLazyComputerDriverController();
 
+  const memoryTokenReminder = new MemoryTokenReminder({
+    canDeliverMain: (agentId) => (
+      !stopping && botSync.hasBot(agentId) && Boolean(managerRef?.canDeliverToLiveSession(agentId))
+    ),
+    deliverMain: (agentId, message) => (
+      managerRef ? deliverToRegisteredAgent(managerRef, agentId, { ...message, ephemeral: true }) : false
+    ),
+    onTelemetry: (event) => telemetry.recordOpTelemetry({
+      kind: "operation",
+      name: "daemon.memory_token_reminder",
+      ...event,
+    }),
+    onLog: (level, msg, fields) => log[level](msg, fields),
+    ...opts.memoryTokenReminderConfig,
+  });
+
   const localClones = createDaemonLocalCloneRuntime({
     stateRootDir: localClonesStateRoot,
     broker,
@@ -483,6 +500,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
     },
+    memoryTokenReminder,
     activeAccountIdFor,
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       router?.recordRuntimeSpawnFailure(runtimeId, reason);
@@ -506,13 +524,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   }
 
   const memorySizeReminder = new MemorySizeReminder({
-    canDeliver: (agentId) => {
-      if (stopping) return false;
-      const agentState = managerRef?.snapshot().agents[agentId];
-      return agentState?.status === "running" && !agentState.resetting;
-    },
+    canDeliver: (agentId) => (
+      !stopping && botSync.hasBot(agentId) && Boolean(managerRef?.canDeliverToLiveSession(agentId, { idleOnly: true }))
+    ),
     deliver: (agentId, message) => (
-      managerRef ? deliverToRegisteredAgent(managerRef, agentId, message) : false
+      managerRef ? deliverToRegisteredAgent(managerRef, agentId, { ...message, ephemeral: true }) : false
     ),
     onTelemetry: (event) => telemetry.recordOpTelemetry({
       kind: "operation",
@@ -669,6 +685,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons,
     timeline,
     memoryTurnTracker,
+    memorySizeReminder,
+    memoryTokenReminder,
     telemetry,
     botSync,
     localClones: localClones.runtime,
@@ -770,12 +788,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onBotStopped: (agentId) => {
       memoryTurnTracker.fenceReminder(agentId);
       memorySizeReminder.cancelPending(agentId);
+      memoryTokenReminder.cancelPendingMain(agentId);
     },
     onBotRemoved: (agentId, reason) => {
       imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
       prepareUnreadDelivery.clearAgent(agentId);
       memoryTurnTracker.clearAgent(agentId);
       memorySizeReminder.clearAgent(agentId);
+      memoryTokenReminder.clearAgent(agentId);
       syncEffectiveActivity.clearAgent(agentId);
     },
     invalidateAgentUnreadBoundary,
@@ -849,6 +869,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       followSync.stop();
       livenessReminder.stop();
       memorySizeReminder.stop();
+      memoryTokenReminder.stop();
       telemetry.stopAllActivityReasserts();
       if (statusTimer) clearInterval(statusTimer);
       clearInterval(timelineSweepTimer);

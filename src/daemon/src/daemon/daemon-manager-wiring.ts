@@ -21,6 +21,8 @@ import { scrubRuntimeErrorDiagnosticText } from "../runtime/error-diagnostics.js
 import { DM_SERVER, parseRef } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
+import type { MemorySizeReminder } from "../memory/size-reminder.js";
+import type { MemoryTokenReminder } from "../memory/token-reminder.js";
 import type { MemoryTurnTracker } from "../memory/turn-diff.js";
 import { writeStatusFile } from "../util/status-file.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
@@ -57,6 +59,11 @@ export interface DaemonManagerOptionsDeps {
   inboxAckBeacons: InboxAckBeaconStore;
   timeline: ReturnType<typeof createTimelineRecorder>;
   memoryTurnTracker?: MemoryTurnTracker;
+  memorySizeReminder?: Pick<MemorySizeReminder, "cancelPending">;
+  memoryTokenReminder?: Pick<
+    MemoryTokenReminder,
+    "observeMainSession" | "observeMainTokenUsage" | "cancelPendingMain" | "clearMain"
+  >;
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
   localClones?: LocalCloneRuntime;
@@ -221,6 +228,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     tickIntervalMs: opts.tickIntervalMs ?? 2000,
     onAgentSession: (info) => {
       telemetry.clearTokenUsageAvailability(info.agentId);
+      deps.memoryTokenReminder?.observeMainSession(info.agentId, info.sessionId);
       void channel.reportAgentSession(info);
     },
     onAgentActivity: (info) => {
@@ -248,13 +256,18 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onTurnStarted: ({ agentId }) => {
       if (!deps.isStopping()) deps.memoryTurnTracker?.beginTurn(agentId);
     },
-    onTurnCompleted: ({ agentId, ok, sessionClosing, sessionId, launchId }) => {
+    onTurnCompleted: ({ agentId, ok, interrupted, sessionClosing, sessionId, launchId }) => {
       if (!sessionClosing) {
         inboxAckBeacons.clearActiveTurn(agentId);
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
       }
       if (!deps.isStopping()) {
-        void deps.memoryTurnTracker?.finishTurn(agentId, { sessionId, launchId, sessionClosing });
+        if (!ok || interrupted) deps.memorySizeReminder?.cancelPending(agentId);
+        void deps.memoryTurnTracker?.finishTurn(agentId, {
+          sessionId,
+          launchId,
+          sessionClosing: sessionClosing === true || !ok || interrupted === true,
+        });
         if (ok) {
           telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
         }
@@ -264,7 +277,12 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
     },
     onTokenUsageStatus: telemetry.setTokenUsageAvailability,
-    onTokenUsage: telemetry.recordTokenUsage,
+    onTokenUsage: (info) => {
+      telemetry.recordTokenUsage(info);
+      if (!deps.isStopping() && deps.botSync.hasBot(info.agentId)) {
+        void deps.memoryTokenReminder?.observeMainTokenUsage(info.agentId, info.usage, info.identity);
+      }
+    },
     onProviderQuota: telemetry.handleProviderQuota,
     onOpTelemetry: telemetry.recordOpTelemetry,
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
@@ -293,8 +311,11 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onUnreadDropped: (agentId, launchId, retryable) => {
       if (!deps.isStopping() && launchId !== undefined) channel.releaseInFlight(agentId, launchId, retryable === true);
     },
-    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId }) => {
+    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten }) => {
       deps.memoryTurnTracker?.clearAgent(agentId);
+      deps.memorySizeReminder?.cancelPending(agentId);
+      if (sessionForgotten) deps.memoryTokenReminder?.clearMain(agentId);
+      else deps.memoryTokenReminder?.cancelPendingMain(agentId);
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
     },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,

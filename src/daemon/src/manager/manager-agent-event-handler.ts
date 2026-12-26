@@ -219,6 +219,7 @@ export function handleAgentEvent(
       }
       return;
     }
+    if (original.ephemeral) return;
     if (retryable) {
       const retried = { ...original, preparedInput: { ...input, attemptId: randomUUID(), delivery: "next_turn" as const } };
       host.dispatch({ type: "queue_delivery", agentId, messages: [retried] }, owner);
@@ -362,6 +363,7 @@ export function handleAgentEvent(
       host.opts.onTurnCompleted?.({
         agentId,
         ok,
+        interrupted,
         sessionClosing,
         sessionId: host.liveSessions.get(agentId) ?? null,
         launchId: host.launchIds.get(agentId) ?? null,

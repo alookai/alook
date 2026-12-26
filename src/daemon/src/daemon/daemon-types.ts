@@ -27,6 +27,7 @@ import type { DaemonSelfSleepClock } from "./daemon-self-sleep.js";
 import type { DiagnosticFailureReport } from "./diagnostics-command.js";
 import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
 import type { MemorySizeReminderOptions } from "../memory/size-reminder.js";
+import type { MemoryTokenReminderOptions } from "../memory/token-reminder.js";
 import type { RuntimeSelfHealOptions } from "./runtime-self-heal.js";
 
 export type DaemonBot = {
@@ -190,7 +191,9 @@ export interface CreateDaemonOptions {
   /** Injectable running liveness reminder clock; tests only, defaults to Node timers. */
   runningLivenessClock?: Pick<RunningLivenessReminderOptions, "now" | "setTimer" | "clearTimer" | "intervalMs" | "maxConsecutiveErrors">;
   /** Injectable memory size reminder clock/thresholds; tests only. */
-  memorySizeReminderClock?: Pick<MemorySizeReminderOptions, "now" | "cooldownMs" | "growthBytes" | "thresholdBytes">;
+  memorySizeReminderClock?: Pick<MemorySizeReminderOptions, "now" | "thresholdBytes" | "maxConsecutiveNoProgress">;
+  /** Injectable memory token reminder thresholds; tests only. */
+  memoryTokenReminderConfig?: Pick<MemoryTokenReminderOptions, "startTokens" | "stepTokens">;
   /** Override managed multi-account storage root (defaults to `<alookHome>/accounts`). */
   accountsDir?: string;
   /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */

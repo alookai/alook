@@ -10,6 +10,7 @@ import {
   selectActiveCloneBackendId,
   selectActiveCloneModel,
 } from "./clone-snapshots.js";
+import type { CloneMemoryTokenReminderController } from "../memory/token-reminder.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
@@ -33,6 +34,7 @@ import {
   createOwnerDmThread,
   deleteOwnerDmThread,
   expireInactiveAgentClones,
+  rolloverIdleCloneSessions,
   launchCloneSession,
   recoverCloneOwnerDm,
   teardownCloneEntry,
@@ -129,6 +131,7 @@ export interface LocalCloneRuntimeOptions {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  memoryTokenReminder?: CloneMemoryTokenReminderController;
   activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
@@ -225,6 +228,7 @@ export class LocalCloneRuntime {
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
+      memoryTokenReminder: opts.memoryTokenReminder,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
       onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
       onRuntimeError: opts.onRuntimeError,
@@ -281,6 +285,7 @@ export class LocalCloneRuntime {
     for (const handle of handles) {
       try {
         this.opts.broker.revokeClone(agentId, handle);
+        this.eventHost.memoryTokenReminder?.clearClone(agentId, handle);
         cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, handle));
       } catch (err) {
         this.opts.onError?.(agentId, handle, err);
@@ -604,6 +609,7 @@ export class LocalCloneRuntime {
           this.opts.broker.revokeClone(agentId, clean);
         }
         if (!isSoft) {
+          this.eventHost.memoryTokenReminder?.clearClone(agentId, resolvedHandle);
           cleanupCloneWorkspace(cloneWorkspaceDir(this.workspaceRootDir, agentId, resolvedHandle));
           if (this.store.listPreservedCloneHandles(agentId).length === 0) {
             try { fs.rmdirSync(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId)); } catch { /* ignore */ }
@@ -710,6 +716,7 @@ export class LocalCloneRuntime {
     await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
     this.clearAgentGcTimers(agentId);
     this.store.wipeAgent(agentId);
+    this.eventHost.memoryTokenReminder?.clearAgentClones(agentId);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
     if (hadClones && !this.closing) {
       this.opts.onClonesChanged?.(agentId);
@@ -908,7 +915,9 @@ export class LocalCloneRuntime {
   private fallbackFromStaleResume(entry: ActiveCloneEntry): void {
     if (entry.stopping) return;
     const { agentId, handle } = entry;
+    entry.discardTokenReminder = true;
     this.store.setCloneExternalSessionId(agentId, handle, null);
+    this.eventHost.memoryTokenReminder?.clearClone(agentId, handle);
     void this.hibernateEntry(entry);
     if (!this.closing && this.store.getClone(agentId, handle)) {
       this.wakeClone(agentId, handle);
@@ -928,22 +937,7 @@ export class LocalCloneRuntime {
   }
 
   rolloverIdleSessions(backends: readonly BuiltinBackendId[]): void {
-    if (this.closing || backends.length === 0) return;
-    const targets = new Set<string>(backends);
-    for (const agentId of this.store.loadedAgentIdsWithClones()) {
-      for (const clone of this.store.listClones(agentId)) {
-        if (clone.backendId && targets.has(clone.backendId)) this.store.setCloneExternalSessionId(agentId, clone.handle, null);
-      }
-    }
-    for (const entry of [...this.entries.values()]) {
-      if (entry.stopping || !entry.backendId || !targets.has(entry.backendId)) continue;
-      if (entry.busy) {
-        entry.pendingAccountRollover = true;
-        continue;
-      }
-      this.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
-      void this.hibernateEntry(entry).catch(() => {});
-    }
+    rolloverIdleCloneSessions(this.lifecycleHost, backends, (entry) => this.hibernateEntry(entry));
   }
 
   private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {
@@ -961,7 +955,9 @@ export class LocalCloneRuntime {
     if (this.closing || entry.stopping || entry.busy) return;
     if (entry.pendingAccountRollover) {
       entry.pendingAccountRollover = false;
+      entry.discardTokenReminder = true;
       this.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
+      this.eventHost.memoryTokenReminder?.clearClone(entry.agentId, entry.handle);
       void this.hibernateEntry(entry).catch(() => {});
       return;
     }

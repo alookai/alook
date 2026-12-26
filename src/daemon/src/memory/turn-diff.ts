@@ -42,7 +42,6 @@ interface ExperienceStatCacheEntry {
 export interface BotMemorySnapshot {
   memoryHash: string | null;
   memoryText: string;
-  memorySize?: number | null;
   experiences: Map<string, string>;
 }
 
@@ -507,7 +506,6 @@ export function createMemoryTurnTracker(deps: {
   log?: Logger;
 }): MemoryTurnTracker {
   const baselines = new Map<string, BotMemorySnapshot>();
-  const turnMemoryChanged = new Set<string>();
   const reminderGenerations = new Map<string, number>();
   const turnReminderStartGen = new Map<string, number>();
   const expCacheByAgent = new Map<string, Map<string, ExperienceStatCacheEntry>>();
@@ -531,28 +529,21 @@ export function createMemoryTurnTracker(deps: {
       const workdir = deps.workdirFor(agentId);
       const { memoryHash, memoryText, memorySize } = snapshotMemoryFile(workdir);
       const hashChanged = before.memoryHash !== memoryHash;
-      const fileChanged = hashChanged || before.memorySize !== memorySize;
-      if (hashChanged || (!clearBaseline && fileChanged)) {
+      if (hashChanged) {
         after = {
           memoryHash,
           memoryText,
-          memorySize,
-          experiences: hashChanged ? snapshotExperiences(workdir, expCacheFor(agentId)) : before.experiences,
+          experiences: snapshotExperiences(workdir, expCacheFor(agentId)),
         };
       }
       if (!clearBaseline) {
-        if (!fileChanged) return prev;
-        turnMemoryChanged.add(agentId);
-        baselines.set(agentId, after!);
         if (!hashChanged) return prev;
+        baselines.set(agentId, after!);
       } else {
-        const changedInTurn = fileChanged || turnMemoryChanged.has(agentId);
         baselines.delete(agentId);
-        turnMemoryChanged.delete(agentId);
         turnReminderStartGen.delete(agentId);
         if (!hashChanged && !deps.onMemoryObserved) return prev;
         observation = {
-          changed: changedInTurn,
           sizeBytes: memorySize,
           sessionClosing: context?.sessionClosing === true,
         };
@@ -560,7 +551,6 @@ export function createMemoryTurnTracker(deps: {
     } catch (err) {
       if (clearBaseline) {
         baselines.delete(agentId);
-        turnMemoryChanged.delete(agentId);
         turnReminderStartGen.delete(agentId);
       }
       deps.log?.debug("memory turn diff snapshot failed", { agentId, err: String(err) });
@@ -637,7 +627,6 @@ export function createMemoryTurnTracker(deps: {
 
     clearAgent(agentId) {
       baselines.delete(agentId);
-      turnMemoryChanged.delete(agentId);
       turnReminderStartGen.delete(agentId);
       reminderGenerations.delete(agentId);
       expCacheByAgent.delete(agentId);

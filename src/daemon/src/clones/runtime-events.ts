@@ -1,4 +1,5 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import type { CloneMemoryTokenReminderController } from "../memory/token-reminder.js";
 import { formatLocalUnreadPrompt } from "./prompt.js";
 import type { LocalClonesStore } from "./store.js";
 import {
@@ -20,6 +21,7 @@ export interface ActiveCloneEntry {
   backendId: BuiltinBackendId | null;
   accountId: string | null;
   pendingAccountRollover?: boolean;
+  discardTokenReminder?: boolean;
   configuredModel: string | null;
   observedModel: string | null;
   ephemeralWorkDir: string;
@@ -29,7 +31,7 @@ export interface ActiveCloneEntry {
   busy: boolean;
   steeringInFlight: boolean;
   steerReturnedWhileInFlight: boolean;
-  committedSteerReverts: Array<() => void>;
+  committedSteerReverts: Array<{ commandId?: string; revert: () => void }>;
   workingReported: boolean;
   workingSince: string | null;
   turnStartedForCurrentSend: boolean;
@@ -61,6 +63,7 @@ export interface CloneEventHost {
   postCloneNoticeAndWake(agentId: string, handle: string, mainHandle: string, reasonText: string): Promise<void>;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  memoryTokenReminder?: CloneMemoryTokenReminderController;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
@@ -148,6 +151,7 @@ export function handleCloneSessionEvent(
       entry.observedModel = event.model;
       host.onCloneModelObserved?.(entry);
     }
+    const prefixedIdentity = event.identity ? prefixCloneUsageIdentity(entry.handle, event.identity) : undefined;
     const backendId = event.backendId ?? entry.backendId;
     if (backendId) {
       const fallbackModel = entry.observedModel ?? entry.configuredModel;
@@ -158,8 +162,19 @@ export function handleCloneSessionEvent(
         usage: event.usage,
         model: event.model !== undefined ? event.model : fallbackModel,
         ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
-        ...(event.identity ? { identity: prefixCloneUsageIdentity(entry.handle, event.identity) } : {}),
+        ...(prefixedIdentity ? { identity: prefixedIdentity } : {}),
       });
+    }
+    if (!entry.discardTokenReminder) {
+      const crossedMilestone = host.memoryTokenReminder?.observeCloneTokenUsage(
+        entry.agentId,
+        entry.handle,
+        event.usage,
+        prefixedIdentity,
+      ) ?? null;
+      if (crossedMilestone !== null && canSteerEntry(entry) && !entry.steeringInFlight) {
+        void flushCloneEntry(host, entry);
+      }
     }
     return;
   }
@@ -183,6 +198,9 @@ export function handleCloneSessionEvent(
       if (!entry.sessionEstablished && entry.backendId) {
         host.onRuntimeSessionEstablished?.(entry.backendId);
       }
+      if (entry.resumedFromSessionId !== null && event.externalSessionId !== entry.resumedFromSessionId) {
+        host.memoryTokenReminder?.clearClone(entry.agentId, entry.handle);
+      }
       entry.sessionEstablished = true;
       host.store.setCloneExternalSessionId(
         entry.agentId,
@@ -192,7 +210,8 @@ export function handleCloneSessionEvent(
       );
       if (entry.busy && entry.turnStartedForCurrentSend) {
         commitPendingDelivery(entry);
-        if (entry.dirty && canSteerEntry(entry) && !entry.steeringInFlight) {
+        const hasPendingReminder = Boolean(host.memoryTokenReminder?.peekCloneReminder(entry.agentId, entry.handle));
+        if ((entry.dirty || hasPendingReminder) && canSteerEntry(entry) && !entry.steeringInFlight) {
           void flushCloneEntry(host, entry);
         }
       }
@@ -208,7 +227,8 @@ export function handleCloneSessionEvent(
         commitPendingDelivery(entry);
       }
       armEntryStuckTurnTimer(host, entry);
-      if (entry.dirty && canSteerEntry(entry) && !entry.steeringInFlight) {
+      const hasPendingReminder = Boolean(host.memoryTokenReminder?.peekCloneReminder(entry.agentId, entry.handle));
+      if ((entry.dirty || hasPendingReminder) && canSteerEntry(entry) && !entry.steeringInFlight) {
         void flushCloneEntry(host, entry);
       }
       return;
@@ -218,10 +238,24 @@ export function handleCloneSessionEvent(
       return;
     }
     case "steer_returned": {
-      if (entry.steeringInFlight) {
+      if (event.commandId) {
+        const idx = entry.committedSteerReverts.findIndex((item) => item.commandId === event.commandId);
+        if (idx >= 0) {
+          entry.committedSteerReverts.splice(idx, 1)[0]?.revert();
+        } else if (entry.steeringInFlight) {
+          entry.steerReturnedWhileInFlight = true;
+        } else {
+          for (let i = entry.committedSteerReverts.length - 1; i >= 0; i -= 1) {
+            if (entry.committedSteerReverts[i]?.commandId === undefined) {
+              entry.committedSteerReverts.splice(i, 1)[0]?.revert();
+              break;
+            }
+          }
+        }
+      } else if (entry.steeringInFlight) {
         entry.steerReturnedWhileInFlight = true;
       } else {
-        entry.committedSteerReverts.pop()?.();
+        entry.committedSteerReverts.pop()?.revert();
       }
       entry.dirty = true;
       if (!entry.busy && !entry.steeringInFlight) {
@@ -339,7 +373,8 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   if (entry.busy) {
     if (!canSteerEntry(entry) || entry.steeringInFlight) return;
     const pulled = host.store.issueUnreadBatch(entry.agentId, entry.handle, { isMain: false, max: 20 });
-    if (pulled.messages.length === 0) {
+    const pendingReminder = host.memoryTokenReminder?.peekCloneReminder(entry.agentId, entry.handle) ?? null;
+    if (pulled.messages.length === 0 && !pendingReminder) {
       entry.dirty = false;
       return;
     }
@@ -348,28 +383,54 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     entry.steeringInFlight = true;
     entry.steerReturnedWhileInFlight = false;
     entry.dirty = pulled.hasMore;
-    const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+    const unreadText = pulled.messages.length > 0
+      ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
+      : "";
+    const text = pendingReminder
+      ? (unreadText ? `${pendingReminder.text}\n\n${unreadText}` : pendingReminder.text)
+      : unreadText;
     try {
       const outcome = await entry.session.send({ text, steer: true });
       if (entry.stopping || entry.flushGen !== gen) return;
       if (entry.steerReturnedWhileInFlight || (outcome && outcome.delivered === false)) {
         steerRefused = true;
-        entry.dirty = true;
+        if (pulled.messages.length > 0) entry.dirty = true;
         return;
       }
-      pulled.commitDelivery();
-      entry.committedSteerReverts.push(pulled.revertDelivery);
+      if (pulled.messages.length > 0) pulled.commitDelivery();
+      if (pendingReminder) {
+        host.memoryTokenReminder?.commitCloneReminder(
+          entry.agentId,
+          entry.handle,
+          pendingReminder.milestoneTokens,
+          "steer",
+        );
+      }
+      entry.committedSteerReverts.push({
+        ...(outcome?.commandId ? { commandId: outcome.commandId } : {}),
+        revert: () => {
+          if (pulled.messages.length > 0) pulled.revertDelivery();
+          if (pendingReminder) {
+            host.memoryTokenReminder?.revertCloneReminder(
+              entry.agentId,
+              entry.handle,
+              pendingReminder.milestoneTokens,
+            );
+          }
+        },
+      });
       if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
       if (entry.busy) armEntryStuckTurnTimer(host, entry);
     } catch (err) {
       if (entry.stopping || entry.flushGen !== gen) return;
       steerRefused = true;
-      entry.dirty = true;
+      if (pulled.messages.length > 0) entry.dirty = true;
       host.onError?.(entry.agentId, entry.handle, err);
     } finally {
       entry.steeringInFlight = false;
       entry.steerReturnedWhileInFlight = false;
-      if (!entry.stopping && entry.dirty) {
+      const hasPendingReminder = Boolean(host.memoryTokenReminder?.peekCloneReminder(entry.agentId, entry.handle));
+      if (!entry.stopping && (entry.dirty || (entry.busy && hasPendingReminder))) {
         if (!entry.busy || (!steerRefused && canSteerEntry(entry))) {
           void flushCloneEntry(host, entry);
         }
@@ -392,15 +453,27 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     return;
   }
 
+  const pendingReminder = host.memoryTokenReminder?.peekCloneReminder(entry.agentId, entry.handle) ?? null;
   const gen = ++entry.flushGen;
   entry.dirty = pulled.hasMore;
   entry.busy = true;
   entry.turnStartedForCurrentSend = false;
-  entry.pendingCommit = pulled.commitDelivery;
+  entry.pendingCommit = () => {
+    pulled.commitDelivery();
+    if (pendingReminder) {
+      host.memoryTokenReminder?.commitCloneReminder(
+        entry.agentId,
+        entry.handle,
+        pendingReminder.milestoneTokens,
+        "prepend",
+      );
+    }
+  };
   host.setCloneWorking(entry, true);
   armEntryStuckTurnTimer(host, entry);
 
-  const text = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+  const unreadText = formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId);
+  const text = pendingReminder ? `${pendingReminder.text}\n\n${unreadText}` : unreadText;
 
   try {
     await entry.session.send({ text });

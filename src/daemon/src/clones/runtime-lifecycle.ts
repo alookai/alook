@@ -240,6 +240,7 @@ export async function launchCloneSession(
     let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
     if (resumeSessionId && effectiveBackendId && record.backendId !== effectiveBackendId) {
       host.store.setCloneExternalSessionId(agentId, record.handle, null);
+      host.eventHost.memoryTokenReminder?.clearClone(agentId, record.handle);
       record = host.store.getClone(agentId, record.handle)
         ?? { ...record, externalSessionId: undefined, backendId: undefined };
       resumeSessionId = undefined;
@@ -287,6 +288,7 @@ export async function launchCloneSession(
           && isResetRequiredError(openErr)
         ) {
           host.store.setCloneExternalSessionId(agentId, record.handle, null);
+          host.eventHost.memoryTokenReminder?.clearClone(agentId, record.handle);
           record = host.store.getClone(agentId, record.handle)
             ?? { ...record, externalSessionId: undefined, backendId: undefined };
           resumeSessionId = undefined;
@@ -428,8 +430,10 @@ export function teardownCloneEntry(
   clearEntryTimers(entry);
   if (host.entries.get(key) === entry) host.entries.delete(key);
   if (isHardDelete) {
+    entry.discardTokenReminder = true;
     host.store.deleteClone(entry.agentId, entry.handle);
     host.broker.revokeClone(entry.agentId, entry.handle);
+    host.eventHost.memoryTokenReminder?.clearClone(entry.agentId, entry.handle);
   } else if (opts.mode === "soft_delete") {
     host.broker.revokeClone(entry.agentId, entry.handle);
   } else {
@@ -523,6 +527,35 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
   host.gcTimers.set(key, timer);
 }
 
+export function rolloverIdleCloneSessions(
+  host: CloneLifecycleHost,
+  backends: readonly BuiltinBackendId[],
+  hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
+): void {
+  if (host.isClosing() || backends.length === 0) return;
+  const targets = new Set<string>(backends);
+  for (const agentId of host.store.loadedAgentIdsWithClones()) {
+    for (const clone of host.store.listClones(agentId)) {
+      if (!clone.backendId || !targets.has(clone.backendId)) continue;
+      const live = host.entries.get(host.entryKey(agentId, clone.handle));
+      if (live && !live.stopping && live.busy) continue;
+      host.store.setCloneExternalSessionId(agentId, clone.handle, null);
+      host.eventHost.memoryTokenReminder?.clearClone(agentId, clone.handle);
+    }
+  }
+  for (const entry of [...host.entries.values()]) {
+    if (entry.stopping || !entry.backendId || !targets.has(entry.backendId)) continue;
+    if (entry.busy) {
+      entry.pendingAccountRollover = true;
+      continue;
+    }
+    entry.discardTokenReminder = true;
+    host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
+    host.eventHost.memoryTokenReminder?.clearClone(entry.agentId, entry.handle);
+    void hibernateEntry(entry).catch(() => {});
+  }
+}
+
 export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: string): void {
   if (host.isClosing() || (host.inactivityDeleteMs <= 0 && host.maxLifetimeMs <= 0)) return;
   const clones = host.store.listClones(agentId);
@@ -543,6 +576,7 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     } else {
       host.store.deleteClone(agentId, clone.handle);
       host.broker.revokeClone(agentId, clone.handle);
+      host.eventHost.memoryTokenReminder?.clearClone(agentId, clone.handle);
       cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, clone.handle));
     }
     expiredAny = true;

@@ -23,7 +23,7 @@ export type CloneSessionEvent =
   | { type: "turn_started" }
   | { type: "turn_activity" }
   | { type: "turn_completed" }
-  | { type: "steer_returned"; reason: string }
+  | { type: "steer_returned"; reason: string; commandId?: string }
   | { type: "turn_failed"; reason: string; code?: string }
   | { type: "session_closed"; reason: string; code?: string }
   | {
@@ -45,7 +45,7 @@ export interface CloneManagedSession {
   readonly configuredModel?: string | null;
   readonly midTurnDelivery?: "steer" | "safe_boundary_queue" | "next_turn_queue";
   onEvent(listener: (event: CloneSessionEvent) => void): () => void;
-  send(input: { text: string; steer?: boolean }): Promise<void | { delivered: boolean }>;
+  send(input: { text: string; steer?: boolean }): Promise<void | { delivered: boolean; commandId?: string }>;
   close(): Promise<void>;
 }
 
@@ -408,7 +408,7 @@ export function adaptDaemonSessionForClone(
             case "command_returned": {
               const returnedId = event.message?.id ?? event.input?.commandId;
               if (returnedId && steeredCommandIds.delete(returnedId)) {
-                emit({ type: "steer_returned", reason: event.reason || "command_returned" });
+                emit({ type: "steer_returned", reason: event.reason || "command_returned", commandId: returnedId });
               } else {
                 emit({ type: "turn_failed", reason: event.reason || "command_returned" });
               }
@@ -463,12 +463,17 @@ export function adaptDaemonSessionForClone(
         if (!started) return { delivered: false };
         const id = randomUUID();
         trackSteeredCommandId(id);
-        const receipt = await session.send({ id, kind: "user" as const, text: input.text, delivery: "steer_only" });
-        if (receipt.status === "accepted" || receipt.status === "queued") {
-          return { delivered: true };
+        try {
+          const receipt = await session.send({ id, kind: "user" as const, text: input.text, delivery: "steer_only" });
+          if (receipt.status === "accepted" || receipt.status === "queued") {
+            return { delivered: true, commandId: id };
+          }
+          steeredCommandIds.delete(id);
+          return { delivered: false };
+        } catch (err) {
+          steeredCommandIds.delete(id);
+          throw err;
         }
-        steeredCommandIds.delete(id);
-        return { delivered: false };
       }
       const msg = { id: randomUUID(), kind: "user" as const, text: input.text };
       if (!started && startAttempted) {

@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import type { DaemonAgentSession } from "../manager/index.js";
+import { MemoryTokenReminder } from "../memory/token-reminder.js";
 import {
   LocalCloneRuntime,
   adaptDaemonSessionForClone,
@@ -420,6 +421,77 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(retryText).not.toContain("turn one alpha");
       expect(mainWakes).toEqual([]);
     } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  it("matches steer_returned by commandId while another steer is in-flight and ignores unmatched commandIds", async () => {
+    const stateDir = makeTmpDir("alook-rt-cmdid-");
+    const mainDir = makeTmpDir("alook-rt-cmdid-main-");
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: makeTmpDir("alook-vch-cmdid-"),
+    });
+    let resolveSteerB!: (res: { delivered: boolean; commandId: string }) => void;
+    let sendCount = 0;
+    const sent: string[] = [];
+    const session = new FakeCloneSession();
+    session.midTurnDelivery = "steer";
+    session.send = (input) => {
+      sent.push(input.text);
+      if (!input.steer) return Promise.resolve();
+      sendCount += 1;
+      if (sendCount === 1) return Promise.resolve({ delivered: true, commandId: "cmd-A" });
+      if (sendCount === 2) return new Promise((resolve) => { resolveSteerB = resolve; });
+      return Promise.resolve({ delivered: true, commandId: `cmd-${sendCount}` });
+    };
+
+    const memoryTokenReminder = new MemoryTokenReminder({ deliverMain: () => true });
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      memoryTokenReminder,
+      resolveMainAgent: () => ({
+        handle: "Worker#1234",
+        name: "Worker",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => session,
+      deliverToMain: () => {},
+    });
+
+    try {
+      const clone = await runtime.createClone("bot-1", "CmdId worker");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} turn one` });
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      session.emit({ type: "turn_started" });
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Steer A (200k compliance reminder) commits with cmd-A; Steer B (chat steer) enters in-flight.
+      session.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent[1]).toContain("[Memory Compliance Reminder] 200k new tokens");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} steer B` });
+      await vi.waitFor(() => expect(sent).toHaveLength(3));
+
+      // While Steer B is in-flight, cmd-A returns -> must revert ONLY Steer A and still commit Steer B.
+      session.emit({ type: "steer_returned", reason: "late_return", commandId: "cmd-A" });
+      resolveSteerB({ delivered: true, commandId: "cmd-B" });
+      await vi.waitFor(() => expect(sent).toHaveLength(4));
+      expect(sent[3]).toContain("[Memory Compliance Reminder] 200k new tokens");
+      expect(sent[3]).not.toContain("steer B");
+
+      // Unmatched stale commandId must NOT revert cmd-B.
+      session.emit({ type: "steer_returned", reason: "stale_dup", commandId: "cmd-unknown" });
+      session.emit({ type: "turn_completed" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sent).toHaveLength(4);
+    } finally {
+      memoryTokenReminder.stop();
       await runtime.closeAll();
     }
   });
