@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { beginCommunityCommandRevision, publishCommunityMessageReaction, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
 import type { ReactionArgs } from "./message-command-inputs"
 
@@ -35,7 +36,10 @@ function useReactionIntent(intent: "toggle" | "add") {
     if (pending(args).at(-1) !== args || args.nextMe === args.originalMe) return
     args.protocol.setState((state) => ({ ...state, requestStarted: true }))
     const proof = beginCommunityCommandRevision(queryClient, args.token)
-    await origin.request(args.token, `/api/community/messages/${args.messageId}/reactions/${encodeURIComponent(args.emoji)}`, { method: args.nextMe ? "PUT" : "DELETE", signal: args.assertActive?.signal, assertActive: args.assertActive })
+    await origin.runWith(
+      args.token, (o) => webSdk.messages.setReaction(args.messageId, args.emoji, args.nextMe, o),
+      { signal: args.assertActive?.signal, assertActive: args.assertActive },
+    )
     assert(args)
     await completeCommunityPublication(queryClient, () => publishCommunityMessageReaction(queryClient, args.messageId, args.emoji, args.userId, args.nextMe, { token: proof, signal: args.assertActive?.signal }))
   }

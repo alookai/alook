@@ -3,7 +3,6 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import { useQuery, type QueryClient } from "@tanstack/react-query"
 import type { CommunityBotFollowUpdate } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -291,10 +290,7 @@ export function useServerFollowingBots(
       : communityKeys.serverFollowingBots("__none__"),
     queryFn: async ({ signal }) =>
       normalizeFollowingBotsResponse(
-        await apiFetch<SidebarFollowingBotsResponse>(
-          `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
-          { signal },
-        ),
+        await webSdk.servers.listFollowingBots<SidebarFollowingBotsResponse>(serverId!, { signal }),
       ),
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,

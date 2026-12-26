@@ -11,7 +11,6 @@ type UseQueryResult,
 } from "@tanstack/react-query"
 import { isAbortError } from "@/lib/errors"
 
-import { apiFetch } from "@/lib/api/client"
 import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
@@ -432,8 +431,12 @@ const messageMarkedQueryFn = (messageId: string) => async ({ client, signal }: Q
     if (query && (client.getQueryCache().find({ queryKey: key, exact: true }) !== query || query.state.dataUpdateCount !== baseline)) throw new DOMException("Retired personal Marked read", "AbortError")
   }
   assert()
-  const data = throwIfStale(await apiFetch<MessageMarkedResponse & { stale?: boolean }>(
-    `/api/community/messages/${messageId}/marks`, communityRequestOptions(client, original, signal, assert)))
+  const data = throwIfStale(
+    await webSdk.messages.getMarks<MessageMarkedResponse & { stale?: boolean }>(
+      messageId,
+      communityRequestOptions(client, original, signal, assert),
+    ),
+  )
   assert()
   if (client.getMutationCache().findAll({ mutationKey: ["community", "mark-command"], status: "pending", predicate: mutation => (mutation.state.variables as { messageId: string }).messageId === messageId }).length)
     throw new DOMException("Personal Marked command is pending", "AbortError")

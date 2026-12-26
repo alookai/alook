@@ -1,13 +1,9 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import ts from "typescript"
 import {
   collectImportAliases, compareCodePoint, lineOf, scriptKindFor, TEST_FILE_RE, unwrap, walkRepoFiles,
 } from "./ast-scan-helpers"
 
 export const WEB_SDK_EXEMPT_FILES = new Set(["src/web/src/lib/alook-sdk.ts", "src/web/src/lib/api/client.ts"])
-export const MIGRATED_COMMUNITY_DOMAIN_RE =
-  /\/api\/community\/(?:users\/me|bots|machines|schedule|runtimes\/latest-versions|diagnostics)(?:[/?#]|$)/
 
 const COMMUNITY_API_RE = /\/api\/community(?:\/|$)/
 const DIRECT = new Set(["fetch", "apiFetch", "apiFetchCommunity", "apiFetchProfiles"])
@@ -15,12 +11,6 @@ const MEMBER = new Set([
   "fetch", "apiFetch", "apiFetchCommunity", "apiFetchProfiles",
   "fetchRaw", "fetchResponse", "get", "post", "put", "patch", "delete",
 ])
-
-export type WebLegacyFetchAllowlist = {
-  schemaVersion: number
-  policy: string
-  allowedCountsByFile: Record<string, number>
-}
 
 const isWebProdFile = (rel: string) =>
   rel.startsWith("src/web/src/") && !rel.startsWith("src/web/src/test/") && !rel.startsWith("src/web/src/app/api/")
@@ -175,7 +165,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
       : []
   }
 
-  const sites: Array<{ file: string; line: number; callee: string; urlSample: string; migrated: boolean }> = []
+  const sites: Array<{ file: string; line: number; callee: string; urlSample: string }> = []
   const visit = (n: ts.Node) => {
     if (ts.isCallExpression(n)) {
       const m = extractUrlArgs(n, aliases, helpers)
@@ -199,10 +189,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
       }
       const cands = exprs.flatMap((e) => str(e))
       const hit = cands.find((c) => COMMUNITY_API_RE.test(c))
-      if (hit) {
-        const migrated = cands.some((c) => MIGRATED_COMMUNITY_DOMAIN_RE.test(c))
-        sites.push({ file, line: lineOf(sf, n), callee: m?.callee ?? callee ?? "call", urlSample: hit, migrated })
-      }
+      if (hit) sites.push({ file, line: lineOf(sf, n), callee: m?.callee ?? callee ?? "call", urlSample: hit })
     }
     ts.forEachChild(n, visit)
   }
@@ -211,7 +198,7 @@ export function scanFileCommunityFetches(file: string, source: string) {
 }
 
 export function validateWebSdkTransportContract(
-  rootDir: string, allowlist: WebLegacyFetchAllowlist, filesOverride?: Readonly<Record<string, string>>,
+  rootDir: string, filesOverride?: Readonly<Record<string, string>>,
 ) {
   const files = filesOverride
     ? Object.entries(filesOverride)
@@ -219,28 +206,11 @@ export function validateWebSdkTransportContract(
       .sort(([a], [b]) => compareCodePoint(a, b))
       .map(([file, source]) => ({ file, source }))
     : walkRepoFiles(rootDir, ["src/web/src"], isWebProdFile)
-  const counts: Record<string, number> = {}
   const violations: string[] = []
-  const keys = Object.keys(allowlist.allowedCountsByFile)
-  const sortedKeys = [...keys].sort(compareCodePoint)
-  if (JSON.stringify(keys) !== JSON.stringify(sortedKeys)) violations.push("Allowlist keys must be sorted.")
   for (const { file, source } of files) {
-    const sites = scanFileCommunityFetches(file, source)
-    if (!sites.length) continue
-    counts[file] = sites.length
-    for (const s of sites) if (s.migrated) violations.push(`Migrated domain raw fetch forbidden at ${s.file}:${s.line}`)
-    const cap = allowlist.allowedCountsByFile[file]
-    if (cap === undefined) violations.push(`New hand-written community fetch in "${file}" (${sites.length})`)
-    else if (sites.length > cap) violations.push(`Legacy fetch count grew in "${file}": ${sites.length} > ${cap}`)
+    for (const s of scanFileCommunityFetches(file, source)) {
+      violations.push(`Raw community fetch forbidden at ${s.file}:${s.line} (${s.callee} -> ${s.urlSample})`)
+    }
   }
-  for (const [file, cap] of Object.entries(allowlist.allowedCountsByFile).sort(([a], [b]) => compareCodePoint(a, b))) {
-    const n = counts[file] ?? 0
-    if (!Number.isInteger(cap) || cap <= 0) violations.push(`Invalid allowlist count for "${file}"`)
-    else if (n === 0) violations.push(`Stale allowlist entry "${file}": 0 sites remain`)
-    else if (n < cap) violations.push(`Allowlist count for "${file}" can be tightened: ${n} < ${cap}`)
-  }
-  return { scannedFileCount: files.length, countsByFile: counts, violations }
+  return { scannedFileCount: files.length, violations }
 }
-
-export const loadWebLegacyFetchAllowlist = (rootDir: string): WebLegacyFetchAllowlist =>
-  JSON.parse(readFileSync(resolve(rootDir, "scripts/ci/fixtures/web-legacy-fetch-allowlist.json"), "utf8"))

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react"
 import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
@@ -24,8 +24,8 @@ export const forumPostCountsQueryFn = (serverId: string, queryClient: QueryClien
   async ({ signal }: { signal?: AbortSignal } = {}) => {
     const token = captureCommunityLiveSnapshotToken(queryClient)
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
-    const result = forumPostCountsReadSchema.parse(await apiFetch(`/api/community/servers/${serverId}/forum-counts`,
-      communityRequestOptions(queryClient, token, signal)))
+    const raw = await webSdk.servers.getForumCounts(serverId, communityRequestOptions(queryClient, token, signal))
+    const result = forumPostCountsReadSchema.parse(raw)
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
     if (result.serverId !== serverId) throw new Error("Forum count scope mismatch")
     return result.counts

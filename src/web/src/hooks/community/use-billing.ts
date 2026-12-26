@@ -28,7 +28,10 @@ export function useBilling(returnFrom: BillingReturn = null, enabled = false, ap
     const token = communityOrigin.begin().token
     return {
       assert: () => communityOrigin.assert(token),
-      request: <T,>(path: string, options?: ApiRequestOptions) => communityOrigin.request<T>(token, path, options),
+      run: <T,>(
+        load: (options: ApiRequestOptions) => Promise<T>,
+        options?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+      ) => communityOrigin.runWith<T>(token, load, options),
     }
   }, [application, communityOrigin])
   const canTryCapture = useCallback(() => !registry || registry.isOnlineAccount(), [registry])

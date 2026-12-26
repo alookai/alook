@@ -8,7 +8,8 @@ import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pai
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useOnboardingAccountEligibility } from "@/hooks/community/use-onboarding-account-eligibility"
-import { apiFetch, getErrorMessage, toastApiError } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import { hasOtherOpenDialogInDocument } from "@/lib/community/active-dialog"
 import {
   DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC,
@@ -417,22 +418,14 @@ export function useDesktopOnboarding({
           },
           createBot: (input) => createBot.mutateAsync(input),
           openDm: async (botId) => {
-            const createdDm = await apiFetch<{ conversation?: { id?: string } }>(
-              "/api/community/channels",
-              {
-                method: "POST",
-                body: JSON.stringify({ type: "dm", userId: botId }),
-                signal: currentSignal,
-              },
+            const createdDm = await webSdk.channels.create<{ conversation?: { id?: string } }>(
+              { type: "dm", userId: botId },
+              { signal: currentSignal },
             )
             return createdDm.conversation?.id ?? null
           },
           sendWake: (dmChannelId, payload) =>
-            apiFetch(`/api/community/channels/${encodeURIComponent(dmChannelId)}/messages`, {
-              method: "POST",
-              body: JSON.stringify(payload),
-              signal: currentSignal,
-            }),
+            webSdk.messages.send(dmChannelId, payload, { signal: currentSignal }),
           isAborted: () => currentSignal.aborted,
         })
         if (!result || currentSignal.aborted) {

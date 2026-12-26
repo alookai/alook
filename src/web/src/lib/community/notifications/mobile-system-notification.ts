@@ -1,7 +1,8 @@
 import { createNotificationActivationDrain } from "./notification-activation-drain"
 import { NOTIFICATION_UUID_RE } from "./system-notification-route"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isMobile, isTauri, tauriInvoke } from "@alook/shared"
-import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
+import { createAlookClient } from "@alook/sdk/client"
+import { isMobile, isTauri, tauriInvoke } from "@alook/shared"
+import { webSdk } from "@/lib/alook-sdk"
 import { createStore } from "@tanstack/store"
 import { QueryClient } from "@tanstack/react-query"
 import type { TauriWindow } from "@/lib/native-window-lifecycle"
@@ -312,23 +313,16 @@ export async function dismissMobileSystemNotificationConversation(
 
 export async function postMobileSystemNotificationRegistration(
   snapshot: MobileSystemNotificationRegistration,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
   options: { signal?: AbortSignal; assertActive?: () => void; accountId?: string } = {},
 ): Promise<void> {
   if (!snapshot.providerToken) throw new Error("provider_token_unavailable")
   await serializeRegistrationMutation(async () => {
     options.assertActive?.()
     if (registrationPolicy.get().suppressed) throw new Error("registration_suspended")
-    const response = await fetchImpl("/api/community/notifications/devices", {
-      method: "POST",
-      signal: options.signal,
-      credentials: "same-origin",
-      headers: {
-        "Content-Type": "application/json",
-        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-        ...(options.accountId ? { [SESSION_ACCOUNT_HEADER]: options.accountId } : {}),
-      },
-      body: JSON.stringify({
+    const sdk = fetchImpl ? createAlookClient({ fetch: fetchImpl }) : webSdk
+    const response = await sdk.workspace.registerPushDeviceRaw(
+      {
         installationId: snapshot.installationId,
         platform: snapshot.platform,
         providerEnvironment: snapshot.providerEnvironment,
@@ -337,8 +331,13 @@ export async function postMobileSystemNotificationRegistration(
           ? { previousProviderToken: snapshot.previousProviderToken }
           : {}),
         ...(snapshot.appVersion ? { appVersion: snapshot.appVersion } : {}),
-      }),
-    })
+      },
+      {
+        signal: options.signal,
+        credentials: "same-origin",
+        authenticationAccount: options.accountId,
+      },
+    )
     options.assertActive?.()
     if (!response.ok) throw new Error("registration_failed")
   })
@@ -351,7 +350,7 @@ export type MobileSystemNotificationUnregistrationProof = {
 
 export async function deleteMobileSystemNotificationRegistration(
   installationId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
   options: {
     signal?: AbortSignal
     assertActive?: () => void
@@ -369,33 +368,25 @@ export async function deleteMobileSystemNotificationRegistration(
     const validPreviousToken = options.previousProviderToken && isProviderToken(options.previousProviderToken)
       ? options.previousProviderToken
       : undefined
-    const proofBody = validProviderToken || validPreviousToken
-      ? JSON.stringify({
+    const proof = validProviderToken || validPreviousToken
+      ? {
           ...(validProviderToken ? { providerToken: validProviderToken } : {}),
           ...(validPreviousToken ? { previousProviderToken: validPreviousToken } : {}),
-        })
+        }
       : undefined
-    const response = await fetchImpl(
-      `/api/community/notifications/devices/${encodeURIComponent(installationId)}`,
-      {
-        method: "DELETE",
-        credentials: "same-origin",
-        signal: options.signal,
-        headers: {
-          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          ...(options.accountId ? { [SESSION_ACCOUNT_HEADER]: options.accountId } : {}),
-          ...(proofBody ? { "Content-Type": "application/json" } : {}),
-        },
-        ...(proofBody ? { body: proofBody } : {}),
-      },
-    )
+    const sdk = fetchImpl ? createAlookClient({ fetch: fetchImpl }) : webSdk
+    const response = await sdk.workspace.unregisterPushDeviceRaw(installationId, proof, {
+      credentials: "same-origin",
+      signal: options.signal,
+      authenticationAccount: options.accountId,
+    })
     options.assertActive?.()
     if (!response.ok) throw new Error("unregistration_failed")
   })
 }
 
 export async function unregisterCurrentMobileSystemNotification(
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
   options: { signal?: AbortSignal; assertActive?: () => void; accountId?: string } = {},
 ): Promise<string | undefined> {
   if (!isTauri() || !isMobile()) return undefined

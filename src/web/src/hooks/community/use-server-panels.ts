@@ -6,7 +6,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { useQuery,useQueryClient,useMutationState,keepPreviousData,type UseQueryResult } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/social/profile-seed"
 import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 
@@ -44,7 +44,7 @@ export function useServerBans(
   const query = useQuery({
     queryKey: admitted ? communityKeys.bans(serverId!) : communityKeys.bans("__none__"),
     queryFn: admitted
-      ? ({ signal }) => apiFetch<ServerBansResponse>(`/api/community/servers/${serverId}/bans`, { signal })
+      ? ({ signal }) => webSdk.servers.listBans<ServerBansResponse>(serverId, { signal })
       : (() => Promise.reject(new Error("disabled"))),
     enabled: admitted && onlineAccount,
     subscribed: admitted,
@@ -65,7 +65,8 @@ export const invitesQueryFn = (serverId: string) => async (context: QueryFunctio
   const auxiliaryReadEpoch = await original.registry?.captureAuxiliaryReadEpoch()
   assert()
   const data = await loadAndSeedProfiles(
-    origin => apiFetch<unknown>(`/api/community/servers/${serverId}/invites`, { ...origin, signal: context.signal }).then(value => CommunityInvitesReadSchema.parse(value)),
+    (origin) => webSdk.servers.listInvites(serverId, { ...origin, signal: context.signal })
+      .then((value) => CommunityInvitesReadSchema.parse(value)),
     value => {
       if (value.serverId !== serverId || value.resources.viewerId !== original.registry!.accountId) throw new Error("Invite resource scope mismatch")
       return value.resources.profiles.map(profile => communityUserProfilePatch(profile.id, profile))
@@ -128,10 +129,8 @@ export type PresenceResponse = CommunityPresenceRead
 export const presenceQueryFn = (serverId: string) => (context: QueryFunctionContext) => {
   const registry = getCommunityDbRegistry(context.client)
   return loadAndSeedProfiles(
-    (origin) => apiFetch<unknown>(
-      `/api/community/servers/${serverId}/presence`,
-      origin,
-    ).then(data => throwIfStale(CommunityPresenceReadSchema.parse(data))),
+    (origin) => webSdk.servers.getPresence(serverId, origin)
+      .then((data) => throwIfStale(CommunityPresenceReadSchema.parse(data))),
     data => presenceReadPatches(data, registry?.accountId),
     registry,
     context.signal,
@@ -164,10 +163,8 @@ export const channelPresenceQueryFn = (channelId: string) => (context: QueryFunc
   const registry = getCommunityDbRegistry(context.client)
   const token = captureCommunityLiveSnapshotToken(context.client, channelId)
   return loadAndSeedProfiles(
-    (origin) => apiFetch<unknown>(
-      `/api/community/channels/${encodeURIComponent(channelId)}/presence`,
-      origin,
-    ).then((data) => throwIfStale(CommunityPresenceReadSchema.parse(data))),
+    (origin) => webSdk.channels.getPresence(channelId, origin)
+      .then((data) => throwIfStale(CommunityPresenceReadSchema.parse(data))),
     (data) => presenceReadPatches(data, registry?.accountId),
     registry,
     context.signal,

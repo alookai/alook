@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { createEpochScopedLruCache } from "./preview-cache-utils"
 
 export { MAX_HTML_PREVIEW_BYTES, isHtmlPreviewFile } from "@alook/shared/html-preview"
@@ -138,11 +138,12 @@ export async function fetchHtmlPreviewToken(
   if (!target) {
     throw new Error("Unsupported HTML attachment URL")
   }
-  const version = options?.appVersion ?? ""
-  const query = version ? `?v=${encodeURIComponent(version)}` : ""
-  const data = await apiFetch<unknown>(
-    `/api/community/channels/${encodeURIComponent(target.channelId)}/attachments/${encodeURIComponent(target.attachmentId)}/preview-token${query}`,
-    { method: "POST", signal: options?.signal },
+  const version = options?.appVersion || undefined
+  const data = await webSdk.channels.getAttachmentPreviewToken(
+    target.channelId,
+    target.attachmentId,
+    version,
+    { signal: options?.signal },
   )
   const parsed = HtmlPreviewTokenResponseSchema.parse(data)
   const verified = verifyHtmlPreviewUrl(parsed.previewUrl)

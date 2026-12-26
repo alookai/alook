@@ -2,7 +2,7 @@
 
 import { useCallback } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { completeCommunityPublication, setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
@@ -59,7 +59,6 @@ export function useLeaveSidebarThread() {
       const membershipId = channelMembershipKey(channelId, userId, "notify")
       const memberships = registry.collections.channelMemberships
       const channels = registry.collections.channels
-      const path = `/api/community/channels/${encodeURIComponent(channelId)}/participants/${encodeURIComponent(userId)}`
       const persist = async () => {
         const ownerController = new AbortController()
         const subscription = registry.runtime.lifecycle.subscribe(() => {
@@ -69,10 +68,13 @@ export function useLeaveSidebarThread() {
           ? AbortSignal.any([ownerController.signal, assertPostSelf.signal])
           : ownerController.signal
         try {
-          await apiFetch(path, {
-            method: "DELETE",
-            ...communityRequestOptions(client, original, requestSignal, assertPostSelf),
-          })
+          await webSdk.channels.setMembership(
+            channelId,
+            "participants",
+            "remove",
+            userId,
+            communityRequestOptions(client, original, requestSignal, assertPostSelf),
+          )
           assertPostSelf()
         } finally {
           subscription.unsubscribe()

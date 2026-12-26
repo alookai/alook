@@ -3,7 +3,7 @@
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { parseCommunityUserCardRead, type CommunityUserCardRead } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { patchProfilePreservingGlobalBot, retireCommunityProfile } from "@/lib/community/social/profile-seed"
@@ -24,14 +24,11 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
   const registry = getCommunityDbRegistry(context.client)
   const token = captureCommunityLiveSnapshotToken(context.client)
   const presence = registry?.runtime.ws.actions.beginPresenceSnapshot()
-  const path = serverId
-    ? `/api/community/users/${userId}/profile?serverId=${encodeURIComponent(serverId)}`
-    : `/api/community/users/${userId}/profile`
   try {
     const profile = await loadAndSeedProfiles(
       async (origin) =>
         parseCommunityUserCardRead(
-          await apiFetch<unknown>(path, {
+          await webSdk.friends.getUserProfile(userId, serverId, {
             ...origin,
             headers: { ...origin.headers, "x-alook-profile-runtime": "1" },
             signal: context.signal,

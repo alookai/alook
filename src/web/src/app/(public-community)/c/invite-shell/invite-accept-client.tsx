@@ -13,9 +13,10 @@ import { toast } from "sonner"
 import { CircleAlert } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { apiFetch, assertCommunityContractHeader } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
+import { assertCommunityContractHeader } from "@/lib/api/client"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema, CommunityInviteJoinTargetSchema } from "@alook/shared"
+import { CommunityReadErrorSchema, CommunityInviteJoinTargetSchema } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
 import { CommunityResourceError, ApiError } from "@/lib/errors"
 import { ServerIcon } from "@/components/community/server-icon"
@@ -82,7 +83,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const encodedToken = encodeURIComponent(token)
   const query = useQuery({ queryKey: applicationKey(owner, "community-invite", token), retry: false,
     queryFn: ({ signal }) => runApplicationRequest(owner, async (options) => {
-      const raw = await apiFetch<unknown>(`/api/community/invites/${encodedToken}/info`, {
+      const raw = await webSdk.invites.getInfo(token, {
         ...options, onUnauthorized: async () => { options.assertActive?.(); return false },
       })
       const parsed = inviteInfoSchema.safeParse(raw)
@@ -118,10 +119,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
     mutationFn: async (original: ReturnType<typeof source.capture>) => {
       original.assert()
       try {
-        const res = await fetch(`/api/community/invites/${encodedToken}/join`, {
-          signal: original.signal,
-          method: "POST", credentials: "include", headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
-        })
+        const res = await webSdk.invites.joinRaw(token, { signal: original.signal })
         original.assert()
         if (res.status === 401) return { kind: "sign-in" as const }
         assertCommunityContractHeader(res)

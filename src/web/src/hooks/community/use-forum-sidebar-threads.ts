@@ -12,7 +12,7 @@ import { useEffect,useMemo,useRef } from "react"
 import { QueryObserver,useQuery,useQueryClient,type QueryClient } from "@tanstack/react-query"
 import { CommunityForumSidebarEnvelopeSchema, type CommunityForumSidebarEnvelope, type CommunityResourceBundle, type CommunityChannelIdentity } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import { forumSidebarWindowComplete, readForumSidebarWindowResult, type ForumSidebarWindow } from "@/lib/community/forum-sidebar-window"
@@ -132,19 +132,6 @@ export function normalizeForumSidebarEnvelope(
   return { serverId: envelope.serverId, resources: envelope.resources, base, retained, retainedDisposition: envelope.retainedDisposition, channels, openers: envelope.resources.messages }
 }
 
-function sidebarUrl(serverId: string, retainId: string | null) {
-  const params = new URLSearchParams({
-    type: "thread",
-    parentType: "forum,text",
-    participating: "true",
-    activeWithin: FORUM_SIDEBAR_ACTIVE_WITHIN,
-    limitPerParent: String(FORUM_SIDEBAR_MAX_PER_PARENT),
-    include: "parentMessage",
-  })
-  if (retainId) params.set("retainId", retainId)
-  return `/api/community/servers/${serverId}/channels?${params.toString()}`
-}
-
 async function fetchForumSidebar(
   queryClient: QueryClient,
   serverId: string,
@@ -161,7 +148,19 @@ async function fetchForumSidebar(
     registry!.collections.messages.preload(),
   ])
   assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
-  const envelope = await apiFetch<SidebarThreadEnvelope>(sidebarUrl(serverId, retainId), communityRequestOptions(queryClient, token, signal))
+  const envelope = await webSdk.servers.listChannels<SidebarThreadEnvelope>(
+    serverId,
+    {
+      type: "thread",
+      parentType: "forum,text",
+      participating: "true",
+      activeWithin: FORUM_SIDEBAR_ACTIVE_WITHIN,
+      limitPerParent: FORUM_SIDEBAR_MAX_PER_PARENT,
+      include: "parentMessage",
+      ...(retainId ? { retainId } : {}),
+    },
+    communityRequestOptions(queryClient, token, signal),
+  )
   assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
   return normalizeForumSidebarEnvelope(envelope, retainId)
 }

@@ -6,6 +6,7 @@ import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { useCallback } from "react"
 import type { CommunityRole } from "@alook/shared"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
 import { beginCommunityCommandRevision, collectChannelScopeIds, publishCommunityMemberRole, publishCommunityMemberRemoval } from "@/lib/community-db/sync"
@@ -50,19 +51,22 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick" |
       const memberKey = row?.id
       const targetUserId = row?.userId ?? (kind === "ban" ? (input as BanMemberArgs).userId : undefined)
       const persist = async () => {
+        const guard = { signal: input.assertActive?.signal, assertActive: input.assertActive }
         if (kind === "ban") {
           const banInput = input as BanMemberArgs
-          await origin.request(original, "/api/community/servers/" + input.serverId + "/bans", {
-            method: "POST",
-            signal: input.assertActive?.signal,
-            assertActive: input.assertActive,
-            body: JSON.stringify({
-              userId: banInput.userId,
-              ...(banInput.reason?.trim() ? { reason: banInput.reason.trim() } : {}),
-            }),
-          })
+          const payload = {
+            userId: banInput.userId,
+            ...(banInput.reason?.trim() ? { reason: banInput.reason.trim() } : {}),
+          }
+          await origin.runWith(original, (o) => webSdk.servers.banMember(input.serverId, payload, o), guard)
         } else {
-          await origin.request(original, "/api/community/servers/" + input.serverId + "/members/" + input.memberId, { method: kind === "role" ? "PATCH" : "DELETE", signal: input.assertActive?.signal, assertActive: input.assertActive, ...(kind === "role" ? { body: JSON.stringify({ role: (input as SetMemberRoleArgs).role }) } : {}) })
+          await origin.runWith(
+            original,
+            (o) => kind === "role"
+              ? webSdk.servers.updateMemberRole(input.serverId, input.memberId, (input as SetMemberRoleArgs).role, o)
+              : webSdk.servers.removeMember(input.serverId, input.memberId, o),
+            guard,
+          )
         }
         origin.assert(original)
         if (kind === "role") {
@@ -139,14 +143,9 @@ export function useUnbanMember() {
     mutationFn: async ({ input, original }: Intent) => {
       origin.assert(original)
       input.assertActive?.()
-      await origin.request(
-        original,
-        `/api/community/servers/${input.serverId}/bans/${encodeURIComponent(input.userId)}`,
-        {
-          method: "DELETE",
-          signal: input.assertActive?.signal,
-          assertActive: input.assertActive,
-        },
+      await origin.runWith(
+        original, (o) => webSdk.servers.unbanMember(input.serverId, input.userId, o),
+        { signal: input.assertActive?.signal, assertActive: input.assertActive },
       )
       origin.assert(original)
       queryClient.setQueryData<{ serverId: string; bans: Array<{ userId: string }> }>(
@@ -176,12 +175,10 @@ export function useAddOwnedBotToServer() {
     mutationFn: async ({ input, original }: Intent) => {
       origin.assert(original)
       input.assertActive?.()
-      await origin.request(original, "/api/community/servers/" + input.serverId + "/members", {
-        method: "POST",
-        body: JSON.stringify({ userId: input.userId }),
-        signal: input.assertActive?.signal,
-        assertActive: input.assertActive,
-      })
+      await origin.runWith(
+        original, (o) => webSdk.servers.addMember(input.serverId, input.userId, o),
+        { signal: input.assertActive?.signal, assertActive: input.assertActive },
+      )
       origin.assert(original)
       void queryClient.invalidateQueries({ queryKey: communityKeys.invitableFriends(input.serverId) }, { cancelRefetch: false })
       void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(input.serverId), exact: true }, { cancelRefetch: false })

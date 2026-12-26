@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ServerSetupPayloadSchema, type ServerSetupPayload } from "@alook/shared"
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
 import type { ApprovalDecisionInput } from "./bot-creation"
@@ -15,10 +16,13 @@ export function useServerSetupDecision() {
     mutationKey: ["community", "server-setup", "decision"],
     retry: false,
     mutationFn: async ({ requestId, messageId, decision, original }) => {
-      const data = await origin.request<{ serverSetup: ServerSetupPayload }>(
+      const data = await origin.runWith(
         original,
-        `/api/community/servers/setup-requests/${encodeURIComponent(requestId)}`,
-        { method: "PATCH", body: JSON.stringify({ decision }) },
+        (options) => webSdk.servers.decideSetupRequest<{ serverSetup: ServerSetupPayload }>(
+          requestId,
+          decision,
+          options,
+        ),
       )
       const serverSetup = ServerSetupPayloadSchema.parse(data.serverSetup)
       if (serverSetup.requestId !== requestId) {

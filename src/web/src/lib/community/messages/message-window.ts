@@ -1,9 +1,9 @@
 import type { InitialMessageWindow, MessageWindowData } from "./message-window-contract"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { hashKey, infiniteQueryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { COMMUNITY_CONTRACT_HEADER, type CommunityMessageSurfaceReceipt } from "@alook/shared"
-import { apiFetchCommunity } from "../account-cache-lifecycle"
+import type { CommunityMessageSurfaceReceipt } from "@alook/shared"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "../account-cache-lifecycle"
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages } from "@/lib/community-db/sync"
 import { observeDesktopOnboardingSetupReplyMessages } from "@/lib/community/desktop-onboarding"
 import { communityKeys } from "@/lib/query-keys"
@@ -18,45 +18,40 @@ export type MessagesTransportOptions = {
   queryClient?: QueryClient
 }
 
-export function buildMessagesUrl(base: string, pageParam: MessagesPageParam, tag?: string | null): string {
-  const params = new URLSearchParams()
-  if (tag) params.set("tag", tag)
-  switch (pageParam.mode) {
-    case "newest":
-      break
-    case "older":
-      params.set("cursor", pageParam.cursor)
-      break
-    case "newer":
-      params.set("since", pageParam.cursor)
-      break
-    case "since":
-      params.set("since", pageParam.since)
-      break
-    case "anchor":
-      params.set("anchor", pageParam.anchor)
-      break
-    case "anchorSeq":
-      params.set("anchorSeq", String(pageParam.anchorSeq))
-      break
-  }
-  params.set("includeRefs", "1")
-  const qs = params.toString()
-  return qs ? `${base}?${qs}` : base
+export function buildMessagesQuery(
+  pageParam: MessagesPageParam,
+  tag?: string | null,
+): Record<string, string | number> {
+  const query: Record<string, string | number> = {}
+  if (tag) query.tag = tag
+  if (pageParam.mode === "older") query.cursor = pageParam.cursor
+  else if (pageParam.mode === "newer") query.since = pageParam.cursor
+  else if (pageParam.mode === "since") query.since = pageParam.since
+  else if (pageParam.mode === "anchor") query.anchor = pageParam.anchor
+  else if (pageParam.mode === "anchorSeq") query.anchorSeq = pageParam.anchorSeq
+  query.includeRefs = "1"
+  return query
 }
 
 async function fetchMessagesTransport(
-  url: string,
+  channelId: string,
+  pageParam: MessagesPageParam,
+  tag: string | null | undefined,
   signal: AbortSignal | undefined,
   token: ReturnType<typeof captureCommunityLiveSnapshotToken>,
-  surface: string,
 ): Promise<WireMessagesPage> {
+  const query = buildMessagesQuery(pageParam, tag)
+  const surface = pageParam.mode === "anchorSeq" ? "anchor_seq" : pageParam.mode
   const transport = await measureAnalyticsOperation(
     "conversation.load",
-    () => withConversationReadDeadline(signal, (readSignal) => apiFetchCommunity<MessagesTransportPage>(
-      url,
-      { signal: readSignal, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
-    )),
+    () => withConversationReadDeadline(
+      signal,
+      (readSignal) => loadCommunityRequest(
+        (origin) => webSdk.messages.list<MessagesTransportPage>(channelId, query, origin),
+        token,
+        readSignal,
+      ),
+    ),
     { surface },
   )
   const { surfaceReceipt: _surfaceReceipt, ...page } = transport
@@ -77,12 +72,7 @@ export const channelMessagesQueryFn =
     const originalClient = options?.queryClient ?? client
     if (!originalClient) throw new DOMException("Missing message query owner", "AbortError")
     const publicationToken = captureCommunityLiveSnapshotToken(originalClient, channelId)
-    const url = buildMessagesUrl(
-      `/api/community/channels/${channelId}/messages`,
-      pageParam,
-      tag,
-    )
-    const page = await fetchMessagesTransport(url, signal, publicationToken, pageParam.mode === "anchorSeq" ? "anchor_seq" : pageParam.mode)
+    const page = await fetchMessagesTransport(channelId, pageParam, tag, signal, publicationToken)
     await publishCommunityMessages(originalClient, {
       channelId,
       messages: page.messages,

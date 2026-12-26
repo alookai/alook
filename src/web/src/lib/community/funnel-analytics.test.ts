@@ -81,7 +81,10 @@ describe("Community funnel analytics drain", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/community/analytics/funnel-events", {
       method: "POST",
-      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      headers: {
+        "Content-Type": "application/json",
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      },
       cache: "no-store",
       credentials: "same-origin",
       signal: expect.any(AbortSignal),

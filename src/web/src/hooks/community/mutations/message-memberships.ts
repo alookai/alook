@@ -6,6 +6,7 @@ import type { ActiveViewGuard } from "@/lib/community/messages/message-send-inpu
 import { useCallback } from "react"
 import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
@@ -27,7 +28,10 @@ function usePinCommand(action: "pin" | "unpin") {
       if (resource && client.getQueryCache().find({ queryKey: key, exact: true }) === resource) await client.cancelQueries({ queryKey: key, exact: true })
       assert()
       const baseline = resource?.state.dataUpdateCount
-      await origin.request(original, action === "pin" ? `/api/community/channels/${channelId}/pins` : `/api/community/channels/${channelId}/pins/${messageId}`, { method: action === "pin" ? "POST" : "DELETE", signal: assertActive?.signal, assertActive, ...(action === "pin" ? { body: JSON.stringify({ messageId }) } : {}) })
+      await origin.runWith(
+        original, (o) => webSdk.channels.setPin(channelId, messageId, action === "pin", o),
+        { signal: assertActive?.signal, assertActive },
+      )
       assert()
       if (resource && client.getQueryCache().find({ queryKey: key, exact: true }) === resource) {
         if (resource.state.dataUpdateCount === baseline) client.setQueryData<{ pins: Array<{ id: string }> }>(key, (data) => data ? { pins: action === "pin" ? [...data.pins.filter((row) => row.id !== messageId), { id: messageId }] : data.pins.filter((row) => row.id !== messageId) } : data)
@@ -55,7 +59,10 @@ function useMarkCommand<T extends { messageId: string; channelId?: string; asser
       if (resource && client.getQueryCache().find({ queryKey: key, exact: true }) === resource) await client.cancelQueries({ queryKey: key, exact: true })
       assert()
       const baseline = resource?.state.dataUpdateCount
-      await origin.request(original, `/api/community/messages/${messageId}/marks`, { method: marked ? "PUT" : "DELETE", signal: assertActive?.signal, assertActive, ...(marked ? { body: JSON.stringify({ channelId }) } : {}) })
+      await origin.runWith(
+        original, (o) => webSdk.messages.setMark(messageId, marked, channelId, o),
+        { signal: assertActive?.signal, assertActive },
+      )
       assert()
       if (resource && client.getQueryCache().find({ queryKey: key, exact: true }) === resource) await client.cancelQueries({ queryKey: key, exact: true })
       assert()

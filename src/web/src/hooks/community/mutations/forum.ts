@@ -19,7 +19,7 @@ import {
   type Query,
   type QueryKey,
 } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -67,25 +67,26 @@ export function useCreateForumThread() {
       await Promise.all([origin.registry!.collections.channels.preload(), origin.registry!.collections.messages.preload(), origin.registry!.collections.channelMemberships.preload()])
       assert()
       const attachmentIds = attachments?.map((a) => a.id)
+      const guard = { signal: assertActive?.signal, assertActive }
+      type Opener = CreateForumThreadResult & Pick<
+        CommunityMessagePosted,
+        "message" | "profiles" | "relatedMessages" | "deduped" | "thread" | "initialReply"
+      >
+      type Reply = Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped">
+      const openerBody = {
+        content: name,
+        attachments: attachmentIds,
+        mentionType,
+        nonce: `${nonce}:opener`,
+        initialReply: {
+          content,
+          ...(attachmentIds ? { attachments: attachmentIds } : {}),
+          nonce: `${nonce}:reply`,
+        },
+      }
       const structure = await measureAnalyticsOperation(
         "message.send",
-        () => origin.request<CreateForumThreadResult & Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped" | "thread" | "initialReply">>(token,
-          `/api/community/channels/${channelId}/messages`,
-          {
-            method: "POST", signal: assertActive?.signal, assertActive,
-            body: JSON.stringify({
-              content: name,
-              attachments: attachmentIds,
-              mentionType,
-              nonce: `${nonce}:opener`,
-              initialReply: {
-                content,
-                ...(attachmentIds ? { attachments: attachmentIds } : {}),
-                nonce: `${nonce}:reply`,
-              },
-            }),
-          },
-        ),
+        () => origin.runWith(token, (o) => webSdk.messages.send<Opener>(channelId, openerBody, o), guard),
         { surface: "forum" },
       )
       assert()
@@ -96,19 +97,18 @@ export function useCreateForumThread() {
       let publishedChild: CommunityChannelResource | undefined
       if (parent && structure.message) {
         await publishCommunityMessages(queryClient, { channelId, profiles: structure.profiles, relatedMessages: structure.relatedMessages, messages: [projectPostedMessage(structure.message, `${nonce}:opener`, channelId)], proof })
-        const child = structure.thread
-          ?? await origin.request<CommunityChannelResource>(token, `/api/community/channels/${structure.threadId}`, { method: "GET", signal: assertActive?.signal, assertActive })
+        const child = structure.thread ?? await origin.runWith(
+          token, (o) => webSdk.channels.get<CommunityChannelResource>(structure.threadId, o), guard,
+        )
         assert()
         if (child.parentChannelId !== channelId || child.parentMessageId !== structure.message.id || child.serverId !== parent.serverId) throw new Error("Created forum child scope mismatch")
         await completeCommunityPublication(queryClient, () => publishCommunityCreatedChannel(queryClient, child, proof))
         publishedChild = child
       }
       assert()
+      const replyBody = { content, attachments: attachmentIds, nonce: `${nonce}:reply` }
       const reply = structure.initialReply
-        ?? await origin.request<Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped">>(token, `/api/community/channels/${structure.threadId}/messages`, {
-          method: "POST", signal: assertActive?.signal, assertActive,
-          body: JSON.stringify({ content, attachments: attachmentIds, nonce: `${nonce}:reply` }),
-        })
+        ?? await origin.runWith(token, (o) => webSdk.messages.send<Reply>(structure.threadId, replyBody, o), guard)
       assert()
       if (reply.message) {
         const projectedReply = projectPostedMessage(reply.message, `${nonce}:reply`, structure.threadId)
@@ -206,7 +206,11 @@ export function useUpdatePostTags() {
         const previousArchived = (loadedThread?.tags ?? args.previousTags).includes(FORUM_ARCHIVE_TAG)
         let result = { tags }
         const persist = async () => {
-          result = await origin.request<{ tags: string[] }>(token, `/api/community/messages/${args.openerMessageId}/tags`, { method: "PUT", signal, assertActive: assert, body: JSON.stringify({ tags }) })
+          result = await origin.runWith(
+            token,
+            (options) => webSdk.messages.setTags(args.openerMessageId, tags, options),
+            { signal, assertActive: assert },
+          )
           assert()
           result = { tags: [...new Set(result.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))] }
           const child = registry.collections.channels.get(args.threadId)
@@ -318,10 +322,10 @@ export function useDeleteForumThread() {
           try { assertOwner() } catch { controller.abort() }
         })
         try {
-          await apiFetch(`/api/community/messages/${unit.openerMessageId}`, {
-            method: "DELETE",
-            ...communityRequestOptions(queryClient, token, controller.signal, assertOwner),
-          })
+          await webSdk.messages.delete(
+            unit.openerMessageId,
+            communityRequestOptions(queryClient, token, controller.signal, assertOwner),
+          )
           assertOwner()
           try { origin.assert(token) } catch { return }
           let navigationAllowed = true

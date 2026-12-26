@@ -38,7 +38,8 @@ import {
   type ReactionArgs,
 } from "@/hooks/community/mutations"
 import type { FileAttachment, ImagePreview, MessagesReadPage, Msg, RenderMsg, ReplyTarget } from "@/lib/community/models/message"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
 import { isAbortError } from "@/lib/errors"
 import { withConversationReadDeadline, conversationReadRetryPolicy, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -90,13 +91,6 @@ export function openMessageContextThread({
   return true
 }
 
-function anchorFetchUrl(id: string, target: string | number, limit: number): string {
-  const base = `/api/community/channels/${id}/messages`
-  return typeof target === "number"
-    ? `${base}?anchorSeq=${target}&limit=${limit}`
-    : `${base}?anchor=${encodeURIComponent(target)}&limit=${limit}`
-}
-
 type SheetCache = {
   notFound?: boolean
   anchorId?: Msg["id"]
@@ -118,10 +112,16 @@ export function messageContextQueryFn(
     await registry?.collections.messages.preload()
     assert()
     let page: MessagesReadPage
-    try { page = await apiFetchCommunity<MessagesReadPage>(
-      anchorFetchUrl(channelId, target, CONTEXT_LIMIT),
-      { signal, assertActive: assert }, publicationToken,
-    )
+    const query = typeof target === "number"
+      ? { anchorSeq: target, limit: CONTEXT_LIMIT }
+      : { anchor: target, limit: CONTEXT_LIMIT }
+    try {
+      page = await loadCommunityRequest(
+        (origin) => webSdk.messages.list<MessagesReadPage>(channelId, query, origin),
+        publicationToken,
+        signal,
+        assert,
+      )
     } catch (error) {
       assert()
       if (isConversationAnchorMissingError(error)) return { notFound: true, proof: publicationToken }

@@ -10,6 +10,7 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
 import { useCallback } from "react"
 
+import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -85,10 +86,8 @@ async function runUploadAttemptWithTimeout<T>(
   }
 }
 
-function uploadPath(target: UploadTarget): string | null {
-
-  const id = target.threadId ?? target.dmId ?? target.channelId
-  return id ? `/api/community/channels/${id}/attachments` : null
+function uploadTargetId(target: UploadTarget): string | null {
+  return target.threadId ?? target.dmId ?? target.channelId ?? null
 }
 
 export function useUploadFile(options: { gcTime?: number } = {}) {
@@ -101,14 +100,14 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
       const assertEligible = assertCommand ?? assertActive
       const checkEligible = () => { origin.assert(original); assertEligible?.() }
       checkEligible()
-      const path = uploadPath(target)
-      if (!path) throw new Error("Upload target requires channelId, dmId, or threadId")
+      const targetId = uploadTargetId(target)
+      if (!targetId) throw new Error("Upload target requires channelId, dmId, or threadId")
       const callerSignal = assertCommand ? undefined : assertActive?.signal
       const payloadSizeBytes = builtinMemeSlug ? 0 : file.size + (thumbnailBlob?.size ?? 0)
       const timeoutMs = computeUploadTimeoutMs(payloadSizeBytes)
       let effectiveThumb = thumbnailBlob
       const buildBody = () => builtinMemeSlug
-        ? JSON.stringify({ builtinMemeSlug })
+        ? { builtinMemeSlug }
         : buildAttachmentUploadFormData({ file, thumbnailBlob: effectiveThumb, width, height, displayMode })
       const isSticker = Boolean(builtinMemeSlug) || displayMode === "sticker"
       const result = await measureAnalyticsOperation(
@@ -117,12 +116,11 @@ export function useUploadFile(options: { gcTime?: number } = {}) {
           for (let attempt = 0; ; attempt += 1) {
             try {
               return await runUploadAttemptWithTimeout(callerSignal, timeoutMs, checkEligible, (signal) =>
-                origin.request<UploadFileResult>(original, path, {
-                  method: "POST",
-                  body: buildBody(),
-                  signal,
-                  assertActive: assertEligible,
-                }),
+                origin.runWith(
+                  original,
+                  (opts) => webSdk.channels.uploadAttachment<UploadFileResult>(targetId, buildBody(), opts),
+                  { signal, assertActive: assertEligible },
+                ),
               )
             } catch (error) {
               if (!builtinMemeSlug && isVideoThumbnailRejectError(error, file, effectiveThumb)) {

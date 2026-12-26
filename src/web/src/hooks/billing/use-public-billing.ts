@@ -8,15 +8,18 @@ import {
   invalidateApplicationAuthentication,
   type ApplicationOwner,
 } from "@/lib/application-owner-core"
-import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { useBillingCore, type BillingOriginCapture } from "./use-billing-core"
 
 export function captureApplicationBillingOrigin(application: ApplicationOwner): BillingOriginCapture {
   const token = captureApplicationOwner(application)
   return {
     assert: () => assertApplicationOwner(token),
-    request: <T,>(path: string, options?: ApiRequestOptions) =>
-      apiFetch<T>(path, {
+    run: <T,>(
+      load: (options: ApiRequestOptions) => Promise<T>,
+      options?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+    ) =>
+      load({
         ...options,
         authenticationAccount: application.userId,
         assertActive: () => {

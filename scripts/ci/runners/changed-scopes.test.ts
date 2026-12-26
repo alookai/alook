@@ -850,12 +850,6 @@ describe("canonical execution plan", () => {
     expect(viewRatchet.jobs.db_query_check).toBe(false)
     expect(viewRatchet.jobs.ui_e2e).toBe(false)
 
-    const sdkFetchAllowlist = plan(["scripts/ci/fixtures/web-legacy-fetch-allowlist.json"])
-    expect(sdkFetchAllowlist.full).toBe(false)
-    expect(sdkFetchAllowlist.suites.ci_contracts).toEqual(["scripts/ci/contracts/web-sdk-transport-contract.test.ts"])
-    expect(sdkFetchAllowlist.jobs.db_query_check).toBe(false)
-    expect(sdkFetchAllowlist.jobs.ui_e2e).toBe(false)
-
     const urlFixture = plan(["scripts/ci/fixtures/adversarial-url-paths.json"])
     expect(urlFixture.full).toBe(false)
     expect(urlFixture.jobs.test_linux).toBe(true)

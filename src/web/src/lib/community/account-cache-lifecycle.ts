@@ -75,18 +75,6 @@ export async function loadCommunityRequest<T>(
   }
 }
 
-export function apiFetchCommunity<T>(
-  path: string,
-  options: ApiRequestOptions | undefined,
-  token: CommunityLiveSnapshotToken,
-  assertCurrent?: () => void,
-): Promise<T> {
-  return loadCommunityRequest((origin) => apiFetch<T>(path, {
-    ...options, ...origin, signal: options?.signal,
-    assertActive: () => { origin.assertActive?.(); options?.assertActive?.() },
-  }), token, options?.signal ?? undefined, assertCurrent)
-}
-
 export function seedBotActivityFromPatches(
   registry: CommunityDbRegistry,
   overlaySnapshot: ReturnType<CommunityDbRegistry["runtime"]["ws"]["actions"]["beginPresenceSnapshot"]>,
@@ -114,6 +102,7 @@ export async function loadAndSeedProfiles<T>(
   registry: CommunityDbRegistry | null,
   signal?: AbortSignal,
   requestToken?: ReturnType<typeof captureCommunityLiveSnapshotToken>,
+  assertCurrent?: () => void,
 ): Promise<T> {
   if (!registry) throw new DOMException("Missing community profile owner", "AbortError")
   const token = requestToken ?? captureCommunityLiveSnapshotToken(registry.queryClient)
@@ -121,7 +110,7 @@ export async function loadAndSeedProfiles<T>(
   const overlaySnapshot = overlay.beginPresenceSnapshot()
   const profileSnapshot = token.profileSnapshot
   if (token.registry !== registry) throw new DOMException("Mismatched community profile owner", "AbortError")
-  const data = await loadCommunityRequest(load, token, signal)
+  const data = await loadCommunityRequest(load, token, signal, assertCurrent)
   const projected = patches(data)
   await writeCommunityProfilePatches(projected, profileSnapshot.registry, {
     snapshot: profileSnapshot,

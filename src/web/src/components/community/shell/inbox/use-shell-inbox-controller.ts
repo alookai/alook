@@ -1,7 +1,8 @@
 "use client"
 import { compareAsciiSqliteBinary, type CommunityMessageRead } from "@alook/shared"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
@@ -508,10 +509,11 @@ export function useShellInboxController({
         return false
       }
     }
-    void apiFetchCommunity<CommunityMessageRead>(
-      `/api/community/messages/${encodeURIComponent(target.messageId)}`,
-      { signal: attempt.signal, assertActive: assertAttemptCurrent },
+    void loadCommunityRequest(
+      (origin) => webSdk.messages.get<CommunityMessageRead>(target.messageId, origin),
       account,
+      attempt.signal,
+      assertAttemptCurrent,
     )
       .then((read) => {
         if (!isAttemptAlive()) return

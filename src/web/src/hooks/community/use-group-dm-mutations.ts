@@ -1,7 +1,6 @@
 "use client"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { apiFetch } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -42,13 +41,11 @@ export function useInviteGroupDmMembers(channelId: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (userIds: string[]) => {
-      const response = await apiFetch<{ ok: true; addedUserIds: string[]; memberCount: number }>(
-        `/api/community/channels/${encodeURIComponent(channelId)}/members`,
-        {
-          method: "POST",
-          body: JSON.stringify({ userIds }),
-        },
-      )
+      const response = await webSdk.channels.addMembers<{
+        ok: true
+        addedUserIds: string[]
+        memberCount: number
+      }>(channelId, userIds)
       patchCanonicalCommunityChannel(queryClient, channelId, (row) => ({
         ...row,
         memberCount: response.memberCount,
@@ -65,10 +62,7 @@ export function useRenameGroupDm(channelId: string) {
   return useMutation({
     mutationFn: async (name: string | null) => {
       const trimmed = name?.trim() ? name.trim() : null
-      await apiFetch(`/api/community/channels/${encodeURIComponent(channelId)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name: trimmed }),
-      })
+      await webSdk.channels.update(channelId, { name: trimmed })
       patchCanonicalCommunityChannel(queryClient, channelId, (row) => ({ ...row, name: trimmed }), ["name"])
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
       return trimmed
@@ -82,10 +76,7 @@ export function useRemoveGroupDmMember(channelId: string) {
     mutationFn: async ({ userId, isSelf }: { userId: string; isSelf: boolean }) => {
       if (isSelf) markVoluntaryGroupDmExit(channelId)
       try {
-        await apiFetch(
-          `/api/community/channels/${encodeURIComponent(channelId)}/members/${encodeURIComponent(userId)}`,
-          { method: "DELETE" },
-        )
+        await webSdk.channels.setMembership(channelId, "members", "remove", userId)
       } catch (err) {
         if (isSelf) consumeVoluntaryGroupDmExit(channelId)
         throw err
@@ -114,9 +105,7 @@ export function useDissolveGroupDm(channelId: string) {
     mutationFn: async () => {
       markVoluntaryGroupDmExit(channelId)
       try {
-        await apiFetch(`/api/community/channels/${encodeURIComponent(channelId)}`, {
-          method: "DELETE",
-        })
+        await webSdk.channels.delete(channelId)
       } catch (err) {
         consumeVoluntaryGroupDmExit(channelId)
         throw err

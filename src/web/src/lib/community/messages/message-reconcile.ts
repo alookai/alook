@@ -1,8 +1,8 @@
 import { completeCommunityPublication } from "@/lib/community-db/sync"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
-import { COMMUNITY_CONTRACT_HEADER, CommunityMessageResourceSchema, type CommunityMessageRefs } from "@alook/shared"
+import { CommunityMessageResourceSchema, type CommunityMessageRefs } from "@alook/shared"
 import { CancelledError, hashKey, queryOptions, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
@@ -15,7 +15,10 @@ import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { messageWindowPage, type CanonicalMessage, type MessageInput, type MessagesPage, type MessagesReadPage, type MessagesPageParam, type MessagesWindowPage, type MessageWindowData } from "@/lib/community/models/message"
-import { buildMessagesUrl, messageWindowIdentity, normalizeLeadingNewestTailParam, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/messages/message-window"
+import {
+  buildMessagesQuery, messageWindowIdentity, normalizeLeadingNewestTailParam,
+  viewportFillFetchMeta, type InitialMessageWindow,
+} from "@/lib/community/messages/message-window"
 
 const strippedMessageResourceSchema = CommunityMessageResourceSchema.strip()
 const NOT_CAUGHT_UP_ERROR = "Messages have not caught up yet"
@@ -66,10 +69,6 @@ function mergePendingMessageRefs(pages: readonly MessagesReadPage[]): CommunityM
     channels: [...channels.values()],
     resolvedRefs: [...resolvedRefs.values()],
   }
-}
-
-function url(scopeId: string, param: MessagesPageParam, tag: string | null) {
-  return buildMessagesUrl(`/api/community/channels/${scopeId}/messages`, param, tag)
 }
 
 function mergeHistoryBoundary(cache: MessageWindowData, refreshed: MessagesPage): MessageWindowData {
@@ -390,8 +389,9 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
         const tag = messageWindowIdentity(key)?.tag ?? null
         const load = async (param: MessagesPageParam) => {
           assert()
-          const page = await withConversationReadDeadline(signal, (readSignal) => apiFetchCommunity<MessagesReadPage>(
-            url(scopeId, param, tag), { signal: readSignal, assertActive: assert, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) } }, token,
+          const page = await withConversationReadDeadline(signal, (readSignal) => loadCommunityRequest(
+            (o) => webSdk.messages.list<MessagesReadPage>(scopeId, buildMessagesQuery(param, tag), o),
+            token, readSignal, assert,
           ))
           assert()
           return page

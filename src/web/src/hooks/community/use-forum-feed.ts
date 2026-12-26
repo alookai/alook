@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useInfiniteQuery, useIsMutating, useQueryClient, type InfiniteData, type Query, type QueryClient } from "@tanstack/react-query"
 import { compareAsciiSqliteBinary, DEFAULT_MESSAGE_PAGE_SIZE, type CommunityThreadsRead } from "@alook/shared"
-import { apiFetch } from "@/lib/api/client"
+import { webSdk } from "@/lib/alook-sdk"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { ConversationReadTimeoutError, conversationReadRetryPolicy, shouldRefetchCommunityQueryOnReconnect, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import { conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
@@ -180,11 +180,16 @@ export function forumFeedPageQueryFn(channelId: string, tag: string | null, quer
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, readSignal)
     await Promise.all([registry!.collections.channels.preload(), registry!.collections.messages.preload(), registry!.collections.channelMemberships.preload(), registry!.collections.profiles.preload()])
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, readSignal)
-    const params = new URLSearchParams({ order: "createdAt", limit: String(DEFAULT_MESSAGE_PAGE_SIZE), include: "parentMessage,firstMessage,tags,participants" })
-    if (tag) params.set("tag", tag)
-    if (pageParam) params.set("cursor", pageParam)
     const request = communityRequestOptions(queryClient, token, readSignal)
-    const transport = await apiFetch<CommunityThreadsRead>(`/api/community/channels/${channelId}/threads?${params}`, request)
+    const transport = await webSdk.channels.listThreads<CommunityThreadsRead>(
+      channelId,
+      {
+        order: "createdAt", limit: DEFAULT_MESSAGE_PAGE_SIZE,
+        include: "parentMessage,firstMessage,tags,participants",
+        tag: tag ?? undefined, cursor: pageParam ?? undefined,
+      },
+      request,
+    )
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, readSignal)
     const page = normalizeThreadResources(channelId, transport)
     const freshThreads = page.threads.filter((thread) => !protocol.get().publishedIds.has(thread.id))

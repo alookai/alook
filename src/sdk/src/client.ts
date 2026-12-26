@@ -1,17 +1,29 @@
 import { createBotsDomain } from "./domains/bots"
+import { createChannelsDomain } from "./domains/channels"
+import { createFriendsDomain } from "./domains/friends"
+import { createInvitesDomain } from "./domains/invites"
 import { createMachinesDomain } from "./domains/machines"
 import { createMeDomain } from "./domains/me"
+import { createMessagesDomain } from "./domains/messages"
+import { createPagesDomain } from "./domains/pages"
 import { createScheduleDomain } from "./domains/schedule"
+import { createServersDomain } from "./domains/servers"
+import { createWorkspaceDomain } from "./domains/workspace"
 import {
   cookieAuth,
   createAlookTransport,
   tokenAuth,
+  type AlookAuthAdapter,
   type AlookTransport,
-  type AlookTransportOptions,
+  type AlookTransportHooks,
 } from "./transport"
 
-export type AlookClientOptions = AlookTransportOptions & {
+export type AlookClientOptions = {
+  baseUrl?: string
   token?: string | (() => string)
+  auth?: AlookAuthAdapter
+  fetch?: typeof fetch
+  hooks?: AlookTransportHooks
   transport?: AlookTransport
 }
 
@@ -29,6 +41,13 @@ export function createAlookClient(options: AlookClientOptions = {}) {
     bots: createBotsDomain(transport),
     machines: createMachinesDomain(transport),
     schedule: createScheduleDomain(transport),
+    servers: createServersDomain(transport),
+    channels: createChannelsDomain(transport),
+    messages: createMessagesDomain(transport),
+    friends: createFriendsDomain(transport),
+    pages: createPagesDomain(transport),
+    invites: createInvitesDomain(transport),
+    workspace: createWorkspaceDomain(transport),
   }
 }
 

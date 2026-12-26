@@ -79,15 +79,14 @@ export function useCommunityMutationOrigin() {
       throw error
     } finally { subscription.unsubscribe() }
   }
-  const request = <T,>(token: ReturnType<typeof begin>["token"], path: string, options?: ApiRequestOptions) =>
-    runWith<T>(token, (origin) => apiFetch<T>(path, { ...options, ...origin }), options)
+  const run = <T,>(
+    load: (options: ApiRequestOptions) => Promise<T>,
+    extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
+  ) => runWith(begin().token, load, extra)
   return {
-    registry, begin, assert, assertOwner, request, runWith,
-    run: <T,>(
-      load: (options: ApiRequestOptions) => Promise<T>,
-      extra?: Pick<ApiRequestOptions, "signal" | "assertActive">,
-    ) => runWith(begin().token, load, extra),
-    fetch: <T,>(path: string, options?: ApiRequestOptions) => request<T>(begin().token, path, options),
+    registry, begin, assert, assertOwner, runWith, run,
+    fetch: <T,>(path: string, options?: ApiRequestOptions) =>
+      run<T>((origin) => apiFetch<T>(path, { ...options, ...origin }), options),
   }
   }, [qc, registry])
 }

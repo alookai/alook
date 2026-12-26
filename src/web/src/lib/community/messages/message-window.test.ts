@@ -7,10 +7,7 @@ import { freshMessageWindowQueryKey, MAX_MESSAGE_WINDOW_PAGES, messagePageForRea
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 
 const load = vi.hoisted(() => vi.fn())
-vi.mock("../account-cache-lifecycle", async (original) => ({
-  ...await original<typeof import("../account-cache-lifecycle")>(),
-  apiFetchCommunity: (...args: unknown[]) => load(...args),
-}))
+vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => load(...args) }))
 beforeEach(() => { load.mockReset() })
 
 describe("native message window identity", () => {

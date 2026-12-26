@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import { useSelector } from "@tanstack/react-store"
 import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { useCommunityOnlineAccount } from "@/hooks/community/community-origin"
-import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { webSdk } from "@/lib/alook-sdk"
+import { loadCommunityRequest } from "@/lib/community/account-cache-lifecycle"
 import {
   channelRefAccessQualification,
   parseChannelRefDestination,
@@ -189,8 +190,9 @@ export function useChannelRefTarget(ref: string) {
         if (access !== channelRefAccessQualification(runtime.ws.get(), known)) throw new DOMException("Stale reference request", "AbortError")
       }
       try {
-        const data = await apiFetchCommunity<{ target: ChannelRefTarget; resources?: ChannelRefResources }>(
-          `/api/community/channel-ref?${new URLSearchParams({ ref: destination!.ref })}`, { signal }, token, assert,
+        type RefRes = { target: ChannelRefTarget; resources?: ChannelRefResources }
+        const data = await loadCommunityRequest(
+          (o) => webSdk.channels.resolveRef<RefRes>(destination!.ref, o), token, signal, assert,
         )
         const resource: ChannelRefQueryResource = {
           status: "ready",
