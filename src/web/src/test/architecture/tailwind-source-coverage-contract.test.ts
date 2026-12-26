@@ -396,6 +396,11 @@ describe("Tailwind v4 @source coverage contract", () => {
       expect(rootBlock, `src/web/src/app/globals.css :root must emit ${token}`).toContain(token)
     }
 
+    // Never apply `text-wrap: pretty` globally on base `p`: Safari/mobile rebalances
+    // short CJK/chat lines early and leaves visible trailing gaps in messages.
+    const baseParagraphBlock = globalsCss.match(/@layer\s+base\s*\{[\s\S]*?\bp\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(baseParagraphBlock).not.toMatch(/\btext-wrap\s*:\s*pretty\b/)
+
     // Verify Hero brand wordmark and accent stay wired to live tokens
     const heroSource = readFileSync(path.join(srcRoot, "components/home/hero-section.tsx"), "utf8")
     expect(heroSource).toContain('fontFamily: "var(--font-brand)"')
