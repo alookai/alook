@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { mapWithConcurrency } from "@alook/shared/concurrency";
 import { archiveKeeps, createPageZip, foldedName, type PageZipInputEntry } from "./page-zip.js";
 
 export const PAGE_ARCHIVE_LIMITS = { compressed: 16 * 1024 * 1024, expanded: 32 * 1024 * 1024, files: 2000 } as const;
@@ -30,22 +31,42 @@ interface PlannedPageFile {
   readonly expectedSize: number;
 }
 
-async function readPageFileBounded(fullPath: string, expectedSize: number, maxBytes: number): Promise<Uint8Array> {
+interface PageReadBudget {
+  remaining: number;
+  aborted: boolean;
+}
+
+export async function readPageFileBounded(
+  fullPath: string,
+  expectedSize: number,
+  budget: PageReadBudget,
+): Promise<Uint8Array> {
+  if (budget.aborted) return new Uint8Array(0);
   const file = await open(fullPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const chunks: Buffer[] = [];
     let total = 0;
-    let buf = Buffer.allocUnsafe(Math.min(Math.max(expectedSize, 1), maxBytes + 1));
-    while (true) {
-      const { bytesRead } = await file.read(buf, 0, buf.length, null);
+    let buf = Buffer.allocUnsafe(Math.min(expectedSize + 1, Math.max(budget.remaining, 0) + 1));
+    let off = 0;
+    while (!budget.aborted) {
+      const { bytesRead } = await file.read(buf, off, buf.length - off, null);
       if (bytesRead === 0) break;
+      budget.remaining -= bytesRead;
+      if (budget.remaining < 0) throw new Error("Page exceeds 32 MiB unpacked");
       total += bytesRead;
-      if (total > maxBytes) throw new Error("Page exceeds 32 MiB unpacked");
-      chunks.push(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
-      buf = Buffer.allocUnsafe(PAGE_READ_CHUNK_BYTES);
+      off += bytesRead;
+      if (off === buf.length) {
+        chunks.push(buf);
+        buf = Buffer.allocUnsafe(Math.min(PAGE_READ_CHUNK_BYTES, budget.remaining + 1));
+        off = 0;
+      }
     }
+    if (off > 0) chunks.push(buf.subarray(0, off));
     const merged = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
     return new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+  } catch (err) {
+    budget.aborted = true;
+    throw err;
   } finally {
     await file.close();
   }
@@ -61,52 +82,41 @@ export async function preparePageDirectory(directory: string) {
 
   const walk = async (relative: string): Promise<void> => {
     for (const name of (await readdir(join(root, relative))).sort()) {
-      const relPath = relative ? `${relative}/${name}` : name;
-      if (name.toLowerCase() === "node_modules" || !archiveKeeps(relPath) || !archiveKeeps(foldedName(relPath))) continue;
-      if (name.includes("\\")) throw new Error(`Invalid Page path: ${relPath}`);
-      const fullPath = join(root, relPath);
+      const path = relative ? `${relative}/${name}` : name;
+      if (name.toLowerCase() === "node_modules" || !archiveKeeps(path) || !archiveKeeps(foldedName(path))) continue;
+      if (name.includes("\\")) throw new Error(`Invalid Page path: ${path}`);
+      const fullPath = join(root, path);
       const info = await lstat(fullPath);
-      if (info.isSymbolicLink()) throw new Error(`Page files cannot be symbolic links: ${relPath}`);
+      if (info.isSymbolicLink()) throw new Error(`Page files cannot be symbolic links: ${path}`);
       if (info.isDirectory()) {
-        await walk(relPath);
+        await walk(path);
         continue;
       }
-      if (!info.isFile()) throw new Error(`Page holds a non-file entry: ${relPath}`);
+      if (!info.isFile()) throw new Error(`Page holds a non-file entry: ${path}`);
       if (++count > PAGE_ARCHIVE_LIMITS.files) throw new Error("Page exceeds 2000 files");
-      const key = foldedName(relPath);
-      if (seen.has(key)) throw new Error(`Duplicate Page path after case/Unicode normalization: ${relPath}`);
+      const key = foldedName(path);
+      if (seen.has(key)) throw new Error(`Duplicate Page path after case/Unicode normalization: ${path}`);
       seen.add(key);
       if (info.size > PAGE_ARCHIVE_LIMITS.expanded - plannedExpanded) throw new Error("Page exceeds 32 MiB unpacked");
       plannedExpanded += info.size;
-      plannedFiles.push({ path: relPath, fullPath, expectedSize: info.size });
+      plannedFiles.push({ path, fullPath, expectedSize: info.size });
     }
   };
 
   await walk("");
 
-  const entries: PageZipInputEntry[] = new Array(plannedFiles.length);
   const byPath = new Map<string, Uint8Array>();
-  let expanded = 0;
-  let nextIndex = 0;
-
-  const workerCount = Math.min(PAGE_READ_CONCURRENCY, plannedFiles.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (nextIndex < plannedFiles.length) {
-        const idx = nextIndex++;
-        const item = plannedFiles[idx]!;
-        const data = await readPageFileBounded(
-          item.fullPath,
-          item.expectedSize,
-          Math.max(0, PAGE_ARCHIVE_LIMITS.expanded - expanded),
-        );
-        expanded += data.byteLength;
-        if (expanded > PAGE_ARCHIVE_LIMITS.expanded) throw new Error("Page exceeds 32 MiB unpacked");
-        entries[idx] = { path: item.path, data };
-        byPath.set(item.path, data);
-      }
-    }),
+  const budget: PageReadBudget = { remaining: PAGE_ARCHIVE_LIMITS.expanded, aborted: false };
+  const entries: PageZipInputEntry[] = await mapWithConcurrency(
+    plannedFiles,
+    PAGE_READ_CONCURRENCY,
+    async (item) => {
+      const data = await readPageFileBounded(item.fullPath, item.expectedSize, budget);
+      byPath.set(item.path, data);
+      return { path: item.path, data };
+    },
   );
+  const expanded = PAGE_ARCHIVE_LIMITS.expanded - budget.remaining;
 
   if (byPath.has(".artifact.json")) {
     let manifest: unknown;

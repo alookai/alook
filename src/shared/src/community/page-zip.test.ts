@@ -248,21 +248,18 @@ describe("page-zip canonical EOCD & contiguity validation", () => {
     const hybridPdf = new Uint8Array(32 * 1024);
     hybridPdf.set(incompressible.subarray(0, 4096), 14 * 1024);
     const html = new TextEncoder().encode("<html><body>" + "hello world ".repeat(400) + "</body></html>");
-    const zip = createPageZip([
-      { path: "assets/photo.png", data: incompressible },
-      { path: "assets/blank.png", data: compressible },
-      { path: "assets/report.pdf", data: hybridPdf },
-      { path: "index.html", data: html },
-    ], "page");
-    const inspected = readPageZipEntries(zip);
-    const byPath = new Map(inspected.files.map((entry) => [entry.path, entry]));
-    expect(byPath.get("assets/photo.png")?.method).toBe(0);
-    expect(byPath.get("assets/blank.png")?.method).toBe(8);
-    expect(byPath.get("assets/report.pdf")?.method).toBe(8);
-    expect(byPath.get("index.html")?.method).toBe(8);
-    expect(extractPageZipEntry(zip, byPath.get("assets/photo.png")!).equals(Buffer.from(incompressible))).toBe(true);
-    expect(extractPageZipEntry(zip, byPath.get("assets/blank.png")!).equals(Buffer.from(compressible))).toBe(true);
-    expect(extractPageZipEntry(zip, byPath.get("assets/report.pdf")!).equals(Buffer.from(hybridPdf))).toBe(true);
-    expect(extractPageZipEntry(zip, byPath.get("index.html")!).equals(Buffer.from(html))).toBe(true);
+    const fixtures = [
+      { path: "assets/photo.png", data: incompressible, method: 0 },
+      { path: "assets/blank.png", data: compressible, method: 8 },
+      { path: "assets/report.pdf", data: hybridPdf, method: 8 },
+      { path: "index.html", data: html, method: 8 },
+    ];
+    const zip = createPageZip(fixtures.map(({ path, data }) => ({ path, data })), "page");
+    const byPath = new Map(readPageZipEntries(zip).files.map((entry) => [entry.path, entry]));
+    for (const fixture of fixtures) {
+      const entry = byPath.get(fixture.path)!;
+      expect(entry.method).toBe(fixture.method);
+      expect(extractPageZipEntry(zip, entry).equals(Buffer.from(fixture.data))).toBe(true);
+    }
   });
 });

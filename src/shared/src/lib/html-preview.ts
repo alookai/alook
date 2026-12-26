@@ -39,15 +39,30 @@ export interface AttachmentMarkerSpec<T extends HtmlPreviewAttachment> {
   createNode: (attachmentId: string) => RootContent
 }
 
+function collectEligiblePreviewAttachments<T extends HtmlPreviewAttachment>(
+  spec: Pick<AttachmentMarkerSpec<T>, "attachments" | "maxBytes" | "isMatch">,
+): Map<string, T> {
+  const files = new Map<string, T>()
+  for (const attachment of spec.attachments ?? []) {
+    if (
+      attachment.id
+      && spec.isMatch(attachment.name, attachment.contentType)
+      && (attachment.sizeBytes == null || attachment.sizeBytes <= spec.maxBytes)
+    ) {
+      files.set(attachment.id, attachment)
+    }
+  }
+  return files
+}
+
 export function replaceAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>(
   tree: Root,
-  { text, attachments, label, maxBytes, isMatch, createNode }: AttachmentMarkerSpec<T>,
+  spec: AttachmentMarkerSpec<T>,
+  eligibleFiles?: ReadonlyMap<string, T>,
 ): Map<string, T> {
+  const { text, label, createNode } = spec
   const marker = `[${label}]`
-  const files = new Map((attachments ?? []).flatMap((attachment) => attachment.id
-    && isMatch(attachment.name, attachment.contentType)
-    && (attachment.sizeBytes == null || attachment.sizeBytes <= maxBytes)
-    ? [[attachment.id, attachment] as const] : []))
+  const files = eligibleFiles ?? collectEligiblePreviewAttachments(spec)
   const selected = new Map<string, T>()
   if (!files.size || !text.includes(marker)) return selected
 
@@ -99,16 +114,10 @@ export function selectAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>(
 ): Map<string, T> {
   const marker = `[${spec.label}]`
   if (!spec.attachments?.length || !spec.text.includes(marker)) return new Map()
-  const hasEligibleToken = spec.attachments.some(
-    (attachment) =>
-      Boolean(attachment.id)
-      && spec.isMatch(attachment.name, attachment.contentType)
-      && (attachment.sizeBytes == null || attachment.sizeBytes <= spec.maxBytes)
-      && spec.text.includes(`${marker}(${attachment.id})`),
-  )
-  if (!hasEligibleToken) return new Map()
+  const files = collectEligiblePreviewAttachments(spec)
+  if (![...files.keys()].some((id) => spec.text.includes(`${marker}(${id})`))) return new Map()
   const tree = previewMarkdownParser.runSync(previewMarkdownParser.parse(spec.text)) as Root
-  return replaceAttachmentPreviewMarkers(tree, spec)
+  return replaceAttachmentPreviewMarkers(tree, spec, files)
 }
 
 const HTML_MARKER_CONFIG = {

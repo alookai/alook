@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { preparePageDirectory } from "./page-directory.js";
+import { preparePageDirectory, readPageFileBounded } from "./page-directory.js";
 import { extractPageZipEntry, readPageZipEntries } from "./page-zip.js";
 
 const roots: string[] = [];
@@ -75,3 +75,19 @@ it("rejects incompressible archives exceeding the 16 MiB compressed upload bound
   await writeFile(join(root, "noise.bin"), randomBytes(17 * 1024 * 1024));
   await expect(preparePageDirectory(root)).rejects.toThrow("16 MiB compressed");
 }, 30_000);
+
+it("bounds chunked growth reads and aborts sibling workers when the unpacked budget is exceeded", async () => {
+  const root = await fixture();
+  const payload = Buffer.alloc(128, 0x61);
+  const grew = join(root, "grew.txt");
+  await writeFile(grew, payload);
+
+  const okBudget = { remaining: 256, aborted: false };
+  expect(Buffer.from(await readPageFileBounded(grew, 16, okBudget)).equals(payload)).toBe(true);
+  expect(okBudget).toEqual({ remaining: 128, aborted: false });
+
+  const tightBudget = { remaining: 64, aborted: false };
+  await expect(readPageFileBounded(grew, 16, tightBudget)).rejects.toThrow("32 MiB unpacked");
+  expect(tightBudget.aborted).toBe(true);
+  expect((await readPageFileBounded(join(root, "missing.txt"), 16, tightBudget)).byteLength).toBe(0);
+});

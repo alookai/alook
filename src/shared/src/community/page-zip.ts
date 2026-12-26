@@ -126,7 +126,9 @@ export function createPageZip(entries: readonly PageZipInputEntry[], enclosingDi
   eocd.writeUInt32LE(offset, 16);
 
   const archive = Buffer.concat([...localParts, ...centralParts, eocd]);
-  return new Uint8Array(archive.buffer, archive.byteOffset, archive.byteLength);
+  return archive.byteOffset === 0 && archive.buffer.byteLength === archive.byteLength
+    ? new Uint8Array(archive.buffer, 0, archive.byteLength)
+    : new Uint8Array(archive);
 }
 
 export interface InspectedZipEntry {
