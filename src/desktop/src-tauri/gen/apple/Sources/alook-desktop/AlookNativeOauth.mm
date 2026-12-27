@@ -85,7 +85,6 @@ static void alookSceneWillConnect(
 @property (nonatomic, copy, nullable) NSString *activeAttemptId;
 @property (nonatomic, strong, nullable) NSURL *activeStartURL;
 @property (nonatomic, weak, nullable) UIWindow *anchorWindow;
-@property (nonatomic) BOOL usedSchemeFallback;
 @property (nonatomic) uint64_t sessionToken;
 + (instancetype)shared;
 + (void)installSceneColdLaunchHook;
@@ -180,16 +179,12 @@ static void alookSceneWillConnect(
 
     self.activeAttemptId = attemptId;
     self.activeStartURL = url;
-    self.usedSchemeFallback = NO;
     self.anchorWindow = alookPresentationAnchorWindow();
 
-    if (@available(iOS 17.4, *)) {
-        return [self beginSessionWithHTTPS:YES];
-    }
-    return [self beginSessionWithHTTPS:NO];
+    return [self beginSession];
 }
 
-- (BOOL)beginSessionWithHTTPS:(BOOL)preferHTTPS {
+- (BOOL)beginSession {
     uint64_t token = ++self.sessionToken;
     NSString *attemptId = self.activeAttemptId;
     NSURL *startURL = self.activeStartURL;
@@ -213,13 +208,8 @@ static void alookSceneWillConnect(
                 error.code == ASWebAuthenticationSessionErrorCodePresentationContextNotProvided ||
                 error.code == ASWebAuthenticationSessionErrorCodePresentationContextInvalid
             );
-            if (preferHTTPS && !self.usedSchemeFallback && error != nil &&
-                !isUserCancel && !isPresentationError) {
-                self.usedSchemeFallback = YES;
-                if ([self beginSessionWithHTTPS:NO]) {
-                    return;
-                }
-            }
+            (void)isUserCancel;
+            (void)isPresentationError;
             self.activeAttemptId = nil;
             self.activeStartURL = nil;
             alookNotifySessionCancelledToRust(attemptId);
@@ -233,10 +223,8 @@ static void alookSceneWillConnect(
 
     ASWebAuthenticationSession *session = nil;
     if (@available(iOS 17.4, *)) {
-        ASWebAuthenticationSessionCallback *callback = preferHTTPS
-            ? [ASWebAuthenticationSessionCallback callbackWithHTTPSHost:@"auth.alook.ai"
-                                                                 path:@"/auth/native/return"]
-            : [ASWebAuthenticationSessionCallback callbackWithCustomScheme:@"ai.alook"];
+        ASWebAuthenticationSessionCallback *callback =
+            [ASWebAuthenticationSessionCallback callbackWithCustomScheme:@"ai.alook"];
         session = [[ASWebAuthenticationSession alloc] initWithURL:startURL
                                                          callback:callback
                                                 completionHandler:completion];
@@ -255,10 +243,6 @@ static void alookSceneWillConnect(
     BOOL started = [session start];
     if (!started) {
         self.activeSession = nil;
-        if (preferHTTPS && !self.usedSchemeFallback) {
-            self.usedSchemeFallback = YES;
-            return [self beginSessionWithHTTPS:NO];
-        }
         self.activeAttemptId = nil;
         self.activeStartURL = nil;
     }

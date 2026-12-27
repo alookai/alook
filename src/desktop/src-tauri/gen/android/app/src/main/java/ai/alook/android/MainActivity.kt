@@ -391,6 +391,12 @@ class MainActivity : TauriActivity() {
         return true
     }
 
+    @androidx.annotation.Keep
+    fun alookOpenNativeOauth(url: String): Boolean {
+        if (isDestroyed || isFinishing) return false
+        return NativeOauthLauncher.open(this, url, isDebugBuild())
+    }
+
     private fun nativeWindowBounds(): Rect {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return windowManager.currentWindowMetrics.bounds
         return Rect(0, 0, window.decorView.width, window.decorView.height)

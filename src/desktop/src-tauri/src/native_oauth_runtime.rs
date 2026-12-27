@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 use tauri_plugin_deep_link::DeepLinkExt;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_store::{Store, StoreExt};
 
@@ -129,6 +129,8 @@ fn intake(app: &AppHandle, url: &url::Url) {
         .transact(|record| record.intake(url, now()))
         .unwrap_or(false)
     {
+        #[cfg(target_os = "ios")]
+        ios_bridge::cancel_session(None);
         #[cfg(desktop)]
         crate::commands::show_main_window(app);
         state.notify(NativeOauthSignal::CandidateReady);
@@ -278,6 +280,53 @@ mod ios_bridge {
     }
 }
 
+#[cfg(target_os = "android")]
+mod android_bridge {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use tauri::WebviewWindow;
+
+    const LAUNCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+    pub fn open_start(window: &WebviewWindow, start_url: &str) -> Result<(), &'static str> {
+        let (tx, rx) = mpsc::sync_channel::<bool>(1);
+        let url = start_url.to_string();
+        let dispatched = window.with_webview(move |platform| {
+            platform.jni_handle().exec(move |env, activity, _webview| {
+                let launched = match env.new_string(&url) {
+                    Ok(jurl) => match env
+                        .call_method(
+                            activity,
+                            "alookOpenNativeOauth",
+                            "(Ljava/lang/String;)Z",
+                            &[(&jurl).into()],
+                        )
+                        .and_then(|value| value.z())
+                    {
+                        Ok(ok) => ok,
+                        Err(_) => {
+                            let _ = env.exception_clear();
+                            false
+                        }
+                    },
+                    Err(_) => {
+                        let _ = env.exception_clear();
+                        false
+                    }
+                };
+                let _ = tx.send(launched);
+            });
+        });
+        if dispatched.is_err() {
+            return Err("browser_unavailable");
+        }
+        match rx.recv_timeout(LAUNCH_TIMEOUT) {
+            Ok(true) => Ok(()),
+            _ => Err("browser_unavailable"),
+        }
+    }
+}
+
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let path = app.path().app_data_dir()?.join("native-oauth.json");
     std::fs::create_dir_all(path.parent().ok_or("store_unavailable")?)?;
@@ -381,7 +430,9 @@ pub fn native_oauth_open_start(
     state.transact(|record| record.open(&attempt_id, &start_url, crate::app_origin::is_dev_mode()))?;
     #[cfg(target_os = "ios")]
     let opened = ios_bridge::start_session(&attempt_id, &start_url);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    let opened = android_bridge::open_start(&window, &start_url);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let opened = window
         .app_handle()
         .opener()
@@ -431,7 +482,10 @@ pub fn native_oauth_finish(
     state.transact(|record| {
         record.finish(&attempt_id, &candidate_id);
         Ok(())
-    })
+    })?;
+    #[cfg(target_os = "ios")]
+    ios_bridge::cancel_session(Some(&attempt_id));
+    Ok(())
 }
 
 #[tauri::command]
