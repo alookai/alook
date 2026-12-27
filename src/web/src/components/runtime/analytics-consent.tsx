@@ -4,7 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { usePathname } from "next/navigation"
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
   ANALYTICS_CONSENT_COOKIE,
@@ -39,18 +39,48 @@ function reloadAnalyticsDocument() {
   window.location.reload()
 }
 
-function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string | null) {
+function isEmbeddedAnalyticsContext(): boolean {
+  if (typeof window === "undefined") return false
+  try {
+    if (window.self !== window.top) return true
+  } catch {
+    return true
+  }
+  const search = window.location.search
+  if (!search) return false
+  return new URLSearchParams(search).get("embed") === "1"
+}
+
+function subscribeEmbeddedContext(onChange: () => void) {
+  window.addEventListener("popstate", onChange)
+  return () => window.removeEventListener("popstate", onChange)
+}
+
+function getEmbeddedServerSnapshot(): boolean {
+  return false
+}
+
+function isTrackablePublicPath(pathname: string | null | undefined): boolean {
+  return !!pathname && !isEmbeddedAnalyticsContext() && isPublicAnalyticsPath(pathname)
+}
+
+function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string | null, disabled = false) {
   const [ready, setReady] = useAtom(useCreateAtom(false))
   const [decision, setDecision] = useAtom(useCreateAtom<AnalyticsConsentDecision | null>(null))
   const [nativeMobile, setNativeMobile] = useAtom(useCreateAtom(false))
   const decisionRef = useRef<AnalyticsConsentDecision | null>(null)
 
   useEffect(() => {
+    if (disabled) {
+      setReady(false)
+      if (syncGoogleConsent && !isTauri()) applyGoogleConsent("denied", "update", "denied")
+      return
+    }
     const native = isTauri()
     if (syncGoogleConsent && native) {
       Object.defineProperty(window, GA_DISABLE, {
         configurable: true,
-        get: () => readAnalyticsConsent() !== "granted" || !isPublicAnalyticsPath(window.location.pathname),
+        get: () => readAnalyticsConsent() !== "granted" || !isTrackablePublicPath(window.location.pathname),
       })
     }
     const refresh = (announce = false, initial = false) => {
@@ -63,13 +93,13 @@ function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string 
       const changed = next !== decisionRef.current
       if (syncGoogleConsent && (changed || initial)) {
         if (!native) {
-          const decision = isPublicAnalyticsPath(window.location.pathname) ? next ?? "granted" : "denied"
+          const decision = isTrackablePublicPath(window.location.pathname) ? next ?? "granted" : "denied"
           applyGoogleConsent(decision, "update", window.location.origin === ANALYTICS_ORIGIN ? decision : "denied")
         }
         else if (initial && next === "granted") applyGoogleConsent(next, "default")
       }
       if (syncGoogleConsent && !native && !initial && next === "denied"
-        && decisionRef.current === "granted" && isPublicAnalyticsPath(window.location.pathname)) {
+        && decisionRef.current === "granted" && isTrackablePublicPath(window.location.pathname)) {
         reloadAnalyticsDocument()
       }
       decisionRef.current = next
@@ -123,7 +153,7 @@ function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string 
       window.removeEventListener("pageshow", onResume)
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [pathname, setDecision, setNativeMobile, setReady, syncGoogleConsent])
+  }, [disabled, pathname, setDecision, setNativeMobile, setReady, syncGoogleConsent])
 
   return { ready, decision, nativeMobile }
 }
@@ -218,26 +248,32 @@ function ConsentButtons({
 
 export function AnalyticsConsent() {
   const pathname = usePathname()
-  const { ready, decision, nativeMobile } = useStoredAnalyticsConsent(true, pathname)
+  const embedded = useSyncExternalStore(
+    subscribeEmbeddedContext,
+    isEmbeddedAnalyticsContext,
+    getEmbeddedServerSnapshot,
+  )
+  const { ready, decision, nativeMobile } = useStoredAnalyticsConsent(true, pathname, embedded)
   const afterWindowLoad = useAfterWindowLoad()
   const defaultStarted = useRef(false)
 
   useEffect(() => {
-    if (!ready || !afterWindowLoad || nativeMobile || decision !== null || defaultStarted.current) return
-    if (!pathname || !isPublicAnalyticsPath(pathname)) return
+    if (embedded || !ready || !afterWindowLoad || nativeMobile || decision !== null || defaultStarted.current) return
+    if (!isTrackablePublicPath(pathname)) return
     defaultStarted.current = true
     void persistAnalyticsConsent("granted").then(() => announceAnalyticsConsent("granted")).catch(() => {})
-  }, [afterWindowLoad, ready, nativeMobile, decision, pathname])
+  }, [afterWindowLoad, decision, embedded, nativeMobile, pathname, ready])
 
-  const googleAllowed = ready && afterWindowLoad && !!pathname && isPublicAnalyticsPath(pathname) && (!isTauri() || decision === "granted")
+  const googleAllowed = !embedded && ready && afterWindowLoad && isTrackablePublicPath(pathname)
+    && (!isTauri() || decision === "granted")
   const allowed = googleAllowed && (isTauri() ? decision === "granted" : decision !== "denied")
   useEffect(() => {
     if (!isTauri() && allowed) startGoogleAds()
   }, [allowed, pathname])
   useEffect(() => {
-    if (!isTauri() || decision !== "granted") return
+    if (embedded || !isTauri() || decision !== "granted") return
     googleCommand("set", "page_referrer", publicAnalyticsReferrer(document.referrer, window.location.origin))
-  }, [decision])
+  }, [decision, embedded])
 
   return (
     <>

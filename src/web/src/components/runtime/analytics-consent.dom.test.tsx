@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
 import { StrictMode } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const platform = vi.hoisted(() => ({
@@ -57,6 +58,18 @@ function installCookieStore() {
 
 function consentCommands() {
   return window.dataLayer!.map(command => Array.from(command as IArguments)).filter(command => command[0] === "consent")
+}
+
+async function withWindowTopOverride<T>(readTop: () => unknown, run: () => Promise<T> | T): Promise<T> {
+  const previousWindow = window
+  vi.stubGlobal("window", new Proxy(previousWindow, {
+    get: (target, key) => (key === "top" ? readTop() : Reflect.get(target, key, target)),
+  }))
+  try {
+    return await run()
+  } finally {
+    vi.stubGlobal("window", previousWindow)
+  }
 }
 
 beforeEach(() => {
@@ -327,6 +340,97 @@ describe("AnalyticsConsent", () => {
     document.cookie = "alook_analytics_consent=v1.denied; Path=/"
     render(<AnalyticsConsent />)
     expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
+  })
+
+  it.each([
+    {
+      label: "cross-origin iframe with distinct window.top",
+      url: "/tools/codex-config-generator?embed=1",
+      readTop: () => ({}),
+    },
+    {
+      label: "cross-origin iframe without ?embed=1 query",
+      url: "/tools/codex-config-generator",
+      readTop: () => ({}),
+    },
+    {
+      label: "cross-origin iframe where window.top throws SecurityError",
+      url: "/tools/codex-config-generator?embed=1",
+      readTop: () => { throw new DOMException("Blocked a frame with origin", "SecurityError") },
+    },
+  ])("skips consent POST and third-party scripts inside $label", async ({ url, readTop }) => {
+    const pathname = url.split("?", 1)[0]!
+    route.pathname = pathname
+    window.history.replaceState({}, "", url)
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    await withWindowTopOverride(readTop, async () => {
+      const view = render(<StrictMode><AnalyticsConsent /></StrictMode>)
+      try {
+        await act(async () => { await Promise.resolve() })
+        expect(fetcher).not.toHaveBeenCalled()
+        expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+        expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+        expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
+        expect(document.getElementById("alook-google-ads")).toBeNull()
+        expect(document.cookie).toBe("")
+        expect(consentCommands().at(-1)?.[2]).toEqual({
+          analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied",
+        })
+      } finally {
+        view.unmount()
+      }
+    })
+  })
+
+  it("skips consent POST and third-party scripts for top-level ?embed=1 and recovers on SPA exit", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    expect(window.self).toBe(window.top)
+
+    const view = render(<AnalyticsConsent />)
+    try {
+      await act(async () => { await Promise.resolve() })
+      expect(fetcher).not.toHaveBeenCalled()
+      expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+      expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+      expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
+      expect(document.getElementById("alook-google-ads")).toBeNull()
+
+      window.history.replaceState({}, "", "/tools/codex-config-generator")
+      act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
+      await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+      expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+      expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
+
+      window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+      act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
+      expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+      expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("keeps top-level non-embed /tools/codex-config-generator consent POST and scripts untouched", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    render(<StrictMode><AnalyticsConsent /></StrictMode>)
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+    expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+    expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
+    expect(consentCommands().at(-1)?.[2]).toEqual({
+      analytics_storage: "granted", ad_storage: "granted", ad_user_data: "granted", ad_personalization: "denied",
+    })
+  })
+
+  it("renders empty markup during SSR without hydration mismatch", () => {
+    route.pathname = "/tools/codex-config-generator"
+    expect(renderToStaticMarkup(<AnalyticsConsent />)).toBe("")
   })
 })
 
