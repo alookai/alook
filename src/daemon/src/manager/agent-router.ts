@@ -82,6 +82,7 @@ export interface AgentRouterOpts {
   timeZone?: string | (() => string);
   providerQuotas?: () => ProviderQuotaSnapshot[];
   runningAgents?: () => string[];
+  runningMainAgents?: () => string[];
   resyncActivities?: () => HostAgentActivity[] | Promise<HostAgentActivity[]>;
   /**
    * Called before registering/delivering to an agent. The daemon uses this to
@@ -192,6 +193,7 @@ export class AgentRouter {
         REMOTE_COMPUTER_CAPABILITY,
       ],
       runningAgents: this.opts.runningAgents ? this.opts.runningAgents() : [...this.running],
+      ...(this.opts.runningMainAgents ? { runningMainAgents: this.opts.runningMainAgents() } : {}),
       hostname: this.opts.hostname,
       platform: this.opts.platform,
       arch: this.opts.arch,

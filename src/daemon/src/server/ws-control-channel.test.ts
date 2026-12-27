@@ -440,17 +440,17 @@ describe("WsControlChannel — agent activity reports", () => {
     expect(sockets[1].frames().filter((frame) => frame.type === "agent_activity")).toEqual([{ type: "agent_activity", agentId: "a1", state: "idle", modelObservation: report() }]);
     ch.close();
   });
-  it("sends agent_activity when open", async () => {
+  it("sends agent_activity when open and returns true", async () => {
     const { ch, ws } = openChannel();
-    await ch.reportAgentActivity({ agentId: "a1", state: "running" });
+    await expect(ch.reportAgentActivity({ agentId: "a1", state: "running" })).resolves.toBe(true);
     expect(ws.frames().some((f) => f.type === "agent_activity" && f.agentId === "a1" && f.state === "running")).toBe(true);
   });
 
-  it("no-ops (does not throw) when the socket isn't open", async () => {
+  it("no-ops (returns false and does not throw) when the socket isn't open", async () => {
     const { ch, sockets } = makeChannel();
     ch.onResync(EMPTY_RESYNC);
     ch.connect();
-    await expect(ch.reportAgentActivity({ agentId: "a1", state: "idle" })).resolves.toBeUndefined();
+    await expect(ch.reportAgentActivity({ agentId: "a1", state: "idle" })).resolves.toBe(false);
     expect(sockets[0].frames().some((f) => f.type === "agent_activity")).toBe(false);
   });
 });

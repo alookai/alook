@@ -135,6 +135,7 @@ export async function handleReadyFrame(
   parsed: unknown,
   identity: CommunityMachineIdentity,
   ws: WebSocket,
+  readySeq = 0,
 ): Promise<boolean> {
   const readyParse = HostReadyBaseSchema.safeParse(parsed)
   if (!readyParse.success) return false
@@ -291,27 +292,41 @@ export async function handleReadyFrame(
       }
     }
 
+    const sync = context.machineRuntimeSync
+    const supersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
+    const supersededActivityBotIds = new Set<string>()
+    if (sync && readySeq > 0) {
+      for (const [botId, seq] of sync.latestActivitySeqByBotId) {
+        if (seq > readySeq) supersededActivityBotIds.add(botId)
+      }
+    }
+
     // Reconciliation is the coarse safety net for an activity frame lost
     // during disconnect. It clears only stale system-owned activity pills;
     // owner-authored custom statuses remain untouched in the query layer.
-    const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
-      db,
-      machine.id,
-      ready.runningAgents,
-    )
-    const reconcileNowMs = Date.now()
-    for (const { botUserId, statusEmoji, statusText } of activityChanges) {
-      context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, reconcileNowMs)
-    }
-    if (activityChanges.length > 0) {
-      await broadcastBotStatusUpdates(
-        context,
-        activityChanges.map(({ botUserId, statusEmoji, statusText }) => ({
-          botUserId,
-          status: { statusEmoji, statusText },
-          ownerUserId: identity.userId,
-        })),
-      ).catch(() => { })
+    if (!supersededByNewerReady) {
+      const reconcileRunningAgents = supersededActivityBotIds.size > 0
+        ? [...new Set([...ready.runningAgents, ...supersededActivityBotIds])]
+        : ready.runningAgents
+      const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
+        db,
+        machine.id,
+        reconcileRunningAgents,
+      )
+      const reconcileNowMs = Date.now()
+      for (const { botUserId, statusEmoji, statusText } of activityChanges) {
+        context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, reconcileNowMs)
+      }
+      if (activityChanges.length > 0) {
+        await broadcastBotStatusUpdates(
+          context,
+          activityChanges.map(({ botUserId, statusEmoji, statusText }) => ({
+            botUserId,
+            status: { statusEmoji, statusText },
+            ownerUserId: identity.userId,
+          })),
+        ).catch(() => { })
+      }
     }
 
     const summary = await summaryWithOverlay(context, machine)
@@ -336,24 +351,36 @@ export async function handleReadyFrame(
       machineId: machine.id,
     })
 
-    context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
-    if (boundBots !== undefined) {
-      const runningAgentSet = new Set(ready.runningAgents)
-      await notifyUserOwnedBotRuntime(context, identity.userId, {
-        op: "replace_machine",
-        machineId: machine.id,
-        bots: boundBots.map((bot) => {
-          const isRunning = runningAgentSet.has(bot.id)
-          return {
-            botId: bot.id,
-            online: true,
-            state: isRunning ? "working" : "idle",
-            preserveExistingClones: isSteadyStateReady,
-            preserveExistingContextUsage: isSteadyStateReady,
-            preserveOnlineState: isRunning,
-          }
-        }),
-      })
+    const stillSupersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
+    if (!stillSupersededByNewerReady) {
+      context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
+      if (boundBots !== undefined) {
+        const runningAgentSet = new Set(ready.runningAgents)
+        const runningMainAgentSet = ready.runningMainAgents !== undefined
+          ? new Set(ready.runningMainAgents)
+          : null
+        await notifyUserOwnedBotRuntime(context, identity.userId, {
+          op: "replace_machine",
+          machineId: machine.id,
+          bots: boundBots.map((bot) => {
+            const hasNewerActivity = readySeq > 0 && (sync?.latestActivitySeqByBotId.get(bot.id) ?? 0) > readySeq
+            const isWorking = runningMainAgentSet !== null
+              ? runningMainAgentSet.has(bot.id)
+              : runningAgentSet.has(bot.id)
+            const preserveExisting = isSteadyStateReady || hasNewerActivity
+            return {
+              botId: bot.id,
+              online: true,
+              state: isWorking ? "working" : "idle",
+              preserveExistingClones: preserveExisting,
+              preserveExistingContextUsage: preserveExisting,
+              preserveOnlineState: runningMainAgentSet !== null
+                ? hasNewerActivity
+                : isWorking || hasNewerActivity,
+            }
+          }),
+        })
+      }
     }
 
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])

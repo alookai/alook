@@ -388,6 +388,22 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
+    if (command.type !== "sidechat:deleted") return;
+    const localClones = deps.getLocalClones?.();
+    const found = localClones?.runtime.store.findByOwnerDmChannelId(command.botId, command.channelId);
+    if (found && !found.deleted) {
+      void localClones!.runtime.deleteClone(command.botId, found.record.handle, { preserveOwnerDm: true }).catch((err) => {
+        log.warn("failed to soft-delete clone on sidechat deletion", {
+          botId: command.botId,
+          channelId: command.channelId,
+          handle: found.record.handle,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
     if (command.type !== "machine:refresh") return;
     void opts.handleRefresh?.().catch(() => { log.warn("machine refresh failed"); });
     return WS_CONTROL_COMMAND_CONSUMED;

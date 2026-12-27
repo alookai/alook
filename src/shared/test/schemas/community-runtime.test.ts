@@ -426,6 +426,23 @@ describe("HostReadyMessageSchema", () => {
       runningAgents: [...ids, ids[0]],
     });
     expect(parsed.runningAgents).toEqual(ids);
+    expect(parsed.runningMainAgents).toBeUndefined();
+  });
+
+  it("parses optional runningMainAgents (de-duped) while staying N-1 compatible when omitted", () => {
+    const parsed = HostReadyMessageSchema.parse({
+      type: "ready",
+      runtimeReport: [],
+      runningAgents: ["bot_main", "bot_clone_only"],
+      runningMainAgents: ["bot_main", "bot_main"],
+    });
+    expect(parsed.runningAgents).toEqual(["bot_main", "bot_clone_only"]);
+    expect(parsed.runningMainAgents).toEqual(["bot_main"]);
+    expect(HostReadyMessageSchema.safeParse({
+      type: "ready",
+      runtimeReport: [],
+      runningMainAgents: [123],
+    }).success).toBe(false);
   });
 });
 

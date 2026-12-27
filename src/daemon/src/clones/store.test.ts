@@ -1005,4 +1005,28 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     store.wipeAgent("bot-del");
     expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
   });
+
+  it("discovers persisted *.clones.json agent IDs on cold start before any agent is loaded", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir);
+    const c1 = store1.createClone("bot-cold-1", "Alpha#0001", "Surviving clone");
+    const c2 = store1.createClone("bot-cold-2", "Beta#0002", "Soft-deleted clone");
+    store1.softDeleteClone("bot-cold-2", c2.handle, Date.now());
+    store1.closeAll();
+    // Noise files must be ignored
+    fs.writeFileSync(path.join(dir, "bot-cold-1.jsonl"), "");
+    fs.writeFileSync(path.join(dir, ".clones.json"), "[]");
+
+    const coldStore = new LocalClonesStore(dir);
+    expect(coldStore.loadedAgentIdsWithClones().sort()).toEqual(["bot-cold-1", "bot-cold-2"]);
+    // Once loaded, an agent with 0 active clones is no longer returned
+    expect(coldStore.listClones("bot-cold-2")).toEqual([]);
+    expect(coldStore.listClones("bot-cold-1")).toEqual([expect.objectContaining({ handle: c1.handle })]);
+    expect(coldStore.loadedAgentIdsWithClones()).toEqual(["bot-cold-1"]);
+    coldStore.closeAll();
+
+    // Missing state directory returns empty cleanly
+    const missingStore = new LocalClonesStore(path.join(dir, "does-not-exist"));
+    expect(missingStore.loadedAgentIdsWithClones()).toEqual([]);
+  });
 });

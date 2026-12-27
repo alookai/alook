@@ -15,10 +15,16 @@ import {
 import { queries, withD1Retry } from "@alook/shared/db"
 import { INTERNAL_USER_TARGET_HEADER, getInternalCommunityUserTarget } from "../internal-user-broadcast"
 import { setBoundedMapEntry } from "./bounded-map"
-import { MAX_OWNED_BOT_RUNTIME_ENTRIES, type ConnectionState, type WsDurableContext } from "./internal"
+import {
+  MAX_OWNED_BOT_RUNTIME_ENTRIES,
+  enqueueMachineRuntimeRpc,
+  type ConnectionState,
+  type WsDurableContext,
+} from "./internal"
 import { createPrimaryDb } from "./typing-fanout"
 
 export const OWNED_BOT_RUNTIME_KEY = "owned-bot-runtime"
+export const OWNED_BOT_CONTEXT_USAGE_KEY = "owned-bot-context-usage"
 export const BOT_RUNTIME_RESYNC_COOLDOWN_MS = 1_500
 const LEGACY_KEYS = ["owned-bot-clones", "owned-bot-activity"] as const
 const VALID_RUNTIME_STATES = new Set<OwnedBotRuntimeState>(["offline", "idle", "working"])
@@ -110,6 +116,20 @@ async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntim
         } else if (stored === undefined && storage.delete) {
           await Promise.allSettled(LEGACY_KEYS.map((key) => storage.delete!(key)))
         }
+        const storedContext = await storage.get<Record<string, unknown>>(OWNED_BOT_CONTEXT_USAGE_KEY)
+        if (storedContext && typeof storedContext === "object" && !Array.isArray(storedContext)) {
+          for (const [botId, rawUsage] of Object.entries(storedContext)) {
+            if (!botId || state.contextUsageByBotId.has(botId)) continue
+            if (!state.byBotId.get(botId)?.online) continue
+            const parsed = BotContextUsageSchema.safeParse(rawUsage)
+            if (parsed.success) {
+              const normalized: BotContextUsage = parsed.data.limit != null
+                ? { used: parsed.data.used, limit: parsed.data.limit }
+                : { used: parsed.data.used }
+              setBoundedMapEntry(state.contextUsageByBotId, botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+            }
+          }
+        }
       }
       state.hydrated = true
     })().finally(() => { state.hydratePromise = null })
@@ -129,6 +149,20 @@ async function persist(context: WsDurableContext, state: OwnedBotRuntimeStoreSta
     await storage.put(OWNED_BOT_RUNTIME_KEY, Object.fromEntries(state.byBotId))
   } catch (err) {
     context.log.warn("owned_bot_runtime_persist_failed", { err: String(err) })
+  }
+}
+
+async function persistContextUsage(context: WsDurableContext, state: OwnedBotRuntimeStoreState): Promise<void> {
+  const storage = context.ctx.storage
+  if (!storage?.put) return
+  try {
+    if (state.contextUsageByBotId.size === 0 && storage.delete) {
+      await storage.delete(OWNED_BOT_CONTEXT_USAGE_KEY)
+      return
+    }
+    await storage.put(OWNED_BOT_CONTEXT_USAGE_KEY, Object.fromEntries(state.contextUsageByBotId))
+  } catch (err) {
+    context.log.warn("owned_bot_context_usage_persist_failed", { err: String(err) })
   }
 }
 
@@ -355,6 +389,7 @@ async function applyMutation(
   const contextChanged = changedContextUsage.length > 0
   if (!runtimeChanged && !contextChanged) return { ok: true, sent: 0, changed: false }
   if (runtimeChanged) await persist(context, runtimeState)
+  if (contextChanged) await persistContextUsage(context, runtimeState)
   const runtimeSent = runtimeChanged
     ? broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds, unverifiedSockets)
     : 0
@@ -381,15 +416,18 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
   if (!runtimeState) return { ok: true, changed: events.map(() => false) }
 
   let anyChanged = false
+  let contextChanged = false
   const changed = events.map((event) => {
     let eventChanged = false
     for (const botId of event.removedBotIds ?? []) {
       if (runtimeState.byBotId.delete(botId)) eventChanged = true
-      runtimeState.contextUsageByBotId.delete(botId)
+      if (runtimeState.contextUsageByBotId.delete(botId)) contextChanged = true
     }
     for (const entry of event.bots) {
       const normalized = normalizeEntry(entry)
-      if (!normalized.online) runtimeState.contextUsageByBotId.delete(normalized.botId)
+      if (!normalized.online && runtimeState.contextUsageByBotId.delete(normalized.botId)) {
+        contextChanged = true
+      }
       if (!areEntriesEqual(runtimeState.byBotId.get(normalized.botId), normalized)) {
         setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
         eventChanged = true
@@ -399,6 +437,7 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
     return eventChanged
   })
   if (anyChanged) await persist(context, runtimeState)
+  if (contextChanged) await persistContextUsage(context, runtimeState)
   return { ok: true, changed }
 }
 
@@ -541,22 +580,24 @@ export async function sendOwnedBotRuntimeSnapshot(
   }
 }
 
-export async function notifyUserOwnedBotRuntime(
+export function notifyUserOwnedBotRuntime(
   context: WsDurableContext,
   ownerUserId: string,
   mutation: OwnedBotRuntimeMutation,
 ): Promise<boolean> {
-  if (!isValidCommunityUserTarget(ownerUserId)) return false
-  try {
-    const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(`user:${ownerUserId}`))
-    const response = await userStub.fetch(new Request("http://internal/owned-bot-runtime", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: ownerUserId },
-      body: JSON.stringify(mutation),
-    }))
-    return response.ok
-  } catch (err) {
-    context.log.warn("notify_user_owned_bot_runtime_failed", { ownerUserId, op: mutation.op, err: String(err) })
-    return false
-  }
+  if (!isValidCommunityUserTarget(ownerUserId)) return Promise.resolve(false)
+  return enqueueMachineRuntimeRpc(context.machineRuntimeSync, async () => {
+    try {
+      const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(`user:${ownerUserId}`))
+      const response = await userStub.fetch(new Request("http://internal/owned-bot-runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: ownerUserId },
+        body: JSON.stringify(mutation),
+      }))
+      return response.ok
+    } catch (err) {
+      context.log.warn("notify_user_owned_bot_runtime_failed", { ownerUserId, op: mutation.op, err: String(err) })
+      return false
+    }
+  })
 }

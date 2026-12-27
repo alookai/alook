@@ -5,7 +5,12 @@ import {
   TYPING_INDICATOR_THROTTLE_MS,
   type MachineTunnelResFrame,
 } from "@alook/shared"
-import type { MachineIdentityCache, UserAuthAlarmState, WsDurableContext } from "./ws-durable/internal"
+import {
+  createMachineRuntimeSyncState,
+  type MachineIdentityCache,
+  type UserAuthAlarmState,
+  type WsDurableContext,
+} from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
@@ -61,6 +66,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   private ownedBotRuntime = createOwnedBotRuntimeState()
   private pendingTunnels = new Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>()
   private machineIdentityCache: MachineIdentityCache = { value: undefined }
+  private machineRuntimeSync = createMachineRuntimeSyncState()
   private userAuthAlarm: UserAuthAlarmState = { isUserDo: false }
 
   private static readonly SUBREQUEST_BATCH_SIZE = 40
@@ -82,6 +88,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       ownedBotRuntime: this.ownedBotRuntime,
       pendingTunnels: this.pendingTunnels,
       machineIdentityCache: this.machineIdentityCache,
+      machineRuntimeSync: this.machineRuntimeSync,
       userAuthAlarm: this.userAuthAlarm,
     }
   }

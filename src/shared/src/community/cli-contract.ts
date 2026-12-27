@@ -915,20 +915,8 @@ export type HostCommand =
     config: RuntimeConfig;
   }
   /**
-   * Owner-triggered BATCH reset — reset every agent bound to this machine in a
-   * SINGLE command (not N fanned-out `agent:reset` frames). The server
-   * enumerates the machine's full binding set and packs one `resets` entry per
-   * agent (each the payload of a normal `agent:reset`: agentId + config +
-   * launchId). The daemon loops `AgentProcessManager.resetSession` over the
-   * array, reusing the exact per-agent reset path — so a bound-but-idle agent
-   * cold-starts (register + fresh session), same as a single reset on an idle
-   * bot. Each per-agent reset is independent (a failure is a per-agent error
-   * ack, not a batch abort). The daemon MUST gate each `agentId` on its own
-   * `botsById` (bound) set — an agentId it doesn't own is a no-op+warn (defends
-   * the reconnect transient + closes the pre-existing "register+spawn any
-   * agentId" hole). Routed by machineId to the single daemon that owns it (one
-   * live credential per machineId). See the `machine:reset_all` case in
-   * `agentRouter`.
+   * Owner-triggered batch reset — enumerates all agents bound to this machine in one frame.
+   * Each entry reuses `AgentProcessManager.resetSession` independently and is gated on `botsById`.
    */
   | { type: "machine:reset_all"; resets: Array<{ agentId: AgentId; config: RuntimeConfig; launchId: string }> }
   | z.infer<typeof MachineRefreshCommandSchema>
@@ -942,6 +930,7 @@ export type HostCommand =
   // when a running bot's config changes.
   | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
+  | { type: "sidechat:deleted"; botId: AgentId; channelId: ChannelId }
   | DiagnosticCollectCommand | RemoteClonesHostCommand | MachineAccountsManageCommand;
 
 /**
@@ -973,8 +962,10 @@ export interface HostReady {
   runtimeReport: HostReadyRuntime[];
   /** Capability gates for wire behavior that is unsafe to assume on legacy daemons. */
   capabilities?: string[];
-  /** Agents currently running on this host. */
+  /** Agents currently running on this host (main or working clones). */
   runningAgents: AgentId[];
+  /** Agents whose main session itself is currently running (omitted by older daemons). */
+  runningMainAgents?: AgentId[];
   hostname?: string;
   /** `process.platform` value (darwin/linux/win32). Named `platform` to match the shared wire schema. */
   platform?: string;
@@ -1092,7 +1083,8 @@ export interface HostControlChannel {
    * Report a bot's derived activity state after it changes. Optional so the
    * local mock channel can omit it.
    */
-  reportAgentActivity?(info: HostAgentActivity): Promise<void>; reportMachineTelemetry?(info: HostMachineTelemetry): boolean;
+  reportAgentActivity?(info: HostAgentActivity): Promise<boolean | void>;
+  reportMachineTelemetry?(info: HostMachineTelemetry): boolean;
   /**
    * Report a bot audit event upward. Automatic idle-reset completions are
    * retained and replayed by the real WS channel until the server acknowledges
@@ -1608,6 +1600,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bot:added"), ...botProfileFields }),
   z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
   z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
+  z.object({ type: z.literal("sidechat:deleted"), botId: z.string().min(1), channelId: z.string().min(1) }),
   DiagnosticCollectCommandSchema,
   ...RemoteClonesHostCommandSchema.options,
 ]);

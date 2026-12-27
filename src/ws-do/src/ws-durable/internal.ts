@@ -66,6 +66,46 @@ export interface MachineIdentityCache {
   value: CommunityMachineIdentity | undefined
 }
 
+export interface MachineRuntimeSyncState {
+  ingressSeq: number
+  latestReadySeq: number
+  latestOfflineSeq: number
+  latestActivitySeqByBotId: Map<string, number>
+  frameQueue: Promise<void>
+  rpcQueue: Promise<void>
+}
+
+export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
+  return {
+    ingressSeq: 0,
+    latestReadySeq: 0,
+    latestOfflineSeq: 0,
+    latestActivitySeqByBotId: new Map(),
+    frameQueue: Promise.resolve(),
+    rpcQueue: Promise.resolve(),
+  }
+}
+
+export function enqueueMachineRuntimeFrame<T>(
+  sync: MachineRuntimeSyncState | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  if (!sync) return task()
+  const run = sync.frameQueue.catch(() => {}).then(task)
+  sync.frameQueue = run.then(() => {}, () => {})
+  return run
+}
+
+export function enqueueMachineRuntimeRpc<T>(
+  sync: MachineRuntimeSyncState | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  if (!sync) return task()
+  const run = sync.rpcQueue.catch(() => {}).then(task)
+  sync.rpcQueue = run.then(() => {}, () => {})
+  return run
+}
+
 export interface UserAuthAlarmState {
   isUserDo: boolean
 }
@@ -108,5 +148,6 @@ export interface WsDurableContext {
   readonly ownedBotRuntime?: OwnedBotRuntimeStoreState
   readonly pendingTunnels?: Map<string, { resolve: (res: MachineTunnelResFrame) => void; timer: ReturnType<typeof setTimeout> }>
   readonly machineIdentityCache?: MachineIdentityCache
+  readonly machineRuntimeSync?: MachineRuntimeSyncState
   readonly userAuthAlarm?: UserAuthAlarmState
 }

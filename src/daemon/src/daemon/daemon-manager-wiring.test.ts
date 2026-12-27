@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
-import { createDaemonManagerOptions, createEffectiveActivitySync } from "./daemon-manager-wiring.js";
+import { createDaemonManagerOptions, createDaemonRouter, createEffectiveActivitySync } from "./daemon-manager-wiring.js";
 import { deliverToRegisteredAgent } from "./daemon-recovery.js";
 import { createDaemonCredentialProxyOptions, createDaemonLocalServices } from "./daemon-unread-wiring.js";
 import { registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
@@ -793,5 +793,117 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
 
     managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: false, sessionForgotten: true });
     expect(clearContextUsage).toHaveBeenCalledExactlyOnceWith("bot-1");
+  });
+
+  it("handles sidechat:deleted by soft-deleting bound active clones with preserveOwnerDm and ignores deleted/unknown channels", async () => {
+    const commandHandlers: Array<(cmd: unknown) => unknown> = [];
+    const deleteClone = vi.fn(async () => ({ deleted: true }));
+    const findByOwnerDmChannelId = vi.fn((botId: string, channelId: string) => {
+      if (botId === "bot-1" && channelId === "ch_active") {
+        return { record: { handle: "Bot#0001#1111" }, deleted: false };
+      }
+      if (botId === "bot-1" && channelId === "ch_deleted") {
+        return { record: { handle: "Bot#0001#2222" }, deleted: true };
+      }
+      if (botId === "bot-1" && channelId === "ch_err") {
+        return { record: { handle: "Bot#0001#3333" }, deleted: false };
+      }
+      return null;
+    });
+    const log = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
+    registerDaemonWsHandlers({
+      opts: { serverUrl: "https://alook.test", machineKey: "cmk_sidechat" },
+      channel: {
+        onCommand: (fn: (cmd: unknown) => unknown) => { commandHandlers.push(fn); },
+        onWakeDesiredAdvance: vi.fn(),
+        onOpen: vi.fn(),
+        onClose: vi.fn(),
+      } as never,
+      imConnectorManager: {
+        startWeChatQrLogin: vi.fn(),
+        connectEmail: vi.fn(),
+        approveEmailSend: vi.fn(),
+        syncTriggers: vi.fn(),
+        stopAll: vi.fn(),
+      } as never,
+      localPiiStore: {} as never,
+      inboxAckBeacons: { clearAgent: vi.fn() } as never,
+      selfSleepScheduler: null,
+      botSync: { handleBotFrame: vi.fn() } as never,
+      recovery: {
+        restoreLocalWork: async () => {},
+        resyncPendingDiagnostics: async () => {},
+        bumpServerWakeEpoch: vi.fn(),
+        bumpLocalMessageEpoch: vi.fn(),
+        clearInterruptedTurnBestEffort: vi.fn(),
+      } as never,
+      stopSignal: new AbortController().signal,
+      log: log as never,
+      isStopping: () => false,
+      getFollowWatchdog: () => null,
+      getLocalClones: () => ({
+        runtime: {
+          store: { findByOwnerDmChannelId },
+          deleteClone,
+        },
+      }) as never,
+      invalidateAgentUnreadBoundary: vi.fn(),
+      refreshMachineQuotas: vi.fn(),
+    });
+
+    const dispatch = (cmd: unknown) => {
+      for (const handler of commandHandlers) {
+        const res = handler(cmd);
+        if (res) return res;
+      }
+      return undefined;
+    };
+
+    expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_active" })).toBeDefined();
+    expect(deleteClone).toHaveBeenCalledExactlyOnceWith("bot-1", "Bot#0001#1111", { preserveOwnerDm: true });
+
+    // Already soft-deleted and unknown channels are clean no-ops
+    deleteClone.mockClear();
+    expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_deleted" })).toBeDefined();
+    expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_missing" })).toBeDefined();
+    expect(deleteClone).not.toHaveBeenCalled();
+
+    // Teardown errors are logged and swallowed
+    deleteClone.mockRejectedValueOnce(new Error("teardown_failed"));
+    expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_err" })).toBeDefined();
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledWith(
+      "failed to soft-delete clone on sidechat deletion",
+      expect.objectContaining({ botId: "bot-1", channelId: "ch_err", handle: "Bot#0001#3333" }),
+    ));
+  });
+
+  it("wires activeMainAgentIds into AgentRouter buildReady().runningMainAgents", () => {
+    const router = createDaemonRouter({
+      opts: {
+        runtimeReport: [{ id: "claude", status: "healthy" }],
+        hostname: "host",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "24",
+        daemonVersion: "0.1.95",
+      },
+      manager: {} as never,
+      channel: {} as never,
+      machineService: { listRuntimes: () => [{ id: "claude", status: "healthy" }] } as never,
+      telemetry: {
+        dailyTokenUsage: { timeZone: "UTC" },
+        providerQuotaSnapshots: () => [],
+        activeAgentIds: () => ["bot-main", "bot-clone-only"],
+        activeMainAgentIds: () => ["bot-main"],
+        resyncActivities: async () => [],
+      } as never,
+      botSync: { ensureBotEnrolled: vi.fn() } as never,
+      appendRecentContext: async (prompt) => prompt,
+      log: { child: () => ({ warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() }) } as never,
+    });
+
+    const ready = router.buildReady();
+    expect(ready.runningAgents).toEqual(["bot-main", "bot-clone-only"]);
+    expect(ready.runningMainAgents).toEqual(["bot-main"]);
   });
 });

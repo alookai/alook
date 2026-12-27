@@ -43,6 +43,7 @@ const q = vi.hoisted(() => ({
   },
   communityBot: {
     getBotBinding: vi.fn(),
+    getBotOwnedBy: vi.fn(),
   },
   communityServer: {
     getServer: vi.fn(),
@@ -66,6 +67,7 @@ const q = vi.hoisted(() => ({
     createChannel: vi.fn(),
     updateChannel: vi.fn(),
     getChannel: vi.fn(),
+    getChannelType: vi.fn(),
     isChannelPrivate: vi.fn(),
     resolveChannelAccessContext: vi.fn(),
     countServerChannels: vi.fn(),
@@ -93,6 +95,9 @@ const q = vi.hoisted(() => ({
   },
   communityNotificationSetting: {
     advanceReadStateRevisionsForChannelDefaultNotificationChange: vi.fn(),
+  },
+  communityDeleteMedia: {
+    deleteChannelWithMedia: vi.fn(),
   },
   reliability: {
     claimIdempotencyKey: vi.fn(),
@@ -745,5 +750,69 @@ describe("community/channels core & presence routes", () => {
       body: { type: "text", serverId: "srv_1", name: "alerts-3", defaultNotificationLevel: "bogus" },
     })
     expect(invalidRes.status).toBe(400)
+  })
+
+  it("DELETE /api/community/channels/:id pushes sidechat:deleted to the bot machine for human-deleted owner DM threads and skips echo for bot actors", async () => {
+    const dmThreadCtx = () => makeAccessCtx(
+      { id: "thr_dm_1", serverId: null, name: "Audit sidechat", type: "thread", parentChannelId: "dm_owner_bot", archived: 0 },
+      undefined,
+      { isPrivate: true, isChannelMember: true },
+    )
+    q.communityChannel.getChannelType.mockResolvedValue("dm")
+    q.communityFriendship.isBlocked.mockResolvedValue(false)
+    q.communityDeleteMedia.deleteChannelWithMedia.mockResolvedValue({
+      deleted: true,
+      cleanupKeys: [],
+      readStateRevisions: [],
+    })
+
+    // 1. Human owner deletes owner-bot DM sidechat -> pushes sidechat:deleted to ownedBot.machineId
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockResolvedValueOnce({ otherUserId: "bot_1" })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, machineId: "cm_1" })
+    const wsCalls: Array<{ url: string; body: unknown }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      wsCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return Response.json({ sent: 1 })
+    })
+    const humanRes = await req.human("DELETE", "/api/community/channels/thr_dm_1", { env: makeEnv(wsFetch) })
+    expect(humanRes.status).toBe(204)
+    expect(wsCalls).toContainEqual({
+      url: expect.stringContaining("/community-machine/by-id/cm_1/push"),
+      body: { type: "sidechat:deleted", botId: "bot_1", channelId: "thr_dm_1" },
+    })
+
+    // 2. Push failure is best-effort and still returns 204
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockResolvedValueOnce({ otherUserId: "bot_1" })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, machineId: "cm_1" })
+    const failingPush = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("/community-machine/by-id/cm_1/push")) throw new Error("machine_do_unavailable")
+      return Response.json({ sent: 1 })
+    })
+    const resilientRes = await req.human("DELETE", "/api/community/channels/thr_dm_1", { env: makeEnv(failingPush) })
+    expect(resilientRes.status).toBe(204)
+
+    // 3. Bot actor deleting its own DM sidechat does NOT echo sidechat:deleted back to the machine
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockResolvedValueOnce({ otherUserId: "human_1" })
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(
+      makeRunnerKeyAuth({ userId: "human_1", agentId: "bot_1", machineId: "cm_1" }),
+    )
+    const botCalls: Array<{ url: string; body: unknown }> = []
+    const botFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      botCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return Response.json({ sent: 1 })
+    })
+    const botRes = await req.bot("DELETE", "/api/community/channels/thr_dm_1", { env: makeEnv(botFetch) })
+    expect(botRes.status).toBe(204)
+    expect(botCalls.some((c) => c.url.includes("/community-machine/by-id/"))).toBe(false)
   })
 })

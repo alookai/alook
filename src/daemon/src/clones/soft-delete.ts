@@ -284,6 +284,18 @@ export function purgeExpiredPersistedClonesFile(stateDir: string, filePath: stri
   return { handles, hasRemainingClones: kept.length > 0 };
 }
 
+export function listPersistedCloneAgentIds(stateDir: string): string[] {
+  let names: string[];
+  try { names = fs.readdirSync(stateDir); } catch { return []; }
+  const ids: string[] = [];
+  for (const name of names) {
+    if (!name.endsWith(CLONES_FILE_SUFFIX)) continue;
+    const agentId = name.slice(0, -CLONES_FILE_SUFFIX.length);
+    if (agentId) ids.push(agentId);
+  }
+  return ids;
+}
+
 export function purgeExpiredPersistedClonesOnDisk(
   stateDir: string,
   loadedSanitizedIds: ReadonlySet<string>,

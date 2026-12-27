@@ -188,6 +188,7 @@ export async function clearLocalMachineLifecycle(
   if (options?.clearCaches) {
     context.quotaPersistenceCache?.clear()
     context.telemetryCache?.clear()
+    context.machineRuntimeSync?.latestActivitySeqByBotId.clear()
   }
 }
 
@@ -197,6 +198,9 @@ export async function markIdentityOffline(
   cause: "close" | "expire",
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
 ): Promise<boolean> {
+  if (context.machineRuntimeSync) {
+    context.machineRuntimeSync.latestOfflineSeq = ++context.machineRuntimeSync.ingressSeq
+  }
   const db = createDb(context.env.DB)
   const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
     type: cause,
@@ -299,6 +303,9 @@ export async function handleCommunityMachineClose(
     return
   }
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
+  if (context.machineRuntimeSync) {
+    context.machineRuntimeSync.latestOfflineSeq = ++context.machineRuntimeSync.ingressSeq
+  }
   clearPendingTunnels(context)
   try {
     const flipped = await markIdentityOffline(context, identity, "close", closingSocket)
