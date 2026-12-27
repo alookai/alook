@@ -6,6 +6,7 @@ import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
+import { WEB_TYPECHECK_SHARDS } from "../runners/run-web-typecheck.mjs"
 import {
   ALL_LANGUAGES,
   ALL_LANGUAGES_JSON,
@@ -897,17 +898,20 @@ describe("CI workflow graph", () => {
     expect(staticChecks).toContain("--plan-group knip_tasks")
     expect(webLint).toContain("shard: [1, 2, 3, 4]")
     expect(webLint).toContain("node scripts/ci/runners/run-web-lint.mjs --shard \"${{ matrix.shard }}/${{ matrix.total }}\"")
-    expect(webTypecheck).toContain("shard: [app, tests-ui, tests-lib, tests-core]")
+    expect(webTypecheck).toContain(`shard: [${Object.keys(WEB_TYPECHECK_SHARDS).join(", ")}]`)
     expect(webTypecheck).toContain(
       "if: needs.scope.outputs.run_static_checks == 'true' "
         + "&& contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#typecheck')",
     )
+    expect(webTypecheck).toContain("cache: pnpm")
+    expect(webTypecheck).toContain("pnpm install --frozen-lockfile")
+    expect(webTypecheck).not.toContain("web-nm-v3-")
     expect(webTypecheck).toContain("node scripts/ci/runners/run-web-typecheck.mjs --shard \"${{ matrix.shard }}\"")
     expect(webTypecheck).toContain(
       "if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'",
     )
     expect(webTypecheck.indexOf("Restore TypeScript incremental cache")).toBeGreaterThan(
-      webTypecheck.indexOf("Install Web workspace dependencies"),
+      webTypecheck.indexOf("pnpm install --frozen-lockfile"),
     )
   })
 
@@ -1418,7 +1422,6 @@ describe("Turbo CI execution", () => {
   const webNmCachedJobs = [
     "scope",
     "blog-build",
-    "static-checks-web-typecheck",
     "desktop-web-bundles",
     "ui-e2e-build",
     "e2e-ui",
@@ -1439,7 +1442,7 @@ describe("Turbo CI execution", () => {
     // 5 playwright + 1 prev-release-web + 2 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 11 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(playwrightCachedJobs.length + 7)
-    // Main-only restore/save: 7 turbo + 2 tsc-buildinfo + 1 vitest-fs + 2 next-e2e + 1 gradle-v1 + 9 web-nm (1 save)
+    // Main-only restore/save: 7 turbo + 2 tsc-buildinfo + 1 vitest-fs + 2 next-e2e + 1 gradle-v1 + 8 web-nm (1 save)
     expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + webNmCachedJobs.length + 6)
     expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))

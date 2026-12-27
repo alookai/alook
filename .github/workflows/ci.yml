@@ -565,37 +565,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-tags: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22.23.5"
-      - name: Restore Web workspace node_modules cache
-        id: web-nm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            node_modules
-            src/web/node_modules
-            src/ws-do/node_modules
-            src/queue-worker/node_modules
-            src/shared/node_modules
-            src/sdk/node_modules
-            src/api/node_modules
-            src/ui-perf-check/node_modules
-            tests/utils/node_modules
-          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Check Web workspace cache readiness
-        id: web-nm-check
-        run: |
-          if node scripts/ci/runners/check-web-nm-cache.mjs >/dev/null 2>&1; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.web-nm-check.outputs.ready != 'true'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: Install Web workspace dependencies
-        if: steps.web-nm-check.outputs.ready != 'true'
-        run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Restore TypeScript incremental cache
         id: tsc-buildinfo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

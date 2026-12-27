@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 const ROOT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)))
 const WEB_DIR = join(ROOT, "src/web")
 const DEFAULT_TSC_BIN = join(ROOT, "node_modules/typescript/bin/tsc")
+export const DEFAULT_HEAP_MB = 6144
 
 export const WEB_TYPECHECK_SHARDS = Object.freeze({
   app: "tsconfig.json",
@@ -13,6 +14,17 @@ export const WEB_TYPECHECK_SHARDS = Object.freeze({
   "tests-lib": "tsconfig.tests-lib.json",
   "tests-core": "tsconfig.tests-core.json",
 })
+
+export function buildTypecheckEnv(baseEnv = process.env, heapMb = DEFAULT_HEAP_MB) {
+  const existing = (baseEnv.NODE_OPTIONS ?? "").trim()
+  const flag = `--max-old-space-size=${heapMb}`
+  const nodeOptions = /(?:^|\s)--max-old-space-size(?:=|\s)/.test(existing)
+    ? existing
+    : existing
+      ? `${existing} ${flag}`
+      : flag
+  return { ...baseEnv, NODE_OPTIONS: nodeOptions }
+}
 
 export function parseShardName(raw) {
   if (typeof raw !== "string" || !raw.trim()) {
@@ -44,7 +56,13 @@ export function parseCliArgs(argv) {
 
 export function runWebTypecheckShard(
   shard,
-  { execute = spawnSync, webDir = WEB_DIR, tscBin = DEFAULT_TSC_BIN } = {},
+  {
+    execute = spawnSync,
+    webDir = WEB_DIR,
+    tscBin = DEFAULT_TSC_BIN,
+    env = process.env,
+    heapMb = DEFAULT_HEAP_MB,
+  } = {},
 ) {
   const validShard = parseShardName(shard)
   const configFile = WEB_TYPECHECK_SHARDS[validShard]
@@ -54,24 +72,32 @@ export function runWebTypecheckShard(
   const result = execute(
     process.execPath,
     [tscBin, "--noEmit", "-p", configFile],
-    { cwd: webDir, stdio: "inherit" },
+    { cwd: webDir, stdio: "inherit", env: buildTypecheckEnv(env, heapMb) },
   )
   if (result.error) throw result.error
   if (result.signal) return { signal: result.signal, status: null }
   return { signal: null, status: result.status ?? 1 }
 }
 
-export function runCli(argv = process.argv.slice(2)) {
+export function runCli(
+  argv = process.argv.slice(2),
+  { runShard = runWebTypecheckShard, log = console.log, writeErr, setExitCode } = {},
+) {
   const shard = parseCliArgs(argv)
   const configFile = WEB_TYPECHECK_SHARDS[shard]
-  console.log(`Typechecking @alook/web shard ${shard}: ${configFile}`)
-  const outcome = runWebTypecheckShard(shard)
+  log(`Typechecking @alook/web shard ${shard}: ${configFile}`)
+  const outcome = runShard(shard)
+  const emitErr = writeErr ?? ((text) => process.stderr.write(text))
+  const applyExitCode = setExitCode ?? ((code) => {
+    process.exitCode = code
+  })
   if (outcome.signal) {
-    process.stderr.write(`TypeScript shard ${shard} terminated by signal ${outcome.signal}\n`)
-    process.exitCode = 1
+    emitErr(`TypeScript shard ${shard} terminated by signal ${outcome.signal}\n`)
+    applyExitCode(1)
   } else {
-    process.exitCode = outcome.status ?? 1
+    applyExitCode(outcome.status ?? 1)
   }
+  return outcome
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) runCli()
