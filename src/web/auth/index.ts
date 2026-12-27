@@ -60,22 +60,39 @@ const FAILURE_CODES = new Set([
   "invalid_handoff",
 ]);
 const RETURN_QUERY_KEYS = new Set(["attempt", "code", "status"]);
-const RETURN_SCRIPT = 'document.querySelector("[data-open-alook]")?.addEventListener("click",()=>{window.location.assign("ai.alook://auth/native/return"+window.location.search)});';
-const RETURN_SCRIPT_SHA256 = "5yRFm/Mu9yL952eR8mqLHHTJZnHDNb5SC5aES535aMk=";
+const RETURN_SCRIPT = [
+  "(()=>{",
+  'const ua=navigator.userAgent||"";',
+  'const isAndroid=/Android/i.test(ua)||navigator.userAgentData?.platform==="Android"||(navigator.maxTouchPoints>0&&/Linux/i.test(ua));',
+  'const isIos=/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);',
+  "const target=isAndroid",
+  '?"intent://auth/native/return"+window.location.search+"#Intent;scheme=ai.alook;package=ai.alook.android;end"',
+  ':"ai.alook://auth/native/return"+window.location.search;',
+  "const open=()=>{window.location.assign(target)};",
+  'document.querySelector("[data-open-alook]")?.addEventListener("click",open);',
+  "if(isIos)open()",
+  "})();",
+].join("");
+const RETURN_SCRIPT_SHA256 = "I+LKwmPon2WQdDESfQJ8xmbE0QlTqe9wqlQgMC0qvZU=";
 const RETURN_CSP = [
   ...AUTH_STATUS_PAGE_CSP_BASE,
   `script-src 'sha256-${RETURN_SCRIPT_SHA256}'`,
   "style-src 'unsafe-inline'",
   "font-src data:",
 ].join("; ");
-const SECURITY_HEADERS = {
-  "Cache-Control": "no-store, max-age=0",
-  Pragma: "no-cache",
+const BASE_SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Cross-Origin-Opener-Policy": "same-origin",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+} as const;
+const PRIVATE_CACHE_HEADERS = {
+  "Cache-Control": "no-store, max-age=0",
+  Pragma: "no-cache",
+} as const;
+const ASSOCIATION_CACHE_HEADERS = {
+  "Cache-Control": "public, max-age=3600",
 } as const;
 
 export function renderAuthStatusPage(variant: AuthStatusPageVariant): string {
@@ -93,9 +110,13 @@ function response(
   request: Request,
   body: BodyInit | null,
   init: ResponseInit,
+  cacheHeaders: Record<string, string> = PRIVATE_CACHE_HEADERS,
 ): Response {
   const headers = new Headers(init.headers);
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+  for (const [name, value] of Object.entries(BASE_SECURITY_HEADERS)) {
+    headers.set(name, value);
+  }
+  for (const [name, value] of Object.entries(cacheHeaders)) {
     headers.set(name, value);
   }
   return new Response(request.method === "HEAD" ? null : body, {
@@ -111,11 +132,16 @@ function notFound(request: Request): Response {
   });
 }
 
-function json(request: Request, value: unknown): Response {
-  return response(request, JSON.stringify(value), {
-    status: 200,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
-  });
+function associationJson(request: Request, value: unknown): Response {
+  return response(
+    request,
+    JSON.stringify(value),
+    {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    },
+    ASSOCIATION_CACHE_HEADERS,
+  );
 }
 
 function hasValidReturnQuery(url: URL): boolean {
@@ -159,10 +185,10 @@ export function handleRequest(request: Request): Response {
   }
 
   if (url.pathname === AUTH_WORKER_AASA_PATH && url.search === "") {
-    return json(request, APPLE_APP_SITE_ASSOCIATION);
+    return associationJson(request, APPLE_APP_SITE_ASSOCIATION);
   }
   if (url.pathname === AUTH_WORKER_ASSET_LINKS_PATH && url.search === "") {
-    return json(request, ANDROID_ASSET_LINKS);
+    return associationJson(request, ANDROID_ASSET_LINKS);
   }
   if (url.pathname === AUTH_WORKER_RETURN_PATH) {
     return html(request, hasValidReturnQuery(url));

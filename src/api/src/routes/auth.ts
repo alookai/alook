@@ -473,6 +473,7 @@ export const authRoutes = new Hono<AppEnv>()
 
     let verifiedHeaders: Headers
     let verifiedUserId: string | undefined
+    let verifiedUserCreatedAt: string | Date | undefined
     try {
       const verified = await runWithAuthExecutionContext(tryGetExecutionCtx(c), () =>
         getAuth(c.env).api.verifyOneTimeToken({
@@ -481,7 +482,11 @@ export const authRoutes = new Hono<AppEnv>()
         }),
       )
       verifiedHeaders = verified.headers
-      verifiedUserId = (verified as { response?: { user?: { id?: string } } }).response?.user?.id
+      const verifiedUser = (verified as {
+        response?: { user?: { id?: string; createdAt?: string | Date } }
+      }).response?.user
+      verifiedUserId = verifiedUser?.id
+      verifiedUserCreatedAt = verifiedUser?.createdAt
     } catch {
       try {
         await queries.nativeOauth.failExchange(db, claimed.id)
@@ -506,19 +511,33 @@ export const authRoutes = new Hono<AppEnv>()
       return nativeOauthJson({ error: "invalid_handoff" }, { status: 409 })
     }
 
-    if (consumed.authKind === "signup" && verifiedUserId) {
-      const nativeClient = consumed.platform === "ios" || consumed.platform === "android"
-        ? "mobile"
-        : "desktop"
-      try {
-        await queries.productAnalytics.enrichUserAttribution(db, {
-          userId: verifiedUserId,
-          entrySource: nativeClient,
-          clientType: nativeClient,
-          signupMethod: consumed.provider,
-          appVersion: apiPkg.version,
-        })
-      } catch {}
+    const MOBILE_SIGNIN_RETRY_ATTRIBUTION_WINDOW_MS = 30 * 60 * 1000
+    const isMobilePlatform = consumed.platform === "ios" || consumed.platform === "android"
+    if (verifiedUserId && (consumed.authKind === "signup" || isMobilePlatform)) {
+      const isSignup = consumed.authKind === "signup"
+      const createdAtMs = verifiedUserCreatedAt instanceof Date
+        ? verifiedUserCreatedAt.getTime()
+        : typeof verifiedUserCreatedAt === "string"
+          ? Date.parse(verifiedUserCreatedAt)
+          : Number.NaN
+      const withinMobileRetryWindow = isSignup
+        || !Number.isFinite(createdAtMs)
+        || Date.now() - createdAtMs <= MOBILE_SIGNIN_RETRY_ATTRIBUTION_WINDOW_MS
+      if (withinMobileRetryWindow) {
+        const nativeClient = isMobilePlatform ? "mobile" : "desktop"
+        try {
+          await queries.productAnalytics.enrichUserAttribution(db, {
+            userId: verifiedUserId,
+            entrySource: nativeClient,
+            clientType: nativeClient,
+            signupMethod: consumed.provider,
+            appVersion: apiPkg.version,
+            ...(!isSignup
+              ? { maxAccountAgeMs: MOBILE_SIGNIN_RETRY_ATTRIBUTION_WINDOW_MS }
+              : {}),
+          })
+        } catch {}
+      }
     }
 
     const responseHeaders = new Headers()

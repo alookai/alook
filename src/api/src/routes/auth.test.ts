@@ -228,6 +228,104 @@ describe("auth, native OAuth, and ws/token routes", () => {
         }),
       )
     }
+
+    // Fresh mobile signin retry (<= 30m) enriches mobile attribution without flipping is_sign_in cookie
+    mockEnrichUserAttribution.mockClear()
+    mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "google", isNewUser: false })
+    mockFinishExchange.mockResolvedValueOnce({
+      authKind: "signin",
+      platform: "android",
+      provider: "google",
+      redirectPath: "/c/me",
+    })
+    mockGetAuth.mockReturnValueOnce({
+      api: {
+        verifyOneTimeToken: vi.fn(async () => ({
+          headers: exchangeHeaders,
+          response: {
+            user: {
+              id: "u_mobile_retry",
+              createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+            },
+          },
+        })),
+      },
+    })
+    const mobileRetryRes = await postNativeAuth("exchange", {
+      ...defaultNativeProof,
+      code: "m".repeat(32),
+    })
+    expect(mobileRetryRes.status).toBe(200)
+    expect(mobileRetryRes.headers.getSetCookie().some((c) => c.startsWith("is_sign_in=google"))).toBe(true)
+    expect(mobileRetryRes.headers.getSetCookie().some((c) => c.startsWith("is_new_signup="))).toBe(false)
+    expect(mockEnrichUserAttribution).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({
+        userId: "u_mobile_retry",
+        entrySource: "mobile",
+        clientType: "mobile",
+        signupMethod: "google",
+        maxAccountAgeMs: 30 * 60 * 1000,
+      }),
+    )
+
+    // Returning mobile signin (> 30m old) short-circuits before touching attribution
+    mockEnrichUserAttribution.mockClear()
+    mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "apple", isNewUser: false })
+    mockFinishExchange.mockResolvedValueOnce({
+      authKind: "signin",
+      platform: "ios",
+      provider: "apple",
+      redirectPath: "/c/me",
+    })
+    mockGetAuth.mockReturnValueOnce({
+      api: {
+        verifyOneTimeToken: vi.fn(async () => ({
+          headers: exchangeHeaders,
+          response: {
+            user: {
+              id: "u_mobile_old",
+              createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+            },
+          },
+        })),
+      },
+    })
+    const oldMobileRes = await postNativeAuth("exchange", {
+      ...defaultNativeProof,
+      code: "o".repeat(32),
+    })
+    expect(oldMobileRes.status).toBe(200)
+    expect(mockEnrichUserAttribution).not.toHaveBeenCalled()
+
+    // Desktop signin with user.id does not enrich attribution
+    mockEnrichUserAttribution.mockClear()
+    mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "github", isNewUser: false })
+    mockFinishExchange.mockResolvedValueOnce({
+      authKind: "signin",
+      platform: "macos",
+      provider: "github",
+      redirectPath: "/c/me",
+    })
+    mockGetAuth.mockReturnValueOnce({
+      api: {
+        verifyOneTimeToken: vi.fn(async () => ({
+          headers: exchangeHeaders,
+          response: {
+            user: {
+              id: "u_desktop_signin",
+              createdAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+            },
+          },
+        })),
+      },
+    })
+    const desktopSigninRes = await postNativeAuth("exchange", {
+      ...defaultNativeProof,
+      code: "d".repeat(32),
+    })
+    expect(desktopSigninRes.status).toBe(200)
+    expect(mockEnrichUserAttribution).not.toHaveBeenCalled()
   })
 
   it("issues ws/token for authenticated sessions and preserves Set-Cookie headers", async () => {
