@@ -9,6 +9,7 @@ import {
   type CommunityCliAckResponse,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
+import { preparePagePublication } from "@alook/shared/page-publish"
 import { flattenError } from "zod"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
 import { createMessageWithThread } from "./create-channels"
@@ -25,7 +26,6 @@ import {
 } from "./message-dispatcher"
 import {
   prepareBotDecisionCard,
-  preparePagePublication,
   resolveBotLocalWakes,
   type ApiMessageSendDeps,
   type ApiPreparedBotDecisionCard,
@@ -476,8 +476,19 @@ export async function handleBotSend(
   const effectiveContent = preparedQuestion ? preparedQuestion.content : body.content.text
 
   if (body.page) {
-    const prepared = await preparePagePublication(db, botUserId, body.page.id, env)
-    if (!prepared.ok) return Response.json({ error: prepared.error }, { status: prepared.status })
+    const prepared = await preparePagePublication(
+      db,
+      botUserId,
+      body.page.id,
+      target.channelId,
+      env,
+    )
+    if (!prepared.ok) {
+      return Response.json(
+        { error: prepared.error, ...("code" in prepared && prepared.code ? { code: prepared.code } : {}) },
+        { status: prepared.status },
+      )
+    }
     pagePublication = prepared
   }
 

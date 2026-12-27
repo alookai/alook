@@ -380,6 +380,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       type: WS_EVENTS.MEMBER_UPDATE,
       serverId,
       memberId,
+      userId: target.userId,
       changes: { role: body.role },
     })
 

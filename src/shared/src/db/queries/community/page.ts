@@ -1,11 +1,19 @@
-import { aliasedTable, and, asc, count, desc, eq, exists, getTableColumns, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import {
+  aliasedTable, and, asc, count, desc, eq, exists, getTableColumns,
+  inArray, isNotNull, isNull, lt, lte, ne, notExists, or, sql,
+} from "drizzle-orm";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { communityMessagePage, communityPage, communityPageState } from "../../page-schema";
 import { communityChannel, communityMessage } from "../../community-schema";
+import { ALOOK_FORWARD_EMBED_KIND } from "../../../community/forward";
 import { user } from "../../schema";
 import { jsonTextSet } from "../json-set";
 import { messageChannelReadableSql } from "./channel";
+import { createFlatChannelReadablePlan } from "./channel-readable-sql";
+
+export const BOT_PAGE_PUBLISH_FORBIDDEN_ERROR =
+  "DM pages cannot be published to external channels";
 
 const channelColumns = { id: communityChannel.id, type: communityChannel.type, serverId: communityChannel.serverId, parentChannelId: communityChannel.parentChannelId, creatorId: communityChannel.creatorId };
 
@@ -52,22 +60,6 @@ export async function getReadableResource(db: Database, id: string, readerId: st
   return row ?? null;
 }
 
-export async function getHouseholdResource(db: Database, id: string, actorId: string) {
-  const [row] = await db.select(getTableColumns(communityPage))
-    .from(communityPage)
-    .innerJoin(user, and(
-      eq(user.id, actorId),
-      isNull(user.deletedAt),
-      or(
-        eq(user.id, communityPage.ownerUserId),
-        and(eq(user.isBot, true), eq(user.ownerUserId, communityPage.ownerUserId)),
-      ),
-    ))
-    .where(eq(communityPage.id, id))
-    .limit(1);
-  return row ?? null;
-}
-
 export async function createPage(db: Database, data: {
   id: string;
   artifactId: string;
@@ -100,13 +92,137 @@ export async function createPage(db: Database, data: {
   return row ?? await getReadableResource(db, data.id, data.botId);
 }
 
-export function pageBindingStatement(db: Database, data: { id: string; messageId: string; authorId: string }) {
+function nonForwardedMessageEmbedsSql() {
+  return sql<boolean>`(
+    ${communityMessage.embeds} IS NULL
+    OR json_valid(${communityMessage.embeds}) = 0
+    OR json_type(${communityMessage.embeds}) <> 'array'
+    OR NOT EXISTS (
+      SELECT 1 FROM json_each(${communityMessage.embeds})
+      WHERE json_type(value) = 'object'
+        AND json_extract(value, '$.kind') = ${ALOOK_FORWARD_EMBED_KIND}
+    )
+  )`;
+}
+
+export function botPageReadableScopeSql(
+  db: Database,
+  botId: string,
+  options?: { pageId?: string; targetChannelId?: string; aliasPrefix?: string },
+) {
+  const prefix = options?.aliasPrefix ?? "bp";
+  const pageIdRef = options?.pageId ?? communityPage.id;
+  const unboundOwnPage = and(
+    or(eq(communityPage.botId, botId), isNull(communityPage.botId)),
+    notExists(
+      db
+        .select({ id: communityMessagePage.messageId })
+        .from(communityMessagePage)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+        .where(and(
+          eq(communityMessagePage.pageId, pageIdRef),
+          isNull(communityMessage.deletedAt),
+        )),
+    ),
+  );
+  const bpAuthor = aliasedTable(user, `${prefix}_author`);
+  const bpViewer = aliasedTable(user, `${prefix}_viewer`);
+  const readPlan = createFlatChannelReadablePlan(`${prefix}_read`, botId, {
+    viewerUser: bpViewer,
+  });
+  const nonDmChannel = and(
+    ne(communityChannel.type, "dm"),
+    ne(communityChannel.type, "group_dm"),
+    isNotNull(communityChannel.serverId),
+  )!;
+  const targetScope = options?.targetChannelId !== undefined
+    ? or(nonDmChannel, eq(communityMessage.channelId, options.targetChannelId))
+    : undefined;
+  const householdOwner = sql<string>`CASE WHEN +${bpViewer.isBot} = 1
+    THEN ${bpViewer.ownerUserId} ELSE ${bpViewer.id} END`;
+  const readableBinding = readPlan
+    .apply(
+      db
+        .select({ id: communityMessagePage.messageId })
+        .from(communityMessagePage)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+        .innerJoin(bpAuthor, eq(bpAuthor.id, communityMessage.authorId))
+        .innerJoin(bpViewer, and(eq(bpViewer.id, botId), isNull(bpViewer.deletedAt))),
+    )
+    .where(and(
+      eq(communityMessagePage.pageId, pageIdRef),
+      isNull(communityMessage.deletedAt),
+      or(
+        eq(communityMessage.authorId, householdOwner),
+        and(sql`+${bpAuthor.isBot} = 1`, eq(bpAuthor.ownerUserId, householdOwner)),
+      ),
+      nonForwardedMessageEmbedsSql(),
+      targetScope,
+      readPlan.where,
+    ));
+  return or(unboundOwnPage, exists(readableBinding))!;
+}
+
+export async function getBotPublishableHouseholdResource(
+  db: Database,
+  data: { pageId: string; botId: string; targetChannelId: string },
+) {
+  const scope = botPageReadableScopeSql(db, data.botId, {
+    pageId: data.pageId,
+    targetChannelId: data.targetChannelId,
+  });
+  const [row] = await db
+    .select({
+      ...getTableColumns(communityPage),
+      canPublish: sql<number>`CASE WHEN ${scope} THEN 1 ELSE 0 END`,
+    })
+    .from(communityPage)
+    .innerJoin(user, and(
+      eq(user.id, data.botId),
+      isNull(user.deletedAt),
+      or(
+        eq(user.id, communityPage.ownerUserId),
+        and(eq(user.isBot, true), eq(user.ownerUserId, communityPage.ownerUserId)),
+      ),
+    ))
+    .where(eq(communityPage.id, data.pageId))
+    .limit(1);
+  if (!row) return null;
+  const { canPublish, ...page } = row;
+  return { page, canPublish: Boolean(canPublish) };
+}
+
+export function pageBindingStatement(
+  db: Database,
+  data: {
+    id: string;
+    messageId: string;
+    authorId: string;
+    botPublishTargetChannelId?: string;
+  },
+) {
+  const scopeGuard = data.botPublishTargetChannelId !== undefined
+    ? and(
+        householdActorOfPage(db, data.authorId),
+        botPageReadableScopeSql(db, data.authorId, {
+          pageId: data.id,
+          targetChannelId: data.botPublishTargetChannelId,
+        }),
+      )
+    : or(householdActorOfPage(db, data.authorId), exists(readableLinks(db, data.authorId)));
   const authorized = db.select({ id: communityPage.id }).from(communityPage).where(and(
-    eq(communityPage.id, data.id), activeActor(db, data.authorId),
-    or(householdActorOfPage(db, data.authorId), exists(readableLinks(db, data.authorId))),
-    exists(db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, data.messageId), eq(communityMessage.authorId, data.authorId)))),
+    eq(communityPage.id, data.id),
+    activeActor(db, data.authorId),
+    scopeGuard,
+    exists(db.select({ id: communityMessage.id }).from(communityMessage).where(and(
+      eq(communityMessage.id, data.messageId),
+      eq(communityMessage.authorId, data.authorId),
+    ))),
   ));
-  return db.insert(communityMessagePage).values({ messageId: data.messageId, pageId: sql<string>`(${authorized})` });
+  return db
+    .insert(communityMessagePage)
+    .values({ messageId: data.messageId, pageId: sql<string>`(${authorized})` });
 }
 
 const pageAuthor = aliasedTable(user, "page_author");
@@ -362,11 +478,26 @@ export async function writePageStateCas(
   return updated ?? null;
 }
 
-export async function listPageLinkedChannelIds(db: Database, pageId: string, limit = 20): Promise<string[]> {
-  const rows = await db.selectDistinct({ channelId: communityMessage.channelId })
+export async function listPageLinkedChannelIds(
+  db: Database,
+  pageId: string,
+  ownerUserId: string,
+  limit = 20,
+): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ channelId: communityMessage.channelId })
     .from(communityMessagePage)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
-    .where(and(eq(communityMessagePage.pageId, pageId), isNull(communityMessage.deletedAt)))
+    .innerJoin(pageAuthor, eq(pageAuthor.id, communityMessage.authorId))
+    .where(and(
+      eq(communityMessagePage.pageId, pageId),
+      isNull(communityMessage.deletedAt),
+      or(
+        eq(communityMessage.authorId, ownerUserId),
+        and(sql`+${pageAuthor.isBot} = 1`, eq(pageAuthor.ownerUserId, ownerUserId)),
+      ),
+      nonForwardedMessageEmbedsSql(),
+    ))
     .limit(limit);
   return rows.map((row) => row.channelId);
 }

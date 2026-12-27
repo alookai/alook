@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { assertNoBusinessTableScans, type BoundQuery, queryPlan } from "../helpers/query-plan";
-import { createAttachment, getOwnedAttachmentById } from "../../src/db/queries/community/attachment";
+import {
+  createAttachment,
+  getBotAttachableAttachmentById,
+  getOwnedAttachmentById,
+  getReadableAttachmentById,
+} from "../../src/db/queries/community/attachment";
 import {
   getPageCapacitySummary,
   isPageEntitlementLimitError,
@@ -591,14 +596,20 @@ describe("Page ownership, bindings, and public share", () => {
     );
     expect(extBotRepubScoped).toMatchObject({ canEdit: false, canManageShare: false });
 
+    store.sqlite.prepare(
+      "INSERT INTO community_server_member (id,server_id,user_id,role,joined_at)"
+      + " VALUES ('sib-doc-authz','server','sibling-bot','member','now')",
+    ).run();
     const { preparePagePublication } = await import("../../src/community/page-publish");
-    expect(await preparePagePublication(store.db, "ext-bot", "doc-authz")).toEqual({
+    expect(await preparePagePublication(store.db, "ext-bot", "doc-authz", "public")).toEqual({
       ok: false,
       status: 404,
       error: "Page not found",
     });
-    expect(await preparePagePublication(store.db, "bot", "doc-authz")).toMatchObject({ ok: true });
-    expect(await preparePagePublication(store.db, "sibling-bot", "doc-authz")).toMatchObject({ ok: true });
+    expect(await preparePagePublication(store.db, "bot", "doc-authz", "public"))
+      .toMatchObject({ ok: true });
+    expect(await preparePagePublication(store.db, "sibling-bot", "doc-authz", "public"))
+      .toMatchObject({ ok: true });
 
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
@@ -671,7 +682,7 @@ describe("Page ownership, bindings, and public share", () => {
 
     // Linked channels remain indexed without business table scans
     reads = [];
-    const linkedChannels = await listPageLinkedChannelIds(store.db, "interactive-1");
+    const linkedChannels = await listPageLinkedChannelIds(store.db, "interactive-1", "owner");
     expect(linkedChannels.sort()).toEqual(["public", "thread"]);
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
 
@@ -1061,5 +1072,226 @@ describe("Page ownership, bindings, and public share", () => {
     expect(await updatePageTitle(store.db, "page-dash-rename", "Renamed Dashboard"))
       .toEqual({ id: "page-dash-rename", title: "Renamed Dashboard", publicShareToken: null });
     expect((await getOwnedPage(store.db, "page-dash-rename", "owner"))?.title).toBe("Renamed Dashboard");
+  });
+
+  it("enforces DM-only 2-branch bot Page DLP, household archive reads, and zero table scans", async () => {
+    const { preparePagePublication } = await import("../../src/community/page-publish");
+    store.sqlite.exec(`
+      INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES
+        ('ext-bot','ExtBot','ext-dlp@example.invalid','now','now',1,'outsider');
+      INSERT INTO community_channel (id,server_id,type,category_id,creator_id,created_at) VALUES
+        ('public-2','server','text',NULL,'owner','now'),
+        ('group-dm',NULL,'group_dm',NULL,'owner','now'),
+        ('dm-thread',NULL,'thread',NULL,'owner','now'),
+        ('ext-dm',NULL,'dm',NULL,NULL,'now');
+      UPDATE community_channel SET parent_channel_id='dm' WHERE id='dm-thread';
+      INSERT INTO community_channel_member (id,channel_id,user_id,relation,added_at) VALUES
+        ('priv-bot','private-channel','bot','access','now'),
+        ('gdm-bot','group-dm','bot','access','now'),
+        ('gdm-owner','group-dm','owner','access','now'),
+        ('ext-dm-r','ext-dm','reader','access','now'),
+        ('ext-dm-o','ext-dm','outsider','access','now');
+      INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at) VALUES
+        ('priv-root-msg','private-channel','bot','Private','default',1,'now'),
+        ('gdm-page-msg','group-dm','bot','Group','default',1,'now'),
+        ('dm-thread-msg','dm-thread','bot','Thread','default',1,'now'),
+        ('pub-share-msg','public','bot','Public','default',2,'now'),
+        ('ext-dm-fwd','ext-dm','reader','Fwd','default',1,'now');
+    `);
+
+    const unbound = await resource("bot-unbound");
+    const dmBound = await resource("bot-dm-bound");
+    await resource("bot-gdm-bound");
+    await resource("bot-dm-thread-bound");
+    const privBound = await resource("bot-priv-bound");
+    const pubShared = await resource("bot-pub-shared");
+    const creatorless = await resource("bot-creatorless");
+    store.sqlite.prepare("UPDATE community_page SET bot_id = NULL WHERE id = 'bot-creatorless'").run();
+
+    await pageBindingStatement(store.db, binding("bot-dm-bound", "dm-message", "bot"));
+    await pageBindingStatement(store.db, binding("bot-gdm-bound", "gdm-page-msg", "bot"));
+    await pageBindingStatement(store.db, binding("bot-dm-thread-bound", "dm-thread-msg", "bot"));
+    await pageBindingStatement(store.db, binding("bot-priv-bound", "priv-root-msg", "bot"));
+    await pageBindingStatement(store.db, binding("bot-pub-shared", "pub-share-msg", "bot"));
+    // Outsider DM-forward of owner's public Page must NOT poison public publication
+    await pageBindingStatement(store.db, binding("bot-pub-shared", "ext-dm-fwd", "reader"));
+
+    reads = [];
+    // Branch 1: own unbound Page + creatorless (bot_id=NULL) unbound Page -> allowed
+    expect(await preparePagePublication(store.db, "bot", "bot-unbound", "public"))
+      .toMatchObject({ ok: true });
+    expect(await preparePagePublication(store.db, "sibling-bot", "bot-creatorless", "public"))
+      .toMatchObject({ ok: true });
+    // Sibling bot cannot steal bot's still-owned unbound Page -> 403
+    expect(await preparePagePublication(store.db, "sibling-bot", "bot-unbound", "public"))
+      .toMatchObject({ ok: false, status: 403, error: "DM pages cannot be published to external channels" });
+
+    // Readable private-category server channel -> ALLOWED (DM-only rule)
+    expect(await preparePagePublication(store.db, "bot", "bot-priv-bound", "public"))
+      .toMatchObject({ ok: true });
+    // Unreadable private-category server channel (sibling-bot lacks access) -> BLOCKED (403)
+    store.sqlite.prepare(
+      "INSERT INTO community_server_member (id,server_id,user_id,role,joined_at)"
+      + " VALUES ('sib-srv','server','sibling-bot','member','now')",
+    ).run();
+    expect(await preparePagePublication(store.db, "sibling-bot", "bot-priv-bound", "public"))
+      .toMatchObject({ ok: false, status: 403 });
+
+    // DM / group_dm / DM-thread outward -> BLOCKED (403); same-DM & same-group_dm -> ALLOWED
+    for (const id of ["bot-dm-bound", "bot-gdm-bound", "bot-dm-thread-bound"]) {
+      expect(await preparePagePublication(store.db, "bot", id, "public")).toMatchObject({
+        ok: false,
+        status: 403,
+        error: "DM pages cannot be published to external channels",
+      });
+    }
+    expect(await preparePagePublication(store.db, "bot", "bot-dm-bound", "dm"))
+      .toMatchObject({ ok: true });
+    expect(await preparePagePublication(store.db, "bot", "bot-gdm-bound", "group-dm"))
+      .toMatchObject({ ok: true });
+
+    // Outsider DM-forward does NOT poison owner/sibling publication of public Page
+    expect(await preparePagePublication(store.db, "bot", "bot-pub-shared", "public-2"))
+      .toMatchObject({ ok: true });
+    expect(await preparePagePublication(store.db, "sibling-bot", "bot-pub-shared", "public-2"))
+      .toMatchObject({ ok: true });
+
+    // Atomic TOCTOU race in pageBindingStatement rejects DM binding added before commit
+    const preparedUnbound = await preparePagePublication(store.db, "bot", "bot-unbound", "public-2");
+    expect(preparedUnbound.ok).toBe(true);
+    if (preparedUnbound.ok) {
+      store.sqlite.prepare(
+        "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at)"
+        + " VALUES ('dm-race','dm','bot','dm','default',2,'now')",
+      ).run();
+      await pageBindingStatement(store.db, binding("bot-unbound", "dm-race", "bot"));
+      store.sqlite.prepare(
+        "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,created_at)"
+        + " VALUES ('pub-race','public-2','bot','pub','default',1,'now')",
+      ).run();
+      expect(() => preparedUnbound.statements("pub-race")[0]!.run()).toThrow(/NOT NULL/);
+    }
+
+    // Household bot direct archive read: allowed ONLY for type='page' within 2-branch bot scope
+    // (shared/readable static page or creatorless unbound page), never DM/unbound/unreadable-private/docs
+    expect(await getReadableAttachmentById(store.db, pubShared.archiveAttachmentId, "sibling-bot"))
+      .toMatchObject({ id: pubShared.archiveAttachmentId });
+    expect(await getReadableAttachmentById(store.db, creatorless.archiveAttachmentId, "sibling-bot"))
+      .toMatchObject({ id: creatorless.archiveAttachmentId });
+    expect(await getReadableAttachmentById(store.db, pubShared.archiveAttachmentId, "ext-bot"))
+      .toBeNull();
+    // Blocked: sibling bot's unbound, DM-only, and unreadable private-category static pages
+    for (const blockedArchiveId of [
+      unbound.archiveAttachmentId,
+      dmBound.archiveAttachmentId,
+      privBound.archiveAttachmentId,
+    ]) {
+      expect(await getReadableAttachmentById(store.db, blockedArchiveId, "sibling-bot"))
+        .toBeNull();
+    }
+    // Blocked on attachable / scoped options even for shared static page
+    expect(await getBotAttachableAttachmentById(
+      store.db,
+      pubShared.archiveAttachmentId,
+      "sibling-bot",
+      { targetChannelId: "public" },
+    )).toBeNull();
+    expect(await getReadableAttachmentById(store.db, pubShared.archiveAttachmentId, "sibling-bot", {
+      excludeDmExceptChannelId: null,
+    })).toBeNull();
+    expect(await getReadableAttachmentById(store.db, pubShared.archiveAttachmentId, "sibling-bot", {
+      channelId: "public",
+    })).toBeNull();
+
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+  });
+
+  it("blocks sibling bots from reading docs, slides, and dashboard archive attachments", async () => {
+    store.sqlite.prepare(
+      "INSERT INTO community_server_member (id,server_id,user_id,role,joined_at)"
+      + " VALUES ('sib-nonstatic','server','sibling-bot','member','now')",
+    ).run();
+    const archiveIds: string[] = [];
+    for (const kind of ["docs", "slides", "dashboard"] as const) {
+      const arc = await createAttachment(store.db, {
+        uploaderId: "bot",
+        r2Key: `attachments/${kind}-arc.zip`,
+        filename: `${kind}.zip`,
+        contentType: "application/zip",
+        size: 64,
+      });
+      await createPage(store.db, {
+        id: `pub-${kind}`,
+        artifactId: `art_${kind}_pub`,
+        archiveAttachmentId: arc.id,
+        ownerUserId: "owner",
+        botId: "bot",
+        type: kind,
+        title: `Public ${kind}`,
+        createdAt: "now",
+      });
+      await pageBindingStatement(store.db, binding(`pub-${kind}`, "public-message", "bot"));
+      archiveIds.push(arc.id);
+    }
+    reads = [];
+    for (const archiveId of archiveIds) {
+      expect(await getReadableAttachmentById(store.db, archiveId, "sibling-bot")).toBeNull();
+      // Creator bot (uploader) still reads its own upload
+      expect(await getReadableAttachmentById(store.db, archiveId, "bot"))
+        .toMatchObject({ id: archiveId });
+    }
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+  });
+
+  it("restricts listPageLinkedChannelIds WS fanout to direct owner-household bindings without scans", async () => {
+    await resource("ws-fanout-page");
+    store.sqlite.exec(`
+      INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES
+        ('ext-fwd-human','ExtHuman','ext-h@example.invalid','now','now',0,NULL),
+        ('ext-repub-bot','ExtBot','ext-b@example.invalid','now','now',1,'outsider');
+      INSERT INTO community_server (id,name,owner_id,created_at) VALUES ('srv-att','srv-att','ext-fwd-human','now');
+      INSERT INTO community_server_member (id,server_id,user_id,role,joined_at) VALUES
+        ('ext-h-s1','server','ext-fwd-human','member','now'),
+        ('ext-b-s1','server','ext-repub-bot','member','now'),
+        ('ext-h-sa','srv-att','ext-fwd-human','owner','now'),
+        ('ext-b-sa','srv-att','ext-repub-bot','member','now');
+      INSERT INTO community_channel (id,server_id,type,category_id,creator_id,created_at) VALUES
+        ('ch-owner-direct','server','text',NULL,'owner','now'),
+        ('ch-owner-fwd','server','text',NULL,'owner','now'),
+        ('ch-att-fwd','srv-att','text',NULL,'ext-fwd-human','now'),
+        ('ch-att-repub','srv-att','text',NULL,'ext-fwd-human','now');
+    `);
+
+    const fwdEmbed = JSON.stringify([{
+      kind: "forwarded_message",
+      sourceKind: "channel",
+      items: [{ authorName: "Owner", content: "hi", createdAt: "2026-12-28T00:00:00.000Z" }],
+    }]);
+    const deceptiveTitleEmbed = JSON.stringify([{
+      kind: "alook_page",
+      id: "ws-fanout-page",
+      type: "page",
+      title: 'About "forwarded_message" protocol',
+    }]);
+
+    const insertMsg = store.sqlite.prepare(
+      "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,embeds,created_at)"
+      + " VALUES (?,?,?,?,?,?,?,?)",
+    );
+    insertMsg.run("m-owner-direct", "ch-owner-direct", "owner", "direct", "default", 1, deceptiveTitleEmbed, "now");
+    insertMsg.run("m-owner-fwd", "ch-owner-fwd", "owner", "", "default", 1, fwdEmbed, "now");
+    insertMsg.run("m-att-fwd", "ch-att-fwd", "ext-fwd-human", "", "default", 1, fwdEmbed, "now");
+    insertMsg.run("m-att-repub", "ch-att-repub", "ext-repub-bot", "stolen", "default", 1, deceptiveTitleEmbed, "now");
+
+    await pageBindingStatement(store.db, binding("ws-fanout-page", "public-message", "bot"));
+    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-owner-direct", "owner"));
+    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-owner-fwd", "owner"));
+    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-att-fwd", "ext-fwd-human"));
+    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-att-repub", "ext-repub-bot"));
+
+    reads = [];
+    const channels = await listPageLinkedChannelIds(store.db, "ws-fanout-page", "owner", 20);
+    expect(channels.sort()).toEqual(["ch-owner-direct", "public"]);
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

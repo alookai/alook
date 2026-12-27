@@ -395,6 +395,20 @@ export async function evictRevokedFocusForControlEvents(
           recheckFocusedChannels = true
         }
         break
+      case "community:channel.permission.change":
+        if (
+          event.userId === targetUserId
+          && (event.permission === "none" || event.permission === null)
+        ) {
+          if (event.permission === "none") revokedChannelIds.add(event.channelId)
+          recheckFocusedChannels = true
+        }
+        break
+      case "community:member.update":
+        if (event.changes.role !== undefined && (event.userId === undefined || event.userId === targetUserId)) {
+          recheckFocusedChannels = true
+        }
+        break
       case "community:channel.update":
       case "community:category.update":
       case "community:category.delete":
@@ -407,15 +421,9 @@ export async function evictRevokedFocusForControlEvents(
     }
   }
 
-  if (
-    revokedServerIds.size === 0
-    && leftServerIds.size === 0
-    && joinedServerIds.size === 0
-    && revokedChannelIds.size === 0
-    && !recheckFocusedChannels
-  ) {
-    return
-  }
+  const hasRevocation = revokedServerIds.size > 0 || leftServerIds.size > 0
+    || revokedChannelIds.size > 0 || recheckFocusedChannels
+  if (!hasRevocation && joinedServerIds.size === 0) return
 
   const userSockets = context.ctx.getWebSockets().filter((ws) => {
     const attachment = ws.deserializeAttachment() as ConnectionState
@@ -435,11 +443,6 @@ export async function evictRevokedFocusForControlEvents(
     return
   }
 
-  const hasRevocation =
-    revokedServerIds.size > 0
-    || leftServerIds.size > 0
-    || revokedChannelIds.size > 0
-    || recheckFocusedChannels
   const releaseBarriers: Array<() => void> = []
   if (hasRevocation) {
     const waitPrev: Promise<void>[] = []

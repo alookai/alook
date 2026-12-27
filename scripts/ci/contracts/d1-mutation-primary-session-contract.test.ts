@@ -265,6 +265,8 @@ const INTENTIONAL_PRIMARY_GET_ALLOWLIST: Readonly<Record<string, string>> = {
     "Writes native OAuth handoff/failure state to D1 inside GET callback",
   "src/api/src/routes/native-oauth-web.ts:GET:/start":
     "Writes native OAuth attempt claim/failure state to D1 inside GET start",
+  "src/api/src/routes/pages-interactive.ts:GET:/:id/state":
+    "Authoritative primary read for post-write CAS version consistency and daemon PII static-page gate",
   "src/api/src/routes/pages.ts:GET:/:id/assets/:name":
     "Reads getDb() first and uses getPrimaryDb() only as a conditional miss-fallback inside resolveDocAccess",
   "src/api/src/routes/pages.ts:GET:/:id/cover":
