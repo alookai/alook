@@ -1148,6 +1148,63 @@ describe("step-0-reuse gate", () => {
       "  const output = formatDetailedDiagnosticMessage(",
       "workspaceIdentifier, channelIdentifier, sequenceNumber, activeContext) + `",
     ].join("")
+    const ps2854Loop393 = [
+      '  "foreach ($p in $procs) { $cd = if ($p.CreationDate -is [datetime]) { ',
+      "$p.CreationDate.ToUniversalTime().Ticks } elseif ($p.CreationDate) { ",
+      '\\"$($p.CreationDate)\\" } else { \'0\' }; $key = \\"$($p.ProcessId):$cd\\"; ',
+      "$byPid[[int]$p.ProcessId] = $key; if (($p.CommandLine -and $p.CommandLine -imatch $pat) ",
+      "-or ($cd -ne '0' -and $tracked.Contains($key))) { [void]$matched.Add([int]$p.ProcessId) } }\",",
+    ].join("")
+    const ps2854NestedIf142 = [
+      '  "if ($env:ALOOK_SMOKE_TRACKED_PIDS) { foreach ($id in $env:ALOOK_SMOKE_TRACKED_PIDS.Split(\',\')) ',
+      '{ if ($id) { [void]$tracked.Add($id) } } }",',
+    ].join("")
+    const ps2854DoWhile175 = [
+      '  "do { $added = $false; foreach ($p in $procs) { if ($matched.Contains([int]$p.ParentProcessId) ',
+      '-and $matched.Add([int]$p.ProcessId)) { $added = $true } } } while ($added);",',
+    ].join("")
+    const ps2854ForeachIf198 = [
+      '  "foreach ($p in $procs) { if ($p.CommandLine -and $p.CommandLine.IndexOf(',
+      "$env:ALOOK_SMOKE_PROFILE_TOKEN, [StringComparison]::OrdinalIgnoreCase) -ge 0) ",
+      '{ [void]$matched.Add([int]$p.ProcessId) } }",',
+    ].join("")
+    const jsIifeString = [
+      '  const iife = "(()=>{let firstValue=1;let secondValue=2;let thirdValue=3;',
+      'let fourthValue=4;return firstValue+secondValue+thirdValue+fourthValue})()"',
+    ].join("")
+    const psWinPathQuoteTrap = [
+      "  const ps = '$dir = \"C:\\\\temp\\\\\"; Remove-Item $dir -Recurse -Force; ",
+      "Write-Output $dir; New-Item -ItemType Directory -Path $dir'",
+    ].join("")
+    const lowerSqlScript = [
+      '  const q = "delete from sessions where expired_at < 1; ',
+      "insert into audit_log (id, action) values (1, 'prune'); update stats set n = 1\"",
+    ].join("")
+    const commentSpoofClassName = [
+      "  const val = computeNormalizedAggregateTimelineScore(",
+      "workspaceIdentifier, channelIdentifier, messageSequenceNumber, anchorSeq) // className=foo",
+    ].join("")
+    const commentSpoofObjD = [
+      "  const cfg = { alpha: 1, beta: 2, gamma: 3, delta: 4, epsilon: 5, ",
+      'zeta: 6, eta: 7, theta: 8, iota: 9, kappa: 10, lambda: 11, mu: 12 } // d="M0 0"',
+    ].join("")
+    const dynamicImportLong = [
+      '  const mod = import("./very-long-lazy-module-path/heavy-subsystem")',
+      ".then((m) => m.initializeHeavySubsystem(workspaceId, channelId, sessionId))",
+    ].join("")
+    const jsClassNameAssign = [
+      "  element.className = computePrimaryClass(alpha, beta, gamma) ",
+      '+ " " + computeSecondaryClass(delta, epsilon, zeta) + " " + computeTertiaryClass(eta)',
+    ].join("")
+    const jsxShortClassPackedProps = [
+      '  <Button className="p-2" id={itemId} onClick={handleClick} ',
+      "onKeyDown={handleKeyDown} disabled={isBusy} aria-label={accessibleLabel} />",
+    ].join("")
+    const templateHugeExpr = [
+      "  const s = `v=${computeFirstVeryLongExpression(alpha, beta, gamma) ",
+      "+ computeSecondVeryLongExpression(delta, epsilon, zeta) + computeThirdValue(eta)}`",
+    ].join("")
+    const templateCallbackMulti = "  const s = `res=${(() => { a(); b() })()}`"
     const extraCaught: Array<[string, string, string]> = [
       [prodTs, longNonObjectCall, "120 characters"],
       [prodTs, longDestructureRename, "120 characters"],
@@ -1158,10 +1215,24 @@ describe("step-0-reuse gate", () => {
       [prodTs, psScriptDoubleQuote, "script statements"],
       [prodTs, psScriptSingleQuote, "script statements"],
       [prodTs, psScriptTemplate, "script statements"],
+      [prodTs, ps2854Loop393, "script statements"],
+      [prodTs, ps2854NestedIf142, "script statements"],
+      [prodTs, ps2854DoWhile175, "script statements"],
+      [prodTs, ps2854ForeachIf198, "script statements"],
+      [prodTs, jsIifeString, "script statements"],
+      [prodTs, psWinPathQuoteTrap, "script statements"],
       [prodTs, shellScriptString, "script statements"],
       [prodTs, sqlScriptString, "script statements"],
+      [prodTs, lowerSqlScript, "script statements"],
       [testTs, jsScriptTemplate, "script statements"],
       [prodTs, longBeforeTemplateOpen, "120 characters"],
+      [prodTs, commentSpoofClassName, "120 characters"],
+      [prodTs, commentSpoofObjD, ">120ch"],
+      [prodTs, dynamicImportLong, "120 characters"],
+      [prodTsx, jsClassNameAssign, "120 characters"],
+      [prodTsx, jsxShortClassPackedProps, "120 characters"],
+      [prodTs, templateHugeExpr, "120 characters"],
+      [prodTs, templateCallbackMulti, "callback block"],
     ]
     for (const [file, line, expected] of extraCaught) {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
@@ -1203,6 +1274,47 @@ describe("step-0-reuse gate", () => {
       "  const value = computeNormalizedScore(workspaceId, channelId, seq) ",
       "// trailing prose comment explaining the invariant past column 120 cleanly",
     ].join("")
+    const daemonClonesTestTitle = [
+      '  it("P2-3(b): parent idle_stop and reset preserve both hibernated and live clones; ',
+      "onBotCommand(model_switch|stop) hibernates live clones for lazy --resume; ",
+      'onBotCommand(removed) wipes everything", async () => {',
+    ].join("")
+    const hyphenatedEnglishProse = [
+      '  const msg = "Read-Only mode is active for this workspace session; ',
+      'Add-On extensions are temporarily disabled until workspace sync completes"',
+    ].join("")
+    const clearSiteDataHeader = [
+      '  const h = "Set-Cookie: session=abc; Clear-Site-Data: \\"cache\\", \\"cookies\\"; ',
+      'Cache-Control: no-store, max-age=0, must-revalidate"',
+    ].join("")
+    const englishSqlLikeProse = [
+      '  const tip = "Select a channel from the sidebar to inspect threads; ',
+      'delete from your bookmarks when you no longer need quick access"',
+    ].join("")
+    const englishLetLocalProse = [
+      '  const tip = "Workspace defaults apply automatically; let owners configure permissions; ',
+      'local draft stays unsaved until published"',
+    ].join("")
+    const englishGitNodeProse = [
+      '  const tip = "Developer notes for contributors; git status shows pending edits; ',
+      'node 22 is required for local development builds"',
+    ].join("")
+    const shortTypeTrailingComment = [
+      "export type Pt = { a: number; b: number; c: number; d: number } ",
+      "// trailing comment explaining the type well past one hundred twenty characters",
+    ].join("")
+    const shortScriptTrailingComment = [
+      '  const s = "const a = 1; return a;" ',
+      "// trailing comment explaining the fixture well past one hundred twenty characters",
+    ].join("")
+    const jsxCnClassName = [
+      '  <div className={cn("flex items-center justify-between gap-2 rounded-md border ',
+      'border-border bg-background px-3 py-2 text-sm")} />',
+    ].join("")
+    const proseTemplateWithShortInterp = [
+      "  `Screenshot coordinates (${x}, ${y}) are outside captured image bounds ",
+      "[0..${geometry.width}, 0..${geometry.height}].`,",
+    ].join("")
     const safeLines: Array<[string, string]> = [
       [prodTs, exact120],
       [prodTs, proseWithSemi],
@@ -1214,6 +1326,16 @@ describe("step-0-reuse gate", () => {
       [prodTs, exportFromLong],
       [prodTs, exportStarAsLong],
       [prodTs, trailingCommentLine],
+      [testTs, daemonClonesTestTitle],
+      [prodTs, hyphenatedEnglishProse],
+      [prodTs, clearSiteDataHeader],
+      [prodTs, englishSqlLikeProse],
+      [prodTs, englishLetLocalProse],
+      [prodTs, englishGitNodeProse],
+      [prodTs, shortTypeTrailingComment],
+      [testTs, shortScriptTrailingComment],
+      [prodTsx, jsxCnClassName],
+      [prodTs, proseTemplateWithShortInterp],
       [testTs, '  const res = runCode("const a = 1; return a;")'],
       [prodTs, "  for (const x of xs) { seen.add(x); }"],
       [prodTs, '  for (const x of xs) { parts.push("a;b") }'],
@@ -1279,16 +1401,44 @@ describe("step-0-reuse gate", () => {
       "- Edit \\`memory.md\\` directly.",
       "- Keep entries concise; prefer bullet lists.",
       "DELETE FROM items WHERE expired = 1; INSERT INTO audit VALUES (1);",
-      "`",
+      [
+        "Reason from first principles: distill specific events into underlying causes, ",
+        "constraints, and reusable principles. Omit incidental dates.`;",
+      ].join(""),
     ]
     const promptHunk = fileDiff(
       "src/daemon/src/manager/memory-review-prompt.ts",
-      [`+${promptLines[2]}`, `+${promptLines[3]}`],
-      { hunk: "@@ -3,0 +3,2 @@" },
+      [`+${promptLines[2]}`, `+${promptLines[3]}`, `+${promptLines[4]}`],
+      { hunk: "@@ -3,0 +3,3 @@" },
     )
     expect(
       validateDiff(promptHunk, { readFileLine: (_file, ln) => promptLines[ln - 1] ?? "" }),
     ).toEqual([])
+
+    const closingPackedCode = [
+      "`)).toEqual([",
+      '".bare:hover", ".multi:hover", ".none-media:hover", ".not-media:hover", ',
+      '".any-hover:hover", ".or-comma:hover", ".or-kw:hover"])',
+    ].join("")
+    const closingSqlInterp = [
+      "  AND (${t.handoffCodeHash} IS NULL OR (length(${t.handoffCodeHash}) = 64 ",
+      "AND ${t.handoffCodeHash} NOT GLOB '*[^0-9a-f]*'))`,",
+    ].join("")
+    const closingDiff = [
+      fileDiff(
+        "src/shared/src/db/schema.ts",
+        [" const q = sql`", `+${closingSqlInterp}`],
+        { hunk: "@@ -1,1 +1,2 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/sample.test.ts",
+        [" expect(parse(`body", `+${closingPackedCode}`],
+        { hunk: "@@ -1,1 +1,2 @@" },
+      ),
+    ].join("\n")
+    expect(validateDiff(closingDiff).map((v) => [v.file, v.line, v.rule])).toEqual([
+      ["src/web/src/test/sample.test.ts", 2, "diff-horizontal-compression"],
+    ])
 
     const longTemplateProse = [
       "+Keep all troubleshooting guidance concise and readable even when a prompt paragraph ",
