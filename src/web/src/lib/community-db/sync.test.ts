@@ -3782,9 +3782,27 @@ describe("revision tracking and typing membership lookup", () => {
 
     ingestDms(db, { conversations: [dmEmpty, dmActive, groupDm] })
     await db.collections.channels.utils.writeInsert([
-      canonicalChannelRow(channelResourceFixture({ id: "th-stale-ghost", serverId: null, type: "thread", parentChannelId: "dm-empty", name: "Deleted ghost" })),
-      canonicalChannelRow(channelResourceFixture({ id: "th-active-keep", serverId: null, type: "thread", parentChannelId: "dm-active", name: "Active chat" })),
-      canonicalChannelRow(channelResourceFixture({ id: "th-gdm-keep", serverId: null, type: "thread", parentChannelId: "gdm-keep", name: "Group thread" })),
+      canonicalChannelRow(channelResourceFixture({
+        id: "th-stale-ghost",
+        serverId: null,
+        type: "thread",
+        parentChannelId: "dm-empty",
+        name: "Deleted ghost",
+      })),
+      canonicalChannelRow(channelResourceFixture({
+        id: "th-active-keep",
+        serverId: null,
+        type: "thread",
+        parentChannelId: "dm-active",
+        name: "Active chat",
+      })),
+      canonicalChannelRow(channelResourceFixture({
+        id: "th-gdm-keep",
+        serverId: null,
+        type: "thread",
+        parentChannelId: "gdm-keep",
+        name: "Group thread",
+      })),
     ])
 
     // Capture token before a concurrent WS channel.child_create lands for dm-empty.

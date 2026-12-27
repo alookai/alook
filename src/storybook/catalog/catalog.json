@@ -12920,12 +12920,6 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
-      "id": "web-business-botworkingbadge--bot-chat-loading-showcase",
-      "title": "Web/Business/BotWorkingBadge",
-      "name": "Bot Chat Loading Showcase",
-      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
-    },
-    {
       "id": "web-business-composer-accessory-rail--my-last-message-and-scroll-controls",
       "title": "Web/Business/Composer accessory rail",
       "name": "My Last Message And Scroll Controls",
@@ -13266,6 +13260,12 @@
       "title": "Web/Business/DmMentionGroupPrompt",
       "name": "Overflow And Pending",
       "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
+    },
+    {
+      "id": "web-business-dmsidebarbotchatsloading--cold-expand-loading-showcase",
+      "title": "Web/Business/DmSidebarBotChatsLoading",
+      "name": "Cold Expand Loading Showcase",
+      "source": "src/storybook/stories/business/dm-sidebar-bot-chats-loading.stories.tsx"
     },
     {
       "id": "web-business-empty-states--shared-primitive",
