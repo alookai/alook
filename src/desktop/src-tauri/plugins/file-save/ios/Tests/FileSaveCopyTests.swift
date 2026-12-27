@@ -51,4 +51,24 @@ final class FileSaveCopyTests: XCTestCase {
       XCTAssertThrowsError(try FileSaveCopy.write(source: source, destination: root.appendingPathComponent("missing/target"), bytes: 0, sha256: hash(Data())) { false })
     }
   }
+  func testTransferRulesValidateActionsPhotoMimesShareItemsAndPngHeader() throws {
+    XCTAssertEqual(try FileSaveTransferRules.normalizeAction(nil), "share_out")
+    XCTAssertEqual(try FileSaveTransferRules.normalizeAction("save_to_files"), "save_to_files")
+    XCTAssertEqual(try FileSaveTransferRules.normalizeAction("save_to_photos"), "save_to_photos")
+    XCTAssertThrowsError(try FileSaveTransferRules.normalizeAction("unknown"))
+
+    XCTAssertEqual(try FileSaveTransferRules.isVideoPhotoMime("image/png"), false)
+    XCTAssertEqual(try FileSaveTransferRules.isVideoPhotoMime("video/mp4"), true)
+    XCTAssertThrowsError(try FileSaveTransferRules.isVideoPhotoMime("application/pdf"))
+
+    let items = try FileSaveTransferRules.buildShareItems(text: "Hello", url: "https://alook.ai")
+    XCTAssertEqual(items.count, 2)
+    XCTAssertThrowsError(try FileSaveTransferRules.buildShareItems(text: "   ", url: nil))
+    XCTAssertThrowsError(try FileSaveTransferRules.buildShareItems(text: nil, url: "javascript:alert(1)"))
+
+    let png = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 1])
+    try FileSaveTransferRules.validatePngData(png, expectedBytes: UInt64(png.count), sha256: hash(png))
+    let badPng = Data("not-png".utf8)
+    XCTAssertThrowsError(try FileSaveTransferRules.validatePngData(badPng, expectedBytes: 7, sha256: hash(badPng)))
+  }
 }

@@ -2474,6 +2474,18 @@ describe("Desktop image clipboard", () => {
         remote: { urls: ["http://localhost:3000"] },
         permissions: ["allow-file-save-begin", "allow-file-save-write-chunk", "allow-file-save-commit", "allow-file-save-cancel"],
       }),
+      expect.objectContaining({
+        identifier: "mobile-transfer-dev",
+        local: true,
+        windows: ["main"],
+        platforms: ["android", "iOS"],
+        remote: { urls: ["http://localhost:3000"] },
+        permissions: [
+          "allow-mobile-transfer-capabilities",
+          "allow-file-save-commit-action",
+          "allow-mobile-share-out-text",
+        ],
+      }),
     ])
   })
 })

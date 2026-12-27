@@ -154,6 +154,29 @@
             "allow-file-save-commit",
             "allow-file-save-cancel"
           ]
+        },
+        {
+          "$schema": "../gen/schemas/desktop-schema.json",
+          "identifier": "mobile-transfer-dev",
+          "description": "Unified native mobile copy, save, and share-out for the trusted development WebView",
+          "windows": [
+            "main"
+          ],
+          "platforms": [
+            "android",
+            "iOS"
+          ],
+          "local": true,
+          "remote": {
+            "urls": [
+              "http://localhost:3000"
+            ]
+          },
+          "permissions": [
+            "allow-mobile-transfer-capabilities",
+            "allow-file-save-commit-action",
+            "allow-mobile-share-out-text"
+          ]
         }
       ]
     },

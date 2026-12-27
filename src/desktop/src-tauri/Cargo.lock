@@ -75,7 +75,6 @@ dependencies = [
  "tauri-plugin-file-save",
  "tauri-plugin-log",
  "tauri-plugin-mobile-push",
- "tauri-plugin-mobile-share-image",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
