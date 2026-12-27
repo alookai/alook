@@ -862,6 +862,9 @@ jobs:
       RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          fetch-tags: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
@@ -926,6 +929,48 @@ jobs:
             --plan "$CI_EXECUTION_PLAN_FILE" \
             --report coverage/coverage-final.json \
             --output "$RUNNER_TEMP/coverage-target-manifest.json"
+      - name: Enforce changed patch coverage
+        if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.scope.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DISPATCH_MODE" == "characterization" ]]; then
+            echo "Skipping blocking patch coverage gate in characterization diagnostic mode."
+            exit 0
+          fi
+          if [[ -z "$BASE_SHA" || -z "$HEAD_SHA" ]]; then
+            echo "Missing base_sha or head_sha for patch coverage gate." >&2
+            exit 1
+          fi
+          if [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group" ]]; then
+              echo "Invalid all-zero base_sha for $EVENT_NAME patch coverage gate." >&2
+              exit 1
+            fi
+            echo "Skipping patch coverage diff for initial push with all-zero base_sha."
+            exit 0
+          fi
+          if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+            git fetch --no-tags --depth=50 origin "$BASE_SHA" "$HEAD_SHA" || git fetch --no-tags --depth=50 origin "$BASE_SHA"
+            if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+              if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
+                git fetch --no-tags --unshallow origin
+              else
+                git fetch --no-tags origin "$BASE_SHA"
+              fi
+            fi
+          fi
+          node scripts/ci/runners/report-changed-patch-coverage.mjs \
+            --base "$BASE_SHA" \
+            --head HEAD \
+            --report coverage/coverage-final.json \
+            --min-pct 95 \
+            --output "$RUNNER_TEMP/patch-coverage-report.json" \
+            --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload unit execution evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -2000,6 +2000,9 @@ describe("Turbo CI execution", () => {
     expect(linux).toContain("--output-blobs-dir .vitest-reports")
     expect(linux).toContain("if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}")
     expect(linux).toContain("verify-coverage-plan.mjs")
+    expect(linux).toContain("report-changed-patch-coverage.mjs")
+    expect(linux).toContain("--min-pct 95")
+    expect(linux).toContain("fetch-depth: 2")
     expect(linux).toContain("coverage/coverage-final.json")
     const upload = linux.match(/      - name: Upload unit execution evidence\n[\s\S]*?(?=\n      - name:|$)/)?.[0] || ""
     const reports = upload.match(/          path: \|\n((?:            [^\n]+\n)+)/)?.[1]
@@ -2037,8 +2040,23 @@ describe("Turbo CI execution", () => {
     expect(linux.match(/codecov\/codecov-action/g)).toHaveLength(1)
     expect(linux).toContain("files: ./coverage/coverage-final.json")
     expect(linux).toContain("fail_ci_if_error: true")
-    const phases = ["Download unit shard artifacts", "Merge unit shard receipts and coverage", "Verify selected coverage", "Upload unit execution evidence", "Upload coverage"].map(phase => linux.indexOf("- name: " + phase))
+    const phases = [
+      "Download unit shard artifacts",
+      "Merge unit shard receipts and coverage",
+      "Verify selected coverage",
+      "Enforce changed patch coverage",
+      "Upload unit execution evidence",
+      "Upload coverage",
+    ].map(phase => linux.indexOf("- name: " + phase))
     expect(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1]!))).toBe(true)
+    const patchStep = linux.match(
+      /      - name: Enforce changed patch coverage\n[\s\S]*?(?=\n      - name:|$)/,
+    )?.[0] || ""
+    expect(patchStep).toContain("if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}")
+    expect(patchStep).toContain('DISPATCH_MODE" == "characterization"')
+    expect(patchStep).toContain('EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group"')
+    expect(patchStep).toContain("node scripts/ci/runners/report-changed-patch-coverage.mjs")
+    expect(patchStep).toContain("--min-pct 95")
     expect(ciWorkflow).not.toMatch(/^  coverage:/m)
     expect(rootPackageJson.scripts).not.toHaveProperty("coverage:workers")
   })

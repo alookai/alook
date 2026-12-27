@@ -1205,10 +1205,14 @@ describe("coverage name-status contract", () => {
       "src/web/vitest.runtime.config.mts",
       "src/web/vitest.workspace.config.mts",
       "src/web/src/components/community/bots/bot-list-types.ts",
+      "src/web/src/test/community-link-mock.tsx",
     ]) {
       expect(coveragePlan(path).coverage.required_changed_files).toEqual([])
     }
 
+    expect(
+      coveragePlan("src/web/src/components/community/bots/bot-card-view.tsx").coverage.required_changed_files,
+    ).toEqual(["src/web/src/components/community/bots/bot-card-view.tsx"])
     expect(coveragePlan("scripts/ci/runners/changed-scopes.mjs").coverage.required_changed_files)
       .toEqual(["scripts/ci/runners/changed-scopes.mjs"])
   })
