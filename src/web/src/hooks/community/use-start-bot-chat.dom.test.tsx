@@ -64,7 +64,16 @@ describe("useStartBotChat cache-first DM resolution", () => {
     owner.client.setQueryData(communityKeys.dms(), { ids: ["dm-bot-cached"] })
 
     const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+      createElement(
+        CommunityTestProvider,
+        {
+          client: owner.client,
+          registry: owner.registry,
+          userId: "viewer",
+          retainOwner: true,
+        },
+        children,
+      )
     const view = renderHook(() => useStartBotChat(useCommunityViewSource("bot-chat")), { wrapper })
 
     await act(async () => {
@@ -102,7 +111,16 @@ describe("useStartBotChat cache-first DM resolution", () => {
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-bot-hidden" } })
 
     const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+      createElement(
+        CommunityTestProvider,
+        {
+          client: owner.client,
+          registry: owner.registry,
+          userId: "viewer",
+          retainOwner: true,
+        },
+        children,
+      )
     const view = renderHook(() => useStartBotChat(useCommunityViewSource("bot-chat")), { wrapper })
 
     await act(async () => {
@@ -140,7 +158,16 @@ describe("useStartBotChat cache-first DM resolution", () => {
     clearComposerDraft(scope)
 
     const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+      createElement(
+        CommunityTestProvider,
+        {
+          client: owner.client,
+          registry: owner.registry,
+          userId: "viewer",
+          retainOwner: true,
+        },
+        children,
+      )
     const view = renderHook(() => useStartBotChat(useCommunityViewSource("schedule-ask-bot")), { wrapper })
 
     const prompt = "Help me set up a recurring schedule."
