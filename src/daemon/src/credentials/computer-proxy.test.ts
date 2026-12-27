@@ -258,5 +258,11 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
       expect.arrayContaining(["SECRET_KEY_NAME", "13812345678", "42", "ok", "TOP_LEVEL_SECRET", "DEEP_SECRET"]),
     );
     expect(sourceScan).not.toContain("iVBORw0KGgo=");
+    // Non-string screenshot.dataBase64 is NEVER skipped even when skipInlinedScreenshotData is true
+    const nonStrScan = collectComputerPiiTexts(
+      { screenshot: { dataBase64: { smuggled: "NON_STRING_SECRET" } } },
+      { skipInlinedScreenshotData: true },
+    );
+    expect(nonStrScan).toContain("NON_STRING_SECRET");
   });
 });

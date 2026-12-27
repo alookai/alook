@@ -11,8 +11,6 @@ import {
 import { createComputerDriver } from "./driver.js";
 import { resolveNativeAssetPath } from "./host-process.js";
 import {
-  COMPUTER_OPERATION_SCHEMAS,
-  describeComputerSchema,
   isComputerMutationOp,
   isKnownComputerOp,
 } from "./schema.js";
@@ -361,32 +359,13 @@ describe("ComputerDriver conformance", () => {
     await driver.dispose();
   });
 
-  it("describes static operation schemas and classifies read vs mutation ops exhaustively", () => {
-    const doc = describeComputerSchema();
-    expect(doc.version).toBe(2);
-    expect(doc.notes.some((n) => n.includes("captureId"))).toBe(true);
-    expect(doc.notes.some((n) => n.includes("AXScrollToVisible"))).toBe(true);
-    expect(doc.operations).toEqual(COMPUTER_OPERATION_SCHEMAS);
-    expect(doc.operations.map((entry) => entry.op)).toEqual([...COMPUTER_COMMAND_OPS]);
-
-    const clickSchema = describeComputerSchema("click");
-    expect(clickSchema.op).toBe("click");
-    expect(clickSchema.kind).toBe("mutation");
-    expect(clickSchema.params.elementToken).toContain("<snapshotId>:<index>");
-
+  it("classifies read vs mutation ops exhaustively and keeps native hints free of legacy CLI flags", () => {
     // Regression: zero stale CLI flags in native runtime hints across all 3 platforms
     for (const asset of ["macos/main.swift", "windows/runtime.ps1", "linux/runtime.py"]) {
       const src = readFileSync(resolveNativeAssetPath(asset), "utf8");
       expect(src, asset).not.toContain("--restore-window");
       expect(src, asset).not.toContain("--allow-system-shortcut");
-      expect(src, asset).toContain('restoreWindow');
-    }
-
-    expect(() => describeComputerSchema("bogusOp")).toThrow(ComputerError);
-    try {
-      describeComputerSchema("bogusOp");
-    } catch (err) {
-      expect(err).toMatchObject({ code: "unsupported_operation" });
+      expect(src, asset).toContain("restoreWindow");
     }
 
     const readOps = [
@@ -398,9 +377,6 @@ describe("ComputerDriver conformance", () => {
       "hover", "drag", "writeClipboard", "windowAction",
     ];
     expect([...readOps, ...mutationOps].sort()).toEqual([...COMPUTER_COMMAND_OPS].sort());
-    const obsSchema = describeComputerSchema("observe");
-    expect(obsSchema.params.noScreenshot).not.toContain("post-action");
-    expect(obsSchema.params.annotate).toContain("Set-of-Mark");
     for (const op of readOps) {
       expect(isKnownComputerOp(op)).toBe(true);
       expect(isComputerMutationOp(op)).toBe(false);
@@ -588,13 +564,6 @@ describe("ComputerDriver conformance", () => {
     await expect(driver.captureDisplay({ format: "gif" as "png" })).rejects.toMatchObject({ code: "invalid_argument" });
     const disp = await driver.execute({ op: "captureDisplay", params: { displayIndex: 0, format: "png", maxEdge: 1280 } });
     expect(disp).toMatchObject({ ok: true, displayIndex: 0, screenshot: { format: "png" } });
-
-    // Every op schema exposes a concise non-empty returns contract for zero-context agents.
-    const schemaDoc = describeComputerSchema();
-    expect(schemaDoc.operations.length).toBe(20);
-    for (const opSchema of schemaDoc.operations) {
-      expect(opSchema.returns.trim().length).toBeGreaterThan(0);
-    }
   });
 
   it("delegates live popup/menu coordinate containment to OS helper, validates coord pairs/launchApp control chars, and preserves post-action receipts on blocked screenshot", async () => {
@@ -627,14 +596,33 @@ describe("ComputerDriver conformance", () => {
     expect(provider.calls).toHaveLength(callsAfterObserve);
 
     // Coordinates extending outside main window bounds (e.g. same-PID dropdown/context menu) are forwarded to live OS-helper topmost-PID hit-test
-    await expect(driver.click({ app: "Notes", x: 250, y: 540, captureId: "cap-b1" })).resolves.toMatchObject({ action: "click" });
-    await expect(driver.hover({ app: "Notes", x: 250, y: 540, captureId: "cap-b1" })).resolves.toMatchObject({ action: "hover" });
-    await expect(driver.scroll({ app: "Notes", direction: "down", x: 499, y: 499, captureId: "cap-b1" })).resolves.toMatchObject({ action: "scroll" });
-    await expect(driver.drag({ app: "Notes", fromX: 120, fromY: 220, toX: 480, toY: 540, captureId: "cap-b1" })).resolves.toMatchObject({ action: "drag" });
+    await expect(
+      driver.click({ app: "Notes", x: 250, y: 540, captureId: "cap-b1", coordSpace: "screen" }),
+    ).resolves.toMatchObject({ action: "click" });
+    await expect(
+      driver.hover({ app: "Notes", x: 250, y: 540, captureId: "cap-b1", coordSpace: "screen" }),
+    ).resolves.toMatchObject({ action: "hover" });
+    await expect(
+      driver.scroll({ app: "Notes", direction: "down", x: 499, y: 499, captureId: "cap-b1", coordSpace: "screen" }),
+    ).resolves.toMatchObject({ action: "scroll" });
+    await expect(
+      driver.drag({ app: "Notes", fromX: 120, fromY: 220, toX: 480, toY: 540, captureId: "cap-b1", coordSpace: "screen" }),
+    ).resolves.toMatchObject({ action: "drag" });
+
+    // Out-of-bounds screenshot coordinates are rejected when coordSpace !== "screen"
+    await expect(driver.click({ app: "Notes", x: -5, y: 10, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(driver.click({ app: "Notes", x: 900, y: 10, captureId: "cap-b1" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
+    await expect(driver.click({ app: "Notes", x: 10, y: 10, coordSpace: "screenshot" })).rejects.toMatchObject({
+      code: "invalid_argument",
+    });
 
     // Post-action receipt is preserved cleanly when screenshot capture is blocked by an overlapping blocked window
     blockNextPostShot = true;
-    const receipt = await driver.click({ app: "Notes", x: 250, y: 300, captureId: "cap-b1" });
+    const receipt = await driver.click({ app: "Notes", x: 250, y: 250, captureId: "cap-b1" });
     expect(receipt).toMatchObject({
       action: "click",
       effect: "confirmed",
@@ -664,7 +652,7 @@ describe("ComputerDriver conformance", () => {
     });
     await expect(driver.execute({ op: "listWindows", params: { app: "" } })).rejects.toMatchObject({
       code: "invalid_argument",
-      hint: expect.stringContaining('{"app":"Notes"}'),
+      hint: expect.stringContaining("alook computer schema"),
     });
     await expect(driver.execute({ op: "captureDisplay", params: { displayIndex: -1 } })).rejects.toMatchObject({
       code: "invalid_argument",
@@ -672,7 +660,7 @@ describe("ComputerDriver conformance", () => {
     });
   });
 
-  it("rejects macOS-only axAction on Windows/Linux with unsupported_capability and aborts wait() cleanly via AbortSignal", async () => {
+  it("rejects macOS-only axAction on Windows/Linux, invalidates capture geometry on windowAction, evicts >16 displayCaptures, and cancels queued ops on AbortSignal", async () => {
     for (const platform of ["windows", "linux"] as const) {
       const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform }));
       await expect(
@@ -680,15 +668,80 @@ describe("ComputerDriver conformance", () => {
       ).rejects.toMatchObject({ code: "unsupported_capability" });
     }
 
-    const macDriver = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+    const macProvider = createFakeComputerProvider({ platform: "macos" });
+    const macDriver = createComputerDriverWithProvider(macProvider);
+
+    // windowAction with noScreenshot invalidates stale captureId so post-move clicks cannot hit old geometry
+    await macDriver.observe({ app: "Notes" });
+    await macDriver.windowAction({ app: "Notes", action: "move", x: 300, y: 300, noScreenshot: true });
+    await expect(
+      macDriver.click({ app: "Notes", x: 10, y: 10, captureId: "cap-1" }),
+    ).rejects.toMatchObject({ code: "window_stale" });
+
+    // displayCaptures LRU evicts entries beyond MAX_DISPLAY_CAPTURES (16)
+    let capSeq = 0;
+    const lruProvider = createFakeComputerProvider({
+      platform: "macos",
+      onCaptureDisplay: () => {
+        capSeq += 1;
+        return {
+          ok: true,
+          displays: [{ index: 0, id: "main", x: 0, y: 0, width: 1000, height: 800, scale: 2, isPrimary: true }],
+          displayIndex: 0,
+          screenshot: { captureId: `disp-${capSeq}`, path: "/tmp/d.png", format: "png", width: 500, height: 400, scale: 0.5 },
+        };
+      },
+    });
+    const lruDriver = createComputerDriverWithProvider(lruProvider);
+    for (let i = 0; i < 18; i += 1) await lruDriver.captureDisplay();
+    await expect(lruDriver.click({ app: "Notes", x: 10, y: 10, captureId: "disp-1" })).rejects.toMatchObject({
+      code: "window_stale",
+    });
+    await expect(lruDriver.click({ app: "Notes", x: 10, y: 10, captureId: "disp-18" })).resolves.toMatchObject({
+      action: "click",
+    });
+
+    // Pre-aborted signal fails closed before queueing
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      macDriver.execute({ op: "listApps" }, { signal: preAborted.signal }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    // Queued mutation behind slow wait is skipped without firing when signal aborts
+    const callsBefore = macProvider.calls.filter((c) => c.method === "action").length;
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 50);
-    const t0 = Date.now();
-    await expect(
-      macDriver.wait({ app: "Notes", text: "NEVER_APPEARS", timeoutMs: 30_000, pollIntervalMs: 5_000, signal: ac.signal }),
-    ).rejects.toMatchObject({ code: "action_timeout" });
-    expect(Date.now() - t0).toBeLessThan(1_000);
-    // Queue is immediately unblocked after wait abort
-    await expect(macDriver.listApps()).resolves.toBeInstanceOf(Array);
+    const waitP = macDriver.execute(
+      { op: "wait", params: { app: "Notes", text: "NEVER_APPEARS", timeoutMs: 30_000, pollIntervalMs: 5_000 } },
+      { signal: ac.signal },
+    );
+    const queuedClickP = macDriver.execute(
+      { op: "click", params: { app: "Notes", elementIndex: 1 } },
+      { signal: ac.signal },
+    );
+    await expect(waitP).rejects.toMatchObject({ code: "action_timeout" });
+    await expect(queuedClickP).rejects.toMatchObject({ code: "action_timeout" });
+    expect(macProvider.calls.filter((c) => c.method === "action").length).toBe(callsBefore);
+
+    // wait() with AbortSignal resolves normally when condition matches on second poll (exercises sleep cleanup)
+    let polls = 0;
+    const pollDriver = createComputerDriverWithProvider(
+      createFakeComputerProvider({
+        platform: "macos",
+        snapshots: {
+          notes: () => {
+            polls += 1;
+            return makeSnapshot(`p-${polls}`, polls >= 2 ? '0 Window "Notes"\n\t1 StaticText "READY"' : '0 Window "Notes"');
+          },
+        },
+      }),
+    );
+    const liveAc = new AbortController();
+    const waited = await pollDriver.execute(
+      { op: "wait", params: { app: "Notes", text: "READY", timeoutMs: 2_000, pollIntervalMs: 10 } },
+      { signal: liveAc.signal },
+    );
+    expect(waited.matched).toBe(true);
   });
 });

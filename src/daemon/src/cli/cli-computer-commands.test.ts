@@ -598,14 +598,26 @@ setTimeout(() => {
       params: { path: "~/remote.png", saveTo: "~/keep-tilde.png" },
     });
 
-    // Remote `run` uses 35s timeout while remote `pull`/`push` retain the 105s binary transfer timeout
+    // Remote `run` uses 35s timeout while remote `pull`/`push` retain the 105s binary transfer timeout,
+    // and valid --timeout flag forwards integer timeoutMs cleanly
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     try {
-      await runCli(["computer", "run", "--machine", "cm_B", "--code", "return 1;"]);
+      await runCli(["computer", "run", "--machine", "cm_B", "--timeout", "5000", "--code", "return 1;"]);
       await runCli(["computer", "pull", "~/remote.bin", "./local.bin", "--machine", "cm_B"]);
       expect(timeoutSpy.mock.calls.map((c) => c[0])).toEqual([35_000, 105_000]);
+      expect(seenBodies[3]).toEqual({ op: "run", params: { code: "return 1;", timeoutMs: 5000 } });
     } finally {
       timeoutSpy.mockRestore();
     }
+
+    // Invalid UTF-8 piped to `computer run --stdin` says JavaScript (not JSON)
+    const badStdin: CliInputStream = {
+      isTTY: false,
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from([0xff, 0xfe, 0x00]);
+      },
+    };
+    const badRes = await runCli(["computer", "run", "--stdin"], badStdin);
+    expect(badRes.stdout).toContain("valid UTF-8 JavaScript");
   });
 });

@@ -167,7 +167,8 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     "",
     "Notes:",
     "  Run `alook computer schema` once to get the complete TypeScript `.d.ts` declaration for `c`.",
-    "  Scripts execute as an async IIFE on the target daemon (1 E2EE RTT for remote `--machine <cm_id>`), with `c.find`/`c.findAll`/`c.sleep` built in.",
+    "  Scripts execute as an async IIFE on the target daemon (1 E2EE RTT for remote `--machine`),",
+    "  with `c.find`/`c.findAll`/`c.sleep` built in.",
     "  Passing `captureId` with `x`/`y` automatically maps screenshot pixels to OS screen coordinates.",
     "  Errors include `details.trace` (showing committed/unproven steps) and `details.latestSnapshot` for one-turn recovery.",
   ].join("\n"));
@@ -176,7 +177,7 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     .option("--raw", "print raw `.d.ts` text instead of a JSON envelope")
     .action(async function (this: Command) {
       const opts = this.opts() as { raw?: boolean };
-      const { describeComputerCodeActSchema } = await import("../credentials/computer-script-runner.js");
+      const { describeComputerCodeActSchema } = await import("../credentials/computer-codeact-schema.js");
       const doc = describeComputerCodeActSchema();
       if (opts.raw) {
         process.stdout.write(`${doc.dts}\n`);
@@ -192,9 +193,17 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
     .option("--stdin", "read JavaScript code from piped stdin (mutually exclusive with --code)")
     .addHelpText("after", [
       "",
+      "Notes:",
+      "  Code runs inside an async IIFE (top-level `await` supported, optional `return`);",
+      "  limits: 60 ops, 256 KiB result, 2 screenshots per run. Run `alook computer schema` for `c`.",
+      "",
       "Examples:",
-      "  alook computer run --code \"return await c.listApps()\"",
-      "  alook computer run --machine cm_1234 --stdin <<'EOF'\n  const info = await c.hostInfo();\n  const ls = await c.listDir('~');\n  return { host: info.hostname, count: ls.entries.length };\n  EOF",
+      '  alook computer run --code "return await c.listApps()"',
+      "  alook computer run --machine cm_1234 --stdin <<'EOF'",
+      "  const info = await c.hostInfo();",
+      "  const ls = await c.listDir('~');",
+      "  return { host: info.hostname, count: ls.entries.length };",
+      "  EOF",
     ].join("\n"))
     .action(async function (this: Command) {
       const opts = this.opts() as { machine?: string; timeout?: string; code?: string; stdin?: boolean };
@@ -206,13 +215,20 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
       const timeoutMs = parseTimeoutOption(opts.timeout);
       let code: string | undefined;
       if (useStdin) {
-        code = await readLiteralInput({
-          command: "computer run",
-          stdinSelected: true,
-          stdin,
-          maxBytes: COMPUTER_STDIN_MAX_BYTES,
-          strictUtf8: true,
-        });
+        try {
+          code = await readLiteralInput({
+            command: "computer run",
+            stdinSelected: true,
+            stdin,
+            maxBytes: COMPUTER_STDIN_MAX_BYTES,
+            strictUtf8: true,
+          });
+        } catch (err) {
+          if (err instanceof CliError && err.message.includes("valid UTF-8 JSON")) {
+            throw new CliError("computer run: --stdin must be valid UTF-8 JavaScript");
+          }
+          throw err;
+        }
       } else if (hasCode) {
         code = String(opts.code);
       }

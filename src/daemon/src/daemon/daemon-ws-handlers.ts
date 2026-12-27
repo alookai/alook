@@ -248,8 +248,19 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
   };
 
-  deps.stopSignal.addEventListener("abort", () => clearImTriggerRetry(), { once: true });
-  channel.onClose?.(() => clearImTriggerRetry());
+  let tunnelAbort = new AbortController();
+  const abortRemoteTunnels = () => {
+    tunnelAbort.abort();
+    tunnelAbort = new AbortController();
+  };
+  deps.stopSignal.addEventListener("abort", () => {
+    clearImTriggerRetry();
+    tunnelAbort.abort();
+  }, { once: true });
+  channel.onClose?.(() => {
+    clearImTriggerRetry();
+    abortRemoteTunnels();
+  });
   const resolvePinStore = (): PeerKeyPinStore | undefined => deps.peerKeyPinStore;
   const resolveReplayGuard = (): TunnelReplayGuard | undefined => deps.replayGuard;
   const remoteComputerController = deps.computerController ?? createLazyComputerDriverController();
@@ -266,6 +277,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       return WS_CONTROL_COMMAND_CONSUMED;
     }
     if (command.type !== "machine:tunnel_req") return;
+    const reqSignal = deps.stopSignal.aborted ? deps.stopSignal : tunnelAbort.signal;
     void handleRemoteComputerTunnelReq(command, {
       selfMachineId,
       e2eeKey,
@@ -279,6 +291,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       ...(botSync.isAllowedPeerMachine
         ? { isAllowedPeerMachine: (machineId: string) => botSync.isAllowedPeerMachine!(machineId) }
         : {}),
+      signal: reqSignal,
       logWarn: (msg, fields) => log.warn(msg, fields),
     }).then(
       (res) => channel.reportMachineTunnelRes(res),

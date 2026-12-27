@@ -135,7 +135,7 @@ export type ComputerDriverFactory = () => ComputerDriver | Promise<ComputerDrive
 export interface ComputerStepPayload { op: string; params?: unknown }
 
 export interface ComputerProxyController {
-  execute(actorKey: string, command: ComputerStepPayload): Promise<unknown>;
+  execute(actorKey: string, command: ComputerStepPayload, options?: { signal?: AbortSignal }): Promise<unknown>;
   dispose(): Promise<void>;
   isInitialized(): boolean;
 }
@@ -186,7 +186,7 @@ export function createLazyComputerDriverController(
 
   return {
     isInitialized: () => actors.size > 0,
-    execute: async (actorKey, command) => (await getDriver(actorKey)).execute(command),
+    execute: async (actorKey, command, options) => (await getDriver(actorKey)).execute(command, options),
     dispose: async () => {
       disposed = true;
       const entries = [...actors.values()];
@@ -294,7 +294,17 @@ export async function executeComputerPayload(
   const finish = (result: ComputerHttpResult): ComputerHttpResult => {
     const code = result.status >= 400 && typeof result.body.code === "string" ? result.body.code : undefined;
     const isTimeout = code === "action_timeout" || code === "wait_timeout" || result.status === 408;
-    try { opts.onOpTelemetry?.({ kind: "operation", name: "daemon.computer_exec", surface: opLabel, target: "local_proxy", outcome: result.status < 400 ? "ok" : isTimeout ? "timeout" : "error", ...(code ? { errorCode: code } : {}), durationMs: Math.max(0, Date.now() - startedAt) }); } catch {}
+    try {
+      opts.onOpTelemetry?.({
+        kind: "operation",
+        name: "daemon.computer_exec",
+        surface: opLabel,
+        target: "local_proxy",
+        outcome: result.status < 400 ? "ok" : isTimeout ? "timeout" : "error",
+        ...(code ? { errorCode: code } : {}),
+        durationMs: Math.max(0, Date.now() - startedAt),
+      });
+    } catch {}
     return result;
   };
 
@@ -596,12 +606,27 @@ export async function handleLocalComputerRoute(
       }
     }
 
-    const out = await deps.remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
-      kind: "computer",
-      payload: forwardPayload,
-      allowMutations,
-      ...(screenshotTransfer ? { screenshotTransfer } : {}),
-    });
+    const remoteAbort = new AbortController();
+    const onRemoteClose = () => {
+      if (!res.writableEnded) remoteAbort.abort();
+    };
+    res.once("close", onRemoteClose);
+    let out: { status: number; body: unknown };
+    try {
+      out = await deps.remoteTunnel.sendTunnelRpc(
+        remoteMachineId,
+        reg,
+        {
+          kind: "computer",
+          payload: forwardPayload,
+          allowMutations,
+          ...(screenshotTransfer ? { screenshotTransfer } : {}),
+        },
+        remoteAbort.signal,
+      );
+    } finally {
+      res.off("close", onRemoteClose);
+    }
     if (res.destroyed || res.writableEnded) {
       if (screenshotDownload && deps.serverBaseUrl) {
         void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
@@ -630,14 +655,27 @@ export async function handleLocalComputerRoute(
     if (out.status === 200) {
       try {
         await materializeRemoteScreenshotsAsync(out.body, {
+          ...(deps.piiProxy
+            ? {
+                scanBytes: async (bytes, filename) => {
+                  await scanAttachmentForPii(deps.piiProxy!, reg.agentId, { bytes, filename });
+                },
+              }
+            : {}),
           ...(screenshotDownload && deps.serverBaseUrl
             ? {
                 downloadOverflow: async (meta) => {
-                  if (meta.transferId !== screenshotDownload!.transferId) throw transferError("verification_failed", "Unexpected screenshot transfer ID.");
+                  if (meta.transferId !== screenshotDownload!.transferId) {
+                    throw transferError("verification_failed", "Unexpected screenshot transfer ID.");
+                  }
                   return downloadAndOpenBlob(
                     deps.serverBaseUrl!,
                     screenshotDownload!,
-                    { bytes: meta.bytes, sha256: meta.sha256, maxCipherBytes: screenshotDownload!.maxBytes + REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES },
+                    {
+                      bytes: meta.bytes,
+                      sha256: meta.sha256,
+                      maxCipherBytes: screenshotDownload!.maxBytes + REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
+                    },
                     deps.fetchBlob,
                   );
                 },
@@ -646,9 +684,24 @@ export async function handleLocalComputerRoute(
         });
       } catch (err) {
         if (screenshotDownload && deps.serverBaseUrl) {
-          void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
+          void deleteTransferBlobBestEffort(
+            deps.serverBaseUrl,
+            screenshotDownload.transferId,
+            screenshotDownload.downloadToken,
+            deps.fetchBlob,
+          );
         }
-        return fail(500, "screenshot_failed", `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`);
+        if (err instanceof PiiError) {
+          logPiiFailure(err, { botId: reg.agentId, route: "local.computer.remote_screenshot", log: deps.log });
+          deps.onPiiError?.(err);
+          writePiiError(res, err);
+          return;
+        }
+        return fail(
+          500,
+          "screenshot_failed",
+          `Failed to save remote screenshot locally (${err instanceof Error ? err.message : "disk error"}).`,
+        );
       }
     } else if (screenshotDownload && deps.serverBaseUrl) {
       void deleteTransferBlobBestEffort(deps.serverBaseUrl, screenshotDownload.transferId, screenshotDownload.downloadToken, deps.fetchBlob);
@@ -694,6 +747,7 @@ export async function handleRemoteComputerTunnelReq(
     hasLocalBot: (agentId: string) => boolean;
     isAllowedRemoteBot?: (agentId: string) => boolean | Promise<boolean>;
     isAllowedPeerMachine?: (machineId: string) => boolean | Promise<boolean>;
+    signal?: AbortSignal;
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
@@ -832,6 +886,7 @@ export async function handleRemoteComputerTunnelReq(
         allowMutations: inner.allowMutations === true,
         isRemote: true,
         controller: deps.computerController,
+        signal: deps.signal,
       });
       if (deps.piiProxy) {
         const texts = collectComputerPiiTexts(out.body);
@@ -845,17 +900,28 @@ export async function handleRemoteComputerTunnelReq(
       }
       const overflowSpec = deps.serverBaseUrl ? parseBlobSpec(inner.screenshotTransfer, "upload") : null;
       const verifiedHashes = isPlainObject(out.body) ? getVerifiedScreenshotHashes(out.body.success) : undefined;
-      await inlineRemoteScreenshots(
-        out.body,
-        out.status === 200,
-        overflowSpec
-          ? {
-              maxBytes: overflowSpec.maxBytes,
-              upload: (bytes) => sealAndUploadBlob(deps.serverBaseUrl!, overflowSpec, bytes, deps.fetchBlob),
-            }
-          : undefined,
-        verifiedHashes,
-      );
+      try {
+        await inlineRemoteScreenshots(
+          out.body,
+          out.status === 200,
+          overflowSpec
+            ? {
+                maxBytes: overflowSpec.maxBytes,
+                upload: (bytes) => sealAndUploadBlob(deps.serverBaseUrl!, overflowSpec, bytes, deps.fetchBlob),
+              }
+            : undefined,
+          verifiedHashes,
+          deps.piiProxy
+            ? async (bytes, filename) => {
+                for (const subjectId of piiSubjects) {
+                  await scanAttachmentForPii(deps.piiProxy!, subjectId, { bytes, filename });
+                }
+              }
+            : undefined,
+        );
+      } catch (err) {
+        return errorToHttpResult(err);
+      }
       return out;
     },
   });

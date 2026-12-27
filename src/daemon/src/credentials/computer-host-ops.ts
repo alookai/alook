@@ -372,6 +372,9 @@ export async function executeHostComputerOp(
   rawParams?: unknown,
   opts?: { signal?: AbortSignal },
 ): Promise<unknown> {
+  if (opts?.signal?.aborted) {
+    throw hostOpError("action_timeout", `${op}: aborted before execution.`);
+  }
   try {
     const params = requireParamsObject(op, rawParams);
     switch (op) {
@@ -438,19 +441,28 @@ export function collectComputerPiiTexts(
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const [key, entry] = entries[i]!;
       if (key.length > 0) out.push(key);
-      if (skipShotData && current.insideScreenshot && key === "dataBase64") continue;
+      if (skipShotData && current.insideScreenshot && key === "dataBase64" && typeof entry === "string") continue;
       stack.push({ node: entry, insideScreenshot: key === "screenshot" && isPlainObject(entry) });
     }
   }
   return out;
 }
 
-function visitScreenshotObjects(value: unknown, visit: (shot: Record<string, unknown>) => void): void {
+export function visitScreenshotObjects(
+  value: unknown,
+  visit: (shot: Record<string, unknown>) => void,
+  opts?: { maxDepth?: number; onDepthExceeded?: () => void },
+): void {
+  const maxDepth = opts?.maxDepth ?? 28;
   const seen = new Set<object>();
   const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
   while (stack.length > 0) {
     const { node, depth } = stack.pop()!;
-    if (depth > 28 || !node || typeof node !== "object") continue;
+    if (depth > maxDepth) {
+      opts?.onDepthExceeded?.();
+      continue;
+    }
+    if (!node || typeof node !== "object") continue;
     if (seen.has(node)) continue;
     seen.add(node);
     if (Array.isArray(node)) {
@@ -477,11 +489,51 @@ export type RemoteScreenshotOverflowDownloader = (
   meta: { transferId: string; bytes: number; sha256: string },
 ) => Promise<Buffer>;
 
+export interface VerifiedScreenshotDigest {
+  readonly sha256: string;
+  readonly size: number;
+}
+
+export type VerifiedScreenshotReadResult =
+  | { ok: true; bytes: Buffer; sha256: string; size: number }
+  | { ok: false; reason: "unreadable" | "too_large" | "modified" };
+
+export async function readVerifiedScreenshotFile(
+  filePath: string,
+  opts: { maxBytes: number; expected?: VerifiedScreenshotDigest },
+): Promise<VerifiedScreenshotReadResult> {
+  let fh: fs.promises.FileHandle | undefined;
+  try {
+    const lstat = await fs.promises.lstat(filePath);
+    if (!lstat.isFile() || lstat.isSymbolicLink()) return { ok: false, reason: "unreadable" };
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    fh = await fs.promises.open(filePath, openFlags);
+    const st = await fh.stat();
+    if (!st.isFile()) return { ok: false, reason: "unreadable" };
+    if (opts.expected && st.size !== opts.expected.size) return { ok: false, reason: "modified" };
+    if (st.size > opts.maxBytes) return { ok: false, reason: "too_large" };
+    const bytes = await fh.readFile();
+    if (bytes.byteLength > opts.maxBytes) return { ok: false, reason: "too_large" };
+    const digest = sha256Hex(bytes);
+    if (opts.expected && (bytes.byteLength !== opts.expected.size || digest !== opts.expected.sha256)) {
+      return { ok: false, reason: "modified" };
+    }
+    return { ok: true, bytes, sha256: digest, size: bytes.byteLength };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
+export type ScreenshotBytesPiiScanner = (bytes: Buffer, filename: string) => Promise<void>;
+
 export async function inlineRemoteScreenshots(
   value: unknown,
   allowInline = true,
   overflow?: { maxBytes: number; upload: RemoteScreenshotOverflowUploader },
-  expectedHashes?: ReadonlyMap<string, string>,
+  expectedHashes?: ReadonlyMap<string, VerifiedScreenshotDigest>,
+  scanBytes?: ScreenshotBytesPiiScanner,
 ): Promise<void> {
   const shots: Record<string, unknown>[] = [];
   visitScreenshotObjects(value, (shot) => shots.push(shot));
@@ -494,39 +546,44 @@ export async function inlineRemoteScreenshots(
     const targetPath = shot.path;
     delete shot.path;
     if (!allowInline) continue;
-    const expectedSha = expectedHashes ? expectedHashes.get(targetPath) : undefined;
-    if (expectedHashes && !expectedSha) {
+    const expected = expectedHashes ? expectedHashes.get(targetPath) : undefined;
+    if (expectedHashes && !expected) {
       shot.hint = "Screenshot file was not produced by the computer driver and was omitted.";
       continue;
     }
-    try {
-      const st = await fs.promises.lstat(targetPath);
-      if (!st.isFile() || st.isSymbolicLink()) continue;
-      const maxReadable = overflow && !overflowUsed ? Math.max(INLINE_SCREENSHOT_MAX_BYTES, overflow.maxBytes) : INLINE_SCREENSHOT_MAX_BYTES;
-      if (st.size > maxReadable || (st.size > INLINE_SCREENSHOT_MAX_BYTES && (!overflow || overflowUsed))) {
-        shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
-        continue;
-      }
-      const bytes = await fs.promises.readFile(targetPath);
-      if (expectedSha && sha256Hex(bytes) !== expectedSha) {
+    const maxReadable = overflow && !overflowUsed
+      ? Math.max(INLINE_SCREENSHOT_MAX_BYTES, overflow.maxBytes)
+      : INLINE_SCREENSHOT_MAX_BYTES;
+    const readRes = await readVerifiedScreenshotFile(targetPath, { maxBytes: maxReadable, expected });
+    if (!readRes.ok) {
+      if (readRes.reason === "modified") {
         shot.hint = "Screenshot file was modified after capture and was omitted.";
-        continue;
-      }
-      if (bytes.byteLength <= INLINE_SCREENSHOT_MAX_BYTES && usedBytes + bytes.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
-        usedBytes += bytes.byteLength;
-        shot.dataBase64 = bytes.toString("base64");
-      } else if (overflow && !overflowUsed && bytes.byteLength > 0 && bytes.byteLength <= overflow.maxBytes) {
-        overflowUsed = true;
-        try {
-          shot.transferBlob = await overflow.upload(bytes);
-        } catch {
-          shot.hint = 'Screenshot exceeded 320 KiB inline limit and ephemeral upload failed; retry with format: "jpeg" or a smaller maxEdge.';
-        }
-      } else {
+      } else if (readRes.reason === "too_large") {
         shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
       }
-    } catch {
-      // Unreadable screenshot file — path already stripped.
+      continue;
+    }
+    const bytes = readRes.bytes;
+    if (bytes.byteLength > INLINE_SCREENSHOT_MAX_BYTES && (!overflow || overflowUsed)) {
+      shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
+      continue;
+    }
+    if (scanBytes) {
+      const ext = shot.format === "jpeg" ? "jpg" : "png";
+      await scanBytes(bytes, `screenshot.${ext}`);
+    }
+    if (bytes.byteLength <= INLINE_SCREENSHOT_MAX_BYTES && usedBytes + bytes.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
+      usedBytes += bytes.byteLength;
+      shot.dataBase64 = bytes.toString("base64");
+    } else if (overflow && !overflowUsed && bytes.byteLength > 0 && bytes.byteLength <= overflow.maxBytes) {
+      overflowUsed = true;
+      try {
+        shot.transferBlob = await overflow.upload(bytes);
+      } catch {
+        shot.hint = 'Screenshot exceeded 320 KiB inline limit and ephemeral upload failed; retry with format: "jpeg" or a smaller maxEdge.';
+      }
+    } else {
+      shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
     }
   }
 }
@@ -577,6 +634,7 @@ export async function materializeRemoteScreenshotsAsync(
   opts?: {
     tempDir?: string;
     downloadOverflow?: RemoteScreenshotOverflowDownloader;
+    scanBytes?: ScreenshotBytesPiiScanner;
   },
 ): Promise<void> {
   const tempDir = opts?.tempDir ?? path.join(os.homedir(), ".alook", "cache", "remote-computer");
@@ -586,23 +644,36 @@ export async function materializeRemoteScreenshotsAsync(
   let usedInlineBytes = 0;
   for (const shot of shots) {
     let buf: Buffer | null = null;
-    if (typeof shot.dataBase64 === "string" && shot.dataBase64) {
-      const rawBase64 = shot.dataBase64;
-      delete shot.dataBase64;
+    const rawBase64 = shot.dataBase64;
+    const rawBlob = shot.transferBlob;
+    delete shot.dataBase64;
+    delete shot.transferBlob;
+    if (typeof rawBase64 === "string" && rawBase64) {
       const decoded = Buffer.from(rawBase64, "base64");
       if (decoded.byteLength > 0 && usedInlineBytes + decoded.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
         usedInlineBytes += decoded.byteLength;
         buf = decoded;
       }
-    } else if (isPlainObject(shot.transferBlob)) {
-      const raw = shot.transferBlob;
-      delete shot.transferBlob;
-      if (opts?.downloadOverflow && typeof raw.transferId === "string" && typeof raw.bytes === "number" && typeof raw.sha256 === "string") {
-        const downloaded = await opts.downloadOverflow({ transferId: raw.transferId, bytes: raw.bytes, sha256: raw.sha256 });
+    } else if (isPlainObject(rawBlob)) {
+      if (
+        opts?.downloadOverflow
+        && typeof rawBlob.transferId === "string"
+        && typeof rawBlob.bytes === "number"
+        && typeof rawBlob.sha256 === "string"
+      ) {
+        const downloaded = await opts.downloadOverflow({
+          transferId: rawBlob.transferId,
+          bytes: rawBlob.bytes,
+          sha256: rawBlob.sha256,
+        });
         if (downloaded.byteLength > 0) buf = downloaded;
       }
     }
     if (!buf) continue;
+    if (opts?.scanBytes) {
+      const ext = shot.format === "jpeg" ? "jpg" : "png";
+      await opts.scanBytes(buf, `screenshot.${ext}`);
+    }
     shot.bytes = buf.byteLength;
     shot.sha256 = sha256Hex(buf);
     shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);

@@ -363,6 +363,10 @@ func captureWithScreenCaptureKit(filter: SCContentFilter, config: SCStreamConfig
 }
 
 func captureDisplay(_ params: [String: Any], state: HelperState) throws -> [String: Any] {
+  if isScreenLocked() {
+    throw HelperError("window_not_focused", "macOS screen is currently locked; display cannot be captured while locked.",
+                      hint: "Unlock the macOS display and retry.")
+  }
   try assertNoActiveSecurityPrompt()
   guard CGPreflightScreenCaptureAccess() else {
     throw HelperError("permission_denied", "Screen Recording permission is not granted.",

@@ -374,6 +374,10 @@ export type ComputerCommandResultMap = {
   [K in ComputerCommandOp]: Awaited<ReturnType<ComputerDriver[K]>>;
 };
 
+export interface ComputerExecuteOptions {
+  signal?: AbortSignal;
+}
+
 export interface ComputerDriver {
   readonly platform: ComputerPlatform;
   capabilities(): ComputerCapabilities;
@@ -397,6 +401,6 @@ export interface ComputerDriver {
   writeClipboard(params: WriteClipboardParams): Promise<ComputerClipboardWriteResult>;
   windowAction(params: WindowActionParams): Promise<ComputerActionResult>;
   captureDisplay(params?: CaptureDisplayParams): Promise<ComputerDisplayCaptureResult>;
-  execute<C extends ComputerCommand>(command: C): Promise<ComputerCommandResultMap[C["op"]]>;
-  execute(command: { op: string; params?: unknown }): Promise<unknown>;
+  execute<C extends ComputerCommand>(command: C, options?: ComputerExecuteOptions): Promise<ComputerCommandResultMap[C["op"]]>;
+  execute(command: { op: string; params?: unknown }, options?: ComputerExecuteOptions): Promise<unknown>;
 }

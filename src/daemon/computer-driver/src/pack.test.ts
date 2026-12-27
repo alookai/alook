@@ -66,7 +66,6 @@ describe("packed @alook/computer-driver", () => {
       `
 import {
   createComputerDriver,
-  describeComputerSchema,
   formatElementToken,
   isBlockedApp,
   isComputerMutationOp,
@@ -92,9 +91,8 @@ const provider: ComputerProvider = createFakeComputerProvider({ platform: "macos
 const driver: ComputerDriver = createComputerDriverWithProvider(provider);
 const cmd: ComputerCommand = { op: "status" };
 const token: string = formatElementToken("snap-1", 2);
-const schema = describeComputerSchema();
 void {
-  builtin, driver, cmd, token, schema,
+  builtin, driver, cmd, token,
   blocked: isBlockedApp("1Password"),
   mut: isComputerMutationOp("click"),
   known: isKnownComputerOp("status"),
@@ -125,16 +123,16 @@ void {
       join(root, "runtime.mjs"),
       `
 import {
-  describeComputerSchema,
   formatElementToken,
   isBlockedApp,
   isComputerMutationOp,
+  isKnownComputerOp,
 } from "@alook/computer-driver";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 
-const schema = describeComputerSchema();
 if (
-  schema.version !== 2
+  !isKnownComputerOp("click")
+  || isKnownComputerOp("nonexistent")
   || !isComputerMutationOp("click")
   || !isComputerMutationOp("writeClipboard")
   || !isComputerMutationOp("hover")

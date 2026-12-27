@@ -10,8 +10,8 @@ export type {
   ComputerClipboardWriteResult, ComputerCommand, ComputerCommandOp, ComputerCommandParamsMap,
   ComputerCommandResultMap, ComputerCoordSpace, ComputerDeliveryMode, ComputerDisplayCaptureResult,
   ComputerDisplayInfo, ComputerDriver, ComputerDriverOptions, ComputerEnv, ComputerErrorCode,
-  ComputerHelperPaths, ComputerPermissionId, ComputerPermissionState, ComputerPermissionStatus,
-  ComputerPlatform, ComputerScreenshotInfo, ComputerSnapshot, ComputerStatusResult,
+  ComputerExecuteOptions, ComputerHelperPaths, ComputerPermissionId, ComputerPermissionState,
+  ComputerPermissionStatus, ComputerPlatform, ComputerScreenshotInfo, ComputerSnapshot, ComputerStatusResult,
   ComputerWaitResult, ComputerWindowActionKind, ComputerWindowInfo, DragParams, ElementTargetParams,
   HotkeyParams, HoverParams, LaunchAppParams, ListWindowsParams, ObserveParams, ParsedElementToken,
   PressKeyParams, ReadClipboardParams, ScrollParams, SerializedComputerError, SetValueParams,
@@ -24,17 +24,10 @@ export {
   MAX_WAIT_TIMEOUT_MS,
 } from "./driver.js";
 export {
-  COMPUTER_OPERATION_SCHEMAS,
-  describeComputerSchema,
   isComputerMutationOp,
   isKnownComputerOp,
 } from "./schema.js";
-export type {
-  ComputerOp,
-  ComputerOperationSchema,
-  ComputerOpKind,
-  ComputerSchemaDocument,
-} from "./schema.js";
+export type { ComputerOp } from "./schema.js";
 export {
   isBlockedApp,
   isBlockedSystemShortcut,

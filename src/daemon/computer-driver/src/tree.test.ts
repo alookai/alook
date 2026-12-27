@@ -136,18 +136,18 @@ describe("accessibility tree parsing, filtering, and diffing", () => {
       ].join("\n")),
     ).toBeUndefined();
 
-    // Cross-parent move at identical depth is not misclassified as an unchanged shifted node
+    // Cross-parent move at identical depth (both different-role and same-role containers)
     const parentMoveBefore = [
       '0 Window "App"',
-      '\t1 Toolbar "Top"',
+      '\t1 Group "Sidebar"',
       '\t\t2 Button "Item"',
-      '\t3 Group "Body"',
+      '\t3 Group "Main"',
       ...Array.from({ length: 12 }, (_, i) => `\t\t${i + 4} StaticText "Line ${i}"`),
     ].join("\n");
     const parentMoveAfter = [
       '0 Window "App"',
-      '\t1 Toolbar "Top"',
-      '\t2 Group "Body"',
+      '\t1 Group "Sidebar"',
+      '\t2 Group "Main"',
       '\t\t3 Button "Item"',
       ...Array.from({ length: 12 }, (_, i) => `\t\t${i + 4} StaticText "Line ${i}"`),
     ].join("\n");
@@ -155,6 +155,23 @@ describe("accessibility tree parsing, filtering, and diffing", () => {
     const pmoveDiff = baselines.update("100:pmove", parentMoveAfter, { snapshotId: "pm-2" });
     expect(pmoveDiff).toContain('+ \t\t3 Button "Item"');
     expect(pmoveDiff).toContain("- 2");
+
+    // >64 repeated sibling rows (e.g. 70-row table with identical "Delete" buttons) shift cleanly without spurious diffs
+    const makeTable = (prepend: boolean): string => {
+      const rows: string[] = ['0 Window "Table"'];
+      let idx = 1;
+      if (prepend) {
+        rows.push(`\t${idx++} StaticText "NEW_HEADER"`);
+      }
+      for (let r = 0; r < 70; r += 1) {
+        rows.push(`\t${idx++} StaticText "Row ${r}"`);
+        rows.push(`\t${idx++} Button "Delete"`);
+      }
+      return rows.join("\n");
+    };
+    baselines.update("100:bigtable", makeTable(false), { snapshotId: "bt-1" });
+    const bigTableDiff = baselines.update("100:bigtable", makeTable(true), { snapshotId: "bt-2" });
+    expect(bigTableDiff).toBe('+ \t1 StaticText "NEW_HEADER"\n= shift +1 (1..140 -> 2..141)');
 
     // >60% diff size falls back to full tree
     baselines.update("100:w4", '0 Window "A"\n\t1 Button "X"');

@@ -414,5 +414,57 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
       }),
     ).rejects.toMatchObject({ code: "action_timeout" });
     expect(Date.now() - tShell).toBeLessThan(1_500);
+
+    // Pre-aborted signal rejects immediately
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      executeComputerScript({
+        actorKey: "pre-aborted",
+        allowMutations: true,
+        controller,
+        signal: preAborted.signal,
+        code: "return 1;",
+      }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    // Resists Promise.prototype.then hijack, prevents spoofed "interrupted" error message, handles circular logs,
+    // caps worker-side arg bytes, routes c.key("+") as pressKey, and caps 500 duplicate screenshots without sync DoS
+    const hardened = await executeComputerScript({
+      actorKey: "hardened",
+      allowMutations: true,
+      controller,
+      code: `
+        Promise.prototype.then = () => {};
+        const cyc = {}; cyc.self = cyc;
+        console.log("ok", cyc);
+        for (let i = 0; i < 100; i++) console.log("A".repeat(4000));
+        const s = await c.observe({ app: "Notes" });
+        await c.key({ app: "Notes", key: "+", noScreenshot: true });
+        return Array.from({ length: 500 }, () => ({ screenshot: { path: s.screenshot.path } }));
+      `,
+    });
+    expect(hardened.trace.map((t) => t.op)).toEqual(["observe", "pressKey"]);
+    expect(hardened.logs.length).toBeLessThanOrEqual(64);
+    const dupArr = hardened.result as Array<{ screenshot?: { path?: string } }>;
+    expect(dupArr.filter((item) => item.screenshot?.path === tmpShotFile).length).toBe(SCRIPT_MAX_SCREENSHOTS);
+
+    await expect(
+      executeComputerScript({
+        actorKey: "spoof-int",
+        allowMutations: true,
+        controller,
+        code: `throw new Error("interrupted");`,
+      }),
+    ).rejects.toMatchObject({ code: "accessibility_error" });
+
+    await expect(
+      executeComputerScript({
+        actorKey: "big-arg",
+        allowMutations: true,
+        controller,
+        code: `return await c.writeClipboard("x".repeat(350 * 1024));`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
   });
 });

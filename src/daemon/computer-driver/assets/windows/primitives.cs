@@ -464,7 +464,16 @@ public static partial class AlookWinComputerHelper {
     Hashtable[] displayInfos = new Hashtable[monitors.Count];
     for (int i = 0; i < monitors.Count; i++) {
       RECT r = monitors[i].rcMonitor;
-      displayInfos[i] = Map("index", i, "id", monitors[i].szDevice ?? ("display-" + i), "x", r.Left, "y", r.Top, "width", Math.Max(1, r.Right - r.Left), "height", Math.Max(1, r.Bottom - r.Top), "scale", 1.0, "isPrimary", (monitors[i].dwFlags & 1) != 0);
+      displayInfos[i] = Map(
+        "index", i,
+        "id", monitors[i].szDevice ?? ("display-" + i),
+        "x", r.Left,
+        "y", r.Top,
+        "width", Math.Max(1, r.Right - r.Left),
+        "height", Math.Max(1, r.Bottom - r.Top),
+        "scale", 1.0,
+        "isPrimary", (monitors[i].dwFlags & 1) != 0
+      );
     }
     RECT mr = monitors[reqIdx].rcMonitor;
     AssertNoBlockedWindowOverlapsRect(mr, IntPtr.Zero);

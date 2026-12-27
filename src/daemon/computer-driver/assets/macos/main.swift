@@ -626,37 +626,44 @@ private func tryScrollToVisible(_ el: AXUIElement) {
   }
 }
 
-private func windowQuickFingerprint(_ win: AXUIElement) -> String {
-  let title = axString(win, kAXTitleAttribute) ?? ""
-  var parts = [title]
+private func axBriefState(_ el: AXUIElement) -> String {
+  let attrs = axCopyBatch(el)
+  let role = asString(attrs[0]) ?? ""
+  let lbl = asString(attrs[2]) ?? asString(attrs[3]) ?? ""
+  let val = asString(attrs[5]) ?? ""
+  let subCount = (attrs[8] as? [AXUIElement])?.count ?? 0
+  return "\(role):\(lbl):\(val):\(asBool(attrs[6]) == false ? 0 : 1):\(subCount)"
+}
+
+private func windowQuickFingerprint(_ win: AXUIElement, actedEl: AXUIElement? = nil) -> String {
+  var parts = [axString(win, kAXTitleAttribute) ?? ""]
+  if let focusedRaw = axAttr(win, kAXFocusedUIElementAttribute), CFGetTypeID(focusedRaw) == AXUIElementGetTypeID() {
+    parts.append("F:" + axBriefState(focusedRaw as! AXUIElement))
+  }
+  if let el = actedEl { parts.append("E:" + axBriefState(el)) }
   if let children = axAttr(win, kAXChildrenAttribute) as? [AXUIElement] {
     parts.append(String(children.count))
-    for child in children.prefix(24) {
-      let b = axCopyBatch(child)
-      let role = asString(b[0]) ?? ""
-      let lbl = asString(b[2]) ?? asString(b[3]) ?? ""
-      let val = asString(b[5]) ?? ""
-      let subCount = (b[8] as? [AXUIElement])?.count ?? 0
-      parts.append("\(role):\(lbl):\(val):\(subCount)")
-    }
+    for child in children.prefix(12) { parts.append(axBriefState(child)) }
   }
   return parts.joined(separator: "|")
 }
 
-private func waitForUiSettle(_ win: AXUIElement, before: String, maxMs: Int) {
+private func waitForUiSettle(_ win: AXUIElement, actedEl: AXUIElement?, before: String, maxMs: Int, explicitMs: Bool) {
   guard maxMs > 0 else { return }
   let start = ProcessInfo.processInfo.systemUptime
   let deadline = start + Double(maxMs) / 1000.0
-  let pollUs: UInt32 = 25_000
+  let initialWindow = explicitMs ? deadline : min(deadline, start + 0.075)
   var lastFp = before
   var sawChange = false
   while ProcessInfo.processInfo.systemUptime < deadline {
-    usleep(pollUs)
-    let cur = windowQuickFingerprint(win)
+    usleep(25_000)
+    let cur = windowQuickFingerprint(win, actedEl: actedEl)
     if cur != before {
       if sawChange && cur == lastFp { return }
       sawChange = true
       lastFp = cur
+    } else if !sawChange && ProcessInfo.processInfo.systemUptime >= initialWindow {
+      return
     }
   }
 }
@@ -672,8 +679,9 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   let windowKey = "\(app.processIdentifier):\(win.id)"
   let restoreWindow = (params["restoreWindow"] as? Bool) == true
   let requestedSettleMs = (params["settleMs"] as? NSNumber)?.intValue
+  let actedEl = (params["elementIndex"] as? NSNumber).flatMap { state.element(windowKey: windowKey, index: $0.intValue) }
   let needsSettle = kind != "hover" && kind != "drag" && kind != "windowAction" && requestedSettleMs != 0
-  let beforeFingerprint = needsSettle ? windowQuickFingerprint(win.axWindow) : ""
+  let beforeFingerprint = needsSettle ? windowQuickFingerprint(win.axWindow, actedEl: actedEl) : ""
   var delivery = "background"; var route = "accessibility"; var effect = "confirmed"
   var evidence: String?; var committed: String?; var verified: Bool?
 
@@ -858,7 +866,8 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
       try assertPointerTargetAllowed(at: fromPt, app: app, win: win, label: "Drag start coordinate")
       try assertPointerTargetAllowed(at: toPt, app: app, win: win, label: "Drag end coordinate")
       try postDrag(from: fromPt, to: toPt, button: button, steps: steps, durationMs: durationMs)
-      usleep(30_000)
+      let dragSettle = min(max(0, requestedSettleMs ?? 30), 1000)
+      if dragSettle > 0 { usleep(UInt32(dragSettle) * 1000) }
       let snap = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
       return ["action": kind, "effect": "unverifiable", "delivery": "foreground", "route": "cgevent", "evidence": "cgevent:drag(\(button),\(steps)steps)", "snapshot": snap]
     }
@@ -869,9 +878,11 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   default: throw HelperError("action_not_supported", "Unsupported action kind \"\(kind)\".")
   }
 
+  let skipConfirmedAxWrite = requestedSettleMs == nil
+    && delivery == "background" && verified == true && (kind == "setValue" || kind == "typeText")
   let defaultSettleMs = delivery == "foreground" ? 320 : 240
-  let settleMs = min(max(0, requestedSettleMs ?? defaultSettleMs), 1000)
-  waitForUiSettle(win.axWindow, before: beforeFingerprint, maxMs: settleMs)
+  let settleMs = skipConfirmedAxWrite ? 0 : min(max(0, requestedSettleMs ?? defaultSettleMs), 1000)
+  waitForUiSettle(win.axWindow, actedEl: actedEl, before: beforeFingerprint, maxMs: settleMs, explicitMs: requestedSettleMs != nil)
   let snapshot = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
   var res: [String: Any] = ["action": kind, "effect": effect, "delivery": delivery, "route": route, "snapshot": snapshot]
   if let evidence { res["evidence"] = evidence }; if let committed { res["committed"] = committed }; if let verified { res["verified"] = verified }

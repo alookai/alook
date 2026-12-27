@@ -119,14 +119,16 @@ function indexTree(lines: readonly ParsedTreeLine[]) {
   return byIndex;
 }
 
-function lineSignature(line: ParsedTreeLine, lines: readonly ParsedTreeLine[]): string {
+function nodeBodySignature(line: ParsedTreeLine): string {
   const withoutVolatile = line.raw.replace(VOLATILE_COORD_RE, "");
   const body = withoutVolatile.slice(line.depth);
   const match = TREE_LINE_RE.exec(body);
-  const parentRole = line.parentLineIndex !== null ? lines[line.parentLineIndex]!.role : "";
-  return match
-    ? `${line.depth}\0${parentRole}\0${match[2]!}${match[3]!}`
-    : `${line.depth}\0${parentRole}\0${body}`;
+  return match ? `${match[2]!}${match[3]!}` : body;
+}
+
+function lineSignature(line: ParsedTreeLine, lines: readonly ParsedTreeLine[]): string {
+  const parentSig = line.parentLineIndex !== null ? nodeBodySignature(lines[line.parentLineIndex]!) : "";
+  return `${line.depth}\0${parentSig}\0${nodeBodySignature(line)}`;
 }
 
 function computeLcsMatches(prevSigs: readonly string[], nextSigs: readonly string[]): Array<[number, number]> {
@@ -140,16 +142,20 @@ function computeLcsMatches(prevSigs: readonly string[], nextSigs: readonly strin
     }
     list.push(j);
   }
-  // Hunt-Szymanski / Patience-style LIS over descending next positions
   const tails: number[] = [];
   const tailNode: number[] = [];
   const nodePrevIdx: number[] = [];
   const nodeNextIdx: number[] = [];
   const nodeBack: number[] = [];
+  let hasHighFreq = false;
 
   for (let i = 0; i < prevSigs.length; i += 1) {
     const positions = positionsBySig.get(prevSigs[i]!);
-    if (!positions || positions.length > 64) continue;
+    if (!positions) continue;
+    if (positions.length > 64) {
+      hasHighFreq = true;
+      continue;
+    }
     for (const j of positions) {
       let lo = 0;
       let hi = tails.length;
@@ -167,13 +173,50 @@ function computeLcsMatches(prevSigs: readonly string[], nextSigs: readonly strin
     }
   }
 
-  const out: Array<[number, number]> = [];
+  const anchors: Array<[number, number]> = [];
   let cur = tailNode.length > 0 ? tailNode[tailNode.length - 1]! : -1;
   while (cur !== -1) {
-    out.push([nodePrevIdx[cur]!, nodeNextIdx[cur]!]);
+    anchors.push([nodePrevIdx[cur]!, nodeNextIdx[cur]!]);
     cur = nodeBack[cur]!;
   }
-  out.reverse();
+  anchors.reverse();
+  if (!hasHighFreq) return anchors;
+
+  // Monotonically match skipped >64-frequency signatures inside each anchor gap in O(N)
+  const out: Array<[number, number]> = [];
+  const sentinels: Array<[number, number]> = [...anchors, [prevSigs.length, nextSigs.length]];
+  let prevCursor = 0;
+  let nextCursor = 0;
+  for (const [endP, endN] of sentinels) {
+    const gapNext = new Map<string, number[]>();
+    for (let j = nextCursor; j < endN; j += 1) {
+      const sig = nextSigs[j]!;
+      let q = gapNext.get(sig);
+      if (!q) {
+        q = [];
+        gapNext.set(sig, q);
+      }
+      q.push(j);
+    }
+    const gapHead = new Map<string, number>();
+    let minNext = nextCursor;
+    for (let i = prevCursor; i < endP; i += 1) {
+      const sig = prevSigs[i]!;
+      const q = gapNext.get(sig);
+      if (!q) continue;
+      let idx = gapHead.get(sig) ?? 0;
+      while (idx < q.length && q[idx]! < minNext) idx += 1;
+      if (idx < q.length) {
+        const matchedJ = q[idx]!;
+        gapHead.set(sig, idx + 1);
+        minNext = matchedJ + 1;
+        out.push([i, matchedJ]);
+      }
+    }
+    if (endP < prevSigs.length && endN < nextSigs.length) out.push([endP, endN]);
+    prevCursor = endP + 1;
+    nextCursor = endN + 1;
+  }
   return out;
 }
 
@@ -205,26 +248,26 @@ function computeShiftResilientDiff(
   }
 
   const shiftLines: string[] = [];
-  for (let m = 0; m < matches.length; ) {
-    const [pi, ni] = matches[m]!;
+  for (let matchIdx = 0; matchIdx < matches.length; ) {
+    const [pi, ni] = matches[matchIdx]!;
     const pIdx = prevLines[pi]!.index;
     const nIdx = nextLines[ni]!.index;
     if (pIdx === null || nIdx === null || pIdx === nIdx) {
-      m += 1;
+      matchIdx += 1;
       continue;
     }
     const delta = nIdx - pIdx;
     let endP = pIdx;
     let endN = nIdx;
-    m += 1;
-    while (m < matches.length) {
-      const [pi2, ni2] = matches[m]!;
+    matchIdx += 1;
+    while (matchIdx < matches.length) {
+      const [pi2, ni2] = matches[matchIdx]!;
       const pIdx2 = prevLines[pi2]!.index;
       const nIdx2 = nextLines[ni2]!.index;
       if (pIdx2 === endP + 1 && nIdx2 === endN + 1 && nIdx2 - pIdx2 === delta) {
         endP = pIdx2;
         endN = nIdx2;
-        m += 1;
+        matchIdx += 1;
       } else {
         break;
       }
@@ -319,7 +362,13 @@ export class ComputerTreeBaselines {
   update(
     windowKey: string,
     fullTreeText: string,
-    options: { fullTree?: boolean; snapshotId?: string; captureId?: string; captureGeometry?: CaptureGeometry } = {},
+    options: {
+      fullTree?: boolean;
+      snapshotId?: string;
+      captureId?: string;
+      captureGeometry?: CaptureGeometry;
+      clearCapture?: boolean;
+    } = {},
   ): string | undefined {
     const nowMs = (this.options.now ?? Date.now)();
     const ttlMs = this.options.ttlMs ?? DEFAULT_BASELINE_TTL_MS;
@@ -330,10 +379,11 @@ export class ComputerTreeBaselines {
 
     this.entries.delete(windowKey);
     const isFreshExisting = Boolean(existing && nowMs - existing.updatedAt <= ttlMs);
-    const preservedCaptureId = options.captureId ?? (isFreshExisting ? existing?.captureId : undefined);
+    const keepOldCapture = isFreshExisting && options.clearCapture !== true;
+    const preservedCaptureId = options.captureId ?? (keepOldCapture ? existing?.captureId : undefined);
     const preservedGeometry = options.captureId !== undefined
       ? options.captureGeometry
-      : (isFreshExisting ? existing?.captureGeometry : undefined);
+      : (keepOldCapture ? existing?.captureGeometry : undefined);
     this.entries.set(windowKey, {
       treeText: fullTreeText,
       updatedAt: nowMs,
