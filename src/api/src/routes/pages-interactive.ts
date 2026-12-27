@@ -8,7 +8,7 @@ import { resolvePageCreatorBot, resolvePageInteractiveAccess, type DocAccessActo
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { dispatchBotWebhookDelivery } from "../services/bot-webhook-crypto"
-import { getDb, getPrimaryDb } from "../services/db"
+import { getPrimaryDb } from "../services/db"
 import { fanOutToUsers, trackLifetime } from "../services/fanout"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
@@ -38,12 +38,7 @@ function conflictJson(pageId: string, latest: Awaited<ReturnType<typeof queries.
   }, 409)
 }
 
-async function resolveInteractivePage(
-  c: Context<AppEnv>,
-  db: Database,
-  actor: DocAccessActor,
-  fallbackDb?: Database,
-) {
+async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: DocAccessActor) {
   const src = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
   if (!src.success) return { error: json({ error: "Invalid Page source" }, 400) }
   const access = await resolvePageInteractiveAccess(
@@ -51,15 +46,26 @@ async function resolveInteractivePage(
     c.req.param("id")!,
     actor,
     src.data.sourceMessageId,
-    fallbackDb,
   )
-  return access ? { access, sourceMessageId: src.data.sourceMessageId } : { error: json({ error: "Page not found" }, 404) }
+  return access
+    ? { access, sourceMessageId: src.data.sourceMessageId }
+    : { error: json({ error: "Page not found" }, 404) }
 }
 
-function fanOutPageStateToBrowsers(c: Context<AppEnv>, db: Database, page: { id: string; ownerUserId: string }, row: { version: number; updatedAt: string }) {
+function fanOutPageStateToBrowsers(
+  c: Context<AppEnv>,
+  db: Database,
+  page: { id: string; ownerUserId: string },
+  row: { version: number; updatedAt: string },
+) {
   const deps = makeFanoutDeps(c, db)
   trackLifetime(deps, (async () => {
-    const channelIds = await queries.communityPage.listPageLinkedChannelIds(db, page.id, 20)
+    const channelIds = await queries.communityPage.listPageLinkedChannelIds(
+      db,
+      page.id,
+      page.ownerUserId,
+      20,
+    )
     const recipients = new Set<string>([page.ownerUserId])
     if (channelIds.length > 0) {
       const channelUsers = await queries.communityMembersResolver
@@ -67,22 +73,39 @@ function fanOutPageStateToBrowsers(c: Context<AppEnv>, db: Database, page: { id:
         .catch(() => [] as string[])
       for (const uid of channelUsers) recipients.add(uid)
     }
-    const humanIds = (await queries.user.getUsersByIdsInternal(db, [...recipients])).filter((u) => !u.isBot && !u.deletedAt).map((u) => u.id)
-    if (humanIds.length > 0) await fanOutToUsers(deps, humanIds, { type: WS_EVENTS.PAGE_STATE_UPDATED, pageId: page.id, version: row.version, updatedAt: row.updatedAt })
+    const humanIds = (await queries.user.getUsersByIdsInternal(db, [...recipients]))
+      .filter((u) => !u.isBot && !u.deletedAt)
+      .map((u) => u.id)
+    if (humanIds.length > 0) {
+      await fanOutToUsers(deps, humanIds, {
+        type: WS_EVENTS.PAGE_STATE_UPDATED,
+        pageId: page.id,
+        version: row.version,
+        updatedAt: row.updatedAt,
+      })
+    }
   })())
 }
 
 export const pagesInteractiveRoutes = new Hono<AppEnv>()
   .get("/:id/state", requireCommunityActor(), async (c) => {
-    const db = getDb(c.env.DB)
-    const primaryDb = getPrimaryDb(c.env.DB)
-    const res = await resolveInteractivePage(c, db, c.get("actor")!, primaryDb)
+    const actor = c.get("actor")!
+    const db = getPrimaryDb(c.env.DB)
+    const res = await resolveInteractivePage(c, db, actor)
     if ("error" in res) return res.error
-    const { page, canWrite } = res.access
+    const { page, canWrite, isHousehold } = res.access
     const row = await queries.communityPage.getPageState(db, page.id)
     return json({
-      pageId: page.id, state: parseStoredPageState(row?.stateJson), version: row?.version ?? 0,
-      updatedAt: row?.updatedAt ?? null, updatedBy: row?.updatedBy ?? null, canWrite,
+      pageId: page.id,
+      title: page.title,
+      state: parseStoredPageState(row?.stateJson),
+      version: row?.version ?? 0,
+      updatedAt: row?.updatedAt ?? null,
+      updatedBy: row?.updatedBy ?? null,
+      canWrite,
+      ...(actor.kind === "bot" && isHousehold
+        ? { archiveAttachmentId: page.archiveAttachmentId }
+        : {}),
     })
   })
   .put("/:id/state", requireCommunityActor(), async (c) => {

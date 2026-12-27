@@ -570,4 +570,64 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     const imDmErr = await send("bot-a", "owner-dm", [imInbound.id], { authorKind: "bot" }).catch((e) => e);
     expect(isMessageAttachmentConflict(imDmErr)).toBe(true);
   });
+
+  it("scopes household bot Page archive reads to type='page' in readable server channels only", async () => {
+    fixture.sqlite.exec(`
+      INSERT INTO user(id, isBot, ownerUserId) VALUES
+        ('owner-pg', 0, NULL),
+        ('bot-pg-1', 1, 'owner-pg'),
+        ('bot-pg-2', 1, 'owner-pg');
+      INSERT INTO community_server_member (id, server_id, user_id) VALUES
+        ('sm-pg-own', 's1', 'owner-pg'),
+        ('sm-pg-b1', 's1', 'bot-pg-1'),
+        ('sm-pg-b2', 's1', 'bot-pg-2');
+      INSERT INTO community_category (id, private) VALUES ('cat-pg-priv', 1);
+      INSERT INTO community_channel (id, server_id, category_id, type, created_at) VALUES
+        ('ch-pg-priv', 's1', 'cat-pg-priv', 'text', 'now'),
+        ('dm-pg', NULL, NULL, 'dm', 'now');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm-pg-priv-b1', 'ch-pg-priv', 'bot-pg-1', 'access', 'now'),
+        ('cm-pg-priv-own', 'ch-pg-priv', 'owner-pg', 'access', 'now'),
+        ('cm-pg-dm-own', 'dm-pg', 'owner-pg', 'access', 'now'),
+        ('cm-pg-dm-b1', 'dm-pg', 'bot-pg-1', 'access', 'now');
+      INSERT INTO community_message (id, author_id, content, channel_id, seq, created_at) VALUES
+        ('m-pg-pub', 'bot-pg-1', 'pub', 'channel', 101, 'now'),
+        ('m-pg-priv', 'bot-pg-1', 'priv', 'ch-pg-priv', 101, 'now'),
+        ('m-pg-dm', 'bot-pg-1', 'dm', 'dm-pg', 101, 'now');
+    `);
+    const makePage = async (id: string, type: string, msgId: string | null) => {
+      const arc = await upload(`arc-${id}`, { uploaderId: "bot-pg-1", uploadScope: "bot" });
+      fixture.sqlite.prepare(
+        "INSERT INTO community_page (id, archive_attachment_id, owner_user_id, bot_id, type)"
+        + " VALUES (?, ?, 'owner-pg', 'bot-pg-1', ?)",
+      ).run(id, arc.id, type);
+      if (msgId) {
+        fixture.sqlite.prepare(
+          "INSERT INTO community_message_page (message_id, page_id) VALUES (?, ?)",
+        ).run(msgId, id);
+      }
+      return arc.id;
+    };
+
+    const pubPageArc = await makePage("pg-pub", "page", "m-pg-pub");
+    const unboundPageArc = await makePage("pg-unbound", "page", null);
+    const dmPageArc = await makePage("pg-dm", "page", "m-pg-dm");
+    const privPageArc = await makePage("pg-priv", "page", "m-pg-priv");
+    const docsArc = await makePage("pg-docs", "docs", "m-pg-pub");
+    const slidesArc = await makePage("pg-slides", "slides", "m-pg-pub");
+    const dashArc = await makePage("pg-dash", "dashboard", "m-pg-pub");
+
+    // Sibling bot CAN download shared readable static page archive
+    expect(await read(pubPageArc, "bot-pg-2")).toMatchObject({ id: pubPageArc });
+    // Sibling bot CANNOT download unbound, DM-only, unreadable-private, or non-static archives
+    for (const denied of [unboundPageArc, dmPageArc, privPageArc, docsArc, slidesArc, dashArc]) {
+      expect(await read(denied, "bot-pg-2"), denied).toBeNull();
+    }
+    // Never attachable via getBotAttachableAttachmentById or POST /messages
+    expect(await getBotAttachableAttachmentById(fixture.db, pubPageArc, "bot-pg-2")).toBeNull();
+    const attachErr = await send("bot-pg-2", "destination", [pubPageArc], {
+      authorKind: "bot",
+    }).catch((e) => e);
+    expect(isMessageAttachmentConflict(attachErr)).toBe(true);
+  });
 });

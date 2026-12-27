@@ -396,7 +396,10 @@ export async function evictRevokedFocusForControlEvents(
         }
         break
       case "community:channel.permission.change":
-        if (event.userId === targetUserId) {
+        if (
+          event.userId === targetUserId
+          && (event.permission === "none" || event.permission === null)
+        ) {
           if (event.permission === "none") revokedChannelIds.add(event.channelId)
           recheckFocusedChannels = true
         }
@@ -405,9 +408,6 @@ export async function evictRevokedFocusForControlEvents(
         if (event.changes.role !== undefined && (event.userId === undefined || event.userId === targetUserId)) {
           recheckFocusedChannels = true
         }
-        break
-      case "community:server.update":
-        if (event.changes.ownerId !== undefined) recheckFocusedChannels = true
         break
       case "community:channel.update":
       case "community:category.update":

@@ -17,7 +17,11 @@ const mockDispatchMessage = vi.fn()
 const mockHandleHumanSend = vi.fn()
 const mockDispatchBotWebhookDelivery = vi.fn()
 
-vi.mock("../services/db", () => makeMockDbServices())
+const mockDbServices = vi.hoisted(() => ({
+  getDb: vi.fn(() => ({ kind: "read-db" })),
+  getPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
+}))
+vi.mock("../services/db", () => mockDbServices)
 vi.mock("../services/bot-auth", () => ({
   resolveBotActor: (...args: unknown[]) => mockResolveBotActor(...args),
 }))
@@ -221,6 +225,7 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     const getBody = (await getOwner.json()) as Record<string, unknown>
     expect(getBody).toEqual({
       pageId: "pg_int_1",
+      title: "Release Board",
       state: {},
       version: 0,
       updatedAt: null,
@@ -228,6 +233,7 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
       canWrite: true,
     })
     expect(getBody.canSend).toBeUndefined()
+    expect(getBody.archiveAttachmentId).toBeUndefined()
 
     // Owner PUT -> 200, browser-only WS fanOutToUsers without updatedBy (0 bot wakes)
     q.communityPage.writePageStateCas.mockResolvedValueOnce({
@@ -247,6 +253,12 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     expect(mockDispatchMessage).not.toHaveBeenCalled()
     expect(mockDispatchBotWebhookDelivery).not.toHaveBeenCalled()
     expect(mockFanOutToUsers).toHaveBeenCalledTimes(1)
+    expect(q.communityPage.listPageLinkedChannelIds).toHaveBeenCalledWith(
+      expect.anything(),
+      "pg_int_1",
+      "owner_1",
+      20,
+    )
     const [, recipients, wsEvent] = mockFanOutToUsers.mock.calls[0]!
     expect(recipients).toEqual(["owner_1", "member_1"])
     expect(wsEvent).toEqual({
@@ -629,5 +641,68 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     }, env)).status).toBe(404)
     expect((await app.request(`https://alook.ai/api/public/pages/${token}/state`, {}, env)).status).toBe(404)
     expect((await app.request(`https://alook.ai/api/public/pages/${token}/viewer-token`, { method: "POST" }, env)).status).toBe(404)
+  })
+
+  it("uses primary DB on GET /:id/state, returns title, and scopes archiveAttachmentId to household bots", async () => {
+    const page = basePage({ title: "Ops Tracker", archiveAttachmentId: "att_archive_9" })
+    q.communityPage.getReadableResource.mockResolvedValue(page)
+    q.communityPage.getPageState.mockResolvedValue({
+      pageId: "pg_int_1",
+      stateJson: '{"ok":true}',
+      version: 3,
+      updatedAt: "2026-12-28T00:00:00.000Z",
+      updatedBy: "bot_1",
+    })
+
+    // Household bot -> primary DB only, includes title + archiveAttachmentId
+    mockDbServices.getDb.mockClear()
+    mockDbServices.getPrimaryDb.mockClear()
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const botRes = await app.request("https://alook.ai/api/community/pages/pg_int_1/state", {
+      headers: { Authorization: "Bearer crk_bot_tok" },
+    }, env)
+    expect(botRes.status).toBe(200)
+    expect(mockDbServices.getPrimaryDb).toHaveBeenCalled()
+    expect(mockDbServices.getDb).not.toHaveBeenCalled()
+    expect(q.communityPage.getReadableResource).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "primary-db" }),
+      "pg_int_1",
+      "bot_1",
+    )
+    expect(await botRes.json()).toEqual({
+      pageId: "pg_int_1",
+      title: "Ops Tracker",
+      state: { ok: true },
+      version: 3,
+      updatedAt: "2026-12-28T00:00:00.000Z",
+      updatedBy: "bot_1",
+      canWrite: true,
+      archiveAttachmentId: "att_archive_9",
+    })
+
+    // External (non-household) bot -> title included, archiveAttachmentId omitted
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "foreign_bot", ownerUserId: "other_owner", machineId: "m2", isActive: true },
+    })
+    const extBotRes = await app.request("https://alook.ai/api/community/pages/pg_int_1/state", {
+      headers: { Authorization: "Bearer crk_ext_tok" },
+    }, env)
+    expect(extBotRes.status).toBe(200)
+    const extBotBody = (await extBotRes.json()) as Record<string, unknown>
+    expect(extBotBody.title).toBe("Ops Tracker")
+    expect(extBotBody.archiveAttachmentId).toBeUndefined()
+
+    // Human owner -> title included, archiveAttachmentId omitted
+    const humanRes = await app.request("https://alook.ai/api/community/pages/pg_int_1/state", {
+      headers: contractHeaders({ Cookie: humanCookie() }),
+    }, env)
+    expect(humanRes.status).toBe(200)
+    const humanBody = (await humanRes.json()) as Record<string, unknown>
+    expect(humanBody.title).toBe("Ops Tracker")
+    expect(humanBody.archiveAttachmentId).toBeUndefined()
   })
 })

@@ -677,25 +677,24 @@ export async function preparePagePublication(
   db: Database,
   botId: string,
   pageId: string,
+  targetChannelId: string,
   env?: DocStorageEnv,
-  targetChannelId?: string,
 ) {
-  const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
-  if (!page) return { ok: false as const, status: 404, error: "Page not found" }
-  if (targetChannelId !== undefined) {
-    const allowed = await queries.communityPage.canBotPublishPageToChannel(db, {
-      pageId: page.id,
-      botId,
-      targetChannelId,
-    })
-    if (!allowed) {
-      return {
-        ok: false as const,
-        status: 403,
-        error: queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR,
-      }
+  const result = await queries.communityPage.getBotPublishableHouseholdResource(db, {
+    pageId,
+    botId,
+    targetChannelId,
+  })
+  if (!result) return { ok: false as const, status: 404, error: "Page not found" }
+  if (!result.canPublish) {
+    return {
+      ok: false as const,
+      status: 403,
+      code: "PAGE_FORWARD_FORBIDDEN" as const,
+      error: queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR,
     }
   }
+  const { page } = result
   const docMeta = isDocBackedPageType(page.type) && env
     ? await headDocMetadataFromR2(env, page.id)
     : null
@@ -714,7 +713,7 @@ export async function preparePagePublication(
         id: page.id,
         messageId,
         authorId: botId,
-        ...(targetChannelId !== undefined ? { botPublishTargetChannelId: targetChannelId } : {}),
+        botPublishTargetChannelId: targetChannelId,
       }),
     ],
   }

@@ -53,6 +53,7 @@ const q = vi.hoisted(() => ({
   communityChannel: {
     getChannel: vi.fn(),
     resolveChannelAccessContext: vi.fn(),
+    resolveChannelByNameForMember: vi.fn(),
     getChannelPermission: vi.fn(async () => null),
     getMessageSurfaceAccessContext: vi.fn(),
     getDirectChildThreadsByIds: vi.fn(async () => []),
@@ -62,6 +63,7 @@ const q = vi.hoisted(() => ({
   },
   communityServer: {
     getServer: vi.fn(),
+    resolveServerByNameForMember: vi.fn(),
   },
   communityMessageDelete: {
     softDeleteMessage: vi.fn(),
@@ -84,8 +86,7 @@ const q = vi.hoisted(() => ({
   },
   communityPage: {
     listByMessageIds: vi.fn(),
-    getHouseholdResource: vi.fn(),
-    canBotPublishPageToChannel: vi.fn(async () => true),
+    getBotPublishableHouseholdResource: vi.fn(),
     pageBindingStatement: vi.fn(),
   },
   communityThread: {
@@ -97,10 +98,24 @@ const q = vi.hoisted(() => ({
 }))
 
 vi.mock("@alook/shared/messaging-kernel", () => mockMessagingKernelFromLegacyQueries(q))
-vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
+vi.mock("@alook/shared/db", async () => {
+  const mocked = await mockSharedDbQueries(q)
+  return {
+    ...mocked,
+    queries: {
+      ...mocked.queries,
+      communityPage: {
+        ...mocked.queries.communityPage,
+        BOT_PAGE_PUBLISH_FORBIDDEN_ERROR: "DM pages cannot be published to external channels",
+      },
+    },
+  }
+})
 
+import { preparePagePublication } from "@alook/shared/page-publish"
 import { app } from "../../app"
-import { preparePagePublication } from "../../services/message-send-bot-helpers"
+import { createCommunityMessage } from "../../services/message-create"
+import { handleBotSend } from "../../services/message-send-bot"
 
 const SECRET = "messages-core-test-secret"
 
@@ -563,44 +578,102 @@ describe("community/messages core, channel messages, batch, and forward routes",
   })
 
   it("stamps precomputed KPI excerpt from R2 head onto dashboard alook_page embeds", async () => {
-    q.communityPage.getHouseholdResource.mockResolvedValueOnce({ id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse" })
-    const head = vi.fn(async (key: string) =>
-      key === "docs/page_dash_embed/content.md" ? { etag: "etag_1", customMetadata: { excerpt: "MRR: $12.5K ▲+25.0%" } } : null,
-    )
-    const prepared = await preparePagePublication({} as never, "bot_1", "page_dash_embed", {
-      COMMUNITY_MEDIA: { head } as unknown as R2Bucket,
+    q.communityPage.getBotPublishableHouseholdResource.mockResolvedValueOnce({
+      page: { id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse" },
+      canPublish: true,
     })
+    const head = vi.fn(async (key: string) =>
+      key === "docs/page_dash_embed/content.md"
+        ? { etag: "etag_1", customMetadata: { excerpt: "MRR: $12.5K ▲+25.0%" } }
+        : null,
+    )
+    const prepared = await preparePagePublication(
+      {} as never,
+      "bot_1",
+      "page_dash_embed",
+      "ch_public",
+      { COMMUNITY_MEDIA: { head } as unknown as R2Bucket },
+    )
     expect(prepared.ok).toBe(true)
     if (!prepared.ok) return
     expect(head).toHaveBeenCalledWith("docs/page_dash_embed/content.md")
     expect(JSON.parse(prepared.embeds)).toEqual([{
-      kind: "alook_page", id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse", excerpt: "MRR: $12.5K ▲+25.0%",
+      kind: "alook_page",
+      id: "page_dash_embed",
+      type: "dashboard",
+      title: "Revenue Pulse",
+      excerpt: "MRR: $12.5K ▲+25.0%",
     }])
   })
 
-  it("blocks outward bot Page publication with 403 when targetChannelId fails DM/private or cross-bot policy", async () => {
-    q.communityPage.getHouseholdResource.mockResolvedValueOnce({
-      id: "page_priv_dm",
-      botId: "bot_private",
-      type: "docs",
-      title: "Private DM Doc",
+  it("threads target.channelId through handleBotSend and returns 403 on DM Page outward publish", async () => {
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce({
+      id: "srv_1",
+      name: "studio",
+      discriminator: "0001",
     })
-    q.communityPage.canBotPublishPageToChannel.mockResolvedValueOnce(false)
-    const prepared = await preparePagePublication(
-      {} as never,
-      "bot_public",
-      "page_priv_dm",
-      undefined,
-      "ch_public",
+    q.communityChannel.resolveChannelByNameForMember.mockResolvedValueOnce({
+      id: "ch_public",
+      serverId: "srv_1",
+      type: "text",
+      name: "general",
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { id: "ch_public", serverId: "srv_1", type: "text" } }),
     )
-    expect(prepared).toEqual({
+    q.communityMessage.getMessageByAuthorAndNonce.mockResolvedValueOnce(null)
+    q.communityPage.getBotPublishableHouseholdResource.mockResolvedValueOnce({
+      page: { id: "page_dm_only", botId: "bot_1", type: "docs", title: "Private DM Doc" },
+      canPublish: false,
+    })
+
+    const res = await handleBotSend(
+      {
+        db: {} as never,
+        env: makeEnv(),
+        executionCtx: makeExecutionCtx().ctx,
+      },
+      "bot_1",
+      {
+        channel: "/studio#0001/general",
+        content: { text: "sharing" },
+        page: { id: "page_dm_only" },
+        nonce: "nonce_dm_page_1",
+      },
+      { requireAlignment: false },
+    )
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({
+      error: "DM pages cannot be published to external channels",
+      code: "PAGE_FORWARD_FORBIDDEN",
+    })
+    expect(q.communityPage.getBotPublishableHouseholdResource).toHaveBeenCalledWith(
+      expect.anything(),
+      { pageId: "page_dm_only", botId: "bot_1", targetChannelId: "ch_public" },
+    )
+
+    // Atomic page conflict in createCommunityMessage returns 403 PAGE_FORWARD_FORBIDDEN for bots
+    q.communityMessage.createMessage.mockRejectedValueOnce(
+      new Error("NOT NULL constraint failed: community_message_page.page_id"),
+    )
+    const conflict = await createCommunityMessage(
+      { db: {} as never, env: makeEnv(), executionCtx: makeExecutionCtx().ctx },
+      {
+        authorId: "bot_1",
+        authorKind: "bot",
+        target: {
+          kind: "channel",
+          channelId: "ch_public",
+          serverId: "srv_1",
+        },
+        body: { content: "sharing" },
+      },
+    )
+    expect(conflict).toEqual({
       ok: false,
       status: 403,
-      error: "Private or DM pages cannot be published to external channels",
+      code: "PAGE_FORWARD_FORBIDDEN",
+      error: "DM pages cannot be published to external channels",
     })
-    expect(q.communityPage.canBotPublishPageToChannel).toHaveBeenCalledWith(
-      expect.anything(),
-      { pageId: "page_priv_dm", botId: "bot_public", targetChannelId: "ch_public" },
-    )
   })
 })

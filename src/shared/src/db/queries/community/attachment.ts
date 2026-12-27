@@ -9,12 +9,14 @@ import {
   communityMessageAttachment,
   type AttachmentUploadScope,
 } from "../../community-schema";
+import { communityPage } from "../../page-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
+import { botPageReadableScopeSql } from "./page";
 
 export function buildInsertAttachmentStatement(
   db: Database,
@@ -52,6 +54,8 @@ export interface ReadableAttachmentOptions {
   excludeDmExceptChannelId?: string | null
   ownUploadScope?: "bot"
   excludeRemoteClone?: boolean
+  /** Internal: only set by `getReadableAttachmentById` on unscoped direct reads. */
+  allowHouseholdBotPageArchive?: boolean
 }
 
 export function attachmentReadableSql(
@@ -150,10 +154,35 @@ export function attachmentReadableSql(
       : options?.excludeRemoteClone
         ? [ne(communityAttachment.uploadScope, "remote_clone")]
         : [];
+  const pageArchiveBot = alias(user, "att_page_bot");
+  const householdBotPageArchive = options?.allowHouseholdBotPageArchive
+    ? exists(
+        db
+          .select({ id: communityPage.id })
+          .from(communityPage)
+          .innerJoin(
+            pageArchiveBot,
+            and(
+              eq(pageArchiveBot.id, userId),
+              isNull(pageArchiveBot.deletedAt),
+              sql`+${pageArchiveBot.isBot} = 1`,
+              eq(pageArchiveBot.ownerUserId, communityPage.ownerUserId),
+            ),
+          )
+          .where(and(
+            eq(communityPage.archiveAttachmentId, communityAttachment.id),
+            eq(communityPage.type, "page"),
+            botPageReadableScopeSql(db, userId, { aliasPrefix: "att_pg" }),
+          )),
+      )
+    : undefined;
+  const readableTarget = householdBotPageArchive
+    ? or(uploaderReadable, exists(readableMessage), householdBotPageArchive)
+    : or(uploaderReadable, exists(readableMessage));
   return and(
     exists(activeActor),
     ...scopeExclusions,
-    or(uploaderReadable, exists(readableMessage)),
+    readableTarget,
   )!;
 }
 
@@ -163,8 +192,17 @@ export async function getReadableAttachmentById(
   userId: string,
   options?: ReadableAttachmentOptions,
 ) {
+  const allowHouseholdBotPageArchive =
+    options?.excludeDmExceptChannelId === undefined
+    && !options?.channelId
+    && !options?.requireHuman
+    && options?.ownUploadScope === undefined;
+  const resolvedOptions = allowHouseholdBotPageArchive
+    ? { ...options, allowHouseholdBotPageArchive: true }
+    : options;
   const [row] = await db.select().from(communityAttachment)
-    .where(and(eq(communityAttachment.id, id), attachmentReadableSql(db, userId, options))).limit(1);
+    .where(and(eq(communityAttachment.id, id), attachmentReadableSql(db, userId, resolvedOptions)))
+    .limit(1);
   return row ?? null;
 }
 
