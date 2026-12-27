@@ -51,6 +51,10 @@ const LOWER_SQL_STMT_PATTERN = new RegExp([
 ].join("|"), "i")
 const FIXTURE_OR_SNAP_PATTERN =
   /(?:^|\/)(?:__snapshots__|fixtures|test-fixtures)(?:\/|$)|\.snap$|(?:^|[/._-])fixtures?\.[cm]?[jt]sx?$/i
+const JSX_PROSE_PATTERN = new RegExp(
+  "^(?!(?:return|throw|yield|await|case|default|export|const|let|var|if|else|for|while|do|new)\\b)"
+    + "[A-Za-z][^<=;{(:?]*<[A-Za-z][^>]*>[\\s\\S]*<\\/[A-Za-z]",
+)
 export const EMPTY_LEXICAL_STATE = Object.freeze({ inBlockComment: false, templateStack: Object.freeze([]) })
 
 export function isHorizontalCompressionCheckedFile(filePath, isSkipped) {
@@ -338,7 +342,7 @@ function isExemptLongLine(isJsx, effectiveCode, scan, effectiveLen) {
     && isExemptLiteral(lit, effectiveLen))) return true
   if (closedMultilineEnd !== -1 && effectiveCode.slice(closedMultilineEnd).trim().length <= MAX_NON_LITERAL_LENGTH
     && !hasMultiPropObjectLiteral(code.slice(code.indexOf('"') + 1))) return true
-  return isJsx && /^[A-Za-z][^<=;{]*<[A-Za-z][^>]*>[\s\S]*<\/[A-Za-z]/.test(effectiveTrimmed)
+  return isJsx && JSX_PROSE_PATTERN.test(effectiveTrimmed)
 }
 
 export function findHorizontalCompressionIssue(filePath, lineContent, options) {

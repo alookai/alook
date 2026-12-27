@@ -1200,6 +1200,10 @@ describe("step-0-reuse gate", () => {
       '  <Button className="p-2" id={itemId} onClick={handleClick} ',
       "onKeyDown={handleKeyDown} disabled={isBusy} aria-label={accessibleLabel} />",
     ].join("")
+    const jsxReturnPackedTag = [
+      "  return <div id={itemId} onClick={handleClick} onKeyDown={handleKeyDown} ",
+      'aria-label={accessibleLabel} data-state={activeState}>hello</div>',
+    ].join("")
     const templateHugeExpr = [
       "  const s = `v=${computeFirstVeryLongExpression(alpha, beta, gamma) ",
       "+ computeSecondVeryLongExpression(delta, epsilon, zeta) + computeThirdValue(eta)}`",
@@ -1231,6 +1235,7 @@ describe("step-0-reuse gate", () => {
       [prodTs, dynamicImportLong, "120 characters"],
       [prodTsx, jsClassNameAssign, "120 characters"],
       [prodTsx, jsxShortClassPackedProps, "120 characters"],
+      [prodTsx, jsxReturnPackedTag, "120 characters"],
       [prodTs, templateHugeExpr, "120 characters"],
       [prodTs, templateCallbackMulti, "callback block"],
     ]
