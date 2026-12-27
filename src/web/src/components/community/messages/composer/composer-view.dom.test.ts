@@ -435,7 +435,7 @@ describe("ComposerView", () => {
       removePendingFile,
     })))
     expect(view.getByText(file.name)).toBeVisible()
-    expect(view.getByRole("alert").textContent).toBe("Could not prepare. Remove this file and try again.")
+    expect(view.getByRole("alert").textContent).toBe("Couldn’t attach this file. Remove it and add it again.")
     expect(view.queryByRole("status")).toBeNull()
     fireEvent.click(view.getByRole("button", { name: "Remove file" }))
     expect(removePendingFile).toHaveBeenCalledExactlyOnceWith(0)

@@ -150,7 +150,7 @@ export function SocialSignIn({
   const text = browser.failed
     ? messages.start_failed
     : unsupported
-    ? "Update Alook to use social sign-in. You can still use email."
+    ? "Update Alook to sign in with Google, GitHub, or Apple — or use email."
     : native?.message
     ? messages[native.message]
     : native?.phase === "preparing"

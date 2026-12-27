@@ -420,3 +420,16 @@ it("holds data-theme-switching across a palette switch double-rAF while a theme 
     })
   }
 })
+
+it("keeps Text size options proportional on mobile so Extra Large never overflows at 125%", () => {
+  const view = render(<AppearanceSettings />)
+  const tablist = screen.getByRole("tablist", { name: "Text size" })
+  expect(tablist.className).toContain("max-sm:gap-0")
+  for (const label of ["Compact", "Default", "Large", "Extra Large"]) {
+    const tab = screen.getByRole("tab", { name: label })
+    expect(tab.className).toContain("max-sm:flex-auto")
+    expect(tab.className).not.toContain("max-sm:flex-1")
+    expect(tab.className).toContain("max-sm:group-data-[size=sm]/tabs-list:px-1")
+  }
+  view.unmount()
+})

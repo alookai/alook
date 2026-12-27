@@ -215,7 +215,7 @@ export function ServerSetupRequestCard({
         </div>
       ) : !pending ? null : (
         <p role="status" className="text-xs font-medium text-muted-foreground">
-          Waiting for your owner’s decision
+          Waiting for the bot’s owner to approve
         </p>
       )}
     </section>

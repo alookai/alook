@@ -194,7 +194,7 @@ export function BotScheduleTriggerTile({ idPrefix = "ot-bot-schedule" }: { idPre
   return (
     <TileSvg
       idPrefix={idPrefix}
-      label="Set recurring schedules or connect email and webhooks so your bot follows up on time."
+      label="Set recurring schedules or connect email and apps so your bot follows up on time."
     >
       {(id) => (
         <>
@@ -308,7 +308,7 @@ export const AGENT_HELP_SLIDES: readonly HelpGallerySlide[] = [
     key: "schedules",
     title: "Schedules & triggers",
     tile: BotScheduleTriggerTile,
-    body: "Set recurring schedules or connect email and webhooks so your bot follows up on time.",
+    body: "Set recurring schedules or connect email and apps so your bot follows up on time.",
   },
   {
     key: "privacy",

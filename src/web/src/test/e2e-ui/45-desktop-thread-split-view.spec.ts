@@ -155,7 +155,7 @@ test.describe("desktop thread navigation and side panel", () => {
     await expect(sidePane).toBeVisible()
 
     // Mermaid tab fullscreen still works after alpha unmounted!
-    await sidePane.getByRole("tab", { name: "Mermaid diagram" }).click()
+    await sidePane.getByRole("tab", { name: "Diagram" }).click()
     await sidePane.getByRole("button", { name: "Expand to full screen" }).click()
     await expect(fullscreenModal).toBeVisible({ timeout: 10_000 })
     await page.keyboard.press("Escape")

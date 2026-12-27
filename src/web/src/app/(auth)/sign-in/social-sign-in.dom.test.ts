@@ -318,7 +318,7 @@ describe("social sign-in stack and native boundary", () => {
     act(() => mocks.emit!({ phase: "unsupported", attempt: null }))
 
     expect(button("native-oauth-google")).toBeDisabled()
-    expect(screen.getByRole("alert")).toHaveTextContent("You can still use email")
+    expect(screen.getByRole("alert")).toHaveTextContent("or use email")
   })
 
   it("disables only Apple when an older app rejects that provider", () => {

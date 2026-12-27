@@ -109,8 +109,8 @@ export function ComputerUsePermissions({
   const allGranted = axGranted && scGranted
   const targetAppName = status?.helperBundled === false ? "Alook" : "Alook Computer Use"
   const resetDialogDescription =
-    `Clears saved macOS permissions for ${targetAppName} so you can grant them fresh`
-    + " in System Settings. Helpful if macOS stopped recognizing permissions after an app update."
+    `Clears saved Mac permissions for ${targetAppName} so you can turn them on fresh`
+    + " — useful if they stop working after an update."
 
   const step1State: StepNumberState = axGranted ? "done" : "active"
   const step2State: StepNumberState = scGranted ? "done" : axGranted ? "active" : "pending"
@@ -144,7 +144,7 @@ export function ComputerUsePermissions({
 
       <div className="flex w-full flex-col gap-5">
         <p className="text-sm leading-6 text-muted-foreground">
-          Allow your assistant to see and interact with desktop apps on this Mac. Permissions stay local to this computer and can be changed in System Settings at any time.
+          Let your bot see and click desktop apps on this Mac. Change anytime in System Settings.
         </p>
 
         {loading && !status ? (
@@ -168,7 +168,7 @@ export function ComputerUsePermissions({
               description={(
                 <>
                   Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
-                  assistant can read window structure, click buttons, and type when you ask.
+                  bot can see what&apos;s on screen, click buttons, and type when you ask.
                 </>
               )}
               hint={showAxResetHint && !axGranted ? (

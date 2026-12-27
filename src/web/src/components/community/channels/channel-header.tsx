@@ -427,7 +427,7 @@ function ChannelOverflowMenu({
               onClick={() => setConfirmTarget({ channel, mode: "dissolve" })}
             >
               <Trash2 className="size-4" />
-              <span className="flex-1">Dissolve group</span>
+              <span className="flex-1">Delete group</span>
             </DropdownMenuItem>
           )}
           {hasDeleteAction && (
@@ -445,11 +445,11 @@ function ChannelOverflowMenu({
       {confirmOpen && (() => {
         const copy = confirmMode === "dissolve"
           ? {
-              title: `Dissolve ${channel}?`,
+              title: `Delete ${channel}?`,
               description: "This permanently deletes the group chat, all messages, and attachments"
                 + " for every member. This action cannot be undone.",
-              confirmLabel: "Dissolve Group",
-              loadingLabel: "Dissolving…",
+              confirmLabel: "Delete group",
+              loadingLabel: "Deleting…",
               disabled: !onDissolve,
             }
           : confirmMode === "delete"

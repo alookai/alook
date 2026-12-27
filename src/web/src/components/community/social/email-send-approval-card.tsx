@@ -187,7 +187,7 @@ export function EmailSendApprovalCard({
         </>
       ) : pending ? (
         <p role="status" className="text-xs font-medium text-muted-foreground">
-          Waiting for your owner&apos;s decision
+          Waiting for the bot&apos;s owner to approve
         </p>
       ) : null}
     </section>

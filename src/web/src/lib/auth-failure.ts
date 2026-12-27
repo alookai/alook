@@ -65,10 +65,10 @@ const callbackCodeAliases: Record<string, string> = {
 const callbackMessages: Record<string, string> = {
   ACCESS_DENIED: "Sign-in was cancelled. You can try again.",
   STATE_MISMATCH: "This sign-in attempt expired. Try again.",
-  USER_EMAIL_NOT_FOUND: "Your provider did not share an email address. Try another sign-in method or use email.",
-  EMAIL_NOT_VERIFIED: "Verify your email address with your provider, or sign in with email.",
+  USER_EMAIL_NOT_FOUND: "That sign-in service didn't share your email. Try another option or use email.",
+  EMAIL_NOT_VERIFIED: "Verify your email with that sign-in service, or sign in with email.",
   ACCOUNT_NOT_LINKED: "Could not link that account. Try signing in with your original method.",
-  SIGNUP_DISABLED: "Sign-up with this provider is unavailable. Try email instead.",
+  SIGNUP_DISABLED: "Sign-up with this sign-in service is unavailable. Try email instead.",
   DISPOSABLE_EMAIL_NOT_ALLOWED: "Disposable email addresses are not allowed. Use a permanent email address or another account.",
   INVALID_EMAIL_DOMAIN: "This email domain cannot receive emails. Try another sign-in method or use a different email.",
   ACCOUNT_DELETED: "This account has been deleted and cannot sign in.",

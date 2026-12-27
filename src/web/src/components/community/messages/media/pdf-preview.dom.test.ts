@@ -185,7 +185,7 @@ describe("PdfPreview", () => {
     }))
 
     expect(renderer.container.querySelector('[role="alert"]')?.textContent)
-      .toContain("Couldn’t render this PDF")
+      .toContain("Couldn’t open this PDF")
     renderer.unmount()
     expect(pdfMock.workers[0]!.destroy).toHaveBeenCalledOnce()
   })
@@ -259,7 +259,7 @@ describe("PdfPreview", () => {
     rejectRender(new Error("paint failed"))
     await flush()
     expect(renderer.container.querySelector('[role="alert"]')?.textContent)
-      .toContain("Couldn’t render page 1")
+      .toContain("Couldn’t show page 1")
     renderer.unmount()
 
     const canvaslessPage = page()

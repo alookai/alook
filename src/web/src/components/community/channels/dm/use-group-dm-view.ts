@@ -215,10 +215,10 @@ export function useGroupDmView({
   const handleDissolve = useCallback(async () => {
     try {
       await dissolveGroupDm.mutateAsync()
-      toast("Group chat dissolved.")
+      toast("Group chat deleted.")
       exitGroup()
     } catch (error) {
-      toastApiError(error, "Failed to dissolve group")
+      toastApiError(error, "Couldn't delete group")
       throw error
     }
   }, [dissolveGroupDm, exitGroup])

@@ -176,7 +176,7 @@ export function AppearanceSettings() {
 
       {/* 3. Settings Form — grouped Technostalgia panel without internal hairlines */}
       <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-3 py-2 sm:px-4">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
           <Label id="appearance-text-size-label">Text size</Label>
           <Tabs
             value={activeScaleId}
@@ -186,13 +186,13 @@ export function AppearanceSettings() {
             <TabsList
               size="sm"
               aria-labelledby="appearance-text-size-label"
-              className="max-sm:w-full max-sm:justify-between"
+              className="max-sm:w-full max-sm:justify-between max-sm:gap-0"
             >
               {textScaleOptions.map((option) => (
                 <TabsTrigger
                   key={option.id}
                   value={option.id}
-                  className="max-sm:flex-1 max-sm:group-data-[size=sm]/tabs-list:px-1.5"
+                  className="max-sm:flex-auto max-sm:group-data-[size=sm]/tabs-list:px-1"
                 >
                   {option.label}
                 </TabsTrigger>
@@ -201,7 +201,7 @@ export function AppearanceSettings() {
           </Tabs>
         </div>
 
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-3 py-2 sm:px-4">
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
           <Label id="appearance-style-label">Style</Label>
           <Tabs
             value={activeStyle}

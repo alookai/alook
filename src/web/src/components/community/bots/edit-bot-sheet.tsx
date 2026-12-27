@@ -362,9 +362,9 @@ export function EditBotSheet({
       <AlertDialog open={confirmProviderSwitch} onOpenChange={setConfirmProviderSwitch}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Switch AI agent and start a fresh chat session?</AlertDialogTitle>
+            <AlertDialogTitle>Switch AI agent and restart this bot?</AlertDialogTitle>
             <AlertDialogDescription>
-              Switching from {runtimeLabel(bot?.runtime ?? "")} to {runtimeLabel(runtime)} starts a fresh session. Your chat history and saved memory will not be deleted.
+              Switching from {runtimeLabel(bot?.runtime ?? "")} to {runtimeLabel(runtime)} restarts this bot cleanly. Your chat history and saved memory stay safe.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -275,7 +275,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     const hint = renderer.getByTestId(tid.machinePairRuntimeHint).textContent ?? ""
     expect(hint).toContain("npm 8.5.1 is too old")
     expect(hint).toContain("npm 10.0.0 or newer is required")
-    expect(renderer.getByText(/Requires Node\.js 22\.12\+ & npm 10\+\./)).toBeInTheDocument()
+    expect(renderer.getByText(/Needs Node\.js 22\.12\+ installed/)).toBeInTheDocument()
     expect(await renderer.findByTestId(tid.machinePairCommand)).toBeInTheDocument()
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
   })
@@ -414,7 +414,7 @@ describe("portable pairing commands", () => {
 
     await user.click(renderer.getByRole("button", { name: "Is this safe?" }))
     const agentHelp = await renderer.findByTestId(tid.machinePairHelpContent)
-    expect(agentHelp).toHaveTextContent("Alook does not automatically upload any of your local file contents.")
+    expect(agentHelp).toHaveTextContent("Only chat messages pass through Alook — your files stay on your computer.")
     expect(agentHelp.querySelector("a")).toBeNull()
     await user.keyboard("{Escape}")
 
@@ -423,7 +423,7 @@ describe("portable pairing commands", () => {
 
     await user.click(renderer.getByRole("button", { name: "Why run this?" }))
     const manualHelp = await renderer.findByTestId(tid.machinePairHelpContent)
-    expect(manualHelp).toHaveTextContent("Alook does not automatically upload any of your local file contents.")
+    expect(manualHelp).toHaveTextContent("Only chat messages pass through Alook — your files stay on your computer.")
     expect(manualHelp.querySelector("a")).toBeNull()
   })
 })

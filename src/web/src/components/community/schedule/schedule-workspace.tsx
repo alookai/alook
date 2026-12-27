@@ -309,7 +309,7 @@ export function ScheduleWorkspace({
               </Popover>
             </div>
 
-            <div className="hidden items-center gap-1.5 font-mono text-[11px] leading-none tabular-nums text-muted-foreground sm:flex">
+            <div className="hidden items-center gap-1.5 font-mono text-[0.6875rem] leading-none tabular-nums text-muted-foreground sm:flex">
               <span>{headingParts.rangeShort}</span>
               <span aria-hidden className="text-border">·</span>
               <span>{taskCountLabel}</span>

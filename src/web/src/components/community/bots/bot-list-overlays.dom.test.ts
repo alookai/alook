@@ -290,7 +290,7 @@ describe("renderBotListOverlaySlots", () => {
     expect(renders[1]!.container.querySelector("alert-title")?.textContent)
       .toBe("Restart this bot?")
     expect(renders[2]!.container.querySelector("alert-description")?.textContent)
-      .toBe("Every bot on this machine will start a fresh session. Any that aren't currently running will wake up too.")
+      .toBe("All bots on this machine will stop current work and start fresh. Saved memory and tasks stay safe.")
   })
 
   it("keeps reset-machine title fallback and selected machine name", () => {

@@ -232,12 +232,13 @@ export function HealthyRuntimePopoverChip({
       <PopoverContent
         side="bottom"
         align="start"
+        collisionPadding={16}
         initialFocus={false}
         data-testid={machineId ? tid.machineRuntimePopover(machineId, runtime.id) : undefined}
         className={cn(
           hasAccountsPanel
             ? "flex max-h-[min(42rem,calc(var(--app-overlay-safe-height)-2rem))] w-88 max-w-[calc(var(--app-safe-width)-2rem)] flex-col overflow-hidden p-0"
-            : "w-76 max-w-[calc(var(--app-safe-width)-2rem)] p-4",
+            : "w-[min(17.5rem,280px,calc(var(--app-safe-width)-2rem))] p-4",
         )}
       >
         {hasAccountsPanel && accountsPool ? (
@@ -317,7 +318,7 @@ export function MachineRuntimes({
           <span className="flex min-w-0 flex-1 items-start gap-2">
             <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <span className="leading-relaxed text-muted-foreground">
-              No AI agents detected — install Claude Code, Codex, or Gemini CLI, then refresh.
+              No AI agents detected — install Claude Code, Codex, or Gemini, then refresh.
             </span>
           </span>
           {onRefresh ? (
@@ -425,7 +426,7 @@ function UnhealthyRuntimePopoverChip({
           </Badge>
         }
       />
-      <PopoverContent side="bottom" align="start" className="w-80 max-w-[calc(var(--app-safe-width)-2rem)] p-4">
+      <PopoverContent side="bottom" align="start" collisionPadding={16} className="w-[min(20rem,320px,calc(var(--app-safe-width)-2rem))] p-4">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
             <PopoverTitle className="text-sm font-medium text-foreground">{label} isn&apos;t ready</PopoverTitle>

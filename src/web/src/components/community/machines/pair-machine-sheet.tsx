@@ -442,7 +442,7 @@ function MachinePairHelpPopover({
           <MachinePairMessageDiagram />
           <div className="flex flex-col gap-2">
             <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-            <p className="text-sm leading-relaxed text-muted-foreground">Alook does not automatically upload any of your local file contents.</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">Only chat messages pass through Alook — your files stay on your computer.</p>
           </div>
         </ScrollArea>
       </PopoverContent>
@@ -502,7 +502,7 @@ function Step1({
           <TerminalIcon aria-hidden className="size-3.5" />
           Terminal.
         </span>{" "}
-        Requires Node.js 22.12+ &amp; npm 10+.
+        Needs Node.js 22.12+ installed — or use the AI agent tab to set it up for you.
       </p>
       {generationError ? (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">

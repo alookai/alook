@@ -59,10 +59,10 @@ export function GroupDmHeader({
       onRename={group.onRename}
       onLeave={group.onLeave}
       leaveDescription={group.isCreator
-        ? "Ownership will automatically transfer to the earliest active human member. You'll lose access until invited back."
+        ? "Another person in the group will become the owner. You'll lose access until invited back."
         : "You'll lose access until invited back."}
       leaveDisabledReason={group.isLastHumanCreator
-        ? "You're the last human member — dissolve the group instead."
+        ? "You're the last person here — delete the group instead."
         : undefined}
       onDissolve={group.onDissolve}
     />
@@ -80,7 +80,7 @@ export function GroupDmHero({
       <div>
         <h2 className="font-heading text-2xl font-medium tracking-tight text-foreground">{group.displayName}</h2>
         <p className="mt-1 text-sm tabular-nums text-muted-foreground">
-          Temporary group chat · {group.memberCount} / {MAX_GROUP_DM_MEMBERS} members.
+          Group chat · {group.memberCount} / {MAX_GROUP_DM_MEMBERS} members.
         </p>
       </div>
     </div>

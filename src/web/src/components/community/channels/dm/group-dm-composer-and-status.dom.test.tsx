@@ -14,6 +14,8 @@ import type { MentionType } from "@alook/shared"
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
+  toastApiError: vi.fn(),
+  toast: vi.fn(),
   composerProps: null as Record<string, unknown> | null,
   messageListProps: null as Record<string, unknown> | null,
   footerShellProps: null as Record<string, unknown> | null,
@@ -23,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   navigationBlocked: false,
 }))
 
-vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
+vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: mocks.toastApiError }))
+vi.mock("sonner", () => ({ toast: mocks.toast }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "u_me", name: "Me", avatar: "M" }),
@@ -387,5 +390,43 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
     expect(mocks.messageListProps?.onPin).toBeUndefined()
     expect(mocks.messageListProps?.pinnedIds).toBeUndefined()
     dmView.unmount()
+  })
+
+  it("announces plain delete copy on group dissolve success and failure", async () => {
+    const owner = await createCommunityQueryOwner("u_me", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const onExitGroupDm = vi.fn()
+    mocks.toast.mockClear()
+    mocks.toastApiError.mockClear()
+
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+
+    const hook = renderHook(() => useGroupDmView({
+      dmId: "grp_1",
+      isGroupDm: true,
+      readDenied: true,
+      currentUserId: "u_me",
+      routeChannelCreatorId: "u_me",
+      onExitGroupDm,
+    }), { wrapper })
+
+    expect(hook.result.current.onDissolve).toBeDefined()
+
+    mocks.api.mockResolvedValueOnce({ deleted: true })
+    await act(async () => {
+      await hook.result.current.onDissolve?.()
+    })
+    expect(mocks.toast).toHaveBeenCalledWith("Group chat deleted.")
+    expect(onExitGroupDm).toHaveBeenCalledOnce()
+
+    const err = new Error("dissolve failed")
+    mocks.api.mockRejectedValueOnce(err)
+    await act(async () => {
+      await expect(hook.result.current.onDissolve?.()).rejects.toThrow("dissolve failed")
+    })
+    expect(mocks.toastApiError).toHaveBeenCalledWith(err, "Couldn't delete group")
+    hook.unmount()
   })
 })

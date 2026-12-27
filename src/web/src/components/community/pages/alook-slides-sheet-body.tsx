@@ -174,7 +174,7 @@ export function AlookSlidesSheetSurface({
           <div className="flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-1.5 py-1 text-foreground shadow-sm sm:gap-0.5">
             <Button type="button" variant={showGrid ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesGridTrigger} onClick={() => setShowGrid((v) => !v)} className="hidden h-8 px-2 text-xs font-medium sm:inline-flex">Grid</Button>
             <Button type="button" variant={showMd ? "secondary" : "ghost"} size="sm" data-testid={tid.slidesMdTrigger} onClick={() => setShowMd((v) => !v)} className="h-8 gap-1 px-2 text-xs font-medium">
-              <Code2Icon className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">MD</span>
+              <Code2Icon className="size-3.5" aria-hidden="true" /><span className="hidden sm:inline">Text</span>
             </Button>
 
             {editing && (
@@ -219,7 +219,7 @@ export function AlookSlidesSheetSurface({
                   <PopoverContent align="end" className="w-60 p-3">
                     <p className="mb-2 text-xs font-medium text-foreground">Slide image</p>
                     <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImageUpload(f); e.target.value = "" }} />
-                    <Button type="button" size="sm" variant="secondary" disabled={uploadingImg} onClick={() => fileInputRef.current?.click()} className="w-full text-xs">{uploadingImg ? "Uploading…" : "Upload image (≤ 5 MiB)"}</Button>
+                    <Button type="button" size="sm" variant="secondary" disabled={uploadingImg} onClick={() => fileInputRef.current?.click()} className="w-full text-xs">{uploadingImg ? "Uploading…" : "Upload image (up to 5 MB)"}</Button>
                     <p className="mt-2 text-xs text-muted-foreground">Or drag and drop onto the slide.</p>
                   </PopoverContent>
                 </Popover>
@@ -236,8 +236,7 @@ export function AlookSlidesSheetSurface({
                     <p className="mb-1.5 text-xs font-medium text-foreground">Deck theme</p>
                     {doc?.themeCss && (
                       <Button type="button" size="sm" variant={activeThemeCss ? "default" : "outline"} aria-pressed={Boolean(activeThemeCss)} onClick={() => setUseCustomTheme(true)} className="mb-1.5 h-7 w-full justify-between px-2.5 text-xs">
-                        <span>Custom</span>
-                        <span className={cn("font-mono text-xs", activeThemeCss ? "opacity-80" : "text-muted-foreground")}>theme.css</span>
+                        <span>Custom theme</span>
                       </Button>
                     )}
                     <div className="grid grid-cols-2 gap-1.5">
@@ -309,7 +308,7 @@ export function AlookSlidesSheetSurface({
 
       {conflict && editing && (
         <ArtifactConflictBanner
-          message="These slides changed on the server while you were editing."
+          message="Someone else updated these slides while you were editing."
           saving={saving}
           onReload={() => {
             if (!doc) return
@@ -380,10 +379,10 @@ export function AlookSlidesSheetSurface({
           {showMd && (
             <SideTag className="flex w-72 shrink-0 flex-col border-l border-border bg-card sm:w-80">
               <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                <span className="font-mono text-xs font-medium text-foreground">slides.md</span>
-                <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close Markdown" onClick={() => setShowMd(false)} className="size-6"><XIcon className="size-3.5" /></IconButton>
+                <span className="font-mono text-xs font-medium text-foreground">Slide text</span>
+                <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close slide text" onClick={() => setShowMd(false)} className="size-6"><XIcon className="size-3.5" /></IconButton>
               </div>
-              <textarea value={activeMarkdown} readOnly={!editing} onChange={(e) => { if (editing) setDraftMarkdown(e.target.value) }} aria-label="Slides Markdown source" className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none" />
+              <textarea value={activeMarkdown} readOnly={!editing} onChange={(e) => { if (editing) setDraftMarkdown(e.target.value) }} aria-label="Slide text" className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none" />
             </SideTag>
           )}
         </div>

@@ -407,7 +407,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       return c.json(
         {
           error: isGroup
-            ? "You are the last remaining member of this group — dissolve the group instead"
+            ? "You are the last remaining member of this group — delete the group instead"
             : "You are the last remaining member of this private channel — delete the channel instead",
         },
         isGroup ? 400 : 409,

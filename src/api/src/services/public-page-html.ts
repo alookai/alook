@@ -105,9 +105,9 @@ iframe.frame[data-visible="true"] { opacity: 1; }
 .loading-label { margin: 4px 0 0; font-size: 0.75rem; color: var(--muted); }
 .state { min-height: 100dvh; gap: 16px; padding: 48px 24px; }
 .state-icon { width: 48px; height: 48px; border-radius: 9999px; color: var(--muted); font-size: 1.125rem; }
-.state h1 { margin: 0; font-size: 16px; font-weight: 600; }
-.state p { margin: 6px 0 0; max-width: 320px; font-size: 14px; line-height: 1.5; color: var(--muted); }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--badge-border); background: var(--surface); color: var(--ink); font: 500 13px/1 inherit; text-decoration: none; cursor: pointer; }
+.state h1 { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; text-wrap: balance; }
+.state p { margin: 6px 0 0; max-width: 34ch; font-size: 0.875rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 2.25rem; padding: 0 14px; border-radius: 8px; border: 1px solid var(--badge-border); background: var(--surface); color: var(--ink); font-family: inherit; font-size: 0.8125rem; font-weight: 500; line-height: 1.2; text-decoration: none; cursor: pointer; }
 .btn:hover { border-color: var(--muted); }
 ${PUBLIC_BADGE_CSS}
 @media (prefers-reduced-motion: reduce) {

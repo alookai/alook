@@ -48,7 +48,7 @@ const DELIVERY_ERROR_LABELS: Record<string, string> = {
   bot_inactive: "Bot is inactive",
   bot_unbound: "Bot has no machine assigned",
   pairing_code_expired: "Pairing code expired — refresh code to pair",
-  session_expired: "Session expired — reconnect to resume",
+  session_expired: "Sign-in expired — reconnect to resume",
   invalid_credentials: "Sign-in expired — update your App Password to reconnect",
 }
 
@@ -75,7 +75,7 @@ const CONNECTION_STATUS_BADGE: Record<
   setup_required: { label: "Finish setup" },
   pairing_required: { label: "Pair account" },
   scan_required: { label: "Scan to connect" },
-  session_expired: { label: "Session expired", tone: "warning" },
+  session_expired: { label: "Sign-in expired", tone: "warning" },
   machine_offline: { label: "Machine offline", tone: "warning" },
   error: { label: "Error", tone: "destructive" },
 }
@@ -382,26 +382,28 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   return (
     <>
       <Tabs value={activeTab} onValueChange={(value) => actions?.onTabChange?.(value as BotTriggerCategory)}>
-        <TabsList aria-label="Trigger categories" className="w-fit scrollbar-none">
-          {categoryTabs.map(([value, label, count, noun]) => (
-            <TabsTrigger key={value} value={value} data-testid={tid.botTriggersTab(value)}>
-              <span className="inline-flex items-center gap-1.5">
-                {label}
-                {count > 0 ? (
-                  <TabsCount aria-label={`${count} ${noun} ${count === 1 ? "trigger" : "triggers"}`}>{count}</TabsCount>
-                ) : null}
-              </span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        <div className="-my-2 max-w-full overflow-x-auto overscroll-x-contain py-2 scroll-fade-x scroll-fade-4 scrollbar-none">
+          <TabsList aria-label="Trigger categories" className="min-w-full w-max max-w-none flex-nowrap sm:min-w-0 sm:w-fit max-sm:justify-between max-sm:gap-0 scrollbar-none">
+            {categoryTabs.map(([value, label, count, noun]) => (
+              <TabsTrigger key={value} value={value} data-testid={tid.botTriggersTab(value)} className="max-sm:flex-auto max-sm:px-2 max-sm:text-xs">
+                <span className="inline-flex items-center gap-1 sm:gap-1.5">
+                  {label}
+                  {count > 0 ? (
+                    <TabsCount aria-label={`${count} ${noun} ${count === 1 ? "trigger" : "triggers"}`}>{count}</TabsCount>
+                  ) : null}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
       </Tabs>
 
       {visibleTriggers.length === 0 ? (
         emptyState ?? null
       ) : (
         <>
-          <div className="flex items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
               {activeTab === "im"
                 ? `Chat with ${botName} from Telegram, Feishu, Slack, or WeChat.`
                 : activeTab === "email"

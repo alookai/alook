@@ -84,7 +84,7 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
       return (
         <span className="flex min-w-0 items-center gap-1.5 text-xs">
           <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-          <span className="shrink-0 font-medium text-warning">Rate limited</span>
+          <span className="shrink-0 font-medium text-warning">Limit reached</span>
           {countdown ? <><span aria-hidden="true" className="text-muted-foreground/55">·</span><span className="truncate text-muted-foreground">{countdown}</span></> : null}
         </span>
       )
@@ -405,10 +405,12 @@ export function MachineRuntimeAccountsSection({
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <label htmlFor={autoSwitchId} className="cursor-pointer text-sm font-medium text-foreground select-none">
-              {reactiveOnly ? "Auto-switch on rate limit" : "Auto-switch"}
+              {reactiveOnly ? "Auto-switch at limit" : "Auto-switch"}
             </label>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {reactiveOnly ? "Switches to the next account when a rate limit is hit." : "Switches to the next account with quota left on the next turn."}
+              {reactiveOnly
+                ? "Switches to your next account automatically when this one hits its usage limit."
+                : "Switches to your next available account on the next reply when usage runs low."}
             </p>
           </div>
           <Switch
@@ -610,7 +612,7 @@ export function MachineAccountsDialog({
         <DialogHeader className="shrink-0 px-5 pt-4 pb-2.5 pr-12">
           <DialogTitle>Manage accounts</DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
-            {machineName} · {activeReactive ? "Switch automatically when a rate limit is hit." : "Switch automatically when quota runs low."}
+            {machineName} · {activeReactive ? "Switch automatically when a usage limit is reached." : "Switch automatically when usage runs low."}
           </DialogDescription>
         </DialogHeader>
         <MachineAccountsDialogBody {...bodyProps} />

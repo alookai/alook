@@ -12,7 +12,7 @@ export function ConversationResolutionErrorFrame({
   retrying,
   onRetry,
   as: Element = "main",
-  title = "Couldn't verify this conversation",
+  title = "Couldn't load this conversation",
   error,
   source,
   endpoint,

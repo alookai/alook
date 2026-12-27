@@ -33,7 +33,7 @@ export function ChannelAddMembersDialog({
     avatar: m.avatar,
     disabledReason:
       m.addRestrictedReason === "owner_not_in_channel"
-        ? "Owner not in channel"
+        ? "Add this bot's owner first"
         : undefined,
   }))
 

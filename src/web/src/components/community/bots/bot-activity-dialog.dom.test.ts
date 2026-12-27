@@ -602,7 +602,7 @@ describe("BotActivityModal CommunitySheet contract", () => {
     auditState.isFetchNextPageError = true
     updateModal(renderer)
     expect(fetchNextPage).toHaveBeenCalledOnce()
-    const retry = renderer.getByRole("button", { name: "Retry older" })
+    const retry = renderer.getByRole("button", { name: "Load older activity" })
     expect(renderer.getByTestId("activity-body").contains(retry)).toBe(false)
     fireEvent.click(retry)
     expect(fetchNextPage).toHaveBeenCalledTimes(2)
@@ -610,7 +610,7 @@ describe("BotActivityModal CommunitySheet contract", () => {
     auditState.hasNextPage = false
     updateModal(renderer)
     expect(fetchNextPage).toHaveBeenCalledTimes(2)
-    expect(renderer.queryByRole("button", { name: "Retry older" })).not.toBeInTheDocument()
+    expect(renderer.queryByRole("button", { name: "Load older activity" })).not.toBeInTheDocument()
   })
 
   it.each([

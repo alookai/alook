@@ -293,7 +293,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     mocks.searchParams = new URLSearchParams("account_deleted=pending")
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     expect(screen.getByRole("status")).toHaveTextContent("Account deletion requested")
-    expect(screen.getByRole("status")).toHaveTextContent("Cleanup will retry automatically")
+    expect(screen.getByRole("status")).toHaveTextContent("cancel billing and delete your data")
     expect(screen.queryByText("Your account and its data were removed.")).toBeNull()
   })
 

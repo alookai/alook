@@ -634,7 +634,7 @@ function SignInForm({
                         </div>
                         <p className="mt-0.5 text-sm text-muted-foreground">
                           {accountDeletionPending
-                            ? "Sign-in is disabled. We’re stopping billing and removing your data. Cleanup will retry automatically."
+                            ? "Sign-in is off while we cancel billing and delete your data."
                             : "Your account and its data were removed."}
                         </p>
                       </div>

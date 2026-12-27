@@ -39,10 +39,10 @@ const LazyGenUiSurfaceRenderer = lazyGenUiRenderer.Component
 
 async function fetchGenUiSource(url: string, signal?: AbortSignal): Promise<string> {
   const res = await fetch(url, { credentials: "include", signal })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (!res.ok) throw new Error("Couldn’t load this card. Check your connection and try again.")
   const text = await res.text()
   if (new TextEncoder().encode(text).byteLength > MAX_GENUI_BYTES) {
-    throw new Error(`Source exceeds ${Math.round(MAX_GENUI_BYTES / 1024)} KiB limit`)
+    throw new Error("This interactive card is too large to open.")
   }
   return text
 }

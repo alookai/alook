@@ -5,7 +5,7 @@ import { ChevronDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 
-const setupPrompt = "Read https://alook.ai/agent.md and help me configure Alook Automation. Ask what I want to automate, guide me through choosing access-code permissions and limits, then help me configure the code locally and run the right CLI commands."
+const setupPrompt = "Read https://alook.ai/agent.md and help me set up Alook Automation. Ask what I want to automate, help me choose permissions and limits, and walk me through connecting it on my computer."
 
 export function AutomationSetupPrompt() {
   const [open, setOpen] = useAtom(useCreateAtom(false))
@@ -30,7 +30,7 @@ export function AutomationSetupPrompt() {
       {open ? (
         <div id="automation-setup-prompt-panel" className="space-y-2.5">
           <p className="text-xs leading-5 text-muted-foreground">
-            Paste into your AI agent to pick permissions and configure locally.
+            Paste this into your AI agent so it can pick permissions and finish setup on your computer.
           </p>
           <PromptCopyPreview
             value={setupPrompt}

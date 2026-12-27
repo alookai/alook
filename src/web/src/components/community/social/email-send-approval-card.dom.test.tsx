@@ -104,7 +104,7 @@ describe("EmailSendApprovalCard", () => {
     const view = render(<EmailSendApprovalCard embed={makeEmbed()} botName="Maia" canDecide={false} />)
     expect(view.queryByTestId(tid.emailSendApprove)).toBeNull()
     expect(view.queryByTestId(tid.emailSendDecline)).toBeNull()
-    expect(view.getByText(/Waiting for your owner's decision/)).toBeInTheDocument()
+    expect(view.getByText(/Waiting for the bot's owner to approve/)).toBeInTheDocument()
   })
 
   it("syncs local embed to expired on 410 and invalidates channel messages on 409 (P1-5)", async () => {

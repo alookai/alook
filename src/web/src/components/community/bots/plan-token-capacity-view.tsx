@@ -274,7 +274,7 @@ function PlanCapacityReadout({ readyEstimates, activeEntry }: { readyEstimates: 
   return (
     <div aria-live="polite" data-testid={tid.botPlanCapacityMeta} className="flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 text-xs leading-5 text-muted-foreground sm:min-h-5">
       {activeEntry ? (
-        <div className={cn("flex flex-wrap items-center gap-y-0.5", isMulti ? "gap-x-2" : "gap-x-1.5")}>
+        <div className={cn("flex flex-wrap items-center gap-y-0.5", isMulti ? "gap-x-3" : "gap-x-1.5")}>
           <span className="font-medium text-foreground">{formatUsageDayLabel(activeEntry.day)}</span>
           {activeEntry.items.map(({ series, plotted }) => {
             const partial = plotted.point.costCoverage === "partial" ? "+" : ""
@@ -282,7 +282,6 @@ function PlanCapacityReadout({ readyEstimates, activeEntry }: { readyEstimates: 
             const pctLabel = formatPct(plotted.point.quotaDeltaPct!)
             return isMulti ? (
               <span key={series.estimate.key} className="inline-flex items-center gap-1">
-                <span aria-hidden="true">·</span>
                 <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", series.tone.dotBg)} />
                 <span>{agentDisplayName(series.estimate)}</span>
                 <span className="font-mono font-medium tabular-nums text-foreground">{usdLabel}</span>

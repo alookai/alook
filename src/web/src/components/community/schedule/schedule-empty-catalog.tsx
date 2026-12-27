@@ -12,21 +12,21 @@ import type { ScheduleActor } from "./schedule-types"
 const SCHEDULE_STARTER_TEMPLATES = [
   {
     id: "daily-standup",
-    title: "Daily standup digest",
+    title: "Daily summary",
     description: "Summarize channel updates every weekday at 9:00 AM.",
     cadence: "Weekdays · 9:00 AM",
     icon: FileText,
     prompt:
-      "Set up a recurring schedule every weekday at 9:00 AM to summarize recent channel updates into a short standup digest. First confirm which channel to summarize and where to post it.",
+      "Set up a recurring schedule every weekday at 9:00 AM to summarize recent channel updates into a short daily summary. First confirm which channel to summarize and where to post it.",
   },
   {
     id: "pr-ci-watch",
-    title: "PR & CI watch",
-    description: "Check open pull requests and failing checks every morning.",
+    title: "Morning project check",
+    description: "Check open tasks and flag anything that needs attention every morning.",
     cadence: "Weekdays · 10:00 AM",
     icon: Activity,
     prompt:
-      "Set up a recurring weekday 10:00 AM schedule to check open pull requests and failing CI runs, then report blockers. First ask which repository and conversation to post updates in.",
+      "Set up a recurring weekday 10:00 AM schedule to check open tasks and flag blockers. First ask which project and conversation to post updates in.",
   },
   {
     id: "weekly-recap",

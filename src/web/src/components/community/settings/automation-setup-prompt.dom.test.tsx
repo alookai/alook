@@ -15,7 +15,7 @@ it("starts collapsed and copies the setup prompt after expanding", async () => {
   expect(prompt).toHaveAttribute("aria-readonly", "true")
   expect(prompt.textContent).toContain("https://alook.ai/agent.md")
   expect(prompt.textContent).toContain("permissions and limits")
-  expect(screen.getByText(/Paste into your AI agent/)).toBeInTheDocument()
+  expect(screen.getByText(/Paste this into your AI agent/)).toBeInTheDocument()
   await user.click(screen.getByRole("button", { name: "Copy prompt" }))
   expect(copy).toHaveBeenCalledWith(prompt.textContent)
   expect(screen.getByRole("status")).toHaveTextContent("Prompt copied")

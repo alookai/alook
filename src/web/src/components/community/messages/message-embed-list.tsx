@@ -168,7 +168,7 @@ export function MessageEmbedList({
                 )}
 
                 {embed.footer && (
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <div className="flex items-center gap-2 text-[0.6875rem] text-muted-foreground">
                     {embed.footer.iconUrl && (
                       <span className="relative block size-4 overflow-hidden rounded-full" aria-hidden>
                         <RemoteIdentityImage

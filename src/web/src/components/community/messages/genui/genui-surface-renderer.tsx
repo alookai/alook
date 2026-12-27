@@ -183,8 +183,8 @@ export function GenUiSurfaceRenderer({
     }
   }, [validated, surfaceState, revision, capabilities])
 
-  if (!validated.ok) return <GenUiErrorCard title="Interactive card couldn’t parse" detail={validated.error} hint={validated.hint} />
-  if (!evaluation || !evaluation.ok) return <GenUiErrorCard title="Interactive card stopped" detail={evaluation?.message ?? "Runtime error"} />
+  if (!validated.ok) return <GenUiErrorCard title="Couldn’t open this interactive card" detail={validated.error} hint={validated.hint} />
+  if (!evaluation || !evaluation.ok) return <GenUiErrorCard title="This interactive card ran into a problem" detail={evaluation?.message ?? "Something went wrong while loading this card."} />
 
   return (
     <div data-genui-surface="" data-base-ui-swipe-ignore="x" className="flex min-w-0 max-w-full flex-col gap-2">

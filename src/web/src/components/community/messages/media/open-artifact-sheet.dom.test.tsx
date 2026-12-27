@@ -501,7 +501,7 @@ describe("OpenArtifactSheet", () => {
 
       fireEvent.click(screen.getByTestId(tid.docSaveButton))
       const banner = await waitFor(() => screen.getByTestId(tid.docConflictBanner))
-      expect(banner.textContent).toContain("changed on the server")
+      expect(banner.textContent).toContain("Someone else updated this doc")
 
       fireEvent.click(screen.getByRole("button", { name: "Overwrite with mine" }))
       await waitFor(() => {
