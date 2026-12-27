@@ -1,13 +1,26 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { Composer } from "@/components/community/messages/composer/composer"
+import {
+  ConversationFooterShell,
+  ConversationFooterSlotProvider,
+} from "@/components/community/messages/composer/conversation-footer-shell"
+import { MessageList } from "@/components/community/messages/list/message-list"
 import { SchedulePageSkeleton } from "@/components/community/schedule/schedule-skeleton"
 import type {
   ScheduleActor,
   ScheduleBoundMessageState,
+  ScheduleEventItem,
   ScheduleOccurrenceItem,
   ScheduleViewMode,
 } from "@/components/community/schedule/schedule-types"
 import { ScheduleWorkspace } from "@/components/community/schedule/schedule-workspace"
+import {
+  clearComposerDraft,
+  prefillComposerDraft,
+} from "@/lib/community/messages/composer-draft"
+import type { Msg } from "@/lib/community/models/message"
+import { AccountFixtures } from "../../preview/business-fixtures"
 
 const ANCHOR = new Date(2026, 10, 25)
 const ALLI: ScheduleActor = { id: "bot_alli", name: "Alli", handle: "@Alli#6011", kind: "bot" }
@@ -18,6 +31,7 @@ const MAIA: ScheduleActor = { id: "bot_maia", name: "Maia", handle: "@Maia#6751"
 function makeDenseOccurrence({
   id,
   title,
+  month = 10,
   day,
   hour,
   minute,
@@ -29,6 +43,7 @@ function makeDenseOccurrence({
 }: {
   id: string
   title: string
+  month?: number
   day: number
   hour: number
   minute: number
@@ -38,9 +53,9 @@ function makeDenseOccurrence({
   ackMinute?: number
   ackResult?: string
 }): ScheduleOccurrenceItem {
-  const startAt = new Date(2026, 10, day, hour, minute).toISOString()
+  const startAt = new Date(2026, month, day, hour, minute).toISOString()
   const ackedAt = ackHour !== undefined && ackMinute !== undefined
-    ? new Date(2026, 10, day, ackHour, ackMinute).toISOString()
+    ? new Date(2026, month, day, ackHour, ackMinute).toISOString()
     : null
   return {
     occurrenceKey: `${id}:${startAt}`,
@@ -395,21 +410,213 @@ const SAMPLE_DM_BOUND_MESSAGE: ScheduleBoundMessageState = {
   },
 }
 
+const SUNDAY_ANCHOR = new Date(2026, 11, 27)
+
+const ROLLING_SUNDAY_OCCURRENCES: ScheduleOccurrenceItem[] = [
+  makeDenseOccurrence({
+    id: "sun_fri_standup",
+    title: "Weekly release recap",
+    month: 11,
+    day: 25,
+    hour: 16,
+    minute: 0,
+    creator: ALLI,
+    runStatus: "completed",
+    ackHour: 16,
+    ackMinute: 6,
+    ackResult: "Posted weekly release summary to the team channel.",
+  }),
+  makeDenseOccurrence({
+    id: "sun_sat_backup",
+    title: "Database backup check",
+    month: 11,
+    day: 26,
+    hour: 10,
+    minute: 0,
+    creator: ELWIRA,
+    runStatus: "completed",
+    ackHour: 10,
+    ackMinute: 4,
+    ackResult: "Snapshot verified with zero errors.",
+  }),
+  makeDenseOccurrence({
+    id: "sun_digest",
+    title: "Sunday planning digest",
+    month: 11,
+    day: 27,
+    hour: 9,
+    minute: 30,
+    creator: ALLI,
+    runStatus: "dispatched",
+  }),
+  makeDenseOccurrence({
+    id: "sun_mon_ci",
+    title: "Morning project check",
+    month: 11,
+    day: 28,
+    hour: 10,
+    minute: 0,
+    creator: CECILIA,
+    runStatus: "scheduled",
+  }),
+  makeDenseOccurrence({
+    id: "sun_tue_triage",
+    title: "Open issue triage",
+    month: 11,
+    day: 29,
+    hour: 11,
+    minute: 30,
+    creator: MAIA,
+    runStatus: "scheduled",
+  }),
+  makeDenseOccurrence({
+    id: "sun_thu_audit",
+    title: "Weekly metrics rollup",
+    month: 11,
+    day: 31,
+    hour: 14,
+    minute: 0,
+    creator: ALLI,
+    runStatus: "scheduled",
+  }),
+]
+
+const OUTSIDE_RANGE_NEXT_EVENT: ScheduleEventItem = {
+  id: "ev_next_jump",
+  title: "Weekly release readiness check",
+  creator: ALLI,
+  startAt: new Date(2026, 11, 12, 9, 30).toISOString(),
+  durationMinutes: 30,
+  endAt: null,
+  timeZone: "Asia/Shanghai",
+  recurrence: {
+    recurring: true,
+    label: "Weekly",
+    nextRunAt: new Date(2026, 11, 12, 9, 30).toISOString(),
+  },
+  sourceMessage: {
+    messageId: "msg_next_jump",
+    accessible: true,
+    status: "accessible",
+    channelLabel: "/.dm/Alli#6011#42",
+  },
+}
+
+const OUTSIDE_RANGE_LAST_EVENT: ScheduleEventItem = {
+  id: "ev_last_jump",
+  title: "One-time migration reminder",
+  creator: ELWIRA,
+  startAt: new Date(2026, 10, 10, 14, 0).toISOString(),
+  durationMinutes: 30,
+  endAt: null,
+  timeZone: "Asia/Shanghai",
+  recurrence: {
+    recurring: false,
+    label: "One-time",
+    nextRunAt: null,
+  },
+  sourceMessage: {
+    messageId: "msg_last_jump",
+    accessible: true,
+    status: "accessible",
+    channelLabel: "/.dm/Elwira#8700#9",
+  },
+  lastExecution: {
+    status: "completed",
+    scheduledAt: new Date(2026, 10, 10, 14, 0).toISOString(),
+  },
+}
+
+const DRAFT_DM_MESSAGES: Msg[] = [
+  {
+    id: "dm-1",
+    type: "chat",
+    seq: 1,
+    authorId: "demo-alli",
+    authorName: "Alli",
+    authorAvatar: "A",
+    content: "Ready whenever you want to add or adjust a recurring task.",
+    createdAt: "2026-12-27T08:15:00Z",
+  },
+  {
+    id: "dm-2",
+    type: "chat",
+    seq: 2,
+    authorId: "demo-gus",
+    authorName: "Gus",
+    authorAvatar: "G",
+    content: "Sounds good — I’ll check the Schedule view and send over the next one.",
+    createdAt: "2026-12-27T08:18:00Z",
+  },
+]
+
+const DRAFT_PREFILL_PROMPT = [
+  "Set up a recurring schedule every weekday at 9:00 AM to summarize recent channel updates into a short daily summary.",
+  "First confirm which channel to summarize and where to post it.",
+].join(" ")
+
+function DraftPrefilledDmSpecimen() {
+  const scope = "demo-gus:dm/story-schedule-draft"
+  clearComposerDraft(scope)
+  prefillComposerDraft(scope, DRAFT_PREFILL_PROMPT)
+
+  return (
+    <AccountFixtures>
+      <div className="mx-auto flex h-dvh w-full max-w-3xl flex-col overflow-hidden bg-background sm:border-x sm:border-border/70">
+        <div className="flex shrink-0 items-center justify-between border-b border-border/60 px-4 py-3">
+          <div className="flex flex-col">
+            <span className="text-sm font-semibold text-foreground">Alli</span>
+            <span className="text-xs text-muted-foreground">Draft prefilled from Schedule — review before sending</span>
+          </div>
+        </div>
+        <ConversationFooterSlotProvider reserveAccessorySlot={false}>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <MessageList
+              channelId="story-schedule-draft"
+              channel="Alli"
+              messages={DRAFT_DM_MESSAGES}
+              viewerUserId="demo-gus"
+              historyStartKnown
+              active
+              onOpenThread={() => undefined}
+            />
+          </div>
+          <ConversationFooterShell>
+            <Composer
+              channel="Alli"
+              context="dm"
+              draftKey="dm/story-schedule-draft"
+              members={[]}
+              sendContract="accepted"
+              autoFocus={false}
+              onAcceptSend={() => true}
+            />
+          </ConversationFooterShell>
+        </ConversationFooterSlotProvider>
+      </div>
+    </AccountFixtures>
+  )
+}
+
 function ScheduleSpecimen({
   initialView,
+  initialAnchorDate = ANCHOR,
   refreshing = false,
   initialSelectedOccurrenceKey = null,
   boundMessage,
+  events = [],
   occurrences = SAMPLE_OCCURRENCES,
 }: {
   initialView: ScheduleViewMode
+  initialAnchorDate?: Date
   refreshing?: boolean
   initialSelectedOccurrenceKey?: string | null
   boundMessage?: ScheduleBoundMessageState
+  events?: readonly ScheduleEventItem[]
   occurrences?: readonly ScheduleOccurrenceItem[]
 }) {
   const [view, setView] = useState<ScheduleViewMode>(initialView)
-  const [anchorDate, setAnchorDate] = useState<Date>(ANCHOR)
+  const [anchorDate, setAnchorDate] = useState<Date>(initialAnchorDate)
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
   const [selectedOccurrenceKey, setSelectedOccurrenceKey] = useState<string | null>(initialSelectedOccurrenceKey)
   return (
@@ -425,6 +632,7 @@ function ScheduleSpecimen({
         onSelectedOccurrenceKeyChange={setSelectedOccurrenceKey}
         boundMessage={boundMessage}
         bots={[ALLI, ELWIRA, CECILIA, MAIA]}
+        events={events}
         occurrences={occurrences}
         refreshing={refreshing}
         onBack={() => undefined}
@@ -491,4 +699,32 @@ export const LoadingSkeleton: Story = {
       <SchedulePageSkeleton reserveBackSlot />
     </div>
   ),
+}
+
+export const RollingSundayWeek: Story = {
+  args: {
+    initialView: "week",
+    initialAnchorDate: SUNDAY_ANCHOR,
+    occurrences: ROLLING_SUNDAY_OCCURRENCES,
+  },
+}
+
+export const EmptyRangeNextJump: Story = {
+  args: {
+    initialView: "week",
+    occurrences: [],
+    events: [OUTSIDE_RANGE_NEXT_EVENT],
+  },
+}
+
+export const EmptyRangeLastJump: Story = {
+  args: {
+    initialView: "agenda",
+    occurrences: [],
+    events: [OUTSIDE_RANGE_LAST_EVENT],
+  },
+}
+
+export const DraftPrefilledDmComposer: Story = {
+  render: () => <DraftPrefilledDmSpecimen />,
 }

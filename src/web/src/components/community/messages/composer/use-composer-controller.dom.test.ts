@@ -2,6 +2,7 @@ import { forwardRef, createElement, createRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext } from "@/contexts/view-activity"
+import { prefillComposerDraft } from "@/lib/community/messages/composer-draft"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
 const mocks = vi.hoisted(() => ({
@@ -1684,6 +1685,30 @@ describe("useComposerController", () => {
       immediatelyRender: false,
       injectCSS: false,
     }))
+    view.unmount()
+  })
+
+  it("applies prefilled drafts to an already-mounted keep-alive DM composer", () => {
+    const view = render(
+      createElement(
+        ConversationActivityContext.Provider,
+        { value: false },
+        createElement(Harness, { ...acceptedProps(vi.fn(() => true)), draftKey: "dm/dm_keepalive" }),
+      ),
+    )
+    setContent.mockClear()
+
+    act(() => {
+      prefillComposerDraft("viewer:dm/dm_keepalive", "Set up a daily standup digest.")
+    })
+
+    expect(setContent).toHaveBeenCalledWith(
+      {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Set up a daily standup digest." }] }],
+      },
+      { emitUpdate: false, errorOnInvalidContent: true },
+    )
     view.unmount()
   })
 })

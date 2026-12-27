@@ -9,6 +9,7 @@ import {
   useScheduleBoundMessage,
   useScheduleEvents,
 } from "@/hooks/community/use-schedule"
+import { useScheduleViewPreference } from "@/hooks/community/use-schedule-view-preference"
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
 import { channelHref } from "@/lib/community/navigation/community-route"
 import { mapScheduleListResponse } from "@/lib/community/bots/schedule"
@@ -22,7 +23,6 @@ import {
 import type {
   ScheduleActor,
   ScheduleSourceMessageView,
-  ScheduleViewMode,
 } from "./schedule-types"
 import { ScheduleWorkspace } from "./schedule-workspace"
 
@@ -36,7 +36,7 @@ export default function MeSchedulePage() {
   const source = useCommunityViewSource("schedule-ask-bot")
   const { start: startBotChat, pending: askingBot } = useStartBotChat(source)
 
-  const [view, setView] = useState<ScheduleViewMode>("week")
+  const { view, setView, ready: viewReady } = useScheduleViewPreference()
   const [anchorDate, setAnchorDate] = useState<Date>(() => startOfLocalDay(new Date()))
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
   const [selectedOccurrenceKey, setSelectedOccurrenceKey] = useState<string | null>(null)
@@ -54,10 +54,10 @@ export default function MeSchedulePage() {
     return { prevFrom: prev.from, prevTo: prev.to, nextFrom: next.from, nextTo: next.to }
   }, [anchorDate, stepDays, view])
 
-  const scheduleQuery = useScheduleEvents(queryRange)
+  const scheduleQuery = useScheduleEvents({ ...queryRange, enabled: viewReady })
   usePrefetchAdjacentScheduleRanges({
     ...adjacentRanges,
-    enabled: !scheduleQuery.isPending,
+    enabled: viewReady && !scheduleQuery.isPending,
   })
 
   const avatarByUserId = useMemo(() => {
@@ -142,7 +142,8 @@ export default function MeSchedulePage() {
       void startBotChat({
         botId,
         content: prompt ?? ASK_BOT_SCHEDULE_PROMPT,
-        errorMessage: "Couldn’t start the schedule chat. Try again.",
+        mode: "draft",
+        errorMessage: "Couldn’t open the schedule chat. Try again.",
       })
     },
     [startBotChat],
@@ -167,8 +168,9 @@ export default function MeSchedulePage() {
       onSelectedBotIdChange={setSelectedBotId}
       bots={scheduleBots}
       botsLoading={bots.isPending && !bots.data}
+      events={mapped?.events ?? []}
       occurrences={mapped?.occurrences ?? []}
-      loading={scheduleQuery.isPending && !scheduleQuery.data}
+      loading={(!viewReady || scheduleQuery.isPending) && !scheduleQuery.data}
       refreshing={scheduleQuery.isFetching && scheduleQuery.isPlaceholderData}
       error={loadError}
       errorCause={scheduleQuery.error}

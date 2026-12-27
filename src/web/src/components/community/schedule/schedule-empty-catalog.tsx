@@ -1,12 +1,13 @@
 "use client"
 
 import { useState } from "react"
-import { Activity, Bell, Bookmark, Bot, CalendarDays, FileText } from "@/components/icons/lucide"
+import { Activity, ArrowRight, Bell, Bookmark, Bot, CalendarDays, ChevronDown, FileText } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
 import { Button } from "@/components/ui/button"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
+import { formatScheduleJumpTime, type ScheduleRangeJumpTarget } from "./schedule-date"
 import type { ScheduleActor } from "./schedule-types"
 
 const SCHEDULE_STARTER_TEMPLATES = [
@@ -56,6 +57,8 @@ export function ScheduleEmptyCatalog({
   askingBot = false,
   onOpenBots,
   onClearBotFilter,
+  outsideRangeJump = null,
+  onJumpToSchedule,
   includeEmptyTestId = false,
 }: {
   bots: readonly ScheduleActor[]
@@ -65,10 +68,144 @@ export function ScheduleEmptyCatalog({
   askingBot?: boolean
   onOpenBots?: () => void
   onClearBotFilter?: () => void
+  outsideRangeJump?: ScheduleRangeJumpTarget | null
+  onJumpToSchedule?: (targetDate: Date) => void
   includeEmptyTestId?: boolean
 }) {
   const [expandedTemplateId, setExpandedTemplateId] = useState<string | null>(null)
+  const [jumpBotPickerOpen, setJumpBotPickerOpen] = useState(false)
   const directBot = selectedBot ?? (bots.length === 1 ? bots[0] ?? null : null)
+
+  if (outsideRangeJump && onJumpToSchedule) {
+    const jumpTimeLabel = formatScheduleJumpTime(outsideRangeJump.iso)
+    const jumpPrefix = outsideRangeJump.kind === "next" ? "Next scheduled:" : "Last scheduled:"
+    const emptyTitle = selectedBot
+      ? `No scheduled tasks for ${selectedBot.name} in this range`
+      : "No scheduled tasks in this range"
+    const targetEvent = outsideRangeJump.event
+
+    return (
+      <div
+        data-slot="schedule-range-jump"
+        data-jump-kind={outsideRangeJump.kind}
+        className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-5 px-4 py-12 text-center sm:px-6"
+      >
+        <div
+          data-slot="empty-state-icon"
+          className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground"
+        >
+          <CalendarDays aria-hidden="true" className="size-6" />
+        </div>
+
+        <div className="flex flex-col items-center gap-1.5">
+          <h2 className="text-base font-medium text-foreground">
+            <span>{emptyTitle}</span>
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            <span>{targetEvent.title}</span>
+            <span aria-hidden="true"> · </span>
+            <span>@{targetEvent.creator.name}</span>
+          </p>
+        </div>
+
+        <div
+          className={cn(
+            "flex w-full flex-col items-center justify-between gap-3 rounded-xl",
+            "border border-border/65 bg-card/60 px-4 py-3 sm:flex-row sm:text-left",
+          )}
+        >
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {jumpPrefix}
+            </span>
+            <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+              {jumpTimeLabel}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="min-h-10 w-full shrink-0 gap-1.5 sm:min-h-8 sm:w-auto"
+            onClick={() => onJumpToSchedule(outsideRangeJump.targetDate)}
+          >
+            <span>Jump</span>
+            <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+          {selectedBot && onClearBotFilter ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={onClearBotFilter}
+            >
+              <span>Show all bots</span>
+            </Button>
+          ) : null}
+
+          {directBot && onAskBot ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={askingBot}
+              aria-busy={askingBot}
+              className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => onAskBot(directBot.id)}
+            >
+              <ScheduleActorAvatar actor={directBot} size={15} />
+              <span>{askingBot ? "Opening chat…" : `Ask ${directBot.name} to schedule`}</span>
+            </Button>
+          ) : bots.length > 1 && onAskBot ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={askingBot}
+              aria-busy={askingBot}
+              aria-expanded={jumpBotPickerOpen}
+              className="h-8 gap-1 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => setJumpBotPickerOpen((open) => !open)}
+            >
+              <span>{askingBot ? "Opening chat…" : "Ask a bot to schedule something new"}</span>
+              <ChevronDown
+                className={cn("size-3 shrink-0 transition-transform duration-150", jumpBotPickerOpen && "rotate-180")}
+                aria-hidden="true"
+              />
+            </Button>
+          ) : null}
+        </div>
+
+        {jumpBotPickerOpen && !directBot && bots.length > 1 && onAskBot ? (
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {bots.map((bot) => (
+              <button
+                key={bot.id}
+                type="button"
+                disabled={askingBot}
+                onClick={() => {
+                  setJumpBotPickerOpen(false)
+                  onAskBot(bot.id)
+                }}
+                className={cn(
+                  "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border/65",
+                  "bg-background px-2.5 py-1 text-xs font-medium text-foreground",
+                  "transition-colors duration-150 hover:bg-accent motion-reduce:transition-none",
+                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                )}
+              >
+                <ScheduleActorAvatar actor={bot} size={16} />
+                <span>{bot.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
 
   if (bots.length === 0) {
     if (botsLoading) {
@@ -123,7 +260,7 @@ export function ScheduleEmptyCatalog({
                   className="min-h-11 sm:min-h-9"
                   onClick={() => onAskBot(selectedBot.id)}
                 >
-                  {askingBot ? "Starting chat…" : `Ask ${selectedBot.name}`}
+                  <span>{askingBot ? "Opening chat…" : `Ask ${selectedBot.name}`}</span>
                 </Button>
               ) : null}
               {onClearBotFilter ? (
@@ -155,7 +292,10 @@ export function ScheduleEmptyCatalog({
         </div>
         <h2 className="text-base font-medium text-foreground">No scheduled tasks in this range</h2>
         <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
-          Pick a starter schedule to start a chat with {directBot ? directBot.name : "one of your bots"}, or ask a bot to schedule anything.
+          <span>
+            Pick a starter schedule to draft a message to{" "}
+            {directBot ? directBot.name : "one of your bots"}, or ask a bot to schedule anything.
+          </span>
         </p>
       </div>
 

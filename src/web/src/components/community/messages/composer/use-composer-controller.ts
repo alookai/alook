@@ -26,6 +26,7 @@ import {
   flushComposerDraft,
   readComposerDraft,
   scheduleComposerDraftWrite,
+  subscribeComposerDraftPrefill,
 } from "@/lib/community/messages/composer-draft"
 import { detectMentionType } from "@/lib/community/messages/mention-extension"
 import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/messages/quote-chip-extension"
@@ -512,12 +513,11 @@ export function useComposerController(
       hydratedScopeRef.current.draftKey !== undefined &&
       hydratedScopeRef.current.draftKey !== draftKey
     hydratedScopeRef.current = { editor, draftKey }
-    const doc = readComposerDraft(draftKey)
-    if (doc) {
+    const applyDraftDoc = (nextDoc: unknown) => {
       resetPopups(editor)
       suppressSuggestions(() => {
         try {
-          editor.commands.setContent(doc as JSONContent, {
+          editor.commands.setContent(nextDoc as JSONContent, {
             emitUpdate: false,
             errorOnInvalidContent: true,
           })
@@ -526,6 +526,10 @@ export function useComposerController(
           clearComposerDraft(draftKey)
         }
       })
+    }
+    const doc = readComposerDraft(draftKey)
+    if (doc) {
+      applyDraftDoc(doc)
     } else if (switchedWhileMounted) {
       resetPopups(editor)
       if (!editor.isEmpty) {
@@ -537,7 +541,11 @@ export function useComposerController(
         syncDocState(editor, { bareEmpty: true, sendable: false })
       }
     }
+    const unsubscribePrefill = subscribeComposerDraftPrefill(draftKey, (prefilledDoc) => {
+      if (!editor.isDestroyed) applyDraftDoc(prefilledDoc)
+    })
     return () => {
+      unsubscribePrefill()
       flushComposerDraft(draftKey)
     }
   }, [draftKey, editor, isForumThreadBody, resetPopups, suppressSuggestions, syncDocState])

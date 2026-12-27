@@ -19,8 +19,11 @@ import { ScheduleBotNotice } from "./schedule-bot-notice"
 import { ScheduleBotDot } from "./schedule-status"
 import {
   addLocalDays,
+  findOutsideRangeScheduleJump,
   formatMonthHeadingParts,
+  getAgendaRangeBounds,
   getWeekDays,
+  isSameLocalDay,
   localDayKey,
   startOfLocalDay,
 } from "./schedule-date"
@@ -30,6 +33,7 @@ import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import type {
   ScheduleActor,
   ScheduleBoundMessageState,
+  ScheduleEventItem,
   ScheduleOccurrenceItem,
   ScheduleViewMode,
 } from "./schedule-types"
@@ -72,6 +76,7 @@ function ScheduleDesktopNavTray({
       <ChevronRight className="size-4" />
     </button>
   )
+
   return (
     <div className={cn(styles.navTray, "hidden shrink-0 sm:inline-flex")}>
       {hoverCapable ? (
@@ -108,6 +113,7 @@ export function ScheduleWorkspace({
   onSelectedBotIdChange,
   bots,
   botsLoading = false,
+  events = [],
   occurrences,
   loading = false,
   refreshing = false,
@@ -132,6 +138,7 @@ export function ScheduleWorkspace({
   onSelectedBotIdChange: (botId: string | null) => void
   bots: readonly ScheduleActor[]
   botsLoading?: boolean
+  events?: readonly ScheduleEventItem[]
   occurrences: readonly ScheduleOccurrenceItem[]
   loading?: boolean
   refreshing?: boolean
@@ -151,6 +158,13 @@ export function ScheduleWorkspace({
   const [datePopoverOpen, setDatePopoverOpen] = useState(false)
   const [dateDirection, setDateDirection] = useState<-1 | 0 | 1>(0)
   const [viewDirection, setViewDirection] = useState<-1 | 0 | 1>(0)
+  const anchorDay = startOfLocalDay(anchorDate)
+  const anchorKey = localDayKey(anchorDay)
+  const [selectedDayState, setSelectedDayState] = useState<{
+    anchorKey: string
+    day: Date
+  }>(() => ({ anchorKey, day: anchorDay }))
+  const selectedDay = selectedDayState.anchorKey === anchorKey ? selectedDayState.day : anchorDay
   const [uncontrolledSelectedOccurrenceKey, setUncontrolledSelectedOccurrenceKey] = useState<string | null>(null)
   const selectedOccurrenceKey = controlledSelectedOccurrenceKey !== undefined
     ? controlledSelectedOccurrenceKey
@@ -164,9 +178,10 @@ export function ScheduleWorkspace({
 
   const navigateDate = (nextDate: Date) => {
     const normalized = startOfLocalDay(nextDate)
-    const currentMs = startOfLocalDay(anchorDate).getTime()
+    const currentMs = anchorDay.getTime()
     const nextMs = normalized.getTime()
     setDateDirection(nextMs === currentMs ? 0 : nextMs > currentMs ? 1 : -1)
+    setSelectedDayState({ anchorKey: localDayKey(normalized), day: normalized })
     onAnchorDateChange(normalized)
   }
 
@@ -177,11 +192,35 @@ export function ScheduleWorkspace({
   }
 
   const weekDays = useMemo(() => getWeekDays(anchorDate), [anchorDate])
-  const weekKey = weekDays[0] ? localDayKey(weekDays[0]) : localDayKey(anchorDate)
-  const rangeKey = localDayKey(anchorDate)
+  const handleSelectDay = (nextDay: Date) => {
+    const normalized = startOfLocalDay(nextDay)
+    const currentMs = selectedDay.getTime()
+    const nextMs = normalized.getTime()
+    setDateDirection(nextMs === currentMs ? 0 : nextMs > currentMs ? 1 : -1)
+    if (weekDays.some((day) => isSameLocalDay(day, normalized))) {
+      setSelectedDayState({ anchorKey, day: normalized })
+      return
+    }
+    const windowStartMs = weekDays[0] ? startOfLocalDay(weekDays[0]).getTime() : anchorDay.getTime()
+    const step = nextMs < windowStartMs ? -7 : 7
+    const shiftedAnchor = addLocalDays(anchorDay, step)
+    const nextWindowDays = getWeekDays(shiftedAnchor)
+    const targetAnchor = nextWindowDays.some((day) => isSameLocalDay(day, normalized))
+      ? shiftedAnchor
+      : normalized
+    setSelectedDayState({ anchorKey: localDayKey(targetAnchor), day: normalized })
+    onAnchorDateChange(targetAnchor)
+  }
+
+  const weekKey = weekDays[0] ? localDayKey(weekDays[0]) : anchorKey
+  const rangeKey = anchorKey
+  const headingDays = useMemo(
+    () => (view === "agenda" ? getAgendaRangeBounds(anchorDate, 30) : weekDays),
+    [anchorDate, view, weekDays],
+  )
   const headingParts = useMemo(
-    () => formatMonthHeadingParts(weekDays, anchorDate),
-    [weekDays, anchorDate],
+    () => formatMonthHeadingParts(headingDays, anchorDate),
+    [headingDays, anchorDate],
   )
   const monthHeadingKey = `${headingParts.month}-${headingParts.year}`
 
@@ -189,6 +228,16 @@ export function ScheduleWorkspace({
     if (!selectedBotId) return occurrences
     return occurrences.filter((item) => item.event.creator.id === selectedBotId)
   }, [occurrences, selectedBotId])
+
+  const filteredEvents = useMemo(() => {
+    if (!selectedBotId) return events
+    return events.filter((event) => event.creator.id === selectedBotId)
+  }, [events, selectedBotId])
+
+  const outsideRangeJump = useMemo(
+    () => (filteredOccurrences.length === 0 ? findOutsideRangeScheduleJump(filteredEvents) : null),
+    [filteredEvents, filteredOccurrences.length],
+  )
 
   const activeOccurrence = useMemo(() => {
     if (!selectedOccurrenceKey) return null
@@ -231,6 +280,21 @@ export function ScheduleWorkspace({
   if (loading && occurrences.length === 0) {
     return <SchedulePageSkeleton onBack={onBack} />
   }
+
+  const emptyRangeState = (
+    <ScheduleEmptyCatalog
+      bots={bots}
+      botsLoading={botsLoading}
+      selectedBot={selectedBot}
+      onAskBot={onAskBot}
+      askingBot={askingBot}
+      onOpenBots={onOpenBots}
+      onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
+      outsideRangeJump={outsideRangeJump}
+      onJumpToSchedule={navigateDate}
+      includeEmptyTestId
+    />
+  )
 
   return (
     <section
@@ -448,18 +512,12 @@ export function ScheduleWorkspace({
             direction={dateDirection}
             refreshing={refreshing}
             weekDays={weekDays}
-            selectedDay={anchorDate}
-            onSelectDay={navigateDate}
+            selectedDay={selectedDay}
+            onSelectDay={handleSelectDay}
             occurrences={filteredOccurrences}
             selectedOccurrenceKey={selectedOccurrenceKey}
             onSelectOccurrence={(item) => setSelectedOccurrenceKey(item.occurrenceKey)}
-            bots={bots}
-            botsLoading={botsLoading}
-            selectedBot={selectedBot}
-            onAskBot={onAskBot}
-            askingBot={askingBot}
-            onOpenBots={onOpenBots}
-            onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
+            emptyState={emptyRangeState}
           />
         </div>
       ) : (
@@ -473,18 +531,7 @@ export function ScheduleWorkspace({
             onSelectOccurrence={(item) => setSelectedOccurrenceKey(item.occurrenceKey)}
             motionStyles={styles}
             loadingSkeleton={<ScheduleAgendaInlineSkeleton />}
-            emptyState={(
-              <ScheduleEmptyCatalog
-                bots={bots}
-                botsLoading={botsLoading}
-                selectedBot={selectedBot}
-                onAskBot={onAskBot}
-                askingBot={askingBot}
-                onOpenBots={onOpenBots}
-                onClearBotFilter={selectedBot ? () => onSelectedBotIdChange(null) : undefined}
-                includeEmptyTestId
-              />
-            )}
+            emptyState={emptyRangeState}
           />
         </div>
       )}

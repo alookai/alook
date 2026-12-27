@@ -2,6 +2,7 @@ export type {
   ScheduleActor,
   ScheduleBoundMessage,
   ScheduleBoundMessageState,
+  ScheduleEventItem,
   ScheduleOccurrenceItem,
   ScheduleOccurrenceRunStatus,
   ScheduleRecurrenceSummary,

@@ -5,6 +5,7 @@ import { act, fireEvent, mockElementGeometry, render, setupUser } from "@/test/r
 import type {
   ScheduleActor,
   ScheduleBoundMessageState,
+  ScheduleEventItem,
   ScheduleOccurrenceItem,
   ScheduleViewMode,
 } from "./schedule-types"
@@ -694,5 +695,104 @@ describe("ScheduleWorkspace", () => {
       readOnly.getByText("This message was deleted or your bot lost access to its channel."),
     ).toBeInTheDocument()
     expect(readOnly.queryByText(/Ask your bot below/i)).toBeNull()
+  })
+
+  it("renders rolling [anchor - 2, anchor + 4] Sunday week and keeps the window fixed on in-window day taps", async () => {
+    const user = setupUser()
+    const sunday = new Date(2026, 11, 27)
+    const onAnchorDateChange = vi.fn()
+    const view = render(
+      makeWorkspaceElement({
+        view: "week",
+        anchorDate: sunday,
+        onAnchorDateChange,
+        occurrences: [
+          makeTaskOccurrence("sun_task", "Sunday digest", new Date(2026, 11, 27, 9, 0).toISOString(), ALLI),
+        ],
+      }),
+    )
+
+    const dayStrip = view.getByRole("tablist", { name: "Days of week" })
+    const dayNumbers = Array.from(dayStrip.querySelectorAll<HTMLElement>('[role="tab"]')).map((tab) =>
+      tab.textContent?.replace(/\D+/g, ""),
+    )
+    expect(dayNumbers).toEqual(["25", "26", "27", "28", "29", "30", "31"])
+
+    const thursdayTab = dayStrip.querySelectorAll<HTMLElement>('[role="tab"]')[6]!
+    await user.click(thursdayTab)
+    expect(thursdayTab).toHaveAttribute("aria-selected", "true")
+    expect(onAnchorDateChange).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("shows Next scheduled and Last scheduled jump cards for outside-range schedules respecting bot filter", async () => {
+    const user = setupUser()
+    const onAnchorDateChange = vi.fn()
+    const nextIso = new Date(2026, 11, 12, 9, 30).toISOString()
+    const pastIso = new Date(2026, 10, 10, 14, 0).toISOString()
+
+    const upcomingEvent: ScheduleEventItem = {
+      id: "ev_next",
+      title: "Release readiness check",
+      creator: ALLI,
+      startAt: nextIso,
+      durationMinutes: 30,
+      endAt: null,
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: true, label: "Weekly", nextRunAt: nextIso },
+      sourceMessage: { messageId: "msg_next", accessible: true },
+    }
+    const pastEvent: ScheduleEventItem = {
+      id: "ev_past",
+      title: "One-time migration reminder",
+      creator: ELWIRA,
+      startAt: pastIso,
+      durationMinutes: 30,
+      endAt: null,
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: false, label: "One-time", nextRunAt: null },
+      sourceMessage: { messageId: "msg_past", accessible: true },
+      lastExecution: { status: "completed", scheduledAt: pastIso },
+    }
+
+    const nextView = render(
+      makeWorkspaceElement({
+        view: "week",
+        occurrences: [],
+        events: [upcomingEvent, pastEvent],
+        onAnchorDateChange,
+      }),
+    )
+    expect(nextView.container.querySelector('[data-slot="schedule-range-jump"]')).toHaveAttribute(
+      "data-jump-kind",
+      "next",
+    )
+    expect(nextView.getByText("Next scheduled:")).toBeInTheDocument()
+    expect(nextView.getByText("Release readiness check")).toBeInTheDocument()
+    await user.click(nextView.getByRole("button", { name: "Jump" }))
+    expect(onAnchorDateChange).toHaveBeenCalledTimes(1)
+    expect(onAnchorDateChange.mock.calls[0]?.[0]?.getDate()).toBe(12)
+    nextView.unmount()
+
+    // Filtering to Elwira only has the past one-time schedule -> Last scheduled jump
+    const onJumpPast = vi.fn()
+    const pastView = render(
+      makeWorkspaceElement({
+        view: "agenda",
+        selectedBotId: ELWIRA.id,
+        occurrences: [],
+        events: [upcomingEvent, pastEvent],
+        onAnchorDateChange: onJumpPast,
+      }),
+    )
+    expect(pastView.container.querySelector('[data-slot="schedule-range-jump"]')).toHaveAttribute(
+      "data-jump-kind",
+      "last",
+    )
+    expect(pastView.getByText("Last scheduled:")).toBeInTheDocument()
+    await user.click(pastView.getByRole("button", { name: "Jump" }))
+    expect(onJumpPast).toHaveBeenCalledTimes(1)
+    expect(onJumpPast.mock.calls[0]?.[0]?.getDate()).toBe(10)
+    pastView.unmount()
   })
 })

@@ -20,6 +20,7 @@ type PendingDraft = {
 
 const pendingDrafts = new Map<string, PendingDraft>()
 const failedDraftFlushScopes = new Set<string>()
+const prefillListeners = new Map<string, Set<(doc: unknown) => void>>()
 let lifecycleListenersAttached = false
 
 function flushAllComposerDrafts(options?: { silent?: boolean }): void {
@@ -366,6 +367,102 @@ export function buildPlainTextComposerDoc(text: string): {
         : { type: "paragraph" }
     )),
   }
+}
+
+function isNonEmptyParagraph(node: LegacyJsonNode): boolean {
+  if (!Array.isArray(node.content) || node.content.length === 0) return false
+  return node.content.some((child) => {
+    if (!isJsonNode(child) || typeof child.type !== "string") return false
+    if (child.type === "text") return typeof child.text === "string" && child.text.trim().length > 0
+    return ALLOWED_INLINE_ATOMS.has(child.type)
+  })
+}
+
+function extractInlinePlainText(nodes: unknown): string {
+  if (!Array.isArray(nodes)) return ""
+  let out = ""
+  for (const raw of nodes) {
+    if (!isJsonNode(raw) || typeof raw.type !== "string") continue
+    if (raw.type === "text" && typeof raw.text === "string") {
+      out += raw.text
+    } else if (raw.type === "hardBreak") {
+      out += "\n"
+    } else if (ALLOWED_INLINE_ATOMS.has(raw.type)) {
+      const label = typeof raw.attrs?.label === "string" ? raw.attrs.label : raw.type
+      out += label
+    }
+  }
+  return out
+}
+
+function extractComposerDraftPlainText(doc: unknown): string {
+  if (!isJsonNode(doc) || doc.type !== "doc" || !Array.isArray(doc.content)) return ""
+  return doc.content
+    .map((block) => (isJsonNode(block) ? extractInlinePlainText(block.content) : ""))
+    .join("\n")
+}
+
+function hasComposerDraftContent(doc: unknown): boolean {
+  if (!isJsonNode(doc) || doc.type !== "doc" || !Array.isArray(doc.content)) return false
+  return doc.content.some((block) => isJsonNode(block) && isNonEmptyParagraph(block))
+}
+
+export function subscribeComposerDraftPrefill(
+  scope: string,
+  listener: (doc: unknown) => void,
+): () => void {
+  let listeners = prefillListeners.get(scope)
+  if (!listeners) {
+    listeners = new Set()
+    prefillListeners.set(scope, listeners)
+  }
+  listeners.add(listener)
+  return () => {
+    const current = prefillListeners.get(scope)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) prefillListeners.delete(scope)
+  }
+}
+
+export function prefillComposerDraft(scope: string, text: string): unknown | null {
+  const normalized = text.trim()
+  flushComposerDraft(scope)
+  const existing = readComposerDraft(scope)
+  if (!normalized) return existing
+
+  const promptDoc = buildPlainTextComposerDoc(normalized)
+  let nextDoc: unknown
+  if (!existing || !hasComposerDraftContent(existing)) {
+    nextDoc = promptDoc
+  } else if (extractComposerDraftPlainText(existing).includes(normalized)) {
+    nextDoc = existing
+  } else {
+    const existingBlocks = isJsonNode(existing) && Array.isArray(existing.content)
+      ? [...existing.content]
+      : []
+    while (existingBlocks.length > 0) {
+      const tail = existingBlocks.at(-1)
+      if (isJsonNode(tail) && !isNonEmptyParagraph(tail)) {
+        existingBlocks.pop()
+      } else {
+        break
+      }
+    }
+    nextDoc = {
+      type: "doc",
+      content: [...existingBlocks, { type: "paragraph" }, ...promptDoc.content],
+    }
+  }
+
+  writeComposerDraft(scope, nextDoc)
+  const listeners = prefillListeners.get(scope)
+  if (listeners) {
+    for (const listener of [...listeners]) {
+      listener(nextDoc)
+    }
+  }
+  return nextDoc
 }
 
 export function hasUnflushedComposerDrafts(): boolean {
