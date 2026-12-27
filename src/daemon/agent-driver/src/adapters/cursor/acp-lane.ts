@@ -6,8 +6,10 @@ import type {
   SpawnedProcess,
 } from "../../internal/adapter.js";
 import {
+  AcpAuthenticationError,
   AcpIncompatibleError,
   AcpLaneBase,
+  AcpRpcError,
   AcpTransientStartError,
   type AcpBasePromptRequest,
   type AcpLaneBaseOptions,
@@ -81,7 +83,21 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     if (!authMethods.some((method) => asRecord(method)?.id === AUTH_METHOD_ID)) {
       throw new AcpIncompatibleError("Installed Cursor ACP does not expose Cursor login authentication");
     }
-    await this.call("authenticate", { methodId: AUTH_METHOD_ID });
+    try {
+      await this.call("authenticate", { methodId: AUTH_METHOD_ID });
+    } catch (error) {
+      if (error instanceof AcpRpcError) {
+        throw new AcpAuthenticationError(
+          "Cursor authentication failed; run `cursor-agent login` (or set CURSOR_API_KEY) and retry",
+        );
+      }
+      if (error instanceof Error && error.message === "Cursor ACP authenticate timed out") {
+        throw new Error(
+          "Cursor ACP authenticate timed out; verify sign-in via `cursor-agent login` (or CURSOR_API_KEY) and network access, then retry",
+        );
+      }
+      throw error;
+    }
 
     const session = await this.openOrResumeSession(ctx, {
       resumeMethod: "session/load",

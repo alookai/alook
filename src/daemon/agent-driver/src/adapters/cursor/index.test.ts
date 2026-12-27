@@ -293,7 +293,7 @@ describe("CursorDriver persistent ACP transport", () => {
       error: "Cursor ACP prompt is still active",
     });
 
-    expect(lastSpawn).toMatchObject({ args: ["acp"] });
+    expect(lastSpawn).toMatchObject({ args: ["acp", "--trust"] });
     expect(lastSpawn!.args).not.toContain("--print");
     expect(lastSpawn!.args).not.toContain("--resume");
     expect(lastSpawn!.opts).not.toMatchObject({ stdin: "ignore" });
@@ -556,6 +556,61 @@ describe("CursorDriver persistent ACP transport", () => {
     onClientMessage = () => {};
 
     await expect(lane.start({ text: "timeout" })).rejects.toThrow("Cursor ACP initialize timed out");
+  });
+
+  it("preserves acp --trust args with a custom command override and maps authenticate errors/timeouts clearly", async () => {
+    installServer();
+    const { lane: overrideLane } = await openCursorLane({
+      config: {
+        runtimeConfig: {
+          command: "/custom/bin/cursor-agent",
+          model: { kind: "default" },
+        },
+      },
+    });
+    await expect(overrideLane.start({ text: "with override" })).resolves.toMatchObject({ ok: true });
+    expect(lastSpawn).toMatchObject({
+      command: "/custom/bin/cursor-agent",
+      args: ["acp", "--trust"],
+    });
+
+    // Authenticate RPC failure maps to AcpAuthenticationError (reason: "authentication") with login guidance.
+    installServer({
+      onMessage: (process, message) => {
+        if (message.method === "authenticate") {
+          fail(process, message, "Not logged in");
+          return true;
+        }
+      },
+    });
+    const { lane: authFailLane } = await openCursorLane();
+    await expect(authFailLane.start({ text: "auth fail" })).resolves.toEqual({
+      ok: false,
+      reason: "authentication",
+      error: "Cursor authentication failed; run `cursor-agent login` (or set CURSOR_API_KEY) and retry",
+    });
+
+    // Authenticate timeout preserves timeout prefix and includes actionable login/network diagnostics.
+    const timeoutProc = fakeProcess();
+    const timeoutLane = new CursorAcpLane(
+      { spawn: async () => ({ process: timeoutProc }) },
+      baseCtx(),
+      { handshakeTimeoutMs: 10 },
+    );
+    timeoutLane.on("runtime_event", () => {});
+    timeoutLane.on("error", () => {});
+    onClientMessage = (process, message) => {
+      if (message.method === "initialize") {
+        respond(process, message, {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true },
+          authMethods: [{ id: "cursor_login", name: "Cursor Login" }],
+        });
+      }
+    };
+    await expect(timeoutLane.start({ text: "auth timeout" })).rejects.toThrow(
+      "Cursor ACP authenticate timed out; verify sign-in via `cursor-agent login` (or CURSOR_API_KEY) and network access, then retry",
+    );
   });
 
   it("cleans request and prompt ownership when stdin becomes unwritable", async () => {
