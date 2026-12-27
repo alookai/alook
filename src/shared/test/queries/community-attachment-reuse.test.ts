@@ -266,7 +266,8 @@ describe("reusable files with real SQLite authorization and transactions", () =>
         ('m-o', 's1', 'owner-u'),
         ('m-ba', 's1', 'bot-a'),
         ('m-bb', 's1', 'bot-b'),
-        ('m-ba2', 's2', 'bot-a');
+        ('m-ba2', 's2', 'bot-a'),
+        ('m-bb2', 's2', 'bot-b');
     `);
 
     const humanDmFile = await upload("att-human-dm", { uploaderId: "owner-u", uploadScope: "human" });
@@ -303,18 +304,23 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       VALUES ('att-legacy-wt', 'owner-u', 'attachments/legacy-wt.bin', 'legacy-wt.bin', 'work_thread', 'now');
     `);
 
-    // Add a group_dm side thread (type='thread', server_id IS NULL) to verify private side-thread isolation
+    // Add 1:1 DM and group_dm side threads (type='thread', server_id IS NULL) to verify DM side-thread isolation
     fixture.sqlite.exec(`
-      INSERT INTO community_channel(id, type, parent_channel_id, created_at) VALUES ('gdm-thread-1', 'thread', 'gdm-1', 'now');
+      INSERT INTO community_channel(id, type, parent_channel_id, created_at) VALUES
+        ('dm-thread-1', 'thread', 'owner-dm', 'now'),
+        ('gdm-thread-1', 'thread', 'gdm-1', 'now');
     `);
+    const humanDmThreadFile = await upload("att-human-dm-thread", { uploaderId: "owner-u", uploadScope: "human" });
+    await send("owner-u", "dm-thread-1", [humanDmThreadFile.id], { authorKind: "human" });
     const humanGroupDmThreadFile = await upload("att-human-gdm-thread", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "gdm-thread-1", [humanGroupDmThreadFile.id], { authorKind: "human" });
 
-    // 1A: Bot MUST NOT forward 1:1 DM, group_dm, group_dm side-thread, legacy retired-scope,
-    // unsent human drafts, or remote_clone attachments outward
+    // 1A: Bot MUST NOT forward 1:1 DM, DM side-thread, group_dm, group_dm side-thread,
+    // legacy retired-scope, unsent human drafts, or remote_clone attachments outward
     for (const forbiddenId of [
       humanDmFile.id,
       botAInboundDm.id,
+      humanDmThreadFile.id,
       humanGroupDmFile.id,
       humanGroupDmThreadFile.id,
       "att-legacy-wt",
@@ -327,9 +333,29 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     }
     expect(await getOwnedAttachmentById(fixture.db, "att-legacy-wt", "owner-u")).toMatchObject({ id: "att-legacy-wt" });
     expect(fixture.sqlite.prepare("SELECT count(*) AS n FROM community_message WHERE channel_id = 'destination'").get()).toEqual({ n: 0 });
-    // Same-channel reuse inside group_dm / group_dm side-thread remains permitted
-    expect(await getBotAttachableAttachmentById(fixture.db, humanGroupDmFile.id, "bot-a", { targetChannelId: "gdm-1" })).toMatchObject({ id: humanGroupDmFile.id });
-    expect(await getBotAttachableAttachmentById(fixture.db, humanGroupDmThreadFile.id, "bot-a", { targetChannelId: "gdm-thread-1" })).toMatchObject({ id: humanGroupDmThreadFile.id });
+    // Same-channel/thread reuse inside DM side-thread, group_dm, and group_dm side-thread remains permitted
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, humanDmThreadFile.id, "bot-a", {
+        targetChannelId: "dm-thread-1",
+      }),
+    ).toMatchObject({ id: humanDmThreadFile.id });
+    const sameDmThreadOk = await send("bot-a", "dm-thread-1", [humanDmThreadFile.id], { authorKind: "bot" });
+    expect((await listMessageAttachments(fixture.db, sameDmThreadOk!.id)).map((r) => r.id)).toEqual([
+      humanDmThreadFile.id,
+    ]);
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, humanDmThreadFile.id, "bot-a", {
+        targetChannelId: "owner-dm",
+      }),
+    ).toBeNull();
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, humanGroupDmFile.id, "bot-a", { targetChannelId: "gdm-1" }),
+    ).toMatchObject({ id: humanGroupDmFile.id });
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, humanGroupDmThreadFile.id, "bot-a", {
+        targetChannelId: "gdm-thread-1",
+      }),
+    ).toMatchObject({ id: humanGroupDmThreadFile.id });
 
     // 1B: Bot CAN freely reuse/forward shared server-channel, sibling-bot channel, and its own 'bot' uploads!
     for (const allowedId of [humanServerFile.id, botBOwn.id, botAOwn.id]) {
@@ -387,75 +413,111 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     // Main bot on Machine A can still read Machine B's remote_clone attachment for download
     expect(await read(botARemoteB.id, "bot-a")).toMatchObject({ id: botARemoteB.id });
 
-    // 3: Private-category (community_category.private = 1) channels & their side threads cannot be exfiltrated outward by bots
+    // 3: Readable private-category (private = 1) server channels, forum posts, and side threads
+    // ARE reusable/forwardable by authorized bots, while unauthorized bots stay blocked by channelRead.
     fixture.sqlite.exec(`
       INSERT INTO community_category(id, private) VALUES ('cat-priv', 1), ('cat-pub', 0);
       INSERT INTO community_channel(id, server_id, category_id, type, creator_id, created_at) VALUES
         ('priv-ch', 's1', 'cat-priv', 'text', 'owner-u', 'now'),
+        ('priv-forum', 's1', 'cat-priv', 'forum', 'owner-u', 'now'),
         ('pub-cat-ch', 's1', 'cat-pub', 'text', 'owner-u', 'now');
       INSERT INTO community_channel(id, server_id, parent_channel_id, type, creator_id, created_at) VALUES
-        ('priv-thread', 's1', 'priv-ch', 'thread', 'owner-u', 'now');
+        ('priv-thread', 's1', 'priv-ch', 'thread', 'owner-u', 'now'),
+        ('priv-forum-post', 's1', 'priv-forum', 'thread', 'owner-u', 'now');
       INSERT INTO community_channel_member(id, channel_id, user_id, relation, added_at) VALUES
         ('priv-o', 'priv-ch', 'owner-u', 'access', 'now'),
-        ('priv-ba', 'priv-ch', 'bot-a', 'access', 'now');
+        ('priv-ba', 'priv-ch', 'bot-a', 'access', 'now'),
+        ('priv-forum-o', 'priv-forum', 'owner-u', 'access', 'now'),
+        ('priv-forum-ba', 'priv-forum', 'bot-a', 'access', 'now');
     `);
     const privChFile = await upload("att-priv-ch", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "priv-ch", [privChFile.id], { authorKind: "human" });
     const privThreadFile = await upload("att-priv-thread", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "priv-thread", [privThreadFile.id], { authorKind: "human" });
+    const privForumPostFile = await upload("att-priv-forum-post", { uploaderId: "owner-u", uploadScope: "human" });
+    await send("owner-u", "priv-forum-post", [privForumPostFile.id], { authorKind: "human" });
     const pubCatFile = await upload("att-pub-cat", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "pub-cat-ch", [pubCatFile.id], { authorKind: "human" });
 
-    // Bot can still read private-category attachments and reuse them inside the SAME channel/thread
-    expect(await read(privChFile.id, "bot-a")).toMatchObject({ id: privChFile.id });
-    expect(await read(privThreadFile.id, "bot-a")).toMatchObject({ id: privThreadFile.id });
-    expect(await getBotAttachableAttachmentById(fixture.db, privChFile.id, "bot-a", { targetChannelId: "priv-ch" })).toMatchObject({ id: privChFile.id });
-    expect(await getBotAttachableAttachmentById(fixture.db, privThreadFile.id, "bot-a", { targetChannelId: "priv-thread" })).toMatchObject({ id: privThreadFile.id });
-    const samePrivOk = await send("bot-a", "priv-ch", [privChFile.id], { authorKind: "bot" });
-    expect((await listMessageAttachments(fixture.db, samePrivOk!.id)).map((r) => r.id)).toEqual([privChFile.id]);
-
-    // Bot CANNOT exfiltrate private-category or side-thread attachments to another channel, stranger DM, Page, or external-send
-    for (const privId of [privChFile.id, privThreadFile.id]) {
-      expect(await getBotAttachableAttachmentById(fixture.db, privId, "bot-a")).toBeNull();
-      const crossChErr = await send("bot-a", "destination", [privId], { authorKind: "bot" }).catch((e) => e);
-      expect(isMessageAttachmentConflict(crossChErr), `${privId} -> destination`).toBe(true);
-      const dmErr = await send("bot-a", "other-dm", [privId], { authorKind: "bot" }).catch((e) => e);
-      expect(isMessageAttachmentConflict(dmErr), `${privId} -> other-dm`).toBe(true);
+    // Unauthorized bot-b (lacking access to priv-ch / priv-forum) is still rejected
+    for (const privId of [privChFile.id, privThreadFile.id, privForumPostFile.id]) {
+      expect(await read(privId, "bot-b")).toBeNull();
+      expect(await getBotAttachableAttachmentById(fixture.db, privId, "bot-b")).toBeNull();
+      const unauthErr = await send("bot-b", "destination", [privId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(unauthErr), `bot-b ${privId} -> destination`).toBe(true);
     }
-    expect(await getBotAttachableAttachmentById(fixture.db, privThreadFile.id, "bot-a", { targetChannelId: "priv-ch" })).toBeNull();
+
+    // Authorized bot-a can read and forward private-category channel, forum post, and side-thread attachments
+    for (const privId of [privChFile.id, privThreadFile.id, privForumPostFile.id]) {
+      expect(await read(privId, "bot-a")).toMatchObject({ id: privId });
+      expect(await getBotAttachableAttachmentById(fixture.db, privId, "bot-a")).toMatchObject({ id: privId });
+      const crossChOk = await send("bot-a", "destination", [privId], { authorKind: "bot" });
+      expect((await listMessageAttachments(fixture.db, crossChOk!.id)).map((r) => r.id)).toEqual([privId]);
+      const dmOk = await send("bot-a", "other-dm", [privId], { authorKind: "bot" });
+      expect((await listMessageAttachments(fixture.db, dmOk!.id)).map((r) => r.id)).toEqual([privId]);
+    }
+    expect(
+      await getBotAttachableAttachmentById(fixture.db, privThreadFile.id, "bot-a", { targetChannelId: "priv-ch" }),
+    ).toMatchObject({ id: privThreadFile.id });
+    const threadToParentOk = await send("bot-a", "priv-ch", [privThreadFile.id], { authorKind: "bot" });
+    expect((await listMessageAttachments(fixture.db, threadToParentOk!.id)).map((r) => r.id)).toEqual([
+      privThreadFile.id,
+    ]);
 
     // Non-private category (private = 0) shared server channel attachment remains reusable across channels
     expect(await getBotAttachableAttachmentById(fixture.db, pubCatFile.id, "bot-a")).toMatchObject({ id: pubCatFile.id });
     const pubCatFwd = await send("bot-a", "destination", [pubCatFile.id], { authorKind: "bot" });
     expect((await listMessageAttachments(fixture.db, pubCatFwd!.id)).map((r) => r.id)).toEqual([pubCatFile.id]);
 
-    // 4: Bot's OWN uploadScope='bot' attachments posted in private scopes
-    // MUST NOT short-circuit uploaderReadable outward, while unattached & public-channel bot uploads work.
+    // 4: Bot's OWN uploadScope='bot' attachments posted in DM scopes MUST NOT short-circuit
+    // uploaderReadable outward, while unattached & readable server (incl. private-category) uploads work.
     const botOwnDm = await upload("att-bot-own-dm", { uploaderId: "bot-a", uploadScope: "bot" });
     await send("bot-a", "owner-dm", [botOwnDm.id], { authorKind: "bot" });
-    const botOwnPrivCh = await upload("att-bot-own-priv", { uploaderId: "bot-a", uploadScope: "bot" });
-    await send("bot-a", "priv-ch", [botOwnPrivCh.id], { authorKind: "bot" });
+    const botOwnDmThread = await upload("att-bot-own-dm-thread", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "dm-thread-1", [botOwnDmThread.id], { authorKind: "bot" });
     const botOwnGdm = await upload("att-bot-own-gdm", { uploaderId: "bot-a", uploadScope: "bot" });
     await send("bot-a", "gdm-1", [botOwnGdm.id], { authorKind: "bot" });
+    const botOwnPrivCh = await upload("att-bot-own-priv", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "priv-ch", [botOwnPrivCh.id], { authorKind: "bot" });
+    const botOwnPrivThread = await upload("att-bot-own-priv-thread", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "priv-thread", [botOwnPrivThread.id], { authorKind: "bot" });
+    const botOwnPrivForum = await upload("att-bot-own-priv-forum", { uploaderId: "bot-a", uploadScope: "bot" });
+    await send("bot-a", "priv-forum-post", [botOwnPrivForum.id], { authorKind: "bot" });
     const botOwnPubCh = await upload("att-bot-own-pub", { uploaderId: "bot-a", uploadScope: "bot" });
     await send("bot-a", "channel", [botOwnPubCh.id], { authorKind: "bot" });
     const botOwnFresh = await upload("att-bot-own-fresh", { uploaderId: "bot-a", uploadScope: "bot" });
 
-    // Same-channel reuse of bot's own private attachment still succeeds
+    // Same-channel reuse of bot's own DM attachment still succeeds
     expect(
       await getBotAttachableAttachmentById(fixture.db, botOwnDm.id, "bot-a", { targetChannelId: "owner-dm" }),
     ).toMatchObject({ id: botOwnDm.id });
     expect(
-      await getBotAttachableAttachmentById(fixture.db, botOwnPrivCh.id, "bot-a", { targetChannelId: "priv-ch" }),
-    ).toMatchObject({ id: botOwnPrivCh.id });
-    // Outward forwarding of bot's own private attachment to public channel, other DM, Page, or external-send MUST fail
-    for (const privOwnId of [botOwnDm.id, botOwnPrivCh.id, botOwnGdm.id]) {
-      expect(await getBotAttachableAttachmentById(fixture.db, privOwnId, "bot-a"), `${privOwnId} external`).toBeNull();
-      const errPub = await send("bot-a", "destination", [privOwnId], { authorKind: "bot" }).catch((e) => e);
-      expect(isMessageAttachmentConflict(errPub), `${privOwnId} -> destination`).toBe(true);
-      const errOtherDm = await send("bot-a", "other-dm", [privOwnId], { authorKind: "bot" }).catch((e) => e);
-      expect(isMessageAttachmentConflict(errOtherDm), `${privOwnId} -> other-dm`).toBe(true);
+      await getBotAttachableAttachmentById(fixture.db, botOwnDmThread.id, "bot-a", { targetChannelId: "dm-thread-1" }),
+    ).toMatchObject({ id: botOwnDmThread.id });
+    // Outward forwarding of bot's own DM / DM-thread / group_dm attachment MUST fail
+    for (const dmOwnId of [botOwnDm.id, botOwnDmThread.id, botOwnGdm.id]) {
+      expect(await getBotAttachableAttachmentById(fixture.db, dmOwnId, "bot-a"), `${dmOwnId} external`).toBeNull();
+      const errPub = await send("bot-a", "destination", [dmOwnId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(errPub), `${dmOwnId} -> destination`).toBe(true);
+      const errOtherDm = await send("bot-a", "other-dm", [dmOwnId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(errOtherDm), `${dmOwnId} -> other-dm`).toBe(true);
     }
+    // Bot's own attachments in readable private-category channel, thread, and forum post ARE forwardable
+    // for authorized bot-a, while unauthorized bot-b remains blocked before outward forwarding.
+    for (const privOwnId of [botOwnPrivCh.id, botOwnPrivThread.id, botOwnPrivForum.id]) {
+      expect(await getBotAttachableAttachmentById(fixture.db, privOwnId, "bot-b")).toBeNull();
+      const unauthOwnErr = await send("bot-b", "destination", [privOwnId], { authorKind: "bot" }).catch((e) => e);
+      expect(isMessageAttachmentConflict(unauthOwnErr), `bot-b ${privOwnId} -> destination`).toBe(true);
+      expect(await getBotAttachableAttachmentById(fixture.db, privOwnId, "bot-a")).toMatchObject({ id: privOwnId });
+      const fwdDest = await send("bot-a", "destination", [privOwnId], { authorKind: "bot" });
+      expect((await listMessageAttachments(fixture.db, fwdDest!.id)).map((r) => r.id)).toEqual([privOwnId]);
+      const fwdOtherDm = await send("bot-a", "other-dm", [privOwnId], { authorKind: "bot" });
+      expect((await listMessageAttachments(fixture.db, fwdOtherDm!.id)).map((r) => r.id)).toEqual([privOwnId]);
+    }
+    const ownThreadToParent = await send("bot-a", "priv-ch", [botOwnPrivThread.id], { authorKind: "bot" });
+    expect((await listMessageAttachments(fixture.db, ownThreadToParent!.id)).map((r) => r.id)).toEqual([
+      botOwnPrivThread.id,
+    ]);
     // Unattached fresh bot upload and bot upload posted in normal public server channel remain attachable/forwardable
     expect(await getBotAttachableAttachmentById(fixture.db, botOwnFresh.id, "bot-a")).toMatchObject({
       id: botOwnFresh.id,

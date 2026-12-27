@@ -72,18 +72,17 @@ export function attachmentReadableSql(
     "att_read",
     userId,
   );
-  const nonPrivateChannel = and(
+  const nonDmChannel = and(
     ne(communityChannel.type, "dm"),
     ne(communityChannel.type, "group_dm"),
     or(ne(communityChannel.type, "thread"), isNotNull(communityChannel.serverId)),
-    sql`COALESCE(${channelRead.anchorCategory.private}, 0) = 0`,
   )!;
   const dmScopeFilter =
     options?.excludeDmExceptChannelId === undefined
       ? []
       : options.excludeDmExceptChannelId === null
-        ? [nonPrivateChannel]
-        : [or(nonPrivateChannel, eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
+        ? [nonDmChannel]
+        : [or(nonDmChannel, eq(communityMessage.channelId, options.excludeDmExceptChannelId))];
   const readableMessage = channelRead.query
     .leftJoin(
       dmPeer,
