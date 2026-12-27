@@ -1,14 +1,10 @@
 use crate::current_listener::CurrentListener;
 use crate::native_command_guard::guard;
 use serde::Serialize;
-use std::sync::Mutex;
-#[cfg(mobile)]
-use std::sync::OnceLock;
-#[cfg(any(mobile, test))]
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 
-#[cfg(any(mobile, test))]
 const NETWORK_CHANGE_DEBOUNCE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -16,7 +12,6 @@ const NETWORK_CHANGE_DEBOUNCE: Duration = Duration::from_millis(500);
 pub enum WindowLifecycleEvent {
     Suspended,
     Resumed,
-    #[cfg(any(mobile, test))]
     NetworkChanged,
 }
 
@@ -30,7 +25,6 @@ pub struct WindowLifecycleListenResult {
 struct WindowLifecycleCore<T> {
     suspended: bool,
     listeners: CurrentListener<T>,
-    #[cfg(any(mobile, test))]
     last_network_changed_at: Option<Instant>,
 }
 
@@ -39,7 +33,6 @@ impl<T> Default for WindowLifecycleCore<T> {
         Self {
             suspended: false,
             listeners: CurrentListener::default(),
-            #[cfg(any(mobile, test))]
             last_network_changed_at: None,
         }
     }
@@ -84,7 +77,6 @@ impl<T> WindowLifecycleCore<T> {
         self.record(suspended, send);
     }
 
-    #[cfg(any(mobile, test))]
     fn record_network_changed_at(
         &mut self,
         now: Instant,
@@ -108,10 +100,8 @@ pub struct WindowLifecycleState {
     core: Mutex<WindowLifecycleCore<Channel<WindowLifecycleEvent>>>,
 }
 
-#[cfg(mobile)]
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
-#[cfg(mobile)]
 pub fn register_app_handle(app: &AppHandle) {
     let _ = APP_HANDLE.set(app.clone());
 }
@@ -133,7 +123,6 @@ pub fn record_lifecycle(app: &AppHandle, suspended: bool) {
     }
 }
 
-#[cfg(mobile)]
 pub fn record_network_changed(app: &AppHandle) {
     if let Some(state) = app.try_state::<WindowLifecycleState>() {
         if let Ok(mut core) = state.core.lock() {
@@ -144,7 +133,6 @@ pub fn record_network_changed(app: &AppHandle) {
     }
 }
 
-#[cfg(mobile)]
 pub fn notify_network_changed() {
     if let Some(app) = APP_HANDLE.get() {
         record_network_changed(app);

@@ -42,6 +42,14 @@ fn main() {
             .file("src/startup_log_ios.c")
             .compile("alook_startup_log_ios");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/network_monitor_macos.m");
+        println!("cargo:rustc-link-lib=framework=Network");
+        cc::Build::new()
+            .file("src/network_monitor_macos.m")
+            .flag("-fobjc-arc")
+            .compile("alook_network_monitor_macos");
+    }
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "file_save_begin",

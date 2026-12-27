@@ -50,6 +50,7 @@ dependencies = [
  "command-group",
  "flate2",
  "getrandom 0.3.4",
+ "libc",
  "log",
  "minisign-verify",
  "notify-rust",
