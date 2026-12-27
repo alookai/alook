@@ -1078,6 +1078,7 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  try { a(); b() } catch { c() }", "single-line block"],
       [prodTs, "  try { a() } catch { b(); c() }", "single-line block"],
       [prodTs, "  do { a(); b() } while (ok)", "single-line block"],
+      [prodTs, "  switch (x) { case 1: a(); break; case 2: b(); break }", "single-line block"],
       [prodTs, "  export async function run(x: number): Promise<void> { a(x); b() }", "single-line block"],
       [testTs, r1Callback, "semicolon-separated"],
       [testTs, r1TopLevel, "semicolon-separated"],
@@ -1244,6 +1245,10 @@ describe("step-0-reuse gate", () => {
       "  const x = `this is a static prefix that is well over forty characters long: ",
       '${run("const a = 1; const b = 2; return a + b")}`',
     ].join("")
+    const bareCatchNestedScript = [
+      '  const s = "try { runPrimaryStep(inputPayload) } catch { if (shouldRetry(err)) ',
+      '{ scheduleFallbackRetry(inputPayload) } }"',
+    ].join("")
     const deepNestedTemplate = `  const s = ${"`${".repeat(10)}x${"}`".repeat(10)}`
     const unmatchedBraceBeforeBlock = [
       '  const ps = "note { unmatched; foreach ($p in $procs) { $a = 1; $b = 2; ',
@@ -1292,6 +1297,7 @@ describe("step-0-reuse gate", () => {
       [prodTs, templateNestedFor, "single-line loop"],
       [prodTs, templateLongPackedObj, ">120ch"],
       [prodTs, templateInterpScriptSingle, "script statements"],
+      [prodTs, bareCatchNestedScript, "script statements"],
       [prodTs, deepNestedTemplate, "deeply nested"],
       [prodTs, unmatchedBraceBeforeBlock, "script statements"],
       [prodTs, templateHugeExpr, "120 characters"],
@@ -1301,19 +1307,30 @@ describe("step-0-reuse gate", () => {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
     }
 
-    // ReDoS & O(N) scaling regression: adversarial 5KB payloads must finish in linear time (<< 50ms)
+    // ReDoS & O(N) scaling regression: adversarial 5KB+ payloads must finish in linear time (<< 50ms)
     const redosLine = `  const ps = "$A[${"[[]][".repeat(200)}; $B[${"[[]][".repeat(200)}"`
     const cubicPerfLine = `  const s = "${"if (".repeat(833)}${"{".repeat(833)}${"}".repeat(833)}"`
     const nestedSemiPerfLine = `  const s = "${"foo({ x; ".repeat(400)}${"})".repeat(400)}"`
-    const slashPerfLine = `  const s = ${"a / ".repeat(1200)}b`
     for (const perfLine of [redosLine, cubicPerfLine, nestedSemiPerfLine]) {
       const start = performance.now()
       expect(findHorizontalCompressionIssue(prodTs, perfLine)).toBeNull()
       expect(performance.now() - start).toBeLessThan(50)
     }
-    const slashStart = performance.now()
-    expect(findHorizontalCompressionIssue(prodTs, slashPerfLine)).toContain("120 characters")
-    expect(performance.now() - slashStart).toBeLessThan(50)
+    const linearFlaggedPayloads = [
+      `  const s = ${"a / ".repeat(1200)}b`,
+      `${"() => {".repeat(4000)}x;${"}".repeat(4000)}`,
+      `${"function(){".repeat(4000)}x;${"}".repeat(4000)}`,
+      `${"`${"}${")/".repeat(4000)}${"}`"}`,
+      ";/[".repeat(4000),
+      `${";/[".repeat(4000)}]`,
+      `  a: ${"<".repeat(2000)}T${">".repeat(2000)}; b: number`,
+      "const {a:1}: ".repeat(2000),
+    ]
+    for (const payload of linearFlaggedPayloads) {
+      const start = performance.now()
+      expect(findHorizontalCompressionIssue(prodTs, payload)).not.toBeNull()
+      expect(performance.now() - start).toBeLessThan(50)
+    }
 
     const nonNestedCfProse = [
       '  const msg = "If you run try { ok } then later { if (ready) { done } } ',
@@ -1436,6 +1453,8 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  const x = 1; /* first; second"],
       [prodTs, '  const broken = "unclosed; string'],
       [prodTs, "  return /unterminated"],
+      [prodTs, "  return /foo\\/"],
+      [prodTs, "  return /[a\\] /b/"],
       [testTs, "  expect(row.n).toBe(1); // Author cursor only!"],
       [testTs, '  const msg = "first; second";'],
       [testTs, '  const tpl = `a; ${fmt("x;y")}; b`;'],
@@ -1521,6 +1540,18 @@ describe("step-0-reuse gate", () => {
       "  prefix ${run(\"const a = 1; const b = 2; const c = 3; const d = 4; ",
       'const e = 5; const f = 6; const g = 7; return a + b")}',
     ].join("")
+    const multilineInterpCall = [
+      "  computeVeryLongFunctionName(workspaceIdentifier, channelIdentifier, ",
+      "messageSequenceNumber, previousAnchorValue, nextAnchorValue)",
+    ].join("")
+    const multilineInterpScriptCall = [
+      '  run("const a = 1; const b = 2; const c = 3; const d = 4; ',
+      'const e = 5; const f = 6; const g = 7; const h = 8; return a + b")',
+    ].join("")
+    const multilineInterpSafeStr = [
+      '  "a long descriptive prose message inside a multiline template interpolation ',
+      'that should stay exempt cleanly"',
+    ].join("")
     const closingDiff = [
       fileDiff(
         "src/shared/src/db/schema.ts",
@@ -1542,11 +1573,34 @@ describe("step-0-reuse gate", () => {
         [" const out = `", `+${multilineInterpScript}`, " `"],
         { hunk: "@@ -1,2 +1,3 @@" },
       ),
+      fileDiff(
+        "src/web/src/test/open-tpl-multi.test.ts",
+        ["+foo(); bar(); const s = `multiline", "+text`", "+const ok = `a; b", "+c`"],
+        { hunk: "@@ -1,0 +1,4 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/multiline-interp.test.ts",
+        [
+          " const s = `prefix ${",
+          "+  (() => { a(); b() })()",
+          `+${multilineInterpCall}`,
+          `+${multilineInterpScriptCall}`,
+          `+${multilineInterpSafeStr}`,
+          "  /* comment",
+          "+  end */ safeCall()",
+          " }`",
+        ],
+        { hunk: "@@ -1,3 +1,8 @@" },
+      ),
     ].join("\n")
     expect(validateDiff(closingDiff).map((v) => [v.file, v.line, v.rule])).toEqual([
       ["src/web/src/test/sample.test.ts", 2, "diff-horizontal-compression"],
       ["src/web/src/test/second-tpl.test.ts", 2, "diff-horizontal-compression"],
       ["src/web/src/test/interp-script.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/open-tpl-multi.test.ts", 1, "diff-horizontal-compression"],
+      ["src/web/src/test/multiline-interp.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/multiline-interp.test.ts", 3, "diff-horizontal-compression"],
+      ["src/web/src/test/multiline-interp.test.ts", 4, "diff-horizontal-compression"],
     ])
 
     const longTemplateProse = [
