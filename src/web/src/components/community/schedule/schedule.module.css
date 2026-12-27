@@ -525,8 +525,7 @@
   z-index: 35;
 }
 
-.eventBlock:hover,
-.eventBlock:focus-visible {
+.eventBlock:hover {
   z-index: 40;
   box-shadow:
     0 0 0 1.5px var(--background),
@@ -534,12 +533,15 @@
 }
 
 :global(.dark) .eventBlock:hover,
-:global([data-color-mode="dark"]) .eventBlock:hover,
-:global(.dark) .eventBlock:focus-visible,
-:global([data-color-mode="dark"]) .eventBlock:focus-visible {
+:global([data-color-mode="dark"]) .eventBlock:hover {
   box-shadow:
     0 0 0 1.5px var(--background),
     0 5px 14px -4px rgb(0 0 0 / 60%);
+}
+
+.eventBlock:focus-visible {
+  z-index: 40;
+  box-shadow: inset 0 0 0 2px var(--ring);
 }
 
 .overflowRail {
