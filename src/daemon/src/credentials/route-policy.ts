@@ -23,9 +23,9 @@ export const communityProxyRoutes = {
 } as const;
 
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
-export const MODEL_DISCOVERY_WAIT_TIMEOUT_MS = 55_000;
+const MODEL_DISCOVERY_WAIT_TIMEOUT_MS = 55_000;
 
-export type LocalHandlerId =
+type LocalHandlerId =
   | "memoryCommit"
   | "piiLocal"
   | "clonesManage"
@@ -37,15 +37,15 @@ export type LocalHandlerId =
   | "machineModels"
   | "machineDiscoverModels";
 
-export type RequestTransform =
+type RequestTransform =
   | "piiSend"
   | "piiExternalSend"
   | "piiDocWrite"
   | "piiAttachmentUpload"
   | "piiJsonStrings"
   | "piiPageUpload";
-export type ResponseTransform = "syncChannelFollow" | "ingestLocalWakes";
-export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
+type ResponseTransform = "syncChannelFollow" | "ingestLocalWakes";
+type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
 export interface LocalityPredicateContext {
   method: string;
@@ -57,7 +57,7 @@ export interface LocalityPredicateContext {
   hasLocalMachineService?: boolean;
 }
 
-export type RouteLocality =
+type RouteLocality =
   | { kind: "denied"; status: 403 | 404 | 410; code: string; error: string }
   | { kind: "local_only"; handler: LocalHandlerId }
   | {

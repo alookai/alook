@@ -6,7 +6,7 @@ import {
 } from "../server/contract.js";
 import {
   LocalClonesError, MAX_BEACONS_PER_MEMBER, ackLocalBeaconInMap, allocateLocalBeacon, hasLocalBeaconInMap,
-  pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry, type LocalClonesErrorOptions,
+  pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry,
 } from "./beacons.js";
 import {
   CLONE_HANDLE_RE, appendJsonlRecord, applyCloneExternalSession, collectUnreadFromIndex, compactJsonlFile,
@@ -28,7 +28,7 @@ import {
 export {
   extractMentionTargets, normalizeHandle, LocalClonesError,
   type AppendMessageInput, type AppendMessageResult, type LocalCloneOverride, type LocalCloneRecord,
-  type LocalCloneStatus, type LocalClonesErrorOptions,
+  type LocalCloneStatus,
 };
 
 export interface LocalClonesStoreOptions {

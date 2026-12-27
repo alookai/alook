@@ -66,7 +66,7 @@ export interface AuthRejectedInfo {
   deletedBotIds?: string[];
 }
 
-export type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
+type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
 
 export interface WsControlChannelOpts {
   url: string;

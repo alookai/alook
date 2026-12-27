@@ -1,12 +1,12 @@
 import type { Message, MessageContent } from "../server/contract.js";
 import { toLocalISO } from "./local-time.js";
 
-export interface AgentReplyRef {
+interface AgentReplyRef {
   msg_ref: string;
   sender: string;
 }
 
-export type AgentMessageContent = Omit<MessageContent, "replyTo"> & {
+type AgentMessageContent = Omit<MessageContent, "replyTo"> & {
   replyTo?: AgentReplyRef;
 };
 

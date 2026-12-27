@@ -94,7 +94,7 @@
       "root": "src/daemon",
       "static": true,
       "build": false,
-      "knip": false,
+      "knip": true,
       "unit_root": "src/daemon",
       "coverage_roots": [
         "src/daemon/scripts/**/*.{ts,tsx,js,jsx}",

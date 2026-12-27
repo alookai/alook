@@ -50,7 +50,6 @@ describe("withD1Retry", () => {
     const durations: number[] = []
     const setTimeoutSpy = vi
       .spyOn(globalThis, "setTimeout")
-      // @ts-expect-error — narrow the mock; we only care about the delay arg.
       .mockImplementation((cb: () => void, ms?: number) => {
         durations.push(ms ?? 0)
         cb()
@@ -204,8 +203,6 @@ describe("classifier — isRetryableD1Error", () => {
     class BareDQE extends DrizzleQueryError {
       constructor() {
         super("SELECT 1", [], undefined as unknown as Error)
-        // @ts-expect-error — deliberately null out cause to simulate the
-        // bare-wrapper shape.
         this.cause = undefined
       }
     }

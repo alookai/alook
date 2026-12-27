@@ -9,7 +9,7 @@ import type {
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import type { Logger } from "../logger.js";
 
-export type TestAgentSession = AgentSession<BuiltinBackendSpecs, "codex-cli">;
+type TestAgentSession = AgentSession<BuiltinBackendSpecs, "codex-cli">;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 

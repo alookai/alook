@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import ts from "typescript"
 import { afterEach, describe, expect, it } from "vitest"
 import { workspacePackageRoots } from "../../workspace-packages.mjs"
+import { isValidKnipScript } from "../runners/scope-manifest-validation.mjs"
 
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
 const EXCLUDED_DIRS = new Set([
@@ -30,11 +31,23 @@ const TEST_FILE_EXCLUSION_PATTERN = /(?:^|[/*])\*\.test\.tsx?(?:$|[/*])/
 const TEST_SUPPORT_EXCLUSION_PATTERN =
   /(?:^|[/*])(?:test-harness(?:\.ts)?|__mocks__|test-runtime)(?:$|[/*])/
 const TEST_FILE_PATTERN = /\.test\.tsx?$/
-// Pre-existing out-of-src test/ folders outside Review Gap #1 scope (self-shrinking ratchet).
-const PENDING_UNCOVERED_TEST_DIRS = new Set([
-  "src/app/test",
-  "src/shared/test",
+// Pre-existing non-daemon static packages not yet onboarded to knip (self-shrinking ratchet).
+const PENDING_KNIP_EXEMPT_STATIC_PACKAGES = new Set([
+  "@alook/db-query-check",
+  "@alook/page-host",
+  "@alook/storybook",
+  "@alook/test-utils",
+  "@alook/ui-perf-check",
 ])
+const KNIP_CONFIG_FILES = [
+  "knip.json",
+  "knip.jsonc",
+  "knip.ts",
+  "knip.config.ts",
+  "knip.config.js",
+  "knip.config.mjs",
+  "knip.config.cjs",
+]
 
 type TurboConfig = {
   tasks?: Record<string, { inputs?: string[] }>
@@ -43,6 +56,16 @@ type TurboConfig = {
 type PackageJson = {
   name?: string
   scripts?: Record<string, string>
+  knip?: unknown
+}
+
+type ScopeManifest = {
+  packages: Array<{
+    name: string
+    root: string
+    static: boolean
+    knip: boolean
+  }>
 }
 
 function toPosix(pathValue: string): string {
@@ -399,7 +422,6 @@ function collectTestFiles(dir: string, nestedRoots: ReadonlySet<string>): string
 function validateTypecheckTestCoverage(
   root: string,
   allowlist: ReadonlySet<string> = new Set(),
-  allowUncoveredDirs: ReadonlySet<string> = new Set(),
 ): { checkedConfigs: string[]; violations: string[] } {
   const pkgRoots = workspacePackageRoots(root).map((rel) => resolve(root, rel))
   const pkgRootSet = new Set(pkgRoots)
@@ -407,7 +429,6 @@ function validateTypecheckTestCoverage(
   const scriptGroups: Array<{ pkgDir: string; configs: ScriptConfig[] }> = []
   const allTargets = new Set<string>()
   const violations: string[] = []
-  const matchedUncoveredDirs = new Set<string>()
 
   for (const pkgDir of pkgRoots) {
     const pkgJson = JSON.parse(readFileSync(resolve(pkgDir, "package.json"), "utf8")) as PackageJson
@@ -481,13 +502,6 @@ function validateTypecheckTestCoverage(
     for (const testFile of collectTestFiles(primary.configDir, nestedRoots)) {
       if (!covered.has(testFile)) {
         const relFile = toPosix(relative(root, testFile))
-        const matchedDir = [...allowUncoveredDirs].find(
-          (dir) => relFile === dir || relFile.startsWith(`${dir}/`),
-        )
-        if (matchedDir) {
-          matchedUncoveredDirs.add(matchedDir)
-          continue
-        }
         scriptViolations.push(`${primary.relConfig}: omits test file ${relFile} from typecheck`)
       }
     }
@@ -507,13 +521,60 @@ function validateTypecheckTestCoverage(
     }
   }
 
-  for (const relDir of [...allowUncoveredDirs].sort()) {
-    if (!matchedUncoveredDirs.has(relDir)) {
-      violations.push(`${relDir}: stale entry in pending uncovered test-dir allowlist`)
+  return { checkedConfigs, violations }
+}
+
+function hasKnipConfig(pkgDir: string, pkgJson: PackageJson): boolean {
+  if (typeof pkgJson.knip === "object" && pkgJson.knip !== null && !Array.isArray(pkgJson.knip)) {
+    return true
+  }
+  return KNIP_CONFIG_FILES.some((file) => existsSync(resolve(pkgDir, file)))
+}
+
+function validateStaticPackageKnipCoverage(
+  root: string,
+  exemptAllowlist: ReadonlySet<string> = new Set(),
+): { checkedPackages: string[]; violations: string[] } {
+  const manifestPath = resolve(root, "scripts/ci/change-scope-manifest.json")
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ScopeManifest
+  const violations: string[] = []
+  const checkedPackages: string[] = []
+  const knownStaticPackages = new Set<string>()
+
+  for (const entry of [...manifest.packages].sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.static) continue
+    knownStaticPackages.add(entry.name)
+    checkedPackages.push(entry.name)
+    const pkgDir = resolve(root, entry.root)
+    const pkgJson = JSON.parse(readFileSync(resolve(pkgDir, "package.json"), "utf8")) as PackageJson
+
+    if (!entry.knip) {
+      if (!exemptAllowlist.has(entry.name)) {
+        violations.push(`${entry.name}: static package must set "knip": true in change-scope-manifest.json`)
+      }
+      continue
+    }
+
+    if (exemptAllowlist.has(entry.name)) {
+      violations.push(`${entry.name}: stale entry in pending knip-exempt static package allowlist`)
+    }
+    if (!isValidKnipScript(pkgJson.scripts?.knip)) {
+      violations.push(
+        `${entry.name}: sets "knip": true without a valid "knip" script in ${entry.root}/package.json`,
+      )
+    }
+    if (!hasKnipConfig(pkgDir, pkgJson)) {
+      violations.push(`${entry.name}: sets "knip": true without a knip config in ${entry.root}/`)
     }
   }
 
-  return { checkedConfigs, violations }
+  for (const name of [...exemptAllowlist].sort()) {
+    if (!knownStaticPackages.has(name)) {
+      violations.push(`${name}: unknown entry in pending knip-exempt static package allowlist`)
+    }
+  }
+
+  return { checkedPackages, violations }
 }
 
 const tempRoots: string[] = []
@@ -725,13 +786,11 @@ describe("turbo.json #lint inputs vs .oxlintrc.json extends contract", () => {
 
 describe("typecheck tsconfig test-file coverage contract", () => {
   it("forbids excluding or omitting test files in any workspace typecheck tsconfig", () => {
-    const result = validateTypecheckTestCoverage(
-      repositoryRoot,
-      new Set(),
-      PENDING_UNCOVERED_TEST_DIRS,
-    )
+    const result = validateTypecheckTestCoverage(repositoryRoot)
     expect(result.checkedConfigs).toEqual(
       expect.arrayContaining([
+        "src/app/tsconfig.typecheck.json",
+        "src/shared/tsconfig.typecheck.json",
         "src/ws-do/tsconfig.typecheck.json",
         "src/daemon/tsconfig.typecheck.json",
         "src/web/tsconfig.tests-ui.json",
@@ -818,11 +877,7 @@ describe("typecheck tsconfig test-file coverage contract", () => {
       }),
       "packages/harness-split/src/a.test.ts": "export {}\n",
     })
-    const result = validateTypecheckTestCoverage(
-      fixture,
-      new Set(),
-      new Set(["packages/valid-split/scripts"]),
-    )
+    const result = validateTypecheckTestCoverage(fixture, new Set())
     expect(result.violations).toEqual([
       "packages/bypass-split/package.json (typecheck): unsafe shell operator around tsc",
       "packages/bypass-split/package.json (typecheck): unsafe shell operator around tsc",
@@ -836,7 +891,6 @@ describe("typecheck tsconfig test-file coverage contract", () => {
       'packages/harness-split/tsconfig.tests.json: excludes test files via "**/__mocks__"',
       "packages/incomplete-split/tsconfig.json: omits test file "
         + "packages/incomplete-split/scripts/foo.test.ts from typecheck",
-      "packages/valid-split/scripts: stale entry in pending uncovered test-dir allowlist",
     ])
   })
 
@@ -905,6 +959,102 @@ describe("typecheck tsconfig test-file coverage contract", () => {
       'packages/inherited-excl/tsconfig.json: excludes test files via "src/__mocks__"',
       'packages/narrow-include/tsconfig.json: omits test file packages/narrow-include/src/index.test.ts from typecheck',
       'packages/missing/tsconfig.json: unknown entry in pending test-exclusion allowlist',
+    ])
+  })
+})
+
+describe("static workspace packages knip coverage contract", () => {
+  it("requires every non-exempt static package (including @alook/daemon) to run knip with config", () => {
+    const result = validateStaticPackageKnipCoverage(
+      repositoryRoot,
+      PENDING_KNIP_EXEMPT_STATIC_PACKAGES,
+    )
+    expect(result.checkedPackages).toContain("@alook/daemon")
+    expect(result.checkedPackages.length).toBeGreaterThanOrEqual(15)
+    expect(result.violations).toEqual([])
+  })
+
+  it("rejects unlisted knip:false packages, bypass scripts, invalid configs, and stale allowlist entries", () => {
+    const bypassScripts: Record<string, string> = {
+      "bypass-true": "true",
+      "bypass-or": "knip || true",
+      "bypass-no-exit": "knip --no-exit-code",
+      "bypass-quoted": 'knip "--no-exit-code"',
+      "bypass-help": "knip --help",
+      "bypass-max-issues": "knip --max-issues=9999",
+      "bypass-production": "knip --production",
+      "bypass-exclude": "knip --exclude files",
+      "bypass-fix": "knip --fix",
+      "bypass-redirect": "knip > /dev/null",
+    }
+    const fixtureFiles: Record<string, string> = {
+      "scripts/ci/change-scope-manifest.json": JSON.stringify({
+        packages: [
+          { name: "@fixture/good", root: "packages/good", static: true, knip: true },
+          { name: "@fixture/good-inline", root: "packages/good-inline", static: true, knip: true },
+          { name: "@fixture/unlisted-false", root: "packages/unlisted-false", static: true, knip: false },
+          { name: "@fixture/missing-wiring", root: "packages/missing-wiring", static: true, knip: true },
+          { name: "@fixture/null-config", root: "packages/null-config", static: true, knip: true },
+          { name: "@fixture/stale-exempt", root: "packages/stale-exempt", static: true, knip: true },
+          { name: "@fixture/non-static", root: "packages/non-static", static: false, knip: false },
+          ...Object.keys(bypassScripts).map((name) => ({
+            name: `@fixture/${name}`,
+            root: `packages/${name}`,
+            static: true,
+            knip: true,
+          })),
+        ],
+      }),
+      "packages/good/package.json": JSON.stringify({
+        name: "@fixture/good",
+        scripts: { knip: "knip" },
+      }),
+      "packages/good/knip.json": JSON.stringify({ project: ["src/**/*.ts"] }),
+      "packages/good-inline/package.json": JSON.stringify({
+        name: "@fixture/good-inline",
+        scripts: { knip: "pnpm exec knip --strict --no-progress" },
+        knip: { project: ["src/**/*.ts"] },
+      }),
+      "packages/unlisted-false/package.json": JSON.stringify({ name: "@fixture/unlisted-false" }),
+      "packages/missing-wiring/package.json": JSON.stringify({ name: "@fixture/missing-wiring" }),
+      "packages/null-config/package.json": JSON.stringify({
+        name: "@fixture/null-config",
+        scripts: { knip: "knip" },
+        knip: null,
+      }),
+      "packages/stale-exempt/package.json": JSON.stringify({
+        name: "@fixture/stale-exempt",
+        scripts: { knip: "knip" },
+      }),
+      "packages/stale-exempt/knip.json": JSON.stringify({ project: ["src/**/*.ts"] }),
+      "packages/non-static/package.json": JSON.stringify({ name: "@fixture/non-static" }),
+    }
+    for (const [name, script] of Object.entries(bypassScripts)) {
+      fixtureFiles[`packages/${name}/package.json`] = JSON.stringify({
+        name: `@fixture/${name}`,
+        scripts: { knip: script },
+        knip: { project: ["src/**/*.ts"] },
+      })
+    }
+
+    const result = validateStaticPackageKnipCoverage(
+      createFixtureRoot(fixtureFiles),
+      new Set(["@fixture/stale-exempt", "@fixture/unknown"]),
+    )
+    const expectedBypassViolations = Object.keys(bypassScripts)
+      .sort()
+      .map((name) => (
+        `@fixture/${name}: sets "knip": true without a valid "knip" script in packages/${name}/package.json`
+      ))
+    expect(result.violations).toEqual([
+      ...expectedBypassViolations,
+      '@fixture/missing-wiring: sets "knip": true without a valid "knip" script in '
+        + "packages/missing-wiring/package.json",
+      '@fixture/missing-wiring: sets "knip": true without a knip config in packages/missing-wiring/',
+      '@fixture/null-config: sets "knip": true without a knip config in packages/null-config/',
+      "@fixture/stale-exempt: stale entry in pending knip-exempt static package allowlist",
+      '@fixture/unlisted-false: static package must set "knip": true in change-scope-manifest.json',
+      "@fixture/unknown: unknown entry in pending knip-exempt static package allowlist",
     ])
   })
 })

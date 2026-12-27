@@ -125,7 +125,7 @@ function createDbMock(opts: {
       };
       return chain;
     },
-    select(fields: unknown) {
+    select(fields: Record<string, unknown>) {
       const call: SelectCall = { fields, from: undefined };
       selectCalls.push(call);
       const rowsForThisSelect = opts.selectReturns[selectIdx] ?? [];
@@ -392,10 +392,10 @@ function createListServersMock(finalRows: unknown[]) {
   // touched. Two `.select(...)` calls occur: the subquery builder first, then
   // the outer select.
   const selectChains: Array<{
-    fields: unknown;
+    fields: Record<string, unknown>;
     from?: unknown;
-    innerJoins: unknown[];
-    leftJoins: unknown[];
+    innerJoins: Array<{ table: unknown; cond: unknown }>;
+    leftJoins: Array<{ table: unknown; cond: unknown }>;
     where?: unknown;
     groupBy?: unknown;
     orderBy?: unknown;
@@ -442,7 +442,7 @@ function createListServersMock(finalRows: unknown[]) {
 
   const db: any = {
     batch: async () => [finalRows, finalRows.map((row: any) => ({ serverId: row.id })), [], [], []],
-    select(fields: unknown) {
+    select(fields: Record<string, unknown>) {
       selectChains.push({
         fields,
         innerJoins: [],

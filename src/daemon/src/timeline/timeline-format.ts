@@ -55,7 +55,7 @@ export function createSystemEntry(
   };
 }
 
-export function isBarrier(entry: ContextTimelineEntry): boolean {
+function isBarrier(entry: ContextTimelineEntry): boolean {
   return entry.system !== undefined && entry.system.type !== "commit";
 }
 

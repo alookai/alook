@@ -50,13 +50,10 @@ export {
   DEFAULT_TIMELINE_RETENTION_DAYS,
   TIMELINE_MAX_AGENT_RESPONSES,
   TIMELINE_MAX_BYTES,
-  TIMELINE_READ_CHUNK_BYTES,
   prepareTimelineDirectory,
   filenameForDate,
-  recentFilenames,
   createTimelineEntry,
   createSystemEntry,
-  type NewEntryFields,
 } from "./timeline-format.js";
 export {
   refreshTimelineEntryHandle,
@@ -67,16 +64,12 @@ export {
 export {
   readRecentEntries,
   sweepTimelineHistory,
-  type ReadRecentOptions,
-  type TimelineSweepOptions,
 } from "./timeline-io.js";
 export {
   readResumeControlState,
   updateResumeControlState,
   resolveResumableSession,
   findResumableSession,
-  type ResumeControlState,
-  type ResumeControlReadResult,
   type ResumeSessionResolution,
 } from "./timeline-resume.js";
 

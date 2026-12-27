@@ -418,7 +418,7 @@ describe("generic product plan entitlement queries", () => {
     db.batch = (async (statements: Parameters<typeof db.batch>[0]) => {
       sqlite.prepare(`UPDATE community_bot_binding SET is_active = 1 WHERE user_id = 'bot'`).run()
       return executeBatch(statements)
-    }) as typeof db.batch
+    }) as unknown as typeof db.batch
 
     await expect(setBotActive(db as never, "bot", "owner", true)).resolves.toMatchObject({
       state: "unchanged",
@@ -456,7 +456,7 @@ describe("generic product plan entitlement queries", () => {
         sqlite.prepare(`UPDATE community_bot_binding SET is_active = 1 WHERE user_id = 'racer'`).run()
       }
       return executeBatch(statements)
-    }) as typeof db.batch
+    }) as unknown as typeof db.batch
 
     await expect(setBotActive(db as never, "target", "owner", true)).resolves.toEqual({
       state: "capacity",

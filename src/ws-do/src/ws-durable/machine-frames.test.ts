@@ -351,7 +351,7 @@ describe("WebSocketDurableObject", () => {
               availableQuota("codex-cli", "B".repeat(22), 50),
               { agentBackendId: "cursor", observation: { status: "error" } },
             ],
-          }))
+          }, { allowInvalid: true }), { allowInvalid: true })
 
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
           expect(mockD1Batch).not.toHaveBeenCalled()
@@ -403,7 +403,7 @@ describe("WebSocketDurableObject", () => {
             { agentBackendId: "antigravity", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } },
             { agentBackendId: "codex", observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unavailable", retryable: false } },
           ],
-        }))
+        }, { allowInvalid: true }), { allowInvalid: true })
 
         expect(quotaRows(sqlite)).toEqual([
           expectedAvailableQuotaRow(agyQuota),
@@ -436,7 +436,14 @@ describe("WebSocketDurableObject", () => {
           mockReconcileBotActivityFromRunningAgents.mockClear()
           mockD1Batch.mockClear()
 
-          await sendWsJson(durable, ws, { ...baseReady, ...(providerQuotas === undefined ? {} : { providerQuotas }) })
+          const allowInvalid =
+            providerQuotas !== undefined && !(Array.isArray(providerQuotas) && providerQuotas.length === 0)
+          await sendWsJson(
+            durable,
+            ws,
+            { ...baseReady, ...(providerQuotas === undefined ? {} : { providerQuotas }) },
+            { allowInvalid },
+          )
 
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
           expect(mockD1Batch).not.toHaveBeenCalled()
@@ -515,7 +522,7 @@ describe("WebSocketDurableObject", () => {
       await sendWsJson(durable, ws, {
         type: "ready",
         ready: { runtimeReport: [{ id: "claude" }], runningAgents: [], hostname: "my-mac" },
-      })
+      }, { allowInvalid: true })
 
       expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
     })
@@ -639,23 +646,35 @@ describe("WebSocketDurableObject", () => {
         launchId: 42,
         status: "error",
         error: { code: "spawn_failed", message: "boom" },
-      })
+      }, { allowInvalid: true })
 
       expect(store.get("reset-pending:l_stopped")).toEqual({ kind: "session_reset", trigger: "single" })
       expect(store.get("reset-pending:l_wake")).toEqual({ kind: "nap" })
       expect(storage.delete).not.toHaveBeenCalled()
     })
 
-    it("normalizes malformed session-error payload fields without evicting a bogus launch", async () => {
+    it("normalizes malformed session-error payload fields and drops non-string launchId frames", async () => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date("2026-08-08T00:00:00.000Z"))
       const { durable, store, storage, ws } = createConnectedMachineDO()
       store.set("reset-pending:l_keep", { kind: "nap" })
 
+      // Non-string launchId is rejected by real SessionErrorFrameSchema before writing overlay or evicting.
       await sendWsJson(durable, ws, {
         type: "session.error",
         code: "runtime_not_available",
         launchId: 42,
+        payload: { requested: 42, available: ["codex", 7, null] },
+      }, { allowInvalid: true })
+      expect(store.get("community-machine-runtime-error")).toBeUndefined()
+      expect(store.get("reset-pending:l_keep")).toEqual({ kind: "nap" })
+      expect(storage.delete).not.toHaveBeenCalled()
+
+      // Empty launchId passes schema without evicting; malformed payload fields are normalized safely.
+      await sendWsJson(durable, ws, {
+        type: "session.error",
+        code: "runtime_not_available",
+        launchId: "",
         payload: { requested: 42, available: ["codex", 7, null] },
       })
 
@@ -1193,7 +1212,12 @@ describe("WebSocketDurableObject", () => {
     it("rejects ready frames with a malformed deviceFingerprint", async () => {
       const { durable, ws } = createConnectedMachineDO()
 
-      await sendWsJson(durable, ws, makeReadyFrame({ deviceFingerprint: "not-a-valid-sha256-hex" }))
+      await sendWsJson(
+        durable,
+        ws,
+        makeReadyFrame({ deviceFingerprint: "not-a-valid-sha256-hex" }, { allowInvalid: true }),
+        { allowInvalid: true },
+      )
 
       expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
@@ -1368,13 +1392,13 @@ describe("WebSocketDurableObject", () => {
         type: "machine_update_status",
         phase: "failed",
         code: "raw_stderr_leak",
-      })
+      }, { allowInvalid: true })
       await sendWsJson(durable, ws, {
         type: "machine_update_status",
         phase: "failed",
         code: "permission_denied",
         stderr: "/Users/secret",
-      })
+      }, { allowInvalid: true })
       expect(mockStubFetch).not.toHaveBeenCalled()
 
       // Stale epoch drops frame without notifying owner.

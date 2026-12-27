@@ -16,6 +16,7 @@ import {
   mockTouchBotRefreshContext,
   resetHarness,
   createMachineSocket,
+  sendWsJson,
 } from "./test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -103,13 +104,13 @@ describe("WebSocketDurableObject", () => {
           { type: "agent_stopped_ack", agentId: "bot_1", launchId: "other", status: "ok" },
           { type: "agent_stopped_ack", agentId: "bot_1", status: "ok" },
         ]) {
-          await durable.webSocketMessage(machineWs() as any, JSON.stringify(frame))
+          await sendWsJson(durable, machineWs(), frame)
         }
         expect(mockInsertBotAuditNap).not.toHaveBeenCalled()
         expect(store.has("reset-pending:l_nap")).toBe(true)
-        const receipt = JSON.stringify({ type: "agent_stopped_ack", agentId: "bot_1", launchId: "l_nap", status: "ok" })
-        await durable.webSocketMessage(machineWs() as any, receipt)
-        await durable.webSocketMessage(machineWs() as any, receipt)
+        const receipt = { type: "agent_stopped_ack", agentId: "bot_1", launchId: "l_nap", status: "ok" }
+        await sendWsJson(durable, machineWs(), receipt)
+        await sendWsJson(durable, machineWs(), receipt)
         expect(mockInsertBotAuditNap).toHaveBeenCalledTimes(1)
         expect(mockTouchBotRefreshContext).toHaveBeenCalledWith(expect.anything(), "bot_1", "2025-06-01T11:00:00.000Z")
         expect(store.has("reset-pending:l_nap")).toBe(false)
@@ -120,10 +121,12 @@ describe("WebSocketDurableObject", () => {
         // Dispatch: an agent:reset frame is forwarded → records launchId→single.
         await pushFrame(durable, { type: "agent:reset", agentId: "bot_1", config: {}, launchId: "l_reset" })
         // Completion: the reborn agent's agent_session lands.
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_reset",
+        })
 
         // Audit written server-side with the trigger derived from the endpoint.
         expect(mockInsertBotAuditSessionReset).toHaveBeenCalledWith(
@@ -155,9 +158,9 @@ describe("WebSocketDurableObject", () => {
         // Two agent_session frames arrive back-to-back for the SAME launch (e.g. a
         // runtime that announces its session twice). The pending trigger must be
         // consumed by the first → the second finds nothing → only ONE audit row.
-        const frame = JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" })
-        await durable.webSocketMessage(machineWs() as any, frame)
-        await durable.webSocketMessage(machineWs() as any, frame)
+        const frame = { type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" }
+        await sendWsJson(durable, machineWs(), frame)
+        await sendWsJson(durable, machineWs(), frame)
 
         expect(mockInsertBotAuditSessionReset).toHaveBeenCalledTimes(1)
       })
@@ -173,14 +176,18 @@ describe("WebSocketDurableObject", () => {
           ],
         })
         // Both agents reborn — two agent_session frames.
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_a", launchId: "l_a" }),
-        )
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_2", sessionId: "s_b", launchId: "l_b" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_a",
+          launchId: "l_a",
+        })
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_2",
+          sessionId: "s_b",
+          launchId: "l_b",
+        })
 
         expect(mockInsertBotAuditSessionReset).toHaveBeenCalledTimes(2)
         expect(mockInsertBotAuditSessionReset).toHaveBeenNthCalledWith(
@@ -199,10 +206,12 @@ describe("WebSocketDurableObject", () => {
       it("nap: agent_session writes nap audit (trigger nap) + stamps awake in lockstep + broadcasts", async () => {
         const { durable } = onlineDaemon()
         await pushFrame(durable, { type: "agent:nap", agentId: "bot_1", config: {}, launchId: "l_nap", handoff: "note" })
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_nap" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_nap",
+        })
 
         expect(mockInsertBotAuditNap).toHaveBeenCalledWith(
           expect.anything(),
@@ -217,9 +226,9 @@ describe("WebSocketDurableObject", () => {
       it("fire-once: a replayed agent_session for the same launch writes nothing the second time", async () => {
         const { durable } = onlineDaemon()
         await pushFrame(durable, { type: "agent:reset", agentId: "bot_1", config: {}, launchId: "l_reset" })
-        const frame = JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" })
-        await durable.webSocketMessage(machineWs() as any, frame)
-        await durable.webSocketMessage(machineWs() as any, frame) // replay
+        const frame = { type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" }
+        await sendWsJson(durable, machineWs(), frame)
+        await sendWsJson(durable, machineWs(), frame) // replay
 
         // Exactly one write despite two agent_session frames — the pending entry
         // was consumed (deleted) on the first.
@@ -231,10 +240,12 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createDO()
         seedIdentity(store)
         // No /push recorded this launch — a plain wake session.
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_plain" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_plain",
+        })
         expect(mockInsertBotAuditSessionReset).not.toHaveBeenCalled()
         expect(mockInsertBotAuditNap).not.toHaveBeenCalled()
         expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
@@ -245,10 +256,12 @@ describe("WebSocketDurableObject", () => {
         seedIdentity(store)
         getWebSockets.mockReturnValue([])
         await pushFrame(durable, { type: "agent:reset", agentId: "bot_1", config: {}, launchId: "l_offline" })
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_offline" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_offline",
+        })
         expect(mockInsertBotAuditSessionReset).not.toHaveBeenCalled()
         expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
       })
@@ -264,10 +277,12 @@ describe("WebSocketDurableObject", () => {
           from: "claude",
           to: "codex",
         })
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_prov" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_prov",
+        })
 
         expect(mockInsertBotAuditProviderChanged).toHaveBeenCalledWith(
           expect.anything(),
@@ -296,15 +311,12 @@ describe("WebSocketDurableObject", () => {
           from: "claude",
           to: "codex",
         })
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({
-            type: "agent_session",
-            agentId: "bot_1",
-            sessionId: "s_new",
-            launchId: "l_prov_clear_model",
-          }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_prov_clear_model",
+        })
 
         expect(mockInsertBotAuditProviderChanged).toHaveBeenCalledTimes(1)
         expect(mockInsertBotAuditProviderChanged).toHaveBeenCalledWith(
@@ -336,10 +348,12 @@ describe("WebSocketDurableObject", () => {
           from: null,
           to: "opus",
         })
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_model" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_model",
+        })
 
         expect(mockInsertBotAuditModelChanged).toHaveBeenCalledWith(
           expect.anything(),
@@ -359,16 +373,21 @@ describe("WebSocketDurableObject", () => {
         const { durable } = onlineDaemon()
         await pushFrame(durable, { type: "agent:reset", agentId: "bot_1", config: {}, launchId: "l_reset" })
         // Enroll fail / spawn threw → wake_ack error for this launch.
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_wake_ack", agentId: "bot_1", launchId: "l_reset", status: "error", error: { code: "spawn_threw", message: "boom" } }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_wake_ack",
+          agentId: "bot_1",
+          launchId: "l_reset",
+          status: "error",
+          error: { code: "spawn_threw", message: "boom" },
+        })
         // If (impossibly) an agent_session arrives later, the entry is already gone
         // → nothing written. This is the red-line-② positive proof.
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_reset",
+        })
         expect(mockInsertBotAuditSessionReset).not.toHaveBeenCalled()
         expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
       })
@@ -377,14 +396,19 @@ describe("WebSocketDurableObject", () => {
         const { durable } = onlineDaemon()
         await pushFrame(durable, { type: "agent:reset", agentId: "bot_1", config: {}, launchId: "l_reset" })
         // Runtime not installed → session.error carrying the launchId (Melisa's source half).
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "session.error", code: "runtime_not_available", agentId: "bot_1", launchId: "l_reset", payload: { requested: "codex", available: [] } }),
-        )
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_new", launchId: "l_reset" }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "session.error",
+          code: "runtime_not_available",
+          agentId: "bot_1",
+          launchId: "l_reset",
+          payload: { requested: "codex", available: [] },
+        })
+        await sendWsJson(durable, machineWs(), {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_new",
+          launchId: "l_reset",
+        })
         expect(mockInsertBotAuditSessionReset).not.toHaveBeenCalled()
         expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
       })
@@ -396,16 +420,13 @@ describe("WebSocketDurableObject", () => {
           createdAt: "2026-09-09T07:00:00.000Z",
         })
 
-        await durable.webSocketMessage(
-          machineWs() as any,
-          JSON.stringify({
-            type: "session.error",
-            code: "runtime_not_available",
-            agentId: "bot_1",
-            launchId: "l_rt",
-            payload: { requested: "codex", available: ["claude"] },
-          }),
-        )
+        await sendWsJson(durable, machineWs(), {
+          type: "session.error",
+          code: "runtime_not_available",
+          agentId: "bot_1",
+          launchId: "l_rt",
+          payload: { requested: "codex", available: ["claude"] },
+        })
 
         expect(store.get("community-machine-runtime-error")).toMatchObject({
           requested: "codex",
@@ -484,10 +505,12 @@ describe("WebSocketDurableObject", () => {
           discriminator: "0007",
         })
 
-        await durable.webSocketMessage(
-          ws as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_1", launchId: "l_mismatch" }),
-        )
+        await sendWsJson(durable, ws, {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_1",
+          launchId: "l_mismatch",
+        })
 
         expect(store.has("reset-pending:l_mismatch")).toBe(false)
         expect(mockInsertBotAuditSessionReset).not.toHaveBeenCalled()
@@ -498,10 +521,12 @@ describe("WebSocketDurableObject", () => {
         first.store.set("reset-pending:l_binding", { kind: "session_reset", trigger: "single" })
         mockGetBotBindingWithOwner.mockRejectedValueOnce(new Error("binding failed"))
 
-        await first.durable.webSocketMessage(
-          first.ws as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_1", launchId: "l_binding" }),
-        )
+        await sendWsJson(first.durable, first.ws, {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_1",
+          launchId: "l_binding",
+        })
 
         const second = setup()
         second.store.set("reset-pending:l_write", { kind: "session_reset", trigger: "single" })
@@ -514,10 +539,12 @@ describe("WebSocketDurableObject", () => {
         })
         mockInsertBotAuditSessionReset.mockRejectedValueOnce(new Error("write failed"))
 
-        await second.durable.webSocketMessage(
-          second.ws as any,
-          JSON.stringify({ type: "agent_session", agentId: "bot_1", sessionId: "s_2", launchId: "l_write" }),
-        )
+        await sendWsJson(second.durable, second.ws, {
+          type: "agent_session",
+          agentId: "bot_1",
+          sessionId: "s_2",
+          launchId: "l_write",
+        })
 
         expect(first.store.has("reset-pending:l_binding")).toBe(false)
         expect(second.store.has("reset-pending:l_write")).toBe(false)

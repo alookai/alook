@@ -83,7 +83,7 @@
     "knip": "knip",
     "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json"
   },
   "dependencies": {
     "acorn": "^8.16.0",

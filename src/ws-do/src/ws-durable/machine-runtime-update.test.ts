@@ -8,6 +8,7 @@ import {
   mockTouchMachineHeartbeat,
   mockUpsertMachineByMachineId,
   resetHarness,
+  sendWsJson,
 } from "./test-harness"
 
 const identity = { userId: "owner", machineId: "machine-1", credentialHash: "a".repeat(64) }
@@ -96,17 +97,23 @@ describe("machine runtime update WS-DO control and uplink broadcast", () => {
 
   it("records runtimeUpdate capability and publishes MACHINE_UPDATED when installMethod/updateCapability change on ready", async () => {
     const { durable, socket } = setup()
-    await durable.webSocketMessage(socket as any, JSON.stringify({
+    await sendWsJson(durable, socket, {
       type: "ready",
       capabilities: [CONTROL_HEARTBEAT_CAPABILITY, RUNTIME_UPDATE_CAPABILITY],
-      runtimeReport: [{ id: "claude", version: "2.1.0", status: "healthy", installMethod: "npm", updateCapability: "supported" }],
+      runtimeReport: [{
+        id: "claude",
+        version: "2.1.0",
+        status: "healthy",
+        installMethod: "npm",
+        updateCapability: "supported",
+      }],
       runningAgents: [],
       hostname: "host",
       platform: "darwin",
       arch: "arm64",
       osRelease: "24",
       daemonVersion: "0.1.95",
-    }))
+    })
     const state = socket.deserializeAttachment() as { runtimeUpdate?: boolean }
     expect(state.runtimeUpdate).toBe(true)
     expect(mockStubFetch).toHaveBeenCalled()

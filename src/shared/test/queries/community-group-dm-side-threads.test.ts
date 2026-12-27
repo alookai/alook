@@ -63,9 +63,9 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
         { id: "not_override", channelId: "th_override_all", userId: "viewer", relation: "notify", source: "added", hasUnread: 1 },
       ]);
       await db.insert(communityNotificationSetting).values([
-        { id: "ns_gdm_muted", userId: "viewer", channelId: "gdm_muted", level: "nothing", updatedAt: T0 },
-        { id: "ns_th_muted", userId: "viewer", channelId: "th_child_muted", level: "nothing", updatedAt: T0 },
-        { id: "ns_th_override", userId: "viewer", channelId: "th_override_all", level: "all", updatedAt: T0 },
+        { id: "ns_gdm_muted", userId: "viewer", channelId: "gdm_muted", level: "nothing" },
+        { id: "ns_th_muted", userId: "viewer", channelId: "th_child_muted", level: "nothing" },
+        { id: "ns_th_override", userId: "viewer", channelId: "th_override_all", level: "all" },
       ]).run();
       await seedMessages(db, [
         { id: "m_live_1", channelId: "th_live", authorId: "author", content: "Ordinary update", seq: 1, createdAt: "2026-12-01T00:09:00.000Z" },
@@ -207,11 +207,11 @@ describe("group_dm side threads across attention, markAllDmsRead, and DM followi
         { id: "m_o", channelId: "gdm_other", userId: "bot_out", source: "explicit" },
       ]);
       await db.insert(communityBotChannelFollow).values([
-        { id: "f1", botId: "bot_in", channelId: "gdm_1", serverId: null, updatedAt: "2026-12-01T00:03:00.000Z" },
-        { id: "f2", botId: "bot_in", channelId: "th_gdm_1", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
-        { id: "f3", botId: "bot_in", channelId: "th_gdm_archived", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
-        { id: "f4", botId: "bot_out", channelId: "th_gdm_1", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
-        { id: "f5", botId: "bot_out", channelId: "th_gdm_other", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
+        { botId: "bot_in", channelId: "gdm_1", serverId: null, updatedAt: "2026-12-01T00:03:00.000Z" },
+        { botId: "bot_in", channelId: "th_gdm_1", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
+        { botId: "bot_in", channelId: "th_gdm_archived", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
+        { botId: "bot_out", channelId: "th_gdm_1", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
+        { botId: "bot_out", channelId: "th_gdm_other", serverId: null, updatedAt: "2026-12-01T00:04:00.000Z" },
       ]).run();
 
       const rows = await listFollowingBotsForUserDms(db, "viewer");

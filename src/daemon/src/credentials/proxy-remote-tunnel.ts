@@ -22,7 +22,7 @@ import type { UpstreamFetchInit, UpstreamFetchResponse } from "./proxy-attachmen
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { RemoteBlobDownloadSpec, RemoteBlobUploadSpec, RemoteTransferTicket } from "./remote-transfer.js";
 
-export type RemoteComputerTunnelRequest =
+type RemoteComputerTunnelRequest =
   | {
       kind: "computer";
       payload: unknown;

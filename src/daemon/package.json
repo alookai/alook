@@ -47,6 +47,7 @@
     "test:watch": "vitest",
     "test:integration": "vitest run --config ../../tests/integration/daemon/vitest.config.mts --passWithNoTests",
     "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json .",
+    "knip": "knip",
     "daemon": "tsx scripts/daemon.ts"
   },
   "dependencies": {
@@ -67,6 +68,7 @@
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.2",
     "fast-check": "^5.0.1",
+    "knip": "^6.32.2",
     "sucrase": "^3.35.1",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",

@@ -224,9 +224,13 @@ describe("buildUnreadWakeCommand", () => {
       initial.state !== "ready" ||
       queueRetry.state !== "ready" ||
       reconnectResync.state !== "ready" ||
-      duplicate.state !== "ready"
+      duplicate.state !== "ready" ||
+      initial.command.type !== "agent:wake" ||
+      queueRetry.command.type !== "agent:wake" ||
+      reconnectResync.command.type !== "agent:wake" ||
+      duplicate.command.type !== "agent:wake"
     ) {
-      throw new Error("expected ready wakes");
+      throw new Error("expected ready agent:wake commands");
     }
     expect(initial.command.launchId).toBe(
       "wake_59f46f28b814c6f6b597cc0db2a5c9166d2fee5d3148a3e536a629cc227a8531",
@@ -247,7 +251,9 @@ describe("buildUnreadWakeCommand", () => {
       messageId: "msg_2",
       botUserId: "bot_1",
     });
-    if (nextMessage.state !== "ready") throw new Error("expected ready wake");
+    if (nextMessage.state !== "ready" || nextMessage.command.type !== "agent:wake") {
+      throw new Error("expected ready agent:wake");
+    }
     expect(nextMessage.command.launchId).not.toBe(initial.command.launchId);
   });
 
@@ -517,14 +523,16 @@ describe("buildUnreadWakeCommand", () => {
 
   it("calls the ws-do internal broadcast route with the shape ws-durable.ts emits for daemon frames (when env is provided)", async () => {
     seedHappyPath();
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () => new Response(null, { status: 204 }),
+    );
     const env = { WS_DO_WORKER: { fetch: fetchMock } };
 
     await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" }, env);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toContain("/internal/broadcast-bot-audit-event");
+    expect(String(url)).toContain("/internal/broadcast-bot-audit-event");
     expect(init?.method).toBe("POST");
     const body = JSON.parse(init!.body as string);
     expect(body).toMatchObject({
@@ -592,7 +600,9 @@ describe("buildUnreadWakeCommand", () => {
       { id: "aud_2", createdAt: "2026-12-14T08:00:01.000Z" },
       { id: "aud_3", createdAt: "2026-12-14T08:00:02.000Z" },
     ]);
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () => new Response(null, { status: 204 }),
+    );
     const env = { WS_DO_WORKER: { fetch: fetchMock } };
     const sharedCache = new Map<string, Promise<string | null>>();
     const inputs = ["bot_1", "bot_2", "bot_3"].map((botUserId, idx) => ({

@@ -4,7 +4,7 @@ import { readBoundedRegularFileUtf8 } from "../util/security.js";
 import { writePrivateJsonAtomic } from "./private-json-file.js";
 import { mergeFreshPathIntoEnv, readFreshPathEnvironment, type readShellEnvironment, type readWindowsRegistryPath } from "./shell-environment.js";
 
-export const PATH_SNAPSHOT_SCHEMA_VERSION = 1 as const;
+const PATH_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const PATH_SNAPSHOT_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const PATH_SNAPSHOT_MAX_BYTES = 128 * 1024;
 const PATH_SNAPSHOT_MAX_FUTURE_SKEW_MS = 60_000;
@@ -32,7 +32,7 @@ function isValidAbsolutePathEntry(entry: string, platform: NodeJS.Platform): boo
   return path.posix.isAbsolute(unquoted);
 }
 
-export function sanitizeAbsolutePathEntries(
+function sanitizeAbsolutePathEntries(
   rawEntries: readonly string[],
   platform: NodeJS.Platform = process.platform,
 ): string[] {
@@ -50,7 +50,7 @@ export function sanitizeAbsolutePathEntries(
   return out;
 }
 
-export function extractAbsolutePathEntriesFromEnv(
+function extractAbsolutePathEntriesFromEnv(
   env: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = process.platform,
 ): string[] {

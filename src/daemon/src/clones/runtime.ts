@@ -102,7 +102,7 @@ export interface ActiveCloneInfo {
   ownerDmRef?: string;
 }
 
-export interface MainWakeBatchMeta { channel: string; messages: Message[]; hasMore: boolean; ackBeaconId: string | null }
+interface MainWakeBatchMeta { channel: string; messages: Message[]; hasMore: boolean; ackBeaconId: string | null }
 
 export interface LocalCloneRuntimeOptions {
   stateDir: string;

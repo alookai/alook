@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { mapWithConcurrency } from "@alook/shared/concurrency";
 import { archiveKeeps, createPageZip, foldedName, type PageZipInputEntry } from "./page-zip.js";
 
-export const PAGE_ARCHIVE_LIMITS = { compressed: 16 * 1024 * 1024, expanded: 32 * 1024 * 1024, files: 2000 } as const;
+const PAGE_ARCHIVE_LIMITS = { compressed: 16 * 1024 * 1024, expanded: 32 * 1024 * 1024, files: 2000 } as const;
 
 /**
  * Single source of truth for which relative paths inside a static HTML Page

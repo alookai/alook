@@ -48,7 +48,7 @@ export interface DaemonLoggerOptions {
   record?: (record: LogRecord) => void;
 }
 
-export interface LogRecord {
+interface LogRecord {
   time: string;
   header: string;
   level: DaemonLogLevel;

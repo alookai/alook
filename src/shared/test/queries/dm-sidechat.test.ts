@@ -86,16 +86,28 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
 
   it("covers append, authz, readability, attachments, notices, attention, inbox, read-state, and approval targeting", async () => {
     const { sqlite, db } = seedDmFixture()
-    const opener = await appendMessage(db, {
-      channelId: "dm_bot", authorId: "bot_u", content: "Side 1", type: "thread_created", advanceAuthorRead: false,
-      forumThread: { id: "th_active", serverId: null, name: "Side 1", creatorId: "owner_u", participantIds: ["owner_u", "bot_u"] },
-    })
-    expect(opener.message.seq).toBe(1)
-    const archivedOpener = await appendMessage(db, {
-      channelId: "dm_human", authorId: "owner_u", content: "Old", type: "system", advanceAuthorRead: false,
-      forumThread: { id: "th_arch", serverId: null, name: "Old", creatorId: "owner_u", participantIds: ["owner_u", "human_u"] },
-    })
-    expect(archivedOpener.message.seq).toBe(1)
+    const expectCommitted = (res: Awaited<ReturnType<typeof appendMessage>>) => {
+      if (res.kind !== "committed") throw new Error(`expected committed message, got ${res.kind}`)
+      return res.message
+    }
+    const opener = expectCommitted(await appendMessage(db, {
+      channelId: "dm_bot", authorId: "bot_u", authorKind: "bot", content: "Side 1",
+      type: "thread_created", advanceAuthorRead: false,
+      forumThread: {
+        id: "th_active", serverId: null, name: "Side 1", creatorId: "owner_u",
+        participantIds: ["owner_u", "bot_u"],
+      },
+    }))
+    expect(opener.seq).toBe(1)
+    const archivedOpener = expectCommitted(await appendMessage(db, {
+      channelId: "dm_human", authorId: "owner_u", authorKind: "human", content: "Old",
+      type: "system", advanceAuthorRead: false,
+      forumThread: {
+        id: "th_arch", serverId: null, name: "Old", creatorId: "owner_u",
+        participantIds: ["owner_u", "human_u"],
+      },
+    }))
+    expect(archivedOpener.seq).toBe(1)
     sqlite.exec("UPDATE community_channel SET archived = 1 WHERE id = 'th_arch'")
     // Zero ghost unread on parent DM from system thread opener.
     const parentRow = sqlite
@@ -145,10 +157,22 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect((await inbox.buildThreadOpenersByChildIdsQuery(db, "bot_u", ["th_active"])).map((r) => r.parentChannelId)).toEqual(["dm_bot"])
 
     // Attachment readability in DM child thread + post unassigned decision card + human message with mention.
-    const sendMsg = (ch: string, authorId: string, content: string, extra?: Partial<Parameters<typeof appendMessage>[1]>) =>
-      appendMessage(db, { channelId: ch, authorId, content, advanceAuthorRead: false, ...extra })
-    const m2 = await appendMessage(db, {
-      channelId: "th_active", authorId: "bot_u", content: "approve?", type: DECISION_CARD_MESSAGE_TYPE,
+    const sendMsg = async (
+      ch: string,
+      authorId: string,
+      content: string,
+      extra?: Partial<Parameters<typeof appendMessage>[1]>,
+    ) => expectCommitted(await appendMessage(db, {
+      channelId: ch,
+      authorId,
+      authorKind: authorId === "bot_u" ? "bot" : "human",
+      content,
+      advanceAuthorRead: false,
+      ...extra,
+    }))
+    const m2 = expectCommitted(await appendMessage(db, {
+      channelId: "th_active", authorId: "bot_u", authorKind: "bot", content: "approve?",
+      type: DECISION_CARD_MESSAGE_TYPE,
       questionAssigneeUserIds: ["owner_u"],
       embeds: JSON.stringify([{
         kind: "decision_card", version: 1, summary: "Ship?", assignees: [],
@@ -157,10 +181,10 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
           options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
         }],
       }]),
-    })
+    }))
     const m1 = await sendMsg("th_active", "owner_u", "hello @Cecilia#7971", { mentions: [{ userId: "bot_u", kind: "mention" }] })
-    expect([m2.message.seq, m1.message.seq]).toEqual([1, 2])
-    const msgId = m1.message.id
+    expect([m2.seq, m1.seq]).toEqual([1, 2])
+    const msgId = m1.id
     expect((await notificationTarget.getPushNotificationTarget(db, msgId))?.conversationKind).toBe("dm")
     await attachment.createAttachment(db, {
       id: "att_1", uploaderId: "owner_u", filename: "a.txt",
@@ -179,7 +203,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     expect(attn.projection.items.some((i) => i.kind === "question" && i.scopeId === "th_active")).toBe(true)
     expect(attn.projection.items.some((i) => i.kind === "mention" && i.scopeId === "th_active")).toBe(true)
     expect(attn.projection.items.some((i) => i.kind === "mention" && i.scopeId === "dm_bot")).toBe(false)
-    expect(topDmMention.message.seq).toBe(2)
+    expect(topDmMention.seq).toBe(2)
     const dmCh = (await channelQueries.listReadableMessageChannelsForUser(db, "owner_u", ["dm_bot"]))[0]!
     expect(AccountAttentionSnapshotSchema.parse({
       ...attn.projection,
@@ -215,13 +239,17 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
       INSERT INTO account_channel_cursor (account_id, channel_id, participating, has_unread)
       VALUES ('owner_u', 'th_active_2', 1, 0), ('bot_u', 'th_active_2', 1, 0);
     `)
-    const topDmForBot = await sendMsg("dm_bot", "owner_u", "older main dm", { createdAt: "2026-01-01T00:00:05.000Z" })
-    const newerChildForBot = await sendMsg("th_active", "owner_u", "newer sidechat 1", { createdAt: "2026-01-01T00:00:10.000Z" })
-    const newerChild2ForBot = await sendMsg("th_active_2", "owner_u", "newer sidechat 2", { createdAt: "2026-01-01T00:00:15.000Z" })
+    const topDmForBot = await sendMsg("dm_bot", "owner_u", "older main dm", { now: "2026-01-01T00:00:05.000Z" })
+    const newerChildForBot = await sendMsg(
+      "th_active", "owner_u", "newer sidechat 1", { now: "2026-01-01T00:00:10.000Z" },
+    )
+    const newerChild2ForBot = await sendMsg(
+      "th_active_2", "owner_u", "newer sidechat 2", { now: "2026-01-01T00:00:15.000Z" },
+    )
     const emptySettings = { byChannelId: new Map(), byServerId: new Map() }
     const expectedResync = {
-      messageId: topDmForBot.message.id,
-      extraMessageIds: [newerChild2ForBot.message.id, newerChildForBot.message.id],
+      messageId: topDmForBot.id,
+      extraMessageIds: [newerChild2ForBot.id, newerChildForBot.id],
     }
     const latestUnread = await batchResync.getLatestUnreadMessagesForAgents(db, ["bot_u"], scopesByBot, new Map([["bot_u", emptySettings]]))
     expect(latestUnread.get("bot_u")).toEqual(expectedResync)
@@ -237,7 +265,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     const botCursor = sqlite
       .prepare("SELECT read_seq, has_unread FROM account_channel_cursor WHERE account_id = 'bot_u' AND channel_id = 'th_active'")
       .get() as { read_seq: number; has_unread: number }
-    expect(botCursor.read_seq).toBeGreaterThanOrEqual(newerChildForBot.message.seq)
+    expect(botCursor.read_seq).toBeGreaterThanOrEqual(newerChildForBot.seq)
     expect(botCursor.has_unread).toBe(0)
     await readState.markAllDmsRead(db, "owner_u")
     const afterRead = await attention.getAccountAttentionProjectionWithChannels(db, "owner_u")

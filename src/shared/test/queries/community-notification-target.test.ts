@@ -46,8 +46,22 @@ describe("community notification target query", () => {
       { id: "message-orphan", authorId: "author-1", content: "**hello**", channelId: "thread-orphan", seq: 16 },
     ]);
     await db.insert(communityAttachment).values([
-      { id: "attachment-2", uploaderId: "author-1", targetId: "channel-1", r2Key: "k2", filename: "", contentType: "application/pdf", createdAt: "2026-09-12T00:00:01.000Z" },
-      { id: "attachment-1", uploaderId: "author-1", targetId: "channel-1", r2Key: "k1", filename: "", contentType: "image/png", createdAt: "2026-09-12T00:00:00.000Z" },
+      {
+        id: "attachment-2",
+        uploaderId: "author-1",
+        r2Key: "k2",
+        filename: "",
+        contentType: "application/pdf",
+        createdAt: "2026-09-12T00:00:01.000Z",
+      },
+      {
+        id: "attachment-1",
+        uploaderId: "author-1",
+        r2Key: "k1",
+        filename: "",
+        contentType: "image/png",
+        createdAt: "2026-09-12T00:00:00.000Z",
+      },
     ]);
     await db.insert(communityMessageAttachment).values([
       { messageId: "message-channel", attachmentId: "attachment-2", position: 1 },

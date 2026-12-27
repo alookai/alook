@@ -34,7 +34,7 @@ function createSqliteAttentionDb(applyMigration = true) {
 }
 
 describe("0122_community_question_todo migration and bounded per-user Todo queries", () => {
-  it("keeps Todo foreign keys aligned and fills the creation time for an ORM insert", () => {
+  it("keeps Todo foreign keys aligned and fills the creation time for an ORM insert", async () => {
     const { sqlite, db } = createSqliteAttentionDb();
     try {
       sqlite.exec(`
@@ -60,13 +60,14 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
       );
 
       const startedAt = Date.now();
-      const row = db.insert(communityQuestionTodo)
+      const row = await db.insert(communityQuestionTodo)
         .values({ userId: "viewer", messageId: "q", channelId: "dm" })
         .returning()
         .get();
-      expect(Date.parse(row.createdAt)).toBeGreaterThanOrEqual(startedAt);
-      expect(Date.parse(row.createdAt)).toBeLessThanOrEqual(Date.now());
-      expect(row.dismissedAt).toBeNull();
+      expect(row).toBeDefined();
+      expect(Date.parse(row!.createdAt)).toBeGreaterThanOrEqual(startedAt);
+      expect(Date.parse(row!.createdAt)).toBeLessThanOrEqual(Date.now());
+      expect(row!.dismissedAt).toBeNull();
 
       sqlite.prepare("DELETE FROM community_message WHERE id = 'q'").run();
       expect(db.select().from(communityQuestionTodo).all()).toEqual([]);
@@ -423,6 +424,9 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
       expect(pendingBeforeDel.map((row) => row.id).sort()).toEqual(["q_deleted_rep", "q_open"]);
 
       // Soft-deleting 1 of 2 replies keeps answered_at set; soft-deleting the last reply restores answered_at = NULL.
+      if (liveReply1.kind !== "committed" || liveReply2.kind !== "committed") {
+        throw new Error("expected committed replies");
+      }
       await softDeleteMessage(db, { channelId: "c1", messageId: liveReply1.message.id });
       const afterFirstDel = sqlite
         .prepare("SELECT answered_at FROM community_question_todo WHERE user_id = 'viewer' AND message_id = 'q_live'")

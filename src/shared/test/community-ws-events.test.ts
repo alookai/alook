@@ -79,7 +79,7 @@ describe("CommunityMachineSummary.availableRuntimes", () => {
       daemonVersion: "0.1.0",
       lastSeenAt: null,
       status: "offline",
-      availableRuntimes: [{ id: "claude", version: "1.0.0" }, { id: "codex" }],
+      availableRuntimes: [{ id: "claude", version: "1.0.0", status: "healthy" }, { id: "codex", status: "healthy" }],
       createdAt: "t",
       updatedAt: "t",
     };
@@ -90,8 +90,8 @@ describe("CommunityMachineSummary.availableRuntimes", () => {
     };
     const round = JSON.parse(JSON.stringify(event)) as CommunityMachineCreated;
     expect(round.machine.availableRuntimes).toEqual([
-      { id: "claude", version: "1.0.0" },
-      { id: "codex" },
+      { id: "claude", version: "1.0.0", status: "healthy" },
+      { id: "codex", status: "healthy" },
     ]);
   });
 
@@ -108,7 +108,7 @@ describe("CommunityMachineSummary.availableRuntimes", () => {
         daemonVersion: "0.1.0",
         lastSeenAt: null,
         status: "offline",
-        availableRuntimes: [{ id: "claude" }],
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
         createdAt: "t",
         updatedAt: "t",
       },

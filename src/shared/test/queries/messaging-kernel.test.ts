@@ -270,7 +270,7 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
         await onFirstBatch();
       }
       return origBatch(...args);
-    }) as KernelDb["batch"];
+    }) as unknown as KernelDb["batch"];
     return racingDb;
   };
 
@@ -1010,7 +1010,13 @@ describe("V2.1 Messaging Kernel — Phase 1 (Expand)", () => {
       const readableByRemovedCreator = await db
         .select({ id: communityChannel.id })
         .from(communityChannel)
-        .where(channelReadableSql("u_owner", communityChannel))
+        .where(channelReadableSql("u_owner", {
+          id: communityChannel.id,
+          type: communityChannel.type,
+          serverId: communityChannel.serverId,
+          parentChannelId: communityChannel.parentChannelId,
+          creatorId: communityChannel.creatorId,
+        }))
         .all();
       expect(readableByRemovedCreator.some((r) => r.id === "gdm_leak" || r.id === "gdm_leak_th")).toBe(false);
 

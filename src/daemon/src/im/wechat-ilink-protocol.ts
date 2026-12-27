@@ -39,7 +39,7 @@ export function ilinkPostHeaders(token: string, body: string): Record<string, st
   };
 }
 
-export function isStaleSessionResponse(data: IlinkApiErrorLike | null | undefined): boolean {
+function isStaleSessionResponse(data: IlinkApiErrorLike | null | undefined): boolean {
   if (!data) return false;
   const isRateLimitCode = data.ret === RATE_LIMIT_ERRCODE || data.errcode === RATE_LIMIT_ERRCODE;
   if (!isRateLimitCode) return false;

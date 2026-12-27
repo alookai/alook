@@ -152,7 +152,7 @@ describe("child channel message enrichment against real SQLite", () => {
       expect(plan).toContain("idx_channel_member_channel_relation_user");
 
       const ranked = await listParticipantsForChannels(migrated.db, ["t_1"], 2);
-      expect(ranked.map((r) => [r.userId, r.participantCount])).toEqual([
+      expect(ranked.map((r) => [r.userId, "participantCount" in r ? r.participantCount : undefined])).toEqual([
         ["u_1", 3],
         ["u_2", 3],
       ]);

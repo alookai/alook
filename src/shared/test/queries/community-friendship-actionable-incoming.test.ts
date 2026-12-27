@@ -156,7 +156,7 @@ it("lists scoped pending, blocked, and agent relationships on the migrated schem
     ])
 
     const pending = await listPending(db, "viewer")
-    expect(pending.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
+    expect([...pending].sort((a, b) => a.id.localeCompare(b.id))).toMatchObject([
       { id: "request-direct", userId: "direct-target", kind: "outgoing" },
       { id: "request-incoming", userId: "incoming", kind: "incoming" },
       { id: "request-owned-bot", userId: "owned-target", kind: "outgoing", needsOwnerApproval: "viewer" },

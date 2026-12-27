@@ -160,7 +160,7 @@ it("persists scoped read cursors and revisions on the migrated schema", async ()
     await expect(bumpReadCursor(db, userId, { channelId: channelB }, other.seq)).resolves.toEqual(expectedCursor);
     const account = await readStateQueries.getAccountReadStateSnapshot(db, userId);
     expect(account.revision).toBe(2);
-    expect(account.readStates.toSorted((a, b) => a.channelId.localeCompare(b.channelId))).toEqual([
+    expect([...account.readStates].sort((a, b) => a.channelId.localeCompare(b.channelId))).toEqual([
       { channelId, lastReadMessageId: latest.id, lastReadAt: latest.createdAt, lastReadSeq: latest.seq },
       { channelId: channelB, lastReadMessageId: next.id, lastReadAt: next.createdAt, lastReadSeq: next.seq },
     ]);
@@ -406,7 +406,7 @@ describe("markAllServerChannelsRead", () => {
   });
 
   it("includes group_dm channels and participating group_dm side threads in markAllDmsRead", async () => {
-    const db = makeMassMarkDbMock(19, true);
+    const db = makeMassMarkDbMock(19);
     const dmModule = await import("../../src/db/queries/community/dm");
     const groupDmModule = await import("../../src/db/queries/community/group-dm");
     const threadModule = await import("../../src/db/queries/community/thread");

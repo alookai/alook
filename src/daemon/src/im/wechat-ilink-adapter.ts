@@ -5,12 +5,9 @@ import {
   DEFAULT_INBOUND_RETRY_DELAY_MS,
   ILINK_QR_POLL_INTERVAL_MS,
   type WeChatAdapterCallbacks,
-  type WeChatBlockedEvent,
-  type WeChatInboundAttachment,
   type WeChatInboundEvent,
   type WeChatLogger,
   type WeChatOutboundAttachment,
-  type WeChatReplyRefEntry,
   type WeChatSendResult,
   type WeChatStoredState,
 } from "./wechat-ilink-types.js";
@@ -30,15 +27,11 @@ import { isAllowedSender } from "./wechat-ilink-protocol.js";
 
 export type {
   WeChatAdapterCallbacks,
-  WeChatBlockedEvent,
-  WeChatInboundAttachment,
   WeChatInboundEvent,
   WeChatOutboundAttachment,
-  WeChatReplyRefEntry,
   WeChatStoredState,
 };
 export { decryptIlinkMedia, encryptIlinkMedia, parseIlinkAesKey } from "./wechat-ilink-media.js";
-export { splitWeChatText } from "./wechat-ilink-protocol.js";
 
 export class WeChatIlinkAdapter {
   private config: DaemonImTriggerConfig;

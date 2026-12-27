@@ -135,6 +135,23 @@ function validateCiContractManifest(manifest, root) {
   }
 }
 
+const ALLOWED_KNIP_FLAGS = new Set([
+  "--no-progress",
+  "--cache",
+  "--strict",
+  "--treat-config-hints-as-errors",
+])
+
+export function isValidKnipScript(scriptBody) {
+  if (typeof scriptBody !== "string") return false
+  const trimmed = scriptBody.replace(/^[ \t]+|[ \t]+$/g, "")
+  if (!trimmed) return false
+  const tokens = trimmed.split(/[ \t]+/)
+  const cmdIndex = tokens[0] === "pnpm" && tokens[1] === "exec" ? 2 : 0
+  if (tokens[cmdIndex] !== "knip") return false
+  return tokens.slice(cmdIndex + 1).every((flag) => ALLOWED_KNIP_FLAGS.has(flag))
+}
+
 export function validateScopeManifest(manifest, options = {}) {
   const root = options.root || ROOT
   if (manifest.schema_version !== 2 || manifest.policy_version !== 4) {
@@ -190,10 +207,11 @@ export function validateScopeManifest(manifest, options = {}) {
     if (entry.codecov_target && !manifest.codecov_targets[entry.codecov_target]) {
       throw new Error(`unknown Codecov target: ${entry.codecov_target}`)
     }
-    for (const script of entry.unit_root ? ["test"] : []) {
-      if (!workspacePackage.scripts?.[script]) {
-        throw new Error(`${entry.name} declares ${script} scope without a package script`)
-      }
+    if (entry.unit_root && !workspacePackage.scripts?.test) {
+      throw new Error(`${entry.name} declares test scope without a package script`)
+    }
+    if (entry.knip && !isValidKnipScript(workspacePackage.scripts?.knip)) {
+      throw new Error(`${entry.name} declares knip scope without a valid knip package script`)
     }
   }
 

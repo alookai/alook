@@ -23,7 +23,7 @@ const YOUNG_LOCK_GRACE_MS = 2_000;
 
 export type ProcessLiveness = "alive" | "dead" | "unknown";
 
-export const MACHINE_ID_PATTERN = /^cm_[A-Za-z0-9_-]{8,64}$/;
+const MACHINE_ID_PATTERN = /^cm_[A-Za-z0-9_-]{8,64}$/;
 
 const LEGACY_DAEMON_ID_PATTERN = /^[a-f0-9]{12}$/;
 

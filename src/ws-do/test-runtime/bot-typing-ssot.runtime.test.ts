@@ -10,6 +10,7 @@ import {
   RUNNING_PRESETS,
   WS_EVENTS,
 } from "@alook/shared"
+import { sendRuntimeWsJson } from "../src/test/ws-frame-validator"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
@@ -198,7 +199,7 @@ async function connectMachineWs(bearer: string): Promise<{ ws: WebSocket; collec
   const ws = res.webSocket!
   ws.accept()
   const collector = attachCollector(ws)
-  ws.send(JSON.stringify({
+  sendRuntimeWsJson(ws, {
     type: "ready",
     hostname: "test-host",
     platform: "darwin",
@@ -208,7 +209,7 @@ async function connectMachineWs(bearer: string): Promise<{ ws: WebSocket; collec
     capabilities: ["control-heartbeat-v1"],
     runtimeReport: [],
     runningAgents: [],
-  }))
+  })
   await new Promise((resolve) => setTimeout(resolve, 60))
   return { ws, collector }
 }
@@ -221,11 +222,11 @@ async function connectUserWs(userId: string, sessionToken: string): Promise<{ ws
   const ws = res.webSocket!
   ws.accept()
   const collector = attachCollector(ws)
-  ws.send(JSON.stringify({
+  sendRuntimeWsJson(ws, {
     type: "auth",
     token: sessionToken,
     communityContract: BUSINESS_SCHEMA_VERSION,
-  }))
+  })
   await collector.waitFor((f) => f.type === "auth.ok")
   return { ws, collector }
 }
@@ -259,12 +260,12 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
 
     try {
       // 1. Focus Channel A, 1:1 DM B, and Channel C and wait for focus registration to settle.
-      viewer.ws.send(JSON.stringify({
+      sendRuntimeWsJson(viewer.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId,
         channelIds: [channelA, dmB, channelC],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === serverId,
       )
@@ -318,11 +319,11 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       }
 
       // 3. agent_activity(idle) broadcasts STATUS_UPDATE with idle preset (frontend derives extinguishment from state).
-      machine.ws.send(JSON.stringify({
+      sendRuntimeWsJson(machine.ws, {
         type: "agent_activity",
         agentId: botId,
         state: "idle",
-      }))
+      })
       const idleStatus = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.STATUS_UPDATE
           && f.userId === botId
@@ -374,12 +375,12 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     const viewer = await connectUserWs(ownerId, token)
     let machine: { ws: WebSocket; collector: FrameCollector } | null = null
     try {
-      viewer.ws.send(JSON.stringify({
+      sendRuntimeWsJson(viewer.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId,
         channelIds: [channelId],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === serverId,
       )
@@ -402,7 +403,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
 
       // 2. Connect machine, set PresetBot running, wake PresetBot in channel, then close machine WS.
       machine = await connectMachineWs(bearer)
-      machine.ws.send(JSON.stringify({ type: "agent_activity", agentId: botPreset, state: "running" }))
+      sendRuntimeWsJson(machine.ws, { type: "agent_activity", agentId: botPreset, state: "running" })
       const runningStatus = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botPreset && f.statusEmoji !== BOT_ACTIVITY_PRESETS.idle.emoji,
       )
@@ -529,12 +530,12 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       expect(directSnap.botStatuses).toHaveLength(2)
 
       // 2. Focus Server 1 -> server-scoped PRESENCE_SNAPSHOT includes BotS1 active & BotIdle in scopeUserIds, never leaks BotS2!
-      viewer.ws.send(JSON.stringify({
+      sendRuntimeWsJson(viewer.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId: srv1,
         channelIds: [ch1],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       const serverSnap = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === srv1,
       ) as {
@@ -573,11 +574,11 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       })
     })
     try {
-      ws.send(JSON.stringify({
+      sendRuntimeWsJson(ws, {
         type: "auth",
         token,
         communityContract: version,
-      }))
+      }, { allowInvalid: version !== BUSINESS_SCHEMA_VERSION })
       const errFrame = await collector.waitFor((f) => f.type === "auth.error")
       expect(errFrame).toMatchObject({
         type: "auth.error",
@@ -688,19 +689,19 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     const intruder = await connectUserWs(intruderId, intruderToken)
     try {
       // 1. Unauthorized intruder focuses chParent, chThread, and chGroupDm -> receives zero typing frames.
-      intruder.ws.send(JSON.stringify({
+      sendRuntimeWsJson(intruder.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId: srvId,
         channelIds: [chParent, chThread, chGroupDm],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       // Owner focuses chThread and chGroupDm.
-      owner.ws.send(JSON.stringify({
+      sendRuntimeWsJson(owner.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId: srvId,
         channelIds: [chThread, chGroupDm],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       await owner.collector.waitFor(
         (f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === srvId,
       )
@@ -738,8 +739,16 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
 
       // 3. Removed legacy daemon agent_typing / agent_typing_stop frames are ignored (zero typing fan-out).
       owner.collector.frames.length = 0
-      machine.ws.send(JSON.stringify({ type: "agent_typing", agentId: botId, channelId: chThread }))
-      machine.ws.send(JSON.stringify({ type: "agent_typing_stop", agentId: botId, channelId: chThread }))
+      sendRuntimeWsJson(
+        machine.ws,
+        { type: "agent_typing", agentId: botId, channelId: chThread },
+        { allowInvalid: true },
+      )
+      sendRuntimeWsJson(
+        machine.ws,
+        { type: "agent_typing_stop", agentId: botId, channelId: chThread },
+        { allowInvalid: true },
+      )
       await new Promise((resolve) => setTimeout(resolve, 60))
       expect(owner.collector.frames.filter((f) => f.type === WS_EVENTS.TYPING_START || f.type === WS_EVENTS.TYPING_STOP)).toEqual([])
 
@@ -861,18 +870,18 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
     const stranger = await connectUserWs(strangerId, strangerToken)
     try {
       // Stranger focuses ALL 5 channels (it has read access to all 5!).
-      stranger.ws.send(JSON.stringify({
+      sendRuntimeWsJson(stranger.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId: srvHidden,
         channelIds: [chPub, chPrivUnattended, chPrivWithOwner, gdmWithOwner],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
-      owner.ws.send(JSON.stringify({
+      })
+      sendRuntimeWsJson(owner.ws, {
         type: COMMUNITY_FOCUS_SET_EVENT,
         serverId: srvHidden,
         channelIds: [chPub, chPrivWithOwner, gdmWithOwner],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       await Promise.all([
         stranger.collector.waitFor((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === srvHidden),
         owner.collector.waitFor((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT && f.scope === "server" && f.serverId === srvHidden),

@@ -9,7 +9,7 @@ const RESUME_CONTROL_FILENAME = ".resume-control.json";
 const RESUME_CONTROL_MAX_BYTES = 4_096;
 const MAX_PENDING_IDLE_RESET_EVENTS = 32;
 
-export interface ResumeSessionOwner {
+interface ResumeSessionOwner {
   sessionId: string;
   accountId: string | null;
 }

@@ -165,7 +165,7 @@ describe("Wave 2 batched queries & deterministic SQL-wave parity", () => {
     // Second call with overlapping runs must be idempotent via onConflictDoNothing
     await backfillSchedulePrivateInboxEventsBatch(db, runs);
 
-    const byBot = await listPendingPrivateInboxEventsForBots(db, ["bot-1", "bot-2"]);
+    const byBot = await listPendingPrivateInboxEventsForBots(db, ["bot-1", "bot-2"], 10);
     expect(byBot.get("bot-1")?.map((e) => e.sourceRefId)).toEqual(["run-1", "run-3", "run-5"]);
     expect(byBot.get("bot-2")?.map((e) => e.sourceRefId)).toEqual(["run-2", "run-4", "run-6"]);
   });
@@ -357,9 +357,30 @@ describe("Wave 2 batched queries & deterministic SQL-wave parity", () => {
   it("A7: listOwnedAttachmentsByIds preserves input order and filters unowned rows via PK lookup", async () => {
     await seedUsers(db, [{ id: "u-1" }, { id: "u-2" }]);
     await db.insert(communityAttachment).values([
-      { id: "att-1", uploaderId: "u-1", targetId: "ch-1", r2Key: "k1", filename: "a.txt", contentType: "text/plain", createdAt: "2026-01-01T00:00:00Z" },
-      { id: "att-2", uploaderId: "u-1", targetId: "ch-1", r2Key: "k2", filename: "b.txt", contentType: "text/plain", createdAt: "2026-01-01T00:00:00Z" },
-      { id: "att-other", uploaderId: "u-2", targetId: "ch-1", r2Key: "k3", filename: "c.txt", contentType: "text/plain", createdAt: "2026-01-01T00:00:00Z" },
+      {
+        id: "att-1",
+        uploaderId: "u-1",
+        r2Key: "k1",
+        filename: "a.txt",
+        contentType: "text/plain",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "att-2",
+        uploaderId: "u-1",
+        r2Key: "k2",
+        filename: "b.txt",
+        contentType: "text/plain",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "att-other",
+        uploaderId: "u-2",
+        r2Key: "k3",
+        filename: "c.txt",
+        contentType: "text/plain",
+        createdAt: "2026-01-01T00:00:00Z",
+      },
     ]);
 
     const rows = await listOwnedAttachmentsByIds(db, ["att-2", "att-other", "att-missing", "att-1"], "u-1");

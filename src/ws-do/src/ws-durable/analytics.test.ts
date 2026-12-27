@@ -166,7 +166,7 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     const ws2 = createMachineSocket({ type: "user", userId: "", targetUserId: "u_auth", authenticated: false })
     getWebSockets.mockReturnValue([ws1, ws2])
 
-    await sendWsJson(durable, ws1, { type: "auth" })
+    await sendWsJson(durable, ws1, { type: "auth" }, { allowInvalid: true })
     await sendWsJson(durable, ws2, { type: "auth", token: "bad-token", communityContract: BUSINESS_SCHEMA_VERSION })
 
     const names = writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[5], c[0].blobs[8], c[0].blobs[9]])

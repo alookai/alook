@@ -40,7 +40,7 @@ export function getVerifiedScreenshotHashes(
   return result && typeof result === "object" ? verifiedScreenshotHashesByResult.get(result) : undefined;
 }
 
-export interface ComputerScriptTraceEntry {
+interface ComputerScriptTraceEntry {
   step: number;
   op: string;
   ok: boolean;

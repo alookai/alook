@@ -161,7 +161,9 @@ describe("CommunityMachineRuntimeSchema", () => {
       },
     });
 
-    expect(parsed.reasoning?.models[0]?.defaultReasoningEffort).toBe("medium");
+    const firstModel = parsed.reasoning?.models[0];
+    expect(firstModel && "defaultReasoningEffort" in firstModel ? firstModel.defaultReasoningEffort : undefined)
+      .toBe("medium");
   });
 
   it("preserves a bounded model display label and drops only a malformed label", () => {

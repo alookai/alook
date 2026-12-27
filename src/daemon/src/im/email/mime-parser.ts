@@ -25,7 +25,7 @@ function clampParticipant(p: EmailParticipant): EmailParticipant {
   return name ? { address: p.address, name } : { address: p.address };
 }
 
-export interface EmailAuthResults {
+interface EmailAuthResults {
   raw: string;
   authservId?: string;
   dmarc?: { result: string; headerFrom?: string };

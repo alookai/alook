@@ -149,7 +149,7 @@ describe("getMessageSurfaceAccessContext & createMessage hot-path optimizations 
   });
 
   it("uses initialSeq to skip pre-insert getIssuedSeq, retries CAS when stale, and returns authorProfile from batch", async () => {
-    expect(await getLatestMessageSeq(db, "ch_pub")).toBe(0);
+    expect(await getLatestMessageSeq(db, { channelId: "ch_pub" })).toBe(0);
 
     const first = await createMessage(db, {
       authorId: "u_owner",

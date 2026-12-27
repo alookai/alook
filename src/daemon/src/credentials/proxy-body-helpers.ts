@@ -48,7 +48,7 @@ export function decodeAttachmentHeaderFilename(rawHeader: string | null, fallbac
   }
 }
 
-export function decodePathUntilStable(input: string): string | null {
+function decodePathUntilStable(input: string): string | null {
   let current = input;
   for (let i = 0; i < 4; i += 1) {
     let next: string;
@@ -98,7 +98,7 @@ export function joinPath(basePath: string, reqUrl: string): string {
   return (base + reqPath) || "/";
 }
 
-export function isValidCursor(cursor: unknown): cursor is Cursor {
+function isValidCursor(cursor: unknown): cursor is Cursor {
   return Boolean(cursor)
     && typeof cursor === "object"
     && !Array.isArray(cursor)
