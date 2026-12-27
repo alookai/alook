@@ -4,7 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
-import { useCanonicalProfilesByUserId, useChannelsByIds, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import {
+  useCanonicalProfilesByUserId,
+  useChannelsByIds,
+  useOptionalCommunityDbRegistry,
+} from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
 import { isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
 import {
@@ -78,7 +82,11 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
   }, [accountEpoch, allSourcesSettled, enabled, fallbackEpoch])
 
   return useMemo(
-    () => (isRevealed ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById, channelsById }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),
+    () => (
+      isRevealed
+        ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById, channelsById })
+        : EMPTY_ACTIVE_SESSIONS_SNAPSHOT
+    ),
     [isRevealed, ownedBots, profilesByUserId, botRuntimeById, channelsById],
   )
 }

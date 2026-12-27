@@ -47,7 +47,7 @@ export function registerCloneCommands(program: Command, output: (value: { succes
         body === undefined ? undefined : { "content-type": "application/json" },
       ),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(35_000),
     });
     const text = await response.text();
     let parsed: unknown;

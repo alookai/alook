@@ -55,7 +55,7 @@ export function useCanonicalBotClones(botId: string | null | undefined): readonl
     { compare: sameCloneList },
   )
   const channelIds = useMemo(
-    () => rawClones.filter((task) => !isSyntheticCloneId(task.id)).map((task) => task.id),
+    () => rawClones.filter((task) => !isSyntheticCloneId(task.id)).map((task) => task.id).sort(),
     [rawClones],
   )
   const channelsById = useChannelsByIds(channelIds, Boolean(botId) && channelIds.length > 0)

@@ -322,7 +322,9 @@ async function prepareUnreadWakeCommand(
   const channelNames = new Map<string, string>();
   const [canRead, channel, launchId] = await Promise.all([
     member.canBotReadWakeScope(db, input.botUserId, scope),
-    policyEligible ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId, channelNames) : Promise.resolve(null),
+    policyEligible
+      ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId, channelNames)
+      : Promise.resolve(null),
     policyEligible ? unreadWakeLaunchId({ botUserId: botCtx.botUserId, messageId: msg.id }) : Promise.resolve(""),
   ]);
 

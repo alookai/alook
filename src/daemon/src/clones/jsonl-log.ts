@@ -548,6 +548,23 @@ export function compactJsonlFile(
   return { index: nextIndex, indexByThread: nextIndexByThread, referencedHandles: nextReferencedHandles, fileSize: offset };
 }
 
+export interface AppendMessageInput {
+  senderHandle: string;
+  isMain: boolean;
+  mainHandle: string;
+  threadSeq: number | null;
+  text: string;
+  attachments?: import("../server/contract.js").AgentAttachmentRef[];
+  replyToSeq?: number;
+}
+
+export interface AppendMessageResult {
+  message: import("../server/contract.js").Message;
+  threadSeq: number | null;
+  wakeTargets: string[];
+  circuitBreakerNotice?: import("../server/contract.js").Message;
+}
+
 export type LocalCloneStatus = "idle" | "working";
 export interface LocalCloneOverride { backendId: string; model?: string }
 export interface LocalCloneRecord {
@@ -706,19 +723,19 @@ export function applyCloneExternalSession(
   return true;
 }
 
-export function savePersistedClones(
+function writeJsonArrayAtomic(
   stateDir: string,
   filePath: string,
-  clones: readonly PersistedCloneRecord[],
+  items: readonly unknown[],
 ): void {
-  if (clones.length === 0) {
+  if (items.length === 0) {
     try { fs.rmSync(filePath, { force: true }); } catch { /* ignore */ }
     return;
   }
   fs.mkdirSync(stateDir, { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify(clones), { mode: 0o600 });
+    fs.writeFileSync(tmpPath, JSON.stringify(items), { mode: 0o600 });
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
@@ -726,7 +743,16 @@ export function savePersistedClones(
   }
 }
 
+export function savePersistedClones(
+  stateDir: string,
+  filePath: string,
+  clones: readonly PersistedCloneRecord[],
+): void {
+  writeJsonArrayAtomic(stateDir, filePath, clones);
+}
+
 const PENDING_OWNER_DM_DELETES_SUFFIX = ".pending-dm-deletes.json";
+export const MAX_PENDING_OWNER_DM_DELETES = 64;
 
 export function pendingOwnerDmDeletesFilePath(stateDir: string, agentId: string): string {
   return path.join(stateDir, `${sanitizeAgentId(agentId)}${PENDING_OWNER_DM_DELETES_SUFFIX}`);
@@ -746,7 +772,7 @@ export function loadPendingOwnerDmDeletes(filePath: string): string[] {
       seen.add(id);
       out.push(id);
     }
-    return out;
+    return out.length > MAX_PENDING_OWNER_DM_DELETES ? out.slice(-MAX_PENDING_OWNER_DM_DELETES) : out;
   } catch {
     return [];
   }
@@ -757,19 +783,10 @@ export function savePendingOwnerDmDeletes(
   filePath: string,
   channelIds: readonly string[],
 ): void {
-  if (channelIds.length === 0) {
-    try { fs.rmSync(filePath, { force: true }); } catch { /* ignore */ }
-    return;
-  }
-  fs.mkdirSync(stateDir, { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  try {
-    fs.writeFileSync(tmpPath, JSON.stringify([...channelIds]), { mode: 0o600 });
-    fs.renameSync(tmpPath, filePath);
-  } catch (err) {
-    try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
-    throw err;
-  }
+  const bounded = channelIds.length > MAX_PENDING_OWNER_DM_DELETES
+    ? channelIds.slice(-MAX_PENDING_OWNER_DM_DELETES)
+    : channelIds;
+  writeJsonArrayAtomic(stateDir, filePath, bounded);
 }
 
 export function mutatePendingOwnerDmDeletes(

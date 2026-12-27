@@ -307,6 +307,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         }
         enrolledKeys.set(agentId, json.runnerKey);
         deps.getBroker()?.updateRunnerKey(agentId, json.runnerKey);
+        void deps.getLocalClones?.()?.runtime.drainPendingOwnerDmDeletes(agentId);
         return json.runnerKey;
       } catch (err) {
         if (err instanceof UnknownBotError || err instanceof BotEnrollFailedError) {

@@ -595,6 +595,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
       clones: [cloneFixture("c_0123456789abcdef", "Initial task")],
     })
     const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    const channelsSubscribeSpy = vi.spyOn(registry.collections.channels, "subscribeChanges")
     let renderCount = 0
     function NullBotConsumer() {
       renderCount += 1
@@ -610,6 +611,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     expect(renderer.getByTestId("null-clones-count")).toHaveTextContent("0")
     expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(channelsSubscribeSpy).not.toHaveBeenCalled()
     expect(renderCount).toBe(1)
 
     act(() => {
@@ -645,6 +647,15 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     const wsSubscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
     const profileSubscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
+    const channelsSubscribeSpy = vi.spyOn(registry.collections.channels, "subscribeChanges")
+    const humanHeaderOnly = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmHeader dm={humanDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+    expect(channelsSubscribeSpy.mock.calls.length).toBe(0)
+    humanHeaderOnly.unmount()
+
     const humanOnly = renderDom(
       <CommunityDbProvider registry={registry}>
         <DmSidebar

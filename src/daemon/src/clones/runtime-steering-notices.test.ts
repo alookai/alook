@@ -882,6 +882,15 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(changedAgents).toContain("bot-1");
       const emptyCloneDir = path.join(stateDir, "workspaces", "bot-1", emptyClone.handle.replace(/[^a-zA-Z0-9._-]/g, "_"));
       expect(fs.readFileSync(path.join(emptyCloneDir, "AGENTS.md"), "utf8")).toContain("Renamed via wake title");
+
+      // P2-1: stale seq <= latestSeq and default "New chat"/"sidechat" titles must NOT clobber custom purpose
+      changedAgents.length = 0;
+      expect(await wake(1, emptyClone.ownerDmRef!, "ch_dm_empty", "Stale seq title")).toBe(true);
+      expect(await wake(2, emptyClone.ownerDmRef!, "ch_dm_empty", "Equal seq title")).toBe(true);
+      expect(await wake(3, emptyClone.ownerDmRef!, "ch_dm_empty", "New chat")).toBe(true);
+      expect(await wake(4, emptyClone.ownerDmRef!, "ch_dm_empty", "sidechat")).toBe(true);
+      expect(runtime.store.getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
+      expect(changedAgents).toEqual([]);
     } finally {
       nowSpy.restore();
       await runtime.closeAll();

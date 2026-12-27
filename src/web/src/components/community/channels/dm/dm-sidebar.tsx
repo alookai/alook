@@ -16,7 +16,11 @@ import { prefetchDmSidechatThreads, useChannelThreadsSync } from "@/hooks/commun
 import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useLatestRef } from "@/hooks/use-latest-ref"
-import { exitDeletedBotChatTarget, normalizeSidechatTopic, resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
+import {
+  exitDeletedBotChatTarget,
+  normalizeSidechatTopic,
+  resolveBotClonePurpose,
+} from "@/lib/community/channels/dm-cache"
 import { readCommunityApplicationPathname } from "@/lib/community/navigation/application-location"
 import {
   useDmAttentionScopes,

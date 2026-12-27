@@ -179,6 +179,23 @@ describe("buildUnreadWakeCommand", () => {
       channelId: "th_titled",
       channelName: "Audit sidechat title",
     });
+
+    mockResolveUnreadNoticeChannel.mockImplementationOnce(
+      async (_db: unknown, _scope: unknown, _botId: unknown, names?: Map<string, string>) => {
+        names?.set("th_titled", "   ");
+        return "/.dm/owner#0001/#9";
+      },
+    );
+    const untitled = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+    expect(untitled.state).toBe("ready");
+    if (untitled.state !== "ready" || untitled.command.type !== "agent:wake") throw new Error("expected agent:wake");
+    expect(untitled.command.unreadNotice).toEqual({
+      kind: "unread_notice",
+      channel: "/.dm/owner#0001/#9",
+      latestSeq: 7,
+      channelId: "th_titled",
+    });
+    expect("channelName" in untitled.command.unreadNotice).toBe(false);
   });
 
   it("reuses one launchId across queue retry, reconnect resync, and duplicate concurrent rebuilds", async () => {

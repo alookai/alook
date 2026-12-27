@@ -234,7 +234,11 @@ export async function resolveUnreadNoticeChannel(
     if (cleanName) channelNames?.set(scope.channel.id, cleanName);
     return resolveHintedNoticeChannel(db, scope.channel, botUserId);
   }
-  const resolved = await resolveUnreadNoticeChannelsBatch(db, [{ channelId: scope.channelId, botUserId }], channelNames);
+  const resolved = await resolveUnreadNoticeChannelsBatch(
+    db,
+    [{ channelId: scope.channelId, botUserId }],
+    channelNames,
+  );
   return resolved.get(unreadNoticeChannelKey(scope.channelId, botUserId)) ?? null;
 }
 

@@ -32,6 +32,7 @@ import {
 import {
   armCloneGcTimer,
   createOwnerDmThread,
+  deleteSinglePendingOwnerDmInHost,
   drainAllPendingOwnerDmDeletesInHost,
   drainPendingOwnerDmDeletesInHost,
   expireInactiveAgentClones,
@@ -150,7 +151,7 @@ export class LocalCloneRuntime {
   private readonly gcTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private softDeleteGcTimer: ReturnType<typeof setInterval> | null = null;
   private readonly clearEpochs = new Map<string, number>();
-  private readonly pendingDmDeleteDrains = new Set<string>();
+  private readonly pendingDmDeleteDrains = new Map<string, Promise<void>>();
   private readonly mainWakeInFlight = new Set<string>();
   private readonly mainWakeDirty = new Map<string, string>();
   private readonly sendRetryBaseMs: number;
@@ -491,8 +492,17 @@ export class LocalCloneRuntime {
       if (ownerDm) this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
       throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
     }
-    const record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
-    await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
+    let record: LocalCloneRecord;
+    try {
+      record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
+      await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
+    } catch (err) {
+      if (ownerDm) {
+        this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
+        void this.drainPendingOwnerDmDeletes(agentId);
+      }
+      throw err;
+    }
     this.opts.onClonesChanged?.(agentId);
     return {
       ...this.toActiveCloneInfo(record, main, this.entries.get(entryKey(agentId, record.handle))),
@@ -515,8 +525,8 @@ export class LocalCloneRuntime {
     return syncOwnerDmThreadTitleInHost(this.lifecycleHost, agentId, channelId, title);
   }
 
-  drainPendingOwnerDmDeletes(agentId: string): Promise<void> {
-    return drainPendingOwnerDmDeletesInHost(this.lifecycleHost, agentId, this.pendingDmDeleteDrains);
+  drainPendingOwnerDmDeletes(agentId: string, skipChannelId?: string): Promise<void> {
+    return drainPendingOwnerDmDeletesInHost(this.lifecycleHost, agentId, this.pendingDmDeleteDrains, skipChannelId);
   }
 
   listActiveOwnerDmChannelIds(agentId: string): string[] {
@@ -614,7 +624,10 @@ export class LocalCloneRuntime {
         }
       }
       if (!wasReportedWorking) this.opts.onClonesChanged?.(agentId);
-      if (ownerDmChannelIdToDelete) await this.drainPendingOwnerDmDeletes(agentId);
+      if (ownerDmChannelIdToDelete) {
+        await deleteSinglePendingOwnerDmInHost(this.lifecycleHost, agentId, ownerDmChannelIdToDelete);
+        void this.drainPendingOwnerDmDeletes(agentId, ownerDmChannelIdToDelete);
+      }
       return { handle: resolvedHandle, deletedAtMs: existing?.deletedAt ?? now };
     } finally {
       releaseHandle();

@@ -997,6 +997,11 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
     fs.writeFileSync(pendingFile, JSON.stringify([123, "  ", " ch_3 ", "ch_3"]));
     expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_3"]);
+    for (let i = 0; i < 70; i += 1) store.addPendingOwnerDmDelete("bot-del", `ch_cap_${i}`);
+    const capped = store.listPendingOwnerDmDeletes("bot-del");
+    expect(capped).toHaveLength(64);
+    expect(capped[0]).toBe("ch_cap_6");
+    expect(capped.at(-1)).toBe("ch_cap_69");
     store.wipeAgent("bot-del");
     expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
   });
