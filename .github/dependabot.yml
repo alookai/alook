@@ -108,7 +108,6 @@ updates:
       - "/src/desktop/src-tauri/gen/android/app"
       - "/src/desktop/src-tauri/plugins/file-save/android"
       - "/src/desktop/src-tauri/plugins/mobile-push/android"
-      - "/src/desktop/src-tauri/plugins/mobile-share-image/android"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

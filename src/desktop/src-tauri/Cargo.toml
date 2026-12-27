@@ -103,6 +103,5 @@ members = [
   "crates/alook-cli-shim",
   "plugins/file-save",
   "plugins/mobile-push",
-  "plugins/mobile-share-image",
 ]
 default-members = ["."]

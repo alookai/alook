@@ -1,6 +1,0 @@
-/.tauri
-/android/.tauri
-/android/build
-/ios/.build
-/ios/.swiftpm
-/ios/Package.resolved

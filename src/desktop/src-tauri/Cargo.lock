@@ -4160,16 +4160,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tauri-plugin-mobile-share-image"
-version = "0.1.0"
-dependencies = [
- "serde",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "tauri-plugin-notification"
 version = "2.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
