@@ -1,4 +1,4 @@
-import { WS_UPGRADE_AUTH_PROOF_HEADER, WS_UPGRADE_SESSION_HEADER } from "@alook/shared"
+import { WS_UPGRADE_AUTH_HEADER } from "@alook/shared/constants/community"
 import { describe, expect, it, vi } from "vitest"
 import { createWebWorkerHandler, type WebWorkerEnv } from "./worker-runtime"
 
@@ -20,13 +20,12 @@ describe("thin edge Worker runtime", () => {
   const runFetch = (url: string, env: WebWorkerEnv, init?: RequestInit) =>
     handler.fetch!(incomingRequest(url, init), env, {} as ExecutionContext)
 
-  it("strips X-Alook-Internal and WS upgrade auth headers before forwarding to BLOG_WORKER", async () => {
+  it("strips X-Alook-Internal and WS upgrade auth header before forwarding to BLOG_WORKER", async () => {
     let seenHeaders: Record<string, string | null> = {}
     const blogFetch = vi.fn(async (request: Request) => {
       seenHeaders = {
         internal: request.headers.get("X-Alook-Internal"),
-        wsSession: request.headers.get(WS_UPGRADE_SESSION_HEADER),
-        wsProof: request.headers.get(WS_UPGRADE_AUTH_PROOF_HEADER),
+        wsUpgradeAuth: request.headers.get(WS_UPGRADE_AUTH_HEADER),
       }
       return new Response("blog-ok", { status: 200 })
     })
@@ -37,15 +36,14 @@ describe("thin edge Worker runtime", () => {
       incomingRequest("https://alook.ai/blog/post", {
         headers: {
           "X-Alook-Internal": "1",
-          [WS_UPGRADE_SESSION_HEADER]: "forged-tok",
-          [WS_UPGRADE_AUTH_PROOF_HEADER]: "forged-proof",
+          [WS_UPGRADE_AUTH_HEADER]: "forged-tok.forged-sig",
         },
       }),
       env,
       {} as ExecutionContext,
     )
     expect(response.status).toBe(200)
-    expect(seenHeaders).toEqual({ internal: null, wsSession: null, wsProof: null })
+    expect(seenHeaders).toEqual({ internal: null, wsUpgradeAuth: null })
   })
 
   it("redirects non-local HTTP requests to HTTPS 301 while allowing localhost HTTP", async () => {

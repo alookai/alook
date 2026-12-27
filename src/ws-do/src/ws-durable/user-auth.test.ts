@@ -2,13 +2,12 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
   WS_EVENTS,
-  WS_UPGRADE_AUTH_PROOF_HEADER,
-  WS_UPGRADE_SESSION_HEADER,
+  WS_UPGRADE_AUTH_HEADER,
   decodeCommunityBrowserEventBatch,
   deriveCommunityDeliveryOperationId,
   prepareCommunityDeliveryEvents,
   signSdkWsTicket,
-  signWsUpgradeAuthProof,
+  signWsUpgradeAuth,
   utf8ByteLength,
 } from "@alook/shared"
 import { makeD1Error } from "@alook/shared/db/resilience-testing"
@@ -2437,24 +2436,20 @@ describe("current socket frame version admission", () => {
       sessionToken?: string
       contract?: string
       clientKind?: string
-      proofOverride?: string
+      headerOverride?: string
       secret?: string
     }) {
       const userId = opts.userId ?? "user-42"
       const sessionToken = opts.sessionToken ?? "valid-cookie-session-tok"
       const contract = opts.contract ?? String(BUSINESS_SCHEMA_VERSION)
-      const proof = opts.proofOverride
-        ?? (await signWsUpgradeAuthProof(
-          { userId, sessionToken, communityContract: contract },
-          opts.secret ?? INTERNAL_SECRET,
-        ))!
+      const headerValue = opts.headerOverride
+        ?? (await signWsUpgradeAuth(userId, contract, sessionToken, opts.secret ?? INTERNAL_SECRET))!
       const qs = new URLSearchParams({ userId, communityContract: contract })
       if (opts.clientKind) qs.set("clientKind", opts.clientKind)
       return new Request(`http://internal/ws?${qs.toString()}`, {
         headers: {
           Upgrade: "websocket",
-          [WS_UPGRADE_SESSION_HEADER]: sessionToken,
-          [WS_UPGRADE_AUTH_PROOF_HEADER]: proof,
+          [WS_UPGRADE_AUTH_HEADER]: headerValue,
         },
       })
     }
@@ -2506,7 +2501,7 @@ describe("current socket frame version admission", () => {
       getWebSockets.mockImplementation(() => liveSockets)
       acceptWebSocket.mockImplementation((ws: MockWebSocket) => { liveSockets.push(ws) })
 
-      const forged = await makeSignedUpgradeReq({ proofOverride: "forged-proof-value" })
+      const forged = await makeSignedUpgradeReq({ headerOverride: "valid-cookie-session-tok.forged-sig" })
       const wrongSecret = await makeSignedUpgradeReq({ secret: "wrong-secret" })
       for (const req of [forged, wrongSecret]) {
         const res = await durable.fetch(req)
@@ -2534,11 +2529,16 @@ describe("current socket frame version admission", () => {
       expect(liveSockets[0]!.close).not.toHaveBeenCalled()
       expect(readSentFrames(liveSockets[0]!)).toEqual([])
 
-      // 2. SDK ticket prefix smuggled into upgrade session header -> rejected before D1, falls back unauthenticated
-      mockGetValidSessionWithIdentity.mockClear()
-      expect((await durable.fetch(await makeSignedUpgradeReq({ sessionToken: "wst1.forged" }))).status).toBe(101)
+      // 2. Signed SDK ticket in upgrade auth header -> never invokes SDK auth path, falls back unauthenticated
+      mockGetValidSessionWithIdentity.mockResolvedValueOnce(null)
+      mockGetActiveSdkAccessCode.mockClear()
+      const sdkTicket = (await signSdkWsTicket(
+        { userId: "user-42", codeId: "code-1", canWrite: true },
+        INTERNAL_SECRET,
+      ))!
+      expect((await durable.fetch(await makeSignedUpgradeReq({ sessionToken: sdkTicket }))).status).toBe(101)
       expect(liveSockets[1]!.deserializeAttachment()).toMatchObject({ authenticated: false })
-      expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
+      expect(mockGetActiveSdkAccessCode).not.toHaveBeenCalled()
 
       // 3. Target userId mismatch -> falls back unauthenticated (never authenticates to victim DO)
       mockGetValidSessionWithIdentity.mockResolvedValueOnce({

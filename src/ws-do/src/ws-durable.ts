@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers"
 import {
-  WS_UPGRADE_AUTH_PROOF_HEADER,
-  WS_UPGRADE_SESSION_HEADER,
+  WS_UPGRADE_AUTH_HEADER,
   createLogger,
   TYPING_INDICATOR_THROTTLE_MS,
   type MachineTunnelResFrame,
@@ -15,11 +14,11 @@ import { createOwnedBotRuntimeState } from "./ws-durable/owned-bot-runtime"
 import {
   acceptUserWebSocket,
   handleUserAuthAlarm,
-  handleUserFetch,
   handleWebSocketClose,
   handleWebSocketError,
   handleWebSocketMessage,
 } from "./ws-durable/user-auth"
+import { handleUserFetch } from "./ws-durable/user-delivery"
 import { notifyUserDO } from "./ws-durable/presence-typing"
 import {
   acceptCommunityMachineWebSocket,
@@ -106,8 +105,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
         url.searchParams.get("userId") ?? undefined,
         request.headers.get("X-Alook-Client-Ip-Key") ?? undefined,
         {
-          sessionToken: request.headers.get(WS_UPGRADE_SESSION_HEADER) ?? undefined,
-          proof: request.headers.get(WS_UPGRADE_AUTH_PROOF_HEADER) ?? undefined,
+          upgradeAuth: request.headers.get(WS_UPGRADE_AUTH_HEADER) ?? undefined,
           communityContractRaw: url.searchParams.get("communityContract") ?? undefined,
           clientKind: url.searchParams.get("clientKind") ?? undefined,
         },

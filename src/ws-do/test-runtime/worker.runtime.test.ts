@@ -4,9 +4,8 @@ import { runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
 import {
   BUSINESS_SCHEMA_VERSION,
-  WS_UPGRADE_AUTH_PROOF_HEADER,
-  WS_UPGRADE_SESSION_HEADER,
-  signWsUpgradeAuthProof,
+  WS_UPGRADE_AUTH_HEADER,
+  signWsUpgradeAuth,
 } from "@alook/shared"
 import { describe, expect, it } from "vitest"
 import { resolveRateLimitShardName } from "../src/rate-limit-sharding"
@@ -297,17 +296,13 @@ describe("ws-do workerd runtime", () => {
 
     try {
       // 1. Valid 1-RTT upgrade -> receives auth.ok without sending any client frame, 0 DO alarms
-      const okProof = (await signWsUpgradeAuthProof(
-        { userId, sessionToken, communityContract: String(BUSINESS_SCHEMA_VERSION) },
-        secret,
-      ))!
+      const okAuth = (await signWsUpgradeAuth(userId, String(BUSINESS_SCHEMA_VERSION), sessionToken, secret))!
       const okRes = await stub.fetch(new Request(
         `https://worker.test/ws?userId=${userId}&communityContract=${BUSINESS_SCHEMA_VERSION}&clientKind=web`,
         {
           headers: {
             Upgrade: "websocket",
-            [WS_UPGRADE_SESSION_HEADER]: sessionToken,
-            [WS_UPGRADE_AUTH_PROOF_HEADER]: okProof,
+            [WS_UPGRADE_AUTH_HEADER]: okAuth,
           },
         },
       ))
@@ -321,28 +316,27 @@ describe("ws-do workerd runtime", () => {
         }, { once: true })
       })
       okWs.accept()
-      await expect(firstFrame).resolves.toEqual({
-        type: "auth.ok",
-        communityContract: BUSINESS_SCHEMA_VERSION,
-      })
-      await runInDurableObject(stub, async (_instance, state) => {
-        expect(await state.storage.getAlarm()).toBeNull()
-      })
-      okWs.close(1000, "done")
+      try {
+        await expect(firstFrame).resolves.toEqual({
+          type: "auth.ok",
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        })
+        await runInDurableObject(stub, async (_instance, state) => {
+          expect(await state.storage.getAlarm()).toBeNull()
+        })
+      } finally {
+        okWs.close(1000, "done")
+      }
 
       // 2. Stale contract on Upgrade -> falls back to post-101 auth so auth.error + 1008 deliver cleanly in workerd
       const staleContract = String(BUSINESS_SCHEMA_VERSION - 1)
-      const staleProof = (await signWsUpgradeAuthProof(
-        { userId, sessionToken, communityContract: staleContract },
-        secret,
-      ))!
+      const staleAuth = (await signWsUpgradeAuth(userId, staleContract, sessionToken, secret))!
       const staleRes = await stub.fetch(new Request(
         `https://worker.test/ws?userId=${userId}&communityContract=${staleContract}`,
         {
           headers: {
             Upgrade: "websocket",
-            [WS_UPGRADE_SESSION_HEADER]: sessionToken,
-            [WS_UPGRADE_AUTH_PROOF_HEADER]: staleProof,
+            [WS_UPGRADE_AUTH_HEADER]: staleAuth,
           },
         },
       ))
@@ -377,8 +371,10 @@ describe("ws-do workerd runtime", () => {
       })
 
       // 3. Invalid session on Upgrade -> falls back to post-101 auth, then closes 1008 Unauthorized cleanly in workerd
-      const badProof = (await signWsUpgradeAuthProof(
-        { userId, sessionToken: "nonexistent-session", communityContract: String(BUSINESS_SCHEMA_VERSION) },
+      const badAuth = (await signWsUpgradeAuth(
+        userId,
+        String(BUSINESS_SCHEMA_VERSION),
+        "nonexistent-session",
         secret,
       ))!
       const badRes = await stub.fetch(new Request(
@@ -386,8 +382,7 @@ describe("ws-do workerd runtime", () => {
         {
           headers: {
             Upgrade: "websocket",
-            [WS_UPGRADE_SESSION_HEADER]: "nonexistent-session",
-            [WS_UPGRADE_AUTH_PROOF_HEADER]: badProof,
+            [WS_UPGRADE_AUTH_HEADER]: badAuth,
           },
         },
       ))

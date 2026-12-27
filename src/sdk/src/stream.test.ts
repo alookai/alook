@@ -616,5 +616,46 @@ describe("createAlookStream", () => {
     expect(fetch4).toHaveBeenCalledTimes(2)
     expect(FakeSocket.instances.at(-1)!).not.toBe(ws4)
     ctrl4.close()
+
+    // 5. Transient >upgradeAuthFallbackMs cold start does NOT permanently latch upgradeAuthUnavailable
+    const fetch5 = vi.fn<typeof fetch>().mockResolvedValueOnce(tokenRes({ userId: "u1", token: "slow-fallback-tok" }))
+    const ctrl5 = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch5 }),
+      WebSocket: FakeSocket,
+      upgradeAuthFallbackMs: 100,
+      reconnectInitMs: 100,
+      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
+        rejectedSessionTag === null && !upgradeAuthUnavailable
+          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
+          : undefined
+      ),
+    })
+    ctrl5.start()
+    await flush()
+    const ws5a = FakeSocket.instances.at(-1)!
+    ws5a.emitOpen()
+    await vi.advanceTimersByTimeAsync(100)
+    await flush()
+    expect(fetch5).toHaveBeenCalledTimes(1)
+    expect(fetch5.mock.calls[0]?.[0]).toBe("https://alook.test/api/ws/token")
+    expect(ws5a.sent.map((s) => JSON.parse(s))).toEqual([
+      { type: "auth", token: "slow-fallback-tok", communityContract: COMMUNITY_CONTRACT_VERSION },
+    ])
+    ws5a.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    expect(ctrl5.isAuthenticated()).toBe(true)
+
+    // Subsequent reconnect must re-attempt 1-RTT upgrade with 0 /api/ws/token calls
+    ws5a.emitClose(1006, "network blip")
+    await vi.advanceTimersByTimeAsync(200)
+    await flush()
+    const ws5b = FakeSocket.instances.at(-1)!
+    expect(ws5b).not.toBe(ws5a)
+    expect(fetch5).toHaveBeenCalledTimes(1)
+    ws5b.emitOpen()
+    expect(ws5b.sent).toEqual([])
+    ws5b.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    expect(ctrl5.isAuthenticated()).toBe(true)
+    ctrl5.close()
   })
 })

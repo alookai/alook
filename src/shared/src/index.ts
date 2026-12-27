@@ -12,15 +12,12 @@ export { relocateMp4MoovToFront, type Mp4FaststartResult } from "./community/mp4
 export { assertNever } from "./lib/assert-never";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export {
-  WS_CONTRACT_PARAM_RE,
-  WS_UPGRADE_AUTH_PROOF_HEADER,
-  WS_UPGRADE_SESSION_HEADER,
+  WS_UPGRADE_AUTH_HEADER,
   WS_USER_ID_RE,
   guardInternalWorkerHttpRequest,
   isJsonContentType,
-  signWsUpgradeAuthProof,
-  verifyWsUpgradeAuthProof,
-  type WsUpgradeAuthProofInput,
+  signWsUpgradeAuth,
+  verifyWsUpgradeAuth,
 } from "./lib/internal-worker-http";
 export {
   DESKTOP_ACTIVE_TTL_MS,

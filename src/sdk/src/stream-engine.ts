@@ -198,6 +198,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     cfg.resolveInactivePhase?.() ?? (isOffline() ? "offline" : isPaused() ? "suspended" : "reconnecting")
   )
   const owns = (ws: AlookStreamSocketLike, gen: number) => ws === socket && gen === connectionGeneration && isActive()
+  const isGenStale = (gen: number) => gen !== connectionGeneration || isOffline() || !isActive()
   const ownsAuth = (ws: AlookStreamSocketLike, gen: number) => (
     owns(ws, gen) && authenticatedGeneration === gen && ws.readyState === wsOpenCode
   )
@@ -227,12 +228,16 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     clearT("token")
   }
 
+  const clearUpgradeFallback = (gen?: number) => {
+    clearT("upgradeFallback")
+    if (gen === undefined || pendingToken?.generation === gen) abortPendingToken()
+  }
+
   const stopPending = () => {
     clearValidation()
     stopHeartbeat()
     clearT("reconnect")
-    clearT("upgradeFallback")
-    abortPendingToken()
+    clearUpgradeFallback()
   }
 
   const invalidateGeneration = () => {
@@ -254,8 +259,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     clearValidation()
     stopHeartbeat()
     clearT("connect")
-    clearT("upgradeFallback")
-    if (pendingToken?.generation === connectionGeneration) abortPendingToken()
+    clearUpgradeFallback(connectionGeneration)
     cfg.onSocketClosed?.()
     if (disconnected) disconnectedAt ??= Date.now()
     if (ws) {
@@ -382,12 +386,9 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       return null
     }
     authenticatedGeneration = gen
-    clearT("upgradeFallback")
-    if (pendingToken?.generation === gen) abortPendingToken()
-    if (authSessionTag) {
-      if (rejectedSessionTag === authSessionTag) rejectedSessionTag = null
-      upgradeAuthUnavailable = false
-    }
+    clearUpgradeFallback(gen)
+    upgradeAuthUnavailable = false
+    if (authSessionTag && rejectedSessionTag === authSessionTag) rejectedSessionTag = null
     cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "ok" })
     clearT("connect")
     const isReconnect = hasAuthenticatedBefore
@@ -440,28 +441,18 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
 
     ws.onopen = () => {
       if (!owns(ws, gen)) return
-      if (isOffline()) {
-        ws.close()
-        return
-      }
-      if (creds.token) {
-        sendAuthFrame(creds.token)
-        return
-      }
+      if (isOffline()) return ws.close()
+      if (creds.token) return sendAuthFrame(creds.token)
       clearT("upgradeFallback")
       timers.upgradeFallback = setTimeout(() => {
         timers.upgradeFallback = null
         if (!owns(ws, gen) || authenticatedGeneration === gen || isOffline()) return
         upgradeAuthUnavailable = true
-        void fetchWsCredentials(
-          gen,
-          () => gen !== connectionGeneration || isOffline() || !isActive(),
-          (token) => {
-            if (!owns(ws, gen) || authenticatedGeneration === gen || ws.readyState !== wsOpenCode) return
-            activeSessionTag = undefined
-            sendAuthFrame(token)
-          },
-        )
+        void fetchWsCredentials(gen, (token) => {
+          if (!owns(ws, gen) || authenticatedGeneration === gen || ws.readyState !== wsOpenCode) return
+          activeSessionTag = undefined
+          sendAuthFrame(token)
+        })
       }, num("upgradeAuthFallbackMs"))
     }
 
@@ -539,8 +530,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       detachSocket(ws)
       stopHeartbeat()
       clearT("connect")
-      clearT("upgradeFallback")
-      if (pendingToken?.generation === gen) abortPendingToken()
+      clearUpgradeFallback(gen)
 
       if (wasAuthenticated) {
         authenticatedGeneration = null
@@ -575,12 +565,12 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     }
   }
 
-  const openSocket = (gen: number, creds: StreamEngineCredentials, isStale: () => boolean) => {
-    if (isStale()) return
+  const openSocket = (gen: number, creds: StreamEngineCredentials) => {
+    if (isGenStale(gen)) return
     let ws: AlookStreamSocketLike
     try {
       retireSocket(true)
-      if (isStale()) return
+      if (isGenStale(gen)) return
       const Ctor = resolveWsCtor(cfg.WebSocket)
       wsOpenCode = Ctor.OPEN ?? 1
       wsConnectingCode = Ctor.CONNECTING ?? 0
@@ -604,29 +594,30 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     attachSocketHandlers(ws, gen, creds, cfg.getCommunityContract?.() ?? COMMUNITY_CONTRACT_VERSION)
   }
 
-  const fetchWsCredentials = async (
-    gen: number,
-    isStale: () => boolean,
-    deliverToOpenSocket?: (token: string) => void,
-  ) => {
+  const fetchWsCredentials = async (gen: number, deliverToOpenSocket?: (token: string) => void) => {
     const controller = new AbortController()
     const attempt = { controller, generation: gen }
     pendingToken = attempt
     let timedOut = false
+    const failTokenFetch = (outcome: "error" | "timeout", errorCode: string, retry = true) => {
+      cfg.onConnectAttemptFinish?.({ generation: gen, outcome, errorCode })
+      if (!retry) return
+      if (deliverToOpenSocket) retireSocket(true)
+      scheduleReconnect(gen)
+    }
+
     timers.token = setTimeout(() => {
       if (pendingToken !== attempt) return
       timedOut = true
       pendingToken = null
       timers.token = null
       controller.abort()
-      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "token_timeout" })
-      if (deliverToOpenSocket) retireSocket(true)
-      scheduleReconnect(gen)
+      failTokenFetch("timeout", "token_timeout")
     }, num("tokenTimeoutMs"))
 
     const refresh = !deliverToOpenSocket && Boolean(rejectedSessionTag) && !refreshUsed
     if (refresh) refreshUsed = true
-    const stale = () => pendingToken !== attempt || isStale()
+    const stale = () => pendingToken !== attempt || isGenStale(gen)
 
     try {
       const res = await cfg.transport.fetchRaw("/api/ws/token", {
@@ -636,35 +627,26 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       if (stale()) return
       if (!res.ok) {
         cfg.onError?.(new Error(`WS token HTTP ${res.status}`), { phase: "token", status: res.status })
-        cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "error", errorCode: `http_${res.status}` })
-        if (stopOnCredError() && (res.status === 401 || res.status === 403)) {
-          stopCredentialRetry({ fromHttp: true, status: res.status })
-        } else {
-          if (deliverToOpenSocket) retireSocket(true)
-          scheduleReconnect(gen)
-        }
+        const stop = stopOnCredError() && (res.status === 401 || res.status === 403)
+        failTokenFetch("error", `http_${res.status}`, !stop)
+        if (stop) stopCredentialRetry({ fromHttp: true, status: res.status })
         return
       }
       const body = await res.json() as StreamEngineCredentials
       if (stale()) return
       if (cfg.acceptCredentials && !cfg.acceptCredentials(body)) {
-        cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "error", errorCode: "viewer_mismatch" })
+        failTokenFetch("error", "viewer_mismatch", false)
         stopCredentialRetry({ reason: "viewer_mismatch" })
         return
       }
       clearT("token")
       pendingToken = null
-      if (deliverToOpenSocket) {
-        deliverToOpenSocket(body.token)
-        return
-      }
-      openSocket(gen, body, isStale)
+      if (deliverToOpenSocket) deliverToOpenSocket(body.token)
+      else openSocket(gen, body)
     } catch (err) {
       if (stale() || controller.signal.aborted || timedOut) return
       cfg.onError?.(err, { phase: "token" })
-      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "error", errorCode: "token_fetch_failed" })
-      if (deliverToOpenSocket) retireSocket(true)
-      scheduleReconnect(gen)
+      failTokenFetch("error", "token_fetch_failed")
     } finally {
       if (pendingToken === attempt) {
         clearT("token")
@@ -690,13 +672,9 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     cfg.onConnectAttemptStart?.({ generation: gen, isReconnect: hasAuthenticatedBefore })
     clearT("reconnect")
 
-    const isStale = () => gen !== connectionGeneration || isOffline() || !isActive()
     const fast = cfg.resolveCredentials?.({ hasAuthenticatedBefore, rejectedSessionTag, upgradeAuthUnavailable })
-    if (fast) {
-      openSocket(gen, fast, isStale)
-      return
-    }
-    void fetchWsCredentials(gen, isStale)
+    if (fast) openSocket(gen, fast)
+    else void fetchWsCredentials(gen)
   }
 
   const resetCredentials = (options?: { stopped?: boolean; keepRejected?: boolean }) => {

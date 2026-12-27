@@ -1,76 +1,48 @@
+import { WS_UPGRADE_AUTH_HEADER } from "../constants/community"
 import { fromBase64Url, toBase64Url } from "./base64url"
+
+export { WS_UPGRADE_AUTH_HEADER }
+export const WS_USER_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 const JSON_MEDIA_TYPE = "application/json"
 const WS_UPGRADE_AUTH_DOMAIN = "ws-upgrade-auth:v1:"
 const HMAC_ALG = { name: "HMAC", hash: "SHA-256" } as const
 const encoder = new TextEncoder()
 
-export const WS_UPGRADE_SESSION_HEADER = "X-Alook-Ws-Session-Token"
-export const WS_UPGRADE_AUTH_PROOF_HEADER = "X-Alook-Ws-Auth-Proof"
-export const WS_USER_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
-export const WS_CONTRACT_PARAM_RE = /^\d{1,6}$/
-
-export interface WsUpgradeAuthProofInput {
-  readonly userId: string
-  readonly sessionToken: string
-  readonly communityContract: string
+function importWsUpgradeKey(secret: string) {
+  return crypto.subtle.importKey(
+    "raw", encoder.encode(`${WS_UPGRADE_AUTH_DOMAIN}${secret}`), HMAC_ALG, false, ["sign", "verify"],
+  )
 }
 
-type HmacCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
-
-let cachedWsUpgradeSecret: string | undefined
-let cachedWsUpgradeKey: HmacCryptoKey | undefined
-
-async function getWsUpgradeHmacKey(secret: string): Promise<HmacCryptoKey> {
-  if (cachedWsUpgradeSecret === secret && cachedWsUpgradeKey) return cachedWsUpgradeKey
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), HMAC_ALG, false, ["sign", "verify"])
-  cachedWsUpgradeSecret = secret
-  cachedWsUpgradeKey = key
-  return key
+function wsUpgradePayload(userId: string, contract: string, token: string): Uint8Array<ArrayBuffer> | null {
+  if (!userId || !contract || !token) return null
+  if (userId.includes("\0") || contract.includes("\0") || token.includes("\0")) return null
+  return encoder.encode(`${userId}\0${contract}\0${token}`)
 }
 
-function buildWsUpgradeAuthPayload(input: WsUpgradeAuthProofInput): Uint8Array<ArrayBuffer> | null {
-  if (
-    !input.userId
-    || !input.sessionToken
-    || !input.communityContract
-    || input.userId.includes("\0")
-    || input.sessionToken.includes("\0")
-    || input.communityContract.includes("\0")
-  ) {
-    return null
-  }
-  return encoder.encode(`${WS_UPGRADE_AUTH_DOMAIN}${input.userId}\0${input.communityContract}\0${input.sessionToken}`)
-}
-
-export async function signWsUpgradeAuthProof(
-  input: WsUpgradeAuthProofInput,
-  secret: string | undefined,
+export async function signWsUpgradeAuth(
+  userId: string, contract: string, token: string, secret: string | undefined,
 ): Promise<string | null> {
-  const trimmedSecret = secret?.trim()
-  const payload = buildWsUpgradeAuthPayload(input)
-  if (!trimmedSecret || !payload) return null
-  const key = await getWsUpgradeHmacKey(trimmedSecret)
-  const sig = await crypto.subtle.sign(HMAC_ALG, key, payload)
-  return toBase64Url(new Uint8Array(sig))
+  const keySecret = secret?.trim()
+  const payload = keySecret ? wsUpgradePayload(userId, contract, token) : null
+  if (!keySecret || !payload) return null
+  const sig = await crypto.subtle.sign(HMAC_ALG, await importWsUpgradeKey(keySecret), payload)
+  return `${token}.${toBase64Url(new Uint8Array(sig))}`
 }
 
-export async function verifyWsUpgradeAuthProof(
-  proof: string | null | undefined,
-  input: WsUpgradeAuthProofInput,
-  secret: string | undefined,
-): Promise<boolean> {
-  const trimmedSecret = secret?.trim()
-  const payload = buildWsUpgradeAuthPayload(input)
-  if (!trimmedSecret || !payload || !proof) return false
-  const sigBytes = fromBase64Url(proof)
-  if (!sigBytes || sigBytes.byteLength !== 32) return false
-  try {
-    const key = await getWsUpgradeHmacKey(trimmedSecret)
-    return await crypto.subtle.verify(HMAC_ALG, key, sigBytes, payload)
-  } catch {
-    return false
-  }
+export async function verifyWsUpgradeAuth(
+  header: string | null | undefined, userId: string, contract: string, secret: string | undefined,
+): Promise<string | null> {
+  const keySecret = secret?.trim()
+  const dot = header ? header.lastIndexOf(".") : -1
+  if (!keySecret || !header || dot < 1) return null
+  const token = header.slice(0, dot)
+  const payload = wsUpgradePayload(userId, contract, token)
+  const sig = payload ? fromBase64Url(header.slice(dot + 1)) : null
+  if (!payload || !sig || sig.byteLength !== 32) return null
+  const ok = await crypto.subtle.verify(HMAC_ALG, await importWsUpgradeKey(keySecret), sig, payload)
+  return ok ? token : null
 }
 
 async function timingSafeEqualStrings(left: string, right: string): Promise<boolean> {

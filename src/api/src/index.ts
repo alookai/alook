@@ -1,10 +1,9 @@
 import { Buffer } from "node:buffer"
 import {
-  WS_CONTRACT_PARAM_RE,
-  WS_UPGRADE_AUTH_PROOF_HEADER,
-  WS_UPGRADE_SESSION_HEADER,
+  BUSINESS_SCHEMA_VERSION,
+  WS_UPGRADE_AUTH_HEADER,
   WS_USER_ID_RE,
-  signWsUpgradeAuthProof,
+  signWsUpgradeAuth,
 } from "@alook/shared"
 import {
   ALOOK_PUBLIC_FAVICON_ICO_BASE64,
@@ -207,8 +206,7 @@ const worker: ExportedHandler<ApiEnv> = {
     const sanitized = new Request(request, signal ? { signal } : undefined)
     sanitized.headers.delete("X-Alook-Internal")
     sanitized.headers.delete("X-Alook-Client-Ip-Key")
-    sanitized.headers.delete(WS_UPGRADE_SESSION_HEADER)
-    sanitized.headers.delete(WS_UPGRADE_AUTH_PROOF_HEADER)
+    sanitized.headers.delete(WS_UPGRADE_AUTH_HEADER)
 
     const url = new URL(sanitized.url)
     const previewUrl = resolveHtmlPreviewRequestUrl(sanitized, url)
@@ -255,23 +253,17 @@ const worker: ExportedHandler<ApiEnv> = {
           && !sanitized.headers.has("Authorization")
           && targetUserId
           && WS_USER_ID_RE.test(targetUserId)
-          && contractParam
-          && WS_CONTRACT_PARAM_RE.test(contractParam)
+          && contractParam === String(BUSINESS_SCHEMA_VERSION)
+          && sanitized.headers.get("Sec-Fetch-Site") !== "cross-site"
           && isCookieHumanSameOrigin(sanitized)
           && env.BETTER_AUTH_SECRET
           && env.ALOOK_INTERNAL_TOKEN
         ) {
           const sessionToken = await resolveSignedSessionTokenFromCookie(sanitized, env.BETTER_AUTH_SECRET)
-          if (sessionToken) {
-            const proof = await signWsUpgradeAuthProof(
-              { userId: targetUserId, sessionToken, communityContract: contractParam },
-              env.ALOOK_INTERNAL_TOKEN,
-            )
-            if (proof) {
-              sanitized.headers.set(WS_UPGRADE_SESSION_HEADER, sessionToken)
-              sanitized.headers.set(WS_UPGRADE_AUTH_PROOF_HEADER, proof)
-            }
-          }
+          const upgradeAuth = sessionToken
+            ? await signWsUpgradeAuth(targetUserId, contractParam, sessionToken, env.ALOOK_INTERNAL_TOKEN)
+            : null
+          if (upgradeAuth) sanitized.headers.set(WS_UPGRADE_AUTH_HEADER, upgradeAuth)
         }
       }
       try {

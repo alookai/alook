@@ -1,4 +1,4 @@
-import { MEDIA_EDGE_PATH_PREFIX } from "@alook/shared/constants/community"
+import { MEDIA_EDGE_PATH_PREFIX, WS_UPGRADE_AUTH_HEADER } from "@alook/shared/constants/community"
 import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
 import { isCommunityApplicationPath } from "./community/navigation/application-route"
 import { handleMediaEdgeRequest } from "./media-edge"
@@ -189,8 +189,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       const headers = new Headers(request.headers)
       headers.delete("X-Alook-Internal")
       headers.delete("X-Alook-Client-Ip-Key")
-      headers.delete("X-Alook-Ws-Session-Token")
-      headers.delete("X-Alook-Ws-Auth-Proof")
+      headers.delete(WS_UPGRADE_AUTH_HEADER)
       const sanitized = new Request(request, { headers })
       const url = new URL(sanitized.url)
       const hostname = url.hostname.toLowerCase()

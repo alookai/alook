@@ -30,7 +30,6 @@ import {
   WS_TOKEN_TIMEOUT_MS,
 } from "./use-user-ws-helpers"
 
-const useLocalServices = isLocalServiceEnvironment()
 const COOKIE_UPGRADE_SESSION_TAG = "__cookie_upgrade__"
 
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
@@ -65,9 +64,10 @@ function createUserWsController(
   onMessageRef: { current: UserWsMessageHandler },
   initialOptions: UseUserWsOptions | undefined,
 ) {
+  const useLocalServices = isLocalServiceEnvironment()
   let viewerUserId = initialViewerUserId
   let previousViewerUserId = initialViewerUserId
-  let wsPort = resolveLocalDefaultWsPort()
+  let wsPort = resolveLocalDefaultWsPort(useLocalServices)
   let refetchUsed = false
   let currentOptions = initialOptions
   const telemetry = createWsConnectTelemetry()
@@ -280,7 +280,7 @@ function createUserWsController(
     if (previousViewerUserId !== nextViewerUserId) {
       previousViewerUserId = nextViewerUserId
       refetchUsed = false
-      wsPort = resolveLocalDefaultWsPort()
+      wsPort = resolveLocalDefaultWsPort(useLocalServices)
       suspendedAt = null
       stream.resetAccount()
     }

@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
-  WS_UPGRADE_AUTH_PROOF_HEADER,
-  WS_UPGRADE_SESSION_HEADER,
+  WS_UPGRADE_AUTH_HEADER,
   guardInternalWorkerHttpRequest,
   isJsonContentType,
-  signWsUpgradeAuthProof,
-  verifyWsUpgradeAuthProof,
+  signWsUpgradeAuth,
+  verifyWsUpgradeAuth,
 } from "./internal-worker-http"
 
 describe("isJsonContentType", () => {
@@ -100,31 +99,31 @@ describe("guardInternalWorkerHttpRequest", () => {
   })
 })
 
-describe("WS upgrade auth proof", () => {
-  const input = { userId: "user_1", sessionToken: "sess_tok_abc", communityContract: "17" }
+describe("WS upgrade auth header", () => {
+  it("signs and verifies a bound <sessionToken>.<hmac> header and rejects tampered or empty inputs", async () => {
+    expect(WS_UPGRADE_AUTH_HEADER).toBe("X-Alook-Ws-Upgrade-Auth")
 
-  it("signs and verifies a bound proof and rejects tampered fields, wrong secret, or empty inputs", async () => {
-    expect(WS_UPGRADE_SESSION_HEADER).toBe("X-Alook-Ws-Session-Token")
-    expect(WS_UPGRADE_AUTH_PROOF_HEADER).toBe("X-Alook-Ws-Auth-Proof")
+    const header = await signWsUpgradeAuth("user_1", "17", "sess_tok_abc", "internal-secret")
+    expect(header).toMatch(/^sess_tok_abc\.[A-Za-z0-9_-]{43}$/)
+    expect(await verifyWsUpgradeAuth(header, "user_1", "17", "internal-secret")).toBe("sess_tok_abc")
 
-    const proof = await signWsUpgradeAuthProof(input, "internal-secret")
-    expect(proof).toBeTruthy()
-    expect(await verifyWsUpgradeAuthProof(proof, input, "internal-secret")).toBe(true)
+    expect(await verifyWsUpgradeAuth(header, "user_2", "17", "internal-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth(header, "user_1", "18", "internal-secret")).toBeNull()
+    const sig = header!.split(".")[1]
+    expect(await verifyWsUpgradeAuth(`other_tok.${sig}`, "user_1", "17", "internal-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth(header, "user_1", "17", "wrong-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth("no-dot", "user_1", "17", "internal-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth(".onlysig", "user_1", "17", "internal-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth("tok.not-32-bytes", "user_1", "17", "internal-secret")).toBeNull()
+    const zeroSig = "A".repeat(43)
+    expect(await verifyWsUpgradeAuth(`tok\u0000x.${zeroSig}`, "user_1", "17", "internal-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth(null, "user_1", "17", "internal-secret")).toBeNull()
+    expect(await verifyWsUpgradeAuth(header, "user_1", "17", "")).toBeNull()
+    expect(await verifyWsUpgradeAuth(header, "user_1", "17", undefined)).toBeNull()
 
-    expect(await verifyWsUpgradeAuthProof(proof, { ...input, userId: "user_2" }, "internal-secret")).toBe(false)
-    expect(
-      await verifyWsUpgradeAuthProof(proof, { ...input, sessionToken: "other_tok" }, "internal-secret"),
-    ).toBe(false)
-    expect(await verifyWsUpgradeAuthProof(proof, { ...input, communityContract: "18" }, "internal-secret")).toBe(false)
-    expect(await verifyWsUpgradeAuthProof(proof, input, "wrong-secret")).toBe(false)
-    expect(await verifyWsUpgradeAuthProof("not-a-valid-proof", input, "internal-secret")).toBe(false)
-    expect(await verifyWsUpgradeAuthProof(null, input, "internal-secret")).toBe(false)
-    expect(await verifyWsUpgradeAuthProof(proof, input, "")).toBe(false)
-    expect(await verifyWsUpgradeAuthProof(proof, input, undefined)).toBe(false)
-
-    expect(await signWsUpgradeAuthProof(input, "")).toBeNull()
-    expect(await signWsUpgradeAuthProof(input, undefined)).toBeNull()
-    expect(await signWsUpgradeAuthProof({ ...input, userId: "" }, "internal-secret")).toBeNull()
-    expect(await signWsUpgradeAuthProof({ ...input, userId: "u\u00001" }, "internal-secret")).toBeNull()
+    expect(await signWsUpgradeAuth("user_1", "17", "sess_tok_abc", "")).toBeNull()
+    expect(await signWsUpgradeAuth("user_1", "17", "sess_tok_abc", undefined)).toBeNull()
+    expect(await signWsUpgradeAuth("", "17", "sess_tok_abc", "internal-secret")).toBeNull()
+    expect(await signWsUpgradeAuth("u\u00001", "17", "sess_tok_abc", "internal-secret")).toBeNull()
   })
 })
