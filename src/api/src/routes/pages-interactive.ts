@@ -38,10 +38,21 @@ function conflictJson(pageId: string, latest: Awaited<ReturnType<typeof queries.
   }, 409)
 }
 
-async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: DocAccessActor) {
+async function resolveInteractivePage(
+  c: Context<AppEnv>,
+  db: Database,
+  actor: DocAccessActor,
+  fallbackDb?: Database,
+) {
   const src = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
   if (!src.success) return { error: json({ error: "Invalid Page source" }, 400) }
-  const access = await resolvePageInteractiveAccess(db, c.req.param("id")!, actor, src.data.sourceMessageId)
+  const access = await resolvePageInteractiveAccess(
+    db,
+    c.req.param("id")!,
+    actor,
+    src.data.sourceMessageId,
+    fallbackDb,
+  )
   return access ? { access, sourceMessageId: src.data.sourceMessageId } : { error: json({ error: "Page not found" }, 404) }
 }
 
@@ -64,7 +75,8 @@ function fanOutPageStateToBrowsers(c: Context<AppEnv>, db: Database, page: { id:
 export const pagesInteractiveRoutes = new Hono<AppEnv>()
   .get("/:id/state", requireCommunityActor(), async (c) => {
     const db = getDb(c.env.DB)
-    const res = await resolveInteractivePage(c, db, c.get("actor")!)
+    const primaryDb = getPrimaryDb(c.env.DB)
+    const res = await resolveInteractivePage(c, db, c.get("actor")!, primaryDb)
     if ("error" in res) return res.error
     const { page, canWrite } = res.access
     const row = await queries.communityPage.getPageState(db, page.id)

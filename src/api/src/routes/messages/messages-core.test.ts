@@ -85,6 +85,7 @@ const q = vi.hoisted(() => ({
   communityPage: {
     listByMessageIds: vi.fn(),
     getHouseholdResource: vi.fn(),
+    canBotPublishPageToChannel: vi.fn(async () => true),
     pageBindingStatement: vi.fn(),
   },
   communityThread: {
@@ -575,5 +576,31 @@ describe("community/messages core, channel messages, batch, and forward routes",
     expect(JSON.parse(prepared.embeds)).toEqual([{
       kind: "alook_page", id: "page_dash_embed", type: "dashboard", title: "Revenue Pulse", excerpt: "MRR: $12.5K ▲+25.0%",
     }])
+  })
+
+  it("blocks outward bot Page publication with 403 when targetChannelId fails DM/private or cross-bot policy", async () => {
+    q.communityPage.getHouseholdResource.mockResolvedValueOnce({
+      id: "page_priv_dm",
+      botId: "bot_private",
+      type: "docs",
+      title: "Private DM Doc",
+    })
+    q.communityPage.canBotPublishPageToChannel.mockResolvedValueOnce(false)
+    const prepared = await preparePagePublication(
+      {} as never,
+      "bot_public",
+      "page_priv_dm",
+      undefined,
+      "ch_public",
+    )
+    expect(prepared).toEqual({
+      ok: false,
+      status: 403,
+      error: "Private or DM pages cannot be published to external channels",
+    })
+    expect(q.communityPage.canBotPublishPageToChannel).toHaveBeenCalledWith(
+      expect.anything(),
+      { pageId: "page_priv_dm", botId: "bot_public", targetChannelId: "ch_public" },
+    )
   })
 })

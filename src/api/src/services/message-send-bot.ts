@@ -476,7 +476,13 @@ export async function handleBotSend(
   const effectiveContent = preparedQuestion ? preparedQuestion.content : body.content.text
 
   if (body.page) {
-    const prepared = await preparePagePublication(db, botUserId, body.page.id, env)
+    const prepared = await preparePagePublication(
+      db,
+      botUserId,
+      body.page.id,
+      env,
+      target.channelId,
+    )
     if (!prepared.ok) return Response.json({ error: prepared.error }, { status: prepared.status })
     pagePublication = prepared
   }

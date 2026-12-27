@@ -1382,5 +1382,97 @@ describe("WebSocketDurableObject", () => {
       await flushAsyncWork()
       expect((durable as unknown as { typingDedup: Map<string, unknown> }).typingDedup.size).toBeLessThanOrEqual(200)
     })
+
+    it("evicts focusedChannelIds and unsubscribes room:channel on permission denial, role demotion, and server owner transfer", async () => {
+      const scenarios = [
+        {
+          label: "permission=none",
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-denied",
+            userId: "u-revoked",
+            permission: "none",
+          },
+          readableAfter: [] as Array<{ id: string; serverId: string | null; parentChannelId: string | null }>,
+          expectEvicted: true,
+        },
+        {
+          label: "permission cleared -> D1 denies",
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-denied",
+            userId: "u-revoked",
+            permission: null,
+          },
+          readableAfter: [] as Array<{ id: string; serverId: string | null; parentChannelId: string | null }>,
+          expectEvicted: true,
+        },
+        {
+          label: "permission change for other user -> ignored",
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-denied",
+            userId: "u-someone-else",
+            permission: "none",
+          },
+          readableAfter: [] as Array<{ id: string; serverId: string | null; parentChannelId: string | null }>,
+          expectEvicted: false,
+        },
+        {
+          label: "member.update role demotion -> D1 denies",
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:member.update",
+            serverId: "srv-1",
+            userId: "u-revoked",
+            changes: { role: "member" },
+          },
+          readableAfter: [] as Array<{ id: string; serverId: string | null; parentChannelId: string | null }>,
+          expectEvicted: true,
+        },
+        {
+          label: "server.update ownerId transfer -> D1 denies",
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:server.update",
+            serverId: "srv-1",
+            changes: { ownerId: "u-new-owner" },
+          },
+          readableAfter: [] as Array<{ id: string; serverId: string | null; parentChannelId: string | null }>,
+          expectEvicted: true,
+        },
+      ] as const
+
+      for (const scenario of scenarios) {
+        mockStubFetch.mockClear()
+        const { context } = createPresenceDomain()
+        const ws = createAuthUserSocket("u-revoked", {
+          sessionId: "sess-rev",
+          focusedServerId: "srv-1",
+          focusedChannelIds: ["ch-denied"],
+        })
+        ;(context.ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+        mockListReadableChannelsForUser.mockResolvedValueOnce(scenario.readableAfter)
+
+        await evictRevokedFocusForControlEvents(context, "u-revoked", [scenario.event as any])
+
+        const attachment = ws.deserializeAttachment() as { focusedChannelIds?: string[] }
+        const unsubBodies = (await readStubFetchBodies<{ userId?: string; active?: boolean }>("/room/focus"))
+          .filter((body) => body.userId === "u-revoked" && body.active === false)
+        if (scenario.expectEvicted) {
+          expect(attachment.focusedChannelIds, scenario.label).toEqual([])
+          expect(unsubBodies.length, scenario.label).toBeGreaterThanOrEqual(1)
+        } else {
+          expect(attachment.focusedChannelIds, scenario.label).toEqual(["ch-denied"])
+          expect(unsubBodies, scenario.label).toHaveLength(0)
+        }
+      }
+    })
   })
 })

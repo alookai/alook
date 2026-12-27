@@ -678,10 +678,27 @@ export async function preparePagePublication(
   botId: string,
   pageId: string,
   env?: DocStorageEnv,
+  targetChannelId?: string,
 ) {
   const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
   if (!page) return { ok: false as const, status: 404, error: "Page not found" }
-  const docMeta = isDocBackedPageType(page.type) && env ? await headDocMetadataFromR2(env, page.id) : null
+  if (targetChannelId !== undefined) {
+    const allowed = await queries.communityPage.canBotPublishPageToChannel(db, {
+      pageId: page.id,
+      botId,
+      targetChannelId,
+    })
+    if (!allowed) {
+      return {
+        ok: false as const,
+        status: 403,
+        error: queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR,
+      }
+    }
+  }
+  const docMeta = isDocBackedPageType(page.type) && env
+    ? await headDocMetadataFromR2(env, page.id)
+    : null
   const embed = {
     kind: "alook_page" as const,
     id: page.id,
@@ -693,7 +710,12 @@ export async function preparePagePublication(
     ok: true as const,
     embeds: JSON.stringify([embed]),
     statements: (messageId: string) => [
-      queries.communityPage.pageBindingStatement(db, { id: page.id, messageId, authorId: botId }),
+      queries.communityPage.pageBindingStatement(db, {
+        id: page.id,
+        messageId,
+        authorId: botId,
+        ...(targetChannelId !== undefined ? { botPublishTargetChannelId: targetChannelId } : {}),
+      }),
     ],
   }
 }
