@@ -2,10 +2,13 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
   WS_EVENTS,
+  WS_UPGRADE_AUTH_PROOF_HEADER,
+  WS_UPGRADE_SESSION_HEADER,
   decodeCommunityBrowserEventBatch,
   deriveCommunityDeliveryOperationId,
   prepareCommunityDeliveryEvents,
   signSdkWsTicket,
+  signWsUpgradeAuthProof,
   utf8ByteLength,
 } from "@alook/shared"
 import { makeD1Error } from "@alook/shared/db/resilience-testing"
@@ -2423,6 +2426,148 @@ describe("current socket frame version admission", () => {
       await durable.webSocketClose(idleDesktop as unknown as WebSocket, 1000, "closed", true)
       const stillActiveRes = await durable.fetch(new Request("http://internal/check-desktop-active?userId=user-42"))
       await expect(stillActiveRes.json()).resolves.toEqual({ active: true })
+    })
+  })
+
+  describe("1-RTT cookie upgrade authentication", () => {
+    const INTERNAL_SECRET = "ws-upgrade-internal-secret"
+
+    async function makeSignedUpgradeReq(opts: {
+      userId?: string
+      sessionToken?: string
+      contract?: string
+      clientKind?: string
+      proofOverride?: string
+      secret?: string
+    }) {
+      const userId = opts.userId ?? "user-42"
+      const sessionToken = opts.sessionToken ?? "valid-cookie-session-tok"
+      const contract = opts.contract ?? String(BUSINESS_SCHEMA_VERSION)
+      const proof = opts.proofOverride
+        ?? (await signWsUpgradeAuthProof(
+          { userId, sessionToken, communityContract: contract },
+          opts.secret ?? INTERNAL_SECRET,
+        ))!
+      const qs = new URLSearchParams({ userId, communityContract: contract })
+      if (opts.clientKind) qs.set("clientKind", opts.clientKind)
+      return new Request(`http://internal/ws?${qs.toString()}`, {
+        headers: {
+          Upgrade: "websocket",
+          [WS_UPGRADE_SESSION_HEADER]: sessionToken,
+          [WS_UPGRADE_AUTH_PROOF_HEADER]: proof,
+        },
+      })
+    }
+
+    it("authenticates on Upgrade in 1 RTT with 0 auth alarms, ignores redundant auth, sends snapshots", async () => {
+      const { durable, env, acceptWebSocket, getWebSockets, storage } = createDO()
+      env.ALOOK_INTERNAL_TOKEN = INTERNAL_SECRET
+      const liveSockets: MockWebSocket[] = []
+      getWebSockets.mockImplementation(() => liveSockets)
+      acceptWebSocket.mockImplementation((ws: MockWebSocket) => { liveSockets.push(ws) })
+      mockGetValidSessionWithIdentity.mockResolvedValueOnce({
+        ...ANA_IDENTITY,
+        sessionId: "sess-1rtt",
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+
+      const res = await durable.fetch(await makeSignedUpgradeReq({ clientKind: "desktop" }))
+      await flushAsyncWork()
+
+      expect(res.status).toBe(101)
+      expect(liveSockets).toHaveLength(1)
+      const serverWs = liveSockets[0]!
+      expect(serverWs.deserializeAttachment()).toMatchObject({
+        type: "user",
+        userId: "user-42",
+        targetUserId: "user-42",
+        authenticated: true,
+        sessionId: "sess-1rtt",
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        clientKind: "desktop",
+      })
+      const frames = readSentFrames(serverWs)
+      expect(frames[0]).toEqual({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+      expect(storage.setAlarm).not.toHaveBeenCalled()
+
+      // Redundant post-open auth frame (warm client / N-1 compat) is silently ignored with 0 extra auth.ok & 0 D1 calls
+      mockGetValidSessionWithIdentity.mockClear()
+      await sendAuth(durable, serverWs, { token: "valid-cookie-session-tok", clientKind: "desktop" })
+      await flushAsyncWork()
+      expect(serverWs.close).not.toHaveBeenCalled()
+      expect(readSentFrames(serverWs).filter((f) => f.type === "auth.ok")).toHaveLength(1)
+      expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
+    })
+
+    it("falls back to legacy unauthenticated accept when proof is missing, forged, or wrong secret", async () => {
+      const { durable, env, acceptWebSocket, getWebSockets } = createDO()
+      env.ALOOK_INTERNAL_TOKEN = INTERNAL_SECRET
+      const liveSockets: MockWebSocket[] = []
+      getWebSockets.mockImplementation(() => liveSockets)
+      acceptWebSocket.mockImplementation((ws: MockWebSocket) => { liveSockets.push(ws) })
+
+      const forged = await makeSignedUpgradeReq({ proofOverride: "forged-proof-value" })
+      const wrongSecret = await makeSignedUpgradeReq({ secret: "wrong-secret" })
+      for (const req of [forged, wrongSecret]) {
+        const res = await durable.fetch(req)
+        expect(res.status).toBe(101)
+      }
+      expect(liveSockets).toHaveLength(2)
+      for (const ws of liveSockets) {
+        expect(ws.deserializeAttachment()).toMatchObject({ authenticated: false, targetUserId: "user-42" })
+        expect(readSentFrames(ws)).toEqual([])
+      }
+      expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
+    })
+
+    it("falls back to post-101 auth on bad session, SDK smuggling, target mismatch, or stale contract", async () => {
+      const { durable, env, acceptWebSocket, getWebSockets } = createDO()
+      env.ALOOK_INTERNAL_TOKEN = INTERNAL_SECRET
+      const liveSockets: MockWebSocket[] = []
+      getWebSockets.mockImplementation(() => liveSockets)
+      acceptWebSocket.mockImplementation((ws: MockWebSocket) => { liveSockets.push(ws) })
+
+      // 1. Expired / unknown D1 session -> falls back to unauthenticated legacy accept (0 pre-101 close)
+      mockGetValidSessionWithIdentity.mockResolvedValueOnce(null)
+      expect((await durable.fetch(await makeSignedUpgradeReq({}))).status).toBe(101)
+      expect(liveSockets[0]!.deserializeAttachment()).toMatchObject({ authenticated: false, targetUserId: "user-42" })
+      expect(liveSockets[0]!.close).not.toHaveBeenCalled()
+      expect(readSentFrames(liveSockets[0]!)).toEqual([])
+
+      // 2. SDK ticket prefix smuggled into upgrade session header -> rejected before D1, falls back unauthenticated
+      mockGetValidSessionWithIdentity.mockClear()
+      expect((await durable.fetch(await makeSignedUpgradeReq({ sessionToken: "wst1.forged" }))).status).toBe(101)
+      expect(liveSockets[1]!.deserializeAttachment()).toMatchObject({ authenticated: false })
+      expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
+
+      // 3. Target userId mismatch -> falls back unauthenticated (never authenticates to victim DO)
+      mockGetValidSessionWithIdentity.mockResolvedValueOnce({
+        ...ATTACKER_IDENTITY,
+        sessionId: "sess-attacker",
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      expect((await durable.fetch(await makeSignedUpgradeReq({ userId: "user-42" }))).status).toBe(101)
+      expect(liveSockets[2]!.deserializeAttachment()).toMatchObject({ authenticated: false })
+      expect(liveSockets[2]!.close).not.toHaveBeenCalled()
+
+      // 4. Stale contract -> skips D1 and falls back to legacy post-101 auth so auth.error cannot be dropped pre-101
+      mockGetValidSessionWithIdentity.mockClear()
+      expect(
+        (await durable.fetch(await makeSignedUpgradeReq({ contract: String(BUSINESS_SCHEMA_VERSION - 1) }))).status,
+      ).toBe(101)
+      expect(liveSockets[3]!.deserializeAttachment()).toMatchObject({ authenticated: false })
+      expect(liveSockets[3]!.close).not.toHaveBeenCalled()
+      expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
+    })
+
+    it("returns 503 with Retry-After on transient D1 failure during upgrade auth", async () => {
+      const { durable, env } = createDO()
+      env.ALOOK_INTERNAL_TOKEN = INTERNAL_SECRET
+      mockGetValidSessionWithIdentity.mockRejectedValueOnce(new Error("D1 busy"))
+
+      const res = await durable.fetch(await makeSignedUpgradeReq({}))
+      expect(res.status).toBe(503)
+      expect(res.headers.get("Retry-After")).toBe("1")
     })
   })
 })

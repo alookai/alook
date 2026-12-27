@@ -370,6 +370,25 @@ async function resolveVerifiedSessionToken(
   return null
 }
 
+export async function resolveSignedSessionTokenFromCookie(
+  request: Pick<Request, "headers" | "url">,
+  secret: string | undefined,
+): Promise<string | null> {
+  const trimmedSecret = secret?.trim()
+  if (!trimmedSecret) return null
+  const cookies = parseCookieHeader(request.headers.get("cookie"))
+  const isHttps = new URL(request.url).protocol === "https:"
+  const tokenCandidates = candidateCookieValues(
+    cookies,
+    SECURE_SESSION_TOKEN_COOKIE,
+    SESSION_TOKEN_COOKIE,
+    isHttps,
+    false,
+  )
+  if (tokenCandidates.length === 0) return null
+  return await resolveVerifiedSessionToken(tokenCandidates, trimmedSecret)
+}
+
 export async function createAnalyticsUidCookieValue(input: {
   userId: string
   sessionToken: string

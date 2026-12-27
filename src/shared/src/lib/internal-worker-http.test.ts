@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { guardInternalWorkerHttpRequest, isJsonContentType } from "./internal-worker-http"
+import {
+  WS_UPGRADE_AUTH_PROOF_HEADER,
+  WS_UPGRADE_SESSION_HEADER,
+  guardInternalWorkerHttpRequest,
+  isJsonContentType,
+  signWsUpgradeAuthProof,
+  verifyWsUpgradeAuthProof,
+} from "./internal-worker-http"
 
 describe("isJsonContentType", () => {
   it("accepts application/json with optional parameters and rejects non-JSON media types", () => {
@@ -90,5 +97,34 @@ describe("guardInternalWorkerHttpRequest", () => {
       headers: { "Content-Type": "text/plain" },
       body: "raw",
     }), { requireJson: false })).toBeNull()
+  })
+})
+
+describe("WS upgrade auth proof", () => {
+  const input = { userId: "user_1", sessionToken: "sess_tok_abc", communityContract: "17" }
+
+  it("signs and verifies a bound proof and rejects tampered fields, wrong secret, or empty inputs", async () => {
+    expect(WS_UPGRADE_SESSION_HEADER).toBe("X-Alook-Ws-Session-Token")
+    expect(WS_UPGRADE_AUTH_PROOF_HEADER).toBe("X-Alook-Ws-Auth-Proof")
+
+    const proof = await signWsUpgradeAuthProof(input, "internal-secret")
+    expect(proof).toBeTruthy()
+    expect(await verifyWsUpgradeAuthProof(proof, input, "internal-secret")).toBe(true)
+
+    expect(await verifyWsUpgradeAuthProof(proof, { ...input, userId: "user_2" }, "internal-secret")).toBe(false)
+    expect(
+      await verifyWsUpgradeAuthProof(proof, { ...input, sessionToken: "other_tok" }, "internal-secret"),
+    ).toBe(false)
+    expect(await verifyWsUpgradeAuthProof(proof, { ...input, communityContract: "18" }, "internal-secret")).toBe(false)
+    expect(await verifyWsUpgradeAuthProof(proof, input, "wrong-secret")).toBe(false)
+    expect(await verifyWsUpgradeAuthProof("not-a-valid-proof", input, "internal-secret")).toBe(false)
+    expect(await verifyWsUpgradeAuthProof(null, input, "internal-secret")).toBe(false)
+    expect(await verifyWsUpgradeAuthProof(proof, input, "")).toBe(false)
+    expect(await verifyWsUpgradeAuthProof(proof, input, undefined)).toBe(false)
+
+    expect(await signWsUpgradeAuthProof(input, "")).toBeNull()
+    expect(await signWsUpgradeAuthProof(input, undefined)).toBeNull()
+    expect(await signWsUpgradeAuthProof({ ...input, userId: "" }, "internal-secret")).toBeNull()
+    expect(await signWsUpgradeAuthProof({ ...input, userId: "u\u00001" }, "internal-secret")).toBeNull()
   })
 })

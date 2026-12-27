@@ -1,3 +1,9 @@
+import {
+  WS_UPGRADE_AUTH_PROOF_HEADER,
+  WS_UPGRADE_SESSION_HEADER,
+  verifyWsUpgradeAuthProof,
+} from "@alook/shared"
+import { createHmac } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ApiEnv } from "./types"
 
@@ -163,5 +169,116 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
     expect(forwardedIpKey).toBeTruthy()
     expect(forwardedIpKey).not.toBe("spoofed-ip")
     expect(forwardedIpKey!.length).toBeLessThanOrEqual(32)
+  })
+
+  it("strips spoofed WS upgrade headers and stamps HMAC proof only on same-origin cookie /api/ws/user", async () => {
+    const authSecret = "better-auth-test-secret"
+    const internalToken = "internal-ws-upgrade-secret"
+    const makeSignedCookie = (rawToken: string) => {
+      const sig = createHmac("sha256", authSecret).update(rawToken).digest("base64")
+      return `__Secure-better-auth.session_token=${encodeURIComponent(`${rawToken}.${sig}`)}`
+    }
+
+    let seenAppHeaders: Record<string, string | null> = {}
+    mocks.appFetch.mockImplementationOnce(async (req: Request) => {
+      seenAppHeaders = {
+        tok: req.headers.get(WS_UPGRADE_SESSION_HEADER),
+        proof: req.headers.get(WS_UPGRADE_AUTH_PROOF_HEADER),
+      }
+      return Response.json({ ok: true })
+    })
+    await worker.fetch!(
+      new Request("https://alook.ai/api/health", {
+        headers: {
+          [WS_UPGRADE_SESSION_HEADER]: "forged-tok",
+          [WS_UPGRADE_AUTH_PROOF_HEADER]: "forged-proof",
+        },
+      }),
+      makeEnv(),
+      makeCtx(),
+    )
+    expect(seenAppHeaders).toEqual({ tok: null, proof: null })
+
+    let forwarded: { tok: string | null; proof: string | null } = { tok: null, proof: null }
+    const wsDoFetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (input instanceof Request) {
+        forwarded = {
+          tok: input.headers.get(WS_UPGRADE_SESSION_HEADER),
+          proof: input.headers.get(WS_UPGRADE_AUTH_PROOF_HEADER),
+        }
+        return new Response(null, { status: 200 })
+      }
+      return Response.json({ allowed: true, retryAfterSec: 0 })
+    })
+    const wsEnv = {
+      NODE_ENV: "production",
+      BETTER_AUTH_SECRET: authSecret,
+      ALOOK_INTERNAL_TOKEN: internalToken,
+      WS_DO_WORKER: { fetch: wsDoFetch },
+    } as unknown as ApiEnv
+
+    // 1. Valid same-origin cookie + communityContract -> stamps verifiable HMAC proof
+    const okRes = await worker.fetch!(
+      new Request("https://alook.ai/api/ws/user?userId=user_1&communityContract=17&clientKind=web", {
+        headers: {
+          Upgrade: "websocket",
+          Origin: "https://alook.ai",
+          Cookie: makeSignedCookie("sess_tok_live"),
+          [WS_UPGRADE_SESSION_HEADER]: "spoofed",
+          [WS_UPGRADE_AUTH_PROOF_HEADER]: "spoofed",
+        },
+      }),
+      wsEnv,
+      makeCtx(),
+    )
+    expect(okRes.status).toBe(200)
+    expect(forwarded.tok).toBe("sess_tok_live")
+    expect(forwarded.proof).toBeTruthy()
+    expect(
+      await verifyWsUpgradeAuthProof(
+        forwarded.proof,
+        { userId: "user_1", sessionToken: "sess_tok_live", communityContract: "17" },
+        internalToken,
+      ),
+    ).toBe(true)
+
+    // 2. Negative security cases: cross-origin CSWSH, missing Origin, Bearer, missing contract, bad cookie, other path
+    const negatives = [
+      new Request("https://alook.ai/api/ws/user?userId=user_1&communityContract=17", {
+        headers: { Upgrade: "websocket", Origin: "https://evil.example", Cookie: makeSignedCookie("sess_tok_live") },
+      }),
+      new Request("https://alook.ai/api/ws/user?userId=user_1&communityContract=17", {
+        headers: { Upgrade: "websocket", Cookie: makeSignedCookie("sess_tok_live") },
+      }),
+      new Request("https://alook.ai/api/ws/user?userId=user_1&communityContract=17", {
+        headers: {
+          Upgrade: "websocket",
+          Origin: "https://alook.ai",
+          Authorization: "Bearer aac_123",
+          Cookie: makeSignedCookie("sess_tok_live"),
+        },
+      }),
+      new Request("https://alook.ai/api/ws/user?userId=user_1", {
+        headers: { Upgrade: "websocket", Origin: "https://alook.ai", Cookie: makeSignedCookie("sess_tok_live") },
+      }),
+      new Request("https://alook.ai/api/ws/user?userId=user_1&communityContract=17", {
+        headers: {
+          Upgrade: "websocket",
+          Origin: "https://alook.ai",
+          Cookie: "__Secure-better-auth.session_token=tampered.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          [WS_UPGRADE_SESSION_HEADER]: "spoofed",
+          [WS_UPGRADE_AUTH_PROOF_HEADER]: "spoofed",
+        },
+      }),
+      new Request("https://alook.ai/api/ws/community-daemon?userId=user_1&communityContract=17", {
+        headers: { Upgrade: "websocket", Origin: "https://alook.ai", Cookie: makeSignedCookie("sess_tok_live") },
+      }),
+    ]
+    for (const req of negatives) {
+      forwarded = { tok: "stale", proof: "stale" }
+      const res = await worker.fetch!(req as Request<unknown, IncomingRequestCfProperties>, wsEnv, makeCtx())
+      expect(res.status).toBe(200)
+      expect(forwarded).toEqual({ tok: null, proof: null })
+    }
   })
 })

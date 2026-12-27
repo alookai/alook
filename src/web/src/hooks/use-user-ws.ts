@@ -31,6 +31,7 @@ import {
 } from "./use-user-ws-helpers"
 
 const useLocalServices = isLocalServiceEnvironment()
+const COOKIE_UPGRADE_SESSION_TAG = "__cookie_upgrade__"
 
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
 export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = WEB_WS_DEFAULTS.validationTimeoutMs
@@ -106,13 +107,23 @@ function createUserWsController(
     isActive: () => isCurrentWsAccount(viewerUserId),
     stopOnCredentialError: () => viewerUserId !== undefined,
     resolveInactivePhase: () => inactivePhase(),
-    resolveCredentials: ({ hasAuthenticatedBefore, rejectedSessionTag }) => {
+    resolveCredentials: ({ hasAuthenticatedBefore, rejectedSessionTag, upgradeAuthUnavailable }) => {
       const cur = currentSdkWsSession(viewerUserId)
       const reuse = hasAuthenticatedBefore
         || !useLocalServices
         || Number(window.location.port) === resolveLocalDefaultWsPort(useLocalServices)
-      if (!reuse || !cur || cur.session.id === rejectedSessionTag) return undefined
-      return { userId: cur.user.id, token: cur.session.token, sessionTag: cur.session.id }
+      if (
+        reuse
+        && cur
+        && cur.session.id !== rejectedSessionTag
+        && rejectedSessionTag !== COOKIE_UPGRADE_SESSION_TAG
+      ) {
+        return { userId: cur.user.id, token: cur.session.token, sessionTag: cur.session.id }
+      }
+      if (!useLocalServices && viewerUserId && rejectedSessionTag === null && !upgradeAuthUnavailable) {
+        return { userId: viewerUserId, token: "", sessionTag: COOKIE_UPGRADE_SESSION_TAG }
+      }
+      return undefined
     },
     acceptCredentials: (creds) => {
       if (viewerUserId !== undefined && creds.userId !== viewerUserId) return false
@@ -122,8 +133,14 @@ function createUserWsController(
     resolveUrl: (creds) => {
       const base = useLocalServices
         ? websocketUrl("user", { local: true, port: creds.wsPort ?? wsPort })
-        : websocketUrl("user", { local: false, origin: location.origin })
-      return `${base}?userId=${creds.userId}`
+        : websocketUrl("user", { local: false, origin: window.location.origin })
+      const params = new URLSearchParams({ userId: creds.userId })
+      if (!useLocalServices) {
+        params.set("communityContract", String(currentOptions?.communityContract ?? COMMUNITY_CONTRACT_VERSION))
+        const kind = resolveUserWsClientKind()
+        if (kind) params.set("clientKind", kind)
+      }
+      return `${base}?${params.toString()}`
     },
     onMessage: (msg, assertCurrent, contract) => {
       const callback = onMessageRef.current

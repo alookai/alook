@@ -4,6 +4,7 @@ import {
   DESKTOP_ACTIVE_TTL_MS,
   SDK_WS_SESSION_PREFIX,
   SDK_WS_TICKET_PREFIX,
+  WS_CONTRACT_PARAM_RE,
   WS_EVENTS,
   encodeCommunityBrowserEventBatchForContract,
   isUserWsClientActivityFrame,
@@ -12,6 +13,7 @@ import {
   isValidCommunityUserTarget,
   utf8ByteLength,
   verifySdkWsTicket,
+  verifyWsUpgradeAuthProof,
 } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { recordWsAuthAnalytics } from "./analytics"
@@ -353,12 +355,128 @@ export async function handleUserAuthAlarm(context: WsDurableContext): Promise<bo
   return !hasMachineSockets && context.userAuthAlarm?.isUserDo === true
 }
 
-export function acceptUserWebSocket(
+function finalizeAuthenticatedUserSocket(
+  context: WsDurableContext,
+  ws: WebSocket,
+  params: {
+    readonly identity: NonNullable<Awaited<ReturnType<typeof validateToken>>>
+    readonly targetUserId: string
+    readonly clientKind: unknown
+    readonly isPreAuthUser: boolean
+    readonly authStartedAt: number
+  },
+): void {
+  const { identity, targetUserId, isPreAuthUser, authStartedAt } = params
+  const { userId, name, discriminator } = identity
+  const now = Date.now()
+  const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
+  const communityContract = BUSINESS_SCHEMA_VERSION
+  const isSdkSocket = identity.sessionId.startsWith(SDK_WS_SESSION_PREFIX)
+  const clientKind = !isSdkSocket && isUserWsClientKind(params.clientKind) ? params.clientKind : undefined
+  recordWsAuthAnalytics(context.env, "ok", {
+    actorId: userId,
+    target: clientKind ?? "web",
+    durationMs: Date.now() - authStartedAt,
+  })
+  ws.serializeAttachment({
+    type: "user",
+    userId,
+    targetUserId,
+    authenticated: true,
+    sessionId: identity.sessionId,
+    sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, identity.expiresAtMs),
+    name,
+    discriminator,
+    communityContract,
+    focusRenewedAt: now,
+    ...(identity.sdkReadOnly ? { sdkReadOnly: true } : {}),
+    ...(clientKind ? { clientKind } : {}),
+  } as ConnectionState)
+  context.log.debug("websocket authenticated", { userId })
+  ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
+  if (isPreAuthUser) {
+    retainBackground(context, syncUserAuthAlarm(context))
+  }
+  const sharedDirectPeersPromise = !hasFreshOnlineConnection
+    ? withD1Retry(
+        () => loadDirectPresencePeerSnapshot(createPrimaryDb(context.env.DB), userId),
+        { route: "ws-do:auth-direct-peers" },
+      )
+    : undefined
+  sharedDirectPeersPromise?.catch(() => { })
+  if (!hasFreshOnlineConnection) {
+    retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws, sharedDirectPeersPromise))
+  }
+  retainBackground(context, sendPresenceSnapshot(context, ws, userId, sharedDirectPeersPromise))
+  retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
+}
+
+export interface UserWsUpgradeAuthInput {
+  readonly sessionToken?: string
+  readonly proof?: string
+  readonly communityContractRaw?: string
+  readonly clientKind?: string
+}
+
+async function tryAcceptUpgradedUserWebSocket(
+  context: WsDurableContext,
+  targetUserId: string | undefined,
+  upgradeAuth: UserWsUpgradeAuthInput | undefined,
+): Promise<Response | null> {
+  if (
+    !targetUserId
+    || !upgradeAuth?.sessionToken
+    || !upgradeAuth?.proof
+    || !upgradeAuth?.communityContractRaw
+    || upgradeAuth.sessionToken.startsWith(SDK_WS_TICKET_PREFIX)
+    || !WS_CONTRACT_PARAM_RE.test(upgradeAuth.communityContractRaw)
+    || Number(upgradeAuth.communityContractRaw) !== BUSINESS_SCHEMA_VERSION
+  ) {
+    return null
+  }
+  const verified = await verifyWsUpgradeAuthProof(
+    upgradeAuth.proof,
+    {
+      userId: targetUserId,
+      sessionToken: upgradeAuth.sessionToken,
+      communityContract: upgradeAuth.communityContractRaw,
+    },
+    context.env.ALOOK_INTERNAL_TOKEN,
+  )
+  if (!verified) return null
+  const authStartedAt = Date.now()
+  let identity: Awaited<ReturnType<typeof validateToken>>
+  try {
+    identity = await validateToken(context, upgradeAuth.sessionToken)
+  } catch (err) {
+    context.log.warn("websocket upgrade auth lookup failed", { err: String(err) })
+    return new Response("websocket auth unavailable", { status: 503, headers: { "Retry-After": "1" } })
+  }
+  if (!identity || identity.userId !== targetUserId) return null
+
+  const pair = new WebSocketPair()
+  const [client, server] = Object.values(pair)
+  context.ctx.acceptWebSocket(server)
+  context.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))
+  finalizeAuthenticatedUserSocket(context, server, {
+    identity,
+    targetUserId,
+    clientKind: upgradeAuth.clientKind,
+    isPreAuthUser: false,
+    authStartedAt,
+  })
+  return new Response(null, { status: 101, webSocket: client })
+}
+
+export async function acceptUserWebSocket(
   context: WsDurableContext,
   targetUserId?: string,
   clientIpKey?: string,
-): Response {
+  upgradeAuth?: UserWsUpgradeAuthInput,
+): Promise<Response> {
   if (context.userAuthAlarm) context.userAuthAlarm.isUserDo = true
+  const upgraded = await tryAcceptUpgradedUserWebSocket(context, targetUserId, upgradeAuth)
+  if (upgraded) return upgraded
   const normalizedIpKey = clientIpKey?.trim().slice(0, 64) || undefined
   const unauthenticated: Array<{ ws: WebSocket; ipKey?: string; authDeadlineMs: number }> = []
   const countByIp = new Map<string, number>()
@@ -522,7 +640,7 @@ export async function handleWebSocketMessage(
       ws.close(1008, "Unauthorized")
       return
     }
-    const { userId, name, discriminator } = identity
+    const { userId } = identity
     const targetUserId = state?.type === "user" ? state.targetUserId : undefined
     if (!targetUserId || userId !== targetUserId) {
       recordWsAuthAnalytics(context.env, "error", { actorId: userId, errorCode: "target_mismatch", durationMs: Date.now() - authStartedAt })
@@ -534,49 +652,19 @@ export async function handleWebSocketMessage(
       ws.close(1008, "Unauthorized")
       return
     }
-    const now = Date.now()
-    const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
     if (msg.communityContract !== BUSINESS_SCHEMA_VERSION) {
       recordWsAuthAnalytics(context.env, "error", { actorId: userId, errorCode: "contract_mismatch", durationMs: Date.now() - authStartedAt })
       ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
       ws.close(1008, "Unsupported community contract")
       return
     }
-    const communityContract = BUSINESS_SCHEMA_VERSION
-    const isSdkSocket = identity.sessionId.startsWith(SDK_WS_SESSION_PREFIX)
-    const clientKind = !isSdkSocket && isUserWsClientKind(msg.clientKind) ? msg.clientKind : undefined
-    recordWsAuthAnalytics(context.env, "ok", { actorId: userId, target: clientKind ?? "web", durationMs: Date.now() - authStartedAt })
-    ws.serializeAttachment({
-      type: "user",
-      userId,
+    finalizeAuthenticatedUserSocket(context, ws, {
+      identity,
       targetUserId,
-      authenticated: true,
-      sessionId: identity.sessionId,
-      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, identity.expiresAtMs),
-      name,
-      discriminator,
-      communityContract,
-      focusRenewedAt: now,
-      ...(identity.sdkReadOnly ? { sdkReadOnly: true } : {}),
-      ...(clientKind ? { clientKind } : {}),
-    } as ConnectionState)
-    context.log.debug("websocket authenticated", { userId })
-    ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
-    if (isPreAuthUser) {
-      retainBackground(context, syncUserAuthAlarm(context))
-    }
-    const sharedDirectPeersPromise = !hasFreshOnlineConnection
-      ? withD1Retry(
-          () => loadDirectPresencePeerSnapshot(createPrimaryDb(context.env.DB), userId),
-          { route: "ws-do:auth-direct-peers" },
-        )
-      : undefined
-    sharedDirectPeersPromise?.catch(() => { })
-    if (!hasFreshOnlineConnection) {
-      retainBackground(context, enqueueUserPresenceTransition(context, userId, true, ws, sharedDirectPeersPromise))
-    }
-    retainBackground(context, sendPresenceSnapshot(context, ws, userId, sharedDirectPeersPromise))
-    retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
+      clientKind: msg.clientKind,
+      isPreAuthUser,
+      authStartedAt,
+    })
     return
   }
 
@@ -901,7 +989,7 @@ async function validateToken(context: WsDurableContext, token: string) {
     }
   }
   const session = await withD1Retry(
-    () => queries.session.getValidSessionWithIdentity(createDb(context.env.DB), token),
+    () => queries.session.getValidSessionWithIdentity(createPrimaryDb(context.env.DB), token),
     { route: "ws-do:user-auth-session" },
   )
   return session ? { ...session, expiresAtMs: Date.parse(session.expiresAt), sdkReadOnly: false } : null

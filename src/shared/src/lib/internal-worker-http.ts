@@ -1,7 +1,79 @@
+import { fromBase64Url, toBase64Url } from "./base64url"
+
 const JSON_MEDIA_TYPE = "application/json"
+const WS_UPGRADE_AUTH_DOMAIN = "ws-upgrade-auth:v1:"
+const HMAC_ALG = { name: "HMAC", hash: "SHA-256" } as const
+const encoder = new TextEncoder()
+
+export const WS_UPGRADE_SESSION_HEADER = "X-Alook-Ws-Session-Token"
+export const WS_UPGRADE_AUTH_PROOF_HEADER = "X-Alook-Ws-Auth-Proof"
+export const WS_USER_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+export const WS_CONTRACT_PARAM_RE = /^\d{1,6}$/
+
+export interface WsUpgradeAuthProofInput {
+  readonly userId: string
+  readonly sessionToken: string
+  readonly communityContract: string
+}
+
+type HmacCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
+
+let cachedWsUpgradeSecret: string | undefined
+let cachedWsUpgradeKey: HmacCryptoKey | undefined
+
+async function getWsUpgradeHmacKey(secret: string): Promise<HmacCryptoKey> {
+  if (cachedWsUpgradeSecret === secret && cachedWsUpgradeKey) return cachedWsUpgradeKey
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), HMAC_ALG, false, ["sign", "verify"])
+  cachedWsUpgradeSecret = secret
+  cachedWsUpgradeKey = key
+  return key
+}
+
+function buildWsUpgradeAuthPayload(input: WsUpgradeAuthProofInput): Uint8Array<ArrayBuffer> | null {
+  if (
+    !input.userId
+    || !input.sessionToken
+    || !input.communityContract
+    || input.userId.includes("\0")
+    || input.sessionToken.includes("\0")
+    || input.communityContract.includes("\0")
+  ) {
+    return null
+  }
+  return encoder.encode(`${WS_UPGRADE_AUTH_DOMAIN}${input.userId}\0${input.communityContract}\0${input.sessionToken}`)
+}
+
+export async function signWsUpgradeAuthProof(
+  input: WsUpgradeAuthProofInput,
+  secret: string | undefined,
+): Promise<string | null> {
+  const trimmedSecret = secret?.trim()
+  const payload = buildWsUpgradeAuthPayload(input)
+  if (!trimmedSecret || !payload) return null
+  const key = await getWsUpgradeHmacKey(trimmedSecret)
+  const sig = await crypto.subtle.sign(HMAC_ALG, key, payload)
+  return toBase64Url(new Uint8Array(sig))
+}
+
+export async function verifyWsUpgradeAuthProof(
+  proof: string | null | undefined,
+  input: WsUpgradeAuthProofInput,
+  secret: string | undefined,
+): Promise<boolean> {
+  const trimmedSecret = secret?.trim()
+  const payload = buildWsUpgradeAuthPayload(input)
+  if (!trimmedSecret || !payload || !proof) return false
+  const sigBytes = fromBase64Url(proof)
+  if (!sigBytes || sigBytes.byteLength !== 32) return false
+  try {
+    const key = await getWsUpgradeHmacKey(trimmedSecret)
+    return await crypto.subtle.verify(HMAC_ALG, key, sigBytes, payload)
+  } catch {
+    return false
+  }
+}
 
 async function timingSafeEqualStrings(left: string, right: string): Promise<boolean> {
-  const encoder = new TextEncoder()
   const [leftDigest, rightDigest] = await Promise.all([
     crypto.subtle.digest("SHA-256", encoder.encode(left)),
     crypto.subtle.digest("SHA-256", encoder.encode(right)),

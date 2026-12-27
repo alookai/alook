@@ -11,7 +11,17 @@ export * from "./community/meme";
 export { relocateMp4MoovToFront, type Mp4FaststartResult } from "./community/mp4-faststart";
 export { assertNever } from "./lib/assert-never";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
-export { guardInternalWorkerHttpRequest, isJsonContentType } from "./lib/internal-worker-http";
+export {
+  WS_CONTRACT_PARAM_RE,
+  WS_UPGRADE_AUTH_PROOF_HEADER,
+  WS_UPGRADE_SESSION_HEADER,
+  WS_USER_ID_RE,
+  guardInternalWorkerHttpRequest,
+  isJsonContentType,
+  signWsUpgradeAuthProof,
+  verifyWsUpgradeAuthProof,
+  type WsUpgradeAuthProofInput,
+} from "./lib/internal-worker-http";
 export {
   DESKTOP_ACTIVE_TTL_MS,
   isUserWsClientActivityFrame,

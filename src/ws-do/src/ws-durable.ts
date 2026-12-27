@@ -1,5 +1,11 @@
 import { DurableObject } from "cloudflare:workers"
-import { createLogger, TYPING_INDICATOR_THROTTLE_MS, type MachineTunnelResFrame } from "@alook/shared"
+import {
+  WS_UPGRADE_AUTH_PROOF_HEADER,
+  WS_UPGRADE_SESSION_HEADER,
+  createLogger,
+  TYPING_INDICATOR_THROTTLE_MS,
+  type MachineTunnelResFrame,
+} from "@alook/shared"
 import type { MachineIdentityCache, UserAuthAlarmState, WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
@@ -95,10 +101,16 @@ export class WebSocketDurableObject extends DurableObject<Env> {
         return acceptCommunityMachineWebSocket(this.domainContext(), authHeader.slice(7).trim())
       }
 
-      return acceptUserWebSocket(
+      return await acceptUserWebSocket(
         this.domainContext(),
         url.searchParams.get("userId") ?? undefined,
         request.headers.get("X-Alook-Client-Ip-Key") ?? undefined,
+        {
+          sessionToken: request.headers.get(WS_UPGRADE_SESSION_HEADER) ?? undefined,
+          proof: request.headers.get(WS_UPGRADE_AUTH_PROOF_HEADER) ?? undefined,
+          communityContractRaw: url.searchParams.get("communityContract") ?? undefined,
+          clientKind: url.searchParams.get("clientKind") ?? undefined,
+        },
       )
     }
 

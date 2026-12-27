@@ -1,8 +1,8 @@
+import { WS_USER_ID_RE } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import type { RouterContext } from "../router-context"
 
 const CMK_CREDENTIAL_RE = /^cmk_[A-Za-z0-9_-]{8,128}$/
-const WS_USER_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 function rewriteUpgradeRequest(request: Request, url: URL): Request {
   const targetUrl = new URL(url.toString())

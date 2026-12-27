@@ -31,6 +31,7 @@ export const ALOOK_STREAM_DEFAULTS = {
 export const WEB_WS_DEFAULTS = {
   ...ALOOK_STREAM_DEFAULTS,
   validationTimeoutMs: 2_500,
+  upgradeAuthFallbackMs: 400,
 } as const
 
 export type AlookStreamTimings = { -readonly [K in keyof typeof ALOOK_STREAM_DEFAULTS]?: number }
@@ -86,6 +87,7 @@ export type StreamEngineConfig = WebWsTimings & {
   resolveCredentials?: (ctx: {
     hasAuthenticatedBefore: boolean
     rejectedSessionTag: string | null
+    upgradeAuthUnavailable: boolean
   }) => StreamEngineCredentials | undefined
   acceptCredentials?: (creds: StreamEngineCredentials) => boolean
   resolveUrl?: (creds: StreamEngineCredentials) => string
@@ -153,10 +155,11 @@ const detachSocket = (ws: AlookStreamSocketLike) => {
 
 export function createStreamEngine(cfg: StreamEngineConfig) {
   const num = <K extends keyof typeof WEB_WS_DEFAULTS>(k: K) => cfg[k] ?? WEB_WS_DEFAULTS[k]
-  const timers: Record<"reconnect" | "token" | "connect", ReturnType<typeof setTimeout> | null> = {
+  const timers: Record<"reconnect" | "token" | "connect" | "upgradeFallback", ReturnType<typeof setTimeout> | null> = {
     reconnect: null,
     token: null,
     connect: null,
+    upgradeFallback: null,
   }
   const intervals: Record<"ping" | "liveness", ReturnType<typeof setInterval> | null> = {
     ping: null,
@@ -183,6 +186,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     timeout: ReturnType<typeof setTimeout>
   } | null = null
   let rejectedSessionTag: string | null = null
+  let upgradeAuthUnavailable = false
   let refreshUsed = false
   let credentialStopped = false
 
@@ -227,6 +231,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     clearValidation()
     stopHeartbeat()
     clearT("reconnect")
+    clearT("upgradeFallback")
     abortPendingToken()
   }
 
@@ -249,6 +254,8 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     clearValidation()
     stopHeartbeat()
     clearT("connect")
+    clearT("upgradeFallback")
+    if (pendingToken?.generation === connectionGeneration) abortPendingToken()
     cfg.onSocketClosed?.()
     if (disconnected) disconnectedAt ??= Date.now()
     if (ws) {
@@ -266,6 +273,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
 
   const scheduleReconnect = (gen: number) => {
     if (gen !== connectionGeneration || credentialStopped || !isActive() || isPaused()) return
+    clearT("reconnect")
     const maxMs = num("reconnectMaxMs")
     const windowMs = Math.min(reconnectDelay, maxMs)
     reconnectDelay = Math.min(windowMs * 2, maxMs)
@@ -361,6 +369,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     msg: Record<string, unknown>,
     requestedContract: CommunityContract,
     rejectContract: (version: unknown) => void,
+    authSessionTag?: string,
   ): CommunityContract | null => {
     if (authenticatedGeneration === gen) {
       cfg.onDroppedFrame?.({ reason: "duplicate-auth-ok", frame: msg })
@@ -373,6 +382,12 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       return null
     }
     authenticatedGeneration = gen
+    clearT("upgradeFallback")
+    if (pendingToken?.generation === gen) abortPendingToken()
+    if (authSessionTag) {
+      if (rejectedSessionTag === authSessionTag) rejectedSessionTag = null
+      upgradeAuthUnavailable = false
+    }
     cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "ok" })
     clearT("connect")
     const isReconnect = hasAuthenticatedBefore
@@ -397,6 +412,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   ) => {
     let protocolRejection: "reconnect" | "stop" | undefined
     let communityContract: CommunityContract = COMMUNITY_CONTRACT_VERSION
+    let activeSessionTag = creds.sessionTag
     const queue = createAdmissionQueue(num("maxPendingAdmissions"), () => {
       ws.close(WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED, "Community admission overloaded")
     })
@@ -408,23 +424,45 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       ws.close()
     }
 
-    ws.onopen = () => {
-      if (!owns(ws, gen)) return
-      if (isOffline()) {
-        ws.close()
-        return
-      }
+    const sendAuthFrame = (token: string) => {
       const kind = typeof cfg.clientKind === "function" ? cfg.clientKind() : cfg.clientKind
       try {
         ws.send(JSON.stringify({
           type: "auth",
-          token: creds.token,
+          token,
           communityContract: requestedContract,
           ...(kind ? { clientKind: kind } : {}),
         }))
       } catch {
         ws.close()
       }
+    }
+
+    ws.onopen = () => {
+      if (!owns(ws, gen)) return
+      if (isOffline()) {
+        ws.close()
+        return
+      }
+      if (creds.token) {
+        sendAuthFrame(creds.token)
+        return
+      }
+      clearT("upgradeFallback")
+      timers.upgradeFallback = setTimeout(() => {
+        timers.upgradeFallback = null
+        if (!owns(ws, gen) || authenticatedGeneration === gen || isOffline()) return
+        upgradeAuthUnavailable = true
+        void fetchWsCredentials(
+          gen,
+          () => gen !== connectionGeneration || isOffline() || !isActive(),
+          (token) => {
+            if (!owns(ws, gen) || authenticatedGeneration === gen || ws.readyState !== wsOpenCode) return
+            activeSessionTag = undefined
+            sendAuthFrame(token)
+          },
+        )
+      }, num("upgradeAuthFallbackMs"))
     }
 
     ws.onmessage = (event) => {
@@ -445,7 +483,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         return
       }
       if (parsed.kind === "auth.ok") {
-        const confirmed = handleAuthOk(ws, gen, parsed.msg, requestedContract, rejectContract)
+        const confirmed = handleAuthOk(ws, gen, parsed.msg, requestedContract, rejectContract, activeSessionTag)
         if (confirmed !== null) communityContract = confirmed
         return
       }
@@ -501,6 +539,8 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       detachSocket(ws)
       stopHeartbeat()
       clearT("connect")
+      clearT("upgradeFallback")
+      if (pendingToken?.generation === gen) abortPendingToken()
 
       if (wasAuthenticated) {
         authenticatedGeneration = null
@@ -515,7 +555,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
           && event?.code === 1008
           && event.reason === "Unauthorized"
         if (credRejected) {
-          if (creds.sessionTag) rejectedSessionTag = creds.sessionTag
+          if (activeSessionTag) rejectedSessionTag = activeSessionTag
           else stopCredentialRetry({ reason: event.reason })
         }
       }
@@ -564,7 +604,11 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     attachSocketHandlers(ws, gen, creds, cfg.getCommunityContract?.() ?? COMMUNITY_CONTRACT_VERSION)
   }
 
-  const fetchWsCredentials = async (gen: number, isStale: () => boolean) => {
+  const fetchWsCredentials = async (
+    gen: number,
+    isStale: () => boolean,
+    deliverToOpenSocket?: (token: string) => void,
+  ) => {
     const controller = new AbortController()
     const attempt = { controller, generation: gen }
     pendingToken = attempt
@@ -576,10 +620,11 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       timers.token = null
       controller.abort()
       cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "token_timeout" })
+      if (deliverToOpenSocket) retireSocket(true)
       scheduleReconnect(gen)
     }, num("tokenTimeoutMs"))
 
-    const refresh = Boolean(rejectedSessionTag) && !refreshUsed
+    const refresh = !deliverToOpenSocket && Boolean(rejectedSessionTag) && !refreshUsed
     if (refresh) refreshUsed = true
     const stale = () => pendingToken !== attempt || isStale()
 
@@ -595,6 +640,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         if (stopOnCredError() && (res.status === 401 || res.status === 403)) {
           stopCredentialRetry({ fromHttp: true, status: res.status })
         } else {
+          if (deliverToOpenSocket) retireSocket(true)
           scheduleReconnect(gen)
         }
         return
@@ -608,11 +654,16 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       }
       clearT("token")
       pendingToken = null
+      if (deliverToOpenSocket) {
+        deliverToOpenSocket(body.token)
+        return
+      }
       openSocket(gen, body, isStale)
     } catch (err) {
       if (stale() || controller.signal.aborted || timedOut) return
       cfg.onError?.(err, { phase: "token" })
       cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "error", errorCode: "token_fetch_failed" })
+      if (deliverToOpenSocket) retireSocket(true)
       scheduleReconnect(gen)
     } finally {
       if (pendingToken === attempt) {
@@ -640,7 +691,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     clearT("reconnect")
 
     const isStale = () => gen !== connectionGeneration || isOffline() || !isActive()
-    const fast = cfg.resolveCredentials?.({ hasAuthenticatedBefore, rejectedSessionTag })
+    const fast = cfg.resolveCredentials?.({ hasAuthenticatedBefore, rejectedSessionTag, upgradeAuthUnavailable })
     if (fast) {
       openSocket(gen, fast, isStale)
       return
@@ -649,7 +700,10 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   }
 
   const resetCredentials = (options?: { stopped?: boolean; keepRejected?: boolean }) => {
-    if (!options?.keepRejected) rejectedSessionTag = null
+    if (!options?.keepRejected) {
+      rejectedSessionTag = null
+      upgradeAuthUnavailable = false
+    }
     refreshUsed = false
     credentialStopped = Boolean(options?.stopped)
   }

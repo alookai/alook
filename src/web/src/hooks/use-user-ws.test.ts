@@ -3219,4 +3219,89 @@ describe("useUserWs", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it("uses 1-RTT cookie upgrade URL on non-local origins with 0 token calls and falls back on 1008", async () => {
+    const prevLocation = mockWindow.location
+    vi.stubEnv("NODE_ENV", "production")
+    mockWindow.location = {
+      origin: "https://alook.ai",
+      hostname: "alook.ai",
+      pathname: "/c",
+    } as unknown as typeof mockWindow.location
+    vi.resetModules()
+    try {
+      const prodMod = await import("./use-user-ws")
+      mockFetch.mockReset()
+      MockWebSocket.instances = []
+      refs.clear()
+      callbackMemo.clear()
+      effectMemo.clear()
+      effectCleanup = null
+
+      // Cold start: session atom pending, viewerUserId known -> opens WS directly without /api/ws/token
+      const mountProd = async () => {
+        resetMockState()
+        mockSdkSession.set({ data: null, isPending: true, error: null })
+        prodMod.useUserWs(vi.fn(), { viewerUserId: "user-1" })
+        await flushPromises()
+      }
+
+      await mountProd()
+      expect(mockFetch).not.toHaveBeenCalled()
+      expect(MockWebSocket.instances).toHaveLength(1)
+      const ws1 = MockWebSocket.instances[0]!
+      expect(ws1.url).toBe(
+        `wss://alook.ai/api/ws/user?userId=user-1&communityContract=${BUSINESS_SCHEMA_VERSION}&clientKind=web`,
+      )
+      ws1.simulateOpen()
+      expect(ws1.sent).toEqual([])
+      ws1.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(mockFetch).not.toHaveBeenCalled()
+
+      // If cookie upgrade is rejected (1008 Unauthorized), retries once via /api/ws/token?refresh=1
+      for (const entry of effectMemo.values()) entry.cleanup?.()
+      await mountProd()
+      mockFetch.mockResolvedValueOnce(tokenResponse("user-1", "refreshed-tok"))
+      const wsRejected = MockWebSocket.instances[0]!
+      wsRejected.simulateOpen()
+      wsRejected.simulateClose(1008, "Unauthorized")
+      await vi.advanceTimersByTimeAsync(1_500)
+      await flushPromises()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(String(mockFetch.mock.calls[0]?.[0])).toContain("/api/ws/token?refresh=1")
+      const wsFallback = MockWebSocket.instances[1]!
+      wsFallback.simulateOpen()
+      expect(wsFallback.sent.map((s) => JSON.parse(s))).toEqual([
+        {
+          type: "auth",
+          token: "refreshed-tok",
+          communityContract: BUSINESS_SCHEMA_VERSION,
+          clientKind: "web",
+        },
+      ])
+      for (const entry of effectMemo.values()) entry.cleanup?.()
+
+      // Revoked session with stale Better Auth cookieCache (s1) must NOT ping-pong between s1 and __cookie_upgrade__
+      resetMockState()
+      mockSdkSession.set(sdkSession("user-1", "s1", "revoked-tok"))
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401 } as Response)
+      prodMod.useUserWs(vi.fn(), { viewerUserId: "user-1" })
+      await flushPromises()
+      expect(MockWebSocket.instances).toHaveLength(1)
+      const wsStale = MockWebSocket.instances[0]!
+      wsStale.simulateOpen()
+      wsStale.simulateClose(1008, "Unauthorized")
+      await vi.advanceTimersByTimeAsync(1_500)
+      await flushPromises()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(String(mockFetch.mock.calls[0]?.[0])).toContain("/api/ws/token?refresh=1")
+      expect(MockWebSocket.instances).toHaveLength(1)
+      for (const entry of effectMemo.values()) entry.cleanup?.()
+    } finally {
+      mockWindow.location = prevLocation
+      vi.stubEnv("NODE_ENV", "development")
+      vi.resetModules()
+    }
+  })
 })
