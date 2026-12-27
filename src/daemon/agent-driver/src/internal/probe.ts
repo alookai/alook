@@ -634,7 +634,7 @@ export function resolveUserLocalCliFallback(
   return null;
 }
 
-export const SAFE_MODEL_ARG_RE = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
+export const SAFE_MODEL_ARG_RE = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,#\-[\]]{0,127}$/;
 export const SAFE_EFFORT_ARG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 export const SAFE_SESSION_ID_ARG_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$/;
 export const SAFE_DISALLOWED_TOOLS_ARG_RE = /^[A-Za-z0-9_*,.:/() -]{1,1024}$/;

@@ -2,8 +2,16 @@ import { describe, it, expect } from "vitest";
 import {
   resolveModelConfig,
   requiresExplicitModel,
+  requiresProviderModelFormat,
+  isCatalogStrictRuntime,
+  allowsCustomModelInput,
+  isValidModelNameChars,
+  isValidProviderModelFormat,
   isValidOpenCodeModelFormat,
+  MODEL_FORMAT_CHARS_ERROR,
+  PROVIDER_MODEL_FORMAT_ERROR,
   OPENCODE_MODEL_FORMAT_ERROR,
+  BOT_MODEL_NAME_MAX_LENGTH,
   validateRuntimeModelFormat,
   formatModelLabel,
   isObservedModelMatchingSelection,
@@ -102,15 +110,47 @@ it.each(["codex", "claude", "cursor", "pi", "qoder", "copilot", "unknown"])("%s 
   expect(requiresExplicitModel(runtime)).toBe(false);
 });
 
-describe("OpenCode provider/model validation", () => {
+describe("Unified runtime model validation", () => {
+  it.each(["opencode", "pi", "pi-durable"])("%s requires provider/model format", (runtime) => {
+    expect(requiresProviderModelFormat(runtime)).toBe(true);
+  });
+  it.each(["claude", "codex-app", "codex-cli", "cursor", "cursor-sdk", "agy", "devin", "grok", "qoder", "copilot", "unknown"])(
+    "%s does not require provider/model format",
+    (runtime) => {
+      expect(requiresProviderModelFormat(runtime)).toBe(false);
+    },
+  );
+
+  it.each(["agy", "antigravity", "cursor", "devin", "grok", "pi-durable"])(
+    "%s is catalog-strict and hides custom input only when a live catalog exists",
+    (runtime) => {
+      expect(isCatalogStrictRuntime(runtime)).toBe(true);
+      expect(allowsCustomModelInput(runtime, ["model-a"])).toBe(false);
+      expect(allowsCustomModelInput(runtime, [])).toBe(true);
+      expect(allowsCustomModelInput(runtime, undefined)).toBe(true);
+    },
+  );
+  it.each(["claude", "codex-app", "codex-cli", "cursor-sdk", "opencode", "pi", "qoder", "copilot", "unknown"])(
+    "%s keeps custom model input available even with a live catalog",
+    (runtime) => {
+      expect(isCatalogStrictRuntime(runtime)).toBe(false);
+      expect(allowsCustomModelInput(runtime, ["model-a"])).toBe(true);
+    },
+  );
+
   it.each([
     "anthropic/claude-sonnet-4-5",
     "openai/gpt-5",
     "openrouter/anthropic/claude-sonnet-4-5",
     "opencode/space-bunny-free#high",
-  ])("accepts valid provider/model id %s", (model) => {
+    "@org/custom:v2[effort=high,fast=true]",
+  ])("accepts valid provider/model id %s across opencode, pi, and pi-durable", (model) => {
+    expect(isValidModelNameChars(model)).toBe(true);
+    expect(isValidProviderModelFormat(model)).toBe(true);
     expect(isValidOpenCodeModelFormat(model)).toBe(true);
-    expect(validateRuntimeModelFormat("opencode", model)).toBeUndefined();
+    for (const runtime of ["opencode", "pi", "pi-durable"]) {
+      expect(validateRuntimeModelFormat(runtime, model)).toBeUndefined();
+    }
   });
 
   it.each([
@@ -119,22 +159,49 @@ describe("OpenCode provider/model validation", () => {
     "anthropic/",
     "provider//",
     "provider//model",
-    "anthropic / claude-sonnet-4-5",
-    "anthropic/claude sonnet",
-    "",
-    "   ",
-  ])("rejects malformed OpenCode model id %j", (model) => {
-    expect(isValidOpenCodeModelFormat(model)).toBe(false);
-    if (model.trim().length > 0) {
-      expect(validateRuntimeModelFormat("opencode", model)).toBe(OPENCODE_MODEL_FORMAT_ERROR);
-    } else {
-      expect(validateRuntimeModelFormat("opencode", model)).toBeUndefined();
+  ])("rejects malformed provider/model id %j across opencode, pi, and pi-durable", (model) => {
+    expect(isValidProviderModelFormat(model)).toBe(false);
+    for (const runtime of ["opencode", "pi", "pi-durable"]) {
+      const expected = model.startsWith("/") ? MODEL_FORMAT_CHARS_ERROR : PROVIDER_MODEL_FORMAT_ERROR;
+      expect(validateRuntimeModelFormat(runtime, model)).toBe(expected);
     }
   });
 
-  it("exempts catalog-selected models and ignores non-opencode runtimes", () => {
+  it.each([
+    "-leading-dash",
+    "--model=evil",
+    "#leading-hash",
+    "anthropic / claude-sonnet-4-5",
+    "anthropic/claude sonnet",
+    "opus&calc",
+    "opus|id",
+    "opus;rm",
+    "opus`id`",
+    "opus\nnext",
+    "%COMSPEC%",
+  ])("rejects unsafe characters %j across all runtimes", (bad) => {
+    expect(isValidModelNameChars(bad)).toBe(false);
+    expect(isValidProviderModelFormat(bad)).toBe(false);
+    for (const runtime of ["claude", "codex-cli", "opencode", "pi", "pi-durable", "cursor-sdk", "grok"]) {
+      expect(validateRuntimeModelFormat(runtime, bad)).toBe(MODEL_FORMAT_CHARS_ERROR);
+    }
+  });
+
+  it("rejects oversized model names and accepts blank values as default", () => {
+    const tooLong = `a/${"b".repeat(BOT_MODEL_NAME_MAX_LENGTH)}`;
+    expect(isValidModelNameChars(tooLong)).toBe(false);
+    expect(validateRuntimeModelFormat("claude", tooLong)).toContain(String(BOT_MODEL_NAME_MAX_LENGTH));
+    expect(validateRuntimeModelFormat("opencode", "")).toBeUndefined();
+    expect(validateRuntimeModelFormat("opencode", "   ")).toBeUndefined();
+    expect(OPENCODE_MODEL_FORMAT_ERROR).toBe(PROVIDER_MODEL_FORMAT_ERROR);
+  });
+
+  it("exempts exact catalog IDs from provider/model while preserving universal safe-char enforcement", () => {
     expect(validateRuntimeModelFormat("opencode", "legacy-catalog-id", ["legacy-catalog-id"])).toBeUndefined();
+    expect(validateRuntimeModelFormat("pi", "legacy-pi-id", ["legacy-pi-id"])).toBeUndefined();
+    expect(validateRuntimeModelFormat("pi-durable", "legacy-pi-id", ["legacy-pi-id"])).toBeUndefined();
     expect(validateRuntimeModelFormat("claude", "claude-sonnet-4-6")).toBeUndefined();
-    expect(validateRuntimeModelFormat("pi-durable", "gpt-5")).toBeUndefined();
+    expect(validateRuntimeModelFormat("grok", "grok-4.6[effort=high,fast=true]")).toBeUndefined();
+    expect(validateRuntimeModelFormat("agy", "unlisted-but-safe-model", ["gemini-4-neon-high"])).toBeUndefined();
   });
 });

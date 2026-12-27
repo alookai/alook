@@ -22,18 +22,25 @@ describe("new backend creation configuration", () => {
   it.each(["qoder", "copilot", "codex-app", "codex-cli"])("keeps %s native defaults", (backendId) => {
     expect(resolveBotCreationConfiguration(machine, { id: backendId, status: "healthy" }, { backendId }).supported).toBe(true)
   })
-  it("validates OpenCode custom provider/model format while allowing catalog entries", () => {
-    const runtime = {
-      id: "opencode",
-      status: "healthy" as const,
-      reasoning: {
-        updateMode: "live_next_turn" as const,
-        models: [{ id: "legacy-catalog-model", supportedReasoningEfforts: [] }],
-      },
+  it("validates provider/model format across opencode, pi, and pi-durable and universal safe chars across all runtimes", () => {
+    for (const backendId of ["opencode", "pi", "pi-durable"]) {
+      const runtime = {
+        id: backendId,
+        status: "healthy" as const,
+        reasoning: {
+          updateMode: "live_next_turn" as const,
+          models: [{ id: "legacy-catalog-model", supportedReasoningEfforts: [] }],
+        },
+      }
+      expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "claude-sonnet-4-5" })).toThrow("provider/model")
+      expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider//" })).toThrow("provider/model")
+      expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "anthropic/claude-sonnet-4-5" }).supported).toBe(true)
+      expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "opencode/space-bunny-free#high" }).supported).toBe(true)
+      expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "legacy-catalog-model" }).supported).toBe(true)
     }
-    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "claude-sonnet-4-5" })).toThrow("provider/model")
-    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "provider//" })).toThrow("provider/model")
-    expect(resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "anthropic/claude-sonnet-4-5" }).supported).toBe(true)
-    expect(resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "legacy-catalog-model" }).supported).toBe(true)
+    const claude = { id: "claude", status: "healthy" as const }
+    expect(() => resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "--bad-flag" })).toThrow("unsupported characters")
+    expect(() => resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "opus;id" })).toThrow("unsupported characters")
+    expect(resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "claude-sonnet-4-6" }).supported).toBe(true)
   })
 })

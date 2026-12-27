@@ -12758,6 +12758,24 @@
       "source": "src/storybook/stories/business/bot-model.stories.tsx"
     },
     {
+      "id": "web-business-bot-model--catalog-strict-live-menu",
+      "title": "Web/Business/Bot model",
+      "name": "Catalog Strict Live Menu",
+      "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-model--catalog-strict-legacy-value",
+      "title": "Web/Business/Bot model",
+      "name": "Catalog Strict Legacy Value",
+      "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-model--validation-errors",
+      "title": "Web/Business/Bot model",
+      "name": "Validation Errors",
+      "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
       "id": "web-business-bot-privacy--desktop-light-blocked",
       "title": "Web/Business/Bot Privacy",
       "name": "Desktop Light Blocked",

@@ -407,6 +407,45 @@ describe("community bots core routes", () => {
       env: makeEnv(),
     })
     expect(renamed.status).toBe(200)
+
+    // Universal safe-char rejection on free-form runtimes and provider/model enforcement on pi/pi-durable.
+    for (const [runtimeId, badModel, expectedFragment] of [
+      ["claude", "--bad-flag", "unsupported characters"],
+      ["pi", "claude-sonnet-4-5", "provider/model"],
+      ["pi-durable", "gpt-5", "provider/model"],
+    ] as const) {
+      q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
+        id: `bot-${runtimeId}`,
+        name: "TestBot",
+        discriminator: "1234",
+        description: "",
+        image: null,
+        avatarVersion: 0,
+        avatarObjectKey: null,
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        runtime: runtimeId,
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+        isActive: true,
+        allowRemoteMachines: true,
+      })
+      q.communityBot.getMachineForOwner.mockResolvedValueOnce({
+        id: "mach-1",
+        availableRuntimes: [{ id: runtimeId, status: "healthy" }],
+      })
+      const invalid = await req.human("PATCH", `/api/community/bots/bot-${runtimeId}`, {
+        body: { model: badModel },
+        env: makeEnv(),
+      })
+      expect(invalid.status).toBe(400)
+      await expect(invalid.json()).resolves.toMatchObject({
+        error: expect.objectContaining({
+          message: expect.stringContaining(expectedFragment),
+        }),
+      })
+    }
   })
 
   it("handles DELETE /bots/:id fail-closed 500 without ctx and bounded fanout + 204 with ctx", async () => {
