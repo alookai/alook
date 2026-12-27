@@ -47,9 +47,9 @@ function shouldActivateCardClick(event: MouseEvent<HTMLDivElement>): boolean {
 }
 
 function contextBarIndicatorClass(pct: number): string {
-  if (pct >= 90) return "bg-destructive/80 dark:bg-destructive/85"
-  if (pct >= 80) return "bg-warning/80 dark:bg-warning/85"
-  return "bg-foreground/38 dark:bg-foreground/50"
+  if (pct >= 90) return "bg-destructive/85"
+  if (pct >= 80) return "bg-warning/85"
+  return "bg-foreground/35"
 }
 
 export function BotCardView({
@@ -119,8 +119,7 @@ export function BotCardView({
         className={cn(
           "flex items-start justify-between gap-3",
           (different || hasContext)
-            && "@max-md:grid @max-md:grid-cols-[auto_minmax(0,1fr)_auto] "
-            + "@max-md:items-start @max-md:gap-x-3 @max-md:gap-y-1.5",
+            && "@max-md:grid @max-md:grid-cols-[auto_minmax(0,1fr)_auto] @max-md:gap-y-2",
         )}
       >
         <AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={40} />
@@ -134,7 +133,7 @@ export function BotCardView({
             <div
               className={cn(
                 "flex min-h-6 min-w-0 flex-wrap items-center gap-2",
-                different && "@max-md:col-start-2 @max-md:row-start-1 @max-md:self-center",
+                different && "col-start-2 row-start-1 @max-md:self-center",
               )}
             >
               {onClick ? (
@@ -170,8 +169,8 @@ export function BotCardView({
               "flex min-h-4 min-w-0 items-center gap-1.5 whitespace-nowrap text-xs leading-4 text-muted-foreground",
               (different || bot.lastRefreshContextAt) && "@max-md:gap-1",
               different
-                && "@max-md:col-start-2 @max-md:col-span-2 @max-md:row-start-2 @max-md:flex-wrap "
-                + "@max-md:gap-x-1.5 @max-md:gap-y-0.5 @max-md:whitespace-normal",
+                && "col-start-2 col-span-2 row-start-2 @max-md:flex-wrap "
+                + "@max-md:gap-x-1.5 @max-md:gap-y-1 @max-md:whitespace-normal",
             )}>
               <span
                 className={cn(
@@ -197,7 +196,7 @@ export function BotCardView({
                 className={cn(
                   "flex min-w-0 items-center font-mono",
                   different
-                    && "@max-md:order-3 @max-md:basis-full @max-md:flex-wrap @max-md:gap-x-2.5 @max-md:gap-y-0.5",
+                    && "@max-md:order-3 @max-md:basis-full @max-md:flex-wrap @max-md:gap-x-3 @max-md:gap-y-0.5",
                 )}
               >
                 {different ? (
@@ -234,28 +233,26 @@ export function BotCardView({
               data-slot="bot-card-context"
               title={contextTitle}
               className={cn(
-                "flex shrink-0 self-end items-center justify-end font-sans text-xs leading-4 tabular-nums",
-                "@max-md:col-start-2 @max-md:col-span-2 @max-md:self-auto @max-md:justify-start @max-md:gap-1.5",
-                different ? "@max-md:row-start-3" : "@max-md:row-start-2",
+                "col-start-2 col-span-2 flex shrink-0 self-end items-center gap-1.5",
+                "font-sans text-xs leading-4 tabular-nums",
+                different ? "row-start-3" : "row-start-2",
               )}
             >
-              <span className="hidden text-2xs text-muted-foreground/65 @max-md:inline">
+              <span className="text-2xs text-muted-foreground/70 sm:hidden">
                 Context
               </span>
               <span
                 data-slot="bot-card-context-value"
                 className={cn(
                   "inline-flex h-4 items-baseline gap-0.5 whitespace-nowrap",
-                  isContextCritical
-                    ? "font-medium text-destructive/85 dark:text-destructive"
-                    : "text-muted-foreground",
+                  isContextCritical ? "font-medium text-destructive/80" : "text-muted-foreground",
                 )}
               >
                 {hasContextLimit ? (
                   <>
                     <span>{formatCompactTokens(contextUsage.used)}</span>
                     {" "}
-                    <span aria-hidden className={isContextCritical ? "opacity-55" : "opacity-45"}>/</span>
+                    <span aria-hidden className="opacity-50">/</span>
                     {" "}
                     <span>{formatCompactTokens(contextUsage.limit!)}</span>
                   </>
@@ -271,7 +268,7 @@ export function BotCardView({
             data-bot-card-stop=""
             className={cn(
               "shrink-0 cursor-default",
-              (different || hasContext) && "@max-md:col-start-3 @max-md:row-start-1",
+              (different || hasContext) && "col-start-3 row-start-1",
             )}
           >
             {actions}
@@ -288,7 +285,7 @@ export function BotCardView({
             value={clampedContextPct}
             aria-label="Current context length"
             className="absolute inset-x-0 bottom-0 flex-nowrap gap-0"
-            trackClassName="h-0.75 rounded-none bg-foreground/6 shadow-none dark:bg-white/9"
+            trackClassName="h-0.75 rounded-none bg-foreground/8 shadow-none"
             indicatorClassName={cn("rounded-none", contextBarIndicatorClass(displayContextPct))}
           />
         </div>

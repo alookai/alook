@@ -240,7 +240,7 @@ describe("BotCardView", () => {
     const barWrap = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-bar"]')!
     expect(ctx).not.toBeNull()
     expect(ctx).toHaveAttribute("title", "Current context: 42,500 / 272,000 tokens (16%)")
-    expect(ctx).toHaveClass("font-sans", "tabular-nums", "@max-md:col-start-2", "@max-md:row-start-2")
+    expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-2")
     expect(ctx).not.toHaveClass("font-mono")
     expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
     expect(ctx).toHaveTextContent("Context")
@@ -250,7 +250,7 @@ describe("BotCardView", () => {
     expect(barWrap).toHaveClass("pointer-events-none", "absolute", "inset-0", "overflow-hidden")
     expect(barWrap.style.borderRadius).toBe("inherit")
     expect(barWrap.contains(view.getByRole("progressbar", { name: "Current context length" }))).toBe(true)
-    expect(barWrap.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/38")
+    expect(barWrap.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
 
     // Clicking the read-only context label still activates the card click
     fireEvent.click(ctx)
@@ -260,7 +260,7 @@ describe("BotCardView", () => {
     view.rerender(
       <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 79_000, limit: 100_000 }} />,
     )
-    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/38")
+    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]'))
       .toHaveTextContent("79K / 100K")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]'))
@@ -273,7 +273,7 @@ describe("BotCardView", () => {
       )
       expect(view.container.querySelector('[data-slot="bot-card-context"]'))
         .toHaveAttribute("title", `Current context: ${used.toLocaleString()} / 100,000 tokens (${pct}%)`)
-      expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/80")
+      expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/85")
       const val = view.container.querySelector('[data-slot="bot-card-context-value"]')!
       expect(val).toHaveTextContent(label)
       expect(val).toHaveClass("text-muted-foreground")
@@ -285,9 +285,9 @@ describe("BotCardView", () => {
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]'))
       .toHaveAttribute("title", "Current context: 90,000 / 100,000 tokens (90%)")
-    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/80")
+    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveTextContent("90K / 100K")
-    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/85")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/80")
 
     // Overflow clamping when used > limit (clamps to 100%, destructive tone)
     view.rerender(
@@ -297,9 +297,9 @@ describe("BotCardView", () => {
       .toHaveAttribute("title", "Current context: 240,000 / 200,000 tokens (100%)")
     expect(view.getByRole("progressbar", { name: "Current context length" }))
       .toHaveAttribute("aria-valuenow", "100")
-    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/80")
+    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveTextContent("240K / 200K")
-    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/85")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/80")
   })
 
   it("omits bottom bar when limit is missing/non-positive and locks mobile col-start-2 with model mismatch", () => {
@@ -332,7 +332,7 @@ describe("BotCardView", () => {
     )
     const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
     expect(ctx).toHaveAttribute("title", "Current context: 64,200 tokens")
-    expect(ctx).toHaveClass("font-sans", "tabular-nums", "@max-md:col-start-2", "@max-md:row-start-3")
+    expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-3")
     expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
     expect(ctx).toHaveTextContent("Context")
     expect(ctx).toHaveTextContent("64.2K")
