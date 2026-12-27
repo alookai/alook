@@ -9,12 +9,15 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
+import { prefillComposerDraft } from "@/lib/community/messages/composer-draft"
 import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
 
 export function useStartBotChat(source: ReturnType<typeof useCommunityViewSource>) {
   const currentUser = useCurrentUser()
+  const registry = useOptionalCommunityDbRegistry()
   const queryClient = useContext(QueryClientContext)
   const createOrGetDm = useCreateOrGetDm()
   const { accept } = useDmMessageSender()
@@ -24,7 +27,19 @@ export function useStartBotChat(source: ReturnType<typeof useCommunityViewSource
   const inFlight = useRef(false)
   const [pending, setPending] = useAtom(useCreateAtom(false))
 
-  const start = async ({ botId, content, onAccepted, errorMessage }: { botId: string; content: string; onAccepted?: () => void; errorMessage: string }) => {
+  const start = async ({
+    botId,
+    content,
+    mode = "send",
+    onAccepted,
+    errorMessage,
+  }: {
+    botId: string
+    content: string
+    mode?: "send" | "draft"
+    onAccepted?: () => void
+    errorMessage: string
+  }) => {
     if (inFlight.current) return
     const assert = source.capture()
     inFlight.current = true
@@ -37,6 +52,15 @@ export function useStartBotChat(source: ReturnType<typeof useCommunityViewSource
         ?? (await createOrGetDm.mutateAsync({ userId: botId, assertActive: assert })).conversation.id
       assert()
       if (!intentCurrent()) throw new DOMException("Retired bot chat navigation", "AbortError")
+      if (mode === "draft") {
+        const accountId = registry?.accountId ?? currentUser.id
+        if (accountId && content.trim()) {
+          prefillComposerDraft(`${accountId}:dm/${dmId}`, content)
+        }
+        onAccepted?.()
+        router.push(`/c/me/${dmId}`)
+        return
+      }
       const receipt = accept({
         dmId,
         content,

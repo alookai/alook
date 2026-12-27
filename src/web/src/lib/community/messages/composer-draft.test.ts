@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import {
+  buildPlainTextComposerDoc,
   draftStorageKey,
   migrateLegacyComposerDraft,
+  prefillComposerDraft,
   readComposerDraft,
+  subscribeComposerDraftPrefill,
   writeComposerDraft,
   scheduleComposerDraftWrite,
   flushComposerDraft,
@@ -323,5 +326,46 @@ describe("composer-draft", () => {
     writeComposerDraft("srv/multi-quote", doc)
     expect(readComposerDraft("srv/multi-quote")).toEqual(doc)
     expect(migrateLegacyComposerDraft(doc)).toBe(doc)
+  })
+
+  it("prefills empty drafts, appends after a blank line preserving pills, skips duplicates, and notifies mounted listeners", () => {
+    const received: unknown[] = []
+    const unsubscribe = subscribeComposerDraftPrefill("acct:dm/bot_1", (doc) => {
+      received.push(doc)
+    })
+
+    const prompt = "Set up a daily standup summary."
+    const first = prefillComposerDraft("acct:dm/bot_1", prompt)
+    expect(first).toEqual(buildPlainTextComposerDoc(prompt))
+    expect(readComposerDraft("acct:dm/bot_1")).toEqual(first)
+    expect(received).toHaveLength(1)
+
+    // Repeat call skips duplicate insertion without mutating the doc.
+    const dup = prefillComposerDraft("acct:dm/bot_1", prompt)
+    expect(dup).toEqual(first)
+    expect(readComposerDraft("acct:dm/bot_1")).toEqual(first)
+
+    // Existing non-empty draft with a mention pill + trailing empty paragraph gets blank-line separation.
+    const withTrailingBlank = {
+      type: "doc",
+      content: [...DOC_WITH_PILL.content, { type: "paragraph" }],
+    }
+    writeComposerDraft("acct:dm/bot_1", withTrailingBlank)
+    const appended = prefillComposerDraft("acct:dm/bot_1", prompt)
+    expect(appended).toEqual({
+      type: "doc",
+      content: [
+        ...DOC_WITH_PILL.content,
+        { type: "paragraph" },
+        ...buildPlainTextComposerDoc(prompt).content,
+      ],
+    })
+    expect(readComposerDraft("acct:dm/bot_1")).toEqual(appended)
+
+    // Re-prefilling the same prompt after append is still deduplicated.
+    const dupAfterAppend = prefillComposerDraft("acct:dm/bot_1", prompt)
+    expect(dupAfterAppend).toEqual(appended)
+
+    unsubscribe()
   })
 })

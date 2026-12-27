@@ -67,6 +67,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "community:railDock:",
   "community:dmMentionGroupMuted:",
   "community:railGentleRemindersDismissed:",
+  "community:scheduleView:",
   "c-composer-draft:",
   "alook:work-threads:",
   "alook:message-block-expanded:v1",

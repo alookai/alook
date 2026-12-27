@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type TransitionEvent,
 } from "react"
 import { prefersReducedMotion } from "@/lib/reduced-motion"
@@ -22,7 +23,6 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
 import { ScheduleLedgerEventBody } from "./schedule-agenda-view"
-import { ScheduleEmptyCatalog } from "./schedule-empty-catalog"
 import {
   addLocalDays,
   CASCADE_STEP_PX,
@@ -55,7 +55,7 @@ import {
   ScheduleBotDot,
   ScheduleRunStatusBadge,
 } from "./schedule-status"
-import type { ScheduleActor, ScheduleOccurrenceItem } from "./schedule-types"
+import type { ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
 
 const TOTAL_GRID_HEIGHT_PX = WEEK_HOURS.length * WEEK_HOUR_HEIGHT_PX
@@ -309,13 +309,7 @@ export function ScheduleWeekView({
   occurrences,
   selectedOccurrenceKey,
   onSelectOccurrence,
-  bots = [],
-  botsLoading = false,
-  selectedBot = null,
-  onAskBot,
-  askingBot = false,
-  onOpenBots,
-  onClearBotFilter,
+  emptyState,
 }: {
   weekKey?: string
   direction?: -1 | 0 | 1
@@ -326,13 +320,7 @@ export function ScheduleWeekView({
   occurrences: readonly ScheduleOccurrenceItem[]
   selectedOccurrenceKey: string | null
   onSelectOccurrence: (occurrence: ScheduleOccurrenceItem) => void
-  bots?: readonly ScheduleActor[]
-  botsLoading?: boolean
-  selectedBot?: ScheduleActor | null
-  onAskBot?: (botId: string, prompt?: string) => void
-  askingBot?: boolean
-  onOpenBots?: () => void
-  onClearBotFilter?: () => void
+  emptyState?: ReactNode
 }) {
   const now = useScheduleClockMinute()
   const scrollViewportRef = useRef<HTMLDivElement>(null)
@@ -546,10 +534,11 @@ export function ScheduleWeekView({
   const dayTabIdPrefix = useId()
   const dayPanelId = `${dayTabIdPrefix}-day-panel`
   const selectedDayTabId = selectedDayIndex >= 0 ? `${dayTabIdPrefix}-day-tab-${selectedDayIndex}` : undefined
+  const showEmptyWeekState = !refreshing && occurrences.length === 0 && Boolean(emptyState)
 
   return (
     <div data-testid={tid.scheduleWeekGrid} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col sm:hidden">
+      <div className={cn("flex flex-col sm:hidden", !showEmptyWeekState && "min-h-0 flex-1")}>
         <div className="shrink-0 overflow-hidden border-b border-border/50 bg-background px-4 py-3">
           <div className={styles.dayStrip}>
             <div
@@ -619,6 +608,7 @@ export function ScheduleWeekView({
           </div>
         </div>
 
+        {!showEmptyWeekState ? (
         <div
           data-swipe-ignore=""
           data-schedule-swipe-surface="true"
@@ -682,9 +672,10 @@ export function ScheduleWeekView({
             ) : null}
           </div>
         </div>
+        ) : null}
       </div>
 
-      <div className="hidden min-h-0 flex-1 flex-col bg-background sm:flex">
+      <div className={cn("hidden flex-col bg-background sm:flex", !showEmptyWeekState && "min-h-0 flex-1")}>
         <div className="grid shrink-0 grid-cols-[4rem_minmax(0,1fr)] overflow-hidden border-b border-border/65 bg-background">
           <div className="flex items-end justify-end border-r border-border/45 pr-2.5 pb-2 select-none">
             <span
@@ -758,24 +749,12 @@ export function ScheduleWeekView({
           </div>
         </div>
 
+        {!showEmptyWeekState ? (
         <ScrollArea
           viewportRef={scrollViewportRef}
           className="min-h-0 flex-1"
           viewportClassName="size-full"
-          contentClassName={!refreshing && occurrences.length === 0 ? "flex min-h-full flex-col" : undefined}
         >
-          {!refreshing && occurrences.length === 0 ? (
-            <ScheduleEmptyCatalog
-              bots={bots}
-              botsLoading={botsLoading}
-              selectedBot={selectedBot}
-              onAskBot={onAskBot}
-              askingBot={askingBot}
-              onOpenBots={onOpenBots}
-              onClearBotFilter={onClearBotFilter}
-              includeEmptyTestId
-            />
-          ) : (
           <div
             className="relative grid grid-cols-[4rem_minmax(0,1fr)] overflow-x-hidden"
             style={{ height: TOTAL_GRID_HEIGHT_PX }}
@@ -992,9 +971,26 @@ export function ScheduleWeekView({
               {refreshing ? <ScheduleWeekInlineSkeleton /> : null}
             </div>
           </div>
-          )}
         </ScrollArea>
+        ) : null}
       </div>
+
+      {showEmptyWeekState ? (
+        <div
+          id={dayPanelId}
+          role="tabpanel"
+          aria-labelledby={selectedDayTabId}
+          className="flex min-h-0 flex-1 flex-col bg-background"
+        >
+          <ScrollArea
+            className="min-h-0 flex-1"
+            viewportClassName="size-full"
+            contentClassName="flex min-h-full flex-col"
+          >
+            {emptyState}
+          </ScrollArea>
+        </div>
+      ) : null}
     </div>
   )
 }

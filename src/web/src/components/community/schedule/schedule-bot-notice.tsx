@@ -71,7 +71,7 @@ export function ScheduleBotNotice({
           className={NOTICE_ACTION_CLASS}
         >
           <ScheduleActorAvatar actor={directBot} size={16} />
-          <span>{askingBot ? "Starting chat…" : `Ask ${directBot.name} to schedule`}</span>
+          <span>{askingBot ? "Opening chat…" : `Ask ${directBot.name} to schedule`}</span>
           <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         </Button>
       ) : onAskBot ? (
@@ -89,7 +89,7 @@ export function ScheduleBotNotice({
               />
             }
           >
-            <span>{askingBot ? "Starting chat…" : "Ask a bot to schedule"}</span>
+            <span>{askingBot ? "Opening chat…" : "Ask a bot to schedule"}</span>
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
           </PopoverTrigger>
           <PopoverContent align="end" className="w-56 p-1.5">

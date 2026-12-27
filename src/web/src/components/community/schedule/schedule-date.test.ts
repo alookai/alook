@@ -1,17 +1,22 @@
 import { describe, expect, it } from "vitest"
 import {
+  findOutsideRangeScheduleJump,
   formatAgendaDayLabel,
   formatMobileDayHeading,
   formatOccurrenceTime,
+  formatScheduleJumpTime,
   formatWeekRangeLabel,
+  getAgendaQueryRange,
+  getAgendaRangeBounds,
   getWeekDays,
+  getWeekQueryRange,
   groupOccurrencesByDay,
   layoutDayOccurrences,
   localDayKey,
   resolveOccurrenceEndAt,
   startOfWeek,
 } from "./schedule-date"
-import type { ScheduleOccurrenceItem, ScheduleOccurrenceRunStatus } from "./schedule-types"
+import type { ScheduleEventItem, ScheduleOccurrenceItem, ScheduleOccurrenceRunStatus } from "./schedule-types"
 
 function makeOccurrence(
   id: string,
@@ -46,12 +51,12 @@ function makeOccurrence(
 }
 
 describe("schedule-date", () => {
-  it("computes Monday-first week days across a month boundary", () => {
+  it("computes rolling [anchor - 2, anchor + 4] week days and [-2d, +30d] agenda range across month boundaries", () => {
     const wed = new Date(2026, 10, 25)
-    const monday = startOfWeek(wed, 1)
-    expect(localDayKey(monday)).toBe("2026-11-23")
+    expect(localDayKey(startOfWeek(wed, 1))).toBe("2026-11-23")
 
-    const days = getWeekDays(new Date(2026, 11, 2), 1)
+    // Rolling week anchored on Wednesday Dec 2 -> Nov 30 .. Dec 6
+    const days = getWeekDays(new Date(2026, 11, 2))
     expect(days.map(localDayKey)).toEqual([
       "2026-11-30",
       "2026-12-01",
@@ -62,6 +67,72 @@ describe("schedule-date", () => {
       "2026-12-06",
     ])
     expect(formatWeekRangeLabel(days)).toContain("2026")
+
+    // Rolling week anchored on Sunday Dec 27 -> Fri Dec 25 .. Thu Dec 31
+    const sunday = new Date(2026, 11, 27)
+    const sundayDays = getWeekDays(sunday)
+    expect(sundayDays.map(localDayKey)).toEqual([
+      "2026-12-25",
+      "2026-12-26",
+      "2026-12-27",
+      "2026-12-28",
+      "2026-12-29",
+      "2026-12-30",
+      "2026-12-31",
+    ])
+    const weekRange = getWeekQueryRange(sunday)
+    expect(localDayKey(new Date(weekRange.from))).toBe("2026-12-25")
+    expect(localDayKey(new Date(weekRange.to))).toBe("2027-01-01")
+
+    // Agenda range extends from anchor - 2d through anchor + 30d
+    const agendaRange = getAgendaQueryRange(wed, 30)
+    expect(localDayKey(new Date(agendaRange.from))).toBe("2026-11-23")
+    expect(localDayKey(new Date(agendaRange.to))).toBe("2026-12-25")
+    const [agendaStart, agendaEnd] = getAgendaRangeBounds(wed, 30)
+    expect(localDayKey(agendaStart)).toBe("2026-11-23")
+    expect(localDayKey(agendaEnd)).toBe("2026-12-24")
+  })
+
+  it("finds earliest upcoming nextRunAt or latest past event for outside-range jumps", () => {
+    const now = new Date(2026, 10, 25, 10, 0)
+    const makeEvent = (
+      id: string,
+      startAt: string,
+      nextRunAt?: string | null,
+      lastScheduledAt?: string | null,
+    ): ScheduleEventItem => ({
+      id,
+      title: `Task ${id}`,
+      creator: { id: "bot_1", name: "Alli", kind: "bot" },
+      startAt,
+      durationMinutes: 30,
+      endAt: null,
+      timeZone: "UTC",
+      recurrence: { recurring: Boolean(nextRunAt), label: nextRunAt ? "Daily" : "One-time", nextRunAt: nextRunAt ?? null },
+      sourceMessage: { messageId: `msg_${id}`, accessible: true },
+      ...(lastScheduledAt ? { lastExecution: { status: "completed", scheduledAt: lastScheduledAt } } : {}),
+    })
+
+    expect(findOutsideRangeScheduleJump([], now)).toBeNull()
+
+    const dec10 = new Date(2026, 11, 10, 9, 30).toISOString()
+    const dec04 = new Date(2026, 11, 4, 8, 15).toISOString()
+    const nov10 = new Date(2026, 10, 10, 14, 0).toISOString()
+    const nextTarget = findOutsideRangeScheduleJump(
+      [makeEvent("e1", nov10, dec10), makeEvent("e2", nov10, dec04), makeEvent("e3", nov10, null, nov10)],
+      now,
+    )
+    expect(nextTarget).toMatchObject({ kind: "next", iso: dec04 })
+    expect(localDayKey(nextTarget!.targetDate)).toBe("2026-12-04")
+    expect(formatScheduleJumpTime(dec04, now)).toContain("08:15")
+
+    const nov18 = new Date(2026, 10, 18, 16, 45).toISOString()
+    const pastTarget = findOutsideRangeScheduleJump(
+      [makeEvent("p1", nov10, null, nov10), makeEvent("p2", nov18, null, nov18)],
+      now,
+    )
+    expect(pastTarget).toMatchObject({ kind: "last", iso: nov18 })
+    expect(localDayKey(pastTarget!.targetDate)).toBe("2026-11-18")
   })
 
   it("keeps consecutive non-overlapping 30m tasks full-width, cascades staggered overlaps, and splits or overflows simultaneous tasks", () => {

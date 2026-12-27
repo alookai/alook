@@ -1,6 +1,9 @@
-import type { ScheduleOccurrenceItem } from "./schedule-types"
+import type { ScheduleEventItem, ScheduleOccurrenceItem } from "./schedule-types"
 
 const DEFAULT_WEEK_STARTS_ON = 1
+const ROLLING_WEEK_LEAD_DAYS = 2
+const ROLLING_WEEK_LENGTH_DAYS = 7
+const AGENDA_LEAD_DAYS = 2
 const DEFAULT_BLOCK_MINUTES = 60
 const MIN_BLOCK_MINUTES = 28
 const STAGGER_MIN_GAP_MINUTES = 26
@@ -26,33 +29,123 @@ export function startOfWeek(date: Date, weekStartsOn: 0 | 1 = DEFAULT_WEEK_START
   return addLocalDays(dayStart, -diff)
 }
 
-export function getWeekDays(anchorDate: Date, weekStartsOn: 0 | 1 = DEFAULT_WEEK_STARTS_ON): Date[] {
-  const weekStart = startOfWeek(anchorDate, weekStartsOn)
-  return Array.from({ length: 7 }, (_, i) => addLocalDays(weekStart, i))
+export function getWeekDays(anchorDate: Date): Date[] {
+  const weekStart = addLocalDays(startOfLocalDay(anchorDate), -ROLLING_WEEK_LEAD_DAYS)
+  return Array.from({ length: ROLLING_WEEK_LENGTH_DAYS }, (_, i) => addLocalDays(weekStart, i))
 }
 
-export function getWeekQueryRange(anchorDate: Date, weekStartsOn: 0 | 1 = DEFAULT_WEEK_STARTS_ON): {
+export function getWeekQueryRange(anchorDate: Date): {
   from: string
   to: string
 } {
-  const from = startOfWeek(anchorDate, weekStartsOn)
-  const to = addLocalDays(from, 7)
+  const from = addLocalDays(startOfLocalDay(anchorDate), -ROLLING_WEEK_LEAD_DAYS)
+  const to = addLocalDays(from, ROLLING_WEEK_LENGTH_DAYS)
   return {
     from: from.toISOString(),
     to: to.toISOString(),
   }
+}
+
+export function getAgendaRangeBounds(anchorDate: Date, horizonDays = 30): [Date, Date] {
+  const anchor = startOfLocalDay(anchorDate)
+  return [
+    addLocalDays(anchor, -AGENDA_LEAD_DAYS),
+    addLocalDays(anchor, Math.max(0, horizonDays - 1)),
+  ]
 }
 
 export function getAgendaQueryRange(anchorDate: Date, horizonDays = 30): {
   from: string
   to: string
 } {
-  const from = startOfLocalDay(anchorDate)
-  const to = addLocalDays(from, horizonDays)
+  const anchor = startOfLocalDay(anchorDate)
+  const from = addLocalDays(anchor, -AGENDA_LEAD_DAYS)
+  const to = addLocalDays(anchor, horizonDays)
   return {
     from: from.toISOString(),
     to: to.toISOString(),
   }
+}
+
+export type ScheduleRangeJumpTarget = {
+  kind: "next" | "last"
+  iso: string
+  targetDate: Date
+  event: ScheduleEventItem
+}
+
+export function findOutsideRangeScheduleJump(
+  events: readonly ScheduleEventItem[],
+  now = new Date(),
+): ScheduleRangeJumpTarget | null {
+  if (events.length === 0) return null
+  const nowMs = now.getTime()
+
+  let earliestFuture: { ms: number; iso: string; event: ScheduleEventItem } | null = null
+  let earliestNext: { ms: number; iso: string; event: ScheduleEventItem } | null = null
+  for (const event of events) {
+    const iso = event.recurrence.nextRunAt
+    if (!iso) continue
+    const ms = Date.parse(iso)
+    if (!Number.isFinite(ms)) continue
+    if (!earliestNext || ms < earliestNext.ms) {
+      earliestNext = { ms, iso, event }
+    }
+    if (ms >= nowMs && (!earliestFuture || ms < earliestFuture.ms)) {
+      earliestFuture = { ms, iso, event }
+    }
+  }
+  const chosenNext = earliestFuture ?? earliestNext
+  if (chosenNext) {
+    return {
+      kind: "next",
+      iso: chosenNext.iso,
+      targetDate: startOfLocalDay(new Date(chosenNext.ms)),
+      event: chosenNext.event,
+    }
+  }
+
+  let latestPast: { ms: number; iso: string; event: ScheduleEventItem } | null = null
+  for (const event of events) {
+    const iso = event.lastExecution?.scheduledAt ?? event.startAt
+    if (!iso) continue
+    const ms = Date.parse(iso)
+    if (!Number.isFinite(ms)) continue
+    if (!latestPast || ms > latestPast.ms) {
+      latestPast = { ms, iso, event }
+    }
+  }
+  if (!latestPast) return null
+  return {
+    kind: "last",
+    iso: latestPast.iso,
+    targetDate: startOfLocalDay(new Date(latestPast.ms)),
+    event: latestPast.event,
+  }
+}
+
+export function formatScheduleJumpTime(iso: string, now = new Date()): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ""
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date)
+  const diffDays = Math.round(
+    (startOfLocalDay(date).getTime() - startOfLocalDay(now).getTime()) / 86_400_000,
+  )
+  if (diffDays === 0) return `Today, ${time}`
+  if (diffDays === 1) return `Tomorrow, ${time}`
+  if (diffDays === -1) return `Yesterday, ${time}`
+  const sameYear = date.getFullYear() === now.getFullYear()
+  const dayLabel = new Intl.DateTimeFormat(
+    undefined,
+    sameYear
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" },
+  ).format(date)
+  return `${dayLabel}, ${time}`
 }
 
 export function localDayKey(date: Date): string {

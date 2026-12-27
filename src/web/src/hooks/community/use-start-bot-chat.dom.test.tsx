@@ -6,6 +6,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { clearComposerDraft, readComposerDraft, writeComposerDraft, buildPlainTextComposerDoc } from "@/lib/community/messages/composer-draft"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useStartBotChat } from "./use-start-bot-chat"
@@ -63,7 +64,16 @@ describe("useStartBotChat cache-first DM resolution", () => {
     owner.client.setQueryData(communityKeys.dms(), { ids: ["dm-bot-cached"] })
 
     const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+      createElement(
+        CommunityTestProvider,
+        {
+          client: owner.client,
+          registry: owner.registry,
+          userId: "viewer",
+          retainOwner: true,
+        },
+        children,
+      )
     const view = renderHook(() => useStartBotChat(useCommunityViewSource("bot-chat")), { wrapper })
 
     await act(async () => {
@@ -101,7 +111,16 @@ describe("useStartBotChat cache-first DM resolution", () => {
     mocks.createDm.mockResolvedValue({ conversation: { id: "dm-bot-hidden" } })
 
     const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true }, children)
+      createElement(
+        CommunityTestProvider,
+        {
+          client: owner.client,
+          registry: owner.registry,
+          userId: "viewer",
+          retainOwner: true,
+        },
+        children,
+      )
     const view = renderHook(() => useStartBotChat(useCommunityViewSource("bot-chat")), { wrapper })
 
     await act(async () => {
@@ -114,6 +133,78 @@ describe("useStartBotChat cache-first DM resolution", () => {
 
     expect(mocks.createDm).toHaveBeenCalledWith(expect.objectContaining({ userId: "bot-1" }))
     expect(mocks.push).toHaveBeenCalledWith("/c/me/dm-bot-hidden")
+    view.unmount()
+  })
+
+  it("prefills the DM composer draft without sending in draft mode and appends after existing drafts", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    await writeCommunityCollectionRows(
+      owner.registry,
+      "channels",
+      [canonicalChannelRow(channelResourceFixture({ id: "dm-bot-draft", type: "dm", serverId: null, name: null }))],
+      (row) => row.id,
+    )
+    await writeCommunityCollectionRows(
+      owner.registry,
+      "channelMemberships",
+      [
+        canonicalChannelMembershipRow("dm-bot-draft", "viewer", "access", { source: "added" }),
+        canonicalChannelMembershipRow("dm-bot-draft", "bot-1", "access", { source: "added" }),
+      ],
+      (row) => row.id,
+    )
+    owner.client.setQueryData(communityKeys.dms(), { ids: ["dm-bot-draft"] })
+    const scope = `${owner.registry.accountId}:dm/dm-bot-draft`
+    clearComposerDraft(scope)
+
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        CommunityTestProvider,
+        {
+          client: owner.client,
+          registry: owner.registry,
+          userId: "viewer",
+          retainOwner: true,
+        },
+        children,
+      )
+    const view = renderHook(() => useStartBotChat(useCommunityViewSource("schedule-ask-bot")), { wrapper })
+
+    const prompt = "Help me set up a recurring schedule."
+    await act(async () => {
+      await view.result.current.start({
+        botId: "bot-1",
+        content: prompt,
+        mode: "draft",
+        errorMessage: "Failed to open schedule chat",
+      })
+    })
+
+    expect(mocks.accept).not.toHaveBeenCalled()
+    expect(mocks.push).toHaveBeenCalledWith("/c/me/dm-bot-draft")
+    expect(readComposerDraft(scope)).toEqual(buildPlainTextComposerDoc(prompt))
+
+    // Existing unsent draft is preserved with a blank line before the prompt.
+    writeComposerDraft(scope, buildPlainTextComposerDoc("Existing unsent note"))
+    await act(async () => {
+      await view.result.current.start({
+        botId: "bot-1",
+        content: prompt,
+        mode: "draft",
+        errorMessage: "Failed to open schedule chat",
+      })
+    })
+    expect(mocks.accept).not.toHaveBeenCalled()
+    expect(readComposerDraft(scope)).toEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Existing unsent note" }] },
+        { type: "paragraph" },
+        { type: "paragraph", content: [{ type: "text", text: prompt }] },
+      ],
+    })
+
+    clearComposerDraft(scope)
     view.unmount()
   })
 })
