@@ -173,7 +173,6 @@ export function DesktopHomeTab({ active, hasLeftInset = false, windowUnfocused =
         "w-auto! min-w-0! flex-none! cursor-pointer items-center gap-1.5 px-2.5 text-xs font-medium outline-none",
         hasLeftInset ? "ms-0.5" : "ms-1.5",
         windowUnfocused && "opacity-76",
-        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
       )}
     >
       <AlookLogoMark characterOnly className="size-3.5 shrink-0" aria-hidden="true" />

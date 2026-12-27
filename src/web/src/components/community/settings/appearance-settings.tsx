@@ -114,7 +114,7 @@ export function AppearanceSettings() {
               }}
               className={cn(
                 styles.tileCard,
-                "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                "focus-visible:outline-none",
               )}
             >
               {value === "system" ? (
@@ -160,7 +160,7 @@ export function AppearanceSettings() {
                 className={cn(
                   styles.tileCard,
                   styles.paletteCard,
-                  "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  "focus-visible:outline-none",
                 )}
               >
                 <span aria-hidden="true" className={styles.orbPair}>

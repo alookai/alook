@@ -521,8 +521,13 @@
     0 3px 10px -2px rgb(0 0 0 / 55%);
 }
 
-.eventBlockSelected {
+.eventBlockSelected,
+:global(.dark) .eventBlockSelected,
+:global([data-color-mode="dark"]) .eventBlockSelected {
   z-index: 35;
+  box-shadow:
+    0 0 0 1px var(--background),
+    0 0 0 3px var(--ring);
 }
 
 .eventBlock:hover {
@@ -571,6 +576,14 @@
 :global([data-color-mode="dark"]) .overflowRail {
   border-color: color-mix(in oklab, white 16%, var(--border));
   background: color-mix(in oklab, var(--card) 84%, white 10%);
+}
+
+.overflowRailSelected,
+:global(.dark) .overflowRailSelected,
+:global([data-color-mode="dark"]) .overflowRailSelected {
+  box-shadow:
+    0 0 0 1px var(--background),
+    0 0 0 3px var(--ring);
 }
 
 :global(.dark) .overflowRail:hover,
@@ -622,6 +635,7 @@
   .desktopDayPillSlot,
   .daySwipeTrackSettling,
   .eventBlock,
+  .overflowRail,
   .ledgerRow {
     transition: none;
   }

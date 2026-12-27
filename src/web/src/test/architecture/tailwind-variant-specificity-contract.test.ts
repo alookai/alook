@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
@@ -97,67 +97,99 @@ function resolveImportedConst(
   return null
 }
 
-function extractClassStrings(
+interface ClassExprSink {
+  strings?: string[]
+  moduleImports?: Map<string, string>
+  moduleRefs?: Array<{ cssFile: string; cssClass: string }>
+}
+
+function walkClassExpr(
   node: ts.Node,
   fileRel: string,
+  sink: ClassExprSink,
   visited = new Set<string>(),
-  out: string[] = [],
-): string[] {
+): void {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-    out.push(node.text)
-    return out
+    sink.strings?.push(node.text)
+    return
   }
   if (ts.isTemplateExpression(node)) {
-    out.push(node.head.text)
+    sink.strings?.push(node.head.text)
     for (const span of node.templateSpans) {
-      extractClassStrings(span.expression, fileRel, visited, out)
-      out.push(span.literal.text)
+      walkClassExpr(span.expression, fileRel, sink, visited)
+      sink.strings?.push(span.literal.text)
     }
-    return out
+    return
   }
   if (ts.isJsxExpression(node) && node.expression) {
-    return extractClassStrings(node.expression, fileRel, visited, out)
+    walkClassExpr(node.expression, fileRel, sink, visited)
+    return
   }
   if (ts.isExpression(node)) {
     const unwrapped = unwrapTsExpression(node)
-    if (unwrapped !== node) return extractClassStrings(unwrapped, fileRel, visited, out)
+    if (unwrapped !== node) {
+      walkClassExpr(unwrapped, fileRel, sink, visited)
+      return
+    }
+  }
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+    const cssFile = sink.moduleImports?.get(node.expression.text)
+    if (cssFile) sink.moduleRefs?.push({ cssFile, cssClass: node.name.text })
+    return
+  }
+  if (
+    ts.isElementAccessExpression(node)
+    && ts.isIdentifier(node.expression)
+    && node.argumentExpression
+  ) {
+    const arg = unwrapTsExpression(node.argumentExpression)
+    if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
+      const cssFile = sink.moduleImports?.get(node.expression.text)
+      if (cssFile) sink.moduleRefs?.push({ cssFile, cssClass: arg.text })
+    }
+    return
   }
   if (ts.isConditionalExpression(node)) {
-    extractClassStrings(node.whenTrue, fileRel, visited, out)
-    extractClassStrings(node.whenFalse, fileRel, visited, out)
-    return out
+    walkClassExpr(node.whenTrue, fileRel, sink, visited)
+    walkClassExpr(node.whenFalse, fileRel, sink, visited)
+    return
   }
   if (ts.isBinaryExpression(node)) {
     if (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      extractClassStrings(node.right, fileRel, visited, out)
-      return out
+      walkClassExpr(node.right, fileRel, sink, visited)
+      return
     }
-    extractClassStrings(node.left, fileRel, visited, out)
-    extractClassStrings(node.right, fileRel, visited, out)
-    return out
+    walkClassExpr(node.left, fileRel, sink, visited)
+    walkClassExpr(node.right, fileRel, sink, visited)
+    return
   }
   if (ts.isCallExpression(node)) {
     const callee = ts.isIdentifier(node.expression) ? node.expression.text : ""
     if (callee === "cn" || callee === "clsx" || callee === "twMerge") {
-      for (const arg of node.arguments) extractClassStrings(arg, fileRel, visited, out)
+      for (const arg of node.arguments) walkClassExpr(arg, fileRel, sink, visited)
     }
-    return out
+    return
   }
   if (ts.isIdentifier(node)) {
     const key = `${fileRel}:${node.text}`
-    if (visited.has(key)) return out
+    if (visited.has(key)) return
     visited.add(key)
     const local = findConstInit(node.text, node)
     if (local && !local.destructuredProp) {
-      extractClassStrings(local.init, fileRel, visited, out)
-      return out
+      walkClassExpr(local.init, fileRel, sink, visited)
+      return
     }
     if (fileRel) {
       const imported = resolveImportedConst(fileRel, node.text, node.getSourceFile())
-      if (imported) extractClassStrings(imported.init, imported.file, visited, out)
+      if (imported) walkClassExpr(imported.init, imported.file, sink, visited)
     }
   }
-  return out
+}
+
+function extractClassStrings(node: ts.Node, fileRel: string): string[] {
+  const strings: string[] = []
+  walkClassExpr(node, fileRel, { strings })
+  return strings
 }
 
 function getJsxAttribute(attrs: ts.JsxAttributes, name: string): ts.JsxAttribute | undefined {
@@ -249,8 +281,9 @@ function scanSourceForSpecificityDefeats(sf: ts.SourceFile, fileRel: string): Sp
 }
 
 const CONTAINER_ROOT_RE = /^@container(?:-(?:normal|size))?(?:\/[^\s:]+)?$/
-const CONTAINER_QUERY_VARIANT_RE = /^@(?:max-)?(?:[0-9]*xs|sm|md|lg|[0-9]*xl|\[[^\]]+\])(?:\/[^\s:]+)?$/
-const VIEWPORT_BREAKPOINT_VARIANT_RE = /^(?:max-)?(?:sm|md|lg|xl|2xl)$/
+const CONTAINER_QUERY_VARIANT_RE =
+  /^@(?:(?:min|max)-)?(?:[0-9]*xs|sm|md|lg|[0-9]*xl|\[[^\]]+\])(?:\/[^\s:]+)?$/
+const VIEWPORT_BREAKPOINT_VARIANT_RE = /^(?:(?:min|max)-)?(?:sm|md|lg|xl|2xl|\[[^\]]+\])$/
 const VISIBILITY_UTILITY_RE = new RegExp(
   "^(?:hidden|sr-only|not-sr-only|block|inline-block|inline|flex|inline-flex|"
     + "grid|inline-grid|table|inline-table|contents|invisible|visible)$",
@@ -262,42 +295,81 @@ interface ContainerViewportViolation {
   token: string
 }
 
+interface SubtreeBucket {
+  hasCqUtility: boolean
+  viewportHits: ContainerViewportViolation[]
+}
+
+function isClassAttribute(node: ts.JsxAttribute): boolean {
+  return ts.isIdentifier(node.name)
+    && (node.name.text === "className" || node.name.text.endsWith("ClassName"))
+}
+
 function scanContainerViewportVisibilityMix(
   sf: ts.SourceFile,
   fileRel: string,
 ): ContainerViewportViolation[] {
-  let hasContainerRoot = false
-  let hasContainerQueryUtility = false
-  const viewportVisibilityHits: ContainerViewportViolation[] = []
+  const buckets: SubtreeBucket[] = []
+  const newBucket = (): SubtreeBucket => {
+    const bucket: SubtreeBucket = { hasCqUtility: false, viewportHits: [] }
+    buckets.push(bucket)
+    return bucket
+  }
 
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isJsxAttribute(node)
-      && ts.isIdentifier(node.name)
-      && (node.name.text === "className" || node.name.text.endsWith("ClassName"))
-      && node.initializer
-    ) {
-      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-      for (const literal of extractClassStrings(node.initializer, fileRel)) {
+  const recordAttrs = (attrs: ts.JsxAttributes, bucket: SubtreeBucket): boolean => {
+    let declaresContainer = false
+    for (const prop of attrs.properties) {
+      if (!ts.isJsxAttribute(prop) || !isClassAttribute(prop) || !prop.initializer) continue
+      const line = sf.getLineAndCharacterOfPosition(prop.getStart(sf)).line + 1
+      for (const literal of extractClassStrings(prop.initializer, fileRel)) {
         for (const rawToken of literal.split(/\s+/)) {
           const token = rawToken.trim()
           if (!token) continue
           const { variants, utility } = splitVariantAndUtility(token)
-          if (CONTAINER_ROOT_RE.test(utility)) hasContainerRoot = true
+          if (CONTAINER_ROOT_RE.test(utility)) declaresContainer = true
           const hasCqVariant = variants.some((v) => CONTAINER_QUERY_VARIANT_RE.test(v))
-          if (hasCqVariant) hasContainerQueryUtility = true
+          if (hasCqVariant) bucket.hasCqUtility = true
           const hasVpVariant = variants.some((v) => VIEWPORT_BREAKPOINT_VARIANT_RE.test(v))
           if (hasVpVariant && !hasCqVariant && VISIBILITY_UTILITY_RE.test(utility)) {
-            viewportVisibilityHits.push({ file: fileRel || sf.fileName, line, token })
+            bucket.viewportHits.push({ file: fileRel || sf.fileName, line, token })
           }
         }
       }
     }
-    ts.forEachChild(node, visit)
+    return declaresContainer
   }
 
-  visit(sf)
-  return hasContainerRoot && hasContainerQueryUtility ? viewportVisibilityHits : []
+  const visit = (node: ts.Node, activeBucket: SubtreeBucket): void => {
+    if (
+      (ts.isFunctionDeclaration(node)
+        || ts.isFunctionExpression(node)
+        || ts.isArrowFunction(node)
+        || ts.isMethodDeclaration(node))
+      && node.body
+    ) {
+      const fnBucket = newBucket()
+      ts.forEachChild(node.body, (child) => visit(child, fnBucket))
+      return
+    }
+    if (ts.isJsxElement(node)) {
+      const opening = node.openingElement
+      const probe: SubtreeBucket = { hasCqUtility: false, viewportHits: [] }
+      const isContainerRoot = recordAttrs(opening.attributes, probe)
+      const target = isContainerRoot ? newBucket() : activeBucket
+      if (probe.hasCqUtility) target.hasCqUtility = true
+      target.viewportHits.push(...probe.viewportHits)
+      for (const child of node.children) visit(child, target)
+      return
+    }
+    if (ts.isJsxSelfClosingElement(node)) {
+      recordAttrs(node.attributes, activeBucket)
+      return
+    }
+    ts.forEachChild(node, (child) => visit(child, activeBucket))
+  }
+
+  visit(sf, newBucket())
+  return buckets.flatMap((b) => (b.hasCqUtility ? b.viewportHits : []))
 }
 
 interface UnlayeredBoxShadowRule {
@@ -305,16 +377,16 @@ interface UnlayeredBoxShadowRule {
   order: number
 }
 
-interface DarkHoverSpecificityViolation {
+interface HoverFocusSpecificityViolation {
   file: string
   cssClass: string
-  darkMode: string
+  darkMode: string | null
   reason: string
 }
 
 interface CssModuleFocusShadowAnalysis {
-  focusVisibleClasses: Set<string>
-  darkHoverViolations: DarkHoverSpecificityViolation[]
+  unlayeredBoxShadowClasses: Set<string>
+  hoverFocusViolations: HoverFocusSpecificityViolation[]
 }
 
 interface CssModuleFocusCollisionViolation {
@@ -327,13 +399,40 @@ interface CssModuleFocusCollisionViolation {
 
 const DARK_MODE_SELECTOR_RE = /\.dark\b|\[data-(?:color|theme|tn)-mode=["']dark["']\]/g
 
+function expandNestedSelectors(parents: string[], nestedList: string[]): string[] {
+  const out: string[] = []
+  for (const parent of parents) {
+    for (const rawNested of nestedList) {
+      const nested = rawNested.trim()
+      if (!nested) continue
+      if (!parent) out.push(nested)
+      else if (nested.includes("&")) out.push(nested.replaceAll("&", parent))
+      else out.push(`${parent} ${nested}`)
+    }
+  }
+  return out
+}
+
 function collectUnlayeredBoxShadowRules(
   css: string,
   inLayer = false,
   state = { order: 0 },
   out: UnlayeredBoxShadowRule[] = [],
+  parentSelectors: string[] = [""],
 ): UnlayeredBoxShadowRule[] {
   let i = 0
+  let ownDecls = ""
+  const emitOwnDecls = (): void => {
+    if (inLayer || !ownDecls.trim()) return
+    const resolvedParents = parentSelectors.filter(Boolean)
+    if (resolvedParents.length === 0) return
+    if (parseCssDecls(ownDecls).some((d) => d.property === "box-shadow")) {
+      state.order += 1
+      for (const sel of resolvedParents) out.push({ selector: sel, order: state.order })
+    }
+    ownDecls = ""
+  }
+
   while (i < css.length) {
     while (i < css.length && /\s/.test(css[i]!)) i += 1
     if (i >= css.length) break
@@ -341,9 +440,11 @@ function collectUnlayeredBoxShadowRules(
     const end = scanTopLevel(css, i, (_idx, ch) => ch === "{" || ch === ";")
     const header = css.slice(start, end).trim()
     if (end >= css.length || css[end] === ";") {
+      if (header && !header.startsWith("@")) ownDecls += `${header};`
       i = end + 1
       continue
     }
+    emitOwnDecls()
     const close = findClose(css, end, "{", "}")
     const body = css.slice(end + 1, close - 1)
     i = close
@@ -351,19 +452,15 @@ function collectUnlayeredBoxShadowRules(
     if (header.startsWith("@")) {
       const isLayer = /^@layer\b/i.test(header)
       if (/^@(?:media|supports|layer|container|scope|starting-style)\b/i.test(header)) {
-        collectUnlayeredBoxShadowRules(body, inLayer || isLayer, state, out)
+        collectUnlayeredBoxShadowRules(body, inLayer || isLayer, state, out, parentSelectors)
       }
       continue
     }
 
-    if (inLayer) continue
-    const decls = parseCssDecls(body)
-    if (!decls.some((d) => d.property === "box-shadow")) continue
-    state.order += 1
-    for (const sel of splitTopLevel(header, ",")) {
-      out.push({ selector: sel, order: state.order })
-    }
+    const expanded = expandNestedSelectors(parentSelectors, splitTopLevel(header, ","))
+    collectUnlayeredBoxShadowRules(body, inLayer, state, out, expanded)
   }
+  emitOwnDecls()
   return out
 }
 
@@ -396,8 +493,7 @@ function extractLocalClassesFromCompound(compound: string, out = new Set<string>
         const fnName = fnMatch[1]!.toLowerCase()
         if (fnName === "is" || fnName === "where") {
           for (const inner of splitTopLevel(compound.slice(openIdx + 1, closeIdx - 1), ",")) {
-            const innerParts = splitCombinatorParts(inner)
-            const innerSubject = innerParts.at(-1)
+            const innerSubject = splitCombinatorParts(inner).at(-1)
             if (innerSubject) extractLocalClassesFromCompound(innerSubject, out)
           }
         }
@@ -420,15 +516,8 @@ function extractLocalClassesFromCompound(compound: string, out = new Set<string>
 
 function extractDarkModeMarkers(selector: string): string[] {
   const markers = new Set<string>()
-  const globalRe = /:global\(/g
-  let match: RegExpExecArray | null
-  while ((match = globalRe.exec(selector))) {
-    const openIdx = match.index + ":global".length
-    const closeIdx = findClose(selector, openIdx, "(", ")")
-    const inner = selector.slice(openIdx + 1, closeIdx - 1)
-    for (const dm of inner.matchAll(DARK_MODE_SELECTOR_RE)) {
-      markers.add(dm[0].replace(/'/g, '"'))
-    }
+  for (const dm of selector.matchAll(DARK_MODE_SELECTOR_RE)) {
+    markers.add(dm[0].replace(/'/g, '"'))
   }
   return [...markers]
 }
@@ -436,7 +525,7 @@ function extractDarkModeMarkers(selector: string): string[] {
 function recordMaxOrder(
   outer: Map<string, Map<string, number>>,
   cls: string,
-  darkMode: string,
+  mode: string,
   order: number,
 ): void {
   let inner = outer.get(cls)
@@ -444,7 +533,7 @@ function recordMaxOrder(
     inner = new Map()
     outer.set(cls, inner)
   }
-  inner.set(darkMode, Math.max(inner.get(darkMode) ?? 0, order))
+  inner.set(mode, Math.max(inner.get(mode) ?? 0, order))
 }
 
 function analyzeCssModuleBoxShadows(
@@ -452,140 +541,77 @@ function analyzeCssModuleBoxShadows(
   fileLabel: string,
 ): CssModuleFocusShadowAnalysis {
   const rules = collectUnlayeredBoxShadowRules(stripCssComments(cssSource))
-  const focusVisibleClasses = new Set<string>()
-  const baseFocusVisibleClasses = new Set<string>()
+  const unlayeredBoxShadowClasses = new Set<string>()
+  const baseFocusVisibleMaxOrder = new Map<string, number>()
+  const baseHoverMaxOrder = new Map<string, number>()
   const darkHoverMaxOrder = new Map<string, Map<string, number>>()
   const darkFocusVisibleMaxOrder = new Map<string, Map<string, number>>()
 
   for (const rule of rules) {
     const subject = splitCombinatorParts(rule.selector).at(-1)
     if (!subject) continue
-    const hasFv = /:focus-visible\b/.test(subject)
-    const hasHover = /:hover\b/.test(subject)
-    if (!hasFv && !hasHover) continue
-
     const classes = extractLocalClassesFromCompound(subject)
     if (classes.size === 0) continue
+
+    const hasFv = /:focus-visible\b/.test(subject)
+    const hasHover = /:hover\b/.test(subject)
     const darkMarkers = extractDarkModeMarkers(rule.selector)
 
     for (const cls of classes) {
+      unlayeredBoxShadowClasses.add(cls)
       if (hasFv) {
-        focusVisibleClasses.add(cls)
-        if (darkMarkers.length === 0) baseFocusVisibleClasses.add(cls)
-        else for (const dm of darkMarkers) recordMaxOrder(darkFocusVisibleMaxOrder, cls, dm, rule.order)
+        if (darkMarkers.length === 0) {
+          baseFocusVisibleMaxOrder.set(cls, Math.max(baseFocusVisibleMaxOrder.get(cls) ?? 0, rule.order))
+        } else {
+          for (const dm of darkMarkers) recordMaxOrder(darkFocusVisibleMaxOrder, cls, dm, rule.order)
+        }
       }
-      if (hasHover && darkMarkers.length > 0) {
-        for (const dm of darkMarkers) recordMaxOrder(darkHoverMaxOrder, cls, dm, rule.order)
+      if (hasHover) {
+        if (darkMarkers.length === 0) {
+          baseHoverMaxOrder.set(cls, Math.max(baseHoverMaxOrder.get(cls) ?? 0, rule.order))
+        } else {
+          for (const dm of darkMarkers) recordMaxOrder(darkHoverMaxOrder, cls, dm, rule.order)
+        }
       }
     }
   }
 
-  const darkHoverViolations: DarkHoverSpecificityViolation[] = []
+  const hoverFocusViolations: HoverFocusSpecificityViolation[] = []
+  for (const [cls, hoverOrder] of baseHoverMaxOrder) {
+    const fvOrder = baseFocusVisibleMaxOrder.get(cls)
+    if (fvOrder !== undefined && fvOrder < hoverOrder) {
+      hoverFocusViolations.push({
+        file: fileLabel,
+        cssClass: cls,
+        darkMode: null,
+        reason: `.${cls}:hover appears after .${cls}:focus-visible`,
+      })
+    }
+  }
   for (const [cls, darkHoverModes] of darkHoverMaxOrder) {
-    if (!baseFocusVisibleClasses.has(cls)) continue
+    if (!baseFocusVisibleMaxOrder.has(cls)) continue
     const darkFvModes = darkFocusVisibleMaxOrder.get(cls)
     for (const [darkMode, hoverOrder] of darkHoverModes) {
       const fvOrder = darkFvModes?.get(darkMode)
       if (fvOrder === undefined) {
-        darkHoverViolations.push({
+        hoverFocusViolations.push({
           file: fileLabel,
           cssClass: cls,
           darkMode,
-          reason: `missing :global(${darkMode}) .${cls}:focus-visible box-shadow override`,
+          reason: `missing ${darkMode} .${cls}:focus-visible box-shadow override`,
         })
       } else if (fvOrder < hoverOrder) {
-        darkHoverViolations.push({
+        hoverFocusViolations.push({
           file: fileLabel,
           cssClass: cls,
           darkMode,
-          reason: `:global(${darkMode}) .${cls}:hover appears after :focus-visible`,
+          reason: `${darkMode} .${cls}:hover appears after :focus-visible`,
         })
       }
     }
   }
 
-  return { focusVisibleClasses, darkHoverViolations }
-}
-
-function extractCssModuleClassRefs(
-  node: ts.Node,
-  moduleImports: Map<string, string>,
-  visited = new Set<string>(),
-  out: Array<{ cssFile: string; cssClass: string }> = [],
-): Array<{ cssFile: string; cssClass: string }> {
-  if (ts.isJsxExpression(node) && node.expression) {
-    return extractCssModuleClassRefs(node.expression, moduleImports, visited, out)
-  }
-  if (ts.isExpression(node)) {
-    const unwrapped = unwrapTsExpression(node)
-    if (unwrapped !== node) return extractCssModuleClassRefs(unwrapped, moduleImports, visited, out)
-  }
-  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
-    const cssFile = moduleImports.get(node.expression.text)
-    if (cssFile) out.push({ cssFile, cssClass: node.name.text })
-    return out
-  }
-  if (
-    ts.isElementAccessExpression(node)
-    && ts.isIdentifier(node.expression)
-    && node.argumentExpression
-  ) {
-    const arg = unwrapTsExpression(node.argumentExpression)
-    if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
-      const cssFile = moduleImports.get(node.expression.text)
-      if (cssFile) out.push({ cssFile, cssClass: arg.text })
-    }
-    return out
-  }
-  if (ts.isTemplateExpression(node)) {
-    for (const span of node.templateSpans) {
-      extractCssModuleClassRefs(span.expression, moduleImports, visited, out)
-    }
-    return out
-  }
-  if (ts.isConditionalExpression(node)) {
-    extractCssModuleClassRefs(node.whenTrue, moduleImports, visited, out)
-    extractCssModuleClassRefs(node.whenFalse, moduleImports, visited, out)
-    return out
-  }
-  if (ts.isBinaryExpression(node)) {
-    if (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      extractCssModuleClassRefs(node.right, moduleImports, visited, out)
-      return out
-    }
-    extractCssModuleClassRefs(node.left, moduleImports, visited, out)
-    extractCssModuleClassRefs(node.right, moduleImports, visited, out)
-    return out
-  }
-  if (ts.isCallExpression(node)) {
-    const callee = ts.isIdentifier(node.expression) ? node.expression.text : ""
-    if (callee === "cn" || callee === "clsx" || callee === "twMerge") {
-      for (const arg of node.arguments) {
-        extractCssModuleClassRefs(arg, moduleImports, visited, out)
-      }
-    }
-    return out
-  }
-  if (ts.isIdentifier(node) && !visited.has(node.text)) {
-    visited.add(node.text)
-    const local = findConstInit(node.text, node)
-    if (local && !local.destructuredProp) {
-      extractCssModuleClassRefs(local.init, moduleImports, visited, out)
-    }
-  }
-  return out
-}
-
-function resolveCssModuleSpecifier(importerRel: string, specifier: string): string | null {
-  if (!specifier.endsWith(".module.css")) return null
-  if (!importerRel) return specifier
-  const resolved = specifier.startsWith("@/")
-    ? path.join(SRC_ROOT, specifier.slice(2))
-    : specifier.startsWith(".")
-      ? path.resolve(path.dirname(path.join(SRC_ROOT, importerRel)), specifier)
-      : null
-  if (!resolved || !existsSync(resolved) || !resolved.startsWith(SRC_ROOT)) return null
-  return path.relative(SRC_ROOT, resolved).replaceAll("\\", "/")
+  return { unlayeredBoxShadowClasses, hoverFocusViolations }
 }
 
 function scanTsxCssModuleFocusRingCollisions(
@@ -596,7 +622,10 @@ function scanTsxCssModuleFocusRingCollisions(
   const moduleImports = new Map<string, string>()
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
-    const cssRel = resolveCssModuleSpecifier(fileRel, stmt.moduleSpecifier.text)
+    const spec = stmt.moduleSpecifier.text
+    const cssRel = !spec.endsWith(".module.css")
+      ? null
+      : fileRel ? resolveRelativeModule(fileRel, spec) : spec
     if (!cssRel || !cssAnalyses.has(cssRel)) continue
     const defaultName = stmt.importClause?.name?.text
     if (defaultName) moduleImports.set(defaultName, cssRel)
@@ -609,37 +638,38 @@ function scanTsxCssModuleFocusRingCollisions(
 
   const violations: CssModuleFocusCollisionViolation[] = []
   const visit = (node: ts.Node): void => {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const classAttr = getJsxAttribute(node.attributes, "className")
-      if (classAttr?.initializer) {
-        const focusRingTokens: string[] = []
-        for (const literal of extractClassStrings(classAttr.initializer, fileRel)) {
-          for (const rawToken of literal.split(/\s+/)) {
-            const token = rawToken.trim()
-            if (!token) continue
-            const { variants, utility } = splitVariantAndUtility(token)
-            if (variants.includes("focus-visible") && /^ring(?:-|$)/.test(utility)) {
-              focusRingTokens.push(token)
-            }
+    if (ts.isJsxAttribute(node) && isClassAttribute(node) && node.initializer) {
+      const strings: string[] = []
+      const moduleRefs: Array<{ cssFile: string; cssClass: string }> = []
+      walkClassExpr(node.initializer, fileRel, { strings, moduleImports, moduleRefs })
+
+      const focusRingTokens: string[] = []
+      for (const literal of strings) {
+        for (const rawToken of literal.split(/\s+/)) {
+          const token = rawToken.trim()
+          if (!token) continue
+          const { variants, utility } = splitVariantAndUtility(token)
+          if (variants.includes("focus-visible") && /^(?:inset-)?ring(?:-|$)/.test(utility)) {
+            focusRingTokens.push(token)
           }
         }
-        if (focusRingTokens.length > 0) {
-          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          const seen = new Set<string>()
-          for (const ref of extractCssModuleClassRefs(classAttr.initializer, moduleImports)) {
-            const analysis = cssAnalyses.get(ref.cssFile)
-            if (!analysis?.focusVisibleClasses.has(ref.cssClass)) continue
-            const key = `${ref.cssFile}:${ref.cssClass}`
-            if (seen.has(key)) continue
-            seen.add(key)
-            violations.push({
-              file: fileRel || sf.fileName,
-              line,
-              cssFile: ref.cssFile,
-              cssClass: ref.cssClass,
-              tailwindToken: focusRingTokens[0]!,
-            })
-          }
+      }
+      if (focusRingTokens.length > 0 && moduleRefs.length > 0) {
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        const seen = new Set<string>()
+        for (const ref of moduleRefs) {
+          const analysis = cssAnalyses.get(ref.cssFile)
+          if (!analysis?.unlayeredBoxShadowClasses.has(ref.cssClass)) continue
+          const key = `${ref.cssFile}:${ref.cssClass}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          violations.push({
+            file: fileRel || sf.fileName,
+            line,
+            cssFile: ref.cssFile,
+            cssClass: ref.cssClass,
+            tailwindToken: focusRingTokens[0]!,
+          })
         }
       }
     }
@@ -727,7 +757,7 @@ describe("@container vs viewport visibility breakpoint contract", () => {
     expect(violations).toEqual([])
   })
 
-  it("catches synthetic PR #2846 @container + viewport sm:/md: visibility inversions and allows clean patterns", () => {
+  it("catches synthetic PR #2846 @container, @min-*, extracted-child, and sibling visibility cases", () => {
     const badFixture = parseTsFixture(`
       const DESKTOP_ONLY = "hidden md:flex"
       export function BrokenCard() {
@@ -738,9 +768,17 @@ describe("@container vs viewport visibility breakpoint contract", () => {
               <span className="md:hidden">Narrow</span>
               <span className="max-sm:hidden">Desktop</span>
               <span className="max-md:hidden">Wide</span>
+              <span className="min-[640px]:hidden">Arbitrary</span>
               <span className="sm:sr-only">Label</span>
               <div className={cn(DESKTOP_ONLY, "items-center")} />
             </div>
+          </div>
+        )
+      }
+      export function ExtractedChild() {
+        return (
+          <div className="@min-4xl:grid-cols-2">
+            <span className="max-[640px]:hidden">Child</span>
           </div>
         )
       }
@@ -753,25 +791,33 @@ describe("@container vs viewport visibility breakpoint contract", () => {
       "md:hidden",
       "max-sm:hidden",
       "max-md:hidden",
+      "min-[640px]:hidden",
       "sm:sr-only",
       "md:flex",
+      "max-[640px]:hidden",
     ])
 
-    const goodContainerFixture = parseTsFixture(`
-      export function GoodCard() {
+    const siblingAndMultiComponentFixture = parseTsFixture(`
+      export function PageShell() {
         return (
-          <div className="@container flex flex-col sm:px-4">
-            <div className="@max-md:grid">
-              <span className="@md:sr-only">Context</span>
-              <span className="@max-md:hidden">·</span>
+          <div>
+            <header className="sm:hidden">Mobile header</header>
+            <div className="@container flex flex-col sm:px-4">
+              <div className="@max-md:grid @min-[560px]:flex">
+                <span className="@md:sr-only">Context</span>
+                <span className="@max-md:hidden">·</span>
+              </div>
             </div>
           </div>
         )
       }
-    `, "good-container.tsx")
-    expect(scanContainerViewportVisibilityMix(goodContainerFixture, "")).toEqual([])
-
-    const compoundQueryFixture = parseTsFixture(`
+      export function CssOnlyContainer() {
+        return (
+          <aside className="@container/sidebar-list flex flex-col">
+            <button type="button" className="sm:hidden">Create channel</button>
+          </aside>
+        )
+      }
       export function GoodUserBar() {
         return (
           <div className="@container/user-bar flex">
@@ -779,36 +825,28 @@ describe("@container vs viewport visibility breakpoint contract", () => {
           </div>
         )
       }
-    `, "good-compound.tsx")
-    expect(scanContainerViewportVisibilityMix(compoundQueryFixture, "")).toEqual([])
-
-    const cssOnlyContainerFixture = parseTsFixture(`
-      export function GoodSidebar() {
-        return (
-          <aside className="@container/sidebar-list flex flex-col">
-            <button type="button" className="sm:hidden">Create channel</button>
-          </aside>
-        )
+      export function SeparateCqSibling() {
+        return <div className="grid @min-4xl:grid-cols-2" />
       }
-    `, "good-css-only-container.tsx")
-    expect(scanContainerViewportVisibilityMix(cssOnlyContainerFixture, "")).toEqual([])
+    `, "good-scoping.tsx")
+    expect(scanContainerViewportVisibilityMix(siblingAndMultiComponentFixture, "")).toEqual([])
   })
 })
 
-describe("unlayered CSS Module :focus-visible box-shadow and dark :hover specificity contract", () => {
-  it("forbids unlayered .module.css :focus-visible box-shadow collisions with Tailwind focus-visible:ring*", () => {
+describe("unlayered CSS Module box-shadow vs focus-visible:ring* and hover/focus specificity contract", () => {
+  it("forbids unlayered .module.css box-shadow collisions with Tailwind focus-visible:ring* across src/web/src", () => {
     const cssAnalyses = new Map<string, CssModuleFocusShadowAnalysis>()
-    const darkHoverViolations: DarkHoverSpecificityViolation[] = []
+    const hoverFocusViolations: HoverFocusSpecificityViolation[] = []
 
     for (const fullPath of listCssFiles(SRC_ROOT)) {
       if (!fullPath.endsWith(".module.css")) continue
       const cssRel = path.relative(SRC_ROOT, fullPath).replaceAll("\\", "/")
       const analysis = analyzeCssModuleBoxShadows(readFileSync(fullPath, "utf8"), cssRel)
       cssAnalyses.set(cssRel, analysis)
-      darkHoverViolations.push(...analysis.darkHoverViolations)
+      hoverFocusViolations.push(...analysis.hoverFocusViolations)
     }
 
-    expect(darkHoverViolations).toEqual([])
+    expect(hoverFocusViolations).toEqual([])
 
     const collisionViolations: CssModuleFocusCollisionViolation[] = []
     for (const fileRel of walkProductionTs(SRC_ROOT)) {
@@ -820,24 +858,31 @@ describe("unlayered CSS Module :focus-visible box-shadow and dark :hover specifi
     expect(collisionViolations).toEqual([])
   })
 
-  it("catches synthetic PR #2812 .module.css :focus-visible collisions and dark :hover specificity defeats", () => {
+  it("catches synthetic PR #2812 base/nested/bare-dark .module.css box-shadow collisions and hover overrides", () => {
     const brokenCss = `
+      .keycap {
+        box-shadow: inset 0 1px 0 #fff, 0 2px 0 #b8a586;
+      }
+      .tileCard[aria-pressed="true"] {
+        box-shadow: inset 0 0 0 2px var(--ring);
+      }
       .eventBlock:hover {
         box-shadow: 0 0 0 1.5px var(--background), 0 4px 12px rgb(0 0 0 / 20%);
       }
       :global(.dark) .eventBlock:hover,
-      :global([data-color-mode="dark"]) .eventBlock:hover {
+      [data-tn-mode="dark"] .eventBlock:hover {
         box-shadow: 0 0 0 1.5px var(--background), 0 5px 14px rgb(0 0 0 / 60%);
       }
       .eventBlock:focus-visible {
         box-shadow: inset 0 0 0 2px var(--ring);
       }
-      .reordered:focus-visible,
-      :global(.dark) .reordered:focus-visible {
-        box-shadow: inset 0 0 0 2px var(--ring);
-      }
-      :global(.dark) .reordered:hover {
-        box-shadow: 0 5px 14px rgb(0 0 0 / 60%);
+      .nestedCard {
+        &:focus-visible {
+          box-shadow: inset 0 0 0 2px var(--ring);
+        }
+        &:hover {
+          box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
+        }
       }
       @layer components {
         .layeredCard:focus-visible {
@@ -849,24 +894,24 @@ describe("unlayered CSS Module :focus-visible box-shadow and dark :hover specifi
       }
     `
     const brokenAnalysis = analyzeCssModuleBoxShadows(brokenCss, "./demo.module.css")
-    expect(brokenAnalysis.darkHoverViolations).toEqual([
+    expect(brokenAnalysis.hoverFocusViolations).toEqual([
       {
         file: "./demo.module.css",
-        cssClass: "eventBlock",
-        darkMode: ".dark",
-        reason: "missing :global(.dark) .eventBlock:focus-visible box-shadow override",
+        cssClass: "nestedCard",
+        darkMode: null,
+        reason: ".nestedCard:hover appears after .nestedCard:focus-visible",
       },
       {
         file: "./demo.module.css",
         cssClass: "eventBlock",
-        darkMode: '[data-color-mode="dark"]',
-        reason: 'missing :global([data-color-mode="dark"]) .eventBlock:focus-visible box-shadow override',
+        darkMode: ".dark",
+        reason: "missing .dark .eventBlock:focus-visible box-shadow override",
       },
       {
         file: "./demo.module.css",
-        cssClass: "reordered",
-        darkMode: ".dark",
-        reason: ":global(.dark) .reordered:hover appears after :focus-visible",
+        cssClass: "eventBlock",
+        darkMode: '[data-tn-mode="dark"]',
+        reason: 'missing [data-tn-mode="dark"] .eventBlock:focus-visible box-shadow override',
       },
     ])
 
@@ -877,12 +922,13 @@ describe("unlayered CSS Module :focus-visible box-shadow and dark :hover specifi
       export function BrokenWeekView() {
         return (
           <>
-            <button type="button" className={cn(styles.eventBlock, "focus-visible:ring-2 focus-visible:ring-inset")} />
-            <button type="button" className={cn(styles["reordered"], "focus-visible:ring-ring")} />
+            <button type="button" className={cn(styles.keycap, "focus-visible:ring-2")} />
+            <button type="button" className={cn(styles.tileCard, "focus-visible:inset-ring-2")} />
+            <Item triggerClassName={cn(styles["nestedCard"], "focus-visible:ring-ring")} />
             <button type="button" className={cn(BLOCK_CLS, "dark:focus-visible:ring-2")} />
             <button type="button" className={cn(styles.layeredCard, "focus-visible:ring-2")} />
             <button type="button" className={cn(styles.outlineOnly, "focus-visible:ring-2")} />
-            <button type="button" className={cn(styles.eventBlock, "focus-visible:outline-none")} />
+            <button type="button" className={cn(styles.keycap, "focus-visible:outline-none")} />
           </>
         )
       }
@@ -893,24 +939,31 @@ describe("unlayered CSS Module :focus-visible box-shadow and dark :hover specifi
         (v) => `${v.cssClass}:${v.tailwindToken}`,
       ),
     ).toEqual([
-      "eventBlock:focus-visible:ring-2",
-      "reordered:focus-visible:ring-ring",
+      "keycap:focus-visible:ring-2",
+      "tileCard:focus-visible:inset-ring-2",
+      "nestedCard:focus-visible:ring-ring",
       "eventBlock:dark:focus-visible:ring-2",
     ])
 
     const goodCss = `
+      .eventBlock {
+        &:hover {
+          box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
+        }
+        &:focus-visible {
+          box-shadow: inset 0 0 0 2px var(--ring);
+        }
+      }
       :global(.dark) .eventBlock:hover,
       :global([data-color-mode="dark"]) .eventBlock:hover {
         box-shadow: 0 5px 14px rgb(0 0 0 / 60%);
       }
-      .eventBlock:focus-visible,
       :global(.dark) .eventBlock:focus-visible,
       :global([data-color-mode="dark"]) .eventBlock:focus-visible {
         z-index: 40;
         box-shadow: inset 0 0 0 2px var(--ring);
       }
     `
-    const goodAnalysis = analyzeCssModuleBoxShadows(goodCss, "./good.module.css")
-    expect(goodAnalysis.darkHoverViolations).toEqual([])
+    expect(analyzeCssModuleBoxShadows(goodCss, "./good.module.css").hoverFocusViolations).toEqual([])
   })
 })

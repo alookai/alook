@@ -125,7 +125,7 @@ function ScheduleOverflowRail({
               styles.overflowRail,
               "pointer-events-auto absolute flex cursor-pointer flex-col items-center justify-center gap-1",
               "overflow-hidden rounded-md border px-1 text-center focus-visible:outline-none",
-              hasSelectedHidden && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+              hasSelectedHidden && styles.overflowRailSelected,
             )}
           />
         }
@@ -883,7 +883,7 @@ export function ScheduleWeekView({
                                 : isLayered
                                   ? styles.eventBlockLayered
                                   : undefined,
-                              isSelected && cn(styles.eventBlockSelected, "ring-2 ring-ring ring-offset-1 ring-offset-background"),
+                              isSelected && styles.eventBlockSelected,
                             )}
                           >
                             {singleLine ? (
