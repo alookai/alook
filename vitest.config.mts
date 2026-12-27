@@ -41,7 +41,12 @@ export default defineConfig({
     ],
     coverage: {
       provider: "istanbul",
-      include: ["src/**/*.{ts,tsx,js,jsx}", "scripts/ci/**/*.mjs", "src/page-host/src/**/*.mjs"],
+      include: [
+        "src/**/*.{ts,tsx,js,jsx}",
+        "scripts/ci/**/*.mjs",
+        "src/page-host/src/**/*.mjs",
+        "src/desktop/scripts/**/*.mjs",
+      ],
       exclude: [
         ...turbo.tasks["@alook/web#build"].outputs.filter(pattern => !pattern.startsWith("!")).map(pattern => "src/web/" + pattern),
         "**/*.test.*",

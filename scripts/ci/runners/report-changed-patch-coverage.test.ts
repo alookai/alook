@@ -10,8 +10,10 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
+import { buildExecutionPlan, queryNativeTasks } from "./changed-scopes.mjs"
+import { sanitizeV8CoverageReport } from "./merge-unit-coverage.mjs"
 import {
   collectChangedPatchCoverage,
   executableLineCounters,
@@ -19,6 +21,7 @@ import {
   runCli,
   validateCoverageReport,
 } from "./report-changed-patch-coverage.mjs"
+import { verifyCoveragePlan } from "./verify-coverage-plan.mjs"
 
 function location(line: number) {
   return { start: { line, column: 0 }, end: { line, column: 1 } }
@@ -301,5 +304,122 @@ describe("changed patch coverage", () => {
 
   it("requires the CLI inputs before invoking git", () => {
     expect(() => runCli([])).toThrow("--base and --report")
+  })
+
+  it("emits LCOV and flags uncovered lines for src/desktop/scripts/*.mjs end to end", () => {
+    const repoRoot = resolve(import.meta.dirname, "../../..")
+    const serverScript = "src/desktop/scripts/smoke-cache-reset-server.mjs"
+    const probesScript = "src/desktop/scripts/smoke-cache-reset-probes.mjs"
+    const cliScript = "src/desktop/scripts/smoke-cache-reset.mjs"
+    const { inventory } = queryNativeTasks({ root: repoRoot })
+    const plan = buildExecutionPlan([{ status: "M", path: serverScript }], {
+      nativeTasks: { inventory, affected: [] },
+    })
+    expect(plan.coverage.include_roots).toEqual(["src/desktop/scripts/**/*.mjs"])
+    expect(plan.coverage.required_changed_files).toEqual([serverScript])
+    expect(plan.suites.ci_contracts).toContain("scripts/ci/contracts/workflow-contract.test.ts")
+
+    const scratch = mkdtempSync(join(tmpdir(), "desktop-scripts-cov-"))
+    const childEnv = { ...process.env }
+    for (const key of ["TEST", "VITEST", "NODE_ENV"]) delete childEnv[key]
+    const runner = [
+      'import { createVitest } from "vitest/node"',
+      "const [reportsDir, includeJson] = process.argv.slice(1)",
+      "const ctx = await createVitest({",
+      "  root: process.cwd(),",
+      "  watch: false,",
+      "  testNamePattern: /smoke-cache-reset probe scripts|Windows EBWebView teardown/,",
+      "  coverage: {",
+      "    enabled: true,",
+      '    provider: "v8",',
+      "    include: JSON.parse(includeJson),",
+      '    reporter: ["json", "lcov"],',
+      "    reportsDirectory: reportsDir,",
+      "  },",
+      "})",
+      "try {",
+      "  await ctx.standalone()",
+      "  const specs = (await ctx.globTestSpecifications()).filter(",
+      '    (spec) => spec.moduleId.endsWith("scripts/ci/contracts/workflow-contract.test.ts"),',
+      "  )",
+      "  const res = await ctx.runTestSpecifications(specs, true)",
+      '  if (res.unhandledErrors.length > 0 || res.testModules.some((m) => !m.ok())) throw new Error("vitest failed")',
+      "} finally {",
+      "  await ctx.close()",
+      "}",
+    ].join("\n")
+
+    try {
+      execFileSync(
+        process.execPath,
+        ["--input-type=module", "-e", runner, scratch, JSON.stringify(plan.coverage.include_roots)],
+        { cwd: repoRoot, env: childEnv, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
+      )
+
+      const lcov = readFileSync(join(scratch, "lcov.info"), "utf8")
+      const records = lcov.split("end_of_record")
+      const serverRecord = records.find((block) => block.includes(`SF:${serverScript}`)) ?? ""
+      const probesRecord = records.find((block) => block.includes(`SF:${probesScript}`)) ?? ""
+      expect(serverRecord).toContain(`SF:${serverScript}`)
+      expect(probesRecord).toContain(`SF:${probesScript}`)
+      expect(serverRecord).toMatch(/^DA:\d+,[1-9]\d*$/m)
+      expect(probesRecord).toMatch(/^DA:\d+,[1-9]\d*$/m)
+
+      const rawReport = JSON.parse(readFileSync(join(scratch, "coverage-final.json"), "utf8"))
+      const report = sanitizeV8CoverageReport(rawReport)
+      expect(verifyCoveragePlan(plan, report, { root: repoRoot }).required_changed_files)
+        .toEqual([serverScript])
+      expect(() => verifyCoveragePlan(plan, {}, { root: repoRoot }))
+        .toThrow(`required changed coverage file is missing from merged report: ${serverScript}`)
+
+      const serverKey = Object.keys(report).find((k) => k.replaceAll("\\", "/").endsWith(`/${serverScript}`))
+      const cliKey = Object.keys(report).find((k) => k.replaceAll("\\", "/").endsWith(`/${cliScript}`))
+      expect(serverKey).toBeDefined()
+      expect(cliKey).toBeDefined()
+
+      const serverLines = [...executableLineCounters(report[serverKey!]).entries()]
+      const coveredLine = serverLines.find(([, entries]) => entries.some((e) => e.count > 0))?.[0]
+      expect(coveredLine).toBeDefined()
+      const hitResult = collectChangedPatchCoverage(
+        new Map([[serverScript, new Set([coveredLine!])]]),
+        report,
+        { root: repoRoot },
+      )
+      expect(hitResult).toMatchObject({ covered_lines: 1, missed_lines: 0, total_lines: 1, percent: 100 })
+
+      const unhitServerLine = serverLines.find(([, entries]) => entries.every((e) => e.count === 0))?.[0]
+      if (unhitServerLine !== undefined) {
+        const missedServer = collectChangedPatchCoverage(
+          new Map([[serverScript, new Set([unhitServerLine])]]),
+          report,
+          { root: repoRoot },
+        )
+        expect(missedServer).toMatchObject({
+          covered_lines: 0,
+          missed_lines: 1,
+          total_lines: 1,
+          percent: 0,
+          files: [{ path: serverScript, missed_lines: [unhitServerLine] }],
+        })
+      }
+
+      const cliLines = [...executableLineCounters(report[cliKey!]).entries()]
+      const unhitCliLine = cliLines.find(([, entries]) => entries.every((e) => e.count === 0))?.[0]
+      expect(unhitCliLine).toBeDefined()
+      const missedCli = collectChangedPatchCoverage(
+        new Map([[cliScript, new Set([unhitCliLine!])]]),
+        report,
+        { root: repoRoot },
+      )
+      expect(missedCli).toMatchObject({
+        covered_lines: 0,
+        missed_lines: 1,
+        total_lines: 1,
+        percent: 0,
+        files: [{ path: cliScript, missed_lines: [unhitCliLine!] }],
+      })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })

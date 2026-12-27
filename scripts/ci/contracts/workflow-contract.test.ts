@@ -1934,6 +1934,7 @@ describe("Turbo CI execution", () => {
     expect(rootPackageJson.devDependencies["@vitest/coverage-v8"]).toBe(rootPackageJson.devDependencies.vitest)
     expect(rootVitestConfig).toContain('provider: "istanbul"')
     expect(rootVitestConfig).toContain('"src/**/*.{ts,tsx,js,jsx}"')
+    expect(rootVitestConfig).toContain('"src/desktop/scripts/**/*.mjs"')
     expect(rootVitestConfig).toContain('"**/test-runtime/**"')
     expect(rootVitestConfig).toContain('"**/test-harness.ts"')
     expect(rootVitestConfig).toContain('"**/react-dom-harness.ts"')

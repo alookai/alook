@@ -134,7 +134,9 @@
       "build": false,
       "knip": false,
       "unit_root": null,
-      "coverage_roots": [],
+      "coverage_roots": [
+        "src/desktop/scripts/**/*.mjs"
+      ],
       "windows_suites": [],
       "integration_suites": [],
       "linux_suites": [],
