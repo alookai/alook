@@ -12,6 +12,8 @@ import {
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
+import { tryActiveAccountId, usesManagedAccountPool } from "../accounts/account-env.js";
+import { isCloneAccountMismatch } from "./jsonl-log.js";
 import { LocalClonesError, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
 import {
   cleanupCloneWorkspace,
@@ -51,7 +53,7 @@ export interface CloneLifecycleHost {
   entryKey: (agentId: string, handle: string) => string;
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
   openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
-  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
+  activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
   onClonesChanged?: (agentId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
@@ -238,11 +240,27 @@ export async function launchCloneSession(
     });
 
     const effectiveBackendId = record.override?.backendId ?? main.backendId;
+    const effectiveHasCustomEndpoint = Boolean(
+      main.hasCustomEndpoint && (!record.override || record.override.backendId === main.backendId),
+    );
+    const preLaunchAccountId = effectiveBackendId
+      ? tryActiveAccountId(
+          host.activeAccountIdFor,
+          effectiveBackendId as BuiltinBackendId,
+          effectiveHasCustomEndpoint,
+        )
+      : undefined;
     let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
-    if (resumeSessionId && effectiveBackendId && record.backendId !== effectiveBackendId) {
+    if (
+      resumeSessionId
+      && effectiveBackendId
+      && (
+        record.backendId !== effectiveBackendId
+        || (preLaunchAccountId !== undefined && isCloneAccountMismatch(record.accountId, preLaunchAccountId))
+      )
+    ) {
       host.store.setCloneExternalSessionId(agentId, record.handle, null);
-      record = host.store.getClone(agentId, record.handle)
-        ?? { ...record, externalSessionId: undefined, backendId: undefined };
+      record = host.store.getClone(agentId, record.handle)!;
       resumeSessionId = undefined;
     }
     if (!resumeSessionId) clearCloneTokenCounter(host.eventHost, agentId, record.handle);
@@ -317,14 +335,29 @@ export async function launchCloneSession(
       return;
     }
 
+    const resolvedBackendId = session.backendId ?? null;
+    const entryHasCustomEndpoint = session.hasCustomEndpoint ?? effectiveHasCustomEndpoint;
+    const postOpenAccountId = resolvedBackendId
+      ? tryActiveAccountId(host.activeAccountIdFor, resolvedBackendId, entryHasCustomEndpoint)
+      : undefined;
+    const entryAccountId = session.accountId !== undefined
+      ? session.accountId
+      : effectiveBackendId
+        ? (preLaunchAccountId ?? null)
+        : (postOpenAccountId ?? null);
+    const switchedDuringOpen = Boolean(
+      resolvedBackendId && postOpenAccountId !== undefined && postOpenAccountId !== entryAccountId,
+    );
     const entry: ActiveCloneEntry = {
       agentId,
       handle: record.handle,
       pinned: Boolean(record.override),
       voucher: voucher!.voucher,
       session,
-      backendId: session.backendId ?? null,
-      accountId: session.backendId ? (host.activeAccountIdFor?.(session.backendId) ?? null) : null,
+      backendId: resolvedBackendId,
+      accountId: entryAccountId,
+      ...(entryHasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
+      ...(switchedDuringOpen ? { pendingAccountRollover: true } : {}),
       configuredModel: session.configuredModel ?? null,
       observedModel: null,
       ephemeralWorkDir: ephemeralWorkDir!,
@@ -353,7 +386,10 @@ export async function launchCloneSession(
     entry.unsubscribe = session.onEvent((event) => handleCloneSessionEvent(host.eventHost, entry, event));
     armEntryIdleTimer(host.eventHost, entry);
 
-    if (inFlight.pendingWake) {
+    if (switchedDuringOpen) {
+      if (inFlight.pendingWake) entry.dirty = true;
+      host.eventHost.onCloneIdle(entry);
+    } else if (inFlight.pendingWake) {
       host.wakeClone(agentId, record.handle);
     } else {
       armCloneGcTimer(host, agentId, record.handle);
@@ -563,6 +599,23 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
   }
 }
 
+function hibernateEntryForRollover(
+  host: CloneLifecycleHost,
+  entry: ActiveCloneEntry,
+  hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
+): void {
+  entry.pendingAccountRollover = false;
+  entry.discardTokenReminder = true;
+  const shouldRewake = entry.dirty;
+  host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
+  clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
+  void hibernateEntry(entry).then(() => {
+    if (shouldRewake && !host.isClosing() && host.store.getClone(entry.agentId, entry.handle)) {
+      host.wakeClone(entry.agentId, entry.handle);
+    }
+  });
+}
+
 export function rolloverIdleCloneSessions(
   host: CloneLifecycleHost,
   backends: readonly BuiltinBackendId[],
@@ -570,23 +623,27 @@ export function rolloverIdleCloneSessions(
 ): void {
   if (host.isClosing() || backends.length === 0) return;
   const targets = new Set<string>(backends);
-  for (const agentId of host.store.loadedAgentIdsWithClones()) {
-    for (const clone of host.store.listClones(agentId)) {
-      if (!clone.backendId || !targets.has(clone.backendId)) continue;
-      if (host.entries.get(host.entryKey(agentId, clone.handle))?.busy) continue;
-      host.store.setCloneExternalSessionId(agentId, clone.handle, null);
-      clearCloneTokenCounter(host.eventHost, agentId, clone.handle);
-    }
-  }
   for (const entry of [...host.entries.values()]) {
-    if (entry.stopping || !entry.backendId || !targets.has(entry.backendId)) continue;
-    if (entry.busy) {
+    if (
+      entry.stopping ||
+      !usesManagedAccountPool(entry.backendId ?? undefined, targets, null, entry.hasCustomEndpoint)
+    ) {
+      continue;
+    }
+    if (entry.busy || entry.steeringInFlight) {
       entry.pendingAccountRollover = true;
       continue;
     }
-    entry.discardTokenReminder = true;
-    host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
-    clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
-    void hibernateEntry(entry).catch(() => {});
+    hibernateEntryForRollover(host, entry, hibernateEntry);
   }
+}
+
+export function handleCloneIdleRollover(
+  host: CloneLifecycleHost,
+  entry: ActiveCloneEntry,
+  hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
+): boolean {
+  if (!entry.pendingAccountRollover) return false;
+  hibernateEntryForRollover(host, entry, hibernateEntry);
+  return true;
 }

@@ -561,6 +561,7 @@ export interface PersistedCloneRecord {
   deletedAt?: number;
   externalSessionId?: string;
   backendId?: string;
+  accountId?: string | null;
   override?: PersistedCloneOverride;
   threads?: number[];
   ownerDmChannelId?: string;
@@ -601,6 +602,11 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
       const backendId = typeof rec.backendId === "string" && rec.backendId.trim().length > 0
         ? rec.backendId.trim()
         : undefined;
+      const accountId = rec.accountId === null
+        ? null
+        : typeof rec.accountId === "string" && rec.accountId.trim().length > 0
+          ? rec.accountId.trim()
+          : undefined;
       const trimStr = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
       const ownerDmChannelId = trimStr(rec.ownerDmChannelId);
       const ownerDmRef = trimStr(rec.ownerDmRef);
@@ -637,6 +643,7 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         ...(deletedAt !== undefined ? { deletedAt } : {}),
         ...(externalSessionId ? { externalSessionId } : {}),
         ...(backendId ? { backendId } : {}),
+        ...(externalSessionId && accountId !== undefined ? { accountId } : {}),
         ...(override ? { override } : {}),
         ...(threads !== undefined ? { threads } : {}),
         ...(ownerDmChannelId ? { ownerDmChannelId } : {}),
@@ -647,6 +654,37 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
   } catch {
     return [];
   }
+}
+
+export function isCloneAccountMismatch(
+  recordedAccountId: string | null | undefined,
+  activeAccountId: string | null,
+): boolean {
+  return recordedAccountId !== undefined
+    ? recordedAccountId !== activeAccountId
+    : activeAccountId !== null;
+}
+
+export function applyCloneExternalSession(
+  clone: { externalSessionId?: string; backendId?: string; accountId?: string | null },
+  externalSessionId: string | null | undefined,
+  backendId?: string | null,
+  accountId?: string | null,
+): boolean {
+  const trimOpt = (v: string | null | undefined) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const nextSession = trimOpt(externalSessionId);
+  const nextBackend = backendId !== undefined ? trimOpt(backendId) : (nextSession ? clone.backendId : undefined);
+  const nextAccount = nextSession ? (accountId !== undefined ? accountId : clone.accountId) : undefined;
+  if (clone.externalSessionId === nextSession && clone.backendId === nextBackend && clone.accountId === nextAccount) {
+    return false;
+  }
+  clone.externalSessionId = nextSession;
+  clone.backendId = nextBackend;
+  clone.accountId = nextAccount;
+  if (nextSession === undefined) delete clone.externalSessionId;
+  if (nextBackend === undefined) delete clone.backendId;
+  if (nextAccount === undefined) delete clone.accountId;
+  return true;
 }
 
 export function savePersistedClones(

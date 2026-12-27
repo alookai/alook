@@ -10,7 +10,7 @@ import type {
   PreparedExecutionResource,
 } from "@alook/agent-driver/host";
 import type { HostLaunchContext } from "./host-context.js";
-import { stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
+import { hasCustomEndpointProvider, stripEnvKeysCaseInsensitive } from "../accounts/account-env.js";
 import { AccountStoreError } from "../accounts/account-store.js";
 import { injectSystemProxyEnv, mergeNoProxyEnv } from "../daemon/system-proxy.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/git-identity-env.js";
@@ -76,19 +76,8 @@ export function createDaemonAgentDriverHost(
           },
         };
       }
-      const registration = handoff.preMintedVoucher ?? (() => {
-        handoff.broker.revokeAgent(ctx.agentId);
-        return handoff.broker.mint(
-          ctx.agentId,
-          ctx.launchId ?? "default",
-          handoff.capabilities,
-          handoff.runnerKey,
-        );
-      })();
-      const ownsVoucherLifecycle = !handoff.preMintedVoucher;
       const baseEnv = sanitizeChildEnv(process.env);
-      const providerKind = (ctx.config.runtimeConfig?.provider as { kind?: string } | undefined)?.kind;
-      const hasCustomEndpoint = providerKind === "custom" || providerKind === "custom_endpoint";
+      const hasCustomEndpoint = hasCustomEndpointProvider(ctx.config.runtimeConfig);
       const backend = (input?.backend ?? ctx.config.runtimeConfig?.runtime) as BuiltinBackendId | undefined;
       let accountPatch: ReturnType<NonNullable<HostLaunchContext["resolveAccountEnv"]>> | null = null;
       if (backend && ctx.resolveAccountEnv) {
@@ -109,6 +98,16 @@ export function createDaemonAgentDriverHost(
           throw err;
         }
       }
+      const registration = handoff.preMintedVoucher ?? (() => {
+        handoff.broker.revokeAgent(ctx.agentId);
+        return handoff.broker.mint(
+          ctx.agentId,
+          ctx.launchId ?? "default",
+          handoff.capabilities,
+          handoff.runnerKey,
+        );
+      })();
+      const ownsVoucherLifecycle = !handoff.preMintedVoucher;
       if (accountPatch) {
         stripEnvKeysCaseInsensitive(baseEnv, [...accountPatch.stripKeys, ...Object.keys(accountPatch.env)], accountPatch.stripPrefixes);
       }

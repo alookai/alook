@@ -138,7 +138,11 @@ export interface ManagerRuntimeHost {
   notifyCommandAccepted(agentId: string, owner: ActiveSpawnState, commandId: string): void;
   canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean;
   convergeRuntimeConfig(agentId: string, restartOnFailure?: boolean): Promise<RuntimeConfigUpdateResult>;
-  restartForRuntimeConfig(agentId: string, session: DaemonAgentSession, options?: { forgetSession?: boolean }): Promise<void>;
+  restartForRuntimeConfig(
+    agentId: string,
+    session: DaemonAgentSession,
+    options?: { forgetSession?: boolean },
+  ): Promise<void>;
   register(agentId: string, launch?: {
     runtimeConfig?: RuntimeConfig;
     sessionId?: string;
@@ -164,7 +168,7 @@ export interface ManagerRuntimeHost {
     agentId: string,
     opts: { runtimeConfig: RuntimeConfig; launchId: string; rewakePrompt?: string; barrierType?: "reset_session" | "nap"; onResetPersisted?: () => void },
   ): Promise<void>;
-  stop(agentId: string): Promise<void>;
+  stop(agentId: string, opts?: { expectedSession?: DaemonAgentSession; skipTeardown?: boolean }): Promise<void>;
   stopManagedSession(lifecycle: ManagedSessionLifecycle): Promise<void>;
   doSpawn(agentId: string, messages: AgentMsg[], resumeSessionId: string | null): void;
   onAgentEvent(agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState): void;

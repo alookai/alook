@@ -13,6 +13,7 @@ import {
 } from "./manager-policy.js";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
+import { usesManagedAccountPool } from "../accounts/account-env.js";
 import { createLogger, type Logger } from "../logger.js";
 import type { SystemEntryType } from "../timeline/types.js";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
@@ -197,7 +198,8 @@ export class AgentProcessManager {
       enqueueRewake: (agentId: string, message: AgentMsg) => this.enqueueRewake(agentId, message),
       markResetting: (agentId: string) => this.markResetting(agentId),
       resetSession: (agentId: string, resetOpts: Parameters<AgentProcessManager["resetSession"]>[1]) => this.resetSession(agentId, resetOpts),
-      stop: (agentId: string) => this.stop(agentId),
+      stop: (agentId: string, opts?: { expectedSession?: DaemonAgentSession; skipTeardown?: boolean }) =>
+        configOps.stopAgent(this.host, agentId, opts),
       stopManagedSession: (lifecycle: ManagedSessionLifecycle) => this.stopManagedSession(lifecycle),
       doSpawn: (agentId: string, messages: AgentMsg[], resumeSessionId: string | null) => this.doSpawn(agentId, messages, resumeSessionId),
       onAgentEvent: (agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState) =>
@@ -225,7 +227,10 @@ export class AgentProcessManager {
     const registered = this.state.agents[agentId];
     if (
       launch?.applyRuntimeConfig !== false
-      && (runtimeConfigAcceptance === "accepted" || this.pendingRuntimeConfigUpdates.has(agentId))
+      && (
+        runtimeConfigAcceptance === "accepted"
+        || configOps.hasPendingBoundaryUpdate(this.host, agentId)
+      )
       && this.sessions.has(agentId)
       && configOps.canConvergeRuntimeConfigNow(registered)
     ) {
@@ -240,37 +245,36 @@ export class AgentProcessManager {
   async rolloverBackendSessions(backends: readonly BuiltinBackendId[]): Promise<void> {
     if (this.shuttingDown || backends.length === 0) return;
     const targets = new Set<string>(backends);
+    const cfgFor = (agentId: string) =>
+      this.appliedRuntimeConfigs.get(agentId) ?? this.runtimeConfigs.get(agentId);
     const restarts: Promise<void>[] = [];
     for (const [agentId, session] of this.sessions) {
-      const backendId = this.liveBackendIds.get(agentId);
-      if (!backendId || !targets.has(backendId)) continue;
-      if (configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId])) {
+      if (!usesManagedAccountPool(this.liveBackendIds.get(agentId), targets, cfgFor(agentId))) continue;
+      if (
+        !this.runtimeConfigApplyRunning.has(agentId)
+        && configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId])
+      ) {
         this.pendingAccountRollover.delete(agentId);
-        restarts.push(configOps.restartForRuntimeConfig(this.host, agentId, session, { forgetSession: true }).catch(() => {}));
+        restarts.push(
+          configOps.restartForRuntimeConfig(this.host, agentId, session, { forgetSession: true }),
+        );
       } else {
         this.pendingAccountRollover.add(agentId);
       }
     }
-    const nonLiveIds = new Set<string>([
-      ...Object.keys(this.state.agents),
-      ...this.resumeSessions.keys(),
-      ...this.liveSessions.keys(),
-    ]);
-    for (const agentId of nonLiveIds) {
+    for (const agentId of this.activeSpawnState.keys()) {
       if (this.sessions.has(agentId)) continue;
-      let backendId: string | undefined = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
-      if (!backendId) {
-        try {
-          backendId = this.opts.driverFor(agentId).id;
-        } catch {
-          backendId = undefined;
-        }
+      const backendId = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
+      if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
+        this.pendingAccountRollover.add(agentId);
       }
-      if (!backendId || !targets.has(backendId)) continue;
-      this.resumeSessions.delete(agentId);
-      this.liveSessions.delete(agentId);
-      this.opts.timeline?.fenceSession(agentId);
-      this.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
+    }
+    for (const agentId of new Set([...this.resumeSessions.keys(), ...this.liveSessions.keys()])) {
+      if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) continue;
+      const backendId = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
+      if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
+        configOps.clearInMemoryRolloverSession(this.host, agentId);
+      }
     }
     if (restarts.length > 0) await Promise.allSettled(restarts);
   }
@@ -285,7 +289,7 @@ export class AgentProcessManager {
             ? `${agentId}:source:${message.seq}`
             : `${agentId}:synthetic:${this.nextDeliveryOrdinal++}`,
         };
-    if (this.sessions.has(agentId) && this.pendingRuntimeConfigUpdates.has(agentId)) {
+    if (this.sessions.has(agentId) && configOps.hasPendingBoundaryUpdate(this.host, agentId)) {
       this.dispatch({ type: "runtime_config_queued", agentId, message: normalized });
       if (configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId])) void this.convergeRuntimeConfig(agentId);
       return this.state.agents[agentId] !== undefined;

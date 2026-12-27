@@ -149,7 +149,7 @@ export interface TimelineRecorderLike {
   /** Fence ownership for model/session replacement without writing a durable reset row. */
   fenceSession(agentId: string): void;
   /** CONTROL plane: persist and remember the runtime session id; false means no state may advance. */
-  setSession(agentId: string, sessionId: string, sessionInstanceId?: string): boolean;
+  setSession(agentId: string, sessionId: string, sessionInstanceId?: string, accountId?: string | null): boolean;
   /** Latest session id recorded for this agent (resume target), or null. */
   resumeSessionId(agentId: string, provider: string | null): string | null;
   /** Latest resume target or the durable barrier that supersedes older sources. */
@@ -225,21 +225,23 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
       { now: now() },
     );
     if (control.kind === "missing") return recent;
-    const { attemptedSessionId, fencedSessionId } = control.state;
+    const { attemptedSessionId, fencedSessionId, sessionOwner } = control.state;
+    const ownerTag = sessionOwner !== undefined ? { sessionOwner } : {};
     if (recent.kind === "session") {
       return {
         kind: "session",
         sessionId: recent.sessionId,
         stalledSessionId: attemptedSessionId === recent.sessionId ? attemptedSessionId : null,
         fencedSessionId,
+        ...ownerTag,
       };
     }
     if (recent.kind === "barrier") {
       if (recent.type !== "stall_recovery" || recent.forgottenSessionId === fencedSessionId) {
-        return { ...recent, fencedSessionId };
+        return { ...recent, fencedSessionId, ...ownerTag };
       }
     }
-    return { kind: "none", stalledSessionId: attemptedSessionId, fencedSessionId };
+    return { kind: "none", stalledSessionId: attemptedSessionId, fencedSessionId, ...ownerTag };
   };
 
   const sessionByEpoch = new Map<string, string>();
@@ -523,7 +525,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         }
       }
     },
-    setSession(agentId, sessionId, sessionInstanceId) {
+    setSession(agentId, sessionId, sessionInstanceId, accountId) {
       retryPending(agentId);
       const dir = dirFor(agentId);
       if (!prepareTimelineDirectory(dir)) return false;
@@ -531,6 +533,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         ...state,
         fullBarrier: null,
         attemptedSessionId: state.attemptedSessionId === sessionId ? state.attemptedSessionId : null,
+        sessionOwner: accountId !== undefined ? { sessionId, accountId } : undefined,
       }));
       if (!persisted) return false;
       sessionByAgent.set(agentId, sessionId);
@@ -579,6 +582,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
           attemptedSessionId: null,
           fencedSessionId: null,
           fullBarrier: barrierType,
+          sessionOwner: undefined,
           pendingIdleResetEvents:
             pendingIdleResetEvent
               && !state.pendingIdleResetEvents.some(({ eventId }) => eventId === pendingIdleResetEvent.eventId)

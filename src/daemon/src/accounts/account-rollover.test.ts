@@ -1,0 +1,648 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate as drainEventTasks } from "node:timers/promises";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BuiltinBackendId } from "@alook/agent-driver";
+import { makeRuntimeConfig } from "@alook/shared";
+import { CredentialBroker } from "../credentials/credential-broker.js";
+import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
+import { AgentProcessManager } from "../manager/manager-runtime.js";
+import { createTimelineRecorder } from "../timeline/recorder.js";
+import { readResumeControlState } from "../timeline/timeline.js";
+import { fakeDriver, fakeSession, type FakeSession } from "../test-utils/daemon-test-harness.js";
+import { createAccountEnvResolver, pinLaunchAccountEnv, resolveAccountEnvPatch } from "./account-env.js";
+import { AccountStore, AccountStoreError } from "./account-store.js";
+
+const tmpDirs: string[] = [];
+function makeTmp(prefix = "account-rollover-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const SEED_MSG = {
+  seq: "#1",
+  channel: "/s#1/c",
+  sender: "@u#1",
+  content: { text: "prior" },
+  time: "2026-12-27T00:00:00+00:00",
+};
+
+function completeTurn(session: FakeSession, commandId: string, backendSessionId: string): Promise<void> {
+  return session.pushAgentEvent({
+    type: "turn_completed",
+    turnId: "test-turn",
+    commandIds: [commandId],
+    result: { outcome: "success", backendSessionId },
+  });
+}
+
+function createHarness(opts: {
+  workRoot?: string;
+  runtimes?: Record<string, BuiltinBackendId>;
+  active?: Record<string, string | null>;
+  withTimeline?: boolean;
+  extra?: Partial<ConstructorParameters<typeof AgentProcessManager>[0]>;
+  onSession?: (
+    agentId: string,
+    session: FakeSession,
+    pinned: string | null | undefined,
+    sessionId: string | undefined,
+  ) => void | Promise<void>;
+}) {
+  const workRoot = opts.workRoot ?? makeTmp();
+  const runtimes = opts.runtimes ?? {};
+  const active = opts.active ?? { agy: "acc_a", claude: "acc_a", "codex-cli": "acc_a" };
+  const timeline = opts.withTimeline === false
+    ? undefined
+    : createTimelineRecorder({
+        timelineDirFor: (id) => join(workRoot, id, ".context_timeline"),
+        providerFor: (id) => runtimes[id] ?? "codex-cli",
+      });
+  const sessions: Record<string, FakeSession[]> = {};
+  const spawns: Record<string, Array<{ sessionId: string | undefined; pinned: string | null | undefined }>> = {};
+
+  const mgr = new AgentProcessManager({
+    driverFor: (id) => fakeDriver(runtimes[id] ?? "codex-cli"),
+    baseContextFor: (agentId) => ({
+      agentId,
+      workingDirectory: join(workRoot, agentId),
+      resolveAccountEnv: (backend, launchOpts) => ({
+        pool: backend === "claude" ? "claude" : backend === "agy" ? "agy" : "codex",
+        accountId: backend === "claude" && launchOpts?.hasCustomEndpoint ? null : (active[backend] ?? null),
+        env: {},
+        stripKeys: [],
+      }),
+    }),
+    activeAccountIdFor: (backend, launchOpts) =>
+      backend === "claude" && launchOpts?.hasCustomEndpoint ? null : (active[backend] ?? null),
+    ...(timeline ? { timeline } : {}),
+    sessionFactory: async ({ agentId, ctx }) => {
+      const backend = ctx.config.runtimeConfig?.runtime ?? runtimes[agentId] ?? "codex-cli";
+      let pinned: string | null | undefined;
+      try {
+        pinned = ctx.resolveAccountEnv?.(backend as BuiltinBackendId)?.accountId;
+      } catch {
+        pinned = undefined;
+      }
+      (spawns[agentId] ??= []).push({ sessionId: ctx.config.sessionId, pinned });
+      const s = fakeSession({ closeOnStop: true });
+      await opts.onSession?.(agentId, s, pinned, ctx.config.sessionId);
+      (sessions[agentId] ??= []).push(s);
+      return s as never;
+    },
+    ...opts.extra,
+  });
+
+  return { workRoot, active, timeline, sessions, spawns, mgr };
+}
+
+describe("Account session rollover & declarative sessionOwner SSOT", () => {
+  it("blocks stale sessionId across idle, busy, stopped, sleeping, and preserves a->b->a bounce", async () => {
+    const workRoot = makeTmp();
+    const ids = ["bot_idle", "bot_busy", "bot_stopped", "bot_sleep", "bot_bounce"] as const;
+    for (const id of ids) mkdirSync(join(workRoot, id), { recursive: true });
+    const runtimes: Record<string, BuiltinBackendId> = {
+      bot_idle: "agy",
+      bot_busy: "agy",
+      bot_stopped: "agy",
+      bot_sleep: "agy",
+      bot_bounce: "agy",
+    };
+    const h = createHarness({ workRoot, runtimes, active: { agy: "acc_a" } });
+    for (const id of ["bot_stopped", "bot_sleep", "bot_bounce"] as const) {
+      h.timeline!.setSession(id, `sess-${id}-a`, undefined, "acc_a");
+      h.timeline!.recordInboxPull(id, null, [SEED_MSG]);
+    }
+
+    try {
+      for (const id of ["bot_idle", "bot_busy", "bot_stopped"] as const) {
+        h.mgr.register(id, { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      }
+      h.mgr.deliver("bot_idle", { id: "i1", text: "wake idle" });
+      h.mgr.deliver("bot_busy", { id: "b1", text: "wake busy" });
+      await vi.waitFor(() => {
+        expect(h.sessions.bot_idle).toHaveLength(1);
+        expect(h.sessions.bot_busy).toHaveLength(1);
+      });
+      h.sessions.bot_idle[0]!.startResolver?.();
+      h.sessions.bot_busy[0]!.startResolver?.();
+      await vi.waitFor(() => {
+        expect(h.mgr.snapshot().agents.bot_idle.turnId).toBe("test-turn");
+        expect(h.mgr.snapshot().agents.bot_busy.turnId).toBe("test-turn");
+      });
+      await h.sessions.bot_idle[0]!.pushAgentEvent({ type: "session_started", backendSessionId: "sess-idle-a" });
+      await h.sessions.bot_busy[0]!.pushAgentEvent({ type: "session_started", backendSessionId: "sess-busy-a" });
+      await completeTurn(h.sessions.bot_idle[0]!, "i1", "sess-idle-a");
+      await drainEventTasks();
+      expect(readResumeControlState(join(workRoot, "bot_idle", ".context_timeline"))).toMatchObject({
+        kind: "state",
+        state: { sessionOwner: { sessionId: "sess-idle-a", accountId: "acc_a" } },
+      });
+
+      // Switch agy acc_a -> acc_b. Live idle rolls over; sleeping/stopped keep sessionOwner on disk (no disk wipe!).
+      h.active.agy = "acc_b";
+      await h.mgr.rolloverBackendSessions(["agy"]);
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_idle.status).toBe("idle"));
+      expect(readResumeControlState(join(workRoot, "bot_bounce", ".context_timeline"))).toMatchObject({
+        kind: "state",
+        state: { fullBarrier: null, sessionOwner: { sessionId: "sess-bot_bounce-a", accountId: "acc_a" } },
+      });
+
+      // Busy bot finishes acc_a turn, then rolls over cleanly.
+      await completeTurn(h.sessions.bot_busy[0]!, "b1", "sess-busy-a");
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_busy.status).toBe("idle"));
+
+      // Cloud wake re-injects stale acc_a sessionIds -> all agy bots on acc_b start fresh (sessionId: undefined).
+      for (const id of ["bot_idle", "bot_busy", "bot_stopped", "bot_sleep"] as const) {
+        h.mgr.register(id, { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }), sessionId: `sess-${id}-a` });
+        h.mgr.deliver(id, { id: `w-${id}`, text: "after switch" });
+      }
+      await vi.waitFor(() => {
+        expect(h.spawns.bot_idle).toHaveLength(2);
+        expect(h.spawns.bot_busy).toHaveLength(2);
+        expect(h.spawns.bot_stopped).toHaveLength(1);
+        expect(h.spawns.bot_sleep).toHaveLength(1);
+      });
+      expect(h.spawns.bot_idle[1]).toEqual({ sessionId: undefined, pinned: "acc_b" });
+      expect(h.spawns.bot_busy[1]).toEqual({ sessionId: undefined, pinned: "acc_b" });
+      expect(h.spawns.bot_stopped[0]).toEqual({ sessionId: undefined, pinned: "acc_b" });
+      expect(h.spawns.bot_sleep[0]).toEqual({ sessionId: undefined, pinned: "acc_b" });
+
+      // Accidental bounce acc_b -> acc_a preserves bot_bounce's acc_a session (SSOT advantage over eager wipe!).
+      h.active.agy = "acc_a";
+      h.mgr.register("bot_bounce", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "agy" }),
+        sessionId: "sess-bot_bounce-a",
+      });
+      h.mgr.deliver("bot_bounce", { id: "bn-1", text: "back on acc_a" });
+      await vi.waitFor(() => expect(h.spawns.bot_bounce).toHaveLength(1));
+      expect(h.spawns.bot_bounce[0]).toEqual({ sessionId: "sess-bot_bounce-a", pinned: "acc_a" });
+    } finally {
+      await h.mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("blocks cross-provider sessionOwner pollution, preserves Default legacy, and resumes no-timeline", async () => {
+    const workRoot = makeTmp();
+    mkdirSync(join(workRoot, "bot_xprov"), { recursive: true });
+    mkdirSync(join(workRoot, "bot_legacy"), { recursive: true });
+    const runtimes: Record<string, BuiltinBackendId> = { bot_xprov: "claude", bot_legacy: "codex-cli" };
+    const h = createHarness({ workRoot, runtimes, active: { claude: "acc_c1", "codex-cli": null } });
+
+    // P1-1: bot_xprov runs claude (acc_c1, sess-c1), switches to codex-cli (Default null, sess-x1),
+    // then claude pool switches to Default null and bot returns to claude -> MUST NOT resume acc_c1's sess-c1!
+    h.timeline!.setSession("bot_xprov", "sess-c1", undefined, "acc_c1");
+    h.timeline!.recordInboxPull("bot_xprov", null, [SEED_MSG]);
+    runtimes.bot_xprov = "codex-cli";
+    h.timeline!.setSession("bot_xprov", "sess-x1", undefined, null);
+    h.timeline!.recordInboxPull("bot_xprov", null, [SEED_MSG]);
+    runtimes.bot_xprov = "claude";
+    h.active.claude = null;
+
+    // Legacy undefined sessionOwner preserves Default launches and clears stale owner on undefined.
+    h.timeline!.setSession("bot_legacy", "sess-leg-1", undefined, "acc_old");
+    h.timeline!.setSession("bot_legacy", "sess-leg-1", undefined, undefined);
+    h.timeline!.recordInboxPull("bot_legacy", null, [SEED_MSG]);
+    const legacyCtl = readResumeControlState(join(workRoot, "bot_legacy", ".context_timeline"));
+    expect(legacyCtl.kind === "state" && legacyCtl.state.sessionOwner).toBeUndefined();
+
+    // P1-2: no-timeline manager still resumes managed-account sessions and clears on rolloverBackendSessions.
+    const noTl = createHarness({ withTimeline: false, active: { "codex-cli": "acc_a" } });
+    try {
+      h.mgr.register("bot_xprov", { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }), sessionId: "sess-c1" });
+      h.mgr.deliver("bot_xprov", { id: "xp-1", text: "back to claude" });
+      h.mgr.register("bot_legacy", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }),
+        sessionId: "sess-leg-1",
+      });
+      h.mgr.deliver("bot_legacy", { id: "lg-1", text: "legacy default" });
+      await vi.waitFor(() => {
+        expect(h.spawns.bot_xprov).toHaveLength(1);
+        expect(h.spawns.bot_legacy).toHaveLength(1);
+      });
+      expect(h.spawns.bot_xprov[0]).toEqual({ sessionId: undefined, pinned: null });
+      expect(h.spawns.bot_legacy[0]).toEqual({ sessionId: "sess-leg-1", pinned: null });
+
+      noTl.mgr.register("bot_notl", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }),
+        sessionId: "sess-notl-a",
+      });
+      noTl.mgr.deliver("bot_notl", { id: "nt-1", text: "resume on acc_a" });
+      await vi.waitFor(() => expect(noTl.sessions.bot_notl[0]?.startResolver).toBeTypeOf("function"));
+      expect(noTl.spawns.bot_notl[0]).toEqual({ sessionId: "sess-notl-a", pinned: "acc_a" });
+      noTl.sessions.bot_notl[0]!.startResolver!();
+      await vi.waitFor(() => expect(noTl.mgr.snapshot().agents.bot_notl.status).toBe("running"));
+      await completeTurn(noTl.sessions.bot_notl[0]!, "nt-1", "sess-notl-a");
+      noTl.active["codex-cli"] = "acc_b";
+      await noTl.mgr.rolloverBackendSessions(["codex-cli"]);
+      await vi.waitFor(() => expect(noTl.mgr.snapshot().agents.bot_notl.status).toBe("idle"));
+      noTl.mgr.deliver("bot_notl", { id: "nt-2", text: "fresh on acc_b" });
+      await vi.waitFor(() => expect(noTl.spawns.bot_notl).toHaveLength(2));
+      expect(noTl.spawns.bot_notl[1]).toEqual({ sessionId: undefined, pinned: "acc_b" });
+    } finally {
+      await h.mgr.stopAll().catch(() => {});
+      await noTl.mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("handles async open abort, starting queue guard, teardown race, updateSettings, and custom Claude", async () => {
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((r) => { releaseOpen = r; });
+    let releaseTeardown!: () => void;
+    const tdGate = new Promise<void>((r) => { releaseTeardown = r; });
+    let holdOpen = true;
+    let holdTd = false;
+    const starts: Array<{ id: string; pinned: string | null | undefined; text: string }> = [];
+    const sends: string[] = [];
+
+    const h = createHarness({
+      runtimes: { bot_open: "codex-cli", bot_start: "codex-cli", bot_cfg: "codex-cli", bot_custom: "claude" },
+      active: { "codex-cli": "acc_a", claude: "acc_c1" },
+      extra: {
+        onAgentTeardown: async (agentId, reason) => {
+          if (agentId === "bot_cfg" && reason === "runtime_config" && holdTd) await tdGate;
+        },
+      },
+      onSession: async (agentId, s, pinned) => {
+        if (agentId === "bot_open" && holdOpen) {
+          holdOpen = false;
+          await openGate;
+        }
+        const origStart = s.start.bind(s);
+        const origSend = s.send.bind(s);
+        s.start = (input) => {
+          starts.push({ id: agentId, pinned, text: input.text });
+          return origStart(input);
+        };
+        s.send = (input) => {
+          sends.push(`${agentId}:${input.text}`);
+          return origSend(input);
+        };
+      },
+    });
+
+    try {
+      // 1. Async open-time switch aborts stale acc_a before start() and immediately respawns on acc_b with first msg.
+      h.mgr.register("bot_open", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      h.mgr.deliver("bot_open", { id: "o1", text: "open-first" });
+      await vi.waitFor(() => expect(h.spawns.bot_open).toHaveLength(1));
+      h.active["codex-cli"] = "acc_b";
+      await h.mgr.rolloverBackendSessions(["codex-cli"]);
+      releaseOpen();
+      await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_open")).toHaveLength(1));
+      expect(starts.find((x) => x.id === "bot_open")).toEqual({ id: "bot_open", pinned: "acc_b", text: "open-first" });
+
+      // 2. Starting bot with queued M2 under rollover defers M2 (canSend=false) until acc_c respawn.
+      h.mgr.register("bot_start", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      h.mgr.deliver("bot_start", { id: "s1", text: "turn-1" });
+      await vi.waitFor(() => expect(h.sessions.bot_start).toHaveLength(1));
+      h.active["codex-cli"] = "acc_c";
+      await h.mgr.rolloverBackendSessions(["codex-cli"]);
+      h.mgr.deliver("bot_start", { id: "s2", text: "queued-for-acc-c" });
+      h.sessions.bot_start[0]!.startResolver?.();
+      await drainEventTasks();
+      expect(sends.filter((x) => x.startsWith("bot_start:"))).toEqual([]);
+      await completeTurn(h.sessions.bot_start[0]!, "s1", "sess-st-b");
+      await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_start")).toHaveLength(2));
+      expect(starts.filter((x) => x.id === "bot_start")[1]).toEqual({
+        id: "bot_start",
+        pinned: "acc_c",
+        text: "queued-for-acc-c",
+      });
+
+      // 3. updateSettings throw + async teardown deliver() guard + custom Claude untouched.
+      const customCfg = makeRuntimeConfig({
+        runtime: "claude",
+        provider: { kind: "custom", apiUrl: "https://custom.invalid", apiKey: "test-key" },
+      });
+      h.mgr.register("bot_custom", { runtimeConfig: customCfg });
+      h.mgr.deliver("bot_custom", { id: "cu-1", text: "custom hi" });
+      await vi.waitFor(() => expect(h.sessions.bot_custom).toHaveLength(1));
+      h.sessions.bot_custom[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_custom.status).toBe("running"));
+      await completeTurn(h.sessions.bot_custom[0]!, "cu-1", "sess-cu-1");
+      h.active.claude = "acc_c2";
+      await h.mgr.rolloverBackendSessions(["claude"]);
+      expect(h.mgr.snapshot().agents.bot_custom.status).toBe("running");
+
+      h.mgr.register("bot_cfg", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli", reasoningEffort: "low" }) });
+      h.mgr.deliver("bot_cfg", { id: "cf-1", text: "init" });
+      await vi.waitFor(() => expect(h.sessions.bot_cfg).toHaveLength(1));
+      h.sessions.bot_cfg[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg.status).toBe("running"));
+      await completeTurn(h.sessions.bot_cfg[0]!, "cf-1", "sess-cf-1");
+
+      let rejectSettings!: (err: Error) => void;
+      h.sessions.bot_cfg[0]!.updateSettings = () => new Promise((_res, rej) => { rejectSettings = rej; });
+      holdTd = true;
+      const updP = h.mgr.updateRuntimeConfig(
+        "bot_cfg",
+        makeRuntimeConfig({ runtime: "codex-cli", reasoningEffort: "high", runtimeConfigRevision: 2 }),
+      );
+      await vi.waitFor(() => expect(rejectSettings).toBeTypeOf("function"));
+      h.active["codex-cli"] = "acc_d";
+      await h.mgr.rolloverBackendSessions(["codex-cli"]);
+      rejectSettings(new Error("settings boom"));
+      await drainEventTasks();
+      // deliver() during async onAgentTeardown must NOT send onto dying acc_c session!
+      h.mgr.deliver("bot_cfg", { id: "cf-2", text: "during-teardown" });
+      expect(sends.filter((x) => x.startsWith("bot_cfg:"))).toEqual([]);
+      releaseTeardown();
+      await updP;
+      await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_cfg")).toHaveLength(2));
+      expect(starts.filter((x) => x.id === "bot_cfg")[1]).toEqual({
+        id: "bot_cfg",
+        pinned: "acc_d",
+        text: "during-teardown",
+      });
+
+      // Second updateSettings resolves after rollover marks pendingAccountRollover -> while-loop restarts cleanly.
+      h.sessions.bot_cfg[1]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg.status).toBe("running"));
+      await completeTurn(h.sessions.bot_cfg[1]!, "cf-2", "sess-cf-2");
+      let resolveSettings2!: (r: { status: "applied" }) => void;
+      h.sessions.bot_cfg[1]!.updateSettings = () => new Promise((res) => { resolveSettings2 = res as never; });
+      holdTd = false;
+      const updP2 = h.mgr.updateRuntimeConfig(
+        "bot_cfg",
+        makeRuntimeConfig({ runtime: "codex-cli", reasoningEffort: "medium", runtimeConfigRevision: 3 }),
+      );
+      await vi.waitFor(() => expect(resolveSettings2).toBeTypeOf("function"));
+      h.active["codex-cli"] = "acc_e";
+      await h.mgr.rolloverBackendSessions(["codex-cli"]);
+      resolveSettings2({ status: "applied" });
+      expect(await updP2).toBe("saved_for_start");
+    } finally {
+      await h.mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("aborts batch/non-batch unread prep cleanly (onSkipped/onReturned + mixed non-unread requeue)", async () => {
+    const events: string[] = [];
+    let activeAcct: string | null = "acc_a";
+    let releasePrep!: () => void;
+    const prepGate = new Promise<void>((r) => { releasePrep = r; });
+
+    // 1. Production batch path on a RUNNING idle session with REAL mixed [unread, non-unread] in inputDeliveries!
+    const batchStarts: Array<{ pinned: string | null | undefined; text: string }> = [];
+    let batchCount = 0;
+    let firstSession!: FakeSession;
+    let releaseCoalesce!: () => void;
+    const coalesceGate = new Promise<void>((r) => { releaseCoalesce = r; });
+    const queuedForBatch: Array<{ id: string; kind: "user"; text: string }> = [];
+    const mgrBatch = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex-cli"),
+      sessionSupportsBatchPreparation: true,
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: "/tmp",
+        resolveAccountEnv: () => ({ pool: "codex", accountId: activeAcct, env: {}, stripKeys: [] }),
+      }),
+      activeAccountIdFor: () => activeAcct,
+      prepareUnreadDelivery: async () => {
+        await prepGate;
+        return {
+          kind: "deliver",
+          text: "prepared unread",
+          includeWakeFooter: true,
+          onReturned: (retryable) => { events.push(`batch:onReturned:${retryable}`); },
+        };
+      },
+      onUnreadDropped: (_id, launchId, retryable) => { events.push(`batch:drop:${launchId}:${retryable}`); },
+      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
+        batchCount += 1;
+        const pinned = ctx.resolveAccountEnv?.("codex-cli")?.accountId;
+        const s = fakeSession({ closeOnStop: true });
+        if (batchCount === 1) firstSession = s;
+        const origStart = s.start.bind(s);
+        const origSend = s.send.bind(s);
+        s.start = async (input) => {
+          batchStarts.push({ pinned, text: input.text });
+          return origStart(input);
+        };
+        s.send = async (input) => {
+          if (batchCount === 1 && prepareDeliveryBatch) {
+            queuedForBatch.push({ id: input.id, kind: "user", text: input.text });
+            if (queuedForBatch.length === 1) {
+              await coalesceGate;
+              const prepared = await prepareDeliveryBatch([...queuedForBatch], { delivery: "prompt" });
+              if (prepared.length === 0) return { status: "skipped", commandId: input.id };
+            }
+            return { status: "accepted", commandId: input.id, delivery: "prompt", turnId: "t-batch" };
+          }
+          return origSend(input);
+        };
+        return s as never;
+      },
+    });
+
+    // 2. Non-batch paths: post-prep skip (onSkipped without drop) and open-time unread abort.
+    let releaseSkip!: () => void;
+    const skipGate = new Promise<void>((r) => { releaseSkip = r; });
+    let releaseOpenUnread!: () => void;
+    const openUnreadGate = new Promise<void>((r) => { releaseOpenUnread = r; });
+    const mgrSkip = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex-cli"),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: "/tmp",
+        resolveAccountEnv: () => ({ pool: "codex", accountId: activeAcct, env: {}, stripKeys: [] }),
+      }),
+      activeAccountIdFor: () => activeAcct,
+      prepareUnreadDelivery: async () => {
+        await skipGate;
+        return { kind: "skip", onSkipped: () => { events.push("nonbatch:onSkipped"); } };
+      },
+      onUnreadDropped: (_id, launchId, retryable) => { events.push(`nonbatch:drop:${launchId}:${retryable}`); },
+      sessionFactory: async ({ agentId }) => {
+        if (agentId === "bot_open_u") await openUnreadGate;
+        return fakeSession({ closeOnStop: true }) as never;
+      },
+    });
+
+    try {
+      // Establish running idle session on acc_a first so BOTH u1 and nu-1 enter state.inputDeliveries!
+      mgrBatch.register("bot_b", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      mgrBatch.deliver("bot_b", { id: "boot", text: "boot" });
+      await vi.waitFor(() => expect(firstSession).toBeDefined());
+      firstSession.startResolver?.();
+      await vi.waitFor(() => expect(mgrBatch.snapshot().agents.bot_b.status).toBe("running"));
+      await completeTurn(firstSession, "boot", "s-boot");
+      await drainEventTasks();
+
+      mgrBatch.deliver("bot_b", { id: "u1", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-1" });
+      mgrBatch.deliver("bot_b", { id: "nu-1", text: "direct non-unread" });
+      await vi.waitFor(() => expect(queuedForBatch).toHaveLength(2));
+      releaseCoalesce();
+      await drainEventTasks();
+      activeAcct = "acc_b";
+      await mgrBatch.rolloverBackendSessions(["codex-cli"]);
+      releasePrep();
+      await vi.waitFor(() => expect(batchStarts).toHaveLength(2));
+      expect(batchStarts[1]).toEqual({ pinned: "acc_b", text: "direct non-unread" });
+      expect(events).toContain("batch:onReturned:true");
+      expect(events).toContain("batch:drop:L-1:true");
+
+      // Non-batch skip under rollover: calls onSkipped, never calls notifyUnreadDropped!
+      mgrSkip.register("bot_s", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      mgrSkip.deliver("bot_s", { id: "u2", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-2" });
+      await drainEventTasks();
+      activeAcct = "acc_c";
+      await mgrSkip.rolloverBackendSessions(["codex-cli"]);
+      releaseSkip();
+      await vi.waitFor(() => expect(mgrSkip.snapshot().agents.bot_s.status).toBe("idle"));
+      expect(events).toContain("nonbatch:onSkipped");
+      expect(events.some((e) => e.startsWith("nonbatch:drop:L-2"))).toBe(false);
+
+      // Open-time rollover on unread wake aborts cleanly with retryable drop (no prep run).
+      mgrSkip.register("bot_open_u", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      mgrSkip.deliver("bot_open_u", { id: "u3", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-open" });
+      await drainEventTasks();
+      activeAcct = "acc_d";
+      await mgrSkip.rolloverBackendSessions(["codex-cli"]);
+      releaseOpenUnread();
+      await vi.waitFor(() => expect(events).toContain("nonbatch:drop:L-open:true"));
+    } finally {
+      await mgrBatch.stopAll().catch(() => {});
+      await mgrSkip.stopAll().catch(() => {});
+    }
+  });
+
+  it("verifies real createDaemonAgentDriverHost isolation, zero voucher leak, and safe callbacks", async () => {
+    const root = makeTmp("real-host-rollover-");
+    const accountsDir = join(root, "accounts");
+    const voucherDir = join(root, "vouchers");
+    const store = new AccountStore({ accountsDir, hostHomeDir: root });
+    const accA = store.addOrUpdateAccount("codex", { id: "acc_a", label: "Primary" });
+    const accB = store.addOrUpdateAccount("codex", { id: "acc_b", label: "Backup" });
+    store.switchAccount("codex", "acc_a");
+    const resolver = createAccountEnvResolver(store, { hostHomeDir: root });
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir });
+    const mintSpy = vi.spyOn(broker, "mint");
+
+    const releaseCtx = {
+      reason: "requested_stop" as const,
+      signal: AbortSignal.timeout(5_000),
+      deadlineAt: Date.now() + 5_000,
+    };
+    const prepHost = (
+      agentId: string,
+      backend: BuiltinBackendId,
+      launchId: string,
+      resolveAccountEnv: ReturnType<typeof pinLaunchAccountEnv>["resolveAccountEnv"],
+    ) => createDaemonAgentDriverHost({
+      agentId,
+      workingDirectory: root,
+      standingPrompt: "test",
+      prompt: "hi",
+      agentCliPath: "/usr/local/bin/alook",
+      resolveAccountEnv,
+      credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk_1", capabilities: ["read"] },
+      config: { runtimeConfig: makeRuntimeConfig({ runtime: backend }) },
+    }).prepareExecution!({ launchId, workingDirectory: root, backend });
+
+    // 1. Real createDaemonAgentDriverHost pins acc_a CODEX_HOME even after store switches to acc_b.
+    const pinnedA = pinLaunchAccountEnv({
+      backendId: "codex-cli",
+      hasCustomEndpoint: false,
+      resolveAccountEnv: resolver,
+    });
+    store.switchAccount("codex", "acc_b");
+    const prepA = await prepHost("bot_real", "codex-cli", "L1", pinnedA.resolveAccountEnv);
+    expect(prepA.ok).toBe(true);
+    if (prepA.ok) {
+      expect(prepA.resource.environmentLayers.hostStatic?.CODEX_HOME).toBe(accA.homeDir);
+      await prepA.resource.release(releaseCtx);
+    }
+
+    // 2. Next launch resolves acc_b CODEX_HOME.
+    const pinnedB = pinLaunchAccountEnv({
+      backendId: "codex-cli",
+      hasCustomEndpoint: false,
+      resolveAccountEnv: resolver,
+    });
+    const prepB = await prepHost("bot_real", "codex-cli", "L2", pinnedB.resolveAccountEnv);
+    expect(prepB.ok).toBe(true);
+    if (prepB.ok) {
+      expect(prepB.resource.environmentLayers.hostStatic?.CODEX_HOME).toBe(accB.homeDir);
+      await prepB.resource.release(releaseCtx);
+    }
+
+    // 3. Pinned AccountStoreError returns configuration error AND never mints a voucher (zero voucher leak!).
+    mintSpy.mockClear();
+    const pinnedErr = pinLaunchAccountEnv({
+      backendId: "agy",
+      hasCustomEndpoint: false,
+      resolveAccountEnv: () => { throw new AccountStoreError("AGY_VERSION_UNSUPPORTED", "upgrade agy"); },
+    });
+    expect(pinnedErr.hasError).toBe(true);
+    const prepErr = await prepHost("bot_err", "agy", "L3", pinnedErr.resolveAccountEnv);
+    expect(prepErr).toEqual({
+      ok: false,
+      error: { category: "configuration", code: "AGY_VERSION_UNSUPPORTED", message: "upgrade agy", retryable: false },
+    });
+    expect(mintSpy).not.toHaveBeenCalled();
+
+    // 4. resolveAccountEnvPatch short-circuits claude + hasCustomEndpoint; pinLaunchAccountEnv falls back to
+    // activeAccountIdFor when resolveAccountEnv is omitted; non-AccountStoreError in sync spawn aborts & drops unread;
+    // throwing activeAccountIdFor during attach() neither loops nor wipes state.
+    const throwingStore = {
+      getActiveAccount: () => { throw new AccountStoreError("UNSAFE_PATH", "should not run"); },
+    } as unknown as AccountStore;
+    expect(resolveAccountEnvPatch(throwingStore, "claude", { hasCustomEndpoint: true })).toEqual({
+      pool: "claude",
+      accountId: null,
+      env: {},
+      stripKeys: [],
+    });
+
+    expect(pinLaunchAccountEnv({
+      backendId: "codex-cli",
+      hasCustomEndpoint: false,
+      activeAccountIdFor: () => "acc_a",
+    })).toEqual({ accountId: "acc_a", hasError: false });
+
+    const droppedEio: Array<string | undefined> = [];
+    const mgrSyncErr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex-cli"),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: root,
+        resolveAccountEnv: () => { throw new Error("unexpected EIO"); },
+      }),
+      onUnreadDropped: (_id, launchId) => { droppedEio.push(launchId); },
+      sessionFactory: () => fakeSession({ closeOnStop: true }) as never,
+    });
+    mgrSyncErr.register("bot_eio", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+    expect(() => mgrSyncErr.deliver("bot_eio", {
+      id: "u-eio",
+      text: "hi",
+      includeWakeFooter: true,
+      unreadLaunchId: "L-eio",
+    })).toThrow("unexpected EIO");
+    expect(droppedEio).toEqual(["L-eio"]);
+
+    const mgrThrow = createHarness({
+      extra: {
+        activeAccountIdFor: () => { throw new Error("transient EMFILE"); },
+      },
+    });
+    try {
+      mgrThrow.mgr.register("bot_t", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      mgrThrow.mgr.deliver("bot_t", { id: "t1", text: "ok" });
+      await vi.waitFor(() => expect(mgrThrow.sessions.bot_t).toHaveLength(1));
+      mgrThrow.sessions.bot_t[0]!.startResolver?.();
+      await vi.waitFor(() => expect(mgrThrow.mgr.snapshot().agents.bot_t.status).toBe("running"));
+      await drainEventTasks();
+      expect(mgrThrow.spawns.bot_t).toHaveLength(1);
+    } finally {
+      await mgrThrow.mgr.stopAll().catch(() => {});
+    }
+  });
+});

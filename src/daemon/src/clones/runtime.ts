@@ -35,6 +35,7 @@ import {
   createOwnerDmThread,
   deleteOwnerDmThread,
   expireInactiveAgentClones,
+  handleCloneIdleRollover,
   rolloverIdleCloneSessions,
   launchCloneSession,
   recoverCloneOwnerDm,
@@ -114,6 +115,7 @@ export interface MainAgentCloneContext {
   status?: { emoji?: string; text?: string };
   workingDirectory: string;
   backendId?: string;
+  hasCustomEndpoint?: boolean;
   model?: string | null;
   hostConfig?: HostLaunchContext["config"];
 }
@@ -133,7 +135,7 @@ export interface LocalCloneRuntimeOptions {
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
-  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
+  activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onRuntimeError?: CloneEventHost["onRuntimeError"];
@@ -906,7 +908,7 @@ export class LocalCloneRuntime {
       }
     }
     entry.dirty = true;
-    if (!entry.busy || (canSteerEntry(entry) && !entry.steeringInFlight)) {
+    if (!entry.steeringInFlight && (!entry.busy || canSteerEntry(entry))) {
       void flushCloneEntry(this.eventHost, entry);
     }
   }
@@ -951,15 +953,8 @@ export class LocalCloneRuntime {
   }
 
   private handleCloneIdle(entry: ActiveCloneEntry): void {
-    if (this.closing || entry.stopping || entry.busy) return;
-    if (entry.pendingAccountRollover) {
-      entry.pendingAccountRollover = false;
-      entry.discardTokenReminder = true;
-      this.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
-      this.tokenCounters.delete(entryKey(entry.agentId, entry.handle));
-      void this.hibernateEntry(entry).catch(() => {});
-      return;
-    }
+    if (this.closing || entry.stopping || entry.busy || entry.steeringInFlight) return;
+    if (handleCloneIdleRollover(this.lifecycleHost, entry, (target) => this.hibernateEntry(target))) return;
     const current = this.store.getClone(entry.agentId, entry.handle);
     if (!current) return;
     if (this.isCloneExpired(current)) {

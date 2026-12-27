@@ -37,18 +37,11 @@ export function handleAgentEvent(
   if (event.type === "session_activity" && !sessionSuperseded) {
     host.dispatch({ type: "session_activity", agentId, sessionInstanceId: event.sessionInstanceId, observation: event.observation, nowMs: host.now() }, owner);
     if (
-      host.pendingRuntimeConfigUpdates.has(agentId)
+      (host.pendingRuntimeConfigUpdates.has(agentId) || host.pendingAccountRollover.has(agentId))
       && host.sessions.get(agentId) === owner.session
       && host.canConvergeRuntimeConfigNow(host.state.agents[agentId])
     ) {
       void host.convergeRuntimeConfig(agentId);
-    } else if (
-      host.pendingAccountRollover.has(agentId)
-      && host.sessions.get(agentId) === owner.session
-      && host.canConvergeRuntimeConfigNow(host.state.agents[agentId])
-    ) {
-      host.pendingAccountRollover.delete(agentId);
-      void host.restartForRuntimeConfig(agentId, owner.session, { forgetSession: true });
     }
   }
   const runtimeError = event.type === "session_failed"
@@ -391,36 +384,34 @@ export function handleAgentEvent(
           nowMs: host.now(),
           turnId: event.turnId,
         };
-    if (host.pendingRuntimeConfigUpdates.has(agentId) && host.sessions.get(agentId) === owner.session) {
-      const isCurrentOwner = () =>
-        !host.shuttingDown
-        && !owner.torndown
-        && !owner.superseded
-        && owner.session !== null
-        && host.sessions.get(agentId) === owner.session;
-      void host.convergeRuntimeConfig(agentId, false).then((result) => {
-        if (!isCurrentOwner()) return;
-        const needsRollover = host.pendingAccountRollover.delete(agentId);
-        if (result === "saved_for_start" || needsRollover) host.markResetting(agentId);
-        host.dispatch(completionEvent, owner);
-        if ((result === "saved_for_start" || needsRollover) && owner.session) {
-          void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
-        }
-      }).catch((error) => {
-        host.log.error("runtime config convergence failed", { agentId, error: String(error) });
-        if (!isCurrentOwner()) return;
-        const needsRollover = host.pendingAccountRollover.delete(agentId);
-        host.markResetting(agentId);
-        host.dispatch(completionEvent, owner);
-        if (owner.session) void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
-      });
+    const isCurrentOwner = () =>
+      !host.shuttingDown
+      && !owner.superseded
+      && !owner.torndown
+      && owner.session !== null
+      && host.sessions.get(agentId) === owner.session;
+    const canRunTurnEndConvergence = isCurrentOwner() && !host.state.agents[agentId]?.resetting;
+    const finishTurn = (forceRestart: boolean) => {
+      if (!isCurrentOwner()) return;
+      const needsRollover = host.pendingAccountRollover.delete(agentId);
+      const shouldRestart = forceRestart || needsRollover;
+      if (shouldRestart) host.markResetting(agentId);
+      host.dispatch(completionEvent, owner);
+      if (shouldRestart && owner.session) {
+        void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
+      }
+    };
+    if (host.pendingRuntimeConfigUpdates.has(agentId) && canRunTurnEndConvergence) {
+      void host.convergeRuntimeConfig(agentId, false)
+        .then((result) => finishTurn(result === "saved_for_start"))
+        .catch((error) => {
+          host.log.error("runtime config convergence failed", { agentId, error: String(error) });
+          finishTurn(true);
+        });
       return;
     }
-    if (host.pendingAccountRollover.has(agentId) && host.sessions.get(agentId) === owner.session) {
-      host.pendingAccountRollover.delete(agentId);
-      host.markResetting(agentId);
-      host.dispatch(completionEvent, owner);
-      if (owner.session) void host.restartForRuntimeConfig(agentId, owner.session, { forgetSession: true });
+    if (host.pendingAccountRollover.has(agentId) && canRunTurnEndConvergence) {
+      finishTurn(true);
       return;
     }
     host.dispatch(completionEvent, owner);

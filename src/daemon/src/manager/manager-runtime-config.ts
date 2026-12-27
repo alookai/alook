@@ -97,7 +97,18 @@ export async function convergeRuntimeConfig(
   if (!session) return "saved_for_start";
   host.runtimeConfigApplyRunning.add(agentId);
   try {
+    const isAborted = () =>
+      host.shuttingDown || host.sessions.get(agentId) !== session || host.state.agents[agentId]?.resetting === true;
+    const restartIfAllowed = async () => {
+      if (!restartOnFailure) return;
+      const forgetSession = host.pendingAccountRollover.delete(agentId);
+      await host.restartForRuntimeConfig(agentId, session, forgetSession ? { forgetSession: true } : undefined);
+    };
     while (!host.shuttingDown && host.sessions.get(agentId) === session) {
+      if (host.pendingAccountRollover.has(agentId)) {
+        await restartIfAllowed();
+        return "saved_for_start";
+      }
       const desired = host.pendingRuntimeConfigUpdates.get(agentId) ?? host.runtimeConfigs.get(agentId);
       if (!desired) return "idempotent";
       const desiredRevision = desired.runtimeConfigRevision ?? 0;
@@ -116,13 +127,15 @@ export async function convergeRuntimeConfig(
           result = await session.updateSettings!({
             reasoningEffort: desired.reasoningEffort ?? null,
           });
+          if (isAborted()) return "saved_for_start";
         } catch (error) {
+          if (isAborted()) return "saved_for_start";
           host.log.warn("runtime config live apply threw; restarting at safe boundary", {
             agentId,
             revision: desiredRevision,
             error: String(error),
           });
-          if (restartOnFailure) await restartForRuntimeConfig(host, agentId, session);
+          await restartIfAllowed();
           return "saved_for_start";
         }
       }
@@ -133,13 +146,14 @@ export async function convergeRuntimeConfig(
           status: result.status,
           code: result.error?.code,
         });
-        if (restartOnFailure) await host.restartForRuntimeConfig(agentId, session);
+        await restartIfAllowed();
         return "saved_for_start";
       }
       host.appliedRuntimeConfigs.set(agentId, desired);
       if ((host.pendingRuntimeConfigUpdates.get(agentId)?.runtimeConfigRevision ?? -1) === desiredRevision) {
         host.pendingRuntimeConfigUpdates.delete(agentId);
       }
+      if (host.pendingAccountRollover.has(agentId)) continue;
       const latestRevision = host.runtimeConfigs.get(agentId)?.runtimeConfigRevision ?? 0;
       if (latestRevision <= desiredRevision) {
         host.dispatch({ type: "runtime_config_applied", agentId });
@@ -152,6 +166,26 @@ export async function convergeRuntimeConfig(
   }
 }
 
+export function hasPendingBoundaryUpdate(host: ManagerRuntimeHost, agentId: string): boolean {
+  return host.pendingRuntimeConfigUpdates.has(agentId) || host.pendingAccountRollover.has(agentId);
+}
+
+export function isSessionAccountMismatch(
+  recordedOwner: { sessionId: string; accountId: string | null } | undefined,
+  candidateSessionId: string,
+  activeAccountId: string | null,
+): boolean {
+  if (!recordedOwner) return activeAccountId !== null;
+  return recordedOwner.sessionId !== candidateSessionId || recordedOwner.accountId !== activeAccountId;
+}
+
+export function clearInMemoryRolloverSession(host: ManagerRuntimeHost, agentId: string): void {
+  host.resumeSessions.delete(agentId);
+  host.liveSessions.delete(agentId);
+  host.opts.timeline?.fenceSession(agentId);
+  host.dispatch({ type: "reset_session", agentId });
+}
+
 export async function restartForRuntimeConfig(
   host: ManagerRuntimeHost,
   agentId: string,
@@ -159,20 +193,20 @@ export async function restartForRuntimeConfig(
   options?: { forgetSession?: boolean },
 ): Promise<void> {
   if (host.sessions.get(agentId) !== session) return;
-  await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
+  host.markResetting(agentId);
+  if (options?.forgetSession) {
+    const owner = host.activeSpawnState.get(agentId);
+    if (owner) owner.discardEvents = true;
+    clearInMemoryRolloverSession(host, agentId);
+  } else {
+    host.opts.timeline?.fenceSession(agentId);
+  }
   host.opts.onSessionBoundaryReset?.(agentId, {
     preservePending: true,
     ...(options?.forgetSession ? { sessionForgotten: true } : {}),
   });
-  if (options?.forgetSession) {
-    const owner = host.activeSpawnState.get(agentId);
-    if (owner) owner.discardEvents = true;
-    host.resumeSessions.delete(agentId);
-    host.liveSessions.delete(agentId);
-  }
-  host.opts.timeline?.fenceSession(agentId);
-  host.markResetting(agentId);
-  await host.stop(agentId);
+  await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
+  await host.stop(agentId, { expectedSession: session, skipTeardown: true });
 }
 
 export async function resetSession(
@@ -309,11 +343,18 @@ export async function switchModel(
 export async function stopAgent(
   host: ManagerRuntimeHost,
   agentId: string,
-  opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean },
+  opts?: {
+    awaitPendingSpawn?: boolean;
+    throwOnStopFailure?: boolean;
+    expectedSession?: DaemonAgentSession;
+    skipTeardown?: boolean;
+  },
 ): Promise<void> {
-  if (host.opts.onAgentTeardown) {
+  if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
+  if (!opts?.skipTeardown && host.opts.onAgentTeardown) {
     await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
   }
+  if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
   if (!session) {
@@ -325,6 +366,7 @@ export async function stopAgent(
         .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
         .map((m) => m.unreadLaunchId!);
       host.activeSpawnState.delete(agentId);
+      host.pendingAccountRollover.delete(agentId);
       try {
         host.dispatch({ type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true }, owner);
       } finally {

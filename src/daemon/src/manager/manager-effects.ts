@@ -423,6 +423,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       host.liveSessions.delete(effect.agentId);
       if (host.activeSpawnState.get(effect.agentId) === state) host.activeSpawnState.delete(effect.agentId);
       host.nonCleanEndMarker.delete(effect.agentId);
+      host.pendingAccountRollover.delete(effect.agentId);
       host.opts.onAgentLocallyStopped?.({ agentId: effect.agentId, reason: "terminate_stalled" });
       host.dispatch({ type: "exit", agentId: effect.agentId, terminationSemantics: "force_exit", stripInboxUnread: true });
       break;
