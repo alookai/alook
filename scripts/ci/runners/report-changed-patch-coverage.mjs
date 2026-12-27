@@ -218,12 +218,21 @@ export function parseMinPct(value) {
 
 export function evaluatePatchCoverageGate(result, minPct) {
   if (minPct === null) return { passed: true, enforced: false, min_pct: null }
-  const passed = result.total_lines === 0 || result.percent >= minPct
+  const passed =
+    result.total_lines === 0 || result.covered_lines * 100 >= minPct * result.total_lines
   return { passed, enforced: true, min_pct: minPct }
 }
 
+function formatPctForGate(result, gate) {
+  const fixed2 = result.percent.toFixed(2)
+  if (!gate.passed && gate.min_pct !== null && fixed2 === gate.min_pct.toFixed(2)) {
+    return result.percent.toFixed(4)
+  }
+  return fixed2
+}
+
 export function formatPatchCoverageSummary(result, gate) {
-  const pct = result.percent.toFixed(2)
+  const pct = formatPctForGate(result, gate)
   const threshold = gate.enforced ? `>= ${gate.min_pct}%` : "informational"
   const status = gate.passed ? "PASS" : "FAIL"
   const lines = [
@@ -279,7 +288,7 @@ export function runCli(argv) {
   }
   if (!gate.passed) {
     throw new Error(
-      `Changed patch coverage ${result.percent.toFixed(2)}% `
+      `Changed patch coverage ${formatPctForGate(result, gate)}% `
         + `(${result.covered_lines}/${result.total_lines} lines) is below required ${minPct}%`,
     )
   }

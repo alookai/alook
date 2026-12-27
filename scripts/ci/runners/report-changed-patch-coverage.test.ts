@@ -339,6 +339,22 @@ describe("changed patch coverage", () => {
       .toContain("No executable changed lines")
     expect(formatPatchCoverageSummary(zeroResult, { passed: true, enforced: false, min_pct: null }))
       .toContain("threshold: informational")
+
+    // Exact cross-multiplication avoids IEEE-754 false failure (29/100*100 === 28.999999999999996)
+    const exact29 = { covered_lines: 29, missed_lines: 71, total_lines: 100, percent: (29 / 100) * 100, files: [] }
+    expect(evaluatePatchCoverageGate(exact29, 29)).toEqual({ passed: true, enforced: true, min_pct: 29 })
+
+    // Sub-0.01% miss must not render misleadingly as "95.00% is below required 95%"
+    const near95 = {
+      covered_lines: 94999,
+      missed_lines: 5001,
+      total_lines: 100000,
+      percent: (94999 / 100000) * 100,
+      files: [],
+    }
+    const nearGate = evaluatePatchCoverageGate(near95, 95)
+    expect(nearGate).toEqual({ passed: false, enforced: true, min_pct: 95 })
+    expect(formatPatchCoverageSummary(near95, nearGate)).toContain("94.9990%")
   })
 
   it("enforces --min-pct 95 fail-closed on uncovered lines, passes at >=95% and 0 lines, and writes summary", () => {

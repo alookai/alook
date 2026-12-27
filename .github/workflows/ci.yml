@@ -954,18 +954,22 @@ jobs:
             echo "Skipping patch coverage diff for initial push with all-zero base_sha."
             exit 0
           fi
-          if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
-            git fetch --no-tags --depth=50 origin "$BASE_SHA" "$HEAD_SHA" || git fetch --no-tags --depth=50 origin "$BASE_SHA"
-            if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+          DIFF_BASE="$BASE_SHA"
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            DIFF_BASE="$(git rev-parse HEAD^1)"
+          fi
+          if ! git merge-base "$DIFF_BASE" HEAD >/dev/null 2>&1; then
+            git fetch --no-tags --depth=50 origin "$DIFF_BASE" "$HEAD_SHA" || git fetch --no-tags --depth=50 origin "$DIFF_BASE"
+            if ! git merge-base "$DIFF_BASE" HEAD >/dev/null 2>&1; then
               if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
-                git fetch --no-tags --unshallow origin
+                git fetch --no-tags --unshallow origin "$DIFF_BASE" || git fetch --no-tags --unshallow origin
               else
-                git fetch --no-tags origin "$BASE_SHA"
+                git fetch --no-tags origin "$DIFF_BASE"
               fi
             fi
           fi
           node scripts/ci/runners/report-changed-patch-coverage.mjs \
-            --base "$BASE_SHA" \
+            --base "$DIFF_BASE" \
             --head HEAD \
             --report coverage/coverage-final.json \
             --min-pct 95 \
