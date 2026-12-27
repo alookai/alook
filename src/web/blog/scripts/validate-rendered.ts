@@ -14,6 +14,44 @@ import { validateStepGuide } from "./validate-step-guides";
 const origin = "https://alook.ai";
 export type RenderedPost = { metadata: BlogMetadata; html: string };
 
+export function validateJsonLdScripts(
+  doc: Document,
+  fail: (message: string) => void,
+): Record<string, unknown>[] {
+  const entities: Record<string, unknown>[] = [];
+  for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+    let data: unknown;
+    try {
+      data = JSON.parse(script.textContent ?? "");
+    } catch {
+      fail("invalid JSON-LD");
+      continue;
+    }
+    if (Array.isArray(data)) {
+      fail("JSON-LD must be a top-level object, not an array");
+      continue;
+    }
+    if (!data || typeof data !== "object") {
+      fail("JSON-LD must be a top-level object");
+      continue;
+    }
+    const record = data as Record<string, unknown>;
+    if (typeof record["@context"] !== "string" || !record["@context"].trim()) {
+      fail('JSON-LD missing string "@context"');
+      continue;
+    }
+    entities.push(record);
+    if (Array.isArray(record["@graph"])) {
+      for (const node of record["@graph"]) {
+        if (node && typeof node === "object" && !Array.isArray(node)) {
+          entities.push(node as Record<string, unknown>);
+        }
+      }
+    }
+  }
+  return entities;
+}
+
 export function validateRenderedPosts(
   posts: RenderedPost[],
   resourceExists: (pathname: string) => boolean,
@@ -40,13 +78,7 @@ export function validateRenderedPosts(
     if ([...doc.querySelectorAll('meta[name="robots"],meta[name="googlebot"]')].some((node) => /\b(noindex|none)\b/i.test(node.getAttribute("content") ?? ""))) fail("article is noindex");
     const ids = [...doc.querySelectorAll("[id]")].map((node) => node.id);
     if (new Set(ids).size !== ids.length) fail("duplicate anchor id");
-    const entities: Record<string, unknown>[] = [];
-    for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
-      try {
-        const data = JSON.parse(script.textContent ?? "");
-        entities.push(...(Array.isArray(data) ? data : [data]));
-      } catch { fail("invalid JSON-LD"); }
-    }
+    const entities = validateJsonLdScripts(doc, fail);
     const articles = entities.filter((entity) => entity?.["@type"] === "BlogPosting");
     if (articles.length !== 1 || articles[0].url !== origin + pathname || articles[0].headline !== post.title || articles[0].datePublished !== post.date || articles[0].dateModified !== post.dateModified || (articles[0].author as { name?: string } | undefined)?.name !== post.author) fail("BlogPosting conflicts with article metadata");
     const og = meta("og:image");
@@ -114,15 +146,21 @@ export function validateBlogBuild(blogRoot: string): void {
     .map((link) => link.getAttribute("href")!.slice(6))
     .filter((slug) => !slug.includes("/") && slug !== "feed.xml"))];
   const mainIndex = readFileSync(resolve(outRoot, "blog.html"), "utf8");
+  const mainIndexDoc = new JSDOM(mainIndex).window.document;
+  const pageJsonLdErrors: string[] = [];
+  validateJsonLdScripts(mainIndexDoc, (message) => pageJsonLdErrors.push(`/blog: ${message}`));
   samePosts("Blog index", articleLinks(mainIndex));
   const guideDocument = new JSDOM(readFileSync(resolve(outRoot, "tutorials.html"), "utf8")).window.document;
+  validateJsonLdScripts(guideDocument, (message) => pageJsonLdErrors.push(`/tutorials: ${message}`));
   const stepLinks = [...new Set([...guideDocument.querySelectorAll('a[href^="/tutorials/"]')].map((link) => link.getAttribute("href")!.slice(11)))];
   samePosts("Step guides index", stepLinks, stepGuides.map((guide) => guide.slug));
   for (const guide of stepGuides) {
     const html = readFileSync(resolve(outRoot, `tutorials/${guide.slug}.html`), "utf8");
     const failures = validateStepGuide(html, guide);
+    validateJsonLdScripts(new JSDOM(html).window.document, (message) => failures.push(`/tutorials/${guide.slug}: ${message}`));
     if (failures.length) throw new Error(failures.join("\n"));
   }
+  if (pageJsonLdErrors.length) throw new Error(pageJsonLdErrors.join("\n"));
   if (!existsSync(resolve(outRoot, "404.html"))) throw new Error("Blog static export is missing 404.html");
   const imageAssets = JSON.parse(readFileSync(resolve(blogRoot, "src/lib/blog/image-assets.json"), "utf8"));
   const redirects = JSON.parse(readFileSync(resolve(blogRoot, "src/lib/blog/redirects.json"), "utf8")) as { source: string; destination: string }[];

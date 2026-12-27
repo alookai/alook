@@ -18,8 +18,17 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   notFound: () => { throw new Error("NEXT_HTTP_ERROR_FALLBACK;404"); },
 }));
-vi.mock("@blog/content/introducing-alook.mdx", () => ({ default: () => <p>Shared rooms retain the team&apos;s context.</p>, jsonLd: { "@type": "FAQPage" } }));
-vi.mock("@blog/content/local-ai-agents.mdx", () => ({ default: () => <p>Local agents work beside your tools.</p>, jsonLd: undefined }));
+vi.mock("@blog/content/introducing-alook.mdx", () => ({
+  default: () => <p>Shared rooms retain the team&apos;s context.</p>,
+  jsonLd: [
+    { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [] },
+    { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: [] },
+  ],
+}));
+vi.mock("@blog/content/local-ai-agents.mdx", () => ({
+  default: () => <p>Local agents work beside your tools.</p>,
+  jsonLd: { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: [] },
+}));
 
 const posts: BlogPost[] = [
   { slug: "introducing-alook", title: "Human-AI Collaboration Moves to the Group Chat", date: "2026-08-01", author: "Alook", excerpt: "A shared room for people and agents.", readingTime: "5 min read", image: "/blog/openclaw-alternatives/hero.webp" },
@@ -68,11 +77,18 @@ it("renders the actual legal empty index after its loader completes", async () =
   expect(screen.getByText("No recent stories in this topic yet.")).toBeVisible();
 });
 
-it("renders article content with structured data", async () => {
+it("renders article content with separate top-level JSON-LD object scripts", async () => {
   render(await BlogPostPage({ params: Promise.resolve({ slug: "introducing-alook" }) }));
   expect(screen.getByRole("heading", { level: 1, name: posts[0]!.title })).toBeVisible();
   expect(screen.getByText("Shared rooms retain the team's context.")).toBeVisible();
-  expect(document.querySelectorAll('script[type="application/ld+json"]')).toHaveLength(2);
+  const scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
+  expect(scripts).toHaveLength(3);
+  const parsed = scripts.map((script) => JSON.parse(script.textContent ?? "") as Record<string, unknown>);
+  for (const item of parsed) {
+    expect(Array.isArray(item)).toBe(false);
+    expect(item["@context"]).toBe("https://schema.org");
+  }
+  expect(parsed.map((item) => item["@type"])).toEqual(["BlogPosting", "BreadcrumbList", "FAQPage"]);
 });
 
 it("uses canonical post metadata/static params and invokes actual not-found for an unknown slug", async () => {

@@ -36,8 +36,17 @@ function extractJsonLdBlocks(html: string): unknown[] {
 }
 
 describe("json-ld helpers and public page schemas", () => {
-  it("escapes < in serializeJsonLd and builds BreadcrumbList/FAQPage shapes", () => {
-    expect(serializeJsonLd({ text: "</script>" })).toBe('{"text":"\\u003c/script>"}');
+  it("escapes < in serializeJsonLd, rejects arrays or missing @context, and builds BreadcrumbList/FAQPage shapes", () => {
+    expect(serializeJsonLd({ "@context": "https://schema.org", text: "</script>" })).toBe(
+      '{"@context":"https://schema.org","text":"\\u003c/script>"}',
+    );
+    expect(() => serializeJsonLd([] as unknown as Parameters<typeof serializeJsonLd>[0])).toThrow(
+      /top-level object, not an array/,
+    );
+    expect(() =>
+      serializeJsonLd({ "@type": "WebPage" } as unknown as Parameters<typeof serializeJsonLd>[0]),
+    ).toThrow(/@context/);
+    expect(() => serializeJsonLd({ "@context": "   ", "@type": "WebPage" })).toThrow(/@context/);
     expect(
       buildBreadcrumbSchema([
         { name: "Home", item: "https://alook.ai/" },

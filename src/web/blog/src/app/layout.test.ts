@@ -25,7 +25,10 @@ vi.mock("@/app/fonts", () => ({
 
 const seo = vi.hoisted(() => ({
   metadata: { title: "Alook" },
-  structuredData: { "@type": "Organization" },
+  structuredData: [
+    { "@context": "https://schema.org", "@type": "WebApplication", name: "Alook" },
+    { "@context": "https://schema.org", "@type": "Organization", name: "Alook" },
+  ],
   viewport: { width: "device-width" },
 }));
 
@@ -62,5 +65,21 @@ describe("BlogRootLayout", () => {
       child,
       expect.objectContaining({ type: "analytics-consent" }),
     ]);
+
+    const scripts = body.props.children[0] as Array<{
+      type: unknown;
+      props: { type: string; dangerouslySetInnerHTML: { __html: string } };
+    }>;
+    expect(scripts).toHaveLength(2);
+    const parsed = scripts.map((script) => {
+      expect(script.type).toBe("script");
+      expect(script.props.type).toBe("application/ld+json");
+      return JSON.parse(script.props.dangerouslySetInnerHTML.__html) as Record<string, unknown>;
+    });
+    for (const entry of parsed) {
+      expect(Array.isArray(entry)).toBe(false);
+      expect(entry["@context"]).toBe("https://schema.org");
+    }
+    expect(parsed.map((entry) => entry["@type"])).toEqual(["WebApplication", "Organization"]);
   });
 });

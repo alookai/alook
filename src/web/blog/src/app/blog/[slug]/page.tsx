@@ -6,6 +6,7 @@ import technostalgia from "@/components/brand/technostalgia";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getAllPosts, getPostBySlug } from "@blog/lib/blog/posts";
 import { buildBlogPostingJsonLd } from "@blog/lib/blog/json-ld";
+import { serializeJsonLd, type JsonLdObject } from "@/lib/seo/json-ld";
 import { getBlogTopicBySlug, getNextTopicBridge } from "@blog/lib/blog/topics";
 import { getBlogHeadingsBySlug } from "@blog/lib/blog/headings";
 import { getBlogConversionCopy } from "@blog/lib/blog/conversion-copy";
@@ -59,21 +60,23 @@ export default async function BlogPostPage({
     post,
     getBlogOgImage(post),
   );
+  const extraJsonLdItems: JsonLdObject[] = jsonLd
+    ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd])
+    : [];
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(blogPostingJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(blogPostingJsonLd) }}
       />
-      {jsonLd && (
+      {extraJsonLdItems.map((schema, index) => (
         <script
+          key={`${typeof schema["@type"] === "string" ? schema["@type"] : "schema"}-${index}`}
           type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: JSON.stringify(Array.isArray(jsonLd) ? jsonLd : [jsonLd]),
-          }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(schema) }}
         />
-      )}
+      ))}
       <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-16 lg:max-w-290 lg:px-14">
         <div className="lg:grid lg:grid-cols-[minmax(0,720px)_260px] lg:justify-between lg:gap-8 xl:grid-cols-[minmax(0,720px)_280px] xl:gap-12">
           <article className="blog-article min-w-0">

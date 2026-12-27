@@ -574,10 +574,21 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
         "runtime_probe_join_error",
         "header_timeout", "idle_timeout", "total_timeout",
         "stream_truncated", "stream_read_failed",
+        "spawn_failed", "daemon_exit_nonzero", "cli_stdout_error",
+        "broken_slot_entrypoint", "runtime_version_unsupported",
+        "account_changed", "slot_changed_concurrently", "missing_current_json",
+        "stdin_pipe_failed", "receipt_prepare_failed", "receipt_error",
+        "daemon_spawn_join_error", "current_pointer_failed",
     ] {
         if lower.contains(reason) { return reason; }
     }
     if lower.contains("corrupt current.json") { return "corrupt_current_json"; }
+    if lower.contains("current.json is missing") { return "missing_current_json"; }
+    if lower.contains("below minsecurityversion") { return "below_security_floor"; }
+    if lower.contains("managed slot changed concurrently") { return "slot_changed_concurrently"; }
+    if lower.contains("active desktop account") { return "account_changed"; }
+    if lower.contains("failed piping stdin") { return "stdin_pipe_failed"; }
+    if lower.contains("failed to capture process std") { return "spawn_failed"; }
     if lower.contains("alook-cli-shim") { return "shim_install_failed"; }
     if lower.contains("sha-256 mismatch") || lower.contains("sha256") {
         return "sha256_mismatch";
@@ -585,7 +596,7 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
     if lower.contains("minisign") || lower.contains("signature") {
         return "minisign_failed";
     }
-    if lower.contains("timed out") || lower.contains("timeout") {
+    if lower.contains("timed out") || lower.contains("timeout") || lower.contains("within 60 seconds") {
         return "timeout";
     }
     if lower.contains("dns")
@@ -2371,10 +2382,60 @@ pub(crate) struct DaemonLaunchFailure {
     pub(crate) message: String,
     pub(crate) stage: DaemonLaunchFailureStage,
     pub(crate) credential_delivered: bool,
+    pub(crate) telemetry_reason: Option<&'static str>,
+    pub(crate) telemetry_detail: Option<String>,
 }
 impl DaemonLaunchFailure {
     fn new(stage: DaemonLaunchFailureStage, credential_delivered: bool, message: impl Into<String>) -> Self {
-        Self { message: message.into(), stage, credential_delivered }
+        Self {
+            message: message.into(),
+            stage,
+            credential_delivered,
+            telemetry_reason: None,
+            telemetry_detail: None,
+        }
+    }
+    fn with_telemetry(mut self, reason: Option<&'static str>, detail: Option<String>) -> Self {
+        self.telemetry_reason = reason;
+        self.telemetry_detail = detail;
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ManagedLaunchAttemptError {
+    message: String,
+    kind: ManagedLaunchFailureKind,
+    credential_delivered: bool,
+    telemetry_reason: Option<&'static str>,
+    telemetry_detail: Option<String>,
+}
+impl ManagedLaunchAttemptError {
+    fn new(
+        message: String,
+        kind: ManagedLaunchFailureKind,
+        credential_delivered: bool,
+        telemetry_reason: Option<&'static str>,
+        telemetry_detail: Option<String>,
+    ) -> Self {
+        Self { message, kind, credential_delivered, telemetry_reason, telemetry_detail }
+    }
+}
+
+fn fallback_telemetry_reason(raw_error: &str, fallback: &'static str) -> &'static str {
+    match classify_boot_error_reason(raw_error) {
+        "unknown" => fallback,
+        known => known,
+    }
+}
+
+pub(crate) fn classify_nonzero_daemon_exit_reason(stderr: &str, user_msg: &str) -> &'static str {
+    if looks_like_broken_slot_entrypoint(stderr) {
+        "broken_slot_entrypoint"
+    } else if user_msg.contains("Node.js 22.12 or newer is required") {
+        "runtime_version_unsupported"
+    } else {
+        "daemon_exit_nonzero"
     }
 }
 
@@ -2501,16 +2562,19 @@ async fn run_managed_daemon_command_once(
     expected_owner: Option<&str>,
     expected_auth_generation: Option<u64>,
     coordinator: Option<&DaemonCoordinatorState>,
-) -> Result<DaemonStartupReceipt, (String, ManagedLaunchFailureKind, bool)> {
+) -> Result<DaemonStartupReceipt, ManagedLaunchAttemptError> {
     if let (Some(owner), Some(gen)) = (expected_owner, expected_auth_generation) {
         ensure_active_account_unchanged(owner, gen)
-            .map_err(|err| (err, ManagedLaunchFailureKind::NonRetryable, false))?;
+            .map_err(|err| ManagedLaunchAttemptError::new(err, ManagedLaunchFailureKind::NonRetryable, false, Some("account_changed"), None))?;
     }
 
     let data_dir_c = data_dir.to_path_buf();
     let receipt_path = run_blocking(move || prepare_receipt_path(&data_dir_c))
         .await
-        .map_err(|err| (err, ManagedLaunchFailureKind::NonRetryable, false))?;
+        .map_err(|err| {
+            let reason = fallback_telemetry_reason(&err, "receipt_prepare_failed");
+            ManagedLaunchAttemptError::new(err, ManagedLaunchFailureKind::NonRetryable, false, Some(reason), None)
+        })?;
     let full_args = managed_daemon_command_args(extra_args, &receipt_path);
     let node_args: Vec<OsString> = managed_node_args_for_entry(&launch.cli_entry, &full_args);
 
@@ -2546,7 +2610,7 @@ async fn run_managed_daemon_command_once(
 
     if let (Some(owner), Some(gen)) = (expected_owner, expected_auth_generation) {
         ensure_active_account_unchanged(owner, gen)
-            .map_err(|err| (err, ManagedLaunchFailureKind::NonRetryable, false))?;
+            .map_err(|err| ManagedLaunchAttemptError::new(err, ManagedLaunchFailureKind::NonRetryable, false, Some("account_changed"), None))?;
     }
 
     let (managed_root_c, slot_id_c, node_bin) = (launch.managed_root.clone(), launch.slot_id.clone(), launch.node_bin.clone());
@@ -2557,10 +2621,13 @@ async fn run_managed_daemon_command_once(
         if let (Some(owner), Some(gen)) = (expected_owner_owned.as_deref(), expected_auth_generation)
         {
             ensure_active_account_unchanged(owner, gen)
-                .map_err(|err| (err, ManagedLaunchFailureKind::NonRetryable, false))?;
+                .map_err(|err| ManagedLaunchAttemptError::new(err, ManagedLaunchFailureKind::NonRetryable, false, Some("account_changed"), None))?;
         }
         verify_managed_launch_pointer_current(&managed_root_c, &slot_id_c)
-            .map_err(|err| (err, ManagedLaunchFailureKind::NonRetryable, false))?;
+            .map_err(|err| {
+                let reason = fallback_telemetry_reason(&err, "current_pointer_failed");
+                ManagedLaunchAttemptError::new(err, ManagedLaunchFailureKind::NonRetryable, false, Some(reason), None)
+            })?;
         spawn_detached_managed_process_detailed(
             &node_bin,
             &node_args,
@@ -2580,17 +2647,22 @@ async fn run_managed_daemon_command_once(
             } else {
                 classify_spawn_failure_kind(from_cache, has_stdin_payload, &err.message)
             };
-            (err.message, kind, err.credential_delivered)
+            let reason = if !err.spawned {
+                "spawn_failed"
+            } else {
+                fallback_telemetry_reason(&err.message, "spawn_failed")
+            };
+            ManagedLaunchAttemptError::new(err.message, kind, err.credential_delivered, Some(reason), None)
         })
     })
     .await
-    .map_err(|err| (err.to_string(), ManagedLaunchFailureKind::NonRetryable, has_stdin_payload))?;
+    .map_err(|err| ManagedLaunchAttemptError::new(err.to_string(), ManagedLaunchFailureKind::NonRetryable, has_stdin_payload, Some("daemon_spawn_join_error"), None))?;
 
     let output = match spawn_res {
         Ok(out) => out,
-        Err((err, kind, delivered)) => {
+        Err(err) => {
             let _ = fs::remove_file(&receipt_path);
-            return Err((err, kind, delivered));
+            return Err(err);
         }
     };
 
@@ -2599,12 +2671,21 @@ async fn run_managed_daemon_command_once(
             launch.from_cache, has_stdin_payload, receipt_path.is_file(), &output.stdout, &output.stderr,
         );
         let _ = fs::remove_file(&receipt_path);
-        return Err((daemon_failure_message(&output.stdout, &output.stderr), kind, has_stdin_payload));
+        let user_msg = daemon_failure_message(&output.stdout, &output.stderr);
+        let reason = classify_nonzero_daemon_exit_reason(&output.stderr, &user_msg);
+        let detail = format_cli_shim_exit_code(output.exit_code);
+        return Err(ManagedLaunchAttemptError::new(user_msg, kind, has_stdin_payload, Some(reason), Some(detail)));
     }
 
     if let Some(cli_error) = extract_cli_stdout_error(&output.stdout) {
         let _ = fs::remove_file(&receipt_path);
-        return Err((daemon_failure_message(&cli_error, ""), ManagedLaunchFailureKind::NonRetryable, has_stdin_payload));
+        return Err(ManagedLaunchAttemptError::new(
+            daemon_failure_message(&cli_error, ""),
+            ManagedLaunchFailureKind::NonRetryable,
+            has_stdin_payload,
+            Some("cli_stdout_error"),
+            None,
+        ));
     }
 
     let receipt = wait_for_startup_receipt(&receipt_path, expected_machine_id, expected_owner, &launch.slot_id, coordinator).await;
@@ -2615,7 +2696,8 @@ async fn run_managed_daemon_command_once(
         } else {
             ManagedLaunchFailureKind::NonRetryable
         };
-        (err, kind, has_stdin_payload)
+        let reason = fallback_telemetry_reason(&err, "receipt_error");
+        ManagedLaunchAttemptError::new(err, kind, has_stdin_payload, Some(reason), None)
     })
 }
 
@@ -2742,16 +2824,17 @@ pub(crate) async fn run_managed_daemon_command(
     let managed_root = resolve_default_managed_root().ok_or_else(|| DaemonLaunchFailure::new(Stage::Provision, false, "Alook managed runtime folder is unavailable."))?;
     let launch = ensure_managed_runtime_ready(&managed_root, coordinator).await.map_err(|e| DaemonLaunchFailure::new(Stage::Provision, false, e))?;
     let one_time = is_one_time_token_command(extra_args, stdin_payload.as_deref().map(String::as_str));
+    let mut active_slot_id = launch.slot_id.clone();
     let result = match run_managed_daemon_command_once(&launch, extra_args, stdin_payload.clone(), data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await {
         Ok(receipt) => Ok(receipt),
-        Err((first_err, kind, first_delivered)) if !should_mutate_slot_pointer_and_retry(launch.from_cache, kind, one_time, first_delivered || (one_time && may_have_consumed_one_time_token(kind))) => {
-            let delivered = first_delivered || (one_time && may_have_consumed_one_time_token(kind));
-            let stage = if kind == ManagedLaunchFailureKind::PreLaunchBrokenSlot { Stage::PreLaunchSlot }
-                else if first_err.to_ascii_lowercase().contains("active desktop account") { Stage::AccountChanged }
+        Err(first) if !should_mutate_slot_pointer_and_retry(launch.from_cache, first.kind, one_time, first.credential_delivered || (one_time && may_have_consumed_one_time_token(first.kind))) => {
+            let delivered = first.credential_delivered || (one_time && may_have_consumed_one_time_token(first.kind));
+            let stage = if first.kind == ManagedLaunchFailureKind::PreLaunchBrokenSlot { Stage::PreLaunchSlot }
+                else if first.message.to_ascii_lowercase().contains("active desktop account") { Stage::AccountChanged }
                 else { Stage::RuntimeLaunch };
-            Err(DaemonLaunchFailure::new(stage, delivered, first_err))
+            Err(DaemonLaunchFailure::new(stage, delivered, first.message).with_telemetry(first.telemetry_reason, first.telemetry_detail))
         }
-        Err((_, _, _)) => {
+        Err(_) => {
             let (root_c, slot_id_c) = (managed_root.clone(), launch.slot_id.clone());
             let rolled_back = match run_blocking(move || rollback_managed_current_pointer_to_previous(&root_c, &slot_id_c)).await {
                 Ok(Some(rolled)) => {
@@ -2771,12 +2854,16 @@ pub(crate) async fn run_managed_daemon_command(
             if rolled_back {
                 let root_c = managed_root.clone();
                 if let Some(rolled_launch) = blocking_opt(move || resolve_existing_managed_launch(&root_c)).await {
+                    active_slot_id = rolled_launch.slot_id.clone();
                     match run_managed_daemon_command_once(&rolled_launch, extra_args, stdin_payload.clone(), data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await {
                         Ok(receipt) => settled = Some(Ok(receipt)),
-                        Err((second_err, second_kind, second_delivered)) => {
-                            token_may_be_consumed |= second_delivered || (one_time && may_have_consumed_one_time_token(second_kind));
-                            if !should_mutate_slot_pointer_and_retry(true, second_kind, one_time, token_may_be_consumed) {
-                                settled = Some(Err(DaemonLaunchFailure::new(Stage::RuntimeLaunch, token_may_be_consumed, second_err)));
+                        Err(second) => {
+                            token_may_be_consumed |= second.credential_delivered || (one_time && may_have_consumed_one_time_token(second.kind));
+                            if !should_mutate_slot_pointer_and_retry(true, second.kind, one_time, token_may_be_consumed) {
+                                settled = Some(Err(
+                                    DaemonLaunchFailure::new(Stage::RuntimeLaunch, token_may_be_consumed, second.message)
+                                        .with_telemetry(second.telemetry_reason, second.telemetry_detail),
+                                ));
                             }
                         }
                     }
@@ -2786,10 +2873,12 @@ pub(crate) async fn run_managed_daemon_command(
                 Some(res) => res,
                 None => {
                     let fresh = ensure_managed_runtime_ready_with_options(&managed_root, coordinator, true).await.map_err(|e| DaemonLaunchFailure::new(Stage::Provision, token_may_be_consumed, e))?;
-                    run_managed_daemon_command_once(&fresh, extra_args, stdin_payload, data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await.map_err(|(e, kind, delivered)| {
-                        let stage = if kind == ManagedLaunchFailureKind::PreLaunchBrokenSlot { Stage::PreLaunchSlot } else { Stage::RuntimeLaunch };
-                        let final_delivered = token_may_be_consumed || delivered || (one_time && may_have_consumed_one_time_token(kind));
-                        DaemonLaunchFailure::new(stage, final_delivered, e)
+                    active_slot_id = fresh.slot_id.clone();
+                    run_managed_daemon_command_once(&fresh, extra_args, stdin_payload, data_dir, expected_machine_id, expected_owner, expected_auth_generation, coordinator).await.map_err(|err| {
+                        let stage = if err.kind == ManagedLaunchFailureKind::PreLaunchBrokenSlot { Stage::PreLaunchSlot } else { Stage::RuntimeLaunch };
+                        let final_delivered = token_may_be_consumed || err.credential_delivered || (one_time && may_have_consumed_one_time_token(err.kind));
+                        DaemonLaunchFailure::new(stage, final_delivered, err.message)
+                            .with_telemetry(err.telemetry_reason, err.telemetry_detail)
                     })
                 }
             }
@@ -2797,8 +2886,9 @@ pub(crate) async fn run_managed_daemon_command(
     };
     if let Err(failure) = &result {
         BootTelemetryContext::new("daemon_start", "foreground", NativeBootFailureStage::DaemonStart, started.elapsed().as_millis() as u64)
-            .versions(None, None, Some(&launch.slot_id))
-            .report(coordinator, &failure.message);
+            .versions(None, None, Some(&active_slot_id))
+            .detail(failure.telemetry_detail.as_deref())
+            .report(coordinator, failure.telemetry_reason.unwrap_or(&failure.message));
     }
     result
 }
@@ -4146,14 +4236,16 @@ mod tests {
             from_cache: true,
         };
         let started = Instant::now();
-        let (_, kind, delivered) = run_managed_daemon_command_once(
+        let attempt_err = run_managed_daemon_command_once(
             &launch, &["pair".into()], Some(zeroize::Zeroizing::new(r#"{"machineKey":"cmt_test"}"#.into())),
             &root, None, None, None, None,
         )
         .await
         .unwrap_err();
-        assert_eq!(kind, ManagedLaunchFailureKind::NonRetryable);
-        assert!(delivered);
+        assert_eq!(attempt_err.kind, ManagedLaunchFailureKind::NonRetryable);
+        assert!(attempt_err.credential_delivered);
+        assert_eq!(attempt_err.telemetry_reason, Some("cli_stdout_error"));
+        assert_eq!(attempt_err.telemetry_detail, None);
         assert!(started.elapsed() < Duration::from_secs(5), "must not wait 12s for receipt");
         let _ = fs::remove_dir_all(&root);
     }
@@ -4221,7 +4313,7 @@ mod tests {
             channel: ManagedReleaseChannel::Stable,
             from_cache: true,
         };
-        let (_, kind, delivered) = run_managed_daemon_command_once(
+        let attempt_err = run_managed_daemon_command_once(
             &launch,
             &["daemon".into(), "start".into()],
             Some(zeroize::Zeroizing::new(r#"{"machineKey":"cmt_test"}"#.into())),
@@ -4233,9 +4325,11 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(kind, ManagedLaunchFailureKind::PreLaunchBrokenSlot);
-        assert!(!delivered);
-        assert!(should_mutate_slot_pointer_and_retry(true, kind, true, delivered));
+        assert_eq!(attempt_err.kind, ManagedLaunchFailureKind::PreLaunchBrokenSlot);
+        assert!(!attempt_err.credential_delivered);
+        assert_eq!(attempt_err.telemetry_reason, Some("spawn_failed"));
+        assert_eq!(attempt_err.telemetry_detail, None);
+        assert!(should_mutate_slot_pointer_and_retry(true, attempt_err.kind, true, attempt_err.credential_delivered));
         // Attempt 1 & 3 non-replay guard: PostLaunchRuntime on one-time token marks delivered=true,
         // while PreLaunchBrokenSlot leaves delivered=false.
         assert!(!may_have_consumed_one_time_token(ManagedLaunchFailureKind::PreLaunchBrokenSlot));
@@ -4268,16 +4362,18 @@ mod tests {
             channel: ManagedReleaseChannel::Stable,
             from_cache: true,
         };
-        let (err, kind, delivered) = run_managed_daemon_command_once(
+        let attempt_err = run_managed_daemon_command_once(
             &launch_stale, &["daemon".into(), "start".into()],
             Some(zeroize::Zeroizing::new(r#"{"machineKey":"cmt_test"}"#.into())),
             &root, None, None, None, None,
         )
         .await
         .unwrap_err();
-        assert!(err.contains("changed concurrently"), "unexpected err: {err}");
-        assert_eq!(kind, ManagedLaunchFailureKind::NonRetryable);
-        assert!(!delivered);
+        assert!(attempt_err.message.contains("changed concurrently"), "unexpected err: {}", attempt_err.message);
+        assert_eq!(attempt_err.kind, ManagedLaunchFailureKind::NonRetryable);
+        assert!(!attempt_err.credential_delivered);
+        assert_eq!(attempt_err.telemetry_reason, Some("slot_changed_concurrently"));
+        assert_eq!(attempt_err.telemetry_detail, None);
 
         // Concurrent security floor bump above current_slot also blocks before spawn().
         let ptr_revoked = ManagedCurrentPointer {
@@ -4287,14 +4383,16 @@ mod tests {
             ..ptr_v1
         };
         write_managed_current_pointer_floor_only(&root, &ptr_revoked).unwrap();
-        let (err2, kind2, delivered2) = run_managed_daemon_command_once(
+        let attempt_err2 = run_managed_daemon_command_once(
             &launch_stale, &["daemon".into(), "start".into()], None, &root, None, None, None, None,
         )
         .await
         .unwrap_err();
-        assert!(err2.contains("below minSecurityVersion"), "unexpected err: {err2}");
-        assert_eq!(kind2, ManagedLaunchFailureKind::NonRetryable);
-        assert!(!delivered2);
+        assert!(attempt_err2.message.contains("below minSecurityVersion"), "unexpected err: {}", attempt_err2.message);
+        assert_eq!(attempt_err2.kind, ManagedLaunchFailureKind::NonRetryable);
+        assert!(!attempt_err2.credential_delivered);
+        assert_eq!(attempt_err2.telemetry_reason, Some("below_security_floor"));
+        assert_eq!(attempt_err2.telemetry_detail, None);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -4795,5 +4893,163 @@ mod tests {
         assert_eq!(emitted, 1);
         core.publish_heartbeat(snap, |_, _| { emitted += 1; true });
         assert_eq!(emitted, 2);
+    }
+
+    #[test]
+    fn daemon_start_telemetry_classifies_reasons_and_attaches_allowlisted_exit_code_without_pii() {
+        for (raw, expected) in [
+            ("Couldn't connect this computer within 60 seconds. Check your network and try again.", "timeout"),
+            ("active desktop account changed", "account_changed"),
+            ("managed runtime current.json is missing", "missing_current_json"),
+            ("managed slot 0.2.0 is below minSecurityVersion 0.2.5", "below_security_floor"),
+            ("managed slot changed concurrently (expected 0.2.0, current 0.2.1)", "slot_changed_concurrently"),
+            ("failed piping stdin credentials: broken pipe", "stdin_pipe_failed"),
+            ("failed to capture process stdout", "spawn_failed"),
+            ("failed to capture process stderr", "spawn_failed"),
+            ("spawn_failed", "spawn_failed"),
+            ("daemon_exit_nonzero", "daemon_exit_nonzero"),
+            ("cli_stdout_error", "cli_stdout_error"),
+            ("broken_slot_entrypoint", "broken_slot_entrypoint"),
+            ("runtime_version_unsupported", "runtime_version_unsupported"),
+            ("receipt_prepare_failed", "receipt_prepare_failed"),
+            ("receipt_error", "receipt_error"),
+            ("daemon_spawn_join_error", "daemon_spawn_join_error"),
+            ("current_pointer_failed", "current_pointer_failed"),
+            ("daemon start failed cleanly", "unknown"),
+        ] {
+            assert_eq!(classify_boot_error_reason(raw), expected, "raw={raw}");
+        }
+
+        assert_eq!(
+            classify_nonzero_daemon_exit_reason(
+                "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/Users/alice/slot/index.js'",
+                "Couldn't connect this computer. Check your connection and try again.",
+            ),
+            "broken_slot_entrypoint"
+        );
+        assert_eq!(
+            classify_nonzero_daemon_exit_reason(
+                "EBADENGINE unsupported engine",
+                "Couldn't connect this computer: Node.js 22.12 or newer is required. Update Node.js and try again.",
+            ),
+            "runtime_version_unsupported"
+        );
+        assert_eq!(
+            classify_nonzero_daemon_exit_reason(
+                "Error: EACCES permission denied /Users/alice/.alook",
+                "Couldn't connect this computer. Check your connection and try again.",
+            ),
+            "daemon_exit_nonzero"
+        );
+
+        let posix_detail = format_cli_shim_exit_code(Some(42));
+        let posix_msg = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("daemon_start", "foreground", NativeBootFailureStage::DaemonStart, 315)
+                .versions(None, None, Some("0.2.0"))
+                .detail(Some(&posix_detail)),
+            "daemon_exit_nonzero",
+        );
+        assert_eq!(
+            posix_msg,
+            "op=daemon_start source=foreground stage=daemon_start_failed reason=daemon_exit_nonzero runningVersion=0.2.0 exitCode=42 elapsedMs=315"
+        );
+
+        let ntstatus_detail = format_cli_shim_exit_code(Some(-1073741515_i32));
+        let ntstatus_msg = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("daemon_start", "foreground", NativeBootFailureStage::DaemonStart, 90)
+                .versions(None, None, Some("0.2.0"))
+                .detail(Some(&ntstatus_detail)),
+            "daemon_exit_nonzero",
+        );
+        assert!(ntstatus_msg.contains("reason=daemon_exit_nonzero runningVersion=0.2.0 exitCode=0xC0000135 elapsedMs=90"), "msg={ntstatus_msg}");
+
+        let signal_detail = format_cli_shim_exit_code(None);
+        let signal_msg = format_boot_telemetry_message_enriched(
+            &BootTelemetryContext::new("daemon_start", "foreground", NativeBootFailureStage::DaemonStart, 50)
+                .versions(None, None, Some("0.2.0"))
+                .detail(Some(&signal_detail)),
+            "daemon_exit_nonzero",
+        );
+        assert!(signal_msg.contains("exitCode=signal elapsedMs=50"), "msg={signal_msg}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nonzero_daemon_exit_preserves_user_copy_and_captures_exit_code_and_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = make_temp_dir("nonzero-exit-telemetry");
+        write_managed_current_pointer(
+            &root,
+            &ManagedCurrentPointer {
+                schema_version: 1,
+                node_version: Some("22.24.0".into()),
+                current_slot: "0.2.0".into(),
+                previous_slot: None,
+                min_security_version: "0.1.0".into(),
+                highest_manifest_timestamp: 1_000,
+                updated_at: "2026-01-01T00:00:00.000Z".into(),
+            },
+        )
+        .unwrap();
+        let fake_entry = root.join("index.js");
+        fs::write(&fake_entry, "// stub\n").unwrap();
+
+        for (name, script, expected_reason, expected_detail, expected_kind) in [
+            (
+                "generic-exit-42.sh",
+                "#!/bin/sh\necho 'fatal error at /Users/alice/secret cmt_leak123' >&2\nexit 42\n",
+                "daemon_exit_nonzero",
+                "exitCode=42",
+                ManagedLaunchFailureKind::PostLaunchRuntime,
+            ),
+            (
+                "broken-slot-exit-1.sh",
+                "#!/bin/sh\necho 'Error [ERR_MODULE_NOT_FOUND]: Cannot find module' >&2\nexit 1\n",
+                "broken_slot_entrypoint",
+                "exitCode=1",
+                ManagedLaunchFailureKind::PreLaunchBrokenSlot,
+            ),
+            (
+                "engine-exit-2.sh",
+                "#!/bin/sh\necho 'EBADENGINE unsupported engine' >&2\nexit 2\n",
+                "runtime_version_unsupported",
+                "exitCode=2",
+                ManagedLaunchFailureKind::PostLaunchRuntime,
+            ),
+        ] {
+            let fake_node = root.join(name);
+            fs::write(&fake_node, script).unwrap();
+            fs::set_permissions(&fake_node, fs::Permissions::from_mode(0o755)).unwrap();
+            let launch = ManagedLaunchPaths {
+                managed_root: root.clone(),
+                node_bin: fake_node,
+                node_version: "22.24.0".into(),
+                slot_id: "0.2.0".into(),
+                cli_entry: fake_entry.clone(),
+                alook_cli: None,
+                channel: ManagedReleaseChannel::Stable,
+                from_cache: true,
+            };
+            let err = run_managed_daemon_command_once(
+                &launch, &["daemon".into(), "start".into()], None, &root, None, None, None, None,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.kind, expected_kind, "case={name}");
+            assert_eq!(err.telemetry_reason, Some(expected_reason), "case={name}");
+            assert_eq!(err.telemetry_detail.as_deref(), Some(expected_detail), "case={name}");
+            assert!(!err.message.contains("/Users/alice"), "leaked path in user copy: {}", err.message);
+            assert!(!err.message.contains("cmt_leak123"), "leaked token in user copy: {}", err.message);
+            let telemetry_msg = format_boot_telemetry_message_enriched(
+                &BootTelemetryContext::new("daemon_start", "foreground", NativeBootFailureStage::DaemonStart, 12)
+                    .versions(None, None, Some(&launch.slot_id))
+                    .detail(err.telemetry_detail.as_deref()),
+                err.telemetry_reason.unwrap_or(&err.message),
+            );
+            assert!(telemetry_msg.contains(&format!("reason={expected_reason}")), "msg={telemetry_msg}");
+            assert!(telemetry_msg.contains(expected_detail), "msg={telemetry_msg}");
+            assert!(!telemetry_msg.contains("alice") && !telemetry_msg.contains("cmt_leak"), "PII leaked: {telemetry_msg}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -5,6 +5,7 @@ import { caveat, dmMono, dmSans } from "@/app/fonts";
 import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
+import { serializeJsonLd } from "@/lib/seo/json-ld";
 import "./globals.css";
 
 export const viewport: Viewport = siteViewport;
@@ -27,10 +28,13 @@ export default function BlogRootLayout({
 				<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 			</head>
 			<body className="blog-shell min-h-full flex flex-col">
-				<script
-					type="application/ld+json"
-					dangerouslySetInnerHTML={{ __html: JSON.stringify(siteStructuredData) }}
-				/>
+				{siteStructuredData.map((schema) => (
+					<script
+						key={schema["@type"]}
+						type="application/ld+json"
+						dangerouslySetInnerHTML={{ __html: serializeJsonLd(schema) }}
+					/>
+				))}
 				<ThemeProvider attribute={["class", "data-tn-mode"]} defaultTheme="system" enableSystem>
 					<ThemeColorSync />
 					{children}

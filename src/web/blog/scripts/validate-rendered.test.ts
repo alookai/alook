@@ -10,7 +10,7 @@ const html = `<title>Example — Alook</title><meta name="description" content="
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="800">
 <h1>Example</h1><div class="blog-content"><h2 id="section">Section</h2><p>Actual body</p>
 <img src="/blog/example/hero.webp" alt="" width="1200" height="800"><a href="#section">Section</a></div>
-<script type="application/ld+json">${JSON.stringify({ "@type": "BlogPosting", url: "https://alook.ai/blog/example", headline: "Example", datePublished: metadata.date, author: { name: metadata.author } })}</script>`;
+<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "BlogPosting", url: "https://alook.ai/blog/example", headline: "Example", datePublished: metadata.date, author: { name: metadata.author } })}</script>`;
 const validate = (body = html) => validateRenderedPosts([{ metadata, html: body }], (src) => src in assets, assets);
 
 describe("rendered article contract", () => {
@@ -29,9 +29,15 @@ describe("rendered article contract", () => {
     ['src="/blog/example/hero.webp"', 'src="/blog/example/missing.webp"', "missing image"],
     ['property="og:image:height" content="800"', 'property="og:image:height" content="630"', "OG dimensions"],
     ['"headline":"Example"', '"headline":"Wrong"', "BlogPosting"],
-    ['{"@type":"BlogPosting"', '{broken:"BlogPosting"', "invalid JSON-LD"],
+    ['{"@context":"https://schema.org","@type":"BlogPosting"', '{broken:"BlogPosting"', "invalid JSON-LD"],
+    ['"@context":"https://schema.org",', "", 'missing string "@context"'],
+    ['"@context":"https://schema.org"', '"@context":"   "', 'missing string "@context"'],
   ])("rejects mutation %s", (from, to, expected) => {
     expect(validate(html.replace(from, to)).join("\n")).toContain(expected);
+  });
+  it("rejects top-level JSON-LD arrays", () => {
+    const arrayScript = `<script type="application/ld+json">${JSON.stringify([{ "@context": "https://schema.org", "@type": "FAQPage" }])}</script>`;
+    expect(validate(html + arrayScript).join("\n")).toContain("top-level object, not an array");
   });
   it("accepts canonical redirects and index links while rejecting bad fragments and articles", () => {
     for (const href of ["/blog", "/blog/", "/blog/example/", "/blog/example/#section"]) {
@@ -92,6 +98,10 @@ describe("Blog build gate", () => {
       put("out/blog/example.html", html);
       put("out/blog.html", '<a href="/blog/draft">Draft</a>');
       expect(() => validateBlogBuild(root)).toThrow("Blog index differs");
+      put("out/blog.html", '<a href="/blog/example">Example</a><script type="application/ld+json">[{"@context":"https://schema.org","@type":"Organization"}]</script>');
+      expect(() => validateBlogBuild(root)).toThrow("top-level object, not an array");
+      put("out/blog.html", '<a href="/blog/example">Example</a><script type="application/ld+json">{"@type":"Organization"}</script>');
+      expect(() => validateBlogBuild(root)).toThrow('missing string "@context"');
       put("out/blog.html", '<a href="/blog/example">Example</a>');
       put("out/blog/feed.xml", "<rss><channel></channel></rss>");
       expect(() => validateBlogBuild(root)).toThrow("RSS differs");
@@ -109,6 +119,8 @@ describe("Blog build gate", () => {
       expect(() => validateBlogBuild(root)).not.toThrow();
       put("out/tutorials/two-agents.html", tutorial.replace("<footer>Home</footer>", ""));
       expect(() => validateBlogBuild(root)).toThrow("missing footer");
+      put("out/tutorials/two-agents.html", tutorial + '<script type="application/ld+json">[{"@context":"https://schema.org","@type":"Organization"}]</script>');
+      expect(() => validateBlogBuild(root)).toThrow("top-level object, not an array");
       put("out/tutorials/two-agents.html", tutorial);
       put("out/blog/draft.html", html);
       expect(() => validateBlogBuild(root)).toThrow("Draft was prerendered");
