@@ -147,6 +147,8 @@ describe("bundle marketing asset trimming", () => {
 
 describe("packed artifact verifier", () => {
   it("pre-bundles custom-worker.ts into bundled/web/index.js without copying raw TS runtime files", async () => {
+    const bundleTempDir = join(tmpdir(), `alook-web-worker-bundle-test-${process.pid}`);
+    scratchRoots.push(bundleTempDir);
     const execSync = vi.fn();
     const execFileSync = vi.fn((_cmd: string, args: string[]) => {
       const outdir = args[args.indexOf("--outdir") + 1]!;
@@ -162,12 +164,14 @@ describe("packed artifact verifier", () => {
       cpSync: cpSyncMock,
       existsSync: vi.fn((path: string) => path.endsWith("custom-worker.js")),
       mkdirSync: mkdirSyncMock,
-      mkdtempSync: vi.fn(() => "/tmp/alook-web-worker-bundle-test"),
+      mkdtempSync: vi.fn(() => bundleTempDir),
       readFileSync: vi.fn((path: string) =>
-        path.endsWith("web/wrangler.toml") ? 'main = "custom-worker.ts"\n' : 'main = "src/index.ts"\n',
+        path.endsWith(join("web", "wrangler.toml"))
+          ? 'main = "custom-worker.ts"\n'
+          : 'main = "src/index.ts"\n',
       ),
       readdirSync: vi.fn((path: string) =>
-        path === "/tmp/alook-web-worker-bundle-test" ? ["custom-worker.js"] : [],
+        path === bundleTempDir ? ["custom-worker.js"] : [],
       ),
       rmSync: rmSyncMock,
       writeFileSync: writeFileSyncMock,
@@ -193,11 +197,11 @@ describe("packed artifact verifier", () => {
     const webDest = join(appRoot, "bundled", "web");
     expect(execFileSync).toHaveBeenCalledWith(
       process.execPath,
-      expect.arrayContaining(["deploy", "--dry-run", "--outdir", "/tmp/alook-web-worker-bundle-test"]),
+      expect.arrayContaining(["deploy", "--dry-run", "--outdir", bundleTempDir]),
       expect.objectContaining({ env: expect.objectContaining({ CI: "true", BROWSER: "false" }) }),
     );
     expect(cpSyncMock).toHaveBeenCalledWith(
-      "/tmp/alook-web-worker-bundle-test/custom-worker.js",
+      join(bundleTempDir, "custom-worker.js"),
       join(webDest, "index.js"),
     );
     const wranglerWrite = writeFileSyncMock.mock.calls.find(([path]) => path === join(webDest, "wrangler.toml"));
