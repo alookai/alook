@@ -45,12 +45,14 @@ describe("mobile camera and attachment manifest contracts", () => {
     const manifests = [
       androidManifest,
       readTauri("plugins/file-save/android/src/main/AndroidManifest.xml"),
-      readTauri("plugins/mobile-share-image/android/src/main/AndroidManifest.xml"),
     ]
     const authorities = manifests.flatMap(content =>
       Array.from(content.matchAll(/android:authorities="([^"]+)"/g), match => match[1]!),
     )
-    expect(authorities).toContain("${applicationId}.fileprovider")
+    expect(authorities).toEqual([
+      "${applicationId}.fileprovider",
+      "${applicationId}.file-share",
+    ])
     expect(new Set(authorities).size).toBe(authorities.length)
   })
 })

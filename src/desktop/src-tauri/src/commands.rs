@@ -835,10 +835,6 @@ mod tests {
                 "mobile-push",
                 include_str!("../plugins/mobile-push/Cargo.toml"),
             ),
-            (
-                "mobile-share-image",
-                include_str!("../plugins/mobile-share-image/Cargo.toml"),
-            ),
         ] {
             for line in manifest.lines() {
                 let trimmed = line.trim();
