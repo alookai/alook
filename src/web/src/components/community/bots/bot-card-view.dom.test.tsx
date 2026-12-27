@@ -2,7 +2,7 @@ import React from "react"
 import { createPortal } from "react-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { fireEvent, render, setupUser } from "@/test/react-dom-harness"
+import { fireEvent, render, setupUser, within } from "@/test/react-dom-harness"
 
 vi.mock("@/components/avatar", () => ({
   AgentAvatar: ({ name }: { name: string }) => <span data-testid="avatar">{name[0]}</span>,
@@ -243,7 +243,11 @@ describe("BotCardView", () => {
     expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-2")
     expect(ctx).not.toHaveClass("font-mono")
     expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
-    expect(ctx).toHaveTextContent("Context")
+    const contextLabel = within(ctx).getByText("Context")
+    expect(contextLabel).toHaveClass("@md:sr-only")
+    expect(contextLabel).not.toHaveClass("sm:hidden", "hidden")
+    const slash = within(value).getByText("/")
+    expect(slash).not.toHaveAttribute("aria-hidden")
     expect(ctx).toHaveTextContent("42.5K / 272K")
     expect(value).toHaveClass("text-muted-foreground")
 
@@ -334,7 +338,9 @@ describe("BotCardView", () => {
     expect(ctx).toHaveAttribute("title", "Current context: 64,200 tokens")
     expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-3")
     expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
-    expect(ctx).toHaveTextContent("Context")
+    const noLimitLabel = within(ctx).getByText("Context")
+    expect(noLimitLabel).toHaveClass("@md:sr-only")
+    expect(noLimitLabel).not.toHaveClass("sm:hidden", "hidden")
     expect(ctx).toHaveTextContent("64.2K")
     expect(view.queryByRole("progressbar")).toBeNull()
     expect(view.container.querySelector('[data-slot="bot-card-context-bar"]')).toBeNull()

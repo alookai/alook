@@ -172,20 +172,9 @@ export function BotCardView({
                 && "col-start-2 col-span-2 row-start-2 @max-md:flex-wrap "
                 + "@max-md:gap-x-1.5 @max-md:gap-y-1 @max-md:whitespace-normal",
             )}>
-              <span
-                className={cn(
-                  "flex max-w-max min-w-3.5 shrink-0 items-center gap-1.5",
-                  different && "@max-md:flex-none",
-                )}
-                title={runtimeLabel(bot.runtime)}
-              >
+              <span className="flex shrink-0 items-center gap-1.5" title={runtimeLabel(bot.runtime)}>
                 <ProviderLogo provider={bot.runtime} className="size-3.5 shrink-0" />
-                <span
-                  className={cn(
-                    "truncate",
-                    !different && pending && bot.lastRefreshContextAt && "@max-md:sr-only",
-                  )}
-                >
+                <span className={cn(!different && pending && bot.lastRefreshContextAt && "@max-md:sr-only")}>
                   {runtimeLabel(bot.runtime)}
                 </span>
               </span>
@@ -221,7 +210,7 @@ export function BotCardView({
               {bot.lastRefreshContextAt && (
                 <>
                   <span aria-hidden className={cn("shrink-0", different && "@max-md:order-2")}>·</span>
-                  <span className={cn("shrink-0 font-sans tabular-nums", different && "@max-md:order-2")}>
+                  <span className={cn("shrink-0 tabular-nums", different && "@max-md:order-2")}>
                     {formatAwakeDuration(bot.lastRefreshContextAt)}
                   </span>
                 </>
@@ -238,7 +227,7 @@ export function BotCardView({
                 different ? "row-start-3" : "row-start-2",
               )}
             >
-              <span className="text-2xs text-muted-foreground/70 sm:hidden">
+              <span className="text-2xs text-muted-foreground/70 @md:sr-only">
                 Context
               </span>
               <span
@@ -252,7 +241,7 @@ export function BotCardView({
                   <>
                     <span>{formatCompactTokens(contextUsage.used)}</span>
                     {" "}
-                    <span aria-hidden className="opacity-50">/</span>
+                    <span className="opacity-50">/</span>
                     {" "}
                     <span>{formatCompactTokens(contextUsage.limit!)}</span>
                   </>
