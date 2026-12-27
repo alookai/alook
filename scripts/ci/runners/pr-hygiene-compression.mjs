@@ -21,7 +21,7 @@ const TS_TYPE_MEMBER_PATTERN = new RegExp(
 )
 const STATIC_IMPORT_EXPORT_PATTERN = new RegExp([
   /^import\s+(?:type\s+)?(?:["'{*]|[A-Za-z_$][\w$]*\s*(?:,|from\b))/.source,
-  /^export\s+(?:type\s+)?(?:\{.*\}|\*(?:\s+as\s+[A-Za-z_$][\w$]*)?)\s+from\b/.source,
+  /^export\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s+as\s+[A-Za-z_$][\w$]*)?)\s+from\b/.source,
 ].join("|"))
 const HTML_ENTITY_END_PATTERN = /&(?:[A-Za-z][A-Za-z0-9]{1,31}|#\d+|#x[0-9a-fA-F]+)$/
 const URL_LITERAL_PATTERN = /https?:\/\//
@@ -29,7 +29,7 @@ const SHELL_CLI = "npm|pnpm|yarn|node|git|python3?|bash|sh|pwsh|powershell|wrang
 const SHELL_SUBCMD = "ci|install|run|build|exec|test|add|commit|push|fetch|checkout"
 const SCRIPT_STMT_PATTERN = new RegExp([
   /^(?:const|let|var|export|local|readonly)\s+(?:[A-Za-z_$][\w$]*|\{[^}]*\}|\[[^\]]*\])\s*=/.source,
-  /^(?:\[void\]\s*)?\$[A-Za-z_][\w$.:]*(?:\[[^\]]*(?:\[[^\]]*\][^\]]*)*\])*\s*(?:[+\-*/%]?=(?!=)|\.[A-Za-z_]\w*\()/
+  /^(?:\[void\]\s*)?\$[A-Za-z_][\w$.:]*(?:\[[^[\]]*(?:\[[^[\]]*\][^[\]]*)*\])*\s*(?:[+\-*/%]?=(?!=)|\.[A-Za-z_]\w*\()/
     .source,
   /^(?:[A-Za-z_][\w$.[\]]*\s+[+\-*/%]?=(?!=)\s+|[A-Z][A-Z0-9_]+=(?!\s*$))/.source,
   /^(?:(?:if|else\s+if|elseif|elif|for|foreach|while|until|switch)\s*(?:\(|\[)|(?:try|catch|finally|else|do)\s*\{)/
@@ -53,7 +53,7 @@ const FIXTURE_OR_SNAP_PATTERN =
   /(?:^|\/)(?:__snapshots__|fixtures|test-fixtures)(?:\/|$)|\.snap$|(?:^|[/._-])fixtures?\.[cm]?[jt]sx?$/i
 const JSX_PROSE_PATTERN = new RegExp(
   "^(?!(?:return|throw|yield|await|case|default|export|const|let|var|if|else|for|while|do|new)\\b)"
-    + "[A-Za-z][^<=;{(:?]*<[A-Za-z][^>]*>[\\s\\S]*<\\/[A-Za-z]",
+    + "(?![^<]*(?:&&|\\|\\|))[A-Za-z][^<=;{(:?>}]*<[A-Za-z][^>]*>[\\s\\S]*<\\/[A-Za-z]",
 )
 export const EMPTY_LEXICAL_STATE = Object.freeze({ inBlockComment: false, templateStack: Object.freeze([]) })
 
@@ -157,7 +157,7 @@ function hasEmbeddedMultiStatementScript(text) {
   if (!masked.includes("{")) return false
   for (let i = masked.indexOf("{"); i !== -1; i = masked.indexOf("{", i + 1)) {
     const close = findMatchingDelimiter(masked, i, "{", "}")
-    if (close === -1) break
+    if (close === -1) continue
     const bodyMasked = masked.slice(i + 1, close)
     if (hasMultiScriptStatements(text.slice(i + 1, close), bodyMasked)) return true
     if (hasControlFlowBlock(masked.slice(0, i + 1)) && hasControlFlowBlock(bodyMasked)) return true
@@ -324,12 +324,48 @@ function hasCallbackMultiStatement(code, isJsx) {
   return false
 }
 
+function findBlockMultiStatementIssue(code, isJsx) {
+  if (hasCallbackMultiStatement(code, isJsx)) {
+    return "packs multiple semicolon-separated statements into a single-line callback block"
+  }
+  const blockHead = /\b(?:(?:async\s+)?function\b[^(]*\(|(?:if|for(?:\s+await)?|while)\s*\(|else\s*\{)/g
+  for (let m = blockHead.exec(code); m !== null; m = blockHead.exec(code)) {
+    const isElse = /\belse\s*\{$/.test(m[0])
+    const closeParen = isElse ? -1 : findMatchingDelimiter(code, m.index + m[0].length - 1, "(", ")")
+    if (!isElse && closeParen === -1) continue
+    const retSkip = !isElse && /\bfunction\b/.test(m[0])
+      ? code.slice(closeParen + 1).match(/^\s*(?::[^{=]+)?/)[0].length : 0
+    const block = bracedBlockAfter(code, isElse ? m.index + m[0].length - 1 : closeParen + 1 + retSkip)
+    const inner = block ? splitTopLevelBy(block.body, ";", isJsx) : []
+    if (inner.length >= 2 && !isTypeMemberList(inner)) {
+      const kind = /\b(?:for|while)\b/.test(m[0]) ? " loop" : ""
+      return `packs multiple semicolon-separated statements into a single-line${kind} block`
+    }
+  }
+  return null
+}
+
+function findInterpolationIssue(expr, isJsx, isLongLine, depth = 0) {
+  if (depth > 8) return null
+  const scan = scanLineLexical(expr, EMPTY_LEXICAL_STATE)
+  const blockIssue = findBlockMultiStatementIssue(scan.code, isJsx)
+  if (blockIssue) return blockIssue
+  if (isLongLine && hasMultiPropObjectLiteral(scan.code)) {
+    return "compresses a multi-property object literal onto a single >120ch line"
+  }
+  for (const nested of scan.interpolations) {
+    const nestedIssue = findInterpolationIssue(nested, isJsx, isLongLine, depth + 1)
+    if (nestedIssue) return nestedIssue
+  }
+  return null
+}
+
 function isExemptLiteral(lit, effectiveLen) {
   return lit.staticLen >= MIN_EXEMPT_LITERAL_LENGTH && effectiveLen - lit.staticLen <= MAX_NON_LITERAL_LENGTH
 }
 
 function isExemptLongLine(isJsx, effectiveCode, scan, effectiveLen) {
-  const { literals, closedMultilineEnd, code } = scan
+  const { literals, closedMultilineEnd } = scan
   const effectiveTrimmed = effectiveCode.trim()
   if (STATIC_IMPORT_EXPORT_PATTERN.test(effectiveTrimmed)) return true
   if (isJsx && literals.some((lit) => {
@@ -340,8 +376,9 @@ function isExemptLongLine(isJsx, effectiveCode, scan, effectiveLen) {
   })) return true
   if (literals.some((lit) => lit.kind !== "regex" && URL_LITERAL_PATTERN.test(lit.body)
     && isExemptLiteral(lit, effectiveLen))) return true
-  if (closedMultilineEnd !== -1 && effectiveCode.slice(closedMultilineEnd).trim().length <= MAX_NON_LITERAL_LENGTH
-    && !hasMultiPropObjectLiteral(code.slice(code.indexOf('"') + 1))) return true
+  if (closedMultilineEnd !== -1 && effectiveCode.slice(closedMultilineEnd).trim().length <= MAX_NON_LITERAL_LENGTH) {
+    return true
+  }
   return isJsx && JSX_PROSE_PATTERN.test(effectiveTrimmed)
 }
 
@@ -363,9 +400,8 @@ export function findHorizontalCompressionIssue(filePath, lineContent, options) {
     }
   }
   for (const expr of interpolations) {
-    if (hasCallbackMultiStatement(scanLineLexical(expr, EMPTY_LEXICAL_STATE).code, isJsx)) {
-      return "packs multiple semicolon-separated statements into a single-line callback block"
-    }
+    const interpIssue = findInterpolationIssue(expr, isJsx, effectiveLen > MAX_LINE_LENGTH)
+    if (interpIssue) return interpIssue
   }
   const trimmed = code.trim()
   if (!trimmed) return null
@@ -398,7 +434,7 @@ export function findHorizontalCompressionIssue(filePath, lineContent, options) {
     if (hasHandler && !code.slice(cursor).trim()) return "packs a non-empty try/catch block onto a single >90ch line"
   }
   if (effectiveLen > MAX_LINE_LENGTH
-    && /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^}]*;[^}]*;[^}]*;[^}]*\}\s*$/.test(code)) {
+    && /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^};]*;[^};]*;[^};]*;[^}]*\}\s*$/.test(code)) {
     return "packs a >=4-field type/interface declaration onto a single >120ch line"
   }
   if (initialState.templateStack.length === 0 && nextState.templateStack.length > 0) {
@@ -414,8 +450,9 @@ export function findHorizontalCompressionIssue(filePath, lineContent, options) {
   if (hasCallbackMultiStatement(code, isJsx)) {
     return "packs multiple semicolon-separated statements into a single-line callback block"
   }
-  if (effectiveLen <= MAX_LINE_LENGTH || isExemptLongLine(isJsx, effectiveCode, scan, effectiveLen)) return null
+  if (effectiveLen <= MAX_LINE_LENGTH) return null
   if (hasMultiPropObjectLiteral(code)) return "compresses a multi-property object literal onto a single >120ch line"
+  if (isExemptLongLine(isJsx, effectiveCode, scan, effectiveLen)) return null
   if (literals.length === 1 && isExemptLiteral(literals[0], effectiveLen)) return null
   return "exceeds 120 characters on a single line"
 }

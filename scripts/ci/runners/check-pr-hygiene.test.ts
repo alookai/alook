@@ -1204,6 +1204,38 @@ describe("step-0-reuse gate", () => {
       "  return <div id={itemId} onClick={handleClick} onKeyDown={handleKeyDown} ",
       'aria-label={accessibleLabel} data-state={activeState}>hello</div>',
     ].join("")
+    const jsxAndConditional = [
+      "  isReady && <Button id={itemId} onClick={handleClick} disabled={isBusy} ",
+      "aria-label={accessibleLabel} data-state={activeState}>Save</Button>",
+    ].join("")
+    const jsxOrConditional = [
+      "  fallback || <Button id={itemId} onClick={handleClick} disabled={isBusy} ",
+      "aria-label={accessibleLabel} data-state={activeState}>Save</Button>",
+    ].join("")
+    const jsxGtAndConditional = [
+      "  items.length > 0 && <Button id={itemId} onClick={handleClick} disabled={isBusy} ",
+      "aria-label={accessibleLabel} data-state={activeState}>Save</Button>",
+    ].join("")
+    const longUrlMultiPropObj = [
+      '  const cfg = { url: "https://example.com/a/very/long/path/segment/here", ',
+      "a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }",
+    ].join("")
+    const jsxLongClassMultiPropStyle = [
+      '  <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2" ',
+      "style={{ a: 1, b: 2, c: 3, d: 4 }} />",
+    ].join("")
+    const nestedTemplateCallback = "  const s = `outer ${`inner ${(() => { a(); b() })()}`}`"
+    const templateIifeBlock = "  const s = `outer ${(function() { a(); b() })()}`"
+    const templateNestedIf = "  const s = `outer ${(() => { if (ok) { a(); b() } })()}`"
+    const templateNestedFor = "  const s = `outer ${(() => { for (const x of xs) { a(x); b(x) } })()}`"
+    const templateLongPackedObj = [
+      "  const s = `static prefix long enough to exceed forty characters cleanly ",
+      "${fmt({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 })}`",
+    ].join("")
+    const unmatchedBraceBeforeBlock = [
+      '  const ps = "note { unmatched; foreach ($p in $procs) { $a = 1; $b = 2; ',
+      '$c = 3; $d = 4; Write-Output $p.Name } and trailing context"',
+    ].join("")
     const templateHugeExpr = [
       "  const s = `v=${computeFirstVeryLongExpression(alpha, beta, gamma) ",
       "+ computeSecondVeryLongExpression(delta, epsilon, zeta) + computeThirdValue(eta)}`",
@@ -1236,12 +1268,29 @@ describe("step-0-reuse gate", () => {
       [prodTsx, jsClassNameAssign, "120 characters"],
       [prodTsx, jsxShortClassPackedProps, "120 characters"],
       [prodTsx, jsxReturnPackedTag, "120 characters"],
+      [prodTsx, jsxAndConditional, "120 characters"],
+      [prodTsx, jsxOrConditional, "120 characters"],
+      [prodTsx, jsxGtAndConditional, "120 characters"],
+      [prodTs, longUrlMultiPropObj, ">120ch"],
+      [prodTsx, jsxLongClassMultiPropStyle, ">120ch"],
+      [prodTs, nestedTemplateCallback, "callback block"],
+      [prodTs, templateIifeBlock, "single-line block"],
+      [prodTs, templateNestedIf, "single-line block"],
+      [prodTs, templateNestedFor, "single-line loop"],
+      [prodTs, templateLongPackedObj, ">120ch"],
+      [prodTs, unmatchedBraceBeforeBlock, "script statements"],
       [prodTs, templateHugeExpr, "120 characters"],
       [prodTs, templateCallbackMulti, "callback block"],
     ]
     for (const [file, line, expected] of extraCaught) {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
     }
+
+    // ReDoS regression: nested bracket payload must finish in linear time (<< 50ms)
+    const redosLine = `  const ps = "$A[${"[[]][".repeat(200)}; $B[${"[[]][".repeat(200)}"`
+    const redosStart = performance.now()
+    expect(findHorizontalCompressionIssue(prodTs, redosLine)).toBeNull()
+    expect(performance.now() - redosStart).toBeLessThan(50)
 
     const proseWithSemi = [
       '  "Cursor ACP authenticate timed out; verify sign-in via `cursor-agent login` ',
@@ -1320,8 +1369,13 @@ describe("step-0-reuse gate", () => {
       "  `Screenshot coordinates (${x}, ${y}) are outside captured image bounds ",
       "[0..${geometry.width}, 0..${geometry.height}].`,",
     ].join("")
+    const longUrlSmallObj = [
+      '  const cfg = { url: "https://example.com/a/very/long/path/segment/here/',
+      'with/extra/segments/items?a=1&b=2", ok: true }',
+    ].join("")
     const safeLines: Array<[string, string]> = [
       [prodTs, exact120],
+      [prodTs, longUrlSmallObj],
       [prodTs, proseWithSemi],
       [prodTs, proseWithMultipleSemi],
       [prodTs, htmlEntityLongString],
