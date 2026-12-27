@@ -30,6 +30,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "| **Alook Page — Dashboard** (`--dashboard <dashboard.json>`) | Structured data dashboards with KPIs, charts, progress bars, sortable tables, and filters updated over time | Structured data dashboard, reusable across channels, optional public link |",
   "| **Alook Page — Static HTML** (`--dir <dir>`) | Custom living boards updated in place (`page write --id <id> --dir <dir>`), or full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL | Hosted static site, reusable across channels, optional public link |",
   "",
+  "Write full channel/message refs (`msg_ref`) and `@mentions` as plain text (never inside backticks, never bare "
+    + "`#N`) so Alook renders clickable pills.",
+  "",
   "## Interactive UI (GenUI, `[alook-ui]`)",
   "",
   GENUI_PREVIEW_RULES,

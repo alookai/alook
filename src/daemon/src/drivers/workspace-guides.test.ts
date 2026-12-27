@@ -173,6 +173,11 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Collaborative Markdown Docs that humans edit online");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page write --id <page_id> --dir <dir>");
+    const surfaceSection = ALOOK_RICH_FORMAT_GUIDE_CONTENT.slice(surfaceIdx, genuiIdx);
+    expect(surfaceSection).toContain(
+      "Write full channel/message refs (`msg_ref`) and `@mentions` as plain text (never inside backticks, never bare "
+        + "`#N`) so Alook renders clickable pills.",
+    );
   });
 
   it("covers every AlookDocPageKind across system-prompt, bound clone, alook-rich-format.md, and page upload -h without internal jargon", () => {
@@ -196,7 +201,7 @@ describe("syncWorkspaceGuides", () => {
 
     // Scope system-prompt checks to the Alook Page surface sentence & capabilities row (never false-matching @alook-doc.md).
     const pageSurfaceLine = mainPrompt.split("\n").find((l) => l.includes("reserve **Alook Page**")) ?? "";
-    const capabilitiesLine = mainPrompt.split("\n").find((l) => l.includes("@alook-rich-format.md` + `page -h`")) ?? "";
+    const capabilitiesLine = mainPrompt.split("\n").find((l) => l.includes("-> `@alook-rich-format.md`")) ?? "";
     const boundMessagingLine = boundClone.split("\n").find((l) => l.startsWith("- **Messaging**:")) ?? "";
 
     const kindChecks: Record<AlookDocPageKind, { labelPattern: RegExp; uploadFlag: string }> = {

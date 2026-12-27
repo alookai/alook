@@ -177,7 +177,7 @@ export async function wakeOrCreateSidechatCloneInHost(
     p.agentId,
     record.handle,
     main.handle,
-    `Started handling ${nextRef} (${purpose}).`,
+    `Started handling ${nextRef} (${purpose}) — let that clone own this thread without double-replying.`,
   );
   return true;
 }
