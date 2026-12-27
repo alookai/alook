@@ -192,6 +192,23 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     expect(dmLeaveRes.status).toBe(400)
     expect(await dmLeaveRes.json()).toMatchObject({ error: { message: "direct messages cannot be left" } })
     expect(q.communityChannel.deleteChannelMemberAndChildParticipants).not.toHaveBeenCalled()
+
+    const groupChannel = { ...dmChannel, id: "grp_1", type: "group_dm", name: "Launch Crew" }
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce({
+      channel: groupChannel,
+      anchor: groupChannel,
+      role: "admin",
+      isPrivate: true,
+      isCreator: true,
+      isChannelMember: true,
+      permission: "write",
+    })
+    q.communityChannel.deleteChannelMemberAndChildParticipants.mockResolvedValueOnce({ status: "last-human" })
+    const lastGroupLeaveRes = await req.human("DELETE", "/api/community/channels/grp_1/members/human_1")
+    expect(lastGroupLeaveRes.status).toBe(400)
+    expect(await lastGroupLeaveRes.json()).toMatchObject({
+      error: { message: "You are the last remaining member of this group — delete the group instead" },
+    })
   })
 
   it("sets and deletes channel permissions and notifies evicted user when permission is none", async () => {

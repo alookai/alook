@@ -539,7 +539,9 @@
     0 5px 14px -4px rgb(0 0 0 / 60%);
 }
 
-.eventBlock:focus-visible {
+.eventBlock:focus-visible,
+:global(.dark) .eventBlock:focus-visible,
+:global([data-color-mode="dark"]) .eventBlock:focus-visible {
   z-index: 40;
   box-shadow: inset 0 0 0 2px var(--ring);
 }

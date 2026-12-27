@@ -195,4 +195,16 @@ describe("nullable IDBRequest.onerror fallback guards", () => {
 
     expect(breadcrumbSpy.mock.calls.filter(([entry]) => entry === "idb:err").length).toBeGreaterThanOrEqual(4)
   })
+
+  it("reports plain temporary-files error when indexedDB.databases is unavailable", async () => {
+    const origDatabases = Object.getOwnPropertyDescriptor(indexedDB, "databases")
+    Object.defineProperty(indexedDB, "databases", { value: undefined, configurable: true, writable: true })
+    try {
+      await expect(clearLegacyChatCaches()).rejects.toThrow(
+        "Temporary files could not be listed on this browser. Temporary files were not fully cleared.",
+      )
+    } finally {
+      if (origDatabases) Object.defineProperty(indexedDB, "databases", origDatabases)
+    }
+  })
 })
