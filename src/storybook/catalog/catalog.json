@@ -13262,6 +13262,12 @@
       "source": "src/storybook/stories/business/dm-mention-group.stories.tsx"
     },
     {
+      "id": "web-business-dmsidebarbotchatsloading--cold-expand-loading-showcase",
+      "title": "Web/Business/DmSidebarBotChatsLoading",
+      "name": "Cold Expand Loading Showcase",
+      "source": "src/storybook/stories/business/dm-sidebar-bot-chats-loading.stories.tsx"
+    },
+    {
       "id": "web-business-empty-states--shared-primitive",
       "title": "Web/Business/Empty states",
       "name": "Shared Primitive",

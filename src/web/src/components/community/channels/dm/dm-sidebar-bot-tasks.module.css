@@ -38,6 +38,10 @@
   border-radius: 6px;
 }
 
+.rowLoading {
+  align-items: center;
+}
+
 :is(:global(.dark), :global([data-theme-mode="dark"]), :global([data-tn-mode="dark"])) .rowActive {
   --dm-bot-active-meta: color-mix(in oklab, var(--foreground) 86%, var(--muted-foreground));
   --dm-bot-active-meta-idle: 0.96;
@@ -159,5 +163,5 @@
 
 @media (max-width: 639px) {
   .list { gap: 0; }
-  .rowHover { min-height: 44px; align-items: center; padding: 6px; }
+  .rowHover, .rowLoading { min-height: 44px; align-items: center; padding: 6px; }
 }

@@ -20,6 +20,7 @@ import type {
   CommunityWsEvent,
 } from "@alook/shared"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
+import { clearDmHasSidechatsFlag } from "@/lib/community/channels/dm-cache"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -237,11 +238,7 @@ export function handleChannelEvent(
     if (!event.serverId && event.parentChannelId && !channels.some(
       (row) => row.parentChannelId === event.parentChannelId && row.id !== event.channelId,
     )) {
-      queryClient.setQueryData<{ ids: string[]; hasSidechatsIds?: string[] }>(communityKeys.dms(), (prev) => {
-        if (!prev?.hasSidechatsIds?.includes(event.parentChannelId!)) return prev
-        const next = prev.hasSidechatsIds.filter((id) => id !== event.parentChannelId)
-        return next.length > 0 ? { ...prev, hasSidechatsIds: next } : { ids: prev.ids }
-      })
+      clearDmHasSidechatsFlag(queryClient, event.parentChannelId)
     }
   }
   if (event.serverId) {

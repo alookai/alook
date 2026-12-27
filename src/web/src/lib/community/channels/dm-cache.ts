@@ -70,6 +70,14 @@ export function exitDeletedBotChatTarget({
   onFallbackNavigate()
 }
 
+export function clearDmHasSidechatsFlag(queryClient: QueryClient, parentChannelId: string): void {
+  queryClient.setQueryData<{ ids: string[]; hasSidechatsIds?: string[] }>(communityKeys.dms(), (prev) => {
+    if (!prev?.hasSidechatsIds?.includes(parentChannelId)) return prev
+    const next = prev.hasSidechatsIds.filter((id) => id !== parentChannelId)
+    return next.length > 0 ? { ...prev, hasSidechatsIds: next } : { ids: prev.ids }
+  })
+}
+
 export function normalizeSidechatTopic(topic: string | null | undefined): string {
   const clean = topic?.trim() || ""
   return /^(new chat|sidechat)$/i.test(clean) ? "" : clean

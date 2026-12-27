@@ -5,6 +5,7 @@ import type { BotCloneSummary } from "@alook/shared"
 import { Trash2 } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -78,6 +79,7 @@ export function DmSidebarBotTasksFolder({
   botId,
   tasks,
   expanded,
+  loading = false,
   defaultShowAll = false,
   fallbackModelProvider = null,
   fallbackModelLabel = null,
@@ -91,6 +93,7 @@ export function DmSidebarBotTasksFolder({
   botId: string
   tasks: readonly BotSidechatRowItem[]
   expanded: boolean
+  loading?: boolean
   defaultShowAll?: boolean
   fallbackModelProvider?: string | null
   fallbackModelLabel?: string | null
@@ -114,7 +117,8 @@ export function DmSidebarBotTasksFolder({
     setConfirmDeleteId(nextId)
     onDeleteDialogOpenChange?.(nextId !== null)
   }, [onDeleteDialogOpenChange])
-  const showFolderList = expanded && tasks.length > 0
+  const showLoading = expanded && tasks.length === 0 && loading
+  const showFolderList = expanded && (tasks.length > 0 || showLoading)
   if (!showFolderList && !confirmDeleteId) return null
 
   const confirmDelete = async () => {
@@ -168,8 +172,25 @@ export function DmSidebarBotTasksFolder({
           aria-label="Chats"
           className={cn(styles.folder, className)}
         >
-      <ul data-slot="dm-bot-tasks-list" className={styles.list}>
-        {visibleTasks.map((task) => {
+      {showLoading && <span role="status" className="sr-only">Loading chats</span>}
+      <ul
+        data-slot="dm-bot-tasks-list"
+        aria-busy={showLoading || undefined}
+        className={styles.list}
+      >
+        {showLoading ? (
+          (["w-3/5", "w-2/5"] as const).map((width) => (
+            <li
+              key={width}
+              aria-hidden="true"
+              data-slot="dm-bot-tasks-loading-row"
+              className={cn(styles.row, styles.rowLoading)}
+            >
+              <span className={styles.indicator}><Skeleton className="size-1.5 rounded-full" /></span>
+              <span className={styles.body}><Skeleton className={cn("h-3 rounded", width)} /></span>
+            </li>
+          ))
+        ) : visibleTasks.map((task) => {
           const working = task.status === "working"
           const isActive = Boolean(activeSidechatId && task.id === activeSidechatId)
           const showUnread = Boolean(task.unread && !isActive)

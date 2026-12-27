@@ -12,7 +12,7 @@ import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { useDeleteChannel } from "@/hooks/community/mutations/channels"
 import { useCreateThread } from "@/hooks/community/mutations/messages"
-import { useChannelThreadsSync } from "@/hooks/community/use-channel-panels"
+import { prefetchDmSidechatThreads, useChannelThreadsSync } from "@/hooks/community/use-channel-panels"
 import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useLatestRef } from "@/hooks/use-latest-ref"
@@ -96,7 +96,7 @@ function DmBotSidechatFolderWithActions({
   onPickDm: (id: string) => void
   onDeleteDialogOpenChange: (open: boolean) => void
 }) {
-  useChannelThreadsSync(dmChannelId, expanded)
+  const { isFetching } = useChannelThreadsSync(dmChannelId, expanded)
   const deleteChannel = useDeleteChannel()
   const routeFrame = useContext(CommunityRouteContext)
   const detectedBreakpoint = useBreakpoint()
@@ -134,6 +134,7 @@ function DmBotSidechatFolderWithActions({
       botId={botId}
       tasks={tasks}
       expanded={expanded}
+      loading={isFetching}
       fallbackModelProvider={fallbackModelProvider}
       fallbackModelLabel={fallbackModelLabel}
       activeSidechatId={activeSidechatId}
@@ -214,7 +215,17 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const [tasksExpanded, setTasksExpanded] = useState(false)
   const [collapsedForActiveId, setCollapsedForActiveId] = useState<string | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  if (!canExpandTasks && !deleteDialogOpen && tasksExpanded) setTasksExpanded(false)
   const isTasksExpanded = canExpandTasks && (tasksExpanded || (activeIsChildOfThisDm && collapsedForActiveId !== activeDm))
+  const canPrefetchSidechats = Boolean(
+    queryClient
+    && canExpandTasks
+    && !isTasksExpanded
+    && (dm.hasSidechats || botBadgeState.tasks.length > 0 || Boolean(unreadChildIds?.size)),
+  )
+  const warmSidechats = useCallback(() => {
+    if (canPrefetchSidechats) prefetchDmSidechatThreads(queryClient!, dm.id)
+  }, [canPrefetchSidechats, dm.id, queryClient])
   const collapsedChildUnread = isOwnedBot && !isTasksExpanded
     && Boolean(unreadChildIds && [...unreadChildIds].some((id) => id !== activeDm))
   const unread = selectUnreadPresentation({
@@ -224,7 +235,12 @@ const DmSidebarRow = memo(function DmSidebarRow({
   })
 
   const rowHeader = (
-    <div className={cn(styles.row, "group/dm-row relative flex w-full items-center")}>
+    <div
+      className={cn(styles.row, "group/dm-row relative flex w-full items-center")}
+      onPointerEnter={canPrefetchSidechats ? warmSidechats : undefined}
+      onFocus={canPrefetchSidechats ? warmSidechats : undefined}
+      onTouchStart={canPrefetchSidechats ? warmSidechats : undefined}
+    >
       <CommunityNavigationLink
         data-testid={tid.dmRow(dm.id)}
         data-pinned={isPinned ? "true" : undefined}

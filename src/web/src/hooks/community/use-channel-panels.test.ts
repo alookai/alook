@@ -76,6 +76,17 @@ describe("useThreads / threadsQueryFn", () => {
     expect(project(data)[0]?.parent.text).toBe("Full first message preview")
   })
 
+  it("omits unused forum include params when threadsQueryFn runs in minimal mode", async () => {
+    apiFetchMock.mockResolvedValueOnce(page("dm_1", "text", "t_dm_1", "m_dm_1", "Sidechat"))
+    const { threadsQueryFn } = await import("./use-channel-panels")
+    const data = await threadsQueryFn("dm_1", qc, true)()
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/dm_1/threads?archived=false",
+      expect.objectContaining({ authenticationAccount: "viewer", signal: undefined }),
+    )
+    expect(data.threads).toHaveLength(1)
+  })
+
   it("populates queryClient at communityKeys.threads(channelId)", async () => {
     apiFetchMock.mockResolvedValueOnce(page("ch_1", "text", "t_1", "m_1"))
     const { threadsQueryFn } = await import("./use-channel-panels")

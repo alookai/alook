@@ -9,6 +9,7 @@ import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import type { FoldersResponse, ServersResponse } from "@/lib/community/models/navigation"
 import { communityKeys } from "@/lib/query-keys"
 import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
+import { clearDmHasSidechatsFlag } from "@/lib/community/channels/dm-cache"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, canonicalServerRow, folderItemKey, serverMembershipKey, serverMembershipSchema, strippedChannelResourceSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
@@ -122,6 +123,7 @@ export function ingestDms(
   )
   const channels: ChannelRow[] = []
   const directDmIds = new Set<string>()
+  const dmsWithoutSidechats = new Set<string>()
   const dmMemberships: ChannelMembershipRow[] = []
   const groupViewerMemberships: ChannelMembershipRow[] = []
   const profilePatches: CommunityProfilePatch[] = []
@@ -155,6 +157,7 @@ export function ingestDms(
       || dm.memberships.length !== 2 || !dm.memberships.every(row => row.channelId === dm.id && row.relation === "access")
       || !dm.memberships.some(row => row.userId === viewerId) || !dm.memberships.some(row => row.userId === dm.userId)) throw new Error("DM resource scope mismatch")
     directDmIds.add(dm.id)
+    if (!dm.hasSidechats) dmsWithoutSidechats.add(dm.id)
     channels.push(canonicalChannelRow({
       ...channel,
       preview: dm.preview,
@@ -171,7 +174,19 @@ export function ingestDms(
   notifyManager.batch(() => {
     if (mode === "authoritative") {
       for (const channelId of removedDmIds) purgeCommunityChannel(registry, channelId)
-      replaceRows(registry, "channels", channels, (row) => row.type === "dm" || row.type === "group_dm")
+      replaceRows(
+        registry,
+        "channels",
+        channels,
+        (row) => row.type === "dm"
+          || row.type === "group_dm"
+          || (
+            row.serverId === null
+            && row.type === "thread"
+            && row.parentChannelId !== null
+            && dmsWithoutSidechats.has(row.parentChannelId)
+          ),
+      )
       replaceRows(
         registry,
         "channelMemberships",
@@ -638,10 +653,15 @@ export function publishCommunityForumFeed(queryClient: QueryClient, forumChannel
       }, registry.collections.channels.get(thread.id))
     })
     if (input.channel.type === "dm" && !input.page.hasMore) {
-      replaceRows(
-        registry, "channels", rows,
-        (row) => row.serverId === null && row.type === "thread" && row.parentChannelId === forumChannelId,
-      )
+      const isDmChild = (row: ChannelRow) =>
+        row.serverId === null && row.type === "thread" && row.parentChannelId === forumChannelId
+      replaceRows(registry, "channels", rows, isDmChild)
+      if (
+        rows.length === 0
+        && !collectionRows(registry, "channels").some((row) => isDmChild(row) && !row.archived)
+      ) {
+        clearDmHasSidechatsFlag(queryClient, forumChannelId)
+      }
     } else {
       upsertRows(registry, "channels", rows)
     }
