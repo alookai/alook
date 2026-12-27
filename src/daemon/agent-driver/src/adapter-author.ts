@@ -16,6 +16,7 @@ export type {
   SpawnedProcess, SpawnedProcessHandle, VendorSessionHandle,
 } from "./internal/adapter.js";
 export { RecentContextCollector, isValidRecentContextTopK } from "./internal/recent-context.js";
+export { SAFE_MODEL_ARG_RE } from "./internal/probe.js";
 export type { RecentContextCandidate } from "./internal/recent-context.js";
 export type {
   AgentDriverHost, CreateAgentDriverSdkOptions, DefaultAgentDriverHostOptions,

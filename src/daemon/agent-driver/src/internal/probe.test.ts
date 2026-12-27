@@ -689,7 +689,9 @@ describe("Windows shim paths with spaces", () => {
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--model", 'opus"'])).toThrow();
     expect(SAFE_MODEL_ARG_RE.test("composer-2.5[fast=true]")).toBe(true);
     expect(SAFE_MODEL_ARG_RE.test("grok-4.6[effort=high,fast=true]")).toBe(true);
-    for (const bad of ["opus&calc", "opus|id", "opus^x", "%COMSPEC%", "opus\r\ncalc"]) {
+    expect(SAFE_MODEL_ARG_RE.test("opencode/space-bunny-free#high")).toBe(true);
+    expect(SAFE_MODEL_ARG_RE.test("@org/model:v1")).toBe(true);
+    for (const bad of ["opus&calc", "opus|id", "opus^x", "%COMSPEC%", "opus\r\ncalc", "-leading-dash", "#leading-hash", "has space", "bad;cmd"]) {
       expect(SAFE_MODEL_ARG_RE.test(bad)).toBe(false);
     }
     expect(() => assertSafeWindowsShellArgs("C:\\tools\\claude.cmd", ["--settings", '{"fastMode":true}'])).not.toThrow();

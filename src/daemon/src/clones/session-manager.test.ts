@@ -3,6 +3,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentDriverSdk } from "@alook/agent-driver";
+import { SAFE_MODEL_ARG_RE } from "@alook/agent-driver/adapter-author";
+import { MODEL_NAME_REGEX } from "@alook/shared/runtime-config";
+import { validateCloneOverride } from "./clone-validation.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import type { DaemonAgentSession } from "../manager/index.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
@@ -2684,7 +2687,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       status: 409, code: "backend_unhealthy", details: { lastError: "ENOENT", availableBackends: ["claude", "codex-cli", "opencode"] },
     });
     await expect(r.runtime.createClone("bot-1", "x", { backend: "opencode" })).rejects.toMatchObject({ status: 400, code: "model_required" });
-    for (const badModel of ["--danger", "opus&calc.exe", "%COMSPEC%", "has space", "a".repeat(101)]) {
+    await expect(r.runtime.createClone("bot-1", "x", { backend: "opencode", model: "claude-sonnet-4-5" })).rejects.toMatchObject({ status: 400, code: "invalid_model" });
+    for (const badModel of ["--danger", "#leading-hash", "opus&calc.exe", "%COMSPEC%", "has space", "a".repeat(101)]) {
       await expect(r.runtime.createClone("bot-1", "x", { model: badModel }), badModel).rejects.toMatchObject({ status: 400, code: "invalid_model" });
     }
     expect(r.runtime.store.listClones("bot-1")).toEqual([]);
@@ -2806,6 +2810,28 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     for (const bad of ["", ".", "..", "..."]) {
       expect(() => cloneAgentWorkspaceDir(wsRoot, bad), `agentId=${bad}`).toThrow(/invalid clone workspace path segment/i);
       expect(() => cloneWorkspaceDir(wsRoot, "bot-1", bad), `cloneHandle=${bad}`).toThrow(/invalid clone workspace path segment/i);
+    }
+  });
+
+  it("keeps SAFE_MODEL_ARG_RE aligned with MODEL_NAME_REGEX and validates provider/model and #variant on clones", () => {
+    expect(SAFE_MODEL_ARG_RE.source).toBe(MODEL_NAME_REGEX.source);
+    expect(SAFE_MODEL_ARG_RE.flags).toBe(MODEL_NAME_REGEX.flags);
+
+    expect(
+      validateCloneOverride(
+        { backend: "opencode", model: "opencode/space-bunny-free#high" },
+        "claude",
+        undefined,
+      ),
+    ).toEqual({ backendId: "opencode", model: "opencode/space-bunny-free#high" });
+
+    for (const backend of ["opencode", "pi", "pi-durable"] as const) {
+      expect(() =>
+        validateCloneOverride({ backend, model: "gpt-5" }, "claude", undefined),
+      ).toThrow(/provider\/model/i);
+      expect(
+        validateCloneOverride({ backend, model: "openai/gpt-5" }, "claude", undefined),
+      ).toEqual({ backendId: backend, model: "openai/gpt-5" });
     }
   });
 });

@@ -159,12 +159,18 @@ vi.mock("./model-field", () => {
           "data-testid": "set-model",
           onClick: () => onChange(
             runtime?.reasoning?.defaultModelId
-            ?? (runtime?.id === "opencode" ? "anthropic/claude-sonnet-4-6" : "claude-sonnet-4-6"),
+            ?? (runtime?.id === "opencode" || runtime?.id === "pi" || runtime?.id === "pi-durable"
+              ? "anthropic/claude-sonnet-4-6"
+              : "claude-sonnet-4-6"),
           ),
         }),
         React.createElement("button", {
           "data-testid": "set-invalid-model",
           onClick: () => onChange("claude-sonnet-4-6"),
+        }),
+        React.createElement("button", {
+          "data-testid": "set-unsafe-model",
+          onClick: () => onChange("--bad model"),
         }),
         error ? React.createElement("p", { role: "alert", "data-testid": "mock-model-error" }, error) : null,
       )
@@ -291,14 +297,25 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
     act(() => { fireEvent.click(saveButton(renderer)) })
     await flush()
     expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
-      model: runtime === "opencode" ? "anthropic/claude-sonnet-4-6" : "claude-sonnet-4-6",
+      model: runtime === "opencode" || runtime === "pi-durable" ? "anthropic/claude-sonnet-4-6" : "claude-sonnet-4-6",
     }))
   })
 
-  it("blocks malformed OpenCode custom model format with inline error and re-enables Save on valid provider/model", () => {
-    const renderer = renderSheet({ ...BOT, runtime: "opencode", modelName: "anthropic/claude-sonnet-4-5" })
+  it.each(["opencode", "pi", "pi-durable"])("blocks malformed %s custom model format with inline error and re-enables Save on valid provider/model", (runtime) => {
+    const renderer = renderSheet({ ...BOT, runtime, modelName: "anthropic/claude-sonnet-4-5" })
     fireEvent.click(renderer.getByTestId("set-invalid-model"))
     expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/provider\/model/i)
+    expect(saveButton(renderer)).toBeDisabled()
+
+    fireEvent.click(renderer.getByTestId("set-model"))
+    expect(renderer.queryByTestId("mock-model-error")).toBeNull()
+    expect(saveButton(renderer)).toBeEnabled()
+  })
+
+  it("blocks unsafe model characters on free-form runtimes and re-enables Save on valid model", () => {
+    const renderer = renderSheet({ ...BOT, runtime: "claude", modelName: null })
+    fireEvent.click(renderer.getByTestId("set-unsafe-model"))
+    expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/unsupported characters/i)
     expect(saveButton(renderer)).toBeDisabled()
 
     fireEvent.click(renderer.getByTestId("set-model"))
@@ -580,5 +597,41 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, allowRemoteMachines: true }))
     expect(toastSuccess).toHaveBeenCalledWith("Bot updated")
     reEnableView.unmount()
+  })
+
+  it("allows unrelated profile edits on a catalog-strict bot with a legacy out-of-catalog model without blocking Save", async () => {
+    useMachinesMock.mockReturnValue({
+      machines: [
+        {
+          id: "mac1",
+          status: "online",
+          availableRuntimes: [
+            {
+              id: "grok",
+              status: "healthy",
+              reasoning: {
+                updateMode: "live_next_turn",
+                models: [{ id: "grok-4.6", supportedReasoningEfforts: [] }],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    updateMutateAsync.mockResolvedValue({
+      bot: { ...BOT, runtime: "grok", modelName: "grok-3-legacy", name: "RenamedGrok" },
+      applied: false,
+      deliveryError: false,
+      application: "unchanged",
+    })
+    const view = renderSheet({ ...BOT, runtime: "grok", modelName: "grok-3-legacy" })
+    expect(view.queryByTestId("mock-model-error")).toBeNull()
+
+    fireEvent.click(view.getByTestId("set-description"))
+    expect(saveButton(view)).not.toBeDisabled()
+    await act(async () => { fireEvent.click(saveButton(view)) })
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: BOT.id, description: "Updated description" }))
+    expect(updateMutateAsync.mock.calls[0]![0]).not.toHaveProperty("model")
+    view.unmount()
   })
 })

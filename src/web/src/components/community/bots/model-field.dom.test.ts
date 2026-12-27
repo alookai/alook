@@ -106,7 +106,7 @@ describe("ModelField", () => {
     expect(itemValues(render({
       runtime: runtime("cursor", ["__default__", "real-model", "__custom__"]),
       value: null,
-    }))).toEqual(["__default__", "__custom__", "real-model"])
+    }))).toEqual(["__default__", "real-model"])
   })
 
   it("switches strictly between same-runtime catalogs from different machines", () => {
@@ -167,7 +167,7 @@ describe("ModelField", () => {
       onChange,
     })
 
-    expect(itemValues(renderer)).toEqual(["__default__", "__custom__", high, max])
+    expect(itemValues(renderer)).toEqual(["__default__", high, max])
     expect(itemText(renderer, high)).toContain("grok-4.6")
     expect(itemText(renderer, high)).toContain(high)
     expect(itemText(renderer, max)).toContain(max)
@@ -183,9 +183,9 @@ describe("ModelField", () => {
 
     const filter = renderer.getByTestId("bot-model-filter-input")
     fireEvent.change(filter, { target: { value: "EFFORT=MAX" } })
-    expect(itemValues(renderer)).toEqual(["__default__", "__custom__", max])
+    expect(itemValues(renderer)).toEqual(["__default__", max])
     fireEvent.change(filter, { target: { value: "GROK-4.6" } })
-    expect(itemValues(renderer)).toEqual(["__default__", "__custom__", high, max])
+    expect(itemValues(renderer)).toEqual(["__default__", high, max])
   })
 
   it("Custom… reveals the input; typing emits the raw string; clearing emits null", () => {
@@ -231,9 +231,9 @@ describe("ModelField", () => {
     expect(values.at(-1)).toBeNull()
   })
 
-  it("filters a 204-item catalog by case-insensitive substring while keeping Default and Custom", () => {
-    const models = Array.from({ length: 204 }, (_, index) => `Cursor-MODEL-${index}`)
-    const renderer = render({ runtime: runtime("cursor", models), value: null })
+  it("filters a 204-item catalog by case-insensitive substring while keeping Default and Custom on free-form runtimes", () => {
+    const models = Array.from({ length: 204 }, (_, index) => `Codex-MODEL-${index}`)
+    const renderer = render({ runtime: runtime("codex-cli", models), value: null })
     const filter = renderer.getByTestId("bot-model-filter-input")
 
     fireEvent.change(filter, { target: { value: "mOdEl-20" } })
@@ -241,11 +241,11 @@ describe("ModelField", () => {
     expect(itemValues(renderer)).toEqual([
       "__default__",
       "__custom__",
-      "Cursor-MODEL-20",
-      "Cursor-MODEL-200",
-      "Cursor-MODEL-201",
-      "Cursor-MODEL-202",
-      "Cursor-MODEL-203",
+      "Codex-MODEL-20",
+      "Codex-MODEL-200",
+      "Codex-MODEL-201",
+      "Codex-MODEL-202",
+      "Codex-MODEL-203",
     ])
   })
 
@@ -357,7 +357,7 @@ describe("ModelField", () => {
       onChange,
     })
     expect(itemValues(renderer)).toEqual([
-      "__default__", "__custom__", "gemini-3.1-pro-high", "claude-sonnet-4-6",
+      "__default__", "gemini-3.1-pro-high", "claude-sonnet-4-6",
     ])
     expect(itemText(renderer, "gemini-3.1-pro-high")).toContain("Gemini 3.1 Pro (High)")
     expect(onChange).not.toHaveBeenCalled()
@@ -392,5 +392,73 @@ describe("ModelField", () => {
     expect(renderer.queryByRole("alert")).toBeNull()
     expect(input).toHaveAttribute("aria-invalid", "false")
     expect(onChange).toHaveBeenLastCalledWith("openai/gpt-5")
+  })
+
+  it.each(["agy", "cursor", "devin", "grok", "pi-durable"])(
+    "hides Custom… on catalog-strict runtime %s when a live catalog exists and restores Custom… when empty",
+    (runtimeId) => {
+      const withCatalog = render({ runtime: runtime(runtimeId, ["provider/model-a"]), value: null })
+      expect(itemValues(withCatalog)).not.toContain("__custom__")
+      expect(withCatalog.queryAllByTestId("bot-model-custom-input")).toHaveLength(0)
+      if (runtimeId === "pi-durable") {
+        expect(itemValues(withCatalog)).toEqual(["provider/model-a"])
+        expect(withCatalog.container.querySelectorAll('[data-mock="separator"]')).toHaveLength(0)
+      }
+      withCatalog.unmount()
+
+      const emptyCatalog = render({ runtime: { id: runtimeId }, value: null })
+      expect(itemValues(emptyCatalog)).toContain("__custom__")
+      emptyCatalog.unmount()
+    },
+  )
+
+  it("preserves a legacy out-of-catalog stored value on catalog-strict runtimes with a non-blocking hint and no custom text input", () => {
+    selectCalls.length = 0
+    const onChange = vi.fn()
+    const renderer = render({
+      runtime: runtime("grok", ["grok-4.6"]),
+      value: "grok-3-legacy",
+      onChange,
+    })
+
+    expect(itemValues(renderer)).toEqual(["__default__", "grok-4.6"])
+    expect(renderer.queryAllByTestId("bot-model-custom-input")).toHaveLength(0)
+    expect(renderer.queryByRole("alert")).toBeNull()
+    expect(renderer.getByRole("status")).toHaveTextContent(/isn't in this machine's list/i)
+    expect(selectCalls.at(-1)?.items).toEqual(expect.arrayContaining([
+      { value: "__custom__", label: "grok-3-legacy" },
+    ]))
+
+    act(() => selectCalls.at(-1)!.onValueChange("grok-4.6"))
+    expect(onChange).toHaveBeenLastCalledWith("grok-4.6")
+    expect(renderer.queryByRole("status")).toBeNull()
+  })
+
+  it("keeps Custom… enabled on cursor-sdk and pi with live catalogs and validates universal safe chars plus pi provider/model format", () => {
+    selectCalls.length = 0
+    const cursorSdk = render({ runtime: runtime("cursor-sdk", ["composer-2.5"]), value: null })
+    expect(itemValues(cursorSdk)).toEqual(["__custom__", "composer-2.5"])
+    cursorSdk.unmount()
+
+    const claude = render({ runtime: runtime("claude", ["opus", "sonnet"]), value: null })
+    act(() => selectCalls.at(-1)!.onValueChange("__custom__"))
+    const claudeInput = claude.getByTestId("bot-model-custom-input")
+    expect(claudeInput).toHaveAttribute("placeholder", "e.g. model-id")
+    fireEvent.change(claudeInput, { target: { value: "--bad model" } })
+    expect(claude.getByRole("alert")).toHaveTextContent(/unsupported characters/i)
+    fireEvent.change(claudeInput, { target: { value: "claude-sonnet-4-6" } })
+    expect(claude.queryByRole("alert")).toBeNull()
+    claude.unmount()
+
+    const pi = render({ runtime: runtime("pi", ["anthropic/claude-sonnet-4-5"]), value: null })
+    expect(itemValues(pi)).toEqual(["__default__", "__custom__", "anthropic/claude-sonnet-4-5"])
+    act(() => selectCalls.at(-1)!.onValueChange("__custom__"))
+    const piInput = pi.getByTestId("bot-model-custom-input")
+    expect(piInput).toHaveAttribute("placeholder", "e.g. anthropic/claude-sonnet-4-5")
+    fireEvent.change(piInput, { target: { value: "gpt-5" } })
+    expect(pi.getByRole("alert")).toHaveTextContent(/provider\/model/i)
+    fireEvent.change(piInput, { target: { value: "openai/gpt-5#high" } })
+    expect(pi.queryByRole("alert")).toBeNull()
+    pi.unmount()
   })
 })

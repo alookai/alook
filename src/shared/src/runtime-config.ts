@@ -102,7 +102,7 @@ export function makeRuntimeConfig(
   };
 }
 
-export const MODEL_NAME_REGEX = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,\-[\]]{0,127}$/;
+export const MODEL_NAME_REGEX = /^[A-Za-z0-9@][A-Za-z0-9._:/@+=,#\-[\]]{0,127}$/;
 
 const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
   "version",

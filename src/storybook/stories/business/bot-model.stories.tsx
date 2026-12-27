@@ -4,6 +4,7 @@ import { http } from "msw"
 import { fn } from "storybook/test"
 import { BotCardView } from "@/components/community/bots/bot-card-view"
 import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
+import { ModelField } from "@/components/community/bots/model-field"
 import { HOME_TAB_COLUMN_CLASS } from "@/components/community/home-tab-layout"
 import { MoreVertical } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -166,4 +167,130 @@ export const OpenCodeCreateBot: Story = {
       <OpenCodeCreateBotPreview />
     </AccountFixtures>
   ),
+}
+
+function CatalogStrictLiveMenuPreview() {
+  const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null)
+  const [value, setValue] = useState<string | null>("grok-4.6[effort=high,fast=true]")
+  return (
+    <div className="min-h-screen bg-background p-6">
+      <div className="mx-auto flex max-w-md flex-col gap-3 rounded-xl border border-border bg-card p-5">
+        <p className="text-xs font-medium text-muted-foreground">
+          Grok (live catalog — Custom… hidden)
+        </p>
+        <ModelField
+          runtime={{
+            id: "grok",
+            reasoning: {
+              catalogOrigin: "native_report",
+              updateMode: "live_next_turn",
+              defaultModelId: "grok-4.6[effort=high,fast=true]",
+              models: [
+                { id: "grok-4.6[effort=high,fast=true]", displayName: "Grok 4.6 (High, Fast)", supportedReasoningEfforts: [] },
+                { id: "grok-4.6[effort=max,fast=true]", displayName: "Grok 4.6 (Max, Fast)", supportedReasoningEfforts: [] },
+                { id: "grok-code-fast-1", displayName: "Grok Code Fast 1", supportedReasoningEfforts: [] },
+              ],
+            },
+          }}
+          value={value}
+          onChange={setValue}
+          menu={{ open: true, container: menuHost }}
+        />
+        <div ref={setMenuHost} className="relative min-h-72" />
+      </div>
+    </div>
+  )
+}
+
+function CatalogStrictLegacyValuePreview() {
+  const [value, setValue] = useState<string | null>("gemini-2.5-pro-preview")
+  return (
+    <div className="min-h-screen bg-background p-6">
+      <div className="mx-auto flex max-w-md flex-col gap-3 rounded-xl border border-border bg-card p-5">
+        <p className="text-xs font-medium text-muted-foreground">
+          Antigravity (legacy out-of-catalog model preserved)
+        </p>
+        <ModelField
+          runtime={{
+            id: "agy",
+            reasoning: {
+              catalogOrigin: "native_report",
+              updateMode: "live_next_turn",
+              defaultModelId: "gemini-4-neon-high",
+              models: [
+                { id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)", supportedReasoningEfforts: [] },
+                { id: "claude-sonnet-4-6", displayName: "Claude Sonnet 4.6", supportedReasoningEfforts: [] },
+              ],
+            },
+          }}
+          value={value}
+          onChange={setValue}
+        />
+      </div>
+    </div>
+  )
+}
+
+function ModelValidationErrorsPreview() {
+  const [claudeValue, setClaudeValue] = useState<string | null>("--bad model;id")
+  const [piValue, setPiValue] = useState<string | null>("claude-sonnet-4-5")
+  return (
+    <div className="min-h-screen bg-background p-6">
+      <div className="mx-auto flex max-w-md flex-col gap-6 rounded-xl border border-border bg-card p-5">
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            Claude Code (universal safe-character error)
+          </p>
+          <ModelField
+            runtime={{
+              id: "claude",
+              reasoning: {
+                catalogOrigin: "adapter_suggestions",
+                updateMode: "live_next_turn",
+                models: [
+                  { id: "opus", supportedReasoningEfforts: [] },
+                  { id: "sonnet", supportedReasoningEfforts: [] },
+                  { id: "haiku", supportedReasoningEfforts: [] },
+                ],
+              },
+            }}
+            value={claudeValue}
+            onChange={setClaudeValue}
+          />
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            Pi (provider/model format error)
+          </p>
+          <ModelField
+            runtime={{
+              id: "pi",
+              reasoning: {
+                catalogOrigin: "native_report",
+                updateMode: "live_next_turn",
+                models: [
+                  { id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] },
+                  { id: "openai/gpt-5", supportedReasoningEfforts: [] },
+                ],
+              },
+            }}
+            value={piValue}
+            onChange={setPiValue}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export const CatalogStrictLiveMenu: Story = {
+  render: () => <CatalogStrictLiveMenuPreview />,
+}
+
+export const CatalogStrictLegacyValue: Story = {
+  render: () => <CatalogStrictLegacyValuePreview />,
+}
+
+export const ValidationErrors: Story = {
+  render: () => <ModelValidationErrorsPreview />,
 }

@@ -1,36 +1,81 @@
 // Stored model names are not a catalog gate: non-empty names remain launchable.
-import { KNOWN_REASONING_EFFORTS, type ModelConfig } from "../runtime-config";
+import { KNOWN_REASONING_EFFORTS, MODEL_NAME_REGEX, type ModelConfig } from "../runtime-config";
 
 const KNOWN_REASONING_EFFORT_SET: ReadonlySet<string> = new Set(KNOWN_REASONING_EFFORTS);
 
+const PROVIDER_MODEL_RUNTIMES: ReadonlySet<string> = new Set(["opencode", "pi", "pi-durable"]);
+
+const CATALOG_STRICT_RUNTIMES: ReadonlySet<string> = new Set([
+  "agy",
+  "antigravity",
+  "cursor",
+  "devin",
+  "grok",
+  "pi-durable",
+]);
+
 export const BOT_MODEL_NAME_MAX_LENGTH = 100;
 
-export const OPENCODE_MODEL_FORMAT_ERROR =
+export const MODEL_FORMAT_CHARS_ERROR =
+  "Model name contains unsupported characters (no spaces, shell symbols, or leading -)";
+
+export const PROVIDER_MODEL_FORMAT_ERROR =
   "Use provider/model format (e.g. anthropic/claude-sonnet-4-5)";
+
+export const OPENCODE_MODEL_FORMAT_ERROR = PROVIDER_MODEL_FORMAT_ERROR;
 
 export function requiresExplicitModel(runtime: string | null | undefined): boolean {
   return runtime === "opencode" || runtime === "pi-durable" || runtime === "cursor-sdk";
 }
 
-export function isValidOpenCodeModelFormat(model: string): boolean {
+export function requiresProviderModelFormat(runtime: string | null | undefined): boolean {
+  return typeof runtime === "string" && PROVIDER_MODEL_RUNTIMES.has(runtime.trim().toLowerCase());
+}
+
+export function isCatalogStrictRuntime(runtime: string | null | undefined): boolean {
+  return typeof runtime === "string" && CATALOG_STRICT_RUNTIMES.has(runtime.trim().toLowerCase());
+}
+
+export function allowsCustomModelInput(
+  runtime: string | null | undefined,
+  catalogModelIds?: readonly string[],
+): boolean {
+  if (!isCatalogStrictRuntime(runtime)) return true;
+  return (catalogModelIds?.length ?? 0) === 0;
+}
+
+export function isValidModelNameChars(model: string): boolean {
   const trimmed = model.trim();
-  if (trimmed.length === 0 || /\s/.test(trimmed)) return false;
+  return trimmed.length > 0 && trimmed.length <= BOT_MODEL_NAME_MAX_LENGTH && MODEL_NAME_REGEX.test(trimmed);
+}
+
+export function isValidProviderModelFormat(model: string): boolean {
+  const trimmed = model.trim();
+  if (!isValidModelNameChars(trimmed)) return false;
   const slash = trimmed.indexOf("/");
   if (slash < 1 || slash === trimmed.length - 1) return false;
   const modelId = trimmed.slice(slash + 1);
   return modelId.length > 0 && !modelId.startsWith("/");
 }
 
+export const isValidOpenCodeModelFormat = isValidProviderModelFormat;
+
 export function validateRuntimeModelFormat(
   runtime: string | null | undefined,
   model: string | null | undefined,
   catalogModelIds?: readonly string[],
 ): string | undefined {
-  if (runtime !== "opencode") return undefined;
   const trimmed = (model ?? "").trim();
   if (trimmed.length === 0) return undefined;
+  if (trimmed.length > BOT_MODEL_NAME_MAX_LENGTH) {
+    return `Model name must be ${BOT_MODEL_NAME_MAX_LENGTH} characters or fewer`;
+  }
+  if (!MODEL_NAME_REGEX.test(trimmed)) {
+    return MODEL_FORMAT_CHARS_ERROR;
+  }
+  if (!requiresProviderModelFormat(runtime)) return undefined;
   if (catalogModelIds?.includes(trimmed)) return undefined;
-  return isValidOpenCodeModelFormat(trimmed) ? undefined : OPENCODE_MODEL_FORMAT_ERROR;
+  return isValidProviderModelFormat(trimmed) ? undefined : PROVIDER_MODEL_FORMAT_ERROR;
 }
 
 export const MODEL_SELECT_DEFAULT = "__default__";

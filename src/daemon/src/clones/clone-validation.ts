@@ -1,5 +1,5 @@
 import { BUILTIN_BACKEND_IDS } from "@alook/agent-driver";
-import { BOT_MODEL_NAME_MAX_LENGTH, requiresExplicitModel, visibleRuntimes } from "@alook/shared";
+import { BOT_MODEL_NAME_MAX_LENGTH, requiresExplicitModel, validateRuntimeModelFormat, visibleRuntimes } from "@alook/shared";
 import { MODEL_NAME_REGEX } from "@alook/shared/runtime-config";
 import type { HostReadyRuntime } from "../server/contract.js";
 import { LocalClonesError, type LocalCloneOverride } from "./store.js";
@@ -122,6 +122,17 @@ export function validateCloneOverride(
       `backend "${effectiveBackend}" requires an explicit --model`,
       { hint: `Run \`alook platform machine --models --backend ${effectiveBackend}\` to inspect available models.` },
     );
+  }
+  if (validatedModel !== undefined) {
+    const formatError = validateRuntimeModelFormat(effectiveBackend, validatedModel);
+    if (formatError) {
+      throw new LocalClonesError(
+        400,
+        "invalid_model",
+        `invalid --model value for "${effectiveBackend}": ${formatError}`,
+        { hint: `Run \`alook platform machine --models --backend ${effectiveBackend}\` to inspect available models.` },
+      );
+    }
   }
 
   return {

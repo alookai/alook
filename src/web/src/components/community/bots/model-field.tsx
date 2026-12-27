@@ -4,11 +4,13 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useMemo } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
+  allowsCustomModelInput,
   modelSelectState,
   modelNameFromSelect,
   MODEL_SELECT_DEFAULT,
   MODEL_SELECT_CUSTOM,
   requiresExplicitModel,
+  requiresProviderModelFormat,
   validateRuntimeModelFormat,
 } from "@alook/shared"
 import type { CommunityMachineRuntime } from "@alook/shared"
@@ -85,16 +87,30 @@ export function ModelField({
     setFilterQuery("")
   }, [seed, runtime, value, localChange, setCustomName, setFilterQuery, setSelectValue])
 
-  const isCustom = selectValue === MODEL_SELECT_CUSTOM
-  const isOpenCode = runtime?.id === "opencode"
-  const liveFormatError = isCustom ? validateRuntimeModelFormat(runtime?.id, customName, modelIds) : undefined
+  const isCustomSelected = selectValue === MODEL_SELECT_CUSTOM
+  const requiresProviderModel = requiresProviderModelFormat(runtime?.id)
+  const allowCustom = allowsCustomModelInput(runtime?.id, modelIds)
+  const showCustomInput = allowCustom && isCustomSelected
+  const isLegacyOutOfCatalog = !allowCustom && isCustomSelected && customName.trim().length > 0
+  const liveFormatError = showCustomInput
+    ? validateRuntimeModelFormat(runtime?.id, customName, modelIds)
+    : undefined
   const effectiveError = error ?? liveFormatError
-  const helperCopy = isOpenCode
-    ? isCustom
-      ? "Use provider/model format (e.g. anthropic/claude-sonnet-4-5 or openai/gpt-5)."
-      : "Choose a model or enter provider/model (e.g. anthropic/claude-sonnet-4-5)."
-    : "Choose a model before saving."
-  const showHint = Boolean(effectiveError || required || (isOpenCode && isCustom))
+  const helperCopy = isLegacyOutOfCatalog
+    ? "Current model isn't in this machine's list. Choose a listed model to switch."
+    : requiresProviderModel
+      ? showCustomInput
+        ? "Use provider/model format (e.g. anthropic/claude-sonnet-4-5 or openai/gpt-5)."
+        : allowCustom
+          ? "Choose a model or enter provider/model (e.g. anthropic/claude-sonnet-4-5)."
+          : "Choose a model before saving."
+      : "Choose a model before saving."
+  const showHint = Boolean(
+    effectiveError
+    || isLegacyOutOfCatalog
+    || required
+    || (requiresProviderModel && showCustomInput),
+  )
   const defaultLabel = runtime ? `Default (${runtimeLabel(runtime.id)}'s own default)` : "Default"
   const placeholder = required ? "Select a model" : defaultLabel
   const normalizedFilter = filterQuery.trim().toLowerCase()
@@ -109,7 +125,11 @@ export function ModelField({
   // Same pattern as runtime-select.tsx.
   const items = [
     ...(!required ? [{ value: MODEL_SELECT_DEFAULT, label: defaultLabel }] : []),
-    { value: MODEL_SELECT_CUSTOM, label: "Custom…" },
+    ...(allowCustom
+      ? [{ value: MODEL_SELECT_CUSTOM, label: "Custom…" }]
+      : isLegacyOutOfCatalog
+        ? [{ value: MODEL_SELECT_CUSTOM, label: customName }]
+        : []),
     ...models.map((model) => ({
       value: model.id,
       label: model.displayName && model.displayName !== model.id
@@ -218,8 +238,8 @@ export function ModelField({
                   />
                 </div>
                 {!required && <BotSelectMenuItem value={MODEL_SELECT_DEFAULT}>{defaultLabel}</BotSelectMenuItem>}
-                <BotSelectMenuItem value={MODEL_SELECT_CUSTOM}>Custom…</BotSelectMenuItem>
-                <SelectSeparator className="mx-1 my-1.5" />
+                {allowCustom && <BotSelectMenuItem value={MODEL_SELECT_CUSTOM}>Custom…</BotSelectMenuItem>}
+                {(!required || allowCustom) && <SelectSeparator className="mx-1 my-1.5" />}
               </div>
               <ScrollArea
                 className="flex min-h-0 flex-col"
@@ -250,7 +270,7 @@ export function ModelField({
           )}
         </BotSelectMenuContent>
       </Select>
-      {isCustom && (
+      {showCustomInput && (
         <Input
           data-testid="bot-model-custom-input"
           aria-label="Custom model"
@@ -259,7 +279,7 @@ export function ModelField({
           aria-invalid={Boolean(effectiveError)}
           value={customName}
           disabled={disabled}
-          placeholder={isOpenCode ? "e.g. anthropic/claude-sonnet-4-5" : "e.g. provider/model-id"}
+          placeholder={requiresProviderModel ? "e.g. anthropic/claude-sonnet-4-5" : "e.g. model-id"}
           onChange={(e) => {
             setCustomName(e.target.value)
             const nextModel = modelNameFromSelect(MODEL_SELECT_CUSTOM, e.target.value)
@@ -270,7 +290,11 @@ export function ModelField({
         />
       )}
       {showHint ? (
-        <p id={hintId} role={effectiveError ? "alert" : undefined} className={effectiveError ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+        <p
+          id={hintId}
+          role={effectiveError ? "alert" : isLegacyOutOfCatalog ? "status" : undefined}
+          className={effectiveError ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+        >
           {effectiveError ?? helperCopy}
         </p>
       ) : null}
