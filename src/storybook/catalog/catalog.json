@@ -12920,6 +12920,12 @@
       "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
     },
     {
+      "id": "web-business-botworkingbadge--bot-chat-loading-showcase",
+      "title": "Web/Business/BotWorkingBadge",
+      "name": "Bot Chat Loading Showcase",
+      "source": "src/storybook/stories/business/bot-working-header-badge.stories.tsx"
+    },
+    {
       "id": "web-business-composer-accessory-rail--my-last-message-and-scroll-controls",
       "title": "Web/Business/Composer accessory rail",
       "name": "My Last Message And Scroll Controls",

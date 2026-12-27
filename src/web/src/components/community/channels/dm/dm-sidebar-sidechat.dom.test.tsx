@@ -477,4 +477,68 @@ describe("DM sidebar pure-reuse sidechats", () => {
     fireEvent.click(row)
     expect(onOpenSidechat).toHaveBeenCalledWith("ch-live-1")
   })
+
+  it("prefetches minimal DM threads on hover/focus/touch and reuses the 30s warm cache on expand without extra fetches", async () => {
+    const dm = makeDm({ hasSidechats: true })
+    const humanDm = makeDm({ id: "dm-human", userId: "u-human", peerKind: "human", name: "Alice" })
+    apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", [{ id: "ch-warm-1", name: "Warm topic" }]))
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    renderCommunity(<DmSidebar dms={[dm, humanDm]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    await act(async () => {
+      await seedProfiles(registry, [{ id: "u-human", name: "Alice", kind: "human" }])
+    })
+
+    // Non-expandable human DM row never prefetches threads.
+    fireEvent.pointerEnter(screen.getByTestId(tid.dmRow("dm-human")))
+    expect(apiFetchMock).not.toHaveBeenCalled()
+
+    // Hovering owned bot DM row prefetches minimal threads (no Forum include params).
+    fireEvent.pointerEnter(screen.getByTestId(tid.dmRow("dm-alli")))
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/dm-alli/threads?archived=false",
+      expect.objectContaining({ authenticationAccount: "viewer" }),
+    )
+    await waitFor(() => expect(registry.collections.channels.get("ch-warm-1")?.name).toBe("Warm topic"))
+
+    // Expanding immediately renders the prefetched row with zero additional network requests.
+    fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
+    expect(screen.getByTestId(tid.dmBotTasksRow("ch-warm-1"))).toHaveTextContent("Warm topic")
+    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows cold-expand loading skeleton while fetching, clears stale hasSidechats on empty response, and resets expanded state", async () => {
+    let resolveThreads!: (value: ReturnType<typeof makeThreadsRead>) => void
+    apiFetchMock.mockImplementation(() => new Promise((res) => { resolveThreads = res }))
+    const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+    const client = registry.queryClient
+    client.setQueryData(communityKeys.dms(), { ids: ["dm-alli"], hasSidechatsIds: ["dm-alli"] })
+    const view = renderCommunity(
+      <DmSidebar dms={[makeDm({ hasSidechats: true })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />,
+    )
+    await act(async () => { await seedProfiles(registry) })
+
+    // Cold click with empty cache shows accessible 2-row skeleton inside recessed folder.
+    fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
+    await waitFor(() => expect(screen.getByRole("status", { name: "Loading chats" })).toBeInTheDocument())
+    expect(screen.getByTestId(tid.dmBotTasksFolder("bot-alli")).querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/channels/dm-alli/threads?archived=false",
+      expect.objectContaining({ authenticationAccount: "viewer" }),
+    )
+
+    // Authoritative empty threads response clears hasSidechatsIds and hides skeleton cleanly.
+    await act(async () => { resolveThreads(makeThreadsRead("dm-alli", [])) })
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading chats" })).toBeNull())
+    expect(client.getQueryData(communityKeys.dms())).toEqual({ ids: ["dm-alli"] })
+
+    // Parent drops hasSidechats -> toggle disappears and internal expanded state resets to collapsed.
+    view.rerender(<DmSidebar dms={[makeDm({ hasSidechats: false })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
+
+    // When a new chat arrives later, row stays collapsed rather than unexpectedly popping open.
+    view.rerender(<DmSidebar dms={[makeDm({ hasSidechats: true })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    expect(screen.getByTestId(tid.dmBotTasksToggle("bot-alli"))).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByTestId(tid.dmBotTasksFolder("bot-alli"))).toBeNull()
+  })
 })
