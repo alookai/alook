@@ -606,17 +606,32 @@ test.describe("mobile Inbox deck and navigation", () => {
       await expect(mobileSurface).toBeVisible()
       await expect(swipeReadCard).toBeVisible()
 
-      // E) Header swipe-up below 88px cancels cleanly; past 88px arms and marks channel read on release without navigating
+      // E) Casual -52px header swipe-up cancels cleanly; -112px arms and cancels safely on touchCancel
       const cardHeader = swipeReadCard.locator('[data-slot="inbox-card-header"]')
       await swipeVerticalFrom(cardHeader, -52)
       await expect(deckViewport).toHaveAttribute("data-deck-phase", "idle")
       await expect(swipeReadCard).toBeVisible()
 
+      await swipeVerticalFrom(cardHeader, -112, { release: false })
+      await expect(deckViewport).toHaveAttribute("data-deck-phase", "dragging-up")
+      await expect(deckViewport).toHaveAttribute("data-deck-up-armed", "true")
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] })
+      await expect(deckViewport).toHaveAttribute("data-deck-phase", "idle")
+      await expect(swipeReadCard).toBeVisible()
+
+      // F) Scrolling message preview to bottom and swiping up -112px hands off into dragging-up and marks read
+      await cardScroller.evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+      })
+      await expect.poll(() => cardScroller.evaluate(
+        (el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1.5,
+      )).toBe(true)
+
       const markReadPut = mobileBob.page.waitForResponse((response) => (
         response.request().method() === "PUT"
         && response.url().includes(`/api/community/channels/${targetChId}/read`)
       ))
-      await swipeVerticalFrom(cardHeader, -112, { release: false })
+      await swipeVerticalFrom(swipeReadCard.locator('[data-slot="inbox-card-preview"]'), -112, { release: false })
       await expect(deckViewport).toHaveAttribute("data-deck-phase", "dragging-up")
       await expect(deckViewport).toHaveAttribute("data-deck-up-armed", "true")
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
