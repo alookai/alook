@@ -1,4 +1,3 @@
-import { WS_UPGRADE_AUTH_PROOF_HEADER, WS_UPGRADE_SESSION_HEADER } from "@alook/shared"
 import { MEDIA_EDGE_PATH_PREFIX } from "@alook/shared/constants/community"
 import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
 import { isCommunityApplicationPath } from "./community/navigation/application-route"
@@ -190,8 +189,8 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       const headers = new Headers(request.headers)
       headers.delete("X-Alook-Internal")
       headers.delete("X-Alook-Client-Ip-Key")
-      headers.delete(WS_UPGRADE_SESSION_HEADER)
-      headers.delete(WS_UPGRADE_AUTH_PROOF_HEADER)
+      headers.delete("X-Alook-Ws-Session-Token")
+      headers.delete("X-Alook-Ws-Auth-Proof")
       const sanitized = new Request(request, { headers })
       const url = new URL(sanitized.url)
       const hostname = url.hostname.toLowerCase()
