@@ -853,20 +853,36 @@ describe("Inbox Unreads live reply stability", () => {
     expect(onTrigger).toHaveBeenCalledTimes(1)
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
-    // Velocity flick: 44px upward in 60ms (>= 36px & >= 0.42 px/ms) commits even below 80px.
+    // Casual 52px 60fps nudge (46px past 6px lock in 96ms -> ~0.54 px/ms) snaps back safely without committing.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 120, timeStamp: 3800 })
+    for (let step = 1; step <= 6; step += 1) {
+      dispatchPointer(headerBtn, "pointermove", {
+        clientX: 180,
+        clientY: 300 - (52 * step) / 6,
+        pointerId: 120,
+        timeStamp: 3800 + step * 16,
+      })
+    }
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 248, pointerId: 120, timeStamp: 3912 })
+    expect(onTrigger).toHaveBeenCalledTimes(1)
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+
+    // Fast deliberate flick: 56px upward in 64ms (>= 48px & >= 0.72 px/ms) commits even below 80px.
     dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 12, timeStamp: 4000 })
     dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 12, timeStamp: 4016 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 250, pointerId: 12, timeStamp: 4060 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 238, pointerId: 12, timeStamp: 4064 })
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 250, pointerId: 12, timeStamp: 4070 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 238, pointerId: 12, timeStamp: 4074 })
     expect(onTrigger).toHaveBeenCalledTimes(2)
 
     // Downward reversal before release cancels a fast flick cleanly without committing.
     dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 13, timeStamp: 5000 })
     dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 13, timeStamp: 5016 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5050 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 254, pointerId: 13, timeStamp: 5070 })
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 254, pointerId: 13, timeStamp: 5080 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 236, pointerId: 13, timeStamp: 5050 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5070 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5080 })
     expect(onTrigger).toHaveBeenCalledTimes(2)
 
     // 1) Dragging up past 80px then pulling back below 80px disarms and cancels without committing.
