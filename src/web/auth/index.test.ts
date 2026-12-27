@@ -1,6 +1,7 @@
 import rawContractInput0 from "../public/alook.svg?raw"
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { renderFaceSvg } from "../src/lib/avatar/face";
 import handler, {
@@ -32,31 +33,58 @@ async function fetch(path: string, init?: RequestInit): Promise<Response> {
   return handler.fetch(request(path, init));
 }
 
+function expectBaseSecurityHeaders(response: Response): void {
+  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+  expect(response.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
+  expect(response.headers.get("Permissions-Policy")).toBe(
+    "camera=(), microphone=(), geolocation=()",
+  );
+}
+
 function expectPrivate(response: Response): void {
   expect(response.headers.get("Cache-Control")).toBe("no-store, max-age=0");
   expect(response.headers.get("Pragma")).toBe("no-cache");
-  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
-  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  expectBaseSecurityHeaders(response);
+}
+
+function expectCacheableAssociation(response: Response): void {
+  expect(response.headers.get("Cache-Control")).toBe("public, max-age=3600");
+  expect(response.headers.get("Pragma")).toBeNull();
+  expectBaseSecurityHeaders(response);
+}
+
+function extractInlineScript(body: string): string | undefined {
+  const openTag = "<script>";
+  const closeTag = "</script>";
+  const scriptStart = body.indexOf(openTag);
+  const scriptEnd = scriptStart === -1 ? -1 : body.indexOf(closeTag, scriptStart + openTag.length);
+  return scriptStart === -1 || scriptEnd === -1
+    ? undefined
+    : body.slice(scriptStart + openTag.length, scriptEnd);
 }
 
 describe("alook-auth Worker", () => {
   it.each([
     [AUTH_WORKER_AASA_PATH, APPLE_APP_SITE_ASSOCIATION],
     [AUTH_WORKER_ASSET_LINKS_PATH, ANDROID_ASSET_LINKS],
-  ])("serves the exact association payload at %s", async (path, expected) => {
+  ])("serves the exact cacheable association payload at %s", async (path, expected) => {
     const response = await fetch(path);
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
-    expectPrivate(response);
+    expectCacheableAssociation(response);
     await expect(response.json()).resolves.toEqual(expected);
   });
 
-  it("serves association HEAD responses without a body", async () => {
-    const response = await fetch(AUTH_WORKER_AASA_PATH, { method: "HEAD" });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
-    expectPrivate(response);
-    expect(await response.text()).toBe("");
+  it("serves cacheable association HEAD responses without a body", async () => {
+    for (const path of [AUTH_WORKER_AASA_PATH, AUTH_WORKER_ASSET_LINKS_PATH]) {
+      const response = await fetch(path, { method: "HEAD" });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+      expectCacheableAssociation(response);
+      expect(await response.text()).toBe("");
+    }
   });
 
   it.each([
@@ -75,19 +103,121 @@ describe("alook-auth Worker", () => {
     expect(body).not.toContain("access_denied");
     expect(body).not.toMatch(/href=["']ai\.alook:/);
 
-    const openTag = "<script>";
-    const closeTag = "</script>";
-    const scriptStart = body.indexOf(openTag);
-    const scriptEnd = scriptStart === -1 ? -1 : body.indexOf(closeTag, scriptStart + openTag.length);
-    const script = scriptStart === -1 || scriptEnd === -1
-      ? undefined
-      : body.slice(scriptStart + openTag.length, scriptEnd);
+    const script = extractInlineScript(body);
     expect(script).toBeDefined();
     const digest = createHash("sha256").update(script!).digest("base64");
     expect(response.headers.get("Content-Security-Policy"))
       .toContain(`script-src 'sha256-${digest}'`);
     expect(response.headers.get("Content-Security-Policy"))
-      .toContain("script-src 'sha256-5yRFm/Mu9yL952eR8mqLHHTJZnHDNb5SC5aES535aMk='");
+      .toContain("script-src 'sha256-I+LKwmPon2WQdDESfQJ8xmbE0QlTqe9wqlQgMC0qvZU='");
+  });
+
+  it("routes Android (incl. Desktop Site) to intent:// on click and auto-launches ai.alook:// on iOS", async () => {
+    const query = `?attempt=${ATTEMPT}&code=${CODE}`;
+    const response = await fetch(`${AUTH_WORKER_RETURN_PATH}${query}`);
+    const script = extractInlineScript(await response.text());
+    expect(script).toBeDefined();
+
+    const runScript = (nav: {
+      userAgent: string;
+      platform?: string;
+      maxTouchPoints?: number;
+      userAgentData?: { platform?: string };
+    }) => {
+      const assigned: string[] = [];
+      let clickHandler: (() => void) | null = null;
+      const sandbox = {
+        navigator: nav,
+        window: {
+          location: {
+            search: query,
+            assign: (href: string) => assigned.push(href),
+          },
+        },
+        document: {
+          querySelector: (selector: string) => (
+            selector === "[data-open-alook]"
+              ? {
+                  addEventListener: (event: string, fn: () => void) => {
+                    if (event === "click") clickHandler = fn;
+                  },
+                }
+              : null
+          ),
+        },
+      };
+      vm.runInNewContext(script!, sandbox);
+      return { assigned, click: () => clickHandler?.() };
+    };
+
+    const expectedIntent =
+      `intent://auth/native/return${query}#Intent;scheme=ai.alook;package=ai.alook.android;end`;
+    const expectedCustom = `ai.alook://auth/native/return${query}`;
+
+    // Standard Android mobile UA: no auto-fire, click triggers intent://
+    const androidMobile = runScript({
+      userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile",
+      maxTouchPoints: 5,
+    });
+    expect(androidMobile.assigned).toEqual([]);
+    androidMobile.click();
+    expect(androidMobile.assigned).toEqual([expectedIntent]);
+
+    // Android Chrome Desktop Site mode (X11; Linux x86_64 with touch): intent://, no auto-fire
+    const androidDesktopTouch = runScript({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      maxTouchPoints: 5,
+    });
+    expect(androidDesktopTouch.assigned).toEqual([]);
+    androidDesktopTouch.click();
+    expect(androidDesktopTouch.assigned).toEqual([expectedIntent]);
+
+    // Android Chrome Desktop Site via userAgentData.platform
+    const androidUaData = runScript({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      maxTouchPoints: 0,
+      userAgentData: { platform: "Android" },
+    });
+    expect(androidUaData.assigned).toEqual([]);
+    androidUaData.click();
+    expect(androidUaData.assigned).toEqual([expectedIntent]);
+
+    // iPhone Safari: auto-fires ai.alook:// once on load + manual fallback click
+    const iphone = runScript({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15",
+      platform: "iPhone",
+      maxTouchPoints: 5,
+    });
+    expect(iphone.assigned).toEqual([expectedCustom]);
+    iphone.click();
+    expect(iphone.assigned).toEqual([expectedCustom, expectedCustom]);
+
+    // iPadOS Desktop mode (MacIntel + maxTouchPoints > 1): auto-fires ai.alook:// once
+    const ipadDesktop = runScript({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+      platform: "MacIntel",
+      maxTouchPoints: 5,
+    });
+    expect(ipadDesktop.assigned).toEqual([expectedCustom]);
+
+    // Desktop macOS & non-touch Linux: no auto-fire, click triggers ai.alook://
+    const desktopMac = runScript({
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+      platform: "MacIntel",
+      maxTouchPoints: 0,
+    });
+    expect(desktopMac.assigned).toEqual([]);
+    desktopMac.click();
+    expect(desktopMac.assigned).toEqual([expectedCustom]);
+
+    const desktopLinux = runScript({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/135.0.0.0 Safari/537.36",
+      platform: "Linux x86_64",
+      maxTouchPoints: 0,
+    });
+    expect(desktopLinux.assigned).toEqual([]);
+    desktopLinux.click();
+    expect(desktopLinux.assigned).toEqual([expectedCustom]);
   });
 
   it("reuses canonical Alook branding and disables ambient motion on request", async () => {

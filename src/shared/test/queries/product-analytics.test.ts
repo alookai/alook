@@ -123,6 +123,82 @@ describe("product analytics D1 attribution queries", () => {
       seedUser(sqlite, "u_bot", "2026-04-20T10:00:00.000Z", { isBot: 1 });
       seedUser(sqlite, "u_del", "2026-04-20T10:00:00.000Z", { deletedAt: "2026-04-20T10:01:00.000Z" });
 
+      // Fresh mobile signin retry (<= 30m) updates an unattributed baseline row.
+      seedUser(sqlite, "u_mobile_retry", "2026-04-20T10:00:00.000Z");
+      await recordSignupBaseline(db, {
+        userId: "u_mobile_retry",
+        signupMethod: "google",
+        appVersion: "0.1.126",
+        now: "2026-04-20T10:00:00.000Z",
+      });
+      expect(
+        await enrichUserAttribution(db, {
+          userId: "u_mobile_retry",
+          entrySource: "mobile",
+          clientType: "mobile",
+          signupMethod: "google",
+          appVersion: "0.1.126",
+          maxAccountAgeMs: 30 * 60 * 1000,
+          now: "2026-04-20T10:25:00.000Z",
+        }),
+      ).toEqual({ updated: true });
+      expect(
+        sqlite
+          .prepare("SELECT entry_source, client_type, signup_method FROM user_attribution WHERE user_id = ?")
+          .get("u_mobile_retry"),
+      ).toEqual({
+        entry_source: "mobile",
+        client_type: "mobile",
+        signup_method: "google",
+      });
+
+      // Tight maxAccountAgeMs rejects accounts older than 30m even within the 24h window.
+      seedUser(sqlite, "u_past_30m", "2026-04-20T10:00:00.000Z");
+      expect(
+        await enrichUserAttribution(db, {
+          userId: "u_past_30m",
+          entrySource: "mobile",
+          clientType: "mobile",
+          signupMethod: "google",
+          appVersion: "0.1.126",
+          maxAccountAgeMs: 30 * 60 * 1000,
+          now: "2026-04-20T10:31:00.000Z",
+        }),
+      ).toEqual({ updated: false });
+
+      // Already-attributed web users are never overwritten by a mobile signin retry.
+      seedUser(sqlite, "u_web_fresh", "2026-04-20T10:00:00.000Z");
+      expect(
+        await enrichUserAttribution(db, {
+          userId: "u_web_fresh",
+          entrySource: "web_landing",
+          clientType: "web",
+          signupMethod: "google",
+          appVersion: "0.1.126",
+          firstLandingPage: "/pricing",
+          now: "2026-04-20T10:01:00.000Z",
+        }),
+      ).toEqual({ updated: true });
+      expect(
+        await enrichUserAttribution(db, {
+          userId: "u_web_fresh",
+          entrySource: "mobile",
+          clientType: "mobile",
+          signupMethod: "google",
+          appVersion: "0.1.126",
+          maxAccountAgeMs: 30 * 60 * 1000,
+          now: "2026-04-20T10:05:00.000Z",
+        }),
+      ).toEqual({ updated: false });
+      expect(
+        sqlite
+          .prepare("SELECT entry_source, client_type FROM user_attribution WHERE user_id = ?")
+          .get("u_web_fresh"),
+      ).toEqual({
+        entry_source: "web_landing",
+        client_type: "web",
+      });
+
       expect(
         await enrichUserAttribution(db, {
           userId: "u_mobile",

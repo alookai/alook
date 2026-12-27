@@ -51,6 +51,7 @@ export async function enrichUserAttribution(
     utmContent?: string | null;
     utmTerm?: string | null;
     firstTouchAt?: string | null;
+    maxAccountAgeMs?: number;
     now?: string;
   },
 ): Promise<{ updated: boolean }> {
@@ -62,9 +63,15 @@ export async function enrichUserAttribution(
     .limit(1);
   if (!owner || owner.isBot || owner.deletedAt !== null) return { updated: false };
 
+  const maxAgeMs =
+    typeof input.maxAccountAgeMs === "number"
+    && Number.isFinite(input.maxAccountAgeMs)
+    && input.maxAccountAgeMs >= 0
+      ? Math.min(input.maxAccountAgeMs, ATTRIBUTION_WINDOW_MS)
+      : ATTRIBUTION_WINDOW_MS;
   const nowMs = Date.parse(now);
   const createdMs = Date.parse(owner.createdAt);
-  if (Number.isFinite(nowMs) && Number.isFinite(createdMs) && nowMs - createdMs > ATTRIBUTION_WINDOW_MS) {
+  if (Number.isFinite(nowMs) && Number.isFinite(createdMs) && nowMs - createdMs > maxAgeMs) {
     return { updated: false };
   }
 

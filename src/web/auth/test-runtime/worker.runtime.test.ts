@@ -11,15 +11,26 @@ const ATTEMPT = "attempt_1234567890123456";
 const CODE = "c".repeat(32);
 
 describe("alook-auth workerd runtime", () => {
-  it("serves an exact association resource without bindings", async () => {
-    const response = await worker.fetch(new Request(
+  it("serves exact cacheable association resources without bindings", async () => {
+    const aasa = await worker.fetch(new Request(
       "https://auth.alook.ai/.well-known/apple-app-site-association",
     ));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Cache-Control")).toBe("no-store, max-age=0");
-    await expect(response.json()).resolves.toMatchObject({
+    expect(aasa.status).toBe(200);
+    expect(aasa.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(aasa.headers.get("Pragma")).toBeNull();
+    await expect(aasa.json()).resolves.toMatchObject({
       applinks: { details: [{ appID: "5RF24VHDQB.ai.alook.ios" }] },
     });
+
+    const assetLinks = await worker.fetch(new Request(
+      "https://auth.alook.ai/.well-known/assetlinks.json",
+    ));
+    expect(assetLinks.status).toBe(200);
+    expect(assetLinks.headers.get("Cache-Control")).toBe("public, max-age=3600");
+    expect(assetLinks.headers.get("Pragma")).toBeNull();
+    await expect(assetLinks.json()).resolves.toMatchObject([
+      { target: { package_name: "ai.alook.android" } },
+    ]);
   });
 
   it("keeps a real handoff code out of the rendered fallback DOM source", async () => {
@@ -28,6 +39,8 @@ describe("alook-auth workerd runtime", () => {
     ));
     const body = await response.text();
     expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store, max-age=0");
+    expect(response.headers.get("Pragma")).toBe("no-cache");
     expect(body).toContain("data-open-alook");
     expect(body).toContain('data-state="default"');
     expect(body).toContain('class="avatar-field" aria-hidden="true"');
