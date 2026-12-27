@@ -20,6 +20,7 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
 import {
+  anchorSwipeUpOrigin,
   attachDeckBlurGuard,
   attachDeckTouchLockListeners,
   computeDotWindow,
@@ -28,23 +29,29 @@ import {
   evaluateDeckGestureStart,
   FALLBACK_DECK_WIDTH_PX,
   hasActiveSelection,
+  isAtBottomScrollEdge,
   isHorizontalSwipeCommitted,
   isInteractiveSwipeExclusion,
   isSwipeUpBlockedByContext,
+  isSwipeUpCommitted,
   isTouchLikePointer,
   reconcileMountedKeys,
   resolveDeckPeekMeta,
-  resolveDeckSwipeAxis,
+  resolvePendingDeckAxis,
   SETTLE_DURATION_MS,
   SWIPE_UP_EXIT_Y_PX,
   SWIPE_UP_RESET_FALLBACK_MS,
   SWIPE_UP_SETTLE_DURATION_MS,
   SWIPE_UP_THRESHOLD_PX,
   swipeUpTranslateY,
+  updateSwipeUpVelocity,
   watchDeckTransformTransition,
+  type DeckGestureState,
   type DeckSlotOffset,
-  type DeckSwipeAxis,
 } from "./inbox-deck-gesture"
+
+const SWIPE_UP_CUE_PILL_CLASS =
+  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs leading-none whitespace-nowrap"
 
 type PendingDeckCommit =
   | { kind: "step"; nextIndex: number; commit: () => void }
@@ -111,16 +118,7 @@ export function InboxUnreadCardDeck<T>({
     lastIndex: number
   } | null>(null)
 
-  const gestureRef = useRef<{
-    pointerId: number
-    startX: number
-    startY: number
-    startTime: number
-    activeKey: string | null
-    canHorizontal: boolean
-    canSwipeUp: boolean
-    axis: DeckSwipeAxis
-  } | null>(null)
+  const gestureRef = useRef<DeckGestureState | null>(null)
 
   const clampedIndex = items.length > 0 ? Math.max(0, Math.min(activeIndex, items.length - 1)) : 0
   const activeItem = items[clampedIndex]
@@ -352,6 +350,9 @@ export function InboxUnreadCardDeck<T>({
   const bindViewport = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
     if (!node) return
+    if (!node.hasAttribute("data-deck-phase")) {
+      node.setAttribute("data-deck-phase", "idle")
+    }
     const detachTouchLock = attachDeckTouchLockListeners(node, () => ({
       itemCount: latestRef.current.itemCount,
       activeKey: latestRef.current.activeKey,
@@ -453,7 +454,7 @@ export function InboxUnreadCardDeck<T>({
     if (exitingUpKeyRef.current !== null || hasActiveSelection(event.target)) return
     const root = viewportRef.current
     if (!root) return
-    const { canHorizontal, canSwipeUp } = evaluateDeckGestureStart({
+    const { canHorizontal, canSwipeUp, swipeUpScrollTarget } = evaluateDeckGestureStart({
       target: event.target,
       clientX: event.clientX,
       root,
@@ -464,14 +465,22 @@ export function InboxUnreadCardDeck<T>({
 
     if (flushPendingSettle() === null) return
 
+    const now = event.timeStamp || Date.now()
     gestureRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      startTime: event.timeStamp || Date.now(),
+      startTime: now,
+      dragOriginY: event.clientY,
+      dragOriginTime: now,
+      lastMoveY: event.clientY,
+      lastMoveTime: now,
+      releaseVelocity: 0,
       activeKey: latestRef.current.activeKey,
       canHorizontal,
       canSwipeUp,
+      swipeUpScrollTarget,
+      startedAtBottomEdge: swipeUpScrollTarget === null || isAtBottomScrollEdge(swipeUpScrollTarget),
       axis: "pending",
     }
     attachInteractionBlurGuard()
@@ -486,6 +495,7 @@ export function InboxUnreadCardDeck<T>({
       resetDeckImmediate()
       return
     }
+    const now = event.timeStamp || Date.now()
     const dx = event.clientX - gesture.startX
     const dy = event.clientY - gesture.startY
     const swipeUpStillValid = latestRef.current.activeKey === gesture.activeKey
@@ -502,8 +512,12 @@ export function InboxUnreadCardDeck<T>({
     }
 
     if (gesture.axis === "pending") {
+      const stepDy = event.clientY - gesture.lastMoveY
+      gesture.lastMoveY = event.clientY
+      gesture.lastMoveTime = now
       if (gesture.canSwipeUp && !swipeUpStillValid) {
         gesture.canSwipeUp = false
+        gesture.swipeUpScrollTarget = null
         if (!gesture.canHorizontal) {
           gestureRef.current = null
           syncInteractionBlurGuard()
@@ -511,8 +525,15 @@ export function InboxUnreadCardDeck<T>({
         }
       }
       const root = viewportRef.current
-      const canLockUp = gesture.canSwipeUp && Boolean(root) && !isSwipeUpBlockedByContext(root!)
-      const nextAxis = resolveDeckSwipeAxis(dx, dy, gesture.canHorizontal, canLockUp)
+      const swipeUpAllowed = gesture.canSwipeUp && Boolean(root) && !isSwipeUpBlockedByContext(root!)
+      const nextAxis = resolvePendingDeckAxis({
+        dx,
+        dy,
+        stepDy,
+        canHorizontal: gesture.canHorizontal,
+        swipeUpAllowed,
+        scrollTarget: gesture.swipeUpScrollTarget,
+      })
       if (nextAxis === "pending") return
       gesture.axis = nextAxis
       if (nextAxis === "vertical-down") {
@@ -521,14 +542,22 @@ export function InboxUnreadCardDeck<T>({
         return
       }
       suppressClickRef.current = true
-      if (nextAxis === "vertical-up") latestRef.current.cancelParentSwipe()
-      event.currentTarget.setPointerCapture?.(event.pointerId)
+      if (nextAxis === "vertical-up") {
+        anchorSwipeUpOrigin(gesture, event.clientY, now)
+        latestRef.current.cancelParentSwipe()
+      }
       viewportRef.current?.setAttribute("data-deck-phase", nextAxis === "vertical-up" ? "dragging-up" : "dragging")
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      } catch {
+        // Synthetic or already-released pointers reject capture; drag tracking still continues safely.
+      }
     }
 
     if (gesture.axis === "vertical-up") {
+      updateSwipeUpVelocity(gesture, event.clientY, now)
       const el = viewportRef.current
-      const upDistance = Math.max(0, -dy)
+      const upDistance = Math.max(0, -(event.clientY - gesture.dragOriginY))
       const progress = Math.max(0, Math.min(1, upDistance / SWIPE_UP_THRESHOLD_PX))
       const armed = upDistance >= SWIPE_UP_THRESHOLD_PX
       el?.setAttribute("data-deck-up-armed", armed ? "true" : "false")
@@ -569,8 +598,11 @@ export function InboxUnreadCardDeck<T>({
         resetDeckImmediate()
         return
       }
-      const upDistance = Math.max(0, -(event.clientY - gesture.startY))
-      if (!cancelled && upDistance >= SWIPE_UP_THRESHOLD_PX) {
+      const now = event.timeStamp || Date.now()
+      const upDistance = Math.max(0, -(event.clientY - gesture.dragOriginY))
+      const elapsedMs = Math.max(1, now - gesture.dragOriginTime)
+      const releaseVelocity = now - gesture.lastMoveTime > 120 ? 0 : gesture.releaseVelocity
+      if (!cancelled && isSwipeUpCommitted({ upDistance, elapsedMs, releaseVelocity })) {
         commitSwipeUp(gesture.activeKey, action)
       } else {
         animateToStep("cancel", true)
@@ -735,7 +767,6 @@ export function InboxUnreadCardDeck<T>({
       >
         <div
           ref={bindViewport}
-          data-deck-phase="idle"
           data-deck-entering={entering ? "true" : undefined}
           className={cn(styles.deckViewport, "pointer-events-none min-h-0 w-full shrink")}
           onAnimationEnd={(event) => {
@@ -877,20 +908,13 @@ export function InboxUnreadCardDeck<T>({
           })}
           {onSwipeUpAction && (
             <div aria-hidden="true" data-slot="inbox-swipe-up-cue" className={styles.swipeUpCue}>
-              <div
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs leading-none whitespace-nowrap",
-                  styles.swipeUpCuePill,
-                )}
-              >
-                <span className={cn("inline-flex items-center gap-1.5 font-medium", styles.swipeUpCueIdle)}>
-                  <ArrowUp className="size-3.5 shrink-0" />
-                  <span>Mark read</span>
-                </span>
-                <span className={cn("items-center gap-1.5 font-semibold", styles.swipeUpCueArmed)}>
-                  <Check className="size-3.5 shrink-0" />
-                  <span>Release to mark read</span>
-                </span>
+              <div className={cn(SWIPE_UP_CUE_PILL_CLASS, "font-medium", styles.swipeUpCuePill, styles.swipeUpCueIdle)}>
+                <ArrowUp className="size-3.5 shrink-0" />
+                <span>Mark read</span>
+              </div>
+              <div className={cn(SWIPE_UP_CUE_PILL_CLASS, "font-semibold", styles.swipeUpCuePill, styles.swipeUpCueArmed)}>
+                <Check className="size-3.5 shrink-0" />
+                <span>Release to mark read</span>
               </div>
             </div>
           )}

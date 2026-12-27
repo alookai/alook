@@ -458,8 +458,8 @@
   inset-inline: 0;
   bottom: 14px;
   z-index: 26;
-  display: flex;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   pointer-events: none;
   opacity: 0;
   transform: translate3d(0, 10px, 0) scale(0.92);
@@ -467,7 +467,7 @@
 }
 
 .deckViewport[data-deck-phase="dragging-up"] .swipeUpCue {
-  opacity: clamp(0, calc((var(--deck-up-p) - 0.12) / 0.52), 1);
+  opacity: clamp(0, calc((var(--deck-up-p) - 0.08) / 0.5), 1);
   transform: translate3d(0, calc((1 - var(--deck-up-p)) * 10px), 0)
     scale(calc(0.92 + var(--deck-up-p) * 0.08));
 }
@@ -481,6 +481,14 @@
 }
 
 .swipeUpCuePill {
+  grid-area: 1 / 1;
+  will-change: transform, opacity;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease-out;
+}
+
+.swipeUpCueIdle {
   background-color: var(--popover);
   background-color: color-mix(in oklab, var(--popover), white 74%);
   color: var(--muted-foreground);
@@ -489,14 +497,11 @@
     0 3px 10px -4px rgb(46 34 20 / 0.12),
     0 0 0 1px rgb(92 75 56 / 0.13),
     inset 0 1px 0 0 rgb(255 255 255 / 0.92);
+  opacity: 1;
   transform: scale(1);
-  transition:
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 140ms ease-out,
-    color 140ms ease-out;
 }
 
-:global(.dark) .swipeUpCuePill {
+:global(.dark) .swipeUpCueIdle {
   background-color: var(--popover);
   background-color: color-mix(in oklab, var(--popover), white 7.5%);
   box-shadow:
@@ -506,31 +511,30 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.12);
 }
 
-.deckViewport[data-deck-up-armed="true"] .swipeUpCuePill {
+.swipeUpCueArmed {
   background-color: var(--primary);
   color: var(--primary-foreground);
   box-shadow:
     0 14px 28px -10px rgb(46 34 20 / 0.3),
     0 4px 12px -4px rgb(46 34 20 / 0.18);
-  transform: scale(1.04);
+  opacity: 0;
+  transform: scale(0.96);
 }
 
-:global(.dark) .deckViewport[data-deck-up-armed="true"] .swipeUpCuePill {
+:global(.dark) .swipeUpCueArmed {
   box-shadow:
     0 14px 28px -10px rgb(0 0 0 / 0.85),
     0 4px 12px -4px rgb(0 0 0 / 0.6);
 }
 
-.swipeUpCueArmed {
-  display: none;
-}
-
 .deckViewport[data-deck-up-armed="true"] .swipeUpCueIdle {
-  display: none;
+  opacity: 0;
+  transform: scale(0.96);
 }
 
 .deckViewport[data-deck-up-armed="true"] .swipeUpCueArmed {
-  display: inline-flex;
+  opacity: 1;
+  transform: scale(1.04);
 }
 
 .deckSlot[data-deck-slot="1"] {
@@ -538,12 +542,12 @@
   transform: translate3d(
       calc(
         var(--fan-x1)
-        - var(--deck-next-p) * var(--fan-x1)
+        - (var(--deck-next-p) + var(--deck-up-p) * 0.22) * var(--fan-x1)
         + var(--deck-prev-p) * (var(--fan-x2) - var(--fan-x1))
       ),
       calc(
         var(--fan-y1)
-        - var(--deck-next-p) * var(--fan-y1)
+        - (var(--deck-next-p) + var(--deck-up-p) * 0.22) * var(--fan-y1)
         + var(--deck-prev-p) * (var(--fan-y2) - var(--fan-y1))
       ),
       0
@@ -551,21 +555,21 @@
     scale(
       calc(
         var(--fan-s1)
-        + var(--deck-next-p) * (1 - var(--fan-s1))
+        + (var(--deck-next-p) + var(--deck-up-p) * 0.22) * (1 - var(--fan-s1))
         - var(--deck-prev-p) * (var(--fan-s1) - var(--fan-s2))
       )
     )
     rotate(
       calc(
         var(--fan-r1)
-        - var(--deck-next-p) * var(--fan-r1)
+        - (var(--deck-next-p) + var(--deck-up-p) * 0.22) * var(--fan-r1)
         + var(--deck-prev-p) * (var(--fan-r2) - var(--fan-r1))
       )
     );
   filter: brightness(
     calc(
       var(--fan-b1)
-      + var(--deck-next-p) * (1 - var(--fan-b1))
+      + (var(--deck-next-p) + var(--deck-up-p) * 0.22) * (1 - var(--fan-b1))
       - var(--deck-prev-p) * (var(--fan-b1) - var(--fan-b2))
     )
   );

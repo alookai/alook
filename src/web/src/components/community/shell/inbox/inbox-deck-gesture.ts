@@ -14,7 +14,9 @@ const SWIPE_COMMIT_MAX_PX = 84
 const SWIPE_COMMIT_RATIO = 0.22
 const SWIPE_FLICK_DISTANCE_PX = 24
 const SWIPE_FLICK_VELOCITY = 0.3
-export const SWIPE_UP_THRESHOLD_PX = 88
+export const SWIPE_UP_THRESHOLD_PX = 80
+const SWIPE_UP_FLICK_DISTANCE_PX = 36
+const SWIPE_UP_FLICK_VELOCITY = 0.42
 export const SWIPE_UP_EXIT_Y_PX = -172
 export const SWIPE_UP_SETTLE_DURATION_MS = 190
 export const SWIPE_UP_RESET_FALLBACK_MS = 120
@@ -22,12 +24,37 @@ export const SETTLE_DURATION_MS = 290
 export const FALLBACK_DECK_WIDTH_PX = 340
 const MAX_VISIBLE_DOTS = 7
 
-const TEXT_ENTRY_FOCUS_SELECTOR = "input, textarea, select, [contenteditable]:not([contenteditable='false'])"
-const SWIPE_UP_HANDLE_SELECTOR = '[data-slot="inbox-card-header"], [data-slot="inbox-card-footer"]'
-const SWIPE_UP_PROTECTED_SELECTOR = "select, [role='slider'], [data-slot='slider'], [data-slot='slider-control'], [draggable='true']"
+const TEXT_ENTRY_FOCUS_SELECTOR =
+  "input, textarea, select, [contenteditable]:not([contenteditable='false'])"
+const SWIPE_UP_PROTECTED_SELECTOR = [
+  "select",
+  "[role='slider']",
+  "[data-slot='slider']",
+  "[data-slot='slider-control']",
+  "[draggable='true']",
+  "[data-swipe-ignore]:not([data-slot='inbox-reply-composer'])",
+  "[role='alert']",
+].join(", ")
 
 export type DeckSlotOffset = -3 | -2 | -1 | 0 | 1 | 2 | 3
 export type DeckSwipeAxis = "pending" | "horizontal" | "vertical-up" | "vertical-down"
+export type DeckGestureState = {
+  pointerId: number
+  startX: number
+  startY: number
+  startTime: number
+  dragOriginY: number
+  dragOriginTime: number
+  lastMoveY: number
+  lastMoveTime: number
+  releaseVelocity: number
+  activeKey: string | null
+  canHorizontal: boolean
+  canSwipeUp: boolean
+  swipeUpScrollTarget: HTMLElement | null
+  startedAtBottomEdge: boolean
+  axis: DeckSwipeAxis
+}
 
 export function isTouchLikePointer(event: ReactPointerEvent<HTMLElement>): boolean {
   return event.isPrimary && (event.pointerType === "touch" || event.pointerType === "pen")
@@ -64,6 +91,60 @@ export function swipeUpTranslateY(upDistance: number): number {
   if (upDistance <= SWIPE_UP_THRESHOLD_PX) return -upDistance
   const excess = upDistance - SWIPE_UP_THRESHOLD_PX
   return -(SWIPE_UP_THRESHOLD_PX + 56 * (1 - Math.exp(-excess / 90)))
+}
+
+export function anchorSwipeUpOrigin(
+  gesture: DeckGestureState,
+  clientY: number,
+  now: number,
+): void {
+  if (gesture.startedAtBottomEdge) {
+    gesture.dragOriginY = gesture.startY - UP_AXIS_LOCK_PX
+    gesture.dragOriginTime = gesture.startTime
+    const dt = now - gesture.startTime
+    const upDistance = Math.max(0, -(clientY - gesture.dragOriginY))
+    gesture.releaseVelocity = dt > 0 ? upDistance / dt : 0
+  } else {
+    gesture.dragOriginY = clientY
+    gesture.dragOriginTime = now
+    gesture.releaseVelocity = 0
+  }
+  gesture.lastMoveY = clientY
+  gesture.lastMoveTime = now
+}
+
+export function updateSwipeUpVelocity(
+  gesture: DeckGestureState,
+  clientY: number,
+  now: number,
+): void {
+  const dt = now - gesture.lastMoveTime
+  if (dt <= 0) return
+  const instantVelocity = (gesture.lastMoveY - clientY) / dt
+  gesture.releaseVelocity = instantVelocity <= 0
+    ? instantVelocity
+    : gesture.releaseVelocity > 0
+      ? gesture.releaseVelocity * 0.35 + instantVelocity * 0.65
+      : instantVelocity
+  gesture.lastMoveY = clientY
+  gesture.lastMoveTime = now
+}
+
+export function isSwipeUpCommitted({
+  upDistance,
+  elapsedMs,
+  releaseVelocity = 0,
+}: {
+  upDistance: number
+  elapsedMs: number
+  releaseVelocity?: number
+}): boolean {
+  if (upDistance >= SWIPE_UP_THRESHOLD_PX) return true
+  if (upDistance < SWIPE_UP_FLICK_DISTANCE_PX) return false
+  if (releaseVelocity < 0) return false
+  const averageVelocity = upDistance / Math.max(1, elapsedMs)
+  const effectiveVelocity = Math.max(averageVelocity, releaseVelocity)
+  return effectiveVelocity >= SWIPE_UP_FLICK_VELOCITY
 }
 
 export function computeDotWindow(total: number, active: number): { start: number; end: number } {
@@ -230,18 +311,22 @@ export function resolveDeckPeekMeta({
   return { isRearRim, isInteractivePeek, tailCount, hoverKey, peekAriaLabel }
 }
 
-function hasVerticalScrollableAncestor(target: EventTarget | null, boundary: HTMLElement): boolean {
+function findVerticalScrollableAncestor(target: EventTarget | null, boundary: HTMLElement): HTMLElement | null {
   const view = boundary.ownerDocument.defaultView
-  if (!view) return false
+  if (!view) return null
   const start = resolveElementTarget(target)
-  if (!start || !boundary.contains(start)) return false
+  if (!start || !boundary.contains(start)) return null
   for (let el: Element | null = start; el && el !== boundary; el = el.parentElement) {
     if (!(el instanceof HTMLElement)) continue
     if (el.scrollHeight <= el.clientHeight + 1) continue
     const overflowY = view.getComputedStyle(el).overflowY
-    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") return true
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") return el
   }
-  return false
+  return null
+}
+
+export function isAtBottomScrollEdge(el: HTMLElement): boolean {
+  return el.scrollTop + el.clientHeight >= el.scrollHeight - 1.5
 }
 
 export function isSwipeUpBlockedByContext(root: HTMLElement): boolean {
@@ -257,30 +342,74 @@ export function isSwipeUpBlockedByContext(root: HTMLElement): boolean {
   return hasOpenInboxChildOverlay(doc)
 }
 
-function canStartSwipeUpRead(target: EventTarget | null, root: HTMLElement): boolean {
+function resolveSwipeUpStart(
+  target: EventTarget | null,
+  root: HTMLElement,
+): { canSwipeUp: boolean; swipeUpScrollTarget: HTMLElement | null } {
   const el = resolveElementTarget(target)
-  if (!el || !root.contains(el)) return false
+  if (!el || !root.contains(el)) return { canSwipeUp: false, swipeUpScrollTarget: null }
   const activeCard = el.closest<HTMLElement>('[data-deck-slot="0"] [data-slot="inbox-deck-card"]')
-  if (!activeCard || !root.contains(activeCard)) return false
-  const handle = el.closest<HTMLElement>(SWIPE_UP_HANDLE_SELECTOR)
-  if (!handle || !activeCard.contains(handle)) return false
-  if (el.closest(SWIPE_UP_PROTECTED_SELECTOR)) return false
-  if (isSwipeUpBlockedByContext(root)) return false
-  return !hasVerticalScrollableAncestor(el, activeCard)
+  if (!activeCard || !root.contains(activeCard)) return { canSwipeUp: false, swipeUpScrollTarget: null }
+  if (el.closest(SWIPE_UP_PROTECTED_SELECTOR)) return { canSwipeUp: false, swipeUpScrollTarget: null }
+  if (isSwipeUpBlockedByContext(root)) return { canSwipeUp: false, swipeUpScrollTarget: null }
+  return {
+    canSwipeUp: true,
+    swipeUpScrollTarget: findVerticalScrollableAncestor(el, activeCard),
+  }
 }
 
-export function resolveDeckSwipeAxis(
+function resolveDeckSwipeAxis(
   dx: number,
   dy: number,
   canHorizontal: boolean,
   canSwipeUp: boolean,
+  options?: { allowPendingUpScroll?: boolean; stepDy?: number },
 ): DeckSwipeAxis {
   if (canSwipeUp && dy <= -UP_AXIS_LOCK_PX && Math.abs(dy) > Math.abs(dx) * AXIS_RATIO) {
     return "vertical-up"
   }
+  if (
+    options?.allowPendingUpScroll
+    && dy < 0
+    && (options.stepDy ?? 0) <= 2
+    && (Math.hypot(dx, dy) < AXIS_LOCK_PX || Math.abs(dy) >= Math.abs(dx) * AXIS_RATIO)
+  ) {
+    return "pending"
+  }
   if (Math.hypot(dx, dy) < AXIS_LOCK_PX) return "pending"
   if (canHorizontal && Math.abs(dx) > Math.abs(dy) * AXIS_RATIO) return "horizontal"
   return "vertical-down"
+}
+
+export function resolvePendingDeckAxis({
+  dx,
+  dy,
+  stepDy,
+  canHorizontal,
+  swipeUpAllowed,
+  scrollTarget,
+  cancelable = true,
+}: {
+  dx: number
+  dy: number
+  stepDy: number
+  canHorizontal: boolean
+  swipeUpAllowed: boolean
+  scrollTarget: HTMLElement | null
+  cancelable?: boolean
+}): DeckSwipeAxis {
+  const atBottomEdge = scrollTarget === null || isAtBottomScrollEdge(scrollTarget)
+  const canLockUp = swipeUpAllowed
+    && atBottomEdge
+    && (scrollTarget === null || (cancelable && stepDy <= 2))
+  const allowPendingUpScroll = swipeUpAllowed
+    && scrollTarget !== null
+    && !atBottomEdge
+    && cancelable
+  return resolveDeckSwipeAxis(dx, dy, canHorizontal, canLockUp, {
+    allowPendingUpScroll,
+    stepDy,
+  })
 }
 
 export function evaluateDeckGestureStart({
@@ -295,15 +424,21 @@ export function evaluateDeckGestureStart({
   root: HTMLElement
   itemCount: number
   hasSwipeUpAction: boolean
-}): { canHorizontal: boolean; canSwipeUp: boolean } {
-  const canSwipeUp = hasSwipeUpAction && canStartSwipeUpRead(target, root)
+}): { canHorizontal: boolean; canSwipeUp: boolean; swipeUpScrollTarget: HTMLElement | null } {
+  const swipeUp = hasSwipeUpAction
+    ? resolveSwipeUpStart(target, root)
+    : { canSwipeUp: false, swipeUpScrollTarget: null }
   const viewportWidth = root.ownerDocument.defaultView?.innerWidth ?? root.clientWidth
   const canHorizontal = itemCount > 1
     && !isInteractiveSwipeExclusion(target)
     && !hasHorizontalScrollableAncestor(target, root)
     && !isSystemSwipeStart(root, clientX)
     && !(viewportWidth > 0 && clientX < EDGE_GUARD_PX)
-  return { canHorizontal, canSwipeUp }
+  return {
+    canHorizontal,
+    canSwipeUp: swipeUp.canSwipeUp,
+    swipeUpScrollTarget: swipeUp.swipeUpScrollTarget,
+  }
 }
 
 export function attachDeckTouchLockListeners(
@@ -320,9 +455,11 @@ export function attachDeckTouchLockListeners(
   let touchLock: {
     startX: number
     startY: number
+    lastY: number
     activeKey: string | null
     canHorizontal: boolean
     canSwipeUp: boolean
+    swipeUpScrollTarget: HTMLElement | null
     axis: DeckSwipeAxis
   } | null = null
 
@@ -338,7 +475,7 @@ export function attachDeckTouchLockListeners(
       return
     }
     const touch = event.touches[0]!
-    const { canHorizontal, canSwipeUp } = evaluateDeckGestureStart({
+    const { canHorizontal, canSwipeUp, swipeUpScrollTarget } = evaluateDeckGestureStart({
       target: event.target,
       clientX: touch.clientX,
       root: node,
@@ -349,9 +486,11 @@ export function attachDeckTouchLockListeners(
       ? {
           startX: touch.clientX,
           startY: touch.clientY,
+          lastY: touch.clientY,
           activeKey: state.activeKey,
           canHorizontal,
           canSwipeUp,
+          swipeUpScrollTarget,
           axis: "pending",
         }
       : null
@@ -368,15 +507,30 @@ export function attachDeckTouchLockListeners(
     const touch = event.touches[0]!
     const dx = touch.clientX - touchLock.startX
     const dy = touch.clientY - touchLock.startY
+    const stepDy = touch.clientY - touchLock.lastY
+    touchLock.lastY = touch.clientY
     if (touchLock.axis === "pending") {
-      const swipeUpStillValid = touchLock.canSwipeUp
+      const swipeUpAllowed = touchLock.canSwipeUp
         && state.activeKey === touchLock.activeKey
         && state.hasSwipeUpAction
         && !isSwipeUpBlockedByContext(node)
-      const nextAxis = resolveDeckSwipeAxis(dx, dy, touchLock.canHorizontal, swipeUpStillValid)
+      const nextAxis = resolvePendingDeckAxis({
+        dx,
+        dy,
+        stepDy,
+        canHorizontal: touchLock.canHorizontal,
+        swipeUpAllowed,
+        scrollTarget: touchLock.swipeUpScrollTarget,
+        cancelable: event.cancelable,
+      })
       if (nextAxis === "pending") {
         // If the gesture is already predominantly horizontal before lock distance, prevent vertical jitter early.
-        if (touchLock.canHorizontal && Math.abs(dx) > 3 && Math.abs(dx) > Math.abs(dy) * AXIS_RATIO && event.cancelable) {
+        if (
+          touchLock.canHorizontal
+          && Math.abs(dx) > 3
+          && Math.abs(dx) > Math.abs(dy) * AXIS_RATIO
+          && event.cancelable
+        ) {
           event.preventDefault()
         }
         return

@@ -31,16 +31,28 @@ function dispatchPointer(
     pointerId = 1,
     pointerType = "touch",
     isPrimary = true,
-  }: { clientX: number; clientY: number; pointerId?: number; pointerType?: string; isPrimary?: boolean },
+    timeStamp,
+  }: {
+    clientX: number
+    clientY: number
+    pointerId?: number
+    pointerType?: string
+    isPrimary?: boolean
+    timeStamp?: number
+  },
 ) {
   const event = new Event(type, { bubbles: true, cancelable: true })
-  Object.defineProperties(event, {
+  const props: PropertyDescriptorMap = {
     pointerId: { value: pointerId },
     pointerType: { value: pointerType },
     isPrimary: { value: isPrimary },
     clientX: { value: clientX },
     clientY: { value: clientY },
-  })
+  }
+  if (timeStamp !== undefined) {
+    props.timeStamp = { value: timeStamp }
+  }
+  Object.defineProperties(event, props)
   fireEvent(target, event)
 }
 
@@ -50,10 +62,11 @@ function startPointerDrag(
   fromY: number,
   toX: number,
   toY: number,
-  options: { pointerId?: number; pointerType?: string } = {},
+  options: { pointerId?: number; pointerType?: string; startTime?: number; endTime?: number } = {},
 ) {
-  dispatchPointer(target, "pointerdown", { clientX: fromX, clientY: fromY, ...options })
-  dispatchPointer(target, "pointermove", { clientX: toX, clientY: toY, ...options })
+  const { startTime, endTime, ...rest } = options
+  dispatchPointer(target, "pointerdown", { clientX: fromX, clientY: fromY, timeStamp: startTime, ...rest })
+  dispatchPointer(target, "pointermove", { clientX: toX, clientY: toY, timeStamp: endTime, ...rest })
 }
 
 function swipePointer(
@@ -62,18 +75,20 @@ function swipePointer(
   fromY: number,
   toX: number,
   toY: number,
-  options: { pointerId?: number; pointerType?: string } = {},
+  options: { pointerId?: number; pointerType?: string; startTime?: number; endTime?: number } = {},
 ) {
+  const { endTime, ...rest } = options
   startPointerDrag(target, fromX, fromY, toX, toY, options)
-  dispatchPointer(target, "pointerup", { clientX: toX, clientY: toY, ...options })
+  dispatchPointer(target, "pointerup", { clientX: toX, clientY: toY, timeStamp: endTime, ...rest })
 }
 
 function fireNativeTouch(
   target: EventTarget,
   type: "touchstart" | "touchmove" | "touchend",
   touches: Array<{ clientX: number; clientY: number }>,
+  cancelable = true,
 ) {
-  const ev = new Event(type, { bubbles: true, cancelable: true })
+  const ev = new Event(type, { bubbles: true, cancelable })
   Object.defineProperty(ev, "touches", { value: touches })
   target.dispatchEvent(ev)
   return ev
@@ -771,7 +786,7 @@ describe("Inbox Unreads live reply stability", () => {
     expect(css).toContain(":global([data-inbox-keyboard-expanded=\"true\"]) .deckContainer {\n  padding: 4px 16px 0;\n}")
   })
 
-  it("tracks finger upward on non-message header/footer chrome, respects exact 87px vs 88px boundary, commits on release, and cancels below threshold", () => {
+  it("tracks upward swipe with zero-jump lock, 80px boundary, velocity flick, and footer composer support", () => {
     const onTrigger = vi.fn()
     const onHeaderClick = vi.fn()
     const view = render(makeArticleDeck([{ id: "single-1", label: "general" }], 0, vi.fn(), {
@@ -804,55 +819,86 @@ describe("Inbox Unreads live reply stability", () => {
     // Single-card deck still renders the swipe-up cue and supports upward drag.
     expect(viewport.querySelector('[data-slot="inbox-swipe-up-cue"]')).not.toBeNull()
 
-    // Exact boundary: 87px stays unarmed and cancels on release.
-    startPointerDrag(headerBtn, 180, 300, 180, 213, { pointerId: 10 })
+    // Lock frame at -6px re-anchors origin cleanly with 0px jump and survives entering->false re-render.
+    expect(viewport).toHaveAttribute("data-deck-entering", "true")
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 9, timeStamp: 1000 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 9, timeStamp: 1020 })
+    expect(viewport).not.toHaveAttribute("data-deck-entering")
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
+    expect(viewport.style.getPropertyValue("--deck-up-p")).toBe("0")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 294, pointerId: 9, timeStamp: 1300 })
+    expect(onTrigger).not.toHaveBeenCalled()
+
+    // Slow drag boundary: 79px past 6px lock stays unarmed and cancels on release.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 10, timeStamp: 2000 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 10, timeStamp: 2040 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 215, pointerId: 10, timeStamp: 2350 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
-    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-87px")
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 213, pointerId: 10 })
+    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-79px")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 215, pointerId: 10, timeStamp: 2400 })
     expect(onTrigger).not.toHaveBeenCalled()
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
-    // Exact boundary: 88px arms and commits on release.
-    startPointerDrag(headerBtn, 180, 300, 180, 212, { pointerId: 11 })
+    // Slow drag boundary: 80px past 6px lock arms and commits on release.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 11, timeStamp: 3000 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 11, timeStamp: 3040 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 214, pointerId: 11, timeStamp: 3350 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
-    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-88px")
+    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-80px")
     expect(viewport.style.getPropertyValue("--deck-up-p")).toBe("1")
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 212, pointerId: 11 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 214, pointerId: 11, timeStamp: 3400 })
     expect(onTrigger).toHaveBeenCalledTimes(1)
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
-    // 1) Dragging up past 88px then pulling back below 88px disarms and cancels without committing.
-    startPointerDrag(headerBtn, 180, 300, 180, 250, { pointerId: 1 })
+    // Velocity flick: 44px upward in 60ms (>= 36px & >= 0.42 px/ms) commits even below 80px.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 12, timeStamp: 4000 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 12, timeStamp: 4016 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 250, pointerId: 12, timeStamp: 4060 })
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 250, pointerId: 12, timeStamp: 4070 })
+    expect(onTrigger).toHaveBeenCalledTimes(2)
+
+    // Downward reversal before release cancels a fast flick cleanly without committing.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 13, timeStamp: 5000 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 13, timeStamp: 5016 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5050 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 254, pointerId: 13, timeStamp: 5070 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 254, pointerId: 13, timeStamp: 5080 })
+    expect(onTrigger).toHaveBeenCalledTimes(2)
+
+    // 1) Dragging up past 80px then pulling back below 80px disarms and cancels without committing.
+    startPointerDrag(headerBtn, 180, 300, 180, 244, { pointerId: 1, startTime: 6000, endTime: 6250 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
     expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-50px")
 
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 190, pointerId: 1 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 190, pointerId: 1, timeStamp: 6350 })
     expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
-    expect(Number.parseFloat(viewport.style.getPropertyValue("--deck-front-y"))).toBeLessThan(-88)
+    expect(Number.parseFloat(viewport.style.getPropertyValue("--deck-front-y"))).toBeLessThan(-80)
     expect(viewport.style.getPropertyValue("--deck-up-p")).toBe("1")
 
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 245, pointerId: 1 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 245, pointerId: 1, timeStamp: 6450 })
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
-    // Pulling back below startY while locked in vertical-up clamps frontY cleanly at 0px.
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 320, pointerId: 1 })
+    // Pulling back below origin while locked in vertical-up clamps frontY cleanly at 0px.
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 320, pointerId: 1, timeStamp: 6550 })
     expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 320, pointerId: 1 })
-    expect(onTrigger).toHaveBeenCalledTimes(1)
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 320, pointerId: 1, timeStamp: 6600 })
+    expect(onTrigger).toHaveBeenCalledTimes(2)
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
     // Trailing click after upward drag must be suppressed so header links do not navigate.
     fireEvent.click(headerBtn)
     expect(onHeaderClick).not.toHaveBeenCalled()
 
-    // 2) Unfocused non-overflowing footer chrome tracks upward and commits past 88px.
-    startPointerDrag(footerComposer, 180, 500, 180, 400, { pointerId: 2 })
+    // 2) Unfocused non-overflowing footer composer tracks upward and commits past 80px.
+    startPointerDrag(footerComposer, 180, 500, 180, 400, { pointerId: 2, startTime: 7000, endTime: 7300 })
     expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
     expect(viewport).toHaveAttribute("data-deck-up-armed", "true")
-    dispatchPointer(footerComposer, "pointerup", { clientX: 180, clientY: 400, pointerId: 2 })
-    expect(onTrigger).toHaveBeenCalledTimes(2)
+    dispatchPointer(footerComposer, "pointerup", { clientX: 180, clientY: 400, pointerId: 2, timeStamp: 7350 })
+    expect(onTrigger).toHaveBeenCalledTimes(3)
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
   })
 
@@ -1100,7 +1146,7 @@ describe("Inbox Unreads live reply stability", () => {
     }
   })
 
-  it("isolates card message area scrolling, allowlists header/footer handles, guards focused inputs/isContentEditable/async-focus/overlays/protected controls, yields downward drags, and handles native touch prevention", () => {
+  it("hands off preview scroll-bottom to swipe-up and guards protected controls, focus, and scroll", () => {
     const onTrigger = vi.fn()
     const onActiveIndexChange = vi.fn()
     const view = render(
@@ -1123,8 +1169,14 @@ describe("Inbox Unreads live reply stability", () => {
                 Couldn&apos;t update read status
               </div>
               <div data-slot="inbox-card-preview" data-testid={`preview-${item.id}`}>
-                <div data-slot="scroll-area-viewport" data-testid={`scroller-${item.id}`}>
-                  Message line
+                <div
+                  data-slot="scroll-area-viewport"
+                  data-testid={`scroller-${item.id}`}
+                  style={{ overflowY: "auto" }}
+                >
+                  <div data-testid={`message-body-${item.id}`}>Message line</div>
+                  <div role="slider" aria-valuenow={50} data-testid={`slider-${item.id}`} />
+                  <div data-swipe-ignore="" data-testid={`ignored-embed-${item.id}`}>Chart</div>
                 </div>
               </div>
               <div data-slot="inbox-card-footer">
@@ -1145,29 +1197,121 @@ describe("Inbox Unreads live reply stability", () => {
     const header = view.getByTestId("header-c1")
     const alertBanner = view.getByTestId("alert-c1")
     const previewScroller = view.getByTestId("scroller-c1")
+    const messageBody = view.getByTestId("message-body-c1")
+    const slider = view.getByTestId("slider-c1")
+    const ignoredEmbed = view.getByTestId("ignored-embed-c1")
     const input = view.getByTestId("input-c1")
     const editableHost = view.getByTestId("editable-host-c1")
     const draftScroll = view.getByTestId("draft-scroll-c1")
     const select = view.getByTestId("select-c1")
 
-    // 1) Vertical drags starting inside [data-slot="inbox-card-preview"] or non-allowlisted role="alert" never start swipe-up.
     const expectIdleSwipeUp = (target: Element, startY: number, endY: number, pointerId: number) => {
-      dispatchPointer(target, "pointerdown", { clientX: 180, clientY: startY, pointerId })
-      dispatchPointer(target, "pointermove", { clientX: 180, clientY: endY, pointerId })
+      dispatchPointer(target, "pointerdown", { clientX: 180, clientY: startY, pointerId, timeStamp: 100 })
+      dispatchPointer(target, "pointermove", { clientX: 180, clientY: endY, pointerId, timeStamp: 250 })
       expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-      dispatchPointer(target, "pointerup", { clientX: 180, clientY: endY, pointerId })
+      dispatchPointer(target, "pointerup", { clientX: 180, clientY: endY, pointerId, timeStamp: 300 })
     }
-    expectIdleSwipeUp(previewScroller, 400, 260, 1)
-    expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("")
+    const checkTouchMovePrevented = (
+      target: HTMLElement,
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      prevented: boolean,
+      cancelable = true,
+    ) => {
+      fireNativeTouch(target, "touchstart", [{ clientX: x1, clientY: y1 }])
+      const ev = fireNativeTouch(target, "touchmove", [{ clientX: x2, clientY: y2 }], cancelable)
+      expect(ev.defaultPrevented).toBe(prevented)
+      fireNativeTouch(target, "touchend", [])
+    }
+
+    // 1a) Non-overflowing preview area starts swipe-up cleanly with 0px jump at lock frame.
+    const restoreShort = mockElementGeometry(previewScroller, { clientHeight: 240, scrollHeight: 240 })
+    try {
+      dispatchPointer(messageBody, "pointerdown", { clientX: 180, clientY: 400, pointerId: 1, timeStamp: 1000 })
+      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 394, pointerId: 1, timeStamp: 1020 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
+      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 364, pointerId: 1, timeStamp: 1200 })
+      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-30px")
+      dispatchPointer(messageBody, "pointerup", { clientX: 180, clientY: 364, pointerId: 1, timeStamp: 1250 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+      checkTouchMovePrevented(messageBody, 180, 400, 180, 380, true)
+      checkTouchMovePrevented(messageBody, 180, 400, 180, 440, false)
+    } finally {
+      restoreShort()
+    }
+
+    // 1b) Overflowing preview scroller: yields when not at bottom, transitions at bottom, hands off mid-stroke.
+    const restoreTall = mockElementGeometry(previewScroller, { clientHeight: 200, scrollHeight: 460 })
+    try {
+      // Not at bottom -> yields to native scroll (idle, touchmove not prevented).
+      previewScroller.scrollTop = 100
+      expectIdleSwipeUp(messageBody, 400, 320, 102)
+      checkTouchMovePrevented(messageBody, 180, 400, 180, 360, false)
+
+      // At bottom edge (260 + 200 >= 460 - 1.5) -> upward transitions into dragging-up, downward still yields.
+      previewScroller.scrollTop = 259
+      dispatchPointer(messageBody, "pointerdown", { clientX: 180, clientY: 400, pointerId: 103, timeStamp: 2000 })
+      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 394, pointerId: 103, timeStamp: 2020 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
+      dispatchPointer(messageBody, "pointerup", { clientX: 180, clientY: 394, pointerId: 103, timeStamp: 2200 })
+      checkTouchMovePrevented(messageBody, 180, 400, 180, 380, true)
+      expectIdleSwipeUp(messageBody, 400, 460, 104)
+      checkTouchMovePrevented(messageBody, 180, 400, 180, 450, false)
+
+      // Mid-gesture continuous handoff: start near bottom, scroll to bottom while cancelable, then lift from 0px.
+      previewScroller.scrollTop = 236
+      dispatchPointer(messageBody, "pointerdown", { clientX: 180, clientY: 400, pointerId: 105, timeStamp: 3000 })
+      previewScroller.scrollTop = 252
+      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 384, pointerId: 105, timeStamp: 3020 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+      previewScroller.scrollTop = 260
+      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 376, pointerId: 105, timeStamp: 3040 })
+      expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
+      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
+      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 346, pointerId: 105, timeStamp: 3250 })
+      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-30px")
+      dispatchPointer(messageBody, "pointerup", { clientX: 180, clientY: 346, pointerId: 105, timeStamp: 3300 })
+
+      // Native touch mid-stroke handoff: cancelable scroll hitting bottom locks & prevents default;
+      // non-cancelable native scroll never hijacks even after hitting bottom edge.
+      previewScroller.scrollTop = 236
+      fireNativeTouch(messageBody, "touchstart", [{ clientX: 180, clientY: 400 }])
+      previewScroller.scrollTop = 252
+      expect(fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 384 }]).defaultPrevented).toBe(false)
+      previewScroller.scrollTop = 260
+      expect(fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 376 }]).defaultPrevented).toBe(true)
+      fireNativeTouch(messageBody, "touchend", [])
+
+      previewScroller.scrollTop = 236
+      fireNativeTouch(messageBody, "touchstart", [{ clientX: 180, clientY: 400 }])
+      previewScroller.scrollTop = 252
+      expect(
+        fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 384 }], false).defaultPrevented,
+      ).toBe(false)
+      previewScroller.scrollTop = 260
+      expect(
+        fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 376 }], true).defaultPrevented,
+      ).toBe(false)
+      fireNativeTouch(messageBody, "touchend", [])
+    } finally {
+      restoreTall()
+    }
+
+    // 2) Protected controls & banners stay fail-closed (alert, select, slider, data-swipe-ignore embed).
     expectIdleSwipeUp(alertBanner, 240, 120, 101)
+    expectIdleSwipeUp(select, 200, 90, 2)
+    expectIdleSwipeUp(slider, 360, 240, 201)
+    expectIdleSwipeUp(ignoredEmbed, 360, 240, 202)
     expect(onTrigger).not.toHaveBeenCalled()
 
-    // 2) Protected control (select) inside header does not start swipe-up.
-    expectIdleSwipeUp(select, 200, 90, 2)
-
-    // 3) Vertically overflowing footer scroller does not start swipe-up.
+    // 3) Vertically overflowing footer scroller not at bottom yields to native scroll.
     const restoreScroll = mockElementGeometry(draftScroll, { clientHeight: 40, scrollHeight: 140 })
     try {
+      draftScroll.scrollTop = 0
       expectIdleSwipeUp(input, 500, 380, 3)
     } finally {
       restoreScroll()
@@ -1190,6 +1334,17 @@ describe("Inbox Unreads live reply stability", () => {
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
     dispatchPointer(header, "pointerup", { clientX: 180, clientY: 80, pointerId: 42 })
     input.blur()
+
+    // 4c) Active text selection disables swipe-up.
+    const selSpy = vi.spyOn(document, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+    } as unknown as Selection)
+    try {
+      expectIdleSwipeUp(header, 200, 80, 43)
+    } finally {
+      selSpy.mockRestore()
+    }
 
     // 5) Keyboard-expanded ancestor disables swipe-up.
     const host = view.getByTestId("outer-host")
@@ -1220,17 +1375,11 @@ describe("Inbox Unreads live reply stability", () => {
     expect(viewport.style.getPropertyValue("--deck-front-x")).toBe("0px")
     dispatchPointer(header, "pointerup", { clientX: 120, clientY: 202, pointerId: 8 })
 
-    // 8) Native touchmove calls preventDefault on vertical-up from header, never inside preview/alert or on downward drag.
-    const checkTouchMovePrevented = (target: HTMLElement, x1: number, y1: number, x2: number, y2: number, prevented: boolean) => {
-      fireNativeTouch(target, "touchstart", [{ clientX: x1, clientY: y1 }])
-      const ev = fireNativeTouch(target, "touchmove", [{ clientX: x2, clientY: y2 }])
-      expect(ev.defaultPrevented).toBe(prevented)
-      fireNativeTouch(target, "touchend", [])
-    }
+    // 8) Native touchmove calls preventDefault on vertical-up from header, never on alert or downward drag.
     checkTouchMovePrevented(header, 180, 220, 175, 220, true)
     checkTouchMovePrevented(header, 180, 220, 180, 200, true)
     checkTouchMovePrevented(header, 180, 220, 180, 250, false)
-    checkTouchMovePrevented(previewScroller, 180, 400, 180, 360, false)
+    checkTouchMovePrevented(alertBanner, 180, 240, 180, 200, false)
 
     expect(onTrigger).not.toHaveBeenCalled()
     expect(onActiveIndexChange).not.toHaveBeenCalled()
