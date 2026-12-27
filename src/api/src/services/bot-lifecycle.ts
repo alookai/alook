@@ -1,8 +1,46 @@
-import { AuditLogCliInvocationPayloadSchema, AuditLogErrorPayloadSchema, AuditLogModelChangedPayloadSchema, AuditLogNapPayloadSchema, AuditLogProviderChangedPayloadSchema, AuditLogSessionResetPayloadSchema, AuditLogTextPayloadSchema, AuditLogThinkingPayloadSchema, AuditLogToolCallPayloadSchema, AuditLogTurnInterruptPayloadSchema, AuditLogWakeTriggerPayloadSchema, BOT_WEBHOOK_PROVIDER_META, BotCreationError, calendarDayKeyDaysAgo, canonicalCommunityUserImage, CommunityBotCreateRequestSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, dayKeyInTimeZone, DM_SERVER, formatHandle, formatRef, makeRuntimeConfig, parseCommunityBotsProfileRead, requiresExplicitModel, resolveBotCreationConfiguration, resolveModelConfig, tokenUsageCapability, utcDayKey, utcDayKeyDaysAgo, type BotTriggerRequestAction, type BotTriggerStoredResult, type DailyUsageBreakdownEntry, type DailyUsageMetric } from "@alook/shared"
+import {
+  AuditLogCliInvocationPayloadSchema,
+  AuditLogErrorPayloadSchema,
+  AuditLogModelChangedPayloadSchema,
+  AuditLogNapPayloadSchema,
+  AuditLogProviderChangedPayloadSchema,
+  AuditLogSessionResetPayloadSchema,
+  AuditLogTextPayloadSchema,
+  AuditLogThinkingPayloadSchema,
+  AuditLogToolCallPayloadSchema,
+  AuditLogTurnInterruptPayloadSchema,
+  AuditLogWakeTriggerPayloadSchema,
+  BOT_WEBHOOK_PROVIDER_META,
+  BotCreationError,
+  calendarDayKeyDaysAgo,
+  canonicalCommunityUserImage,
+  CommunityBotCreateRequestSchema,
+  DAILY_TOKEN_USAGE_WINDOW_DAYS,
+  dayKeyInTimeZone,
+  DM_SERVER,
+  formatHandle,
+  formatRef,
+  makeRuntimeConfig,
+  parseCommunityBotsProfileRead,
+  requiresExplicitModel,
+  resolveBotCreationConfiguration,
+  resolveModelConfig,
+  tokenUsageCapability,
+  utcDayKey,
+  utcDayKeyDaysAgo,
+  WS_EVENTS,
+  type BotTriggerRequestAction,
+  type BotTriggerStoredResult,
+  type DailyUsageBreakdownEntry,
+  type DailyUsageMetric,
+  type OwnedBotRuntimeEntry,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
+import { fanOutBotPresenceUpdate } from "./bot-fanout"
 import { pushBotEventToMachine } from "./bot-push"
+import { broadcastToUserSafe } from "./fanout"
 import { generateApiId } from "./member-dto"
 import type { ApiEnv } from "../types"
 import type { ApiWsDoEnv } from "./ws-do-client"
@@ -147,7 +185,7 @@ export async function completeBotCreation(
     description: string
     machineId: string
   }[],
-  options: { greet?: boolean } = {},
+  options: { greet?: boolean; onlineMachineIds?: ReadonlySet<string> } = {},
 ): Promise<{ dmIds: Map<string, string> }> {
   const greet = options.greet ?? true
   try {
@@ -183,6 +221,50 @@ export async function completeBotCreation(
       })
     } catch {
       // Best-effort daemon notify.
+    }
+  }
+
+  let onlineBotIds: ReadonlySet<string> | null = null
+  if (options.onlineMachineIds === undefined && bots.length > 0) {
+    try {
+      const presence = await queries.communityMachine.getBotPresenceStates(
+        db,
+        bots.map((bot) => bot.id),
+      )
+      onlineBotIds = presence.onlineBotUserIds
+    } catch {
+      // Best-effort online lookup for newly created bots.
+    }
+  }
+
+  const onlineRuntimeEntries: OwnedBotRuntimeEntry[] = []
+  const fanoutDeps = { env, db }
+  for (const bot of bots) {
+    const online = options.onlineMachineIds !== undefined
+      ? options.onlineMachineIds.has(bot.machineId)
+      : (onlineBotIds?.has(bot.id) ?? false)
+    if (!online) continue
+    onlineRuntimeEntries.push({
+      botId: bot.id,
+      machineId: bot.machineId,
+      online: true,
+      state: "idle",
+      clones: [],
+    })
+    try {
+      await fanOutBotPresenceUpdate(fanoutDeps, bot.id, true, ownerId)
+    } catch {
+      // Best-effort presence update for newly created online bots.
+    }
+  }
+  if (onlineRuntimeEntries.length > 0) {
+    try {
+      await broadcastToUserSafe(fanoutDeps, ownerId, {
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: onlineRuntimeEntries,
+      })
+    } catch {
+      // Best-effort owner bot runtime upsert.
     }
   }
 
@@ -297,6 +379,7 @@ export async function createBotFromValidatedBody(
     )
   }
 
+  const machineOnline = machine.status === "online"
   const { dmIds } = await completeBotCreation(
     env,
     db,
@@ -311,7 +394,10 @@ export async function createBotFromValidatedBody(
         machineId: body.machineId,
       },
     ],
-    { greet: body.greet },
+    {
+      greet: body.greet,
+      onlineMachineIds: machineOnline ? new Set([body.machineId]) : new Set(),
+    },
   )
 
   recordAnalyticsEvent(env, {
@@ -339,6 +425,7 @@ export async function createBotFromValidatedBody(
         reasoningEffort: effortResolution.canonicalEffort,
         runtimeConfigRevision: 0,
         isActive: true,
+        presence: machineOnline ? "online" : "offline",
         allowRemoteMachines,
       },
       dmId: dmIds.get(created.botId) ?? null,

@@ -182,9 +182,15 @@ export async function handleActivityFrame(
   context: WsDurableContext,
   parsed: unknown,
   identity: CommunityMachineIdentity,
+  activitySeq = 0,
 ): Promise<boolean> {
   const activityParse = AgentActivityBaseSchema.safeParse(parsed)
   if (!activityParse.success) return false
+  const isStaleAfterOffline = (): boolean => {
+    const sync = context.machineRuntimeSync
+    return Boolean(sync && activitySeq > 0 && sync.latestOfflineSeq > activitySeq)
+  }
+  if (isStaleAfterOffline()) return true
 
   const { agentId, state, mainState } = activityParse.data
   const raw = parsed as Record<string, unknown>
@@ -239,6 +245,7 @@ export async function handleActivityFrame(
     },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
+      if (isStaleAfterOffline()) return
       boundActivityBinding = { isActive: binding.isActive }
       const cachedProfile = context.telemetryCache?.getBotProfile(agentId, frameNowMs)
       const prior = cachedProfile?.hit
@@ -406,7 +413,7 @@ export async function handleActivityFrame(
       }
     },
   })
-  if (boundActivityBinding) {
+  if (boundActivityBinding && !isStaleAfterOffline()) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const online = activeBinding.isActive
     const mainActivityState = mainState ?? state
@@ -428,6 +435,7 @@ export async function handleActivityFrame(
         const sanitizedClones = effectiveClones !== undefined
           ? (effectiveClones.length > 0 ? await sanitizeCloneSnapshots(agentId, effectiveClones) : [])
           : undefined
+        if (isStaleAfterOffline()) return true
         const delivered = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "upsert_bot",
           botId: agentId,

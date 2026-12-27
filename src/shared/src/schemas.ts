@@ -212,6 +212,7 @@ export const HostReadyMessageSchema = z.object({
   runtimeReport: CommunityMachineRuntimeListSchema,
   capabilities: z.array(z.string().min(1).max(64)).max(16).optional().default([]),
   runningAgents: CommunityRunningAgentListSchema.default([]),
+  runningMainAgents: CommunityRunningAgentListSchema.optional(),
   hostname: z.string().optional(),
   platform: z.string().optional(),
   arch: z.string().optional(),

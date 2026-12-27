@@ -408,11 +408,11 @@ export class WsControlChannel implements HostControlChannel {
   async reportAgentActivity(
     info: HostAgentActivity,
     options?: { syncWakeCoordinator?: boolean },
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (options?.syncWakeCoordinator !== false) {
       this.wakeCoordinator.recordAgentActivity(info.agentId, info.state);
     }
-    this.sendFrame({ type: "agent_activity", ...info });
+    return this.sendFrame({ type: "agent_activity", ...info });
   }
 
   reportMachineTelemetry(info: HostMachineTelemetry): boolean {

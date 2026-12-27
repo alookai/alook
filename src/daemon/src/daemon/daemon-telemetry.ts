@@ -106,6 +106,7 @@ export interface DaemonTelemetryController {
   stopActivityReassert: (agentId: string) => void;
   stopAllActivityReasserts: () => void;
   activeAgentIds: () => string[];
+  activeMainAgentIds: () => string[];
   resyncActivities: () => Promise<HostAgentActivity[]>;
   sealAndDrain: () => Promise<void>;
 }
@@ -347,7 +348,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     }
   };
   const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> =>
-    Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then(() => {
+    Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then((sent) => {
+      if (sent === false) return;
+      if (payload.clones !== undefined) {
+        if (payload.clones.length > 0) reportedClonesAgents.add(payload.agentId);
+        else reportedClonesAgents.delete(payload.agentId);
+      }
       if (payload.contextUsage === null) reportedContextUsageAgents.delete(payload.agentId);
       else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
     });
@@ -358,14 +364,8 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     const localClones = deps.getLocalClones?.();
     if (!localClones?.listCloneSnapshots) return undefined;
     const snapshots = localClones.listCloneSnapshots(agentId);
-    if (snapshots.length > 0) {
-      reportedClonesAgents.add(agentId);
-      return snapshots;
-    }
-    if (forceEmpty || reportedClonesAgents.has(agentId)) {
-      reportedClonesAgents.delete(agentId);
-      return [];
-    }
+    if (snapshots.length > 0) return snapshots;
+    if (forceEmpty || reportedClonesAgents.has(agentId)) return [];
     return undefined;
   };
   const syncActivityPayload = (
@@ -677,6 +677,15 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     activityReassertTimers.clear();
   };
 
+  const activeMainAgentIds = (): string[] => {
+    const active = new Set<string>();
+    for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
+      if (info.state === "starting" || info.state === "running") {
+        active.add(info.agentId);
+      }
+    }
+    return [...active];
+  };
   return {
     dailyTokenUsage,
     activeRuntimeTracker,
@@ -785,13 +794,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     startActivityReassert,
     stopActivityReassert,
     stopAllActivityReasserts,
+    activeMainAgentIds,
     activeAgentIds: () => {
-      const active = new Set<string>();
-      for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
-        if (info.state === "starting" || info.state === "running") {
-          active.add(info.agentId);
-        }
-      }
+      const active = new Set<string>(activeMainAgentIds());
       for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
         active.add(agentId);
       }
@@ -835,11 +840,17 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         // Telemetry enrichment can await local I/O.
         // Do not let an activity snapshot captured at connect overwrite a newer
         // live state transition that was sent while that work was in flight.
-        return deps.isStopping() ? [] : activities.filter(
+        if (deps.isStopping()) return [];
+        const filtered = activities.filter(
           (activity) =>
             (effectiveActivity(activity.agentId) ?? "idle") === activity.state
             && (activity.mainState === undefined || mainActivity(activity.agentId) === activity.mainState),
         );
+        for (const activity of filtered) {
+          if (activity.clones && activity.clones.length > 0) reportedClonesAgents.add(activity.agentId);
+          if (activity.contextUsage != null) reportedContextUsageAgents.add(activity.agentId);
+        }
+        return filtered;
       })());
     },
     sealAndDrain: async () => {

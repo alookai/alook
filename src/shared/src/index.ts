@@ -384,6 +384,7 @@ export type {
   BotAddedFrame,
   BotUpdatedFrame,
   BotRemovedFrame,
+  SidechatDeletedFrame,
 } from "./community/ws-events";
 
 export type {

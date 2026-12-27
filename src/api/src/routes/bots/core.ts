@@ -584,6 +584,18 @@ export const botsCoreRoutes = new Hono<AppEnv>()
                 true,
                 result.bot.ownerUserId,
               )
+              if (result.bot.machineId) {
+                await broadcastToUserSafe(fanoutDeps, result.bot.ownerUserId, {
+                  type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+                  bots: [{
+                    botId: result.bot.id,
+                    machineId: result.bot.machineId,
+                    online: true,
+                    state: "idle",
+                    clones: [],
+                  }],
+                })
+              }
             }
           } catch (err) {
             log.warn("bot_activation_post_commit_delivery_failed", {

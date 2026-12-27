@@ -21,6 +21,7 @@ const q = vi.hoisted(() => ({
     findActiveAgentRunnerKeyByBearer: vi.fn(),
     findActiveCredentialByBearer: vi.fn(),
     getMachineByIdForUser: vi.fn(),
+    getBotPresenceStates: vi.fn(),
   },
   user: {
     getUserPublic: vi.fn(),
@@ -166,14 +167,29 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
     q.communityBotCreation.projectCreationRequest.mockReturnValueOnce({ id: "cr-1", status: "approved" })
     q.communityDm.createOrGetDM.mockResolvedValueOnce({ id: "dm-2" })
+    q.communityMachine.getBotPresenceStates.mockResolvedValueOnce({
+      botUserIds: new Set(["bot-2"]),
+      onlineBotUserIds: new Set(["bot-2"]),
+      botStatuses: [],
+    })
 
+    const approvalWsBodies: unknown[] = []
+    const approvalWsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") approvalWsBodies.push(JSON.parse(init.body))
+      return Response.json({ sent: 1 })
+    })
     const approved = await req.human("PATCH", "/api/community/bots/creation-requests/cr-1", {
       body: { decision: "approve" },
+      env: makeEnv(approvalWsFetch),
     })
     expect(approved.status).toBe(200)
     await expect(approved.json()).resolves.toEqual({
       botCreation: { id: "cr-1", status: "approved" },
     })
+    expect(approvalWsBodies).toContainEqual(expect.objectContaining({
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "bot-2", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+    }))
   })
 
   it("rejects forbidden secret fields on POST trigger-requests and releases claim if approval fails", async () => {

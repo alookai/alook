@@ -3,8 +3,14 @@ import { handleAccountsResultFrame } from "./machine-accounts"
 import { handleEmailApproveSendResultFrame, handleEmailConnectResultFrame, handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
 import { handleMachineTunnelUplinkFrame } from "./machine-control"
-import { IDENTITY_KEY } from "./internal"
-import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
+import { setBoundedMapEntry } from "./bounded-map"
+import {
+  IDENTITY_KEY,
+  MAX_OWNED_BOT_RUNTIME_ENTRIES,
+  enqueueMachineRuntimeTask,
+  type CommunityMachineIdentity,
+  type WsDurableContext,
+} from "./internal"
 import { handleReadyFrame } from "./machine-ready"
 import {
   handleDiagnosticCommandAck,
@@ -42,15 +48,41 @@ export async function handleCommunityMachineMessage(
   parsed: unknown,
   hooks: MachineRestartHooks,
 ): Promise<void> {
+  if (!parsed || typeof parsed !== "object") return
+  const frameType = (parsed as { type?: unknown }).type
+  if (typeof frameType !== "string") return
+
+  if (frameType === "ready" || frameType === "agent_activity") {
+    const sync = context.machineRuntimeSync
+    const ingressSeq = sync ? ++sync.ingressSeq : 0
+    if (sync && frameType === "ready") {
+      sync.latestReadySeq = ingressSeq
+    } else if (sync && frameType === "agent_activity") {
+      const rawAgentId = (parsed as { agentId?: unknown }).agentId
+      if (typeof rawAgentId === "string" && rawAgentId.length > 0) {
+        setBoundedMapEntry(sync.latestActivitySeqByBotId, rawAgentId, ingressSeq, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+      }
+    }
+    await enqueueMachineRuntimeTask(sync, "frameQueue", async () => {
+      const identity = await getMachineIdentity(context)
+      if (!identity) {
+        context.log.warn("community machine message with no cached identity")
+        return
+      }
+      if (frameType === "ready") {
+        await handleReadyFrame(context, parsed, identity, ws, ingressSeq)
+      } else {
+        await handleActivityFrame(context, parsed, identity, ingressSeq)
+      }
+    })
+    return
+  }
+
   const identity = await getMachineIdentity(context)
   if (!identity) {
     context.log.warn("community machine message with no cached identity")
     return
   }
-
-  if (!parsed || typeof parsed !== "object") return
-  const frameType = (parsed as { type?: unknown }).type
-  if (typeof frameType !== "string") return
 
   switch (frameType) {
     case "machine_heartbeat_ack":
@@ -68,9 +100,6 @@ export async function handleCommunityMachineMessage(
       return
     case "session.error":
       await handleSessionErrorFrame(context, parsed, identity, hooks, ws)
-      return
-    case "agent_activity":
-      await handleActivityFrame(context, parsed, identity)
       return
     case "machine_telemetry":
       await handleMachineTelemetryFrame(context, parsed, identity, ws)
@@ -101,9 +130,6 @@ export async function handleCommunityMachineMessage(
       return
     case "machine:tunnel_res":
       await handleMachineTunnelUplinkFrame(context, parsed)
-      return
-    case "ready":
-      await handleReadyFrame(context, parsed, identity, ws)
       return
     default:
       return

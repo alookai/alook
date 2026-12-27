@@ -19,8 +19,9 @@ import {
 } from "./jsonl-log.js";
 import {
   CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
-  hydratePersistedClones, listSortedSoftDeletedClones, purgeExpiredInAgentState, purgeExpiredPersistedClonesFile,
-  purgeExpiredPersistedClonesOnDisk, recoverCloneInState, serializePersistedClones, softDeleteCloneInState,
+  hydratePersistedClones, listActiveCloneAgentIds, listSortedSoftDeletedClones, purgeExpiredInAgentState,
+  purgeExpiredPersistedClonesFile, purgeExpiredPersistedClonesOnDisk, recoverCloneInState,
+  serializePersistedClones, softDeleteCloneInState,
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
 
@@ -446,11 +447,7 @@ export class LocalClonesStore {
   }
 
   loadedAgentIdsWithClones(): string[] {
-    const ids: string[] = [];
-    for (const [agentId, state] of this.agents) {
-      if (state.clones.size > 0) ids.push(agentId);
-    }
-    return ids;
+    return listActiveCloneAgentIds(this.stateDir, this.agents);
   }
 
   setCloneStatus(agentId: string, handle: string, status: LocalCloneStatus): void {

@@ -738,7 +738,8 @@ export type BotUpdatedFrame = {
 }
 
 export type BotRemovedFrame = { type: "bot:removed"; botId: string; reason?: "deleted" }
-export type CommunityBotHostFrame = BotAddedFrame | BotUpdatedFrame | BotRemovedFrame
+export type SidechatDeletedFrame = { type: "sidechat:deleted"; botId: string; channelId: string }
+export type CommunityBotHostFrame = BotAddedFrame | BotUpdatedFrame | BotRemovedFrame | SidechatDeletedFrame
 
 export const WS_EVENTS = {
   MESSAGE_CREATE: "community:message.create",

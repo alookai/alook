@@ -263,7 +263,14 @@ describe("community bots core routes", () => {
       discriminator: "5678",
     })
 
-    const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
+    const wsCalls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      wsCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return Response.json({ sent: 1 })
+    })
     const created = await req.human("POST", "/api/community/bots", {
       body: {
         name: "Beta",
@@ -275,10 +282,24 @@ describe("community bots core routes", () => {
       env: makeEnv(wsFetch),
     })
     expect(created.status).toBe(201)
-    const body = (await created.json()) as { bot: { id: string }; dmId: string }
+    const body = (await created.json()) as { bot: { id: string; presence: string }; dmId: string }
     expect(body.bot.id).toBe("bot-new")
+    expect(body.bot.presence).toBe("online")
     expect(body.dmId).toBe("dm-1")
-    expect(wsFetch).toHaveBeenCalledTimes(2)
+    const pushedBodies = wsCalls.map((call) => call.body)
+    expect(pushedBodies).toContainEqual(expect.objectContaining({ type: "bot:added", botId: "bot-new" }))
+    expect(pushedBodies).toContainEqual(expect.objectContaining({ type: "agent:event", agentId: "bot-new" }))
+    expect(pushedBodies).toContainEqual(expect.objectContaining({
+      message: expect.objectContaining({
+        type: WS_EVENTS.PRESENCE_UPDATE,
+        userId: "bot-new",
+        online: true,
+      }),
+    }))
+    expect(pushedBodies).toContainEqual(expect.objectContaining({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot-new", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+    }))
   })
 
   it("handles PATCH /bots/:id avatar cleanup fail-closed 500 and online model switch", async () => {
@@ -569,6 +590,45 @@ describe("community bots core routes", () => {
         removedBotIds: ["bot-1"],
       }),
     )
+
+    // Re-activation on an online machine emits bot:added, online PRESENCE_UPDATE, and BOT_RUNTIME_UPDATE upsert
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: {
+        id: "bot-1",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        name: "Alpha",
+        discriminator: "1234",
+        description: "Helper",
+        isActive: true,
+      },
+    })
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    const reactivateFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ sent: 1 }),
+    )
+    const reactivated = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: true },
+      env: makeEnv(reactivateFetch),
+    })
+    expect(reactivated.status).toBe(200)
+    const reactivatedBodies = reactivateFetch.mock.calls
+      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
+      .filter(Boolean)
+    expect(reactivatedBodies).toContainEqual(expect.objectContaining({ type: "bot:added", botId: "bot-1" }))
+    expect(reactivatedBodies).toContainEqual(expect.objectContaining({
+      message: expect.objectContaining({
+        type: WS_EVENTS.PRESENCE_UPDATE,
+        userId: "bot-1",
+        online: true,
+      }),
+    }))
+    expect(reactivatedBodies).toContainEqual(expect.objectContaining({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot-1", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+    }))
   })
 
   it("fails closed with 403 for machine credentials on GET and POST /api/community/bots", async () => {
@@ -754,18 +814,75 @@ describe("community bots core routes", () => {
         id: "bot-onboard",
         allowRemoteMachines: true,
         reasoningEffort: "high",
+        presence: "online",
       },
       dmId: "dm-onboard",
     })
-    expect(wsFetch).toHaveBeenCalledTimes(1)
-    expect(wsCalls[0]).toEqual({
+    expect(wsCalls).toContainEqual({
       url: expect.stringContaining("/community-machine/by-id/mach-1/push"),
       body: expect.objectContaining({
         type: "bot:added",
         botId: "bot-onboard",
       }),
     })
+    expect(wsCalls.map((c) => c.body)).toContainEqual(expect.objectContaining({
+      message: expect.objectContaining({
+        type: WS_EVENTS.PRESENCE_UPDATE,
+        userId: "bot-onboard",
+        online: true,
+      }),
+    }))
+    expect(wsCalls.map((c) => c.body)).toContainEqual(expect.objectContaining({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot-onboard", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+    }))
+    expect(wsCalls.map((c) => c.body)).not.toContainEqual(expect.objectContaining({ type: "agent:event" }))
     expect(q.communityBot.getBotWakeContext).not.toHaveBeenCalled()
+
+    // Greet wake failure still emits online presence + owned-bot-runtime upsert and returns 201 with presence: "online"
+    q.productPlan.getBotCapacitySummary.mockResolvedValueOnce({
+      plan: { id: "pro", displayName: "Pro" },
+      limit: 5,
+      ownedCount: 1,
+      activeCount: 1,
+    })
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce({
+      id: "mach-1",
+      status: "online",
+      availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
+    })
+    q.communityBot.createBot.mockResolvedValueOnce({
+      botId: "bot-greet-err",
+      name: "ResilientBot",
+      discriminator: "0009",
+      description: "",
+      image: null,
+    })
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityDm.createOrGetDM.mockResolvedValueOnce({ id: "dm-resilient" })
+    q.communityBot.getBotWakeContext.mockRejectedValueOnce(new Error("greet_lookup_failed"))
+    const greetErrCalls: unknown[] = []
+    const greetErrFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") greetErrCalls.push(JSON.parse(init.body))
+      return Response.json({ sent: 1 })
+    })
+    const greetErrRes = await req.human("POST", "/api/community/bots", {
+      body: { name: "ResilientBot", machineId: "mach-1", runtime: "claude", model: "claude-sonnet-4-6", greet: true },
+      env: makeEnv(greetErrFetch),
+    })
+    expect(greetErrRes.status).toBe(201)
+    expect(await greetErrRes.json()).toMatchObject({ bot: { id: "bot-greet-err", presence: "online" } })
+    expect(greetErrCalls).toContainEqual(expect.objectContaining({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot-greet-err", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+    }))
+    expect(greetErrCalls).toContainEqual(expect.objectContaining({
+      message: expect.objectContaining({
+        type: WS_EVENTS.PRESENCE_UPDATE,
+        userId: "bot-greet-err",
+        online: true,
+      }),
+    }))
   })
 
   it("accepts Claude --effort on Default and custom explicit model IDs via adapter_suggestions", async () => {

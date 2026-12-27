@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ServerMember } from "../server/contract.js";
 import {
-  loadPersistedClones, normalizeHandle, parseLastSpokeAt, savePersistedClones,
+  loadPersistedClones, normalizeHandle, parseLastSpokeAt, sanitizeAgentId, savePersistedClones,
   type MsgIndexEntry, type PersistedCloneRecord,
 } from "./jsonl-log.js";
 import { LocalClonesError, type LocalCloneRecord } from "./store.js";
@@ -282,6 +282,28 @@ export function purgeExpiredPersistedClonesFile(stateDir: string, filePath: stri
   }
   if (handles.length > 0) savePersistedClones(stateDir, filePath, kept);
   return { handles, hasRemainingClones: kept.length > 0 };
+}
+
+export function listActiveCloneAgentIds(
+  stateDir: string,
+  agents: ReadonlyMap<string, { clones: ReadonlyMap<string, unknown> }>,
+): string[] {
+  const ids: string[] = [];
+  const loadedSanitized = new Set<string>();
+  for (const [agentId, state] of agents) {
+    loadedSanitized.add(sanitizeAgentId(agentId));
+    if (state.clones.size > 0) ids.push(agentId);
+  }
+  let names: string[];
+  try { names = fs.readdirSync(stateDir); } catch { return ids; }
+  for (const name of names) {
+    if (!name.endsWith(CLONES_FILE_SUFFIX)) continue;
+    const agentId = name.slice(0, -CLONES_FILE_SUFFIX.length);
+    if (!agentId || /^\.+$/.test(agentId) || loadedSanitized.has(agentId)) continue;
+    const records = loadPersistedClones(path.join(stateDir, name));
+    if (records.some((r) => r.deletedAt === undefined)) ids.push(agentId);
+  }
+  return ids;
 }
 
 export function purgeExpiredPersistedClonesOnDisk(

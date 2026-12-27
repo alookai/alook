@@ -424,6 +424,7 @@ export function createDaemonRouter(args: {
     timeZone: () => args.telemetry.dailyTokenUsage.timeZone,
     providerQuotas: args.telemetry.providerQuotaSnapshots,
     runningAgents: args.telemetry.activeAgentIds,
+    runningMainAgents: args.telemetry.activeMainAgentIds,
     resyncActivities: args.telemetry.resyncActivities,
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,

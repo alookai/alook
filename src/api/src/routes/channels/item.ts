@@ -8,6 +8,7 @@ import {
   readCommunityThreadsResource,
 } from "../../services/conversation-entry"
 import { getActorEgress } from "../../services/actor-egress"
+import { pushBotEventToMachine } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastReadStateRevisions,
@@ -436,6 +437,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       ? await queries.communityChannel.getChannelType(db, channel.parentChannelId!)
       : null
     let dmParticipants: string[] | null = null
+    let sidechatDeleteTarget: { botId: string; machineId: string } | null = null
     if (isChildThread && parentType === "dm") {
       const dmPeer = await queries.communityDm.getDMPeer(db, channel.parentChannelId!, actor.userId)
       const isBot = actor.kind === "bot"
@@ -449,6 +451,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
         return c.json({ error: "blocked" }, 403)
       }
       dmParticipants = [ownerId, botId]
+      if (!isBot && ownedBot?.machineId) {
+        sidechatDeleteTarget = { botId, machineId: ownedBot.machineId }
+      }
     } else {
       if (actor.kind === "bot") return c.json({ error: "forbidden: bots cannot delete channels" }, 403)
       if (isChildThread && isForum(parentType)) {
@@ -486,6 +491,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
       await fanOutToUsers(fanoutDeps, audience, event)
     } else if (channel.serverId) {
       await fanOutToServerMembers(fanoutDeps, channel.serverId, event)
+    }
+
+    if (sidechatDeleteTarget) {
+      await pushBotEventToMachine(c.env, sidechatDeleteTarget.machineId, {
+        type: "sidechat:deleted",
+        botId: sidechatDeleteTarget.botId,
+        channelId,
+      })
     }
 
     return new Response(null, { status: 204 })

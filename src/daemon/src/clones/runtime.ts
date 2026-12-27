@@ -552,8 +552,10 @@ export class LocalCloneRuntime {
     agentId: string,
     handleRaw: string,
     mode: "soft_delete" | "hard_delete",
-    preserveOwnerDm = false,
+    options?: { preserveOwnerDm?: boolean; clearOwnerDm?: boolean },
   ): Promise<{ handle: string; deletedAtMs: number }> {
+    const preserveOwnerDm = options?.preserveOwnerDm === true;
+    const clearOwnerDm = options?.clearOwnerDm ?? !preserveOwnerDm;
     const clean = normalizeHandle(handleRaw);
     if (!clean) throw new LocalClonesError(400, "invalid_handle", "clone handle is required");
     const now = Date.now();
@@ -563,15 +565,17 @@ export class LocalCloneRuntime {
     this.clearGcTimer(key);
     const releaseHandle = this.store.reserveHandle(agentId, clean);
     try {
-      const ownerDmChannelIdToDelete = isSoft && !preserveOwnerDm
-        ? this.store.getClone(agentId, clean)?.ownerDmChannelId
-        : undefined;
+      const cloneOwnerDmChannelId = isSoft ? this.store.getClone(agentId, clean)?.ownerDmChannelId : undefined;
+      const ownerDmChannelIdToDelete = !preserveOwnerDm ? cloneOwnerDmChannelId : undefined;
       if (ownerDmChannelIdToDelete) this.store.addPendingOwnerDmDelete(agentId, ownerDmChannelIdToDelete);
+      else if (clearOwnerDm && cloneOwnerDmChannelId) {
+        this.store.removePendingOwnerDmDelete(agentId, cloneOwnerDmChannelId);
+      }
       // Synchronously claim removal in the store BEFORE any `await` so concurrent
       // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
       const existing = isSoft
         ? this.store.softDeleteClone(
-            agentId, clean, now, (evicted) => this.cleanupPurgedAgentClones(agentId, evicted, true), !preserveOwnerDm,
+            agentId, clean, now, (evicted) => this.cleanupPurgedAgentClones(agentId, evicted, true), clearOwnerDm,
           )
         : this.store.deleteClone(agentId, clean);
       this.clearGcTimer(key);
@@ -635,9 +639,9 @@ export class LocalCloneRuntime {
   }
 
   async deleteClone(
-    agentId: string, handleRaw: string, options?: { preserveOwnerDm?: boolean },
+    agentId: string, handleRaw: string, options?: { preserveOwnerDm?: boolean; clearOwnerDm?: boolean },
   ): Promise<{ deleted: true; handle: string; softDeleted: true; expiresAt: string }> {
-    const { handle, deletedAtMs } = await this.removeClone(agentId, handleRaw, "soft_delete", options?.preserveOwnerDm);
+    const { handle, deletedAtMs } = await this.removeClone(agentId, handleRaw, "soft_delete", options);
     return { deleted: true, handle, softDeleted: true, expiresAt: new Date(deletedAtMs + Math.max(0, this.store.softDeleteTtlMs)).toISOString() };
   }
 

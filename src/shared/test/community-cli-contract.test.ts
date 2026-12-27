@@ -480,3 +480,25 @@ describe("HostCommand machine stop contract", () => {
     }
   });
 });
+
+describe("HostCommand sidechat:deleted contract", () => {
+  it("accepts valid sidechat:deleted commands and rejects missing or empty identifiers", () => {
+    expect(HostCommandSchema.parse({
+      type: "sidechat:deleted",
+      botId: "bot_1",
+      channelId: "ch_dm_thread_1",
+    })).toEqual({
+      type: "sidechat:deleted",
+      botId: "bot_1",
+      channelId: "ch_dm_thread_1",
+    });
+    for (const bad of [
+      { type: "sidechat:deleted", botId: "", channelId: "ch_1" },
+      { type: "sidechat:deleted", botId: "bot_1", channelId: "" },
+      { type: "sidechat:deleted", botId: "bot_1" },
+      { type: "sidechat:deleted", channelId: "ch_1" },
+    ]) {
+      expect(HostCommandSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+});
