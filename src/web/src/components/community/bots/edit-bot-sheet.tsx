@@ -37,7 +37,7 @@ import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
 import { randomBotName } from "@/lib/community/bots/bot-random-name"
 import { normalizeRuntimes } from "@/lib/community/bots/machines"
-import { isPresenceOnline, requiresExplicitModel, type ReasoningEffort } from "@alook/shared"
+import { isPresenceOnline, requiresExplicitModel, validateRuntimeModelFormat, type ReasoningEffort } from "@alook/shared"
 
 function draftFromBot(bot: BotSummary): AvatarDraft {
   if (isPhotoAvatarUrl(bot.image)) return { kind: "photo", file: null, previewUrl: bot.image! }
@@ -96,6 +96,7 @@ export function EditBotSheet({
   const [allowRemoteMachines, setAllowRemoteMachines] = useAtom(useCreateAtom(bot?.allowRemoteMachines ?? true))
   const [confirmProviderSwitch, setConfirmProviderSwitch] = useAtom(useCreateAtom(false))
   const [nameError, setNameError] = useAtom(useCreateAtom<string | undefined>(undefined))
+  const [modelError, setModelError] = useAtom(useCreateAtom<string | undefined>(undefined))
   const [avatarDraft, setAvatarDraft] = useAtom(useCreateAtom<AvatarDraft>(((): AvatarDraft =>
     bot ? draftFromBot(bot) : { kind: "procedural", image: serializeBeamSeed("initial") })()))
   const [baseline, setBaseline] = useAtom(useCreateAtom<EditBotBaseline | null>(((): EditBotBaseline | null =>
@@ -124,6 +125,14 @@ export function EditBotSheet({
     }
     return options
   }, [selectedMachine, runtime])
+  const selectedCatalogModelIds = useMemo(
+    () => runtimeOptions.find((option) => option.id === runtime)?.reasoning?.models.map((item) => item.id),
+    [runtimeOptions, runtime],
+  )
+  const modelOrRuntimeChanged = Boolean(bot && (model !== (bot.modelName ?? null) || runtime !== bot.runtime))
+  const liveModelFormatError = modelOrRuntimeChanged
+    ? validateRuntimeModelFormat(runtime, model, selectedCatalogModelIds)
+    : undefined
 
   // Re-sync the form fields from `bot` each time a *new* edit target opens
   // (keyed by id, not by every `bot` reference change — the parent's
@@ -157,8 +166,9 @@ export function EditBotSheet({
       avatarDraft: initialAvatar,
     })
     setNameError(undefined)
+    setModelError(undefined)
     setConfirmProviderSwitch(false)
-  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAllowRemoteMachines, setAvatarDraft, setBaseline, setNameError, setConfirmProviderSwitch])
+  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAllowRemoteMachines, setAvatarDraft, setBaseline, setNameError, setModelError, setConfirmProviderSwitch])
 
   const isSubmitting = update.isPending || uploadBotAvatar.isPending
   const dirty = Boolean(
@@ -195,9 +205,11 @@ export function EditBotSheet({
       setNameError("Name is required")
       return
     }
-    const modelError = validateBotModel(model, runtime)
-    if (modelError) {
-      toast.error(modelError)
+    const nextModelError = modelOrRuntimeChanged
+      ? validateBotModel(model, runtime, selectedCatalogModelIds)
+      : undefined
+    if (nextModelError) {
+      setModelError(nextModelError)
       return
     }
     const modelChanged = model !== (bot.modelName ?? null)
@@ -267,9 +279,11 @@ export function EditBotSheet({
       setNameError("Name is required")
       return
     }
-    const modelError = validateBotModel(model, runtime)
-    if (modelError) {
-      toast.error(modelError)
+    const nextModelError = modelOrRuntimeChanged
+      ? validateBotModel(model, runtime, selectedCatalogModelIds)
+      : undefined
+    if (nextModelError) {
+      setModelError(nextModelError)
       return
     }
     if (runtime !== bot.runtime) {
@@ -306,7 +320,16 @@ export function EditBotSheet({
             <Button variant="outline" onClick={requestClose}>
               Cancel
             </Button>
-            <Button onClick={submit} disabled={isSubmitting || !bot || !dirty || (requiresExplicitModel(runtime) && !model?.trim())}>
+            <Button
+              onClick={submit}
+              disabled={
+                isSubmitting
+                || !bot
+                || !dirty
+                || (requiresExplicitModel(runtime) && !model?.trim())
+                || Boolean(liveModelFormatError)
+              }
+            >
               {update.isPending ? "Saving…" : "Save"}
             </Button>
           </>
@@ -346,9 +369,16 @@ export function EditBotSheet({
                 model={model}
                 daemonVersion={selectedMachine?.daemonVersion}
                 reasoningEffort={reasoningEffort}
-                onRuntimeChange={setRuntime}
-                onModelChange={setModel}
+                onRuntimeChange={(next) => {
+                  setRuntime(next)
+                  setModelError(undefined)
+                }}
+                onModelChange={(next) => {
+                  setModel(next)
+                  setModelError(undefined)
+                }}
                 onReasoningEffortChange={setReasoningEffort}
+                modelError={modelError ?? liveModelFormatError}
                 onOpenMachines={() => handleOpenMachines()}
               />
               <BotRemoteMachinesField

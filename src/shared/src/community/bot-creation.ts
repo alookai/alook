@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { CommunityResourceProfileSchema } from "./profile-resource"
 import { resolveReasoningEffort } from "./bot-reasoning-effort"
-import { requiresExplicitModel } from "./bot-model"
+import { requiresExplicitModel, validateRuntimeModelFormat } from "./bot-model"
 import type { CommunityMachineRuntime } from "../schemas"
 import { CommunityBotCreateRequestSchema } from "../schemas"
 
@@ -71,6 +71,8 @@ export function resolveBotCreationConfiguration(machine: { id: string; status: s
   if (!runtime) throw new BotCreationError("BACKEND_NOT_FOUND", "This AI agent isn't available on that machine.")
   if (runtime.status === "unhealthy") throw new BotCreationError("BACKEND_UNHEALTHY", "This AI agent isn't available on that machine right now.")
   if (requiresExplicitModel(bot.backendId) && !bot.model?.trim()) throw new BotCreationError("MODEL_REQUIRED", "Choose a model before saving")
+  const formatError = validateRuntimeModelFormat(bot.backendId, bot.model, runtime.reasoning?.models.map((item) => item.id))
+  if (formatError) throw new BotCreationError("INVALID_MODEL_FORMAT", formatError)
   const effort = resolveReasoningEffort(runtime, bot.model ?? null, bot.reasoningEffort ?? null)
   if (!effort.supported) throw new BotCreationError("INVALID_REASONING_EFFORT", `Reasoning effort "${bot.reasoningEffort}" isn't supported by this AI agent and model.`, 400, { allowedValues: effort.options.map((option) => option.value) })
   return effort

@@ -6,6 +6,7 @@ import type {
   DesktopOnboardingAgent,
   DesktopOnboardingViewState,
 } from "../../../web/src/lib/community/desktop-onboarding"
+import type { DesktopOnboardingInstallPlatform } from "../../../web/src/lib/community/desktop-onboarding-agents"
 import { EmptyAccountOnboardingShell } from "./empty-account-shell"
 
 const STORY_USER = {
@@ -19,15 +20,17 @@ const STORY_USER = {
 const FOUR_AGENTS: DesktopOnboardingAgent[] = [
   { id: "claude", label: "Claude Code" },
   { id: "codex-app", label: "Codex" },
-  { id: "gemini", label: "Gemini" },
-  { id: "antigravity", label: "Antigravity" },
+  { id: "opencode", label: "OpenCode" },
+  { id: "cursor", label: "Cursor" },
 ]
 
 function DesktopOnboardingShell({
   state,
+  platform,
   themeMode = "light",
 }: {
   state: DesktopOnboardingViewState
+  platform?: DesktopOnboardingInstallPlatform
   themeMode?: "light" | "dark"
 }) {
   const [startingAgentId, setStartingAgentId] = useState<string | null>(
@@ -48,6 +51,7 @@ function DesktopOnboardingShell({
         <DesktopOnboardingDialog
           open
           state={resolvedState}
+          platform={platform}
           onPickAgent={(agent) => setStartingAgentId(agent.id)}
           onRefresh={fn()}
           onRetry={fn()}
@@ -116,6 +120,16 @@ export const Connecting30sSkip: Story = {
 
 export const NoAgents: Story = {
   args: {
+    platform: "macos",
+    state: {
+      kind: "no-agents",
+    },
+  },
+}
+
+export const NoAgentsWindows: Story = {
+  args: {
+    platform: "windows",
     state: {
       kind: "no-agents",
     },

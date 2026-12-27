@@ -12752,6 +12752,12 @@
       "source": "src/storybook/stories/business/bot-model.stories.tsx"
     },
     {
+      "id": "web-business-bot-model--open-code-create-bot",
+      "title": "Web/Business/Bot model",
+      "name": "Open Code Create Bot",
+      "source": "src/storybook/stories/business/bot-model.stories.tsx"
+    },
+    {
       "id": "web-business-bot-privacy--desktop-light-blocked",
       "title": "Web/Business/Bot Privacy",
       "name": "Desktop Light Blocked",
@@ -13169,6 +13175,12 @@
       "id": "web-business-desktop-onboarding--no-agents",
       "title": "Web/Business/Desktop Onboarding",
       "name": "No Agents",
+      "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
+    },
+    {
+      "id": "web-business-desktop-onboarding--no-agents-windows",
+      "title": "Web/Business/Desktop Onboarding",
+      "name": "No Agents Windows",
       "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
     },
     {
@@ -14831,6 +14843,12 @@
       "id": "web-business-web-desktop-download-prompt--web-mobile-welcome",
       "title": "Web/Business/Web Desktop Download Prompt",
       "name": "Web Mobile Welcome",
+      "source": "src/storybook/stories/business/web-desktop-download-prompt.stories.tsx"
+    },
+    {
+      "id": "web-business-web-desktop-download-prompt--mobile-pair-sheet",
+      "title": "Web/Business/Web Desktop Download Prompt",
+      "name": "Mobile Pair Sheet",
       "source": "src/storybook/stories/business/web-desktop-download-prompt.stories.tsx"
     },
     {

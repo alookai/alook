@@ -1,4 +1,4 @@
-import { canonicalCommunityUserImage, communityBotAvatarUrl, CommunityBotActivationRequestSchema, CommunityBotPatchRequestSchema, createLogger, formatHandle, isBotActivityActive, makeRuntimeConfig, requiresExplicitModel, resolveModelConfig, resolveReasoningEffort, WS_EVENTS, type CommunityMachineRuntime } from "@alook/shared"
+import { canonicalCommunityUserImage, communityBotAvatarUrl, CommunityBotActivationRequestSchema, CommunityBotPatchRequestSchema, createLogger, formatHandle, isBotActivityActive, makeRuntimeConfig, requiresExplicitModel, resolveModelConfig, resolveReasoningEffort, validateRuntimeModelFormat, WS_EVENTS, type CommunityMachineRuntime } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -170,6 +170,16 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           { error: "This AI agent isn't available on that machine right now." },
           400,
         )
+      }
+      if (restartChanged) {
+        const formatError = validateRuntimeModelFormat(
+          targetRuntime,
+          storedModel,
+          runtimeDescriptor.reasoning?.models.map((item) => item.id),
+        )
+        if (formatError) {
+          return c.json({ error: formatError }, 400)
+        }
       }
     }
 

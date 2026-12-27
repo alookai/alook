@@ -24,7 +24,15 @@ import {
 } from "@/lib/community/desktop-local-daemon"
 import { DesktopPlatformIcon } from "@/components/home/hero-download-cta"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
-import { ArrowUpRight, HelpCircle } from "@/components/icons/lucide"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { useTransientState } from "@/hooks/use-transient-state"
+import { ArrowUpRight, Check, Copy, HelpCircle, Share } from "@/components/icons/lucide"
+import {
+  canNativeShareDesktopLink,
+  DESKTOP_DOWNLOAD_SHARE_URL,
+  isMobileMachinePairingContext,
+  shareOrCopyDesktopDownloadLink,
+} from "@/lib/community/machines/mobile-pairing"
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -178,7 +186,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const setConfirmDelete = (machine: MachineSummary | null) => setDeleteMachineId(machine?.id ?? null)
   const setConfirmUpdate = (machine: MachineSummary | null) => setUpdateMachineId(machine?.id ?? null)
   const hydratedClient = useHydratedClient()
+  const isMobileViewport = useIsMobile()
   const downloadEnvironment = useDownloadEnvironment()
+  const [shareFeedback, setShareFeedback] = useTransientState<"shared" | "copied">(2500)
   const isPreview = useCommunityPreviewNavigation()
   const controllerMode = getAppMode()
   const versionQuery = useQuery(latestDaemonVersionQueryOptions(controllerMode !== "dev", origin.run))
@@ -453,8 +463,27 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     )
   }
 
-  const isDesktopApp = hydratedClient && isTauri()
+  const isDesktopApp = hydratedClient && isTauri() && isDesktop()
+  const isMobilePairing = isMobileMachinePairingContext({
+    hydrated: hydratedClient,
+    isMobileViewport,
+    downloadPlatform: downloadEnvironment.platform,
+  })
+  const canShareDesktopLink = hydratedClient && canNativeShareDesktopLink()
   const isEmpty = machines.length === 0
+
+  const handleShareDesktopLink = async () => {
+    const outcome = await shareOrCopyDesktopDownloadLink()
+    if (outcome === "shared") {
+      setShareFeedback("shared")
+      toast.success("Desktop link shared")
+    } else if (outcome === "copied") {
+      setShareFeedback("copied")
+      toast.success("Desktop link copied")
+    } else if (outcome === "failed") {
+      toast.error("Couldn't copy link")
+    }
+  }
 
   return (
     <div ref={contentRef} className="flex min-h-0 flex-1 flex-col alook-rounded-inherit">
@@ -547,58 +576,107 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               </div>
               <div className="flex flex-col items-center gap-1.5">
                 <h2 className="text-lg font-medium tracking-tight text-foreground">
-                  No machines yet
+                  {isMobilePairing ? "Connect a computer" : "No machines yet"}
                 </h2>
                 <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                  Connect a computer to run local coding agents and keep your bots online.
+                  {isMobilePairing
+                    ? "Bots run on your computer. Use your phone to chat and stay in control on the go."
+                    : "Connect a computer to run local coding agents and keep your bots online."}
                 </p>
               </div>
-              <div
-                data-slot="empty-state-action"
-                data-onboarding-target="connect-machine"
-                className="mt-1 flex flex-wrap items-center justify-center gap-3"
-              >
-                <Button
-                  data-testid={tid.machinePairOpen}
-                  className="h-11 px-4 sm:h-9"
-                  onClick={openPair}
-                  disabled={capacityPending}
+              {isMobilePairing ? (
+                <div
+                  data-slot="empty-state-action"
+                  data-onboarding-target="connect-machine"
+                  className="mt-1 flex w-full max-w-xs flex-col items-stretch gap-2.5"
                 >
-                  Connect a machine
-                </Button>
-                {!isDesktopApp ? (
                   <Button
-                    variant="outline"
-                    nativeButton={false}
-                    data-testid={tid.machineEmptyDownloadDesktop}
+                    type="button"
+                    data-testid={tid.machineMobileShareLink}
                     className="h-11 px-4 sm:h-9"
-                    render={
-                      <a
-                        href="/download"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(event) => {
-                          trackDesktopDownloadClicked({ surface: "machines_empty", platform: "unknown", delivery: "download_page" })
-                          void handleMessageExternalLinkClick(event, event.currentTarget.href)
-                        }}
-                      />
-                    }
+                    onClick={() => { void handleShareDesktopLink() }}
                   >
-                    <DesktopPlatformIcon
-                      platform={
-                        downloadEnvironment.platform === "macos"
-                        || downloadEnvironment.platform === "windows"
-                        || downloadEnvironment.platform === "linux"
-                          ? downloadEnvironment.platform
-                          : "unknown"
-                      }
-                      className="size-4"
-                    />
-                    Download Desktop app
-                    <ArrowUpRight aria-hidden="true" className="size-4" />
+                    {shareFeedback ? (
+                      <Check aria-hidden="true" className="size-4" />
+                    ) : canShareDesktopLink ? (
+                      <Share aria-hidden="true" className="size-4" />
+                    ) : (
+                      <Copy aria-hidden="true" className="size-4" />
+                    )}
+                    <span>
+                      {shareFeedback === "shared"
+                        ? "Link shared"
+                        : shareFeedback === "copied"
+                          ? "Link copied"
+                          : canShareDesktopLink
+                            ? "Send link to computer"
+                            : "Copy desktop link"}
+                    </span>
                   </Button>
-                ) : null}
-              </div>
+                  <p role={shareFeedback ? "status" : undefined} className="font-mono text-xs text-muted-foreground">
+                    {shareFeedback
+                      ? `Open ${DESKTOP_DOWNLOAD_SHARE_URL.replace(/^https?:\/\//, "")} on your computer`
+                      : DESKTOP_DOWNLOAD_SHARE_URL.replace(/^https?:\/\//, "")}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid={tid.machinePairOpen}
+                    className="h-11 px-4 sm:h-9"
+                    onClick={openPair}
+                    disabled={capacityPending}
+                  >
+                    I have a computer nearby
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  data-slot="empty-state-action"
+                  data-onboarding-target="connect-machine"
+                  className="mt-1 flex flex-wrap items-center justify-center gap-3"
+                >
+                  <Button
+                    data-testid={tid.machinePairOpen}
+                    className="h-11 px-4 sm:h-9"
+                    onClick={openPair}
+                    disabled={capacityPending}
+                  >
+                    Connect a machine
+                  </Button>
+                  {!isDesktopApp ? (
+                    <Button
+                      variant="outline"
+                      nativeButton={false}
+                      data-testid={tid.machineEmptyDownloadDesktop}
+                      className="h-11 px-4 sm:h-9"
+                      render={
+                        <a
+                          href="/download"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(event) => {
+                            trackDesktopDownloadClicked({ surface: "machines_empty", platform: "unknown", delivery: "download_page" })
+                            void handleMessageExternalLinkClick(event, event.currentTarget.href)
+                          }}
+                        />
+                      }
+                    >
+                      <DesktopPlatformIcon
+                        platform={
+                          downloadEnvironment.platform === "macos"
+                          || downloadEnvironment.platform === "windows"
+                          || downloadEnvironment.platform === "linux"
+                            ? downloadEnvironment.platform
+                            : "unknown"
+                        }
+                        className="size-4"
+                      />
+                      Download Desktop app
+                      <ArrowUpRight aria-hidden="true" className="size-4" />
+                    </Button>
+                  ) : null}
+                </div>
+              )}
             </div>
           ) : null}
         </div>

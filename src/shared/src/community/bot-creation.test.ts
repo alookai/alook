@@ -22,4 +22,18 @@ describe("new backend creation configuration", () => {
   it.each(["qoder", "copilot", "codex-app", "codex-cli"])("keeps %s native defaults", (backendId) => {
     expect(resolveBotCreationConfiguration(machine, { id: backendId, status: "healthy" }, { backendId }).supported).toBe(true)
   })
+  it("validates OpenCode custom provider/model format while allowing catalog entries", () => {
+    const runtime = {
+      id: "opencode",
+      status: "healthy" as const,
+      reasoning: {
+        updateMode: "live_next_turn" as const,
+        models: [{ id: "legacy-catalog-model", supportedReasoningEfforts: [] }],
+      },
+    }
+    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "claude-sonnet-4-5" })).toThrow("provider/model")
+    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "provider//" })).toThrow("provider/model")
+    expect(resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "anthropic/claude-sonnet-4-5" }).supported).toBe(true)
+    expect(resolveBotCreationConfiguration(machine, runtime, { backendId: "opencode", model: "legacy-catalog-model" }).supported).toBe(true)
+  })
 })

@@ -120,6 +120,12 @@ describe("BotRuntimeFields", () => {
     expect(onReasoningEffortChange).toHaveBeenCalledWith(null)
   })
 
+  it("renders supported agents without Gemini when no runtimes are available", () => {
+    const { renderer } = renderFields({ options: [], runtime: "" })
+    expect(renderer.getByText(/Install Claude Code, Codex, OpenCode, or Cursor/i)).toBeInTheDocument()
+    expect(renderer.queryByText(/Gemini/i)).toBeNull()
+  })
+
   it("forwards only the selected daemon version to reasoning effort", () => {
     renderFields({ daemonVersion: "0.1.24" })
     expect(screen.getByTestId("reasoning-effort-field"))

@@ -2,11 +2,14 @@
 
 import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
-import { Loader2, RefreshCw } from "@/components/icons/lucide"
+import { toast } from "sonner"
+import { ArrowUpRight, Check, ChevronDown, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { ProviderLogo } from "@/components/brand/provider-logo"
+import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Dialog,
   DialogContent,
@@ -26,7 +29,10 @@ import {
   DESKTOP_ONBOARDING_DIALOG_MARKER,
   useDesktopOnboarding,
 } from "@/hooks/community/use-desktop-onboarding"
+import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useTransientState } from "@/hooks/use-transient-state"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import {
   isDesktopOnboardingCompleted,
@@ -35,6 +41,12 @@ import {
   type DesktopOnboardingConnectStage,
   type DesktopOnboardingViewState,
 } from "@/lib/community/desktop-onboarding"
+import {
+  DESKTOP_AGENT_INSTALL_GUIDES,
+  getDesktopAgentInstallCommand,
+  resolveDesktopInstallPlatform,
+  type DesktopOnboardingInstallPlatform,
+} from "@/lib/community/desktop-onboarding-agents"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
@@ -64,6 +76,7 @@ function DesktopOnboardingEmblem() {
 export function DesktopOnboardingDialog({
   open,
   state,
+  platform,
   onPickAgent,
   onRefresh,
   onRetry,
@@ -72,6 +85,7 @@ export function DesktopOnboardingDialog({
 }: {
   open: boolean
   state: DesktopOnboardingViewState
+  platform?: DesktopOnboardingInstallPlatform
   onPickAgent?: (agent: DesktopOnboardingAgent) => void
   onRefresh?: () => void
   onRetry?: () => void
@@ -80,6 +94,11 @@ export function DesktopOnboardingDialog({
 }) {
   const id = useId()
   const isConnecting = state.kind === "connecting"
+  const isNoAgents = state.kind === "no-agents"
+  const downloadEnvironment = useDownloadEnvironment(undefined, open && isNoAgents && !platform)
+  const installPlatform = platform ?? resolveDesktopInstallPlatform(downloadEnvironment.platform)
+  const [copiedAgentId, setCopiedAgentId] = useTransientState<string>(2000, open)
+  const [troubleshootOpen, setTroubleshootOpen] = useState(false)
   const connectStage: DesktopOnboardingConnectStage = isConnecting
     ? (state.stage ?? "initial")
     : "initial"
@@ -89,9 +108,21 @@ export function DesktopOnboardingDialog({
   const connectProgressPercent = Math.round(connectProgress * 100)
   const connectReassurance = CONNECT_STAGE_COPY[connectStage]
   const isSkipReady = isConnecting && connectStage === "skip-ready"
-  const dismissible = state.kind === "no-agents" || state.kind === "error" || isSkipReady
+  const dismissible = isNoAgents || state.kind === "error" || isSkipReady
   const isPicking = state.kind === "pick-agent"
   const isStarting = isPicking && Boolean(state.startingAgentId)
+
+  const handleCopyInstallCommand = async (agentId: string, command: string) => {
+    try {
+      await copyTextToClipboard(command)
+      setCopiedAgentId(agentId)
+      toast.success("Install command copied")
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        toast.error("Copy failed")
+      }
+    }
+  }
 
   return (
     <Dialog
@@ -118,7 +149,9 @@ export function DesktopOnboardingDialog({
             ? "gap-0 sm:max-w-88"
             : isPicking
               ? "gap-5 p-6 sm:max-w-115"
-              : "gap-5 p-6 sm:max-w-100",
+              : isNoAgents
+                ? "flex max-h-[calc(var(--app-overlay-safe-height)-2rem)] flex-col gap-4 overflow-hidden p-6 sm:max-w-xl"
+                : "gap-5 p-6 sm:max-w-100",
         )}
       >
         {state.kind === "connecting" ? (
@@ -280,17 +313,119 @@ export function DesktopOnboardingDialog({
           </>
         ) : state.kind === "no-agents" ? (
           <>
-            <div className="flex flex-col items-center gap-4">
-              <DesktopOnboardingEmblem />
-              <DialogHeader className="items-center gap-1.5 text-center">
-                <DialogTitle>No AI agent installed yet</DialogTitle>
-                <DialogDescription className="max-w-[32ch] text-balance leading-relaxed">
-                  Install Claude Code, Codex, or Gemini on this computer, then refresh.
-                </DialogDescription>
-              </DialogHeader>
-            </div>
+            <DialogHeader className="shrink-0 gap-1.5 text-left">
+              <DialogTitle className="text-xl leading-tight font-semibold tracking-tight">
+                Install an AI agent
+              </DialogTitle>
+              <DialogDescription className="leading-relaxed">
+                Install a supported CLI in Terminal, sign in once inside the CLI, then refresh.
+              </DialogDescription>
+            </DialogHeader>
 
-            <div className="flex flex-col items-center gap-2">
+            <ScrollArea
+              className="flex min-h-0 flex-1 flex-col"
+              viewportClassName="min-h-0 flex-1"
+              contentClassName="flex flex-col gap-2.5 pr-1"
+            >
+              {DESKTOP_AGENT_INSTALL_GUIDES.map((guide) => {
+                const command = getDesktopAgentInstallCommand(guide, installPlatform)
+                const copied = copiedAgentId === guide.id
+                return (
+                  <div
+                    key={guide.id}
+                    data-testid={tid.desktopOnboardingInstallCard(guide.id)}
+                    className="flex flex-col gap-2 rounded-xl border border-border/70 bg-muted/25 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className="grid size-7 shrink-0 place-items-center rounded-md border border-border/60 bg-background text-foreground"
+                        >
+                          <ProviderLogo provider={guide.id} className="size-4" />
+                        </span>
+                        <div className="flex min-w-0 flex-col">
+                          <span className="truncate text-sm font-medium leading-snug text-foreground">
+                            {guide.name}
+                          </span>
+                          <span className="truncate text-xs leading-snug text-muted-foreground">
+                            {guide.summary}
+                          </span>
+                        </div>
+                      </div>
+                      <a
+                        href={guide.docsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(event) => {
+                          void handleMessageExternalLinkClick(event, event.currentTarget.href)
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span>Docs</span>
+                        <ArrowUpRight aria-hidden="true" className="size-3.5" />
+                      </a>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border/60 bg-background/85 py-1 pr-1 pl-2.5 font-mono text-xs">
+                      <code title={command} className="min-w-0 flex-1 truncate text-foreground">
+                        {command}
+                      </code>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-testid={tid.desktopOnboardingInstallCopy(guide.id)}
+                        onClick={() => { void handleCopyInstallCommand(guide.id, command) }}
+                        className="h-7 shrink-0 gap-1 px-2 font-sans text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        {copied ? (
+                          <Check aria-hidden="true" className="size-3.5 text-primary" />
+                        ) : (
+                          <Copy aria-hidden="true" className="size-3.5" />
+                        )}
+                        <span>{copied ? "Copied" : "Copy"}</span>
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+
+              <div className="flex flex-col gap-1.5 pt-0.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid={tid.desktopOnboardingTroubleshoot}
+                  aria-expanded={troubleshootOpen}
+                  onClick={() => setTroubleshootOpen((prev) => !prev)}
+                  className="-ml-2 h-8 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                      troubleshootOpen ? "rotate-0" : "-rotate-90",
+                    )}
+                  />
+                  <span>Already installed?</span>
+                </Button>
+                {troubleshootOpen ? (
+                  <ul className="list-disc space-y-1 rounded-lg border border-border/60 bg-muted/20 py-2.5 pr-3 pl-7 text-xs leading-relaxed text-muted-foreground">
+                    <li>
+                      Make sure the CLI is on your <code className="font-mono text-foreground">PATH</code> by running a version check in a new Terminal window.
+                    </li>
+                    <li>
+                      Sign in once inside the CLI in Terminal before starting your first chat.
+                    </li>
+                    <li>
+                      If you installed the agent after opening Alook, restart Alook so it can pick up your updated <code className="font-mono text-foreground">PATH</code>, then click Refresh.
+                    </li>
+                  </ul>
+                ) : null}
+              </div>
+            </ScrollArea>
+
+            <div className="flex shrink-0 flex-col items-center gap-2 pt-1">
               <Button
                 type="button"
                 size="lg"
@@ -306,7 +441,7 @@ export function DesktopOnboardingDialog({
                     state.refreshing && "animate-spin motion-reduce:animate-none",
                   )}
                 />
-                {state.refreshing ? "Refreshing…" : "Refresh"}
+                <span>{state.refreshing ? "Refreshing…" : "Refresh"}</span>
               </Button>
               <Button
                 type="button"
