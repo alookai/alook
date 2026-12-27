@@ -263,6 +263,9 @@ interface ContractHarness {
   releaseDeferredOpen: () => void;
   releaseDeferredStop: () => void;
   releaseDeferredSendReject: () => void;
+  waitDeferredOpenEntered: () => Promise<void>;
+  waitDeferredStopEntered: () => Promise<void>;
+  waitDeferredSendRejectEntered: () => Promise<void>;
   wake: (channel: string, latestSeq: number, launchId: string, forBotId?: string, extra?: { sessionId?: string; config?: Record<string, unknown> }) => void;
   sendViaProxy: (body: Record<string, unknown>, forBotId?: string) => Promise<{ status: number; json: Record<string, unknown> }>;
   pullViaProxy: (body: Record<string, unknown>, forBotId?: string) => Promise<{ status: number; json: Record<string, unknown> }>;
@@ -318,10 +321,22 @@ function makeTurnBoundaryRejection(message: string) {
   };
 }
 
-function createDeferredGate(enabled?: boolean): { gate: Promise<void> | null; release: () => void } {
+function createDeferredGate(enabled?: boolean): {
+  gate: Promise<void> | null;
+  entered: Promise<void>;
+  enter: () => void;
+  release: () => void;
+} {
+  let enterFn: (() => void) | null = null;
   let releaseFn: (() => void) | null = null;
+  const entered = enabled ? new Promise<void>((resolve) => { enterFn = resolve; }) : Promise.resolve();
   const gate = enabled ? new Promise<void>((resolve) => { releaseFn = resolve; }) : null;
-  return { gate, release: () => { releaseFn?.(); } };
+  return {
+    gate,
+    entered,
+    enter: () => { enterFn?.(); },
+    release: () => { releaseFn?.(); },
+  };
 }
 
 async function createContractHarness(opts: HarnessOptions = {}): Promise<ContractHarness> {
@@ -372,7 +387,10 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
     sessionFactory: async ({ ctx, prepareDeliveryBatch }) => {
       openAttempts += 1;
       if (opts.failOpenOnce && openAttempts === 1) throw new Error("transient open failure");
-      if (openDeferred.gate && openAttempts === 1) await openDeferred.gate;
+      if (openDeferred.gate && openAttempts === 1) {
+        openDeferred.enter();
+        await openDeferred.gate;
+      }
       if (ctx.credentialProxy) {
         const reg = ctx.credentialProxy.broker.mint(
           ctx.agentId,
@@ -595,6 +613,7 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         send: async (msg: Parameters<TestSession["send"]>[0]) => {
           const sendIdx = globalSendCount++;
           if (sendRejectDeferred.gate && sendIdx === 0) {
+            sendRejectDeferred.enter();
             await sendRejectDeferred.gate;
             return makeTurnBoundaryRejection("turn completed before acceptance") as never;
           }
@@ -629,7 +648,10 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
         stop: async () => {
           if (sessionState !== "closed") {
             sessionState = "stopping";
-            if (stopDeferred.gate && ++stopAttempts === 1) await stopDeferred.gate;
+            if (stopDeferred.gate && ++stopAttempts === 1) {
+              stopDeferred.enter();
+              await stopDeferred.gate;
+            }
             turnActive = false;
             sessionState = "closed";
             for (const q of queuedSteers.splice(0, queuedSteers.length)) {
@@ -683,6 +705,9 @@ async function createContractHarness(opts: HarnessOptions = {}): Promise<Contrac
     releaseDeferredOpen: openDeferred.release,
     releaseDeferredStop: stopDeferred.release,
     releaseDeferredSendReject: sendRejectDeferred.release,
+    waitDeferredOpenEntered: () => openDeferred.entered,
+    waitDeferredStopEntered: () => stopDeferred.entered,
+    waitDeferredSendRejectEntered: () => sendRejectDeferred.entered,
     wake: (channel, latestSeq, launchId, forBotId = botId, extra) => {
       socket.emit("message", JSON.stringify({
         type: "agent:wake",
@@ -1311,7 +1336,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     // Trigger pre-attach `starting` spawn, queue a second unread wake in agent.inbox, then send agent:stop!
     pushAndWake(h, "/Alook#5620/ch-pre", "ch_pre", 1, "pre-1", "l_pre1");
-    await delay(30);
+    await h.waitDeferredOpenEntered();
 
     pushAndWake(h, "/Alook#5620/ch-pre", "ch_pre", 2, "pre-2", "l_pre2");
     await delay(20);
@@ -1337,7 +1362,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     // Start async stop (session stays in "stopping" state until releaseDeferredStop).
     emitWs(h, { type: "agent:stop", agentId: h.botId });
-    await delay(30);
+    await h.waitDeferredStopEntered();
 
     // A new post-stop wake arrives during the stop grace window (queued into agent.inbox because canSend is false!).
     pushAndWake(h, "/Alook#5620/ch-b", "ch_b", 5, "during-stop-grace", "l_post_stop");
@@ -1389,7 +1414,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
         { agentId: bot2, launchId: "l_r2", config: DEFAULT_CFG },
       ],
     });
-    await delay(40);
+    await h.waitDeferredStopEntered();
 
     // Wake arrives for Bot2 BEFORE Bot1 finishes stopping -> delivered to Bot2's OLD pre-reset session!
     pushAndWake(h, "/Alook#5620/ch-leak", "ch_leak", 9, "pre-reset-leak", "l_b2_leak", bot2);
@@ -1481,7 +1506,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     // Submit mid-turn steer (held pending in pendingAdmissions until releaseDeferredSendReject).
     pushAndWake(h, "/Alook#5620/ch-race", "ch_race", 10, "race-after-turn-end", "l_race10");
-    await delay(40);
+    await h.waitDeferredSendRejectEntered();
 
     // Turn 1 completes FIRST while l_race10 is still in pendingAdmissions (activity stays "running").
     await h.sessions[0]!.completeTurn();
@@ -1519,7 +1544,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     // Start pre-attach S1 (held in sessionFactory).
     pushAndWake(h, "/Alook#5620/ch-pr", "ch_pr", 1, "pre-attach-1", "l_pr1");
-    await delay(30);
+    await h.waitDeferredOpenEntered();
 
     // Send agent:reset BEFORE S1 attaches -> MUST NOT wedge in starting/resetting!
     emitWs(h, { type: "agent:reset", agentId: h.botId, launchId: "l_pre_reset", config: DEFAULT_CFG });
@@ -1600,7 +1625,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     // New unread wake arrives on warm-idle session; send() is held before turn_started (publishedAgentActivity stays "idle").
     pushAndWake(h, "/Alook#5620/ch-wi", "ch_wi", 2, "wi-after-rename", "l_wi2");
-    await delay(30);
+    await h.waitDeferredSendRejectEntered();
 
     // bot:updated rename invalidates with preservePending=true and stops warm-idle S1!
     emitWs(h, { type: "bot:updated", botId: h.botId, name: "WarmRenamedBot", discriminator: "0001" });
@@ -1765,7 +1790,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
 
     // Mid-turn bot:updated rename while stop is deferred!
     emitWs(h, { type: "bot:updated", botId: h.botId, name: "RenamedBot", discriminator: "0001" });
-    await delay(40);
+    await h.waitDeferredStopEntered();
     expect(h.sessions).toHaveLength(1);
 
     // Release deferred stop -> S1 exits -> S2 spawns and delivers the unacked message!
@@ -1797,7 +1822,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     const h = await openHarness({ deferFirstOpen: true, failStartRetryableOnce: true });
 
     pushAndWake(h, "/Alook#5620/ch-pe", "ch_pe", 1, "first-pre-est", "l_pe1");
-    await delay(30);
+    await h.waitDeferredOpenEntered();
 
     // Concurrent W2 arrives while S1 is opening (before S1's start rejects!) -> suppressed & server-acked!
     pushAndWake(h, "/Alook#5620/ch-pe", "ch_pe", 2, "second-concurrent-w2", "l_pe2");
@@ -1843,7 +1868,7 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     pushAndWake(h, "/Alook#5620/ch-pa", "ch_pa", 1, "pa-w1", "l_pa1");
     await vi.waitFor(() => expect(h.sessions).toHaveLength(1), { timeout: 3000 });
     // Wait for S1 start() to reject and clear l_pa1 while S1's session.stop() is deferred!
-    await delay(40);
+    await h.waitDeferredStopEntered();
 
     // W2 arrives while S1 is still stopping -> enters inFlightLaunchId = "l_pa2" (dirty === false)!
     pushAndWake(h, "/Alook#5620/ch-pa", "ch_pa", 2, "pa-w2-during-stop", "l_pa2");

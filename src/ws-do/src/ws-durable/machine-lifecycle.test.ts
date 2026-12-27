@@ -676,7 +676,12 @@ describe("WebSocketDurableObject", () => {
 
       let dbStatus: "online" | "offline" = "offline"
       let resolveReady!: (value: unknown) => void
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => new Promise((resolve) => { resolveReady = resolve }))
+      let readyEntered!: () => void
+      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
+      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
+        readyEntered()
+        return new Promise((resolve) => { resolveReady = resolve })
+      })
       mockMarkMachineOffline.mockImplementation(async () => {
         if (dbStatus !== "online") return null
         dbStatus = "offline"
@@ -684,7 +689,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await Promise.resolve()
+      await readyStarted
 
       // Socket closes before D1 ready commits: close sees offline (stale_epoch)
       // and deletes both IDENTITY_KEY and HANDLE_KEY.
@@ -717,7 +722,12 @@ describe("WebSocketDurableObject", () => {
       const { durable, store, storage, ws, setLiveSockets } = setupReadyRace("epoch-transient")
 
       let resolveReady!: (value: unknown) => void
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => new Promise((resolve) => { resolveReady = resolve }))
+      let readyEntered!: () => void
+      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
+      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
+        readyEntered()
+        return new Promise((resolve) => { resolveReady = resolve })
+      })
       // First close sees offline (stale_epoch), recovery close throws transiently, alarm expire succeeds.
       mockMarkMachineOffline
         .mockResolvedValueOnce(null)
@@ -725,7 +735,7 @@ describe("WebSocketDurableObject", () => {
         .mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: new Date(startMs + 120_000).toISOString() }))
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await Promise.resolve()
+      await readyStarted
 
       setLiveSockets([])
       await durable.webSocketClose(ws as any, 1006, "network drop", false)
@@ -758,12 +768,17 @@ describe("WebSocketDurableObject", () => {
       await storage.setAlarm(Date.now() + 60_000)
 
       let resolveReady!: (value: unknown) => void
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => new Promise((resolve) => { resolveReady = resolve }))
+      let readyEntered!: () => void
+      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
+      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
+        readyEntered()
+        return new Promise((resolve) => { resolveReady = resolve })
+      })
       // Both close and recovery get stale_epoch (credential rotated to a newer DO).
       mockMarkMachineOffline.mockResolvedValue(null)
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await Promise.resolve()
+      await readyStarted
 
       setLiveSockets([])
       await durable.webSocketClose(ws as any, 1001, "rotated", true)
@@ -814,11 +829,16 @@ describe("WebSocketDurableObject", () => {
       const newWs = createMachineSocket()
 
       let resolveReady!: (value: unknown) => void
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => new Promise((resolve) => { resolveReady = resolve }))
+      let readyEntered!: () => void
+      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
+      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
+        readyEntered()
+        return new Promise((resolve) => { resolveReady = resolve })
+      })
       mockMarkMachineOffline.mockResolvedValueOnce(null)
 
       const readyPromise = sendWsJson(durable, oldWs, readyPayload)
-      await Promise.resolve()
+      await readyStarted
 
       // Old socket closes and wipes local keys, then same-credential replacement reconnects.
       setLiveSockets([])

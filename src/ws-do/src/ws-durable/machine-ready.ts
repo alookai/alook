@@ -20,7 +20,7 @@ import {
   dayKeyInTimeZone,
   WS_EVENTS,
 } from "@alook/shared"
-import { createDb, queries, withD1Retry } from "@alook/shared/db"
+import { createDb, isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { normalizeAnalyticsPlatform } from "@alook/shared/analytics"
 import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
 import {
@@ -125,10 +125,16 @@ async function summaryWithOverlay(
 /**
  * Only strict flat ready frames reach persistence. A missing machine row
  * stops before reconciliation, handle refresh, notification, or alarm work.
- * Every write-side failure is classified and swallowed so the live socket
- * remains available for the next heartbeat.
+ * Write failures are classified and logged; an initial ready that exhausts
+ * transient D1 retries closes with 1011 so the daemon reconnects and replays
+ * ready instead of stranding the machine offline.
  */
 const HostReadyBaseSchema = HostReadyMessageSchema.omit({ providerQuotas: true }).loose()
+const MACHINE_READY_D1_RETRY_OPTS = {
+  route: "ws-do:machine-ready",
+  attempts: 5,
+  baseDelayMs: 200,
+} as const
 
 export async function handleReadyFrame(
   context: WsDurableContext,
@@ -154,15 +160,19 @@ export async function handleReadyFrame(
   const controlHeartbeat = ready.capabilities.includes(CONTROL_HEARTBEAT_CAPABILITY)
   const state = ws.deserializeAttachment() as import("./internal").ConnectionState
   const isSteadyStateReady = state?.type === "community-machine" && state.controlHeartbeat === true
-  if (
-    state?.type === "community-machine" &&
-    state.authenticated &&
-    state.userId === identity.userId &&
-    state.machineId === identity.machineId
-  ) {
+  const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
+    const current = ws.deserializeAttachment() as import("./internal").ConnectionState
+    if (
+      current?.type !== "community-machine" ||
+      !current.authenticated ||
+      current.userId !== identity.userId ||
+      current.machineId !== identity.machineId
+    ) {
+      return
+    }
     ws.serializeAttachment({
-      ...state,
-      controlHeartbeat,
+      ...current,
+      controlHeartbeat: heartbeatEnabled,
       pii: ready.capabilities.includes(PII_CAPABILITY),
       accounts: ready.capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY),
       accountsReactive: ready.capabilities.includes(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY),
@@ -173,13 +183,14 @@ export async function handleReadyFrame(
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
       remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
-      ...(controlHeartbeat ? { lastHeartbeatAckAt: Date.now() } : {}),
+      ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
       ...(ready.daemonVersion ? { daemonVersion: ready.daemonVersion } : {}),
     })
   }
   if (!controlHeartbeat) {
+    writeSocketAttachment(false)
     try {
       ws.send(JSON.stringify({
         type: "error",
@@ -190,6 +201,19 @@ export async function handleReadyFrame(
     try { ws.close(1008, "Daemon upgrade required") } catch { }
     return true
   }
+  const sync = context.machineRuntimeSync
+  const isSuperseded = (): boolean =>
+    Boolean(sync && readySeq > 0 && (sync.latestOfflineSeq > readySeq || sync.latestReadySeq > readySeq))
+  const abortIfOfflineSuperseded = async (): Promise<boolean> => {
+    if (!sync || readySeq <= 0 || sync.latestOfflineSeq <= readySeq) return false
+    if (!(await isReadyEpochStillLive(context, identity))) {
+      await recoverClosedReady(context, identity)
+    } else {
+      await scheduleHeartbeatAlarm(context)
+    }
+    return true
+  }
+  if (isSuperseded()) return true
   try {
     const hostname = ready.hostname ?? ""
     const platform = ready.platform ?? ""
@@ -214,23 +238,30 @@ export async function handleReadyFrame(
 
     const db = createDb(context.env.DB)
     const result = await withD1Retry(
-      () => queries.communityMachineSession.transitionMachineSessionEpoch(db, {
-        type: "ready",
-        epoch: identity,
-        metadata: {
-          hostname,
-          platform,
-          arch,
-          daemonVersion,
-          osRelease,
-          timeZone,
-          ...(deviceFingerprint ? { deviceFingerprint } : {}),
-          ...(serializedMetadata ? { metadata: serializedMetadata } : {}),
-          availableRuntimes,
-        },
-      }),
-      { route: "ws-do:machine-ready" },
+      async () => {
+        if (isSuperseded()) return { type: "superseded" as const }
+        return queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+          type: "ready",
+          epoch: identity,
+          metadata: {
+            hostname,
+            platform,
+            arch,
+            daemonVersion,
+            osRelease,
+            timeZone,
+            ...(deviceFingerprint ? { deviceFingerprint } : {}),
+            ...(serializedMetadata ? { metadata: serializedMetadata } : {}),
+            availableRuntimes,
+          },
+        })
+      },
+      MACHINE_READY_D1_RETRY_OPTS,
     )
+    if (result.type === "superseded") {
+      await abortIfOfflineSuperseded()
+      return true
+    }
     if (result.type === "stale_epoch") {
       context.log.warn("community machine epoch rejected on ready", { machineId: identity.machineId })
       try {
@@ -242,10 +273,20 @@ export async function handleReadyFrame(
       }
       return true
     }
+    if (isSuperseded()) {
+      if (result.priorStatus !== "online" && sync) {
+        sync.pendingOnlinePresenceBroadcast = true
+      }
+      if (!(await abortIfOfflineSuperseded()) && !(await isReadyEpochStillLive(context, identity))) {
+        await recoverClosedReady(context, identity)
+      }
+      return true
+    }
     if (!(await isReadyEpochStillLive(context, identity))) {
       await recoverClosedReady(context, identity)
       return true
     }
+    writeSocketAttachment(true)
     const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
     if (timeZone) {
       context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZone)
@@ -292,16 +333,6 @@ export async function handleReadyFrame(
       }
     }
 
-    const sync = context.machineRuntimeSync
-    const abortIfOfflineSuperseded = async (): Promise<boolean> => {
-      if (!sync || readySeq <= 0 || sync.latestOfflineSeq <= readySeq) return false
-      if (!(await isReadyEpochStillLive(context, identity))) {
-        await recoverClosedReady(context, identity)
-      } else {
-        await scheduleHeartbeatAlarm(context)
-      }
-      return true
-    }
     if (await abortIfOfflineSuperseded()) return true
     const supersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
     const supersededActivityBotIds = new Set<string>()
@@ -399,14 +430,20 @@ export async function handleReadyFrame(
 
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])
     const nextCanonical = canonicalRuntimes(availableRuntimes)
+    const becameOnline = priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
+    const shouldBroadcastPresence =
+      becameOnline || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion
     // Runtime status/lastError drift is machine metadata drift and must reach
     // open clients even when the runtime set and versions are unchanged.
-    if (priorStatus !== "online" || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion) {
+    if (shouldBroadcastPresence) {
       await publishMachinePresence(context, identity.userId, {
         type: WS_EVENTS.MACHINE_UPDATED,
         machine: summary,
-      }, priorStatus !== "online", boundBots)
-      if (priorStatus !== "online") {
+      }, becameOnline, boundBots)
+      if (sync?.pendingOnlinePresenceBroadcast) {
+        sync.pendingOnlinePresenceBroadcast = false
+      }
+      if (becameOnline) {
         const latestState = ws.deserializeAttachment() as import("./internal").ConnectionState
         if (
           latestState?.type === "community-machine" &&
@@ -431,6 +468,9 @@ export async function handleReadyFrame(
       machineId: identity.machineId,
       err: err instanceof Error ? err : new Error(String(err)),
     })
+    if (!isSteadyStateReady && !isSuperseded() && isTransientD1Error(err)) {
+      try { ws.close(1011, "Temporary persistence error") } catch { }
+    }
   }
   return true
 }

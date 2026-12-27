@@ -188,7 +188,10 @@ export async function clearLocalMachineLifecycle(
   if (options?.clearCaches) {
     context.quotaPersistenceCache?.clear()
     context.telemetryCache?.clear()
-    context.machineRuntimeSync?.latestActivitySeqByBotId.clear()
+    if (context.machineRuntimeSync) {
+      context.machineRuntimeSync.latestActivitySeqByBotId.clear()
+      context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
+    }
   }
 }
 
@@ -203,6 +206,7 @@ export async function markIdentityOffline(
     && !hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)
   ) {
     context.machineRuntimeSync.latestOfflineSeq = ++context.machineRuntimeSync.ingressSeq
+    context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
   }
   const db = createDb(context.env.DB)
   const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {

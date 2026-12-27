@@ -70,6 +70,7 @@ export interface MachineRuntimeSyncState {
   ingressSeq: number
   latestReadySeq: number
   latestOfflineSeq: number
+  pendingOnlinePresenceBroadcast: boolean
   latestActivitySeqByBotId: Map<string, number>
   frameQueue: Promise<void>
   rpcQueue: Promise<void>
@@ -80,6 +81,7 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     ingressSeq: 0,
     latestReadySeq: 0,
     latestOfflineSeq: 0,
+    pendingOnlinePresenceBroadcast: false,
     latestActivitySeqByBotId: new Map(),
     frameQueue: Promise.resolve(),
     rpcQueue: Promise.resolve(),
