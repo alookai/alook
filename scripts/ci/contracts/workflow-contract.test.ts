@@ -6,6 +6,7 @@ import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
+import { WEB_TYPECHECK_SHARDS } from "../runners/run-web-typecheck.mjs"
 import {
   ALL_LANGUAGES,
   ALL_LANGUAGES_JSON,
@@ -798,7 +799,8 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "static-checks-web-typecheck",
+      "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-web-bundles", "desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-ios",
       "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
@@ -874,9 +876,10 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain(`${daemonCondition}\n        run: pnpm --filter @alook/daemon run test:integration`)
   })
 
-  it("consolidates static work, shards @alook/web lint, and enforces blocking Knip steps", () => {
+  it("consolidates static work, shards @alook/web lint and typecheck, and enforces blocking Knip steps", () => {
     const staticChecks = ciJob("static-checks")
     const webLint = ciJob("static-checks-web-lint")
+    const webTypecheck = ciJob("static-checks-web-typecheck")
     expect(ciWorkflow).not.toMatch(/^  quality:/m)
     expect(ciWorkflow).not.toMatch(/^  knip:/m)
     expect(ciWorkflow).not.toMatch(/^  build:/m)
@@ -888,16 +891,37 @@ describe("CI workflow graph", () => {
     expect(knipStep).toBeDefined()
     expect(knipStep).toContain("--plan-group knip_tasks")
     expect(knipStep).not.toMatch(/\bcontinue-on-error\s*:/)
-    expect(staticChecks).toContain("--plan-group static_tasks --exclude-task=@alook/web#lint")
+    expect(staticChecks).toContain(
+      "--plan-group static_tasks --exclude-task=@alook/web#lint --exclude-task=@alook/web#typecheck",
+    )
     expect(staticChecks).toContain("--plan-group build_tasks")
     expect(staticChecks).toContain("--plan-group knip_tasks")
     expect(webLint).toContain("shard: [1, 2, 3, 4]")
     expect(webLint).toContain("node scripts/ci/runners/run-web-lint.mjs --shard \"${{ matrix.shard }}/${{ matrix.total }}\"")
+    expect(webTypecheck).toContain(`shard: [${Object.keys(WEB_TYPECHECK_SHARDS).join(", ")}]`)
+    expect(webTypecheck).toContain(
+      "if: needs.scope.outputs.run_static_checks == 'true' "
+        + "&& contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#typecheck')",
+    )
+    expect(webTypecheck).toContain("cache: pnpm")
+    expect(webTypecheck).toContain("pnpm install --frozen-lockfile")
+    expect(webTypecheck).not.toContain("web-nm-v3-")
+    expect(webTypecheck).toContain("node scripts/ci/runners/run-web-typecheck.mjs --shard \"${{ matrix.shard }}\"")
+    expect(webTypecheck).toContain(
+      "if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'",
+    )
+    expect(webTypecheck.indexOf("Restore TypeScript incremental cache")).toBeGreaterThan(
+      webTypecheck.indexOf("pnpm install --frozen-lockfile"),
+    )
   })
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", "app-packed-artifact"]) {
+    for (const job of [
+      "auth-build", "static-checks", "static-checks-web-lint", "static-checks-web-typecheck",
+      "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux",
+      "app-packed-artifact",
+    ]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
@@ -1412,15 +1436,17 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, PrevRelease, and merge CLIs", () => {
-    // 3 chromium + 1 sharded chromium/webkit + 1 webkit + 8 web-nm + 1 prev-release-web + 2 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 19 static caches
+  it(
+    "isolates Turbo caches, gates main-only saves, and caches Chromium, WebKit, tsc, web-nm, Gradle, and PrevRelease",
+    () => {
+    // 5 playwright + 1 prev-release-web + 2 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 11 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 7)
-    // 11 main-only restore/save pairs: 7 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
+      .toHaveLength(playwrightCachedJobs.length + 7)
+    // Main-only restore/save: 7 turbo + 2 tsc-buildinfo + 1 vitest-fs + 2 next-e2e + 1 gradle-v1 + 8 web-nm (1 save)
     expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 4)
+      .toHaveLength(cachedJobs.length + webNmCachedJobs.length + 6)
     expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 4)
+      .toHaveLength(cachedJobs.length + 7)
     expect(ciJob("app-packed-artifact")).not.toContain("path: .turbo/cache")
     expect(ciWorkflow).not.toContain("playwright-chromium-webkit-")
     for (const job of cachedJobs) {
@@ -1459,12 +1485,21 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).toContain("if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'")
     for (const job of webNmCachedJobs) {
       const definition = ciJob(job)
+      expect(definition, job).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
       expect(definition, job).toContain("key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
       expect(definition, job).toContain("src/queue-worker/node_modules")
       expect(definition, job).toContain("src/sdk/node_modules")
       expect(definition, job).toContain("src/ui-perf-check/node_modules")
       expect(definition, job).toContain("node scripts/ci/runners/check-web-nm-cache.mjs")
       expect(definition, job).not.toContain("cache: pnpm")
+      if (job === "scope") {
+        expect(definition, job).toContain(
+          "if: github.ref == 'refs/heads/main' && steps.web-nm-cache.outputs.cache-hit != 'true'",
+        )
+        expect(definition, job).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      } else {
+        expect(definition, job).not.toContain("Save Web workspace node_modules cache")
+      }
     }
     expect(ciJob("storybook-audit")).not.toContain("web-nm-v3-")
     const linuxUnit = ciJob("test-linux-unit")
@@ -1517,8 +1552,18 @@ describe("Turbo CI execution", () => {
       "pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts",
     )
     expect(ciJob("desktop-ios")).not.toContain("cache: pnpm")
-    expect(ciJob("desktop-android")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
-    expect(ciJob("desktop-android")).not.toContain("cache: pnpm")
+    const desktopAndroid = ciJob("desktop-android")
+    expect(desktopAndroid).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
+    expect(desktopAndroid).not.toContain("cache: pnpm")
+    expect(desktopAndroid).not.toContain("cache: gradle")
+    expect(desktopAndroid).toContain("id: gradle-cache")
+    expect(desktopAndroid).toContain("key: gradle-v1-${{ runner.os }}-${{ runner.arch }}-")
+    expect(desktopAndroid).toContain("restore-keys: |\n            gradle-v1-${{ runner.os }}-${{ runner.arch }}-")
+    expect(desktopAndroid).toContain(
+      "if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'",
+    )
+    expect(desktopAndroid).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    expect(desktopAndroid).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
     const appPacked = ciJob("app-packed-artifact")
     expect(appPacked.indexOf("oven-sh/setup-bun")).toBeGreaterThan(appPacked.indexOf("e2e-build-artifact.mjs verify"))
     for (const job of playwrightCachedJobs) {
@@ -1634,6 +1679,10 @@ describe("Turbo CI execution", () => {
         [39, 187, "19:00:00", `node-cache-Windows-x64-pnpm-${hash64New}`],
         [40, 120, "17:00:00", `setup-java-Linux-x64-gradle-${hash64}`],
         [41, 121, "19:00:00", `setup-java-Linux-x64-gradle-${hash64New}`],
+        [47, 458, "17:00:00", `gradle-v1-Linux-X64-${hash64}`],
+        [48, 459, "19:00:00", `gradle-v1-Linux-X64-${hash64New}`],
+        [49, 2, "18:00:00", `tsc-buildinfo-Linux-X64-static-checks-web-typecheck-app-${hash64}-${shaOld}`],
+        [50, 2, "19:00:00", `tsc-buildinfo-Linux-X64-static-checks-web-typecheck-app-${hash64}-${shaNew}`],
         [22, 410, "17:00:00", `web-nm-v2-Linux-X64-node22.23.5-${hash64}`],
         [27, 412, "19:00:00", `web-nm-v2-Linux-X64-node22.23.5-${hash64New}`],
         [23, 506, "17:00:00", `node-cache-Linux-x64-pnpm-${hash64}`],
@@ -1663,7 +1712,7 @@ describe("Turbo CI execution", () => {
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
     expect(prunedIds).toEqual([
-      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40, 42, 43, 45,
+      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40, 42, 43, 45, 47, 49,
     ])
   })
 
