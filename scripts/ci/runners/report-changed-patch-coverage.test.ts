@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { buildExecutionPlan, queryNativeTasks } from "./changed-scopes.mjs"
+import { buildExecutionPlan } from "./changed-scopes.mjs"
 import { sanitizeV8CoverageReport } from "./merge-unit-coverage.mjs"
 import {
   collectChangedPatchCoverage,
@@ -311,37 +311,36 @@ describe("changed patch coverage", () => {
     const serverScript = "src/desktop/scripts/smoke-cache-reset-server.mjs"
     const probesScript = "src/desktop/scripts/smoke-cache-reset-probes.mjs"
     const cliScript = "src/desktop/scripts/smoke-cache-reset.mjs"
-    const { inventory } = queryNativeTasks({ root: repoRoot })
-    const plan = buildExecutionPlan([{ status: "M", path: serverScript }], {
-      nativeTasks: { inventory, affected: [] },
-    })
+    const emptyNative = { inventory: [], affected: [] }
+    const plan = buildExecutionPlan([{ status: "M", path: serverScript }], { nativeTasks: emptyNative })
+    const cliPlan = buildExecutionPlan([{ status: "M", path: cliScript }], { nativeTasks: emptyNative })
     expect(plan.coverage.include_roots).toEqual(["src/desktop/scripts/**/*.mjs"])
     expect(plan.coverage.required_changed_files).toEqual([serverScript])
     expect(plan.suites.ci_contracts).toContain("scripts/ci/contracts/workflow-contract.test.ts")
+    expect(cliPlan.coverage.required_changed_files).toEqual([cliScript])
 
     const scratch = mkdtempSync(join(tmpdir(), "desktop-scripts-cov-"))
+    const planPath = join(scratch, "plan.json")
     const childEnv = { ...process.env }
     for (const key of ["TEST", "VITEST", "NODE_ENV"]) delete childEnv[key]
     const runner = [
+      'import { readFileSync } from "node:fs"',
       'import { createVitest } from "vitest/node"',
-      "const [reportsDir, includeJson] = process.argv.slice(1)",
+      'import { buildUnitVitestOptions, unitProjects } from "./scripts/ci/runners/run-unit-tests.mjs"',
+      "const [reportsDir, planFile] = process.argv.slice(1)",
+      'const plan = JSON.parse(readFileSync(planFile, "utf8"))',
+      "const opts = buildUnitVitestOptions(plan, unitProjects(plan), {",
+      "  ci: true, coverage: true, fsModuleCache: false, blobFile: null, coverageDir: reportsDir,",
+      "})",
       "const ctx = await createVitest({",
-      "  root: process.cwd(),",
-      "  watch: false,",
+      "  ...opts,",
       "  testNamePattern: /smoke-cache-reset probe scripts|Windows EBWebView teardown/,",
-      "  coverage: {",
-      "    enabled: true,",
-      '    provider: "v8",',
-      "    include: JSON.parse(includeJson),",
-      '    reporter: ["json", "lcov"],',
-      "    reportsDirectory: reportsDir,",
-      "  },",
+      '  coverage: { ...opts.coverage, reporter: ["json", "lcov"] },',
       "})",
       "try {",
       "  await ctx.standalone()",
-      "  const specs = (await ctx.globTestSpecifications()).filter(",
-      '    (spec) => spec.moduleId.endsWith("scripts/ci/contracts/workflow-contract.test.ts"),',
-      "  )",
+      '  const specs = await ctx.globTestSpecifications(["scripts/ci/contracts/workflow-contract.test.ts"])',
+      '  if (specs.length !== 1) throw new Error("expected workflow-contract spec")',
       "  const res = await ctx.runTestSpecifications(specs, true)",
       '  if (res.unhandledErrors.length > 0 || res.testModules.some((m) => !m.ok())) throw new Error("vitest failed")',
       "} finally {",
@@ -350,9 +349,10 @@ describe("changed patch coverage", () => {
     ].join("\n")
 
     try {
+      writeFileSync(planPath, JSON.stringify(plan))
       execFileSync(
         process.execPath,
-        ["--input-type=module", "-e", runner, scratch, JSON.stringify(plan.coverage.include_roots)],
+        ["--input-type=module", "-e", runner, scratch, planPath],
         { cwd: repoRoot, env: childEnv, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
       )
 
@@ -369,6 +369,8 @@ describe("changed patch coverage", () => {
       const report = sanitizeV8CoverageReport(rawReport)
       expect(verifyCoveragePlan(plan, report, { root: repoRoot }).required_changed_files)
         .toEqual([serverScript])
+      expect(verifyCoveragePlan(cliPlan, report, { root: repoRoot }).required_changed_files)
+        .toEqual([cliScript])
       expect(() => verifyCoveragePlan(plan, {}, { root: repoRoot }))
         .toThrow(`required changed coverage file is missing from merged report: ${serverScript}`)
 
@@ -386,22 +388,6 @@ describe("changed patch coverage", () => {
         { root: repoRoot },
       )
       expect(hitResult).toMatchObject({ covered_lines: 1, missed_lines: 0, total_lines: 1, percent: 100 })
-
-      const unhitServerLine = serverLines.find(([, entries]) => entries.every((e) => e.count === 0))?.[0]
-      if (unhitServerLine !== undefined) {
-        const missedServer = collectChangedPatchCoverage(
-          new Map([[serverScript, new Set([unhitServerLine])]]),
-          report,
-          { root: repoRoot },
-        )
-        expect(missedServer).toMatchObject({
-          covered_lines: 0,
-          missed_lines: 1,
-          total_lines: 1,
-          percent: 0,
-          files: [{ path: serverScript, missed_lines: [unhitServerLine] }],
-        })
-      }
 
       const cliLines = [...executableLineCounters(report[cliKey!]).entries()]
       const unhitCliLine = cliLines.find(([, entries]) => entries.every((e) => e.count === 0))?.[0]
