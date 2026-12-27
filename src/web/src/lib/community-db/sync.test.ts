@@ -347,14 +347,188 @@ function projectWsMessageCreate(
   channelId: string,
   message: Parameters<typeof messageResourceFixture>[0],
   profiles: ReturnType<typeof profileResourceFixture>[],
+  serverId?: string,
 ) {
   projectCommunityWsEventToDb(db.queryClient, {
     type: WS_EVENTS.MESSAGE_CREATE,
     channelId,
+    ...(serverId === undefined ? {} : { serverId }),
     message: wsCreateMessage({ channelId, ...message }),
     profiles,
   })
 }
+
+const emitWs = (db: CommunityDbRegistry, event: unknown) =>
+  projectCommunityWsEventToDb(db.queryClient, event as CommunityWsEvent)
+
+const emitReactionAdd = (
+  db: CommunityDbRegistry,
+  channelId: string,
+  messageId: string,
+  userId = "viewer",
+  emoji = "👍",
+) => emitWs(db, { type: "community:reaction.add", channelId, messageId, userId, emoji })
+
+const emitServerUpdate = (db: CommunityDbRegistry, serverId: string, changes: Record<string, unknown>) =>
+  emitWs(db, { type: "community:server.update", serverId, changes })
+
+const emitChannelUpdate = (
+  db: CommunityDbRegistry,
+  serverId: string,
+  channelId: string,
+  changes: Record<string, unknown>,
+) => emitWs(db, { type: "community:channel.update", serverId, channelId, changes })
+
+const emitChannelDelete = (db: CommunityDbRegistry, serverId: string, channelId: string) =>
+  emitWs(db, { type: "community:channel.delete", serverId, channelId })
+
+const emitStatusUpdate = (
+  db: CommunityDbRegistry,
+  userId: string,
+  statusEmoji: string | null,
+  statusText: string | null,
+) => emitWs(db, { type: "community:status.update", userId, statusEmoji, statusText })
+
+const emitIdentityUpdate = (db: CommunityDbRegistry, userId: string, avatar: string | null, avatarVersion: number) =>
+  emitWs(db, { type: "community:identity.update", userId, avatar, avatarVersion })
+
+const emitProfileUpdate = (
+  db: CommunityDbRegistry,
+  userId: string,
+  name: string,
+  overrides: {
+    discriminator?: string
+    aboutMe?: string
+    bannerColor?: string | null
+    kind?: "human" | "bot"
+    ownerUserId?: string | null
+  } = {},
+) => emitWs(db, {
+  type: "community:profile.update",
+  userId,
+  name,
+  discriminator: "0001",
+  aboutMe: "",
+  bannerColor: null,
+  kind: "human",
+  ownerUserId: null,
+  ...overrides,
+})
+
+const emitMemberJoin = (
+  db: CommunityDbRegistry,
+  serverId: string,
+  userId: string,
+  overrides: Partial<{
+    id: string
+    name: string
+    discriminator: string
+    avatar: string | null
+    avatarVersion: number
+    role: "owner" | "admin" | "member"
+    joinedAt: string
+  }> = {},
+) => emitWs(db, {
+  type: "community:member.join",
+  serverId,
+  member: {
+    id: `m-${userId}`,
+    userId,
+    name: "Peer",
+    discriminator: "0001",
+    avatar: null,
+    avatarVersion: 0,
+    role: "member",
+    joinedAt: "2026-10-01T00:00:00.000Z",
+    ...overrides,
+  },
+})
+
+const emitChannelMembership = (
+  db: CommunityDbRegistry,
+  serverId: string,
+  channelId: string,
+  userId: string,
+  relation: "access" | "notify",
+  present: boolean,
+) => emitWs(db, {
+  type: "community:channel.membership.change",
+  serverId,
+  channelId,
+  userId,
+  relation,
+  present,
+})
+
+const readStateEntry = (
+  channelId: string,
+  lastReadSeq: number,
+  lastReadMessageId: string | null = null,
+  lastReadAt = "2026-09-26T00:00:00.000Z",
+) => ({ channelId, lastReadMessageId, lastReadAt, lastReadSeq })
+
+const makeChannelMember = (
+  channelId: string,
+  userId: string,
+  relation: "access" | "notify",
+  source: "explicit" | "spoke",
+) => ({ channelId, userId, relation, source, isCreator: false, role: null, memberId: null })
+
+const publishChannelMeta = (
+  db: CommunityDbRegistry,
+  fields: Parameters<typeof channelResourceFixture>[0],
+  token = captureCommunityLiveSnapshotToken(db.queryClient),
+) => publishCommunityChannelMetadata(db.queryClient, {
+  metadata: channelResourceFixture(fields),
+  proof: { token },
+})
+
+const publishStructural = (
+  db: CommunityDbRegistry,
+  snapshot: Exclude<CommunityLiveSnapshot, { kind: "read-state" }>,
+  token: ReturnType<typeof captureCommunityLiveSnapshotToken>,
+  signal?: AbortSignal,
+) => publishCommunityLiveSnapshotWithProof(db.queryClient, {
+  snapshot,
+  proof: { kind: "structural", token, signal },
+})
+
+const publishAttention = (
+  db: CommunityDbRegistry,
+  snapshot: AccountAttentionSnapshot,
+  token = captureCommunityLiveSnapshotToken(db.queryClient),
+) => publishAccountAttentionSnapshot(db.queryClient, { snapshot, proof: { token, signal: undefined } })
+
+const publishBundle = (
+  db: CommunityDbRegistry,
+  resources: ReturnType<typeof resourceBundleFixture>,
+  references?: Array<{ id: string; channelId: string }>,
+  token = captureCommunityLiveSnapshotToken(db.queryClient),
+) => publishCommunityResourceBundle(db.queryClient, resources, { token }, references)
+
+const seedMessages = (
+  db: CommunityDbRegistry,
+  channelId: string,
+  rows: Parameters<typeof messageSeedFixture>[1],
+) => ingestMessages(db, channelId, messageSeedFixture(channelId, rows))
+
+const publishLiveReadState = (
+  db: CommunityDbRegistry,
+  revision: number,
+  readStates: Array<ReturnType<typeof readStateEntry>>,
+  mode?: "delta",
+) => publishCommunityLiveSnapshot(db.queryClient, {
+  kind: "read-state",
+  data: { revision, ...(mode ? { mode } : {}), readStates },
+})
+
+const publishLiveNotifications = (
+  db: CommunityDbRegistry,
+  raw: Array<{ serverId?: string; channelId?: string; level: "all" | "mentions" | "nothing" }>,
+) => publishCommunityLiveSnapshot(db.queryClient, {
+  kind: "notification-settings",
+  data: { raw, server: {}, channel: {} },
+})
 
 function publishCommunityLiveSnapshot(
   queryClient: QueryClient,
@@ -449,18 +623,13 @@ describe("community DB sync", () => {
     ingestReadStateSnapshot(db, {
       mode: "delta",
       revision: 2,
-      readStates: [{
-        channelId: dmId,
-        lastReadMessageId: null,
-        lastReadAt: "2026-10-27T00:00:00.000Z",
-        lastReadSeq: 0,
-      }],
+      readStates: [readStateEntry(dmId, 0, null, "2026-10-27T00:00:00.000Z")],
     })
     expect(db.collections.attentionScopes.get(dmId)?.unreadCount).toBe(2)
 
     await publishCommunityConversationReadState(
       db.queryClient,
-      { channelId: dmId, lastReadMessageId: "m1", lastReadAt: "2026-10-27T00:00:01.000Z", lastReadSeq: 1 },
+      readStateEntry(dmId, 1, "m1", "2026-10-27T00:00:01.000Z"),
       3,
       { token: captureCommunityLiveSnapshotToken(db.queryClient) },
       "advance",
@@ -473,7 +642,7 @@ describe("community DB sync", () => {
     }))
     await publishCommunityConversationReadState(
       db.queryClient,
-      { channelId: dmId, lastReadMessageId: "m1", lastReadAt: "2026-10-27T00:00:01.000Z", lastReadSeq: 1 },
+      readStateEntry(dmId, 1, "m1", "2026-10-27T00:00:01.000Z"),
       4,
       { token: captureCommunityLiveSnapshotToken(db.queryClient) },
     )
@@ -490,26 +659,21 @@ describe("community DB sync", () => {
 
   it("keeps unloaded and partial member data unknown but prunes a fresh complete roster without requiring profiles", async () => {
     const db = await registry()
-    await publishCommunityChannelMetadata(db.queryClient, {
-      metadata: channelResourceFixture({ id: "c1", serverId: "s1", type: "text", name: "Channel", parentChannelId: null, parentMessageId: null, creatorId: "viewer", archived: false, lastMessageAt: null }),
-      proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-    })
+    await publishChannelMeta(db, { id: "c1", serverId: "s1", type: "text", name: "Channel" })
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "c1", "unknown")).toBeUndefined()
     applyTypingIndicator(db.queryClient, "ch:c1", "unknown", null)
     applyTypingIndicator(db.queryClient, "ch:c1", "kept", null)
     await publishCommunityMembersSnapshot(db.queryClient, "s1", [{ id: "mv", userId: "viewer", role: "member" }], { token: captureCommunityLiveSnapshotToken(db.queryClient) })
-    projectCommunityWsEventToDb(db.queryClient, { type: "community:member.update", serverId: "s1", memberId: "mu", userId: "unknown", changes: { role: "admin" } })
+    emitWs(db, {
+      type: "community:member.update",
+      serverId: "s1",
+      memberId: "mu",
+      userId: "unknown",
+      changes: { role: "admin" },
+    })
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "c1", "unknown")).toBeUndefined()
     expect(db.runtime.ui.get().typingByScope.get("ch:c1")).toEqual(new Map([["unknown", null], ["kept", null]]))
-    const members = [{
-      channelId: "c1",
-      userId: "kept",
-      relation: "access" as const,
-      source: "explicit" as const,
-      isCreator: false,
-      role: null,
-      memberId: null,
-    }]
+    const members = [makeChannelMember("c1", "kept", "access", "explicit")]
     await publishCommunityChannelMembersSnapshot(db.queryClient, "s1", "c1", "access", members, { token: captureCommunityLiveSnapshotToken(db.queryClient) })
     db.queryClient.setQueryData(communityKeys.channelMembers("c1", "access"), { serverId: "s1", relation: "access", members })
     expect(db.runtime.ui.get().typingByScope.get("ch:c1")).toEqual(new Map([["kept", null]]))
@@ -525,15 +689,7 @@ describe("community DB sync", () => {
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
     applyTypingIndicator(db.queryClient, "ch:thread", "peer", "Peer")
     setCanonicalCommunityChannelMember(db.queryClient, "thread", "peer", "notify", false, { event: true })
-    const members = [{
-      channelId: "thread",
-      userId: "peer",
-      relation: "notify" as const,
-      source: "spoke" as const,
-      isCreator: false,
-      role: null,
-      memberId: null,
-    }]
+    const members = [makeChannelMember("thread", "peer", "notify", "spoke")]
     await publishCommunityChannelMembersSnapshot(db.queryClient, "s1", "thread", "notify", members, { token })
     db.queryClient.setQueryData(communityKeys.channelMembers("thread", "notify"), { serverId: "s1", relation: "notify", members })
     expect(db.collections.channelMemberships.has("thread:peer:notify")).toBe(false)
@@ -547,23 +703,23 @@ describe("community DB sync", () => {
 
   it("prunes only the departed server's typing even with unloaded server members and restores qualification on join", async () => {
     const db = await registry()
-    ingestServerDetail(db, serverDirectoryFixture({ id: "s1", name: "Server", discriminator: "0001", description: "", icon: null, ownerId: "viewer",
-      categories: [{ id: "public-category", name: "Public", private: false, channels: [{ id: "c1", name: "Forum", type: "forum", active: false, unread: false }] }] }))
+    seedServerDetail(db, {
+      categoryId: "public-category",
+      categoryName: "Public",
+      privateCategory: false,
+      channels: [{ id: "c1", name: "Forum", type: "forum" }],
+    })
     for (const [id, serverId, type] of [["c1", "s1", "forum"], ["c2", "s2", "text"], ["dm1", null, "dm"]] as const) {
-      await publishCommunityChannelMetadata(db.queryClient, {
-        metadata: channelResourceFixture({ id, serverId, type, name: id, parentChannelId: null, parentMessageId: null, creatorId: "viewer", archived: false, lastMessageAt: null }),
-        proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-      })
+      await publishChannelMeta(db, { id, serverId, type, name: id })
       applyTypingIndicator(db.queryClient, `${type === "dm" ? "dm" : "ch"}:${id}`, "peer", null)
     }
-    await publishCommunityChannelMetadata(db.queryClient, {
-      metadata: channelResourceFixture({ id: "child", serverId: "s1", type: "thread", name: "Child", parentChannelId: "c1", parentMessageId: "opener", creatorId: "viewer", archived: false, lastMessageAt: null }),
-      proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    await publishChannelMeta(db, {
+      id: "child", serverId: "s1", type: "thread", name: "Child", parentChannelId: "c1", parentMessageId: "opener",
     })
     setCanonicalCommunityChannelMember(db.queryClient, "child", "peer", "notify", true, { event: true })
     applyTypingIndicator(db.queryClient, "ch:child", "peer", null)
     const beforeLeave = captureCommunityLiveSnapshotToken(db.queryClient)
-    projectCommunityWsEventToDb(db.queryClient, { type: "community:member.leave", serverId: "s1", userId: "peer" })
+    emitWs(db, { type: "community:member.leave", serverId: "s1", userId: "peer" })
     await publishCommunityMembersSnapshot(db.queryClient, "s1", [{ id: "mp", userId: "peer", role: "member" }], { token: beforeLeave })
     expect(db.runtime.ui.get().typingByScope.has("ch:c1")).toBe(false)
     expect(db.runtime.ui.get().typingTimers.has("ch:c1|peer")).toBe(false)
@@ -573,20 +729,7 @@ describe("community DB sync", () => {
     expect(db.runtime.ui.get().typingByScope.get("dm:dm1")?.get("peer")).toBeNull()
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "c1", "peer")).toBe(false)
     db.queryClient.setQueryData(communityKeys.channelMembers("c1", "access"), { serverId: "s1", relation: "access", members: [] })
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:member.join",
-      serverId: "s1",
-      member: {
-        id: "mp-new",
-        userId: "peer",
-        name: "Peer",
-        discriminator: "0001",
-        avatar: null,
-        avatarVersion: 0,
-        role: "member",
-        joinedAt: "2026-10-01T00:00:00.000Z",
-      },
-    })
+    emitMemberJoin(db, "s1", "peer", { id: "mp-new" })
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "c1", "peer")).toBe(true)
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "child", "peer")).toBe(false)
     setCanonicalCommunityChannelMember(db.queryClient, "child", "peer", "notify", true, { event: true })
@@ -595,27 +738,20 @@ describe("community DB sync", () => {
 
   it.each(["private", "unknown"])("does not grant %s channel typing from a server join against its access roster", async (visibility) => {
     const db = await registry()
-    if (visibility === "private") ingestServerDetail(db, serverDirectoryFixture({ id: "s1", name: "Server", discriminator: "0001", description: "", icon: null, ownerId: "viewer",
-      categories: [{ id: "private-category", name: "Private", private: true, channels: [{ id: "c1", name: "Channel", type: "text", active: false, unread: false }] }] }))
-    else await publishCommunityChannelMetadata(db.queryClient, {
-      metadata: channelResourceFixture({ id: "c1", serverId: "s1", categoryId: "unloaded-category", type: "text", name: "Channel", parentChannelId: null, parentMessageId: null, creatorId: "viewer", archived: false, lastMessageAt: null }),
-      proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-    })
+    if (visibility === "private") {
+      seedServerDetail(db, {
+        categoryId: "private-category",
+        categoryName: "Private",
+        privateCategory: true,
+        channels: [{ id: "c1", name: "Channel", type: "text" }],
+      })
+    } else {
+      await publishChannelMeta(db, {
+        id: "c1", serverId: "s1", categoryId: "unloaded-category", type: "text", name: "Channel",
+      })
+    }
     db.queryClient.setQueryData(communityKeys.channelMembers("c1", "access"), { serverId: "s1", relation: "access", members: [] })
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:member.join",
-      serverId: "s1",
-      member: {
-        id: "mp",
-        userId: "peer",
-        name: "Peer",
-        discriminator: "0001",
-        avatar: null,
-        avatarVersion: 0,
-        role: "member",
-        joinedAt: "2026-10-01T00:00:00.000Z",
-      },
-    })
+    emitMemberJoin(db, "s1", "peer", { id: "mp" })
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "c1", "peer")).toBe(false)
     setCanonicalCommunityChannelMember(db.queryClient, "c1", "peer", "access", true, { event: true })
     expect(getCanonicalCommunityTypingMembership(db.queryClient, "c1", "peer")).toBe(true)
@@ -623,13 +759,17 @@ describe("community DB sync", () => {
 
   it.each(["newer-ws", "original"])("preserves the named WS write %s while confirming independent server fields and rejecting the older whole snapshot", async (name) => {
     const db = await registry()
-    const original = { id: "s1", name: "original", description: "before", initial: "O", active: false, unread: false, mentions: 0, ownerId: "viewer" }
-    ingestServers(db, serverRailResponseFixture({ servers: [original] }, db.accountId))
+    const original = railServer({ name: "original", description: "before", initial: "O" })
+    seedServers(db, [original])
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
-    projectCommunityWsEventToDb(db.queryClient, { type: "community:server.update", serverId: "s1", changes: { name } })
+    emitServerUpdate(db, "s1", { name })
     publishCommunityServerFields(db.queryClient, "s1", { name: "old-confirmation", description: "confirmed" }, { token, signal: undefined })
     expect(db.collections.servers.get("s1")).toMatchObject({ name, description: "confirmed" })
-    await publishCommunityLiveSnapshotWithProof(db.queryClient, { snapshot: { kind: "servers", data: serverRailResponseFixture({ servers: [original] }, "viewer") }, proof: { kind: "structural", token, signal: undefined } })
+    await publishStructural(
+      db,
+      { kind: "servers", data: serverRailResponseFixture({ servers: [original] }, "viewer") },
+      token,
+    )
     expect(db.collections.servers.get("s1")).toMatchObject({ name, description: "confirmed" })
   })
 
@@ -880,10 +1020,8 @@ describe("community DB sync", () => {
         db.runtime.ws.setState((state) => ({ ...state,  accessEpoch: state.accessEpoch + 1 }))
       }
 
-      expect(() => publishCommunityLiveSnapshotWithProof(db.queryClient, {
-        snapshot: { kind: "dms", data: { conversations: [] } },
-        proof: { kind: "structural", token, signal: controller.signal },
-      })).toThrow(expect.objectContaining({ name: "AbortError" }))
+      expect(() => publishStructural(db, { kind: "dms", data: { conversations: [] } }, token, controller.signal))
+        .toThrow(expect.objectContaining({ name: "AbortError" }))
       expect(db.collections.channels.get("dm-current")).toBeDefined()
     },
   )
@@ -891,27 +1029,14 @@ describe("community DB sync", () => {
   it("keeps a projected Inbox DM over an older authoritative snapshot", async () => {
     const db = await registry()
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
-    const dm = {
-      id: "dm-first-click",
-      userId: "peer",
-      name: "Peer",
-      discriminator: "0001",
-      avatar: "P",
-      avatarVersion: 0,
-      status: "offline" as const,
-      preview: "",
-      unread: false,
-    }
+    const dm = { ...dmRow({ id: "dm-first-click", discriminator: "0001", avatarVersion: 0 }), unread: false }
 
     expect(publishCommunityDmSummary(db.queryClient, dm)).toBe("missing-resource")
     expect(db.collections.channels.has(dm.id)).toBe(false)
     const channel = channelResourceFixture({ id: dm.id, type: "dm", serverId: null, name: null })
     await publishConversationEntry(db.queryClient, { channelId: dm.id, serverId: null }, conversationEntryFromChannel(channel), { token: captureCommunityLiveSnapshotToken(db.queryClient, dm.id) })
     expect(publishCommunityDmSummary(db.queryClient, dm)).toBe("published")
-    await publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: { kind: "dms", data: { conversations: ([]).map(row => dmListRowFixture(row, "viewer")) } },
-      proof: { kind: "structural", token, signal: undefined },
-    })
+    await publishStructural(db, { kind: "dms", data: { conversations: [] } }, token)
 
     expect(db.collections.channels.get(dm.id)).toMatchObject({ id: dm.id, type: "dm" })
     expect(db.collections.channelMemberships.get(`${dm.id}:viewer:access`)).toBeDefined()
@@ -921,14 +1046,7 @@ describe("community DB sync", () => {
 
   it("drops publishCommunityDmSummary writes when lifecycle is inactive, viewer switched, or registry has no account", async () => {
     const dm = {
-      id: "dm-guarded",
-      userId: "peer",
-      name: "Peer",
-      discriminator: "0001",
-      avatar: "P",
-      avatarVersion: 0,
-      status: "offline" as const,
-      preview: "stale-preview",
+      ...dmRow({ id: "dm-guarded", discriminator: "0001", avatarVersion: 0, preview: "stale-preview" }),
       unread: false,
     }
 
@@ -987,21 +1105,12 @@ describe("community DB sync", () => {
   it("preserves a same-entity WS message reaction over an older HTTP response", async () => {
     const db = await registry()
     const staleMessage = {
-      id: "m1",
-      type: "chat" as const,
-      seq: 1,
-      content: "stale HTTP",
-      createdAt: "2026-09-26T00:00:00.000Z",
+      id: "m1", type: "chat" as const, seq: 1, content: "stale HTTP", createdAt: "2026-09-26T00:00:00.000Z",
     }
-    ingestMessages(db, "c1", messageSeedFixture("c1", [staleMessage]))
+    seedMessages(db, "c1", [staleMessage])
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:reaction.add",
-      channelId: "c1",
-      messageId: "m1",
-      emoji: "👍", userId: "viewer",
-    } as CommunityWsEvent)
+    emitReactionAdd(db, "c1", "m1")
     await publishSeededMessages(db, "c1", [staleMessage], token)
 
     expect(db.collections.messages.get("m1")?.reactions).toMatchObject([{ emoji: "👍", userIds: ["viewer"] }])
@@ -1017,7 +1126,7 @@ describe("community DB sync", () => {
       createdAt: "2026-09-26T00:00:00.000Z",
       reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["peer"] }],
     }
-    ingestMessages(db, "c1", messageSeedFixture("c1", [staleMessage]))
+    seedMessages(db, "c1", [staleMessage])
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
     patchCanonicalCommunityMessage(db.queryClient, "m-local", (message) => ({
@@ -1035,68 +1144,34 @@ describe("community DB sync", () => {
     const db = await registry()
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:reaction.add",
-      channelId: "c1",
-      messageId: "m1",
-      emoji: "👍", userId: "viewer",
-    } as CommunityWsEvent)
-    await publishSeededMessages(db, "c1", [{
-      id: "m1",
-      type: "chat",
-      seq: 1,
-      content: "stale HTTP",
-      createdAt: "2026-09-26T00:00:00.000Z",
-    }], token)
+    emitReactionAdd(db, "c1", "m1")
+    await publishSeededMessages(db, "c1", [
+      { id: "m1", type: "chat", seq: 1, content: "stale HTTP", createdAt: "2026-09-26T00:00:00.000Z" },
+    ], token)
 
     expect(db.collections.messages.get("m1")?.reactions).toMatchObject([{ emoji: "👍", userIds: ["viewer"] }])
 
     db.collections.messages.utils.writeDelete("m1")
-    db.queryClient.setQueryData(
-      communityKeys.communityDbCollection("viewer", "messages"),
-      [],
-    )
-    await publishSeededMessages(db, "c1", [{
-      id: "m1",
-      type: "chat",
-      seq: 1,
-      content: "stale HTTP replay",
-      createdAt: "2026-09-26T00:00:00.000Z",
-    }], token)
+    db.queryClient.setQueryData(communityKeys.communityDbCollection("viewer", "messages"), [])
+    await publishSeededMessages(db, "c1", [
+      { id: "m1", type: "chat", seq: 1, content: "stale HTTP replay", createdAt: "2026-09-26T00:00:00.000Z" },
+    ], token)
     expect(db.collections.messages.get("m1")).toBeUndefined()
   })
 
   it("does not retain pending closures for WS patches that hit an existing row", async () => {
     const db = await registry()
-    ingestMessages(db, "c1", messageSeedFixture("c1", [{
-      id: "m1",
-      type: "chat",
-      seq: 1,
-      content: "seed",
-      createdAt: "2026-09-26T00:00:00.000Z",
-    }]))
+    seedMessages(db, "c1", [
+      { id: "m1", type: "chat", seq: 1, content: "seed", createdAt: "2026-09-26T00:00:00.000Z" },
+    ])
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
-    for (let index = 0; index < 100; index += 1) {
-      projectCommunityWsEventToDb(db.queryClient, {
-        type: "community:reaction.add",
-        channelId: "c1",
-        messageId: "m1",
-        emoji: "👍", userId: "viewer",
-      } as CommunityWsEvent)
-    }
+    for (let index = 0; index < 100; index += 1) emitReactionAdd(db, "c1", "m1")
 
     db.collections.messages.utils.writeDelete("m1")
-    db.queryClient.setQueryData(
-      communityKeys.communityDbCollection("viewer", "messages"),
-      [],
-    )
-    await publishSeededMessages(db, "c1", [{
-      id: "m1",
-      type: "chat",
-      seq: 1,
-      content: "stale HTTP",
-      createdAt: "2026-09-26T00:00:00.000Z",
-    }], token)
+    db.queryClient.setQueryData(communityKeys.communityDbCollection("viewer", "messages"), [])
+    await publishSeededMessages(db, "c1", [
+      { id: "m1", type: "chat", seq: 1, content: "stale HTTP", createdAt: "2026-09-26T00:00:00.000Z" },
+    ], token)
 
     expect(db.collections.messages.get("m1")).toBeUndefined()
   })
@@ -1114,21 +1189,9 @@ describe("community DB sync", () => {
     ingestServerDetail(db, detail)
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:server.update",
-      serverId: "s1",
-      changes: { name: "Fresh server" },
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.update",
-      serverId: "s1",
-      channelId: "c1",
-      changes: { name: "fresh channel" },
-    } as CommunityWsEvent)
-    await publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: { kind: "server-detail", data: detail },
-      proof: { kind: "structural", token, signal: undefined },
-    })
+    emitServerUpdate(db, "s1", { name: "Fresh server" })
+    emitChannelUpdate(db, "s1", "c1", { name: "fresh channel" })
+    await publishStructural(db, { kind: "server-detail", data: detail }, token)
 
     expect(db.collections.servers.get("s1")?.name).toBe("Fresh server")
     expect(db.collections.channels.get("c1")?.name).toBe("fresh channel")
@@ -1139,18 +1202,11 @@ describe("community DB sync", () => {
     seedServers(db, [railServer({ name: "Stale server" })])
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:server.update",
-      serverId: "s1",
-      changes: { name: "Fresh server" },
-    } as CommunityWsEvent)
-    await publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: {
-        kind: "server-detail",
-        data: serverDetailFixture({ name: "Stale server", channels: [{ id: "c1", name: "general" }] }),
-      },
-      proof: { kind: "structural", token, signal: undefined },
-    })
+    emitServerUpdate(db, "s1", { name: "Fresh server" })
+    await publishStructural(db, {
+      kind: "server-detail",
+      data: serverDetailFixture({ name: "Stale server", channels: [{ id: "c1", name: "general" }] }),
+    }, token)
 
     expect(db.collections.servers.get("s1")).toMatchObject({ name: "Fresh server" })
     expect(db.queryClient.getQueryData(communityKeys.server("s1"))).toMatchObject({ serverId: "s1", channelIds: ["c1"] })
@@ -1162,16 +1218,8 @@ describe("community DB sync", () => {
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
     const detail = serverDetailFixture({ channels: [{ id: "c1", name: "stale channel", type: "text" }] })
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.update",
-      serverId: "s1",
-      channelId: "c1",
-      changes: { name: "fresh channel" },
-    } as CommunityWsEvent)
-    await publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: { kind: "server-detail", data: detail },
-      proof: { kind: "structural", token, signal: undefined },
-    })
+    emitChannelUpdate(db, "s1", "c1", { name: "fresh channel" })
+    await publishStructural(db, { kind: "server-detail", data: detail }, token)
 
     expect(db.collections.channels.get("c1")?.name).toBe("fresh channel")
   })
@@ -1183,15 +1231,9 @@ describe("community DB sync", () => {
     ingestServerDetail(db, detail)
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.delete",
-      serverId: "s1",
-      channelId: "c1",
-    } as CommunityWsEvent)
-    expect(() => publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: { kind: "server-detail", data: detail },
-      proof: { kind: "structural", token, signal: undefined },
-    })).toThrow(expect.objectContaining({ name: "AbortError" }))
+    emitChannelDelete(db, "s1", "c1")
+    expect(() => publishStructural(db, { kind: "server-detail", data: detail }, token))
+      .toThrow(expect.objectContaining({ name: "AbortError" }))
     expect(db.collections.channels.get("c1")).toBeUndefined()
   })
 
@@ -1200,45 +1242,22 @@ describe("community DB sync", () => {
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
     const detail = serverDetailFixture({ channels: [{ id: "c1", name: "deleted channel", type: "text" }] })
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.delete",
-      serverId: "s1",
-      channelId: "c1",
-    } as CommunityWsEvent)
-    expect(() => publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: { kind: "server-detail", data: detail },
-      proof: { kind: "structural", token, signal: undefined },
-    })).toThrow(expect.objectContaining({ name: "AbortError" }))
+    emitChannelDelete(db, "s1", "c1")
+    expect(() => publishStructural(db, { kind: "server-detail", data: detail }, token))
+      .toThrow(expect.objectContaining({ name: "AbortError" }))
 
     expect(db.collections.channels.get("c1")).toBeUndefined()
   })
 
   it("rejects a superseded read-state freshness proof before replacement", async () => {
     const db = await registry()
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "read-state",
-      data: {
-        revision: 1,
-        readStates: [
-          { channelId: "c1", lastReadMessageId: null, lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 1 },
-          { channelId: "c2", lastReadMessageId: null, lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 2 },
-        ],
-      },
-    })
+    await publishLiveReadState(db, 1, [readStateEntry("c1", 1), readStateEntry("c2", 2)])
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
     expect(await publishCommunityLiveSnapshotWithProof(db.queryClient, {
       snapshot: {
         kind: "read-state",
-        data: {
-          revision: 2,
-          readStates: [{
-            channelId: "c1",
-            lastReadMessageId: null,
-            lastReadAt: "2026-09-26T00:00:01.000Z",
-            lastReadSeq: 3,
-          }],
-        },
+        data: { revision: 2, readStates: [readStateEntry("c1", 3, null, "2026-09-26T00:00:01.000Z")] },
       },
       proof: {
         kind: "read-state",
@@ -1254,27 +1273,11 @@ describe("community DB sync", () => {
 
   it("merges delta read-state snapshots without discarding untouched channels", async () => {
     const db = await registry()
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "read-state",
-      data: {
-        revision: 1,
-        readStates: [
-          { channelId: "c1", lastReadMessageId: "m1", lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 1 },
-          { channelId: "c2", lastReadMessageId: "m2", lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 2 },
-        ],
-      },
-    })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "read-state",
-      data: {
-        revision: 2,
-        mode: "delta",
-        readStates: [
-          { channelId: "c2", lastReadMessageId: "m5", lastReadAt: "2026-09-26T00:01:00.000Z", lastReadSeq: 5 },
-          { channelId: "c3", lastReadMessageId: "m1", lastReadAt: "2026-09-26T00:01:00.000Z", lastReadSeq: 1 },
-        ],
-      },
-    })
+    await publishLiveReadState(db, 1, [readStateEntry("c1", 1, "m1"), readStateEntry("c2", 2, "m2")])
+    await publishLiveReadState(db, 2, [
+      readStateEntry("c2", 5, "m5", "2026-09-26T00:01:00.000Z"),
+      readStateEntry("c3", 1, "m1", "2026-09-26T00:01:00.000Z"),
+    ], "delta")
     expect(db.collections.readStateClock.get("account")?.revision).toBe(2)
     expect(db.collections.readStates.get("c1")?.lastReadSeq).toBe(1)
     expect(db.collections.readStates.get("c2")?.lastReadSeq).toBe(5)
@@ -1283,25 +1286,9 @@ describe("community DB sync", () => {
 
   it("rejects a delta read-state snapshot when the account clock has not been hydrated", async () => {
     const db = await registry()
-    const token = captureCommunityLiveSnapshotToken(db.queryClient)
-    expect(await publishCommunityLiveSnapshotWithProof(db.queryClient, {
-      snapshot: {
-        kind: "read-state",
-        data: {
-          revision: 2,
-          mode: "delta",
-          readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadAt: "2026-09-26T00:01:00.000Z", lastReadSeq: 2 }],
-        },
-      },
-      proof: {
-        kind: "read-state",
-        token,
-        signal: undefined,
-        requestGeneration: 0,
-        currentRequestGeneration: 0,
-        targetRevision: null,
-      },
-    })).toBe("superseded")
+    expect(await publishLiveReadState(db, 2, [
+      readStateEntry("c1", 2, "m2", "2026-09-26T00:01:00.000Z"),
+    ], "delta")).toBe("superseded")
   })
 
   it("never treats raw server-detail query keys as canonical writers", async () => {
@@ -1436,46 +1423,21 @@ describe("community DB sync", () => {
         { id: "merge-f2", name: "Two", servers: [] },
       ] },
     })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "read-state",
-      data: {
-        revision: 1,
-        readStates: [
-          { channelId: "merge-c1", lastReadMessageId: null, lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 1 },
-          { channelId: "merge-c2", lastReadMessageId: null, lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 2 },
-        ],
-      },
-    })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "notification-settings",
-      data: {
-        raw: [
-          { serverId: "merge-s1", level: "all" },
-          { channelId: "merge-c2", level: "mentions" },
-        ],
-        server: {},
-        channel: {},
-      },
-    })
+    await publishLiveReadState(db, 1, [readStateEntry("merge-c1", 1), readStateEntry("merge-c2", 2)])
+    await publishLiveNotifications(db, [
+      { serverId: "merge-s1", level: "all" },
+      { channelId: "merge-c2", level: "mentions" },
+    ])
 
-    db.queryClient.setQueryData(communityKeys.servers(), {
-      servers: [server("merge-s1")],
-    })
+    db.queryClient.setQueryData(communityKeys.servers(), { servers: [server("merge-s1")] })
     db.queryClient.setQueryData(communityKeys.server("merge-s1"), detail(["merge-c1"]))
-    db.queryClient.setQueryData(communityKeys.dms(), {
-      conversations: [dm("merge-dm1", "peer1")],
-    })
+    db.queryClient.setQueryData(communityKeys.dms(), { conversations: [dm("merge-dm1", "peer1")] })
     db.queryClient.setQueryData(communityKeys.folders(), {
       folders: [{ id: "merge-f1", name: "One", position: 0, servers: [] }],
     })
     db.queryClient.setQueryData(communityKeys.accountReadStateSnapshot(), {
       revision: 2,
-      readStates: [{
-        channelId: "merge-c1",
-        lastReadMessageId: null,
-        lastReadAt: "2026-09-26T00:00:01.000Z",
-        lastReadSeq: 3,
-      }],
+      readStates: [readStateEntry("merge-c1", 3, null, "2026-09-26T00:00:01.000Z")],
     })
     db.queryClient.setQueryData(communityKeys.notificationSettings(), {
       raw: [{ serverId: "merge-s1", level: "nothing" }],
@@ -1518,79 +1480,34 @@ describe("community DB sync", () => {
       kind: "dms",
       data: { conversations: ([dm("live-dm1", "peer1"), dm("live-dm2", "peer2")]).map(row => dmListRowFixture(row, "viewer")) },
     })
+    const liveFolder1 = {
+      id: "live-f1",
+      name: "One",
+      servers: [{ id: "live-s1", name: "Live one", initial: "L", icon: null }],
+    }
     await publishCommunityLiveSnapshot(db.queryClient, {
       kind: "folders",
-      data: { folders: [
-        {
-          id: "live-f1",
-          name: "One",
-          servers: [{ id: "live-s1", name: "Live one", initial: "L", icon: null }],
-        },
-        {
-          id: "live-f2",
-          name: "Two",
-          servers: [{ id: "live-s2", name: "Live two", initial: "L", icon: null }],
-        },
-      ] },
-    })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "read-state",
       data: {
-        revision: 1,
-        readStates: [
-          { channelId: "live-c1", lastReadMessageId: null, lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 1 },
-          { channelId: "live-c2", lastReadMessageId: null, lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 2 },
+        folders: [
+          liveFolder1,
+          { id: "live-f2", name: "Two", servers: [{ id: "live-s2", name: "Live two", initial: "L", icon: null }] },
         ],
       },
     })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "notification-settings",
-      data: {
-        raw: [
-          { serverId: "live-s1", level: "all" },
-          { channelId: "live-c2", level: "mentions" },
-        ],
-        server: {},
-        channel: {},
-      },
-    })
+    await publishLiveReadState(db, 1, [readStateEntry("live-c1", 1), readStateEntry("live-c2", 2)])
+    await publishLiveNotifications(db, [
+      { serverId: "live-s1", level: "all" },
+      { channelId: "live-c2", level: "mentions" },
+    ])
 
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "server-detail",
-      data: detail(["live-c1"]),
-    })
+    await publishCommunityLiveSnapshot(db.queryClient, { kind: "server-detail", data: detail(["live-c1"]) })
     await publishCommunityLiveSnapshot(db.queryClient, {
       kind: "dms",
-      data: { conversations: ([dm("live-dm1", "peer1")]).map(row => dmListRowFixture(row, "viewer")) },
+      data: { conversations: [dmListRowFixture(dm("live-dm1", "peer1"), "viewer")] },
     })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "folders",
-      data: { folders: [{
-        id: "live-f1",
-        name: "One",
-        servers: [{ id: "live-s1", name: "Live one", initial: "L", icon: null }],
-      }] },
-    })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "read-state",
-      data: {
-        revision: 2,
-        readStates: [{
-          channelId: "live-c1",
-          lastReadMessageId: null,
-          lastReadAt: "2026-09-26T00:00:01.000Z",
-          lastReadSeq: 3,
-        }],
-      },
-    })
-    await publishCommunityLiveSnapshot(db.queryClient, {
-      kind: "notification-settings",
-      data: {
-        raw: [{ serverId: "live-s1", level: "nothing" }],
-        server: {},
-        channel: {},
-      },
-    })
+    await publishCommunityLiveSnapshot(db.queryClient, { kind: "folders", data: { folders: [liveFolder1] } })
+    await publishLiveReadState(db, 2, [readStateEntry("live-c1", 3, null, "2026-09-26T00:00:01.000Z")])
+    await publishLiveNotifications(db, [{ serverId: "live-s1", level: "nothing" }])
     await publishCommunityLiveSnapshot(db.queryClient, {
       kind: "servers",
       data: serverRailResponseFixture({ servers: [server("live-s1")] }, "viewer"),
@@ -1661,27 +1578,13 @@ describe("community DB sync", () => {
     const db = await registry()
     ingestReadStateSnapshot(db, {
       revision: 4,
-      readStates: [{
-        channelId: "c1",
-        lastReadMessageId: "m4",
-        lastReadAt: "2026-09-25T00:00:00.000Z",
-        lastReadSeq: 4,
-      }],
+      readStates: [readStateEntry("c1", 4, "m4", "2026-09-25T00:00:00.000Z")],
     })
-    ingestReadStateSnapshot(db, {
-      revision: 3,
-      readStates: [],
-    })
-    ingestReadStateSnapshot(db, {
-      revision: 4,
-      readStates: [],
-    })
+    ingestReadStateSnapshot(db, { revision: 3, readStates: [] })
+    ingestReadStateSnapshot(db, { revision: 4, readStates: [] })
     expect(db.collections.readStateClock.get("account")?.revision).toBe(4)
     expect(db.collections.readStates.get("c1")?.lastReadSeq).toBe(4)
-    ingestReadStateSnapshot(db, {
-      revision: 5,
-      readStates: [],
-    })
+    ingestReadStateSnapshot(db, { revision: 5, readStates: [] })
     expect(db.collections.readStateClock.get("account")?.revision).toBe(5)
     expect(db.collections.readStates.get("c1")).toBeUndefined()
   })
@@ -1812,10 +1715,7 @@ describe("community DB sync", () => {
     ingestAttentionSnapshot(db, makeAttentionSnapshot({ viewerId: db.accountId!, scopes: [makeAttentionScope()] }))
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
 
-    expect(await publishAccountAttentionSnapshot(db.queryClient, {
-      snapshot: makeAttentionSnapshot(),
-      proof: { token, signal: undefined },
-    })).toBe("published")
+    expect(await publishAttention(db, makeAttentionSnapshot(), token)).toBe("published")
     expect(db.collections.attentionScopes.get("c1")).toBeUndefined()
   })
 
@@ -1826,33 +1726,24 @@ describe("community DB sync", () => {
       viewerId: db.accountId!,
       scopes: [
         makeAttentionScope({
-          scopeId: "c_muted",
-          ordinaryUnread: false,
-          passiveUnread: true,
-          lastUnreadSeq: 5,
-          lastAttentionSeq: null,
-          attentionCount: 0,
+          scopeId: "c_muted", ordinaryUnread: false, passiveUnread: true,
+          lastUnreadSeq: 5, lastAttentionSeq: null, attentionCount: 0,
         }),
         makeAttentionScope({
-          scopeId: "dm_muted",
-          serverId: null,
-          ordinaryUnread: false,
-          passiveUnread: true,
-          lastUnreadSeq: 3,
-          lastAttentionSeq: null,
-          attentionCount: 0,
+          scopeId: "dm_muted", serverId: null, ordinaryUnread: false, passiveUnread: true,
+          lastUnreadSeq: 3, lastAttentionSeq: null, attentionCount: 0,
         }),
       ],
     }))
     expect(db.collections.attentionScopes.get("c_muted")).toMatchObject({ ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5 })
 
     // Partial read (seq 2 < 5) retains passiveUnread.
-    ingestReadStateSnapshot(db, { revision: 1, readStates: [{ channelId: "c_muted", lastReadMessageId: "m2", lastReadAt: at, lastReadSeq: 2 }] })
+    ingestReadStateSnapshot(db, { revision: 1, readStates: [readStateEntry("c_muted", 2, "m2", at)] })
     await Promise.resolve()
     expect(db.collections.attentionScopes.get("c_muted")).toMatchObject({ ordinaryUnread: false, passiveUnread: true, lastUnreadSeq: 5 })
 
     // Confirmed read (seq 5 >= 5) clears passiveUnread scope completely.
-    ingestReadStateSnapshot(db, { revision: 2, readStates: [{ channelId: "c_muted", lastReadMessageId: "m5", lastReadAt: at, lastReadSeq: 5 }] })
+    ingestReadStateSnapshot(db, { revision: 2, readStates: [readStateEntry("c_muted", 5, "m5", at)] })
     await Promise.resolve()
     expect(db.collections.attentionScopes.get("c_muted")).toBeUndefined()
 
@@ -1865,81 +1756,60 @@ describe("community DB sync", () => {
 
   it("hydrates new DMs while preserving richer existing channel state", async () => {
     const db = await registry()
-    ingestDms(db, { conversations: ([{
-      id: "existing",
-      userId: "peer-existing",
-      name: "Existing",
-      discriminator: "0002",
-      avatar: "E",
-      avatarVersion: 1,
-      status: "offline" as const,
-      preview: "keep preview",
-      activityAt: "2026-09-27T00:00:01.000Z",
-      unread: false,
-    }]).map(row => dmListRowFixture(row, db.accountId!)) })
+    seedDms(db, [dmRow({
+      id: "existing", userId: "peer-existing", name: "Existing", avatar: "E",
+      preview: "keep preview", activityAt: "2026-09-27T00:00:01.000Z", unread: false,
+    })])
     const existing = db.collections.channels.get("existing")!
     const patched = { ...existing, position: 7, muted: true }
     await writeCommunityCollectionRows(db, "channels", [patched], row => row.id)
 
-    ingestAttentionSnapshot(db, { resources: fullResourceBundleFixture("viewer", [], [
-      { ...CommunityChannelResourceSchema.strip().parse(existing), position: 7, lastMessageAt: "2026-09-28T00:00:07.000Z" },
-      channelResourceFixture({ id: "new", type: "dm", serverId: null, name: null, position: 1, lastMessageAt: "2026-09-28T00:00:08.000Z" }),
-    ], [], [{ id: "peer-existing", name: "Existing", discriminator: "0002", avatar: null, avatarVersion: 2 },
-      { id: "peer-new", name: "New", discriminator: "0003", avatar: null, avatarVersion: 1 }]),
-      scopes: [],
-      items: [],
-      limit: 100,
-      truncated: false,
+    ingestAttentionSnapshot(db, makeAttentionSnapshot({
+      resources: fullResourceBundleFixture("viewer", [], [
+        {
+          ...CommunityChannelResourceSchema.strip().parse(existing),
+          position: 7,
+          lastMessageAt: "2026-09-28T00:00:07.000Z",
+        },
+        channelResourceFixture({
+          id: "new",
+          type: "dm",
+          serverId: null,
+          name: null,
+          position: 1,
+          lastMessageAt: "2026-09-28T00:00:08.000Z",
+        }),
+      ], [], [
+        { id: "peer-existing", name: "Existing", discriminator: "0002", avatar: null, avatarVersion: 2 },
+        { id: "peer-new", name: "New", discriminator: "0003", avatar: null, avatarVersion: 1 },
+      ]),
       included: {
         servers: [],
         channels: [],
-        dms: [{
-          id: "existing",
-          userId: "peer-existing",
-          name: "Existing",
-          discriminator: "0002",
-          avatar: "E",
-          avatarVersion: 2,
-          lastMessageAt: "2026-09-28T00:00:07.000Z",
-          lastUnreadSeq: 7,
-        }, {
-          id: "new",
-          userId: "peer-new",
-          name: "New",
-          discriminator: "0003",
-          avatar: "N",
-          avatarVersion: 1,
-          lastMessageAt: "2026-09-28T00:00:08.000Z",
-          lastUnreadSeq: 8,
-        }],
-        profiles: [{
-          userId: "peer-existing",
-          name: "Existing",
-          discriminator: "0002",
-          avatar: "E",
-          avatarVersion: 2,
-        }, {
-          userId: "peer-new",
-          name: "New",
-          discriminator: "0003",
-          avatar: "N",
-          avatarVersion: 1,
-        }],
+        dms: [
+          {
+            id: "existing", userId: "peer-existing", name: "Existing", discriminator: "0002",
+            avatar: "E", avatarVersion: 2, lastMessageAt: "2026-09-28T00:00:07.000Z", lastUnreadSeq: 7,
+          },
+          {
+            id: "new", userId: "peer-new", name: "New", discriminator: "0003",
+            avatar: "N", avatarVersion: 1, lastMessageAt: "2026-09-28T00:00:08.000Z", lastUnreadSeq: 8,
+          },
+        ],
+        profiles: [
+          { userId: "peer-existing", name: "Existing", discriminator: "0002", avatar: "E", avatarVersion: 2 },
+          { userId: "peer-new", name: "New", discriminator: "0003", avatar: "N", avatarVersion: 1 },
+        ],
         messages: [],
       },
-    })
+    }))
 
     await vi.waitFor(() => {
       expect(db.collections.channels.get("existing")).toMatchObject({
-        position: 7,
-        muted: true,
-        preview: "keep preview",
-        lastMessageAt: "2026-09-28T00:00:07.000Z",
+        position: 7, muted: true, preview: "keep preview", lastMessageAt: "2026-09-28T00:00:07.000Z",
       })
       expect(db.collections.channels.get("new")).toMatchObject({
-        position: 1,
-        muted: false,
-        lastMessageAt: "2026-09-28T00:00:08.000Z",
+        position: 1, muted: false, lastMessageAt: "2026-09-28T00:00:08.000Z",
       })
     })
     expect(db.collections.channels.get("new")?.preview).toBeUndefined()
@@ -1962,27 +1832,16 @@ describe("community DB sync", () => {
     })
     ingestAttentionSnapshot(db, snapshot)
 
-    removeAttentionItemsOptimistically(
-      db,
-      (entry) => entry.sourceId !== "keep",
-    )
+    removeAttentionItemsOptimistically(db, (entry) => entry.sourceId !== "keep")
     const token = captureCommunityLiveSnapshotToken(db.queryClient)
-    expect(await publishAccountAttentionSnapshot(db.queryClient, {
-      snapshot,
-      proof: { token, signal: undefined },
-    })).toBe("published")
+    expect(await publishAttention(db, snapshot, token)).toBe("published")
 
     await vi.waitFor(() => {
-      expect(db.collections.attentionScopes.get("multiple")).toMatchObject({
-        attentionCount: 1,
-        lastAttentionSeq: 9,
-      })
+      expect(db.collections.attentionScopes.get("multiple")).toMatchObject({ attentionCount: 1, lastAttentionSeq: 9 })
       expect(db.collections.attentionItems.get("reply:keep")).toBeDefined()
       expect(db.collections.attentionScopes.get("attention-only")).toBeUndefined()
       expect(db.collections.attentionScopes.get("ordinary")).toMatchObject({
-        ordinaryUnread: true,
-        attentionCount: 0,
-        lastAttentionSeq: null,
+        ordinaryUnread: true, attentionCount: 0, lastAttentionSeq: null,
       })
     })
   })
@@ -1994,42 +1853,24 @@ describe("community DB sync", () => {
 
     const before = clearAttentionOptimistically(db)
     const beforeToken = captureCommunityLiveSnapshotToken(db.queryClient)
-    await publishAccountAttentionSnapshot(db.queryClient, {
-      snapshot: makeAttentionSnapshot({ scopes: [makeAttentionScope()] }),
-      proof: { token: beforeToken, signal: undefined },
-    })
+    await publishAttention(db, makeAttentionSnapshot({ scopes: [makeAttentionScope()] }), beforeToken)
     expect(db.collections.attentionScopes.get("c1")).toBeUndefined()
     commitAttentionOptimisticSnapshot(db, before)
 
     ingestAttentionSnapshot(db, snapshot)
     const duringToken = captureCommunityLiveSnapshotToken(db.queryClient)
     const during = clearAttentionOptimistically(db)
-    await publishAccountAttentionSnapshot(db.queryClient, {
-      snapshot: makeAttentionSnapshot({ scopes: [makeAttentionScope()] }),
-      proof: { token: duringToken, signal: undefined },
-    })
+    await publishAttention(db, makeAttentionSnapshot({ scopes: [makeAttentionScope()] }), duringToken)
     expect(db.collections.attentionScopes.get("c1")).toBeUndefined()
     commitAttentionOptimisticSnapshot(db, during)
   })
 
   it("keeps a higher-seq scope and item through a target-seq attention reconcile", async () => {
     const db = await registry()
-    ingestMessages(db, "c1", messageSeedFixture("c1", [
-      {
-        id: "m4",
-        type: "chat",
-        authorId: "u2",
-        seq: 4,
-        createdAt: "2026-09-27T01:00:00.000Z",
-      },
-      {
-        id: "m5",
-        type: "chat",
-        authorId: "u2",
-        seq: 5,
-        createdAt: "2026-09-27T01:01:00.000Z",
-      },
-    ]))
+    seedMessages(db, "c1", [
+      { id: "m4", type: "chat", authorId: "u2", seq: 4, createdAt: "2026-09-27T01:00:00.000Z" },
+      { id: "m5", type: "chat", authorId: "u2", seq: 5, createdAt: "2026-09-27T01:01:00.000Z" },
+    ])
     const oldItem = makeMentionItem("old", { messageId: "m4", createdAt: "2026-09-27T01:00:00.000Z" })
     const newItem = makeMentionItem("new", { messageId: "m5", createdAt: "2026-09-27T01:01:00.000Z" })
     const snapshot = makeAttentionSnapshot({
@@ -2042,9 +1883,7 @@ describe("community DB sync", () => {
     expect(db.collections.attentionScopes.get("c1")?.lastUnreadSeq).toBe(5)
     const optimistic = clearAttentionScopeOptimistically(db, "c1", 4)
     expect(db.collections.attentionScopes.get("c1")).toMatchObject({
-      lastUnreadSeq: 5,
-      lastAttentionSeq: 5,
-      attentionCount: 1,
+      lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1,
     })
     expect(db.collections.attentionItems.get(oldItem.id)).toBeUndefined()
     expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
@@ -2053,9 +1892,7 @@ describe("community DB sync", () => {
     commitAttentionOptimisticSnapshot(db, optimistic)
 
     expect(db.collections.attentionScopes.get("c1")).toMatchObject({
-      lastUnreadSeq: 5,
-      lastAttentionSeq: 5,
-      attentionCount: 1,
+      lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1,
     })
     expect(db.collections.attentionItems.get(oldItem.id)).toBeUndefined()
     expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
@@ -2065,29 +1902,11 @@ describe("community DB sync", () => {
     "uses the exact aggregate baseline for a truncated target-seq %s",
     async (terminal) => {
       const db = await registry()
-      ingestMessages(db, "c1", messageSeedFixture("c1", [
-        {
-          id: "m4",
-          type: "chat",
-          authorId: "u2",
-          seq: 4,
-          createdAt: "2026-09-27T01:00:00.000Z",
-        },
-        {
-          id: "m5",
-          type: "chat",
-          authorId: "u2",
-          seq: 5,
-          createdAt: "2026-09-27T01:01:00.000Z",
-        },
-        {
-          id: "m6",
-          type: "chat",
-          authorId: "u2",
-          seq: 6,
-          createdAt: "2026-09-27T01:02:00.000Z",
-        },
-      ]))
+      seedMessages(db, "c1", [
+        { id: "m4", type: "chat", authorId: "u2", seq: 4, createdAt: "2026-09-27T01:00:00.000Z" },
+        { id: "m5", type: "chat", authorId: "u2", seq: 5, createdAt: "2026-09-27T01:01:00.000Z" },
+        { id: "m6", type: "chat", authorId: "u2", seq: 6, createdAt: "2026-09-27T01:02:00.000Z" },
+      ])
       const newItem = makeMentionItem("new", { messageId: "m5", createdAt: "2026-09-27T01:01:00.000Z" })
       const truncatedSnapshot = makeAttentionSnapshot({
         scopes: [makeAttentionScope({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 151 })],
@@ -2099,9 +1918,7 @@ describe("community DB sync", () => {
       const optimistic = clearAttentionScopeOptimistically(db, "c1", 4)
       expect(optimistic.clearedAttentionCount).toBe(150)
       expect(db.collections.attentionScopes.get("c1")).toMatchObject({
-        lastUnreadSeq: 5,
-        lastAttentionSeq: 5,
-        attentionCount: 1,
+        lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1,
       })
       expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
       if (terminal === "success") {
@@ -2114,17 +1931,11 @@ describe("community DB sync", () => {
           items: [newItem, makeMentionItem("m6", { messageId: "m6", createdAt: "2026-09-27T01:02:00.000Z" })],
           truncated: true,
         })
-        const reconcileToken = captureCommunityLiveSnapshotToken(db.queryClient)
-        await publishAccountAttentionSnapshot(db.queryClient, {
-          snapshot: newerSnapshot,
-          proof: { token: reconcileToken },
-        })
+        await publishAttention(db, newerSnapshot)
         expect(restoreAttentionOptimisticSnapshot(db, optimistic)).toBe(true)
         ingestAttentionSnapshot(db, newerSnapshot)
         expect(db.collections.attentionScopes.get("c1")?.attentionCount).toBe(2)
-        expect(db.collections.attentionItems.get("mention:m6")).toMatchObject({
-          messageId: "m6",
-        })
+        expect(db.collections.attentionItems.get("mention:m6")).toMatchObject({ messageId: "m6" })
       }
       expect(db.collections.attentionItems.get(newItem.id)).toMatchObject(newItem)
     },
@@ -2165,20 +1976,10 @@ describe("community DB sync", () => {
     "does not double-subtract nested scope fences when %s settles",
     async (settledFirst) => {
       const db = await registry()
-      ingestMessages(db, "c1", messageSeedFixture("c1", [
-        {
-          id: "m4",
-          type: "chat",
-          authorId: "u2",
-          seq: 4,
-        },
-        {
-          id: "m5",
-          type: "chat",
-          authorId: "u2",
-          seq: 5,
-        },
-      ]))
+      seedMessages(db, "c1", [
+        { id: "m4", type: "chat", authorId: "u2", seq: 4 },
+        { id: "m5", type: "chat", authorId: "u2", seq: 5 },
+      ])
       const snapshot = makeAttentionSnapshot({
         scopes: [makeAttentionScope({ lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 2 })],
         items: [4, 5].map((seq) => makeMentionItem(seq)),
@@ -2220,14 +2021,10 @@ describe("community DB sync", () => {
   it("merges a committed fence into the newest of multiple successors", async () => {
     const db = await registry()
     ingestMessages(db, "c1", [4, 5, 6].map((seq) => messageResourceFixture({ id: `m${seq}`, channelId: "c1", authorId: "u2", seq, content: "Body" })))
-    const reconcileToken = captureCommunityLiveSnapshotToken(db.queryClient)
-    await publishAccountAttentionSnapshot(db.queryClient, {
-      snapshot: makeAttentionSnapshot({
-        scopes: [makeAttentionScope({ lastUnreadSeq: 6, lastAttentionSeq: 6, attentionCount: 3 })],
-        items: [4, 5, 6].map((seq) => makeMentionItem(seq)),
-      }),
-      proof: { token: reconcileToken },
-    })
+    await publishAttention(db, makeAttentionSnapshot({
+      scopes: [makeAttentionScope({ lastUnreadSeq: 6, lastAttentionSeq: 6, attentionCount: 3 })],
+      items: [4, 5, 6].map((seq) => makeMentionItem(seq)),
+    }))
     const oldest = clearAttentionScopeOptimistically(db, "c1", 4)
     const middle = clearAttentionScopeOptimistically(db, "c1", 5)
     const newest = clearAttentionScopeOptimistically(db, "c1", 6)
@@ -2241,15 +2038,9 @@ describe("community DB sync", () => {
 
   it("preserves a higher-seq authoritative scope and item when an older optimistic read fails", async () => {
     const db = await registry()
-    ingestMessages(db, "c1", messageSeedFixture("c1", [
-      {
-        id: "m5",
-        type: "chat",
-        authorId: "u2",
-        seq: 5,
-        createdAt: "2026-09-27T01:01:00.000Z",
-      },
-    ]))
+    seedMessages(db, "c1", [
+      { id: "m5", type: "chat", authorId: "u2", seq: 5, createdAt: "2026-09-27T01:01:00.000Z" },
+    ])
     ingestAttentionSnapshot(db, makeAttentionSnapshot({
       viewerId: db.accountId!,
       scopes: [makeAttentionScope({ lastUnreadSeq: 4, lastAttentionSeq: 4, attentionCount: 1 })],
@@ -2265,13 +2056,9 @@ describe("community DB sync", () => {
     expect(restoreAttentionOptimisticSnapshot(db, optimistic)).toBe(true)
     ingestAttentionSnapshot(db, newerSnapshot)
     expect(db.collections.attentionScopes.get("c1")).toMatchObject({
-      lastUnreadSeq: 5,
-      lastAttentionSeq: 5,
-      attentionCount: 1,
+      lastUnreadSeq: 5, lastAttentionSeq: 5, attentionCount: 1,
     })
-    expect(db.collections.attentionItems.get("mention:m5")).toMatchObject({
-      messageId: "m5",
-    })
+    expect(db.collections.attentionItems.get("mention:m5")).toMatchObject({ messageId: "m5" })
     expect(db.collections.attentionItems.get("mention:old")).toBeUndefined()
   })
 
@@ -2417,16 +2204,7 @@ describe("community DB sync", () => {
       { id: "owner-kept", name: "Kept", discriminator: "0001", avatar: null, avatarVersion: 0 },
     ], row => row.id)
     for (const [userId, name] of [["owner-removed", "Removed"], ["owner-kept", "Kept"]] as const) {
-      projectCommunityWsEventToDb(db.queryClient, {
-        type: "community:profile.update",
-        userId,
-        name,
-        discriminator: "0001",
-        aboutMe: "",
-        bannerColor: null,
-        kind: "human",
-        ownerUserId: null,
-      } as CommunityWsEvent)
+      emitProfileUpdate(db, userId, name)
     }
 
     seedServers(db, [railServer({ id: "s2", name: "Kept", ownerId: "owner-kept" })])
@@ -2437,37 +2215,18 @@ describe("community DB sync", () => {
 
   it("ignores sparse unknown profiles then keeps full profile patches monotonic across sparse authors", async () => {
     const db = await registry()
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:status.update",
-      userId: "peer",
-      statusEmoji: "🌱",
-      statusText: "Growing",
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:identity.update",
-      userId: "peer",
-      avatar: "/peer-v5.png",
-      avatarVersion: 5,
-    } as CommunityWsEvent)
+    emitStatusUpdate(db, "peer", "🌱", "Growing")
+    emitIdentityUpdate(db, "peer", "/peer-v5.png", 5)
     expect(db.collections.profiles.has("peer")).toBe(false)
     seedDms(db, [dmRow({ avatar: "/stale.png", avatarVersion: 4 })])
-    projectCommunityWsEventToDb(db.queryClient, { type: "community:status.update", userId: "peer", statusEmoji: "Growing", statusText: "Growing" })
-    projectCommunityWsEventToDb(db.queryClient, { type: "community:identity.update", userId: "peer", avatar: "/peer-v5.png", avatarVersion: 5 })
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:profile.update",
-      userId: "peer",
-      name: "Rich Peer",
-      discriminator: "0002",
-      aboutMe: "rich bio",
-      bannerColor: "#fff",
-      kind: "human",
-      ownerUserId: null,
-    } as CommunityWsEvent)
-    ingestMessages(db, "dm1", messageSeedFixture("dm1", [{
+    emitStatusUpdate(db, "peer", "Growing", "Growing")
+    emitIdentityUpdate(db, "peer", "/peer-v5.png", 5)
+    emitProfileUpdate(db, "peer", "Rich Peer", { discriminator: "0002", aboutMe: "rich bio", bannerColor: "#fff" })
+    seedMessages(db, "dm1", [{
       id: "m1", type: "chat", authorId: "peer", authorName: "Sparse Peer",
       authorAvatar: "/older.png", authorAvatarVersion: 3,
       content: "hello", createdAt: "2026-09-25T00:00:00.000Z",
-    }]))
+    }])
     expect(db.collections.profiles.get("peer")).toMatchObject({
       name: "Sparse Peer",
       discriminator: "0002",
@@ -2646,31 +2405,16 @@ describe("community DB sync", () => {
     const db = await registry()
     seedServerDetail(db, { name: "Alook", channels: [{ id: "c1", name: "chat" }] })
     projectChildThreadCreate(db, { id: "thread1", parentMessageId: "m1", name: "Thread one" })
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.membership.change", present: true, relation: "notify",
-      serverId: "s1",
-      channelId: "thread1",
-      userId: "viewer",
-    } as CommunityWsEvent)
+    emitChannelMembership(db, "s1", "thread1", "viewer", "notify", true)
 
     expect(db.collections.channelMemberships.get("thread1:viewer:notify")).toBeUndefined()
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.membership.change", present: false, relation: "notify",
-      serverId: "s1",
-      channelId: "thread1",
-      userId: "viewer",
-    } as CommunityWsEvent)
+    emitChannelMembership(db, "s1", "thread1", "viewer", "notify", false)
 
     expect(db.collections.channelMemberships.get("thread1:viewer:notify")).toBeUndefined()
     expect(db.collections.channels.get("thread1")).toBeDefined()
     expect(db.collections.channels.get("c1")).toBeDefined()
 
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:channel.membership.change", present: false, relation: "notify",
-      serverId: "s1",
-      channelId: "c1",
-      userId: "viewer",
-    } as CommunityWsEvent)
+    emitChannelMembership(db, "s1", "c1", "viewer", "notify", false)
     expect(db.collections.channels.get("c1")).toBeDefined()
     expect(db.collections.channels.get("thread1")).toBeDefined()
   })
@@ -2680,59 +2424,30 @@ describe("community DB sync", () => {
     seedServers(db, [railServer({ name: "Alook" })])
     seedDms(db)
 
-    projectCommunityWsEventToDb(db.queryClient, {
+    emitWs(db, {
       type: "community:channel.create",
       serverId: "s1",
-      channel: channelResourceFixture({ serverId: "s1", ...{
-        id: "c1",
-        name: "general",
-        type: "text",
-        categoryId: null,
-        position: 2,
-        createdAt: "2026-09-25T00:00:00.000Z",
-      } }),
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:message.create",
-      profiles: [profileResourceFixture({ id: "peer", name: "Peer" })],
-      channelId: "c1",
-      serverId: "s1",
-      message: messageResourceFixture({ channelId: "c1", ...{
-        id: "m1", seq: 1, authorAvatarVersion: 0,
-        type: "chat",
-        authorId: "peer",
-        authorName: "Peer",
-        content: "hello",
-        createdAt: "2026-09-25T00:00:01.000Z",
-      } }),
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:status.update",
-      userId: "peer",
-      statusEmoji: "🌱",
-      statusText: "Growing",
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:identity.update",
-      userId: "peer",
-      avatar: "/peer-v2.png",
-      avatarVersion: 2,
-    } as CommunityWsEvent)
+      channel: channelResourceFixture({
+        serverId: "s1", id: "c1", name: "general", type: "text",
+        categoryId: null, position: 2, createdAt: "2026-09-25T00:00:00.000Z",
+      }),
+    })
+    projectWsMessageCreate(
+      db, "c1",
+      {
+        id: "m1", seq: 1, type: "chat", authorId: "peer", authorName: "Peer",
+        content: "hello", createdAt: "2026-09-25T00:00:01.000Z",
+      },
+      [profileResourceFixture({ id: "peer", name: "Peer" })],
+      "s1",
+    )
+    emitStatusUpdate(db, "peer", "🌱", "Growing")
+    emitIdentityUpdate(db, "peer", "/peer-v2.png", 2)
 
-    expect(db.collections.channels.get("c1")).toMatchObject({
-      serverId: "s1",
-      categoryId: null,
-      position: 2,
-    })
-    expect(db.collections.messages.get("m1")).toMatchObject({
-      channelId: "c1",
-      content: "hello",
-    })
+    expect(db.collections.channels.get("c1")).toMatchObject({ serverId: "s1", categoryId: null, position: 2 })
+    expect(db.collections.messages.get("m1")).toMatchObject({ channelId: "c1", content: "hello" })
     expect(db.collections.profiles.get("peer")).toMatchObject({
-      statusEmoji: "🌱",
-      statusText: "Growing",
-      avatar: "/peer-v2.png",
-      avatarVersion: 2,
+      statusEmoji: "🌱", statusText: "Growing", avatar: "/peer-v2.png", avatarVersion: 2,
     })
   })
 
@@ -2883,20 +2598,9 @@ describe("community DB sync", () => {
     })
 
     expect([...db.collections.messages.keys()]).toEqual([])
-    ingestMessages(db, "c1", messageSeedFixture("c1", [message("pin", "pin")]))
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:reaction.add",
-      channelId: "c1",
-      messageId: "pin",
-      emoji: "👍", userId: "viewer",
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:reaction.add",
-      channelId: "c1",
-      messageId: "pin",
-      userId: "viewer",
-      emoji: "👍",
-    } as CommunityWsEvent)
+    seedMessages(db, "c1", [message("pin", "pin")])
+    emitReactionAdd(db, "c1", "pin")
+    emitReactionAdd(db, "c1", "pin")
     expect(db.collections.messages.get("pin")).toMatchObject({
       content: "pin",
       reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["viewer"] }],
@@ -2914,45 +2618,17 @@ describe("community DB sync", () => {
     seedServerDetail(db, { categoryName: "Forum", channels: [{ id: "forum1", name: "forum", type: "forum" }] })
     projectChildThreadCreate(db, { parentChannelId: "forum1" })
 
-    db.queryClient.setQueryData(communityKeys.message("opener"), {
-      id: "opener",
-      type: "chat",
-      authorId: "peer",
-      authorName: "Peer",
-      authorAvatar: "P",
-      authorAvatarVersion: 0,
-      content: "cold opener",
-      createdAt: "2026-09-25T00:00:00.000Z",
-    })
+    const opener = {
+      id: "opener", type: "chat", authorId: "peer", authorName: "Peer",
+      authorAvatar: "P", authorAvatarVersion: 0, content: "cold opener", createdAt: "2026-09-25T00:00:00.000Z",
+    }
+    db.queryClient.setQueryData(communityKeys.message("opener"), opener)
 
     expect(db.collections.messages.get("opener")).toBeUndefined()
-    ingestMessages(db, "forum1", messageSeedFixture("forum1", [{
-      id: "opener",
-      type: "chat",
-      authorId: "peer",
-      authorName: "Peer",
-      authorAvatar: "P",
-      authorAvatarVersion: 0,
-      content: "cold opener",
-      createdAt: "2026-09-25T00:00:00.000Z",
-    }]))
-    expect(db.collections.messages.get("opener")).toMatchObject({
-      channelId: "forum1",
-      content: "cold opener",
-    })
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:reaction.add",
-      channelId: "forum1",
-      messageId: "opener",
-      emoji: "👍", userId: "viewer",
-    } as CommunityWsEvent)
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:reaction.add",
-      channelId: "forum1",
-      messageId: "opener",
-      userId: "viewer",
-      emoji: "👍",
-    } as CommunityWsEvent)
+    seedMessages(db, "forum1", [opener])
+    expect(db.collections.messages.get("opener")).toMatchObject({ channelId: "forum1", content: "cold opener" })
+    emitReactionAdd(db, "forum1", "opener")
+    emitReactionAdd(db, "forum1", "opener")
     expect(db.collections.messages.get("opener")).toMatchObject({
       content: "cold opener",
       reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["viewer"] }],
@@ -2967,20 +2643,14 @@ describe("forum archive channel semantics", () => {
     const message = messageResourceFixture({ id: "opener", channelId: "forum", content: "Post", thread: { id: "post", name: "Post", messageCount: 1, tags: ["archived"], participants: [] } })
     ingestMessages(db, "forum", [message])
     expect(db.collections.channels.get("post")).toBeUndefined()
-    await publishCommunityChannelMetadata(db.queryClient, { metadata: channelResourceFixture({ id: "forum", serverId: "s1", type: "forum" }), proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) } })
-    await publishCommunityChannelMetadata(db.queryClient, { metadata: channelResourceFixture({ id: "post", serverId: "s1", type: "thread", parentChannelId: "forum", parentMessageId: "opener" }), proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) } })
+    await publishChannelMeta(db, { id: "forum", serverId: "s1", type: "forum" })
+    await publishChannelMeta(db, {
+      id: "post", serverId: "s1", type: "thread", parentChannelId: "forum", parentMessageId: "opener",
+    })
     ingestMessages(db, "forum", [message])
     expect(db.collections.channels.get("post")).toMatchObject({ archived: false, tags: ["archived"] })
-    await publishCommunityChannelMetadata(db.queryClient, {
-      metadata: channelResourceFixture({
-        id: "post",
-        serverId: "s1",
-        type: "thread",
-        parentChannelId: "forum",
-        parentMessageId: "opener",
-        archived: true,
-      }),
-      proof: { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    await publishChannelMeta(db, {
+      id: "post", serverId: "s1", type: "thread", parentChannelId: "forum", parentMessageId: "opener", archived: true,
     })
     ingestMessages(db, "forum", [{ ...message, thread: { ...message.thread!, tags: [] } }])
     expect(db.collections.channels.get("post")).toMatchObject({ archived: true, tags: [] })
@@ -3053,28 +2723,27 @@ it.each(["warm", "cold", "normal"])("retains newer profile and status domains wh
   const { encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } = await import("@alook/shared")
   const db = await registry()
   const oldProfile = profileResourceFixture({ id: "late-author", name: "Before", aboutMe: "Before about", bannerColor: null, statusEmoji: "old", statusText: "Before status" })
-  if (order === "warm") await publishCommunityResourceBundle(db.queryClient, resourceBundleFixture({ profiles: [oldProfile] }), { token: captureCommunityLiveSnapshotToken(db.queryClient) })
+  if (order === "warm") await publishBundle(db, resourceBundleFixture({ profiles: [oldProfile] }))
   const delayed = encodeCommunityBrowserEvent({ type: "community:message.create", channelId: "c1", message: messageResourceFixture({ id: "late-create", authorId: oldProfile.id, authorName: oldProfile.name, authorAvatarVersion: oldProfile.avatarVersion }), profiles: [oldProfile] })
   if (!delayed.ok) throw new Error(JSON.stringify(delayed))
   if (order === "normal") {
-    projectCommunityWsEventToDb(db.queryClient, {
-      type: "community:message.create",
-      channelId: "c1",
-      message: wsCreateMessage({
+    projectWsMessageCreate(
+      db, "c1",
+      {
         id: "late-create",
         authorId: oldProfile.id,
         authorName: oldProfile.name,
         authorAvatarVersion: oldProfile.avatarVersion,
-      }),
-      profiles: [oldProfile],
-    })
+      },
+      [oldProfile],
+    )
   }
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:profile.update", userId: oldProfile.id, name: "After", discriminator: "0042", aboutMe: "After about", bannerColor: "blue", kind: "human", ownerUserId: null })
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:status.update", userId: oldProfile.id, statusEmoji: null, statusText: null })
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:identity.update", userId: oldProfile.id, avatar: "/after.png", avatarVersion: 2 })
+  emitProfileUpdate(db, oldProfile.id, "After", { discriminator: "0042", aboutMe: "After about", bannerColor: "blue" })
+  emitStatusUpdate(db, oldProfile.id, null, null)
+  emitIdentityUpdate(db, oldProfile.id, "/after.png", 2)
   const received = decodeCommunityBrowserEvent(delayed.envelope)
   if (!received.ok) throw new Error(JSON.stringify(received))
-  for (let delivery = 0; delivery < 3; delivery++) projectCommunityWsEventToDb(db.queryClient, received.event)
+  for (let delivery = 0; delivery < 3; delivery++) emitWs(db, received.event)
   expect(db.collections.profiles.get(oldProfile.id)).toMatchObject({ name: "After", aboutMe: "After about", bannerColor: "blue", statusEmoji: null, statusText: null, avatar: "/after.png", avatarVersion: 2 })
   expect(db.collections.messages.get("late-create")?.authorId).toBe(oldProfile.id)
 })
@@ -3085,41 +2754,37 @@ it("does not let a message dependency seed fence an already in-flight valid HTTP
   const token = captureCommunityLiveSnapshotToken(db.queryClient)
   const before = beginCommunityProfileSeed(db).revision
   const profile = profileResourceFixture({ id: "seed-http", name: "Message snapshot", statusEmoji: null, statusText: "" })
-  projectCommunityWsEventToDb(db.queryClient, {
-    type: "community:message.create",
-    channelId: "c1",
-    message: wsCreateMessage({
-      id: "seed-http-message",
-      authorId: profile.id,
-      authorName: profile.name,
-      authorAvatarVersion: 0,
-    }),
-    profiles: [profile],
-  })
+  projectWsMessageCreate(
+    db, "c1",
+    { id: "seed-http-message", authorId: profile.id, authorName: profile.name },
+    [profile],
+  )
   expect(beginCommunityProfileSeed(db).revision).toBe(before)
-  await publishCommunityResourceBundle(db.queryClient, resourceBundleFixture({ profiles: [{ ...profile, name: "Current HTTP", aboutMe: "Actual current read", statusEmoji: "🎧", statusText: "Current" }] }), { token })
+  await publishBundle(db, resourceBundleFixture({
+    profiles: [{
+      ...profile,
+      name: "Current HTTP",
+      aboutMe: "Actual current read",
+      statusEmoji: "🎧",
+      statusText: "Current",
+    }],
+  }), undefined, token)
   expect(db.collections.profiles.get(profile.id)).toMatchObject({ name: "Current HTTP", aboutMe: "Actual current read", statusEmoji: "🎧", statusText: "Current" })
 })
 
 it("drops unmaterialized profile fields across the actual profile account epoch", async () => {
   const db = await registry()
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:profile.update", userId: "epoch-author", name: "Private prior account", discriminator: "9999", aboutMe: "Prior account", bannerColor: null, kind: "human", ownerUserId: null })
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:status.update", userId: "epoch-author", statusEmoji: "old", statusText: "Prior account" })
+  emitProfileUpdate(db, "epoch-author", "Private prior account", { discriminator: "9999", aboutMe: "Prior account" })
+  emitStatusUpdate(db, "epoch-author", "old", "Prior account")
   expect(db.collections.profiles.has("epoch-author")).toBe(false)
   db.runtime.ws.actions.activateProfileAccount("other")
   db.runtime.ws.actions.activateProfileAccount("viewer")
   const profile = profileResourceFixture({ id: "epoch-author", name: "Current owner", aboutMe: "Current", statusEmoji: null, statusText: "" })
-  projectCommunityWsEventToDb(db.queryClient, {
-    type: "community:message.create",
-    channelId: "c1",
-    message: wsCreateMessage({
-      id: "epoch-message",
-      authorId: profile.id,
-      authorName: profile.name,
-      authorAvatarVersion: 0,
-    }),
-    profiles: [profile],
-  })
+  projectWsMessageCreate(
+    db, "c1",
+    { id: "epoch-message", authorId: profile.id, authorName: profile.name },
+    [profile],
+  )
   expect(db.collections.profiles.get(profile.id)).toMatchObject(profile)
 })
 
@@ -3132,32 +2797,22 @@ it.each([
 ])("canonicalizes actual approval image values through the message writer ($image, current=$currentVersion)", async ({ image, currentVersion, expected, expectedVersion }) => {
   const db = await registry()
   const other = profileResourceFixture({ id: "other", name: "Current Other", avatar: "/current.png", avatarVersion: currentVersion })
-  await publishCommunityResourceBundle(db.queryClient, resourceBundleFixture({ profiles: [other] }), { token: captureCommunityLiveSnapshotToken(db.queryClient) })
+  await publishBundle(db, resourceBundleFixture({ profiles: [other] }))
   const author = profileResourceFixture({ id: "approval-bot", name: "Bot" })
-  projectCommunityWsEventToDb(db.queryClient, {
-    type: "community:message.create",
-    channelId: "c1",
-    profiles: [author, other],
-    message: wsCreateMessage({
-      id: "approval-image",
-      authorId: author.id,
-      authorName: author.name,
-      authorAvatarVersion: 0,
-      approval: {
-        friendshipId: "friendship",
-        status: "pending",
-        waitingOn: "you",
-        otherProfile: { id: other.id, name: "Card label", discriminator: "0042", image, avatarVersion: 2 },
-        botProfile: {
-          id: author.id,
-          name: author.name,
-          discriminator: author.discriminator,
-          image: null,
-          avatarVersion: 0,
-        },
+  projectWsMessageCreate(db, "c1", {
+    id: "approval-image",
+    authorId: author.id,
+    authorName: author.name,
+    approval: {
+      friendshipId: "friendship",
+      status: "pending",
+      waitingOn: "you",
+      otherProfile: { id: other.id, name: "Card label", discriminator: "0042", image, avatarVersion: 2 },
+      botProfile: {
+        id: author.id, name: author.name, discriminator: author.discriminator, image: null, avatarVersion: 0,
       },
-    }),
-  })
+    },
+  }, [author, other])
   expect(db.collections.profiles.get(other.id)).toMatchObject({ name: "Current Other", avatar: expected, avatarVersion: expectedVersion })
 })
 
@@ -3166,31 +2821,22 @@ it("seeds an unseen stranger's approval profile on live community:message.create
   const author = profileResourceFixture({ id: "approval-bot", name: "Cecilia", discriminator: "7971" })
   const stranger = profileResourceFixture({ id: "u_bruce", name: "Bruce", discriminator: "3303" })
   expect(db.collections.profiles.get(stranger.id)).toBeUndefined()
-  projectCommunityWsEventToDb(db.queryClient, {
-    type: "community:message.create",
-    channelId: "dm_1",
-    profiles: [author, stranger],
-    message: wsCreateMessage({
-      id: "approval-stranger",
-      channelId: "dm_1",
-      authorId: author.id,
-      authorName: author.name,
-      authorAvatarVersion: 0,
-      approval: {
-        friendshipId: "fr_stranger",
-        status: "pending",
-        waitingOn: "you",
-        otherProfile: { id: stranger.id, name: stranger.name, discriminator: stranger.discriminator, image: null, avatarVersion: 0 },
-        botProfile: {
-          id: author.id,
-          name: author.name,
-          discriminator: author.discriminator,
-          image: null,
-          avatarVersion: 0,
-        },
+  projectWsMessageCreate(db, "dm_1", {
+    id: "approval-stranger",
+    authorId: author.id,
+    authorName: author.name,
+    approval: {
+      friendshipId: "fr_stranger",
+      status: "pending",
+      waitingOn: "you",
+      otherProfile: {
+        id: stranger.id, name: stranger.name, discriminator: stranger.discriminator, image: null, avatarVersion: 0,
       },
-    }),
-  })
+      botProfile: {
+        id: author.id, name: author.name, discriminator: author.discriminator, image: null, avatarVersion: 0,
+      },
+    },
+  }, [author, stranger])
   expect(db.collections.profiles.get(stranger.id)).toMatchObject({ id: stranger.id, name: "Bruce", discriminator: "3303" })
 })
 
@@ -3201,16 +2847,11 @@ describe("decision card responder preservation in community-db sync", () => {
     const baseEmbed = buildDecisionCardEmbed(
       {
         summary: "Confirm ship",
-        questions: [
-          {
-            id: "q1",
-            question: "Ship?",
-            options: [
-              { id: "yes", label: "Yes" },
-              { id: "no", label: "No" },
-            ],
-          },
-        ],
+        questions: [{
+          id: "q1",
+          question: "Ship?",
+          options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+        }],
       },
       [
         { userId: "u_gus", handle: "@gus#1813" },
@@ -3219,34 +2860,24 @@ describe("decision card responder preservation in community-db sync", () => {
     )
     const hydratedEmbed = { ...baseEmbed, respondedUserIds: ["u_gus"] }
     const channel = channelResourceFixture({ id: "c1", type: "dm", serverId: null })
-    const cardMsg = messageResourceFixture({
-      id: "card_1",
-      channelId: "c1",
-      authorId: "bot_evan",
-      embeds: [hydratedEmbed],
-    })
-    await publishCommunityResourceBundle(
-      db.queryClient,
-      fullResourceBundleFixture("viewer", [], [channel], [cardMsg]),
-      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-      [{ id: cardMsg.id, channelId: channel.id }],
-    )
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus"])
+    const makeCard = (
+      embeds: NonNullable<Parameters<typeof messageResourceFixture>[0]>["embeds"],
+    ) => messageResourceFixture({ id: "card_1", channelId: "c1", authorId: "bot_evan", embeds })
+    const publishCard = (msg: ReturnType<typeof makeCard>) =>
+      publishBundle(
+        db,
+        fullResourceBundleFixture("viewer", [], [channel], [msg]),
+        [{ id: msg.id, channelId: channel.id }],
+      )
+    const readCard = () => extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card
+    const cardMsg = makeCard([hydratedEmbed])
+    await publishCard(cardMsg)
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus"])
 
     // Unchecked snapshot (respondedUserIds omitted) arrives for the same card — must NOT wipe u_gus.
-    const uncheckedCard = messageResourceFixture({
-      id: "card_1",
-      channelId: "c1",
-      authorId: "bot_evan",
-      embeds: [baseEmbed],
-    })
-    await publishCommunityResourceBundle(
-      db.queryClient,
-      fullResourceBundleFixture("viewer", [], [channel], [uncheckedCard]),
-      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-      [{ id: uncheckedCard.id, channelId: channel.id }],
-    )
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus"])
+    const uncheckedCard = makeCard([baseEmbed])
+    await publishCard(uncheckedCard)
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus"])
 
     // Live committed reply from u_alice arrives in the same channel — appends u_alice.
     projectWsMessageCreate(
@@ -3254,7 +2885,7 @@ describe("decision card responder preservation in community-db sync", () => {
       { id: "reply_alice", authorId: "u_alice", authorName: "alice", replyToId: "card_1" },
       [profileResourceFixture({ id: "u_alice", name: "alice" })],
     )
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice"])
 
     // Self-reply by card author and cross-channel reply must NOT be counted.
     projectWsMessageCreate(
@@ -3267,21 +2898,16 @@ describe("decision card responder preservation in community-db sync", () => {
       { id: "reply_cross", authorId: "u_other", authorName: "other", replyToId: "card_1" },
       [profileResourceFixture({ id: "u_other", name: "other" })],
     )
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice"])
 
     // Optimistic dismiss marks viewerDismissed, survives unchecked snapshot, and rolls back without dropping responders.
     const dismissSnapshot = markDecisionCardDismissedOptimistically(db, "card_1")
     expect(dismissSnapshot).toBeDefined()
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.viewerDismissed).toBe(true)
-    await publishCommunityResourceBundle(
-      db.queryClient,
-      fullResourceBundleFixture("viewer", [], [channel], [uncheckedCard]),
-      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-      [{ id: uncheckedCard.id, channelId: channel.id }],
-    )
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.viewerDismissed).toBe(true)
+    expect(readCard()?.viewerDismissed).toBe(true)
+    await publishCard(uncheckedCard)
+    expect(readCard()?.viewerDismissed).toBe(true)
     restoreDecisionCardDismissedOptimistically(db, dismissSnapshot!)
-    const restoredCard = extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card
+    const restoredCard = readCard()
     expect(restoredCard?.viewerDismissed).toBe(false)
     expect(restoredCard?.respondedUserIds).toEqual(["u_gus", "u_alice"])
 
@@ -3290,15 +2916,15 @@ describe("decision card responder preservation in community-db sync", () => {
     expect(markDecisionCardRespondedOptimistically(db, "card_1", "bot_evan")).toBeUndefined()
     const responderSnapshot = markDecisionCardRespondedOptimistically(db, "card_1", "u_bob")
     expect(responderSnapshot).toMatchObject({ messageId: "card_1", responderUserId: "u_bob" })
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_bob"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_bob"])
     projectWsMessageCreate(
       db, "c1",
       { id: "reply_carol", authorId: "u_carol", authorName: "carol", replyToId: "card_1" },
       [profileResourceFixture({ id: "u_carol", name: "carol" })],
     )
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol", "u_bob"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol", "u_bob"])
     restoreDecisionCardRespondedOptimistically(db, responderSnapshot!)
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol"])
 
     // Same-account two-device race: Device A marks Bob optimistically, Device B's confirmed WS reply lands, then Device A fails and rolls back -> Bob stays responded.
     const bobSecondDeviceSnapshot = markDecisionCardRespondedOptimistically(db, "card_1", "u_bob")
@@ -3309,25 +2935,17 @@ describe("decision card responder preservation in community-db sync", () => {
       [profileResourceFixture({ id: "u_bob", name: "bob" })],
     )
     restoreDecisionCardRespondedOptimistically(db, bobSecondDeviceSnapshot!)
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol", "u_bob"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol", "u_bob"])
 
     // Authoritative server snapshot confirming a responder also protects against a stale pending rollback even without the reply row in local window.
     const daveSnapshot = markDecisionCardRespondedOptimistically(db, "card_1", "u_dave")
     expect(daveSnapshot).toMatchObject({ messageId: "card_1", responderUserId: "u_dave" })
-    const authoritativeWithDave = messageResourceFixture({
-      id: "card_1",
-      channelId: "c1",
-      authorId: "bot_evan",
-      embeds: [{ ...baseEmbed, respondedUserIds: ["u_gus", "u_alice", "u_carol", "u_bob", "u_dave"] }],
-    })
-    await publishCommunityResourceBundle(
-      db.queryClient,
-      fullResourceBundleFixture("viewer", [], [channel], [authoritativeWithDave]),
-      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
-      [{ id: authoritativeWithDave.id, channelId: channel.id }],
-    )
+    await publishCard(makeCard([{
+      ...baseEmbed,
+      respondedUserIds: ["u_gus", "u_alice", "u_carol", "u_bob", "u_dave"],
+    }]))
     restoreDecisionCardRespondedOptimistically(db, daveSnapshot!)
-    expect(extractDecisionCardFromEmbeds(db.collections.messages.get("card_1")?.embeds).card?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol", "u_bob", "u_dave"])
+    expect(readCard()?.respondedUserIds).toEqual(["u_gus", "u_alice", "u_carol", "u_bob", "u_dave"])
   })
 })
 
@@ -3373,22 +2991,13 @@ describe("revision tracking and typing membership lookup", () => {
     }))
     await writeCommunityCollectionRows(db, "serverMemberships", memberRows, (r) => r.id)
     await writeCommunityCollectionRows(db, "channels", [
-      canonicalChannelRow({
+      canonicalChannelRow(channelResourceFixture({
         id: "ch-scan",
         serverId: "srv-scan",
-        type: "text",
         name: "general",
-        topic: "",
-        categoryId: null,
-        parentChannelId: null,
-        parentMessageId: null,
         creatorId: "u-scan-0",
-        position: 0,
-        archived: false,
         createdAt: "2026-11-26T00:00:00.000Z",
-        lastMessageAt: null,
-        messageCount: 0,
-      }),
+      })),
     ], (r) => r.id)
 
     let someIterations = 0
@@ -3419,62 +3028,40 @@ describe("revision tracking and typing membership lookup", () => {
 
   it("ingests included.groupDms from attention snapshots and patches memberCount and memberPreviewIds onto channels", async () => {
     const db = await registry()
-    const snapshot = AccountAttentionSnapshotSchema.parse({
-      scopes: [{
+    const profiles = [
+      profileResourceFixture({ id: "viewer", name: "Viewer", discriminator: "0001" }),
+      profileResourceFixture({ id: "u2", name: "Alice", discriminator: "0002" }),
+      profileResourceFixture({ id: "u3", name: "Bob", discriminator: "0003" }),
+    ]
+    const snapshot = AccountAttentionSnapshotSchema.parse(makeAttentionSnapshot({
+      scopes: [makeAttentionScope({
         scopeId: "grp12345",
-        channelId: "grp12345",
         serverId: null,
-        parentChannelId: null,
-        ordinaryUnread: true,
         lastUnreadSeq: 3,
         unreadCount: 2,
         lastAttentionSeq: null,
         attentionCount: 0,
-      }],
-      items: [],
-      limit: 100,
-      truncated: false,
+      })],
       included: {
         servers: [],
         channels: [],
         dms: [],
         groupDms: [{
-          id: "grp12345",
-          name: "Launch Crew",
-          creatorId: "u2",
-          memberCount: 3,
-          memberPreviewIds: ["viewer", "u2", "u3"],
-          lastMessageAt: "2026-10-28T00:00:00.000Z",
-          lastUnreadSeq: 3,
+          id: "grp12345", name: "Launch Crew", creatorId: "u2", memberCount: 3,
+          memberPreviewIds: ["viewer", "u2", "u3"], lastMessageAt: "2026-10-28T00:00:00.000Z", lastUnreadSeq: 3,
         }],
-        profiles: [
-          { userId: "viewer", name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 },
-          { userId: "u2", name: "Alice", discriminator: "0002", avatar: null, avatarVersion: 0 },
-          { userId: "u3", name: "Bob", discriminator: "0003", avatar: null, avatarVersion: 0 },
-        ],
+        profiles: profiles.map(({ id, ...rest }) => ({ userId: id, ...rest })),
         messages: [],
       },
-      resources: {
-        viewerId: "viewer",
-        servers: [],
-        serverMemberships: [],
+      resources: resourceBundleFixture({
         channels: [channelResourceFixture({
-          id: "grp12345",
-          serverId: null,
-          name: "Launch Crew",
-          type: "group_dm",
-          creatorId: "u2",
-          lastMessageAt: "2026-10-28T00:00:00.000Z",
+          id: "grp12345", serverId: null, name: "Launch Crew", type: "group_dm",
+          creatorId: "u2", lastMessageAt: "2026-10-28T00:00:00.000Z",
         })],
         memberships: [{ channelId: "grp12345", userId: "viewer", relation: "access", source: "added" }],
-        profiles: [
-          { id: "viewer", name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 },
-          { id: "u2", name: "Alice", discriminator: "0002", avatar: null, avatarVersion: 0 },
-          { id: "u3", name: "Bob", discriminator: "0003", avatar: null, avatarVersion: 0 },
-        ],
-        messages: [],
-      },
-    })
+        profiles,
+      }),
+    }))
 
     ingestAttentionSnapshot(db, snapshot)
 
@@ -3538,38 +3125,15 @@ describe("revision tracking and typing membership lookup", () => {
     const newerIncomingAt = "2026-10-08T00:12:00.000Z"
 
     await writeCommunityCollectionRows(db, "channels", [
-      canonicalChannelRow({
-        id: "c1",
-        serverId: "s1",
-        name: "general",
-        type: "text",
-        topic: "",
-        position: 0,
-        creatorId: "viewer",
-        parentChannelId: null,
-        parentMessageId: null,
-        categoryId: null,
-        archived: false,
-        messageCount: 1,
-        createdAt: "2026-10-08T00:00:00.000Z",
-        lastMessageAt: staleAt,
-      }),
-      canonicalChannelRow({
-        id: "th-1",
-        serverId: "s1",
-        name: "fallback-0",
-        type: "thread",
-        topic: "",
-        position: 0,
-        creatorId: "peer",
-        parentChannelId: "c1",
-        parentMessageId: "opener-1",
-        categoryId: null,
-        archived: false,
-        messageCount: 1,
-        createdAt: "2026-10-08T00:01:00.000Z",
-        lastMessageAt: staleAt,
-      }),
+      canonicalChannelRow(channelResourceFixture({
+        id: "c1", serverId: "s1", name: "general", messageCount: 1,
+        createdAt: "2026-10-08T00:00:00.000Z", lastMessageAt: staleAt,
+      })),
+      canonicalChannelRow(channelResourceFixture({
+        id: "th-1", serverId: "s1", name: "fallback-0", type: "thread", creatorId: "peer",
+        parentChannelId: "c1", parentMessageId: "opener-1", messageCount: 1,
+        createdAt: "2026-10-08T00:01:00.000Z", lastMessageAt: staleAt,
+      })),
     ], (row) => row.id)
 
     const staleThread = {
@@ -3672,15 +3236,11 @@ describe("revision tracking and typing membership lookup", () => {
       expect(channelWrites).toHaveLength(0)
 
       // Racing older HTTP channel metadata with stale lastMessageAt must NOT overwrite the fenced timestamp.
-      await publishCommunityChannelMetadata(db.queryClient, {
-        metadata: channelResourceFixture({
-          id: "ch-batch",
-          serverId: "s-batch",
-          name: "batch",
-          lastMessageAt: staleAt,
-        }),
-        proof: { token: olderSnapshotToken },
-      })
+      await publishChannelMeta(
+        db,
+        { id: "ch-batch", serverId: "s-batch", name: "batch", lastMessageAt: staleAt },
+        olderSnapshotToken,
+      )
       expect(db.collections.channels.get("ch-batch")?.lastMessageAt).toBe(createdAt)
     } finally {
       chSub.unsubscribe()

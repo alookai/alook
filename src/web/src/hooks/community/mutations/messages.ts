@@ -595,34 +595,39 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
   return wrapOriginInputMutation(origin, mutation)
 }
 
-export type DismissInboxTodoArgs = { messageId: string }
+type OriginRunOptions = Parameters<Parameters<CommunityOrigin["runWith"]>[1]>[0]
+type AttentionItemMatcherArg = Parameters<Parameters<typeof removeAttentionItemsOptimistically>[1]>[0]
 
-export function useDismissInboxTodo() {
+function useAttentionRemovalMutation<
+  TInput,
+  TExtraContext extends Record<string, unknown> = Record<string, never>,
+>(config: {
+  scopeId: string
+  includeMessages?: boolean
+  errorFallback: string
+  run: (input: TInput, options: OriginRunOptions) => Promise<{ revision: number }>
+  matchesItem: (item: AttentionItemMatcherArg, input: TInput) => boolean
+  applyExtraOptimistic?: (registry: NonNullable<CommunityOrigin["registry"]>, input: TInput) => TExtraContext
+  restoreExtraOptimistic?: (registry: NonNullable<CommunityOrigin["registry"]>, ctx: TExtraContext) => void
+}) {
   const origin = useCommunityMutationOrigin()
-  type Original = ReturnType<typeof origin.begin>["token"]
+  type Context = { attentionSnapshot?: AttentionIntent; extra?: TExtraContext }
   const mutation = useMutation<
     { revision: number },
     Error,
-    { input: DismissInboxTodoArgs; original: Original },
-    { attentionSnapshot?: AttentionIntent; messageDismissSnapshot?: DecisionCardDismissOptimisticSnapshot }
+    { input: TInput; original: CommunityOriginToken },
+    Context
   >({
-    scope: { id: "community-todo-dismiss" },
-    mutationFn: async ({ input: { messageId }, original }) => {
-      return origin.runWith(
-        original,
-        (options) => webSdk.me.dismissInboxTodo(messageId, options),
-      )
-    },
-    onMutate: async ({ input: { messageId }, original }) => {
-      const registry = await preloadAttentionCollections(origin, original, true)
+    scope: { id: config.scopeId },
+    mutationFn: ({ input, original }) =>
+      origin.runWith(original, (options) => config.run(input, options)),
+    onMutate: async ({ input, original }) => {
+      const registry = await preloadAttentionCollections(origin, original, config.includeMessages)
       const attentionSnapshot = registry
-        ? removeAttentionItemsOptimistically(
-            registry,
-            (item) => item.kind === "question" && item.messageId === messageId,
-          )
+        ? removeAttentionItemsOptimistically(registry, (item) => config.matchesItem(item, input))
         : undefined
-      const messageDismissSnapshot = markDecisionCardDismissedOptimistically(registry!, messageId)
-      return { attentionSnapshot, messageDismissSnapshot }
+      const extra = config.applyExtraOptimistic?.(registry!, input)
+      return { attentionSnapshot, extra }
     },
     onSuccess: async (_result, { original }, context) => {
       origin.assert(original)
@@ -638,16 +643,39 @@ export function useDismissInboxTodo() {
       if (registry && ctx?.attentionSnapshot) {
         restoreAttentionOptimisticSnapshot(registry, ctx.attentionSnapshot)
       }
-      if (registry && ctx?.messageDismissSnapshot) {
-        restoreDecisionCardDismissedOptimistically(registry, ctx.messageDismissSnapshot)
+      if (registry && ctx?.extra) {
+        config.restoreExtraOptimistic?.(registry, ctx.extra)
       }
       try { origin.assert(original) } catch { return }
       if (isAbortError(err)) return
       if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
-      toastApiError(err, "Failed to dismiss question")
+      toastApiError(err, config.errorFallback)
     },
   })
   return wrapOriginInputMutation(origin, mutation)
+}
+
+export type DismissInboxTodoArgs = { messageId: string }
+
+export function useDismissInboxTodo() {
+  return useAttentionRemovalMutation<
+    DismissInboxTodoArgs,
+    { messageDismissSnapshot?: DecisionCardDismissOptimisticSnapshot }
+  >({
+    scopeId: "community-todo-dismiss",
+    includeMessages: true,
+    errorFallback: "Failed to dismiss question",
+    run: ({ messageId }, options) => webSdk.me.dismissInboxTodo(messageId, options),
+    matchesItem: (item, { messageId }) => item.kind === "question" && item.messageId === messageId,
+    applyExtraOptimistic: (registry, { messageId }) => ({
+      messageDismissSnapshot: markDecisionCardDismissedOptimistically(registry, messageId),
+    }),
+    restoreExtraOptimistic: (registry, { messageDismissSnapshot }) => {
+      if (messageDismissSnapshot) {
+        restoreDecisionCardDismissedOptimistically(registry, messageDismissSnapshot)
+      }
+    },
+  })
 }
 
 export type { ReactionArgs } from "./message-command-inputs"
@@ -789,57 +817,13 @@ export function useMarkAllInboxRead() {
 export type DeleteMentionArgs = { mentionId: string }
 
 export function useDeleteMention() {
-  const origin = useCommunityMutationOrigin()
-  type Original = ReturnType<typeof origin.begin>["token"]
-  const mutation = useMutation<
-    { revision: number },
-    Error,
-    { input: DeleteMentionArgs; original: Original },
-    {
-      attentionSnapshot?: AttentionIntent
-    }
-  >({
-    scope: { id: "community-mention-delete" },
-    mutationFn: async ({ input: { mentionId }, original }) => {
-      return origin.runWith(
-        original,
-        (options) => webSdk.me.deleteInboxMention(mentionId, options),
-      )
-    },
-    onMutate: async ({ input: args, original }) => {
-      const registry = await preloadAttentionCollections(origin, original)
-      const attentionSnapshot = registry
-        ? removeAttentionItemsOptimistically(
-            registry,
-            (item) => (
-              item.sourceId === args.mentionId
-              && (item.kind === "mention" || item.kind === "reply")
-            ),
-          )
-        : undefined
-      return { attentionSnapshot }
-    },
-    onSuccess: async (_result, { original }, context) => {
-      origin.assert(original)
-      const registry = origin.registry
-      if (registry && context.attentionSnapshot) {
-        await commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
-        origin.assert(original)
-        void reconcileAccountAttention(registry).catch(() => undefined)
-      }
-    },
-    onError: (err, { original }, ctx) => {
-      const registry = origin.registry
-      if (registry && ctx?.attentionSnapshot) {
-        restoreAttentionOptimisticSnapshot(registry, ctx.attentionSnapshot)
-      }
-      try { origin.assert(original) } catch { return }
-      if (isAbortError(err)) return
-      if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
-      toastApiError(err, "Failed to remove mention")
-    },
+  return useAttentionRemovalMutation<DeleteMentionArgs>({
+    scopeId: "community-mention-delete",
+    errorFallback: "Failed to remove mention",
+    run: ({ mentionId }, options) => webSdk.me.deleteInboxMention(mentionId, options),
+    matchesItem: (item, { mentionId }) =>
+      item.sourceId === mentionId && (item.kind === "mention" || item.kind === "reply"),
   })
-  return wrapOriginInputMutation(origin, mutation)
 }
 
 export type DeleteMessageArgs = {

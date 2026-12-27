@@ -35,7 +35,6 @@ import {
   persistentFakeDriver,
   stubLogger,
   type FakeSession,
-  type TestAgentSession,
 } from "../test-utils/daemon-test-harness.js";
 
 function controllableChildDriver(id: string): { driver: Driver; stdout: PassThrough; parseLine: ReturnType<typeof vi.fn> } {
@@ -293,7 +292,125 @@ function fireManagedTurnFailure(
   });
 }
 
-function makeDeferred<T>() {
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const flushTick = () => sleep(0);
+
+function defaultRuntimeCfg(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
+  return {
+    version: 1,
+    runtime: "codex",
+    model: { kind: "default" },
+    mode: { kind: "default" },
+    ...overrides,
+  };
+}
+
+function mgrInternal<T = Record<string, any>>(mgr: AgentProcessManager): T {
+  return mgr as unknown as T;
+}
+
+function auditErrors(spy: ReturnType<typeof vi.fn>, code?: string) {
+  return spy.mock.calls.filter(([, ev]) => {
+    const row = ev as { kind?: string; payload?: { code?: string } } | undefined;
+    return code === undefined ? row?.kind === "error" : row?.payload?.code === code;
+  });
+}
+
+function hasLog(
+  calls: Array<[string, unknown[]]>,
+  message: string,
+  match?: Record<string, unknown>,
+): boolean {
+  return calls.some(([m, d]) => {
+    if (m !== message) return false;
+    if (!match) return true;
+    const detail = (d[0] ?? {}) as Record<string, unknown>;
+    return Object.entries(match).every(([k, v]) => detail[k] === v);
+  });
+}
+
+function makeReturnedEvent(
+  input: AgentMessage,
+  opts: {
+    commandId?: string;
+    ordinal?: number;
+    evidence?: "explicitly_rejected" | "unknown";
+    reason?: string;
+    retryable?: boolean;
+  } = {},
+) {
+  return {
+    type: "command_returned" as const,
+    input: { commandId: opts.commandId ?? input.id, attemptId: input.attemptId ?? input.id },
+    message: input,
+    ordinal: opts.ordinal ?? 2,
+    evidence: opts.evidence ?? ("explicitly_rejected" as const),
+    reason: opts.reason ?? "native_busy",
+    retryable: opts.retryable ?? true,
+  };
+}
+
+function makeCommandFailed(
+  commandId: string,
+  code: string,
+  opts: {
+    scope?: "turn" | "input";
+    turnId?: string;
+    category?: "process" | "cancelled";
+    message?: string;
+    retryable?: boolean;
+  } = {},
+) {
+  return {
+    type: "command_failed" as const,
+    scope: opts.scope ?? ("input" as const),
+    commandId,
+    turnId: opts.turnId ?? "root-turn",
+    error: {
+      category: opts.category ?? ("process" as const),
+      code,
+      message: opts.message ?? "failed",
+      retryable: opts.retryable ?? false,
+    },
+  };
+}
+
+function makeRejectedReceipt(
+  code: string,
+  opts: {
+    reason?: "runtime_unavailable" | "closed";
+    category?: "process" | "cancelled";
+    message?: string;
+    retryable?: boolean;
+  } = {},
+) {
+  return {
+    status: "rejected" as const,
+    reason: opts.reason ?? ("closed" as const),
+    error: {
+      category: opts.category ?? ("process" as const),
+      code,
+      message: opts.message ?? "closed",
+      retryable: opts.retryable ?? true,
+    },
+  };
+}
+
+function makeQueuedSend(
+  session: FakeSession,
+  reason: "runtime_busy" | "unsafe_boundary" = "unsafe_boundary",
+  opts: { emitEvent?: boolean; onQueue?: (input: AgentMessage) => void } = {},
+) {
+  session.send = vi.fn(async (input: AgentMessage) => {
+    opts.onQueue?.(input);
+    if (opts.emitEvent) {
+      void session.pushAgentEvent({ type: "command_queued", commandId: input.id, reason });
+    }
+    return { status: "queued" as const, reason, commandId: input.id };
+  });
+}
+
+function makeDeferred<T = void>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
@@ -301,6 +418,33 @@ function makeDeferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function trackSettled(promise: Promise<unknown>): () => boolean {
+  let settled = false;
+  const mark = () => {
+    settled = true;
+  };
+  void promise.then(mark, mark);
+  return () => settled;
+}
+
+function setSessionProp(session: FakeSession, key: "events" | "closed", value: unknown): void {
+  Object.defineProperty(session, key, { value });
+}
+
+function makeTestClock(initial = 0, stepMs = 10) {
+  let now = initial;
+  return {
+    now: () => now,
+    set: (ms: number) => {
+      now = ms;
+    },
+    advance: async (toMs: number, step = stepMs) => {
+      now = toMs;
+      await vi.advanceTimersByTimeAsync(step);
+    },
+  };
 }
 
 async function startAndInit(
@@ -339,6 +483,14 @@ async function completeTurn(
   });
 }
 
+function pushTurnEvent(
+  session: FakeSession,
+  type: string,
+  fields: Record<string, unknown> = {},
+): Promise<void> {
+  return session.pushAgentEvent({ type, turnId: "test-turn", ...fields } as never);
+}
+
 function makeManager(
   opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
     driver?: Driver;
@@ -357,12 +509,16 @@ function makeManager(
     sessionIndex += 1;
     return next;
   };
+  const logger = managerOpts.logger ?? stubLogger();
+  const onBotAuditEvent = managerOpts.onBotAuditEvent ?? vi.fn();
   const onRuntimeSpawnFailed = managerOpts.onRuntimeSpawnFailed ?? vi.fn();
   const onRuntimeSessionEstablished = managerOpts.onRuntimeSessionEstablished ?? vi.fn();
   const onTokenUsage = managerOpts.onTokenUsage ?? vi.fn();
   const mgr = createTestManager({
     ...(driver ? { driverFor: () => driver } : {}),
     sessionFactory: managerOpts.sessionFactory ?? defaultFactory,
+    logger,
+    onBotAuditEvent,
     onRuntimeSpawnFailed,
     onRuntimeSessionEstablished,
     onTokenUsage,
@@ -370,7 +526,16 @@ function makeManager(
   });
   if (launchId === undefined || launchId === null) mgr.register("a1");
   else mgr.register("a1", { launchId });
-  return { mgr, session: sessions[0]!, sessions, onRuntimeSpawnFailed, onRuntimeSessionEstablished, onTokenUsage };
+  return {
+    mgr,
+    session: sessions[0]!,
+    sessions,
+    logger: logger as ReturnType<typeof stubLogger>,
+    onBotAuditEvent: onBotAuditEvent as ReturnType<typeof vi.fn>,
+    onRuntimeSpawnFailed,
+    onRuntimeSessionEstablished,
+    onTokenUsage,
+  };
 }
 
 describe("AgentProcessManager returned input responsibility", () => {
@@ -384,14 +549,14 @@ describe("AgentProcessManager returned input responsibility", () => {
     mgr.deliver("a1", { id: "B", seq: 2, text: "extra" });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     const original = send.mock.calls[0]![0];
-    const returned = { type: "command_returned", input: { commandId: "B", attemptId: original.attemptId ?? original.id }, message: original, ordinal: 2, evidence: "explicitly_rejected", reason: "native_busy", retryable: true } as const;
+    const returned = makeReturnedEvent(original, { commandId: "B" });
     await session.pushAgentEvent(returned);
     expect(stop).not.toHaveBeenCalled();
     expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
     mgr.deliver("a1", { id: "C", seq: 3, text: "later" });
     expect(send).toHaveBeenCalledTimes(1);
     expect(mgr.snapshot().agents.a1.inbox.map((input) => input.id)).toEqual(["B", "C"]);
-    await session.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["A"], result: { outcome: "success", backendSessionId: "thread_1" } });
+    await completeTurn(session, { commandIds: ["A"] });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     const retried = send.mock.calls[1]![0];
     expect(retried).toMatchObject({ id: "B", text: original.text, sequence: 2 });
@@ -413,38 +578,54 @@ describe("AgentProcessManager returned input responsibility", () => {
     mgr.deliver("a1", { id: "C", text: "already delivered" });
     await drainEventTasks();
     const input = send.mock.calls[0]![0];
-    await session.pushAgentEvent({ type: "command_returned", input: { commandId: "B", attemptId: input.attemptId ?? input.id }, message: input, ordinal: 2, evidence: "explicitly_rejected", reason: "native refused", retryable: true });
-    expect(send.mock.calls.map(([input]) => input.id)).toEqual(["B", "C"]);
-    expect(mgr.snapshot().agents.a1.inbox.map(input => input.id)).toEqual(["B"]);
-    await session.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["A", "C"], result: { outcome: "success", backendSessionId: "thread_1" } });
+    await session.pushAgentEvent(makeReturnedEvent(input, { commandId: "B", reason: "native refused" }));
+    expect(send.mock.calls.map(([msg]) => msg.id)).toEqual(["B", "C"]);
+    expect(mgr.snapshot().agents.a1.inbox.map((msg) => msg.id)).toEqual(["B"]);
+    await completeTurn(session, { commandIds: ["A", "C"] });
     await drainEventTasks();
-    expect(send.mock.calls.map(([input]) => input.id)).toEqual(["B", "C", "B"]);
+    expect(send.mock.calls.map(([msg]) => msg.id)).toEqual(["B", "C", "B"]);
     expect(send.mock.calls[2]![0].attemptId).not.toBe(input.attemptId ?? input.id);
     await mgr.stopAll();
   });
 
-  it.each(["event", "receipt", "throw", "promise"] as const)("keeps root A alive after immediate busy-input refusal via %s", async (failure) => {
-    const { mgr, session } = makeManager();
-    const stop = vi.spyOn(session, "stop");
-    mgr.deliver("a1", { id: "A", text: "root" });
-    session.startResolver?.();
-    await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
-    const error = { category: "process", code: "delivery_failed", message: "input refused", retryable: false } as const;
-    vi.spyOn(session, "send").mockImplementation(() => {
-      if (failure === "throw") throw new Error(error.message);
-      if (failure === "promise") return Promise.reject(new Error(error.message));
-      if (failure === "event") void session.pushAgentEvent({ type: "command_failed", scope: "input", commandId: "B", turnId: "test-turn", error });
-      return Promise.resolve({ status: "rejected", reason: "runtime_unavailable", error });
-    });
-    mgr.deliver("a1", { id: "B", text: "extra" });
-    await drainEventTasks();
-    expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
-    expect(stop).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
-    await session.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["A"], result: { outcome: "success", backendSessionId: "thread_1" } });
-    expect(mgr.snapshot().agents.a1.turnActive).toBe(false);
-    await mgr.stopAll();
-  });
+  it.each(["event", "receipt", "throw", "promise"] as const)(
+    "keeps root A alive after immediate busy-input refusal via %s",
+    async (failure) => {
+      const { mgr, session } = makeManager();
+      const stop = vi.spyOn(session, "stop");
+      mgr.deliver("a1", { id: "A", text: "root" });
+      session.startResolver?.();
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+      const error = {
+        category: "process",
+        code: "delivery_failed",
+        message: "input refused",
+        retryable: false,
+      } as const;
+      vi.spyOn(session, "send").mockImplementation(() => {
+        if (failure === "throw") throw new Error(error.message);
+        if (failure === "promise") return Promise.reject(new Error(error.message));
+        if (failure === "event") {
+          void session.pushAgentEvent({
+            type: "command_failed",
+            scope: "input",
+            commandId: "B",
+            turnId: "test-turn",
+            error,
+          });
+        }
+        return Promise.resolve({ status: "rejected", reason: "runtime_unavailable", error });
+      });
+      mgr.deliver("a1", { id: "B", text: "extra" });
+      await drainEventTasks();
+      expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
+      expect(stop).not.toHaveBeenCalled();
+      expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
+      await completeTurn(session, { commandIds: ["A"] });
+      expect(mgr.snapshot().agents.a1.turnActive).toBe(false);
+      await mgr.stopAll();
+    },
+  );
 
   it("releases completed input text while retaining inputs queued for a later turn", async () => {
     const { mgr, session } = makeManager();
@@ -453,52 +634,67 @@ describe("AgentProcessManager returned input responsibility", () => {
     await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
     mgr.deliver("a1", { id: "B", text: "extra" });
     await drainEventTasks();
-    const internal = mgr as unknown as { activeSpawnState: Map<string, { inputDeliveries: Map<string, unknown> }> };
-    const inputs = internal.activeSpawnState.get("a1")!.inputDeliveries;
+    const inputs = mgrInternal(mgr).activeSpawnState.get("a1").inputDeliveries as Map<string, unknown>;
     expect([...inputs.keys()]).toEqual(["A", "B"]);
-    await session.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["A", "B"], result: { outcome: "success", backendSessionId: "thread_1" } });
+    await completeTurn(session, { commandIds: ["A", "B"] });
     expect(inputs.size).toBe(0);
     await mgr.stopAll();
   });
 
-  it.each(["unknown", "explicitly_rejected"] as const)("does not blindly replay %s or stop a healthy root", async (evidence) => {
-    const { mgr, session } = makeManager();
-    const send = vi.spyOn(session, "send");
-    const stop = vi.spyOn(session, "stop");
-    mgr.deliver("a1", { id: "A", text: "root" });
-    session.startResolver?.();
-    await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
-    mgr.deliver("a1", { id: "B", text: "extra" });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    const input = send.mock.calls[0]![0];
-    await session.pushAgentEvent({ type: "command_returned", input: { commandId: "B", attemptId: input.attemptId ?? input.id }, message: input, ordinal: 2, evidence, reason: "not safe to replay", retryable: evidence === "unknown" });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
-    expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
-    expect(stop).not.toHaveBeenCalled();
-    await mgr.stopAll();
-  });
+  it.each(["unknown", "explicitly_rejected"] as const)(
+    "does not blindly replay %s or stop a healthy root",
+    async (evidence) => {
+      const { mgr, session } = makeManager();
+      const send = vi.spyOn(session, "send");
+      const stop = vi.spyOn(session, "stop");
+      mgr.deliver("a1", { id: "A", text: "root" });
+      session.startResolver?.();
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+      mgr.deliver("a1", { id: "B", text: "extra" });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const input = send.mock.calls[0]![0];
+      await session.pushAgentEvent(makeReturnedEvent(input, {
+        commandId: "B",
+        evidence,
+        reason: "not safe to replay",
+        retryable: evidence === "unknown",
+      }));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
+      expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
+      expect(stop).not.toHaveBeenCalled();
+      await mgr.stopAll();
+    },
+  );
 });
 
 describe("AgentProcessManager — running-turn interrupt", () => {
-  it("audits a daemon-accepted interrupt without deleting the session", async () => {
-    const onBotAuditEvent = vi.fn();
-    const { mgr } = makeManager({ onBotAuditEvent });
+  function setupInterrupt(opts: {
+    interruptImpl: NonNullable<FakeSession["interrupt"]>;
+    onBotAuditEvent?: ReturnType<typeof vi.fn>;
+    logger?: ReturnType<typeof stubLogger>;
+  }) {
+    const onBotAuditEvent = opts.onBotAuditEvent ?? vi.fn();
+    const { mgr } = makeManager({
+      onBotAuditEvent: onBotAuditEvent as NonNullable<
+        ConstructorParameters<typeof AgentProcessManager>[0]["onBotAuditEvent"]
+      >,
+      ...(opts.logger ? { logger: opts.logger } : {}),
+    });
     const session = fakeSession("interrupt-session");
-    session.interrupt = vi.fn(async ({ requestId }) => ({
-      status: "accepted" as const,
-      requestId,
-      turnId: "turn_1",
-    }));
-    (mgr as unknown as { sessions: Map<string, TestAgentSession> }).sessions.set("a1", session);
+    session.interrupt = vi.fn(opts.interruptImpl);
+    mgrInternal(mgr).sessions.set("a1", session);
+    return { mgr, session, onBotAuditEvent };
+  }
 
+  it("audits a daemon-accepted interrupt without deleting the session", async () => {
+    const { mgr, session, onBotAuditEvent } = setupInterrupt({
+      interruptImpl: async ({ requestId }) => ({ status: "accepted" as const, requestId, turnId: "turn_1" }),
+    });
     await mgr.interrupt("a1");
 
-    expect(session.interrupt).toHaveBeenCalledWith({
-      requestId: expect.any(String),
-      reason: "owner_request",
-    });
-    expect((mgr as unknown as { sessions: Map<string, TestAgentSession> }).sessions.get("a1")).toBe(session);
+    expect(session.interrupt).toHaveBeenCalledWith({ requestId: expect.any(String), reason: "owner_request" });
+    expect(mgrInternal(mgr).sessions.get("a1")).toBe(session);
     expect(onBotAuditEvent).toHaveBeenCalledWith(
       "a1",
       { kind: "turn_interrupt", payload: { status: "accepted" } },
@@ -507,31 +703,18 @@ describe("AgentProcessManager — running-turn interrupt", () => {
   });
 
   it.each(["not_running", "closed"] as const)("does not audit a %s interrupt as successful", async (status) => {
-    const onBotAuditEvent = vi.fn();
-    const { mgr } = makeManager({ onBotAuditEvent });
-    const session = fakeSession("interrupt-session");
-    session.interrupt = vi.fn(async () => ({ status }));
-    (mgr as unknown as { sessions: Map<string, TestAgentSession> }).sessions.set("a1", session);
-
+    const { mgr, onBotAuditEvent } = setupInterrupt({ interruptImpl: async () => ({ status }) });
     await mgr.interrupt("a1");
-
     expect(onBotAuditEvent).not.toHaveBeenCalled();
   });
 
   it("keeps an accepted interrupt successful when the audit observer throws", async () => {
     const logger = stubLogger();
-    const onBotAuditEvent = vi.fn(() => {
-      throw new Error("audit unavailable");
+    const { mgr, onBotAuditEvent } = setupInterrupt({
+      logger,
+      onBotAuditEvent: vi.fn(() => { throw new Error("audit unavailable"); }),
+      interruptImpl: async ({ requestId }) => ({ status: "accepted" as const, requestId, turnId: "turn_1" }),
     });
-    const { mgr } = makeManager({ logger, onBotAuditEvent });
-    const session = fakeSession("interrupt-session");
-    session.interrupt = vi.fn(async ({ requestId }) => ({
-      status: "accepted" as const,
-      requestId,
-      turnId: "turn_1",
-    }));
-    (mgr as unknown as { sessions: Map<string, TestAgentSession> }).sessions.set("a1", session);
-
     await expect(mgr.interrupt("a1")).resolves.toBeUndefined();
     expect(onBotAuditEvent).toHaveBeenCalledOnce();
     expect(logger.calls.debug.map(([message]) => message)).toContain("audit emit failed (turn interrupt)");
@@ -550,20 +733,25 @@ describe("AgentProcessManager — nap without handoff", () => {
       timeline: timelineStub({ setSession, forgetSession, resumeSessionId: () => null }),
     });
     mgr.register("a1");
-    mgr.deliver("a1", { id: "first", text: "original work" });
-    old.startResolver?.();
-    await Promise.resolve();
-    await old.fire("runtime_event", { kind: "session_init", sessionId: "old-backend" });
+    await startAndInit(mgr, old, { msg: { id: "first", text: "original work" }, sessionId: "old-backend" });
     expect(mgr.snapshot().agents.a1.sessionId).toBe("old-backend");
-    let done = false;
-    const nap = mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "nap-launch", barrierType: "nap" }).then(() => { done = true; });
+    const nap = mgr.resetSession("a1", {
+      runtimeConfig: B1_RUNTIME_CONFIG,
+      launchId: "nap-launch",
+      barrierType: "nap",
+    });
+    const napDone = trackSettled(nap);
     await Promise.resolve();
     await Promise.resolve();
-    expect(done).toBe(false);
-    let secondDone = false;
-    const secondNap = mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "second-nap", barrierType: "nap" }).then(() => { secondDone = true; });
+    expect(napDone()).toBe(false);
+    const secondNap = mgr.resetSession("a1", {
+      runtimeConfig: B1_RUNTIME_CONFIG,
+      launchId: "second-nap",
+      barrierType: "nap",
+    });
+    const secondDone = trackSettled(secondNap);
     await Promise.resolve();
-    expect(secondDone).toBe(false);
+    expect(secondDone()).toBe(false);
     await old.fire("runtime_event", { kind: "session_init", sessionId: "late-old" });
     expect(setSession).toHaveBeenCalledTimes(1);
     expect(mgr.snapshot().agents.a1.sessionId).toBeNull();
@@ -572,8 +760,8 @@ describe("AgentProcessManager — nap without handoff", () => {
     expect(factory).toHaveBeenCalledTimes(1);
     await old.fire("exit", { reason: "requested", code: 0 });
     await Promise.all([nap, secondNap]);
-    expect(done).toBe(true);
-    expect(secondDone).toBe(true);
+    expect(napDone()).toBe(true);
+    expect(secondDone()).toBe(true);
     expect(factory).toHaveBeenCalledTimes(newWork ? 2 : 1);
     if (newWork) {
       expect(factory.mock.calls[1][0].ctx.prompt).toContain("new real work");
@@ -621,11 +809,11 @@ describe("AgentProcessManager — idle memory maintenance", () => {
       idleResetTimeoutMs: 1_000,
     });
     mgr.register("a1");
-    mgr.deliver("a1", { id: "first", text: "original" });
-    first.startResolver?.();
-    await Promise.resolve();
-    await first.fire("runtime_event", { kind: "session_init", sessionId: "saved-session" });
-    await first.fire("runtime_event", { kind: "turn_end", sessionId: "saved-session" });
+    await startAndInit(mgr, first, {
+      msg: { id: "first", text: "original" },
+      sessionId: "saved-session",
+      turnEnd: true,
+    });
     if (hibernated) await first.fire("exit", { reason: "requested", code: 0 });
     const tick = (time: number) => {
       now = time;
@@ -678,14 +866,14 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     let now = 0;
     const { mgr, session } = makeManager({ now: () => now, idleTimeoutMs: 0, idleResetTimeoutMs: 100, staleThresholdMs: 1_000 });
     const forget = vi.spyOn(mgr, "forgetSession");
-    mgr.deliver("a1", { id: "initial", text: "work" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "retained" });
-    await session.fire("runtime_event", { kind: "turn_end", sessionId: "retained" });
+    await startAndInit(mgr, session, {
+      msg: { id: "initial", text: "work" },
+      sessionId: "retained",
+      turnEnd: true,
+    });
     const tick = (time: number) => {
       now = time;
-      (mgr as unknown as { dispatch(event: object): void }).dispatch({ type: "tick", nowMs: time });
+      dispatchTick(mgr, now);
     };
     tick(100);
     await Promise.resolve();
@@ -863,8 +1051,7 @@ describe("AgentProcessManager runtime config revisions", () => {
   });
 
   it("recovers when boundary convergence itself rejects", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger });
+    const { mgr, session, logger } = makeManager();
     session.updateSettings = vi.fn(async () => Object.defineProperty({}, "status", {
       get() { throw new Error("malformed settings result"); },
     }) as never);
@@ -875,7 +1062,7 @@ describe("AgentProcessManager runtime config revisions", () => {
     await completeTurn(session);
 
     await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
-    expect(logger.calls.error.some(([message]) => message === "runtime config convergence failed")).toBe(true);
+    expect(hasLog(logger.calls.error, "runtime config convergence failed")).toBe(true);
   });
 
   it("falls back once at the boundary and keeps queued work recoverable when native apply is unsupported", async () => {
@@ -971,24 +1158,62 @@ function recordObservedTurn(
 }
 
 describe("AgentProcessManager — repeated backend-session stall recovery", () => {
-  async function bootStallSession(opts: {
+  const stallTimeline = (overrides: Record<string, unknown> = {}) => timelineStub({
+    recordSessionStall: () => true,
+    clearSessionStall: () => true,
+    forgetSession: () => true,
+    ...overrides,
+  });
+
+  const poisonedResume = (sessionId = "sess-poison") => ({
+    resumeSessionId: () => sessionId,
+    resolveResumeSession: () => ({
+      kind: "session" as const,
+      sessionId,
+      stalledSessionId: sessionId,
+      fencedSessionId: null,
+    }),
+  });
+
+  const poisonedBase = () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] });
+
+  const makeStallRecorder = (timelineDir: string, now?: () => number) => createTimelineRecorder({
+    timelineDirFor: () => timelineDir,
+    providerFor: () => "codex",
+    ...(now ? { now: () => new Date(now()) } : {}),
+  });
+
+  const recordHealthyTurn = (
+    recorder: ReturnType<typeof createTimelineRecorder>,
+    turnId: string,
+    text: string,
+    atMs?: number,
+  ) => recordObservedTurn(recorder, "a1", turnId, [{
+    seq: "#1",
+    channel: "/test/general",
+    sender: "@tester#0001",
+    content: { text },
+    time: new Date(atMs ?? Date.now()).toISOString(),
+  }]);
+
+  async function bootStallSession(opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
     name: string;
     sessionId: string;
     msg: Record<string, unknown>;
     registerSessionId?: string;
     startManager?: boolean;
-    managerOpts?: Partial<ConstructorParameters<typeof AgentProcessManager>[0]>;
   }) {
-    const session = fakeSession(opts.name);
+    const { name, sessionId, msg, registerSessionId, startManager, ...managerOpts } = opts;
+    const session = fakeSession(name);
     session.stop = vi.fn(session.stop.bind(session));
     const manager = createTestManager({
       sessionFactory: () => session,
-      ...(opts.startManager ? { tickIntervalMs: 5, staleThresholdMs: 100 } : {}),
-      ...opts.managerOpts,
+      ...(startManager ? { tickIntervalMs: 5, staleThresholdMs: 100 } : {}),
+      ...managerOpts,
     });
-    if (opts.startManager) manager.start();
-    manager.register("a1", opts.registerSessionId ? { sessionId: opts.registerSessionId } : undefined);
-    await startAndInit(manager, session, { msg: opts.msg, sessionId: opts.sessionId });
+    if (startManager) manager.start();
+    manager.register("a1", registerSessionId ? { sessionId: registerSessionId } : undefined);
+    await startAndInit(manager, session, { msg, sessionId });
     return { manager, session };
   }
 
@@ -1000,17 +1225,10 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       name: "set-session-control-failure",
       sessionId: "sess-uncommitted",
       msg: { id: "set-failure", text: "hello" },
-      managerOpts: {
-        timeline: timelineStub({
-          setSession: () => false,
-          recordSessionStall: () => true,
-          clearSessionStall: () => true,
-          forgetSession: () => true,
-        }),
-        onAgentSession,
-        onRuntimeSessionEstablished,
-        onRuntimeSpawnFailed,
-      },
+      timeline: stallTimeline({ setSession: () => false }),
+      onAgentSession,
+      onRuntimeSessionEstablished,
+      onRuntimeSpawnFailed,
     });
 
     expect(session.stop).toHaveBeenCalledWith({ reason: "shutdown", forceAfterMs: 2_000 });
@@ -1021,7 +1239,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
   });
 
   it("defers a first stall termination when the durable attempt transition fails", () => withFakeTimers(async () => {
-    let now = 0;
+    const clock = makeTestClock(0, 5);
     const onBotAuditEvent = vi.fn();
     let controlWritable = false;
     const recordSessionStall = vi.fn(() => controlWritable);
@@ -1030,15 +1248,12 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       sessionId: "sess-poison",
       msg: { id: "attempt-failure", text: "hello" },
       startManager: true,
-      managerOpts: {
-        timeline: timelineStub({ recordSessionStall, clearSessionStall: () => true, forgetSession: () => true }),
-        onBotAuditEvent,
-        now: () => now,
-      },
+      timeline: stallTimeline({ recordSessionStall }),
+      onBotAuditEvent,
+      now: clock.now,
     });
 
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(100);
     expect(session.stop).not.toHaveBeenCalled();
     expect(manager.snapshot().agents.a1).toMatchObject({
       status: "running",
@@ -1054,30 +1269,18 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       }),
       expect.anything(),
     );
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
-      ),
-    ).toHaveLength(0);
+    expect(auditErrors(onBotAuditEvent, "stall_timeout")).toHaveLength(0);
 
     controlWritable = true;
-    now = 105;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(105);
     expect(recordSessionStall).toHaveBeenCalledTimes(2);
     expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-    expect(manager.snapshot().agents.a1).toMatchObject({
-      status: "stopping",
-      stalledSessionId: "sess-poison",
-    });
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
-      ),
-    ).toHaveLength(1);
+    expect(manager.snapshot().agents.a1).toMatchObject({ status: "stopping", stalledSessionId: "sess-poison" });
+    expect(auditErrors(onBotAuditEvent, "stall_timeout")).toHaveLength(1);
   }));
 
   it("defers a repeated stall termination and restores the exact session when fencing fails", () => withFakeTimers(async () => {
-    let now = 0;
+    const clock = makeTestClock(0, 5);
     const onBotAuditEvent = vi.fn();
     let controlWritable = false;
     const forgetSession = vi.fn(() => controlWritable);
@@ -1086,26 +1289,12 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       sessionId: "sess-poison",
       msg: { id: "fence-failure", text: "hello" },
       startManager: true,
-      managerOpts: {
-        timeline: timelineStub({
-          resumeSessionId: () => "sess-poison",
-          resolveResumeSession: () => ({
-            kind: "session",
-            sessionId: "sess-poison",
-            stalledSessionId: "sess-poison",
-            fencedSessionId: null,
-          }),
-          recordSessionStall: () => true,
-          clearSessionStall: () => true,
-          forgetSession,
-        }),
-        onBotAuditEvent,
-        now: () => now,
-      },
+      timeline: stallTimeline({ ...poisonedResume(), forgetSession }),
+      onBotAuditEvent,
+      now: clock.now,
     });
 
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(100);
     expect(session.stop).not.toHaveBeenCalled();
     expect(manager.snapshot().agents.a1).toMatchObject({
       status: "running",
@@ -1113,20 +1302,11 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       stalledSessionId: "sess-poison",
       stoppingSince: null,
     });
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "resume_control_update_failed",
-      ),
-    ).toHaveLength(1);
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
-      ),
-    ).toHaveLength(0);
+    expect(auditErrors(onBotAuditEvent, "resume_control_update_failed")).toHaveLength(1);
+    expect(auditErrors(onBotAuditEvent, "stall_timeout")).toHaveLength(0);
 
     controlWritable = true;
-    now = 105;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(105);
     expect(forgetSession).toHaveBeenCalledTimes(2);
     expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
     expect(manager.snapshot().agents.a1).toMatchObject({
@@ -1134,11 +1314,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       sessionId: null,
       stalledSessionId: null,
     });
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
-      ),
-    ).toHaveLength(1);
+    expect(auditErrors(onBotAuditEvent, "stall_timeout")).toHaveLength(1);
   }));
 
   it("keeps the allowance consumed when its durable clear transition fails", async () => {
@@ -1147,20 +1323,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       name: "clear-control-failure",
       sessionId: "sess-poison",
       msg: { id: "clear-failure", text: "hello" },
-      managerOpts: {
-        timeline: timelineStub({
-          resumeSessionId: () => "sess-poison",
-          resolveResumeSession: () => ({
-            kind: "session",
-            sessionId: "sess-poison",
-            stalledSessionId: "sess-poison",
-            fencedSessionId: null,
-          }),
-          recordSessionStall: () => true,
-          clearSessionStall,
-          forgetSession: () => true,
-        }),
-      },
+      timeline: stallTimeline({ ...poisonedResume(), clearSessionStall }),
     });
     await session.fire("runtime_event", { kind: "turn_end", sessionId: "sess-poison" });
 
@@ -1173,19 +1336,10 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       const sessionFactory = vi.fn(() => fakeSession());
       const manager = createTestManager({
         sessionFactory,
-        timeline: timelineStub({
-          recordSessionStall: () => true,
-          clearSessionStall: () => true,
-          forgetSession: () => false,
-        }),
+        timeline: stallTimeline({ forgetSession: () => false }),
       });
       await expect(manager.resetSession("a1", {
-        runtimeConfig: {
-          version: 1,
-          runtime: "codex",
-          model: { kind: "default" },
-          mode: { kind: "default" },
-        },
+        runtimeConfig: defaultRuntimeCfg(),
         launchId: "control-failure",
         rewakePrompt: "rewake",
         barrierType,
@@ -1196,15 +1350,15 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
   }
 
   it("allows a genuinely different server session after an exact-session fence", () => withTempDir("stall-new-session-", async (timelineDir) => {
-    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex" });
-    makeRecorder().forgetSession("a1", "stall_recovery", "sess-poison");
-    const reader = makeRecorder();
+    makeStallRecorder(timelineDir).forgetSession("a1", "stall_recovery", "sess-poison");
     let launch: LaunchContext | undefined;
-    const session = fakeSession("different-session");
     const manager = createTestManager({
-      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-      sessionFactory: (hooks) => { launch = hooks.ctx; return session; },
-      timeline: reader,
+      baseContextFor: poisonedBase,
+      sessionFactory: (hooks) => {
+        launch = hooks.ctx;
+        return fakeSession("different-session");
+      },
+      timeline: makeStallRecorder(timelineDir),
     });
     manager.register("a1", { sessionId: "sess-fresh" });
     manager.deliver("a1", { id: "fresh-candidate", seq: 1, text: "fresh" });
@@ -1213,23 +1367,22 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
   }));
 
   it("rejects a stale fenced server candidate after a newer healthy timeline session", () => withTempDir("stall-stale-after-fresh-", async (timelineDir) => {
-    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex" });
-    const writer = makeRecorder();
+    const writer = makeStallRecorder(timelineDir);
     writer.forgetSession("a1", "stall_recovery", "sess-poison");
     writer.setSession("a1", "sess-healthy");
-    recordObservedTurn(writer, "a1", "healthy-after-fence", [{
-      seq: "#1", channel: "/test/general", sender: "@tester#0001", content: { text: "healthy" }, time: new Date().toISOString(),
-    }]);
-    const reader = makeRecorder();
-    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-      kind: "session", sessionId: "sess-healthy", stalledSessionId: null, fencedSessionId: "sess-poison",
-    });
+    recordHealthyTurn(writer, "healthy-after-fence", "healthy");
+    const reader = makeStallRecorder(timelineDir);
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual(
+      { kind: "session", sessionId: "sess-healthy", stalledSessionId: null, fencedSessionId: "sess-poison" },
+    );
 
     let launch: LaunchContext | undefined;
-    const session = fakeSession("fresh-after-stale");
     const manager = createTestManager({
-      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-      sessionFactory: (hooks) => { launch = hooks.ctx; return session; },
+      baseContextFor: poisonedBase,
+      sessionFactory: (hooks) => {
+        launch = hooks.ctx;
+        return fakeSession("fresh-after-stale");
+      },
       timeline: reader,
     });
     manager.register("a1", { sessionId: "sess-poison" });
@@ -1239,159 +1392,109 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
   }));
 
   it("a durable clean marker replenishes the allowance after manager reconstruction", () => withFakeTimers(() => withTempDir("stall-clean-restart-", async (timelineDir) => {
-    let now = 0;
-    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex", now: () => new Date(now) });
-    const writer = makeRecorder();
+    const clock = makeTestClock(0, 5);
+    const writer = makeStallRecorder(timelineDir, clock.now);
     writer.setSession("a1", "sess-healthy");
-    recordObservedTurn(writer, "a1", "healthy-clean-marker", [{
-      seq: "#1", channel: "/test/general", sender: "@tester#0001", content: { text: "healthy" }, time: new Date(now).toISOString(),
-    }]);
+    recordHealthyTurn(writer, "healthy-clean-marker", "healthy", clock.now());
     writer.recordSessionStall("a1", "sess-healthy");
     writer.clearSessionStall("a1", "sess-healthy");
 
-    const reader = makeRecorder();
+    const reader = makeStallRecorder(timelineDir, clock.now);
     const { manager } = await bootStallSession({
       name: "clean-restart",
       sessionId: "sess-healthy",
       registerSessionId: "sess-healthy",
       msg: { id: "healthy-retry", seq: 2, text: "next" },
       startManager: true,
-      managerOpts: { timeline: reader, now: () => now },
+      timeline: reader,
+      now: clock.now,
     });
     expect(manager.snapshot().agents.a1.stalledSessionId).toBeNull();
 
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(100);
     expect(manager.snapshot().agents.a1.sessionId).toBe("sess-healthy");
-    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-      kind: "session", sessionId: "sess-healthy", stalledSessionId: "sess-healthy", fencedSessionId: null,
-    });
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual(
+      { kind: "session", sessionId: "sess-healthy", stalledSessionId: "sess-healthy", fencedSessionId: null },
+    );
     await manager.stopAll();
   })));
 
   it("restores a marker-only allowance against a stale server/base session candidate", () => withFakeTimers(() => withTempDir("stall-marker-only-", async (timelineDir) => {
-    let now = 0;
-    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex", now: () => new Date(now) });
-    makeRecorder().recordSessionStall("a1", "sess-poison");
+    const clock = makeTestClock(0, 5);
+    makeStallRecorder(timelineDir, clock.now).recordSessionStall("a1", "sess-poison");
 
-    // Rebuild the recorder with no in-memory map and no ordinary session row.
-    const reader = makeRecorder();
-    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-      kind: "none", stalledSessionId: "sess-poison", fencedSessionId: null,
-    });
+    const reader = makeStallRecorder(timelineDir, clock.now);
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual(
+      { kind: "none", stalledSessionId: "sess-poison", fencedSessionId: null },
+    );
     const { manager } = await bootStallSession({
       name: "marker-only-restart",
       sessionId: "sess-poison",
       registerSessionId: "sess-poison",
       msg: { id: "marker-only-wake", seq: 1, text: "resume" },
       startManager: true,
-      managerOpts: {
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        timeline: reader,
-        now: () => now,
-      },
+      baseContextFor: poisonedBase,
+      timeline: reader,
+      now: clock.now,
     });
     expect(manager.snapshot().agents.a1.stalledSessionId).toBe("sess-poison");
 
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(100);
     expect(manager.snapshot().agents.a1.sessionId).toBeNull();
-    expect(reader.resolveResumeSession("a1", "codex")).toEqual({
-      kind: "barrier", type: "stall_recovery", forgottenSessionId: "sess-poison", fencedSessionId: "sess-poison",
-    });
+    expect(reader.resolveResumeSession("a1", "codex")).toEqual(
+      { kind: "barrier", type: "stall_recovery", forgottenSessionId: "sess-poison", fencedSessionId: "sess-poison" },
+    );
     await manager.stopAll();
   })));
 
   it("restores the consumed allowance after rebuilding both manager and timeline recorder", () => withFakeTimers(() => withTempDir("stall-restart-", async (timelineDir) => {
-    let now = 0;
-    const makeRecorder = () => createTimelineRecorder({ timelineDirFor: () => timelineDir, providerFor: () => "codex", now: () => new Date(now) });
-    const firstRecorder = makeRecorder();
+    const clock = makeTestClock(0, 5);
+    const firstRecorder = makeStallRecorder(timelineDir, clock.now);
     const { manager: firstManager } = await bootStallSession({
       name: "before-daemon-restart",
       sessionId: "sess-poison",
       registerSessionId: "sess-poison",
       msg: { id: "wake-before-restart", seq: 1, text: "first" },
       startManager: true,
-      managerOpts: { timeline: firstRecorder, now: () => now },
+      timeline: firstRecorder,
+      now: clock.now,
     });
-    recordObservedTurn(firstRecorder, "a1", "before-daemon-restart", [{
-      seq: "#1", channel: "/test/general", sender: "@tester#0001", content: { text: "first" }, time: new Date(now).toISOString(),
-    }]);
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
-    expect(firstRecorder.resolveResumeSession("a1", "codex")).toEqual({
-      kind: "session", sessionId: "sess-poison", stalledSessionId: "sess-poison", fencedSessionId: null,
-    });
+    recordHealthyTurn(firstRecorder, "before-daemon-restart", "first", clock.now());
+    await clock.advance(100);
+    expect(firstRecorder.resolveResumeSession("a1", "codex")).toEqual(
+      { kind: "session", sessionId: "sess-poison", stalledSessionId: "sess-poison", fencedSessionId: null },
+    );
     await firstManager.stopAll();
 
-    // New objects model a real daemon process restart: no AgentState or
-    // recorder map survives; only the local timeline directory is reused.
-    const secondRecorder = makeRecorder();
+    const secondRecorder = makeStallRecorder(timelineDir, clock.now);
     const { manager: secondManager, session: secondSession } = await bootStallSession({
       name: "after-daemon-restart",
       sessionId: "sess-poison",
       registerSessionId: "sess-poison",
       msg: { id: "wake-after-restart", seq: 2, text: "second" },
       startManager: true,
-      managerOpts: {
-        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-        timeline: secondRecorder,
-        now: () => now,
-      },
+      baseContextFor: poisonedBase,
+      timeline: secondRecorder,
+      now: clock.now,
     });
     expect(secondManager.snapshot().agents.a1.stalledSessionId).toBe("sess-poison");
 
-    now = 200;
-    await vi.advanceTimersByTimeAsync(5);
+    await clock.advance(200);
     expect(secondSession.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
     expect(secondManager.snapshot().agents.a1.sessionId).toBeNull();
-    expect(secondRecorder.resolveResumeSession("a1", "codex")).toEqual({
-      kind: "barrier", type: "stall_recovery", forgottenSessionId: "sess-poison", fencedSessionId: "sess-poison",
-    });
+    expect(secondRecorder.resolveResumeSession("a1", "codex")).toEqual(
+      { kind: "barrier", type: "stall_recovery", forgottenSessionId: "sess-poison", fencedSessionId: "sess-poison" },
+    );
     await secondManager.stopAll();
   })));
 
   it("resumes once, then durably fences the poisoned session across every fallback source", () => withFakeTimers(async () => {
     let now = 0;
-    const sessions: FakeSession[] = [];
-    const launches: LaunchContext[] = [];
-    let resolution:
-      | { kind: "session"; sessionId: string; stalledSessionId: string | null; fencedSessionId: string | null }
-      | { kind: "barrier"; type: "stall_recovery"; forgottenSessionId: string | null; fencedSessionId: string | null } = {
-      kind: "session",
-      sessionId: "sess-poison",
-      stalledSessionId: null,
-      fencedSessionId: null,
-    };
-    const setSession = vi.fn();
-    const recordSessionStall = vi.fn((_agentId: string, sessionId: string) => {
-      resolution = { kind: "session", sessionId, stalledSessionId: sessionId, fencedSessionId: null };
-    });
-    const forgetSession = vi.fn((_agentId: string, _type?: string, forgottenSessionId?: string) => {
-      resolution = {
-        kind: "barrier",
-        type: "stall_recovery",
-        forgottenSessionId: forgottenSessionId ?? null,
-        fencedSessionId: forgottenSessionId ?? null,
-      };
-    });
+    const tracker = makeStallTracker("sess-poison", "instance");
     const mgr = createTestManager({
       baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
-      sessionFactory: (hooks) => {
-        launches.push(hooks.ctx);
-        const session = fakeSession(`instance-${sessions.length + 1}`);
-        session.stop = vi.fn(session.stop.bind(session));
-        sessions.push(session);
-        return session;
-      },
-      timeline: timelineStub({
-        setSession,
-        resumeSessionId: () => resolution.kind === "session" ? resolution.sessionId : null,
-        resolveResumeSession: () => resolution,
-        recordSessionStall,
-        clearSessionStall: vi.fn(),
-        forgetSession,
-      }),
+      sessionFactory: tracker.sessionFactory,
+      timeline: tracker.timeline,
       now: () => now,
       tickIntervalMs: 5,
       staleThresholdMs: 100,
@@ -1399,217 +1502,186 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
     mgr.start();
     mgr.register("a1", { sessionId: "sess-poison" });
     mgr.deliver("a1", { id: "wake-1", seq: 1, text: "first" });
-    sessions[0]!.startResolver?.();
-    await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    tracker.sessions[0]!.startResolver?.();
+    await tracker.sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
 
     now = 100;
     await vi.advanceTimersByTimeAsync(5);
-    expect(sessions[0]!.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-    expect(recordSessionStall).toHaveBeenCalledWith("a1", "sess-poison");
-    expect(forgetSession).not.toHaveBeenCalled();
+    expect(tracker.sessions[0]!.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(tracker.recordSessionStall).toHaveBeenCalledWith("a1", "sess-poison");
+    expect(tracker.forgetSession).not.toHaveBeenCalled();
 
-    await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
+    await tracker.sessions[0]!.fire("runtime_event", { kind: "turn_end" });
     mgr.deliver("a1", { id: "wake-2", seq: 2, text: "second" });
-    await sessions[0]!.fire("exit", { code: 0, reason: "requested" });
-    expect(launches[1]!.config.sessionId).toBe("sess-poison");
-    sessions[1]!.startResolver?.();
-    await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    await tracker.sessions[0]!.fire("exit", { code: 0, reason: "requested" });
+    expect(tracker.launches[1]!.config.sessionId).toBe("sess-poison");
+    tracker.sessions[1]!.startResolver?.();
+    await tracker.sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
 
     now = 200;
     await vi.advanceTimersByTimeAsync(5);
-    expect(forgetSession).toHaveBeenCalledWith("a1", "stall_recovery", "sess-poison");
+    expect(tracker.forgetSession).toHaveBeenCalledWith("a1", "stall_recovery", "sess-poison");
     expect(mgr.snapshot().agents.a1.sessionId).toBeNull();
 
-    // A death-rattle session event from the fenced owner must not repopulate
-    // either the runtime cache or timeline after the barrier was written.
-    await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
-    expect(setSession).toHaveBeenCalledTimes(2);
+    await tracker.sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-poison" });
+    expect(tracker.setSession).toHaveBeenCalledTimes(2);
 
-    // Model the next server wake still carrying its stale session id. The
-    // durable barrier must also beat register(), timeline, and base config.
     mgr.register("a1", { sessionId: "sess-poison" });
     mgr.deliver("a1", { id: "wake-3", seq: 3, text: "third" });
-    await sessions[1]!.fire("exit", { code: 0, reason: "requested" });
-    expect(launches[2]!.config.sessionId).toBeUndefined();
-    expect(sessions).toHaveLength(3);
+    await tracker.sessions[1]!.fire("exit", { code: 0, reason: "requested" });
+    expect(tracker.launches[2]!.config.sessionId).toBeUndefined();
+    expect(tracker.sessions).toHaveLength(3);
   }));
 });
+
+function makeStallTracker(sessionId: string, prefix: string) {
+  const sessions: FakeSession[] = [];
+  const launches: LaunchContext[] = [];
+  let resolution:
+    | { kind: "session"; sessionId: string; stalledSessionId: string | null; fencedSessionId: string | null }
+    | { kind: "barrier"; type: "stall_recovery"; forgottenSessionId: string | null; fencedSessionId: string | null } = {
+    kind: "session",
+    sessionId,
+    stalledSessionId: null,
+    fencedSessionId: null,
+  };
+  const setSession = vi.fn();
+  const recordSessionStall = vi.fn((_agentId: string, sid: string) => {
+    resolution = { kind: "session", sessionId: sid, stalledSessionId: sid, fencedSessionId: null };
+    return true;
+  });
+  const forgetSession = vi.fn((_agentId: string, _type?: string, forgottenSessionId?: string) => {
+    resolution = {
+      kind: "barrier",
+      type: "stall_recovery",
+      forgottenSessionId: forgottenSessionId ?? null,
+      fencedSessionId: forgottenSessionId ?? null,
+    };
+    return true;
+  });
+  const sessionFactory: SessionFactory = (hooks) => {
+    launches.push(hooks.ctx);
+    const session = fakeSession(`${prefix}-${sessions.length + 1}`);
+    session.stop = vi.fn(session.stop.bind(session));
+    sessions.push(session);
+    return session;
+  };
+  const timeline = timelineStub({
+    setSession,
+    resumeSessionId: () => (resolution.kind === "session" ? resolution.sessionId : null),
+    resolveResumeSession: () => resolution,
+    recordSessionStall,
+    clearSessionStall: vi.fn(() => true),
+    forgetSession,
+  });
+  return { sessions, launches, setSession, recordSessionStall, forgetSession, sessionFactory, timeline };
+}
 
 describe("AgentProcessManager — stall timeout error audit", () => {
   const EXPECTED_STALL_MESSAGE =
     "No response before timeout. Check your AI agent sign-in or network connection, then try again.";
 
-  it("emits a single zero-PII stall_timeout audit on active-turn watchdog termination and keeps post-kill exit free of abnormal_exit", () => withFakeTimers(async () => {
-    let now = 0;
-    const onBotAuditEvent = vi.fn();
-    const { mgr, session } = makeManager({
-      now: () => now,
-      tickIntervalMs: 5,
-      staleThresholdMs: 100,
-      onBotAuditEvent: onBotAuditEvent as never,
-    });
-    mgr.start();
-    mgr.deliver("a1", { seq: 1, text: "secret-prompt-token" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-active-1" });
+  async function startAuditRun(
+    opts: Parameters<typeof makeManager>[0] & { text?: string; sessionId: string; turnEnd?: boolean },
+  ) {
+    const { text = "hi", sessionId, turnEnd, ...rest } = opts;
+    const clock = makeTestClock();
+    const created = makeManager({ now: clock.now, tickIntervalMs: 5, ...rest });
+    const stopSpy = vi.spyOn(created.session, "stop");
+    created.mgr.start();
+    await startAndInit(created.mgr, created.session, { msg: { seq: 1, text }, sessionId, turnEnd });
+    return { ...created, clock, stopSpy };
+  }
 
-    now = 100;
-    await vi.advanceTimersByTimeAsync(10);
-    await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
+  it(
+    "emits a single zero-PII stall_timeout audit on active-turn watchdog termination"
+    + " and keeps post-kill exit free of abnormal_exit",
+    () => withFakeTimers(async () => {
+      const { session, onBotAuditEvent, clock } = await startAuditRun({
+        staleThresholdMs: 100,
+        text: "secret-prompt-token",
+        sessionId: "sess-active-1",
+      });
+      await clock.advance(100);
+      await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
 
-    const errorCalls = onBotAuditEvent.mock.calls.filter(
-      ([, ev]) => (ev as { kind?: string })?.kind === "error",
-    );
-    expect(errorCalls).toHaveLength(1);
-    expect(errorCalls[0]).toEqual([
-      "a1",
-      {
-        kind: "error",
-        payload: {
-          scope: "runtime",
-          code: "stall_timeout",
-          message: EXPECTED_STALL_MESSAGE,
-          model: null,
+      const errorCalls = auditErrors(onBotAuditEvent);
+      expect(errorCalls).toHaveLength(1);
+      expect(errorCalls[0]).toEqual([
+        "a1",
+        {
+          kind: "error",
+          payload: { scope: "runtime", code: "stall_timeout", message: EXPECTED_STALL_MESSAGE, model: null },
         },
-      },
-      expect.objectContaining({ sessionId: "sess-active-1" }),
-    ]);
-    expect(JSON.stringify(errorCalls[0])).not.toContain("secret-prompt-token");
-  }));
+        expect.objectContaining({ sessionId: "sess-active-1" }),
+      ]);
+      expect(JSON.stringify(errorCalls[0])).not.toContain("secret-prompt-token");
+    }),
+  );
 
-  it("keeps intentional idle stop and stuck-reset termination silent with zero stall_timeout audit", () => withFakeTimers(async () => {
-    let now = 0;
-    const onBotAuditEvent = vi.fn();
-    const { mgr, session } = makeManager({
-      now: () => now,
-      tickIntervalMs: 5,
-      staleThresholdMs: 500,
-      idleTimeoutMs: 50,
-      onBotAuditEvent: onBotAuditEvent as never,
-    });
-    const stopSpy = vi.spyOn(session, "stop");
-    mgr.start();
-    mgr.deliver("a1", { seq: 1, text: "hi" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-idle" });
-    await session.fire("runtime_event", { kind: "turn_end" });
+  it(
+    "keeps intentional idle stop and stuck-reset termination silent with zero stall_timeout audit",
+    () => withFakeTimers(async () => {
+      const idleRun = await startAuditRun({
+        staleThresholdMs: 500,
+        idleTimeoutMs: 50,
+        sessionId: "sess-idle",
+        turnEnd: true,
+      });
+      await idleRun.clock.advance(60);
+      expect(idleRun.stopSpy).toHaveBeenCalledWith({ reason: "idle_timeout", forceAfterMs: 2_000 });
+      expect(auditErrors(idleRun.onBotAuditEvent)).toHaveLength(0);
 
-    now = 60;
-    await vi.advanceTimersByTimeAsync(10);
-    expect(stopSpy).toHaveBeenCalledWith({ reason: "idle_timeout", forceAfterMs: 2_000 });
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string })?.kind === "error",
-      ),
-    ).toHaveLength(0);
+      const resetRun = await startAuditRun({
+        staleThresholdMs: 500,
+        resetStuckThresholdMs: 50,
+        sessionId: "sess-reset",
+      });
+      resetRun.mgr.markResetting("a1");
+      await resetRun.clock.advance(60);
+      expect(resetRun.stopSpy).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+      expect(auditErrors(resetRun.onBotAuditEvent)).toHaveLength(0);
+    }),
+  );
 
-    // Stuck reset termination must also emit zero stall_timeout audit.
-    let resetNow = 0;
-    const onResetAudit = vi.fn();
-    const resetRun = makeManager({
-      now: () => resetNow,
-      tickIntervalMs: 5,
-      staleThresholdMs: 500,
-      resetStuckThresholdMs: 50,
-      onBotAuditEvent: onResetAudit as never,
-    });
-    const resetStopSpy = vi.spyOn(resetRun.session, "stop");
-    resetRun.mgr.start();
-    resetRun.mgr.deliver("a1", { seq: 1, text: "hi" });
-    resetRun.session.startResolver?.();
-    await Promise.resolve();
-    await resetRun.session.fire("runtime_event", { kind: "session_init", sessionId: "sess-reset" });
-    resetRun.mgr.markResetting("a1");
+  it(
+    "emits identical stall_timeout audits on first stall and fenced retry stall,"
+    + " and dedupes duplicate effects per spawn",
+    () => withFakeTimers(async () => {
+      const clock = makeTestClock(0, 5);
+      const onBotAuditEvent = vi.fn();
+      const tracker = makeStallTracker("sess-repeat", "repeat");
+      const mgr = createTestManager({
+        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-repeat" } as LaunchContext["config"] }),
+        sessionFactory: tracker.sessionFactory,
+        timeline: tracker.timeline,
+        onBotAuditEvent: onBotAuditEvent as never,
+        now: clock.now,
+        tickIntervalMs: 5,
+        staleThresholdMs: 100,
+      });
+      mgr.start();
+      mgr.register("a1", { sessionId: "sess-repeat" });
+      mgr.deliver("a1", { id: "w1", seq: 1, text: "first" });
+      tracker.sessions[0]!.startResolver?.();
+      await tracker.sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-repeat" });
 
-    resetNow = 60;
-    await vi.advanceTimersByTimeAsync(10);
-    expect(resetStopSpy).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-    expect(
-      onResetAudit.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string })?.kind === "error",
-      ),
-    ).toHaveLength(0);
-  }));
+      await clock.advance(100);
+      mgrInternal(mgr).host.applyEffect({ type: "terminate_stalled", agentId: "a1" });
 
-  it("emits identical stall_timeout audits on first stall and fenced retry stall, and dedupes duplicate effects per spawn", () => withFakeTimers(async () => {
-    let now = 0;
-    const onBotAuditEvent = vi.fn();
-    const sessions: FakeSession[] = [];
-    let resolution:
-      | { kind: "session"; sessionId: string; stalledSessionId: string | null; fencedSessionId: string | null }
-      | { kind: "barrier"; type: "stall_recovery"; forgottenSessionId: string | null; fencedSessionId: string | null } = {
-      kind: "session",
-      sessionId: "sess-repeat",
-      stalledSessionId: null,
-      fencedSessionId: null,
-    };
-    const mgr = createTestManager({
-      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-repeat" } as LaunchContext["config"] }),
-      sessionFactory: () => {
-        const session = fakeSession(`repeat-${sessions.length + 1}`);
-        session.stop = vi.fn(session.stop.bind(session));
-        sessions.push(session);
-        return session;
-      },
-      timeline: timelineStub({
-        setSession: vi.fn(),
-        resumeSessionId: () => resolution.kind === "session" ? resolution.sessionId : null,
-        resolveResumeSession: () => resolution,
-        recordSessionStall: (_agentId: string, sessionId: string) => {
-          resolution = { kind: "session", sessionId, stalledSessionId: sessionId, fencedSessionId: null };
-          return true;
-        },
-        clearSessionStall: () => true,
-        forgetSession: (_agentId: string, _type?: string, forgottenSessionId?: string) => {
-          resolution = {
-            kind: "barrier",
-            type: "stall_recovery",
-            forgottenSessionId: forgottenSessionId ?? null,
-            fencedSessionId: forgottenSessionId ?? null,
-          };
-          return true;
-        },
-      }),
-      onBotAuditEvent: onBotAuditEvent as never,
-      now: () => now,
-      tickIntervalMs: 5,
-      staleThresholdMs: 100,
-    });
-    mgr.start();
-    mgr.register("a1", { sessionId: "sess-repeat" });
-    mgr.deliver("a1", { id: "w1", seq: 1, text: "first" });
-    sessions[0]!.startResolver?.();
-    await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-repeat" });
+      await tracker.sessions[0]!.fire("exit", { signal: "SIGKILL", reason: "requested" });
+      tracker.sessions[1]!.startResolver?.();
+      await tracker.sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-repeat" });
+      await clock.advance(200);
+      await tracker.sessions[1]!.fire("exit", { signal: "SIGKILL", reason: "requested" });
 
-    // 1st stall (recordSessionId)
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
-    // Re-applying terminate_stalled against the same spawn instance must not double-emit.
-    const internalHost = (mgr as unknown as { host: { applyEffect: (e: { type: "terminate_stalled"; agentId: string }) => void } }).host;
-    internalHost.applyEffect({ type: "terminate_stalled", agentId: "a1" });
-
-    // Exit triggers auto-retry respawn on same session, which stalls again (forgetSessionId).
-    await sessions[0]!.fire("exit", { signal: "SIGKILL", reason: "requested" });
-    sessions[1]!.startResolver?.();
-    await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-repeat" });
-    now = 200;
-    await vi.advanceTimersByTimeAsync(5);
-    await sessions[1]!.fire("exit", { signal: "SIGKILL", reason: "requested" });
-
-    const stallAudits = onBotAuditEvent.mock.calls.filter(
-      ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
-    );
-    expect(stallAudits).toHaveLength(2);
-    expect(stallAudits[0]![1]).toEqual(stallAudits[1]![1]);
-    expect((stallAudits[0]![1] as { payload: { message: string } }).payload.message).toBe(EXPECTED_STALL_MESSAGE);
-    expect(
-      onBotAuditEvent.mock.calls.filter(
-        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "abnormal_exit",
-      ),
-    ).toHaveLength(0);
-  }));
+      const stallAudits = auditErrors(onBotAuditEvent, "stall_timeout");
+      expect(stallAudits).toHaveLength(2);
+      expect(stallAudits[0]![1]).toEqual(stallAudits[1]![1]);
+      expect((stallAudits[0]![1] as { payload: { message: string } }).payload.message).toBe(EXPECTED_STALL_MESSAGE);
+      expect(auditErrors(onBotAuditEvent, "abnormal_exit")).toHaveLength(0);
+    }),
+  );
 });
 
 describe("AgentProcessManager — runtime health callbacks", () => {
@@ -1683,37 +1755,20 @@ describe("AgentProcessManager — runtime health callbacks", () => {
 describe("AgentProcessManager — raw runtime line tap (P0-1)", () => {
   it("keeps raw child-process parsing behind the injected logical-session boundary", async () => {
     const { driver, stdout, parseLine } = controllableChildDriver("codex");
-    const session = fakeSession();
     const onRuntimeRawLine = vi.fn();
-    const mgr = createTestManager({
-      driverFor: () => driver,
-      baseContextFor: () => defaultBaseContext({ agentId: "agent_a" }),
-      sessionFactory: () => session,
-      onRuntimeRawLine,
-    });
-    mgr.register("agent_a");
-    mgr.deliver("agent_a", { seq: 1, text: "hello" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
+    const { mgr } = makeManager({ driver, onRuntimeRawLine });
+    mgr.deliver("a1", { seq: 1, text: "hello" });
+    await flushTick();
     stdout.write('{"vendor":"field"}\n');
-
     expect(onRuntimeRawLine).not.toHaveBeenCalled();
     expect(parseLine).not.toHaveBeenCalled();
   });
 
   it("does not attach the child stdout tap to a custom session factory", async () => {
-    const session = fakeSession();
-    const sessionFactory = vi.fn(() => session);
+    const sessionFactory = vi.fn(() => fakeSession());
     const onRuntimeRawLine = vi.fn();
-    const mgr = createTestManager({
-      driverFor: () => fakeDriver("custom"),
-      baseContextFor: () => defaultBaseContext({ agentId: "agent_a" }),
-      sessionFactory,
-      onRuntimeRawLine,
-    });
-    mgr.register("agent_a");
-    mgr.deliver("agent_a", { seq: 1, text: "hello" });
-
+    const { mgr } = makeManager({ driver: fakeDriver("custom"), sessionFactory, onRuntimeRawLine });
+    mgr.deliver("a1", { seq: 1, text: "hello" });
     expect(sessionFactory).toHaveBeenCalledTimes(1);
     expect(onRuntimeRawLine).not.toHaveBeenCalled();
   });
@@ -1721,45 +1776,24 @@ describe("AgentProcessManager — raw runtime line tap (P0-1)", () => {
 
 describe("AgentProcessManager — logging", () => {
   it("logs info on spawn start with agentId + runtime", async () => {
-    const logger = stubLogger();
-    const { mgr } = makeManager({ logger });
+    const { mgr, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
-    expect(
-      logger.calls.info.some(
-        ([m, d]) => m === "spawning agent" && (d[0] as any).agentId === "a1" && (d[0] as any).runtime === "codex",
-      ),
-    ).toBe(true);
+    expect(hasLog(logger.calls.info, "spawning agent", { agentId: "a1", runtime: "codex" })).toBe(true);
   });
 
   it("logs info on session established (session_init) with agentId/sessionId/runtime", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger });
+    const { mgr, session, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
     await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-
     expect(
-      logger.calls.info.some(
-        ([m, d]) =>
-          m === "agent session established" &&
-          (d[0] as any).agentId === "a1" &&
-          (d[0] as any).sessionId === "s1" &&
-          (d[0] as any).runtime === "codex",
-      ),
+      hasLog(logger.calls.info, "agent session established", { agentId: "a1", sessionId: "s1", runtime: "codex" }),
     ).toBe(true);
   });
 
   it("describes a busy wake as submitted until the logical session accepts it", async () => {
-    const logger = stubLogger();
-    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
-    const session = fakeSession();
-    const mgr = createTestManager({
-      driverFor: () => persistentDriver,
-      sessionFactory: () => session,
-      logger,
+    const { mgr, session, logger } = makeManager({
+      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
     });
-    mgr.register("a1");
     mgr.deliver("a1", { seq: 1, text: "start" });
     session.startResolver?.();
     await vi.waitFor(() => expect(mgr.agentActivity("a1")).toBe("running"));
@@ -1769,170 +1803,203 @@ describe("AgentProcessManager — logging", () => {
     expect(logger.calls.info).toEqual(expect.arrayContaining([
       ["steering message submitted to logical session", [{ agentId: "a1", mode: "busy" }]],
     ]));
-    expect(logger.calls.info.some(([message]) => message === "steering message sent to running agent")).toBe(false);
+    expect(hasLog(logger.calls.info, "steering message sent to running agent")).toBe(false);
   });
 
   it("logs warn on a pre-handshake spawn failure (ENOENT)", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger });
+    const { mgr, session, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
     await session.fire("error", { code: "ENOENT" });
     await session.fire("exit");
-
-    expect(
-      logger.calls.warn.some(
-        ([m, d]) => m === "spawn failed" && (d[0] as any).agentId === "a1" && (d[0] as any).reason === "ENOENT",
-      ),
-    ).toBe(true);
+    expect(hasLog(logger.calls.warn, "spawn failed", { agentId: "a1", reason: "ENOENT" })).toBe(true);
   });
 
   it("logs info on session ended with reason=turn_end", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger });
+    const { mgr, session, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
     await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
     await session.fire("runtime_event", { kind: "turn_end" });
-
-    expect(
-      logger.calls.info.some(
-        ([m, d]) =>
-          m === "agent session ended" && (d[0] as any).reason === "turn_end" && (d[0] as any).sessionId === "s1",
-      ),
-    ).toBe(true);
+    expect(hasLog(logger.calls.info, "agent session ended", { reason: "turn_end", sessionId: "s1" })).toBe(true);
   });
 
   it("logs info on session ended with reason=exit for an ESTABLISHED session's process exit", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger });
+    const { mgr, session, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
     await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
     await session.fire("exit");
-
-    expect(
-      logger.calls.info.some(
-        ([m, d]) => m === "agent session ended" && (d[0] as any).reason === "exit" && (d[0] as any).sessionId === "s1",
-      ),
-    ).toBe(true);
+    expect(hasLog(logger.calls.info, "agent session ended", { reason: "exit", sessionId: "s1" })).toBe(true);
   });
 
   it("does NOT log session-ended for a pre-handshake exit (already a spawn-failed warning)", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger });
+    const { mgr, session, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
     await session.fire("exit");
-
-    expect(logger.calls.info.some(([m]) => m === "agent session ended")).toBe(false);
+    expect(hasLog(logger.calls.info, "agent session ended")).toBe(false);
   });
 
   it("logs one logical turn end without observing a backend's hidden physical exit", async () => {
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger }); // fakeDriver's lifecycle.kind is "per_turn"
+    const { mgr, session, logger } = makeManager();
     mgr.deliver("a1", { seq: 1, text: "hello" });
-
     await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
     await session.fire("runtime_event", { kind: "turn_end" });
     const ended = logger.calls.info.filter(([m]) => m === "agent session ended");
     expect(ended).toHaveLength(1);
     expect((ended[0]![1][0] as any).reason).toBe("turn_end");
   });
-
 });
 
 describe("AgentProcessManager — launchId threading", () => {
-  // Regression test: `doSpawn` used to leave `ctx.launchId` as whatever
-  // `baseContextFor` returned (almost always undefined, since no host wires
-  // it there) instead of the launchId tracked from the latest agent:wake —
-  // every real spawn's voucher silently collided on cliTransport's "default"
-  // fallback path, causing unrelated launches to share one credential proxy.
-  it("passes the latest agent:wake's launchId into the spawned driver's LaunchContext", async () => {
+  function captureLaunchContext(opts: { registerLaunchId?: string; baseLaunchId?: string } = {}) {
     let capturedCtx: LaunchContext | undefined;
-    const factory: SessionFactory = ({ ctx }) => {
-      capturedCtx = ctx;
-      return fakeSession();
-    };
     const mgr = createTestManager({
-      sessionFactory: factory,
+      ...(opts.baseLaunchId ? { baseContextFor: () => defaultBaseContext({ launchId: opts.baseLaunchId }) } : {}),
+      sessionFactory: ({ ctx }) => {
+        capturedCtx = ctx;
+        return fakeSession();
+      },
       onRuntimeSpawnFailed: vi.fn(),
       onRuntimeSessionEstablished: vi.fn(),
     });
-    mgr.register("a1", { launchId: "wake-launch-42" });
+    mgr.register("a1", opts.registerLaunchId ? { launchId: opts.registerLaunchId } : undefined);
     mgr.deliver("a1", { seq: 1, text: "hello" });
+    return capturedCtx;
+  }
 
-    expect(capturedCtx?.launchId).toBe("wake-launch-42");
+  it("passes the latest agent:wake's launchId into the spawned driver's LaunchContext", async () => {
+    expect(captureLaunchContext({ registerLaunchId: "wake-launch-42" })?.launchId).toBe("wake-launch-42");
   });
 
   it("falls back to baseContextFor's launchId when no wake launchId is tracked", async () => {
-    let capturedCtx: LaunchContext | undefined;
-    const factory: SessionFactory = ({ ctx }) => {
-      capturedCtx = ctx;
-      return fakeSession();
-    };
-    const mgr = createTestManager({
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        launchId: "base-fallback",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
-      sessionFactory: factory,
-      onRuntimeSpawnFailed: vi.fn(),
-      onRuntimeSessionEstablished: vi.fn(),
-    });
-    mgr.register("a1"); // no launch metadata at all
-    mgr.deliver("a1", { seq: 1, text: "hello" });
-
-    expect(capturedCtx?.launchId).toBe("base-fallback");
+    expect(captureLaunchContext({ baseLaunchId: "base-fallback" })?.launchId).toBe("base-fallback");
   });
 });
 
 describe("AgentProcessManager — session race conditions", () => {
-  // Regression test: a `stop()`/`terminate_stalled` effect can race a
-  // still-in-flight `session.start()` and win — its `exit` handler runs
-  // first, deleting the session from the manager's map and dispatching
-  // `{type: "exit"}` (FSM → idle) — all BEFORE the original `start()` call
-  // finally resolves. Without an identity check, `doSpawn`'s `.then()`
-  // would still unconditionally dispatch `{type: "spawned"}` afterward,
-  // reviving the FSM into "running" for a session nobody tracks anymore —
-  // any later wake would then just queue forever behind a dead spawn
-  // instead of triggering a fresh one.
-  it("a stop that races and wins against an in-flight start() does not let start()'s later resolution revive the FSM into 'running'", async () => {
-    const logger = stubLogger();
-    const sessions: FakeSession[] = [];
-    const factory: SessionFactory = () => {
-      const s = fakeSession();
-      sessions.push(s);
-      return s;
-    };
-    const mgr = createTestManager({
-      sessionFactory: factory,
-      logger,
+  async function bootSilenceTest(opts: {
+    id: string;
+    text?: string;
+    turnSilence?: NonNullable<Parameters<typeof withDiagnosticsSnapshot>[1]>["turnSilence"];
+    metrics?: Record<string, unknown>;
+    startManager?: boolean;
+    onFsmTransition?: ConstructorParameters<typeof AgentProcessManager>[0]["onFsmTransition"];
+  }) {
+    let currentTime = 0;
+    const { mgr, session } = makeManager({
+      now: () => currentTime,
+      ...(opts.startManager !== false ? { tickIntervalMs: 5 } : {}),
+      ...(opts.onFsmTransition ? { onFsmTransition: opts.onFsmTransition } : {}),
     });
-    mgr.register("a1");
+    if (opts.turnSilence || opts.metrics) {
+      withDiagnosticsSnapshot(session, { turnSilence: opts.turnSilence, metrics: opts.metrics });
+    }
+    const stop = vi.spyOn(session, "stop");
+    if (opts.startManager !== false) mgr.start();
+    await startAndInit(mgr, session, {
+      msg: { id: opts.id, seq: 1, text: opts.text ?? "hello" },
+      sessionId: false,
+      extraMicrotask: true,
+    });
+    return {
+      mgr,
+      session,
+      stop,
+      setTime: (t: number) => { currentTime = t; },
+      advanceTo: async (t: number, step = 5) => {
+        currentTime = t;
+        await vi.advanceTimersByTimeAsync(step);
+      },
+    };
+  }
 
-    mgr.deliver("a1", { seq: 1, text: "hello" }); // spawns sessions[0]; start() left pending
-    const session1 = sessions[0]!;
+  async function bootStoppingWedge(opts: {
+    logger?: ReturnType<typeof stubLogger>;
+    stopSpy?: ReturnType<typeof vi.fn>;
+  } = {}) {
+    let currentTime = 0;
+    const { mgr, session } = makeManager({
+      driver: persistentFakeDriver(),
+      ...(opts.logger ? { logger: opts.logger } : {}),
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 50,
+      stoppingStuckThresholdMs: 100,
+    });
+    if (opts.stopSpy) session.stop = opts.stopSpy as unknown as FakeSession["stop"];
+    await startAndInit(mgr, session, { turnEnd: true });
+    mgr.start();
+    currentTime = 100;
+    await vi.advanceTimersByTimeAsync(10);
+    return {
+      mgr,
+      session,
+      advanceTo: async (t: number) => {
+        currentTime = t;
+        await vi.advanceTimersByTimeAsync(10);
+      },
+    };
+  }
 
-    // The race: exit fires (as it would from a stop()/terminate_stalled
-    // effect) WHILE start() is still pending.
-    await session1.fire("exit");
-    // Only now does the slow start() finally resolve.
-    session1.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
+  const SHORT_SILENCE = {
+    nativeIdleTimeoutMs: 80,
+    daemonGraceMs: 20,
+    recoveryGraceMs: 50,
+    maxRecoveryExtensions: 1,
+    normalBudgetMs: 100,
+  };
+  const LONG_SILENCE = {
+    nativeIdleTimeoutMs: 300_000,
+    daemonGraceMs: 60_000,
+    recoveryGraceMs: 60_000,
+    maxRecoveryExtensions: 1,
+    normalBudgetMs: 360_000,
+  };
 
-    // A later wake must trigger a genuinely fresh spawn.
-    mgr.deliver("a1", { seq: 2, text: "are you there" });
+  async function bootStallLogger() {
+    let currentTime = 0;
+    const logger = stubLogger();
+    const { mgr, session } = makeManager({
+      logger,
+      now: () => currentTime,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    mgr.start();
+    await startAndInit(mgr, session);
+    return {
+      mgr,
+      session,
+      logger,
+      setTime: (t: number) => {
+        currentTime = t;
+      },
+      advanceTo: async (t: number, step = 10) => {
+        currentTime = t;
+        await vi.advanceTimersByTimeAsync(step);
+      },
+    };
+  }
 
-    expect(sessions).toHaveLength(2);
-    const spawnLogs = logger.calls.info.filter(([m]) => m === "spawning agent");
-    expect(spawnLogs).toHaveLength(2);
-  });
+  it(
+    "a stop that races and wins against an in-flight start() does not let start()'s"
+    + " later resolution revive the FSM into 'running'",
+    async () => {
+      const logger = stubLogger();
+      const { mgr, sessions } = makeManager({ autoCreateSessions: true, logger });
+      mgr.deliver("a1", { seq: 1, text: "hello" });
+      const session1 = sessions[0]!;
+
+      await session1.fire("exit");
+      session1.startResolver?.();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      mgr.deliver("a1", { seq: 2, text: "are you there" });
+
+      expect(sessions).toHaveLength(2);
+      const spawnLogs = logger.calls.info.filter(([m]) => m === "spawning agent");
+      expect(spawnLogs).toHaveLength(2);
+    },
+  );
 
   it.each(["reset", "model_switch"] as const)(
     "%s keeps an exit-driven replacement session when the old stop resolves late",
@@ -1941,32 +2008,25 @@ describe("AgentProcessManager — session race conditions", () => {
       const oldSession = fakeSession("restart-race-old");
       const replacementSession = fakeSession("restart-race-new");
       const created: FakeSession[] = [];
-      const factory: SessionFactory = () => {
-        const session = created.length === 0 ? oldSession : replacementSession;
-        created.push(session);
-        return session;
-      };
       let releaseOldStop!: () => void;
       vi.spyOn(oldSession, "stop").mockImplementation(() => new Promise((resolve) => {
         releaseOldStop = () => resolve({ status: "accepted", requestId: "restart-race-stop" });
       }));
       const mgr = createTestManager({
-        sessionFactory: factory,
+        sessionFactory: () => {
+          const session = created.length === 0 ? oldSession : replacementSession;
+          created.push(session);
+          return session;
+        },
         now: () => now,
         resetStuckThresholdMs: 100,
       });
-      const runtimeConfig: RuntimeConfig = {
-        version: 1,
-        runtime: "codex",
-        model: { kind: "default" },
-        mode: { kind: "default" },
-      };
-      const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+      const runtimeConfig = defaultRuntimeCfg();
 
       mgr.register("a1", { runtimeConfig, launchId: "wake-launch" });
       mgr.deliver("a1", { seq: 1, text: "before restart" });
       oldSession.startResolver?.();
-      await flush();
+      await flushTick();
       expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", resetting: false });
 
       const restart = restartKind === "reset"
@@ -1974,13 +2034,13 @@ describe("AgentProcessManager — session race conditions", () => {
         : mgr.switchModel("a1", { runtimeConfig, launchId: "restart-launch", rewakePrompt: "rewake" });
 
       await oldSession.fire("exit", { reason: "requested", code: 0, signal: null });
-      await flush();
+      await flushTick();
       expect(created).toEqual([oldSession, replacementSession]);
 
       releaseOldStop();
       await restart;
       replacementSession.startResolver?.();
-      await flush();
+      await flushTick();
       expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", resetting: false });
 
       const send = vi.spyOn(replacementSession, "send");
@@ -1989,64 +2049,42 @@ describe("AgentProcessManager — session race conditions", () => {
       await replacementSession.fire("runtime_event", { kind: "turn_end" });
 
       now = 1_000;
-      const effects = (mgr as unknown as {
-        dispatch(event: { type: "tick"; nowMs: number }): Array<{ type: string }>;
-      }).dispatch({ type: "tick", nowMs: now });
+      const effects = dispatchTick(mgr, now) as Array<{ type: string }>;
       expect(effects.map((effect) => effect.type)).not.toContain("terminate_stalled");
       expect(effects.map((effect) => effect.type)).not.toContain("force_exit");
       expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", resetting: false });
     },
   );
 
-  it("does NOT double-log session-ended when the process exit follows an explicit stop/terminate_stalled", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
-    mgr.start();
-    await startAndInit(mgr, session);
+  it(
+    "does NOT double-log session-ended when the process exit follows an explicit stop/terminate_stalled",
+    () => withFakeTimers(async () => {
+      const { session, logger, advanceTo } = await bootStallLogger();
+      await advanceTo(200);
+      await session.fire("exit");
 
-    currentTime = 200;
-    await vi.advanceTimersByTimeAsync(10);
-    // The stall watchdog issued session.stop() — simulate the underlying
-    // process actually exiting shortly after.
-    await session.fire("exit");
-
-    const ended = logger.calls.info.filter(([m]) => m === "agent session ended");
-    expect(ended).toHaveLength(1);
-    expect((ended[0]![1][0] as any).reason).toBe("terminate_stalled");
-  }));
+      const ended = logger.calls.info.filter(([m]) => m === "agent session ended");
+      expect(ended).toHaveLength(1);
+      expect((ended[0]![1][0] as any).reason).toBe("terminate_stalled");
+    }),
+  );
 
   it("logs info on session ended with reason=terminate_stalled from the stall watchdog", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
-    mgr.start();
-    await startAndInit(mgr, session);
-
-    currentTime = 200;
-    await vi.advanceTimersByTimeAsync(10);
+    const { logger, advanceTo } = await bootStallLogger();
+    await advanceTo(200);
 
     expect(
-      logger.calls.info.some(
-        ([m, d]) =>
-          m === "agent session ended" &&
-          (d[0] as any).reason === "terminate_stalled" &&
-          (d[0] as any).sessionId === "s1",
-      ),
+      hasLog(logger.calls.info, "agent session ended", { reason: "terminate_stalled", sessionId: "s1" }),
     ).toBe(true);
   }));
 
   it("renews only the exact root lease from payload-free heartbeats and stalls when they stop", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
-    withDiagnosticsSnapshot(session, {
-      turnSilence: { nativeIdleTimeoutMs: 80, daemonGraceMs: 20, recoveryGraceMs: 50, maxRecoveryExtensions: 1, normalBudgetMs: 100 },
+    const { mgr, session, stop, setTime, advanceTo } = await bootSilenceTest({
+      id: "heartbeat-stall",
+      turnSilence: SHORT_SILENCE,
     });
-    const stop = vi.spyOn(session, "stop");
-    mgr.start();
-    await startAndInit(mgr, session, { msg: { id: "heartbeat-stall", seq: 1, text: "hello" }, sessionId: false, extraMicrotask: true });
 
-    currentTime = 90;
+    setTime(90);
     await session.pushAgentEvent({ type: "work_heartbeat", turnId: "test-turn" });
     expect(mgr.snapshot().agents.a1).toMatchObject({
       lastNativeActivityAt: 90,
@@ -2055,77 +2093,53 @@ describe("AgentProcessManager — session race conditions", () => {
     });
     expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 190 });
 
-    currentTime = 189;
-    await vi.advanceTimersByTimeAsync(5);
+    await advanceTo(189);
     expect(stop).not.toHaveBeenCalled();
-    currentTime = 190;
-    await vi.advanceTimersByTimeAsync(5);
+    await advanceTo(190);
     expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
   }));
 
-  it("extends the 360s silence budget while agy.native subagent_progress advances and terminates once progress stops", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
-    withDiagnosticsSnapshot(session, {
-      turnSilence: { nativeIdleTimeoutMs: 300_000, daemonGraceMs: 60_000, recoveryGraceMs: 60_000, maxRecoveryExtensions: 1, normalBudgetMs: 360_000 },
-    });
-    const stop = vi.spyOn(session, "stop");
-    mgr.start();
-    mgr.deliver("a1", { id: "subagent-stall-guard", seq: 1, text: "launch subagents" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
+  it(
+    "extends the 360s silence budget while agy.native subagent_progress advances and terminates once progress stops",
+    () => withFakeTimers(async () => {
+      const { mgr, session, stop, setTime, advanceTo } = await bootSilenceTest({
+        id: "subagent-stall-guard",
+        text: "launch subagents",
+        turnSilence: LONG_SILENCE,
+      });
 
-    currentTime = 200_000;
-    await session.pushAgentEvent({
-      type: "internal_progress",
-      turnId: "test-turn",
-      source: "agy.native",
-      itemType: "subagent_progress",
-    });
-    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 560_000 });
+      setTime(200_000);
+      await pushTurnEvent(session, "internal_progress", { source: "agy.native", itemType: "subagent_progress" });
+      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 560_000 });
 
-    currentTime = 400_000;
-    await vi.advanceTimersByTimeAsync(5);
-    expect(stop).not.toHaveBeenCalled();
+      await advanceTo(400_000);
+      expect(stop).not.toHaveBeenCalled();
 
-    await session.pushAgentEvent({
-      type: "internal_progress",
-      turnId: "test-turn",
-      source: "agy.native",
-      itemType: "subagent_progress",
-    });
-    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
+      await pushTurnEvent(session, "internal_progress", { source: "agy.native", itemType: "subagent_progress" });
+      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
 
-    currentTime = 759_999;
-    await vi.advanceTimersByTimeAsync(5);
-    expect(stop).not.toHaveBeenCalled();
+      await advanceTo(759_999);
+      expect(stop).not.toHaveBeenCalled();
 
-    currentTime = 760_000;
-    await vi.advanceTimersByTimeAsync(5);
-    expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-  }));
+      await advanceTo(760_000);
+      expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    }),
+  );
 
-  it("keeps an active session-scoped agy turn alive past 360s on agy.acp internal_progress and terminates once silent despite running session_activity", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const traces: Array<{ recordKind: string; event: string; effects: string[]; lastNativeActivityKind?: string | null }> = [];
-    const { mgr, session } = makeManager({
-      now: () => currentTime,
-      tickIntervalMs: 5,
-      onFsmTransition: (rec) => traces.push(rec as never),
-    });
-    withDiagnosticsSnapshot(session, {
-      turnSilence: { nativeIdleTimeoutMs: 300_000, daemonGraceMs: 60_000, recoveryGraceMs: 60_000, maxRecoveryExtensions: 1, normalBudgetMs: 360_000 },
-      metrics: { turnCount: 2, commandAdmissionCount: 2, outstandingToolUses: 0 },
-    });
-      const stop = vi.spyOn(session, "stop");
-      mgr.start();
-      mgr.deliver("a1", { id: "session-scoped-liveness", seq: 1, text: "long multi-step task" });
-      session.startResolver?.();
-      await Promise.resolve();
-      await Promise.resolve();
+  it(
+    "keeps an active session-scoped agy turn alive past 360s on agy.acp internal_progress"
+    + " and terminates once silent despite running session_activity",
+    () => withFakeTimers(async () => {
+      const traces: Array<{ recordKind: string; event: string; effects: string[] }> = [];
+      const { mgr, session, stop, setTime, advanceTo } = await bootSilenceTest({
+        id: "session-scoped-liveness",
+        text: "long multi-step task",
+        turnSilence: LONG_SILENCE,
+        metrics: { turnCount: 2, commandAdmissionCount: 2, outstandingToolUses: 0 },
+        onFsmTransition: (rec) => traces.push(rec as never),
+      });
 
-      currentTime = 200_000;
+      setTime(200_000);
       await session.pushAgentEvent({
         type: "activity",
         attribution: { scope: "session" },
@@ -2133,12 +2147,7 @@ describe("AgentProcessManager — session race conditions", () => {
         callId: "tool-1",
         name: "run_command",
       });
-      await session.pushAgentEvent({
-        type: "internal_progress",
-        turnId: "test-turn",
-        source: "agy.acp",
-        itemType: "session_tool_call",
-      });
+      await pushTurnEvent(session, "internal_progress", { source: "agy.acp", itemType: "session_tool_call" });
       expect(mgr.snapshot().agents.a1).toMatchObject({
         lastProgressAt: 200_000,
         lastNativeActivityAt: 200_000,
@@ -2146,19 +2155,13 @@ describe("AgentProcessManager — session race conditions", () => {
       });
       expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 560_000 });
 
-      currentTime = 400_000;
-      await vi.advanceTimersByTimeAsync(5);
+      await advanceTo(400_000);
       expect(stop).not.toHaveBeenCalled();
 
-      await session.pushAgentEvent({
-        type: "internal_progress",
-        turnId: "test-turn",
-        source: "agy.acp",
-        itemType: "session_tool_update",
-      });
+      await pushTurnEvent(session, "internal_progress", { source: "agy.acp", itemType: "session_tool_update" });
       expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
 
-      currentTime = 600_000;
+      setTime(600_000);
       await session.pushAgentEvent({
         type: "session_activity",
         observation: { status: "running", source: "agy.native" },
@@ -2167,191 +2170,96 @@ describe("AgentProcessManager — session race conditions", () => {
       expect(stop).not.toHaveBeenCalled();
       expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
 
-      currentTime = 759_999;
-      await vi.advanceTimersByTimeAsync(5);
+      await advanceTo(759_999);
       expect(stop).not.toHaveBeenCalled();
 
-      currentTime = 760_000;
-      await vi.advanceTimersByTimeAsync(5);
+      await advanceTo(760_000);
       expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
       expect(traces.some((rec) => rec.recordKind === "fsm" && rec.effects.includes("terminate_stalled"))).toBe(true);
-  }));
+    }),
+  );
 
   it("rejects stale heartbeat ownership and maps complete semantic events to typed native evidence", async () => {
-    let currentTime = 0;
-    const { mgr, session } = makeManager({ now: () => currentTime });
-    mgr.deliver("a1", { id: "typed-evidence", seq: 1, text: "hello" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
+    const { mgr, session, setTime } = await bootSilenceTest({ id: "typed-evidence", startManager: false });
 
-    currentTime = 40;
+    setTime(40);
     emitInternalEvent(mgr, { type: "work_heartbeat", turnId: "test-turn" }, {
       sequence: 100,
       sessionInstanceId: "stale-epoch",
-      at: currentTime,
+      at: 40,
     });
     await session.pushAgentEvent({ type: "work_heartbeat", turnId: "child-turn" });
-    await session.pushAgentEvent({
-      type: "diagnostic",
-      turnId: "test-turn",
-      severity: "info",
-      source: "test",
-      message: "observational only",
-    });
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      lastNativeActivityAt: 0,
-      lastNativeActivityKind: "turn_started",
-    });
+    await pushTurnEvent(session, "diagnostic", { severity: "info", source: "test", message: "observational only" });
+    expect(mgr.snapshot().agents.a1).toMatchObject({ lastNativeActivityAt: 0, lastNativeActivityKind: "turn_started" });
 
-    await session.pushAgentEvent({
-      type: "assistant_reasoning_completed",
-      turnId: "test-turn",
-      text: "reasoning",
-      truncated: false,
-    });
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      lastNativeActivityAt: 40,
-      lastNativeActivityKind: "thinking",
-    });
-    currentTime = 50;
-    await session.pushAgentEvent({
-      type: "assistant_message_completed",
-      turnId: "test-turn",
-      text: "answer",
-      truncated: false,
-    });
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      lastNativeActivityAt: 50,
-      lastNativeActivityKind: "text",
-    });
+    await pushTurnEvent(session, "assistant_reasoning_completed", { text: "reasoning", truncated: false });
+    expect(mgr.snapshot().agents.a1).toMatchObject({ lastNativeActivityAt: 40, lastNativeActivityKind: "thinking" });
+    setTime(50);
+    await pushTurnEvent(session, "assistant_message_completed", { text: "answer", truncated: false });
+    expect(mgr.snapshot().agents.a1).toMatchObject({ lastNativeActivityAt: 50, lastNativeActivityKind: "text" });
     await mgr.stopAll();
   });
 
   it("does not let turn-scoped telemetry or diagnostics refresh the native silence deadline", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const { mgr, session } = makeManager({ now: () => currentTime, tickIntervalMs: 5 });
-    withDiagnosticsSnapshot(session, {
-      turnSilence: { nativeIdleTimeoutMs: 80, daemonGraceMs: 20, recoveryGraceMs: 50, maxRecoveryExtensions: 1, normalBudgetMs: 100 },
+    const { mgr, session, stop, setTime, advanceTo } = await bootSilenceTest({
+      id: "telemetry-stall",
+      turnSilence: SHORT_SILENCE,
     });
-    const stop = vi.spyOn(session, "stop");
-    mgr.start();
-    mgr.deliver("a1", { id: "telemetry-stall", seq: 1, text: "hello" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
 
-    currentTime = 90;
-    await session.pushAgentEvent({
-      type: "diagnostic",
-      turnId: "test-turn",
-      severity: "info",
-      source: "heartbeat",
-      message: "still here",
-    } as never);
-    await session.pushAgentEvent({
-      type: "rate_limits",
-      turnId: "test-turn",
-      source: "account",
-      details: { remaining: 1 },
-    } as never);
-    await session.pushAgentEvent({
-      type: "token_usage",
-      turnId: "test-turn",
-      source: "account",
-      usage: {},
-      details: { sampled: true },
-    } as never);
+    setTime(90);
+    await pushTurnEvent(session, "diagnostic", { severity: "info", source: "heartbeat", message: "still here" });
+    await pushTurnEvent(session, "rate_limits", { source: "account", details: { remaining: 1 } });
+    await pushTurnEvent(session, "token_usage", { source: "account", usage: {}, details: { sampled: true } });
 
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      lastNativeActivityAt: 0,
-      lastNativeActivityKind: "turn_started",
-    });
-    currentTime = 100;
-    await vi.advanceTimersByTimeAsync(5);
+    expect(mgr.snapshot().agents.a1).toMatchObject({ lastNativeActivityAt: 0, lastNativeActivityKind: "turn_started" });
+    await advanceTo(100);
     expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
     expect(mgr.snapshot().agents.a1.status).toBe("stopping");
   }));
 
   it("maps backend retry activity to one bounded recovery extension", async () => {
-    let currentTime = 0;
-    const { mgr, session } = makeManager({ now: () => currentTime });
-    withDiagnosticsSnapshot(session, {
-      turnSilence: { nativeIdleTimeoutMs: 80, daemonGraceMs: 20, recoveryGraceMs: 50, maxRecoveryExtensions: 1, normalBudgetMs: 100 },
-    });
-    mgr.deliver("a1", { id: "retry", seq: 1, text: "hello" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    currentTime = 90;
-    await session.pushAgentEvent({
-      type: "recovery",
-      turnId: "test-turn",
-      stage: "retrying",
-      source: "codex_stream",
-    } as never);
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      lastNativeActivityAt: 90,
-      lastNativeActivityKind: "recovery",
-      runtimePhase: "recovery",
-    });
-    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({
-      nativeDeadlineAt: 140,
-      recoveryExtensionsUsed: 1,
+    const { mgr, session, setTime } = await bootSilenceTest({
+      id: "retry",
+      turnSilence: SHORT_SILENCE,
+      startManager: false,
     });
 
-    currentTime = 135;
-    await session.pushAgentEvent({
-      type: "recovery",
-      turnId: "test-turn",
-      stage: "recovered",
-      source: "pi_auto_retry",
-    } as never);
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      lastNativeActivityAt: 135,
-      lastNativeActivityKind: "recovery",
-      runtimePhase: "inference",
-    });
-    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({
-      nativeDeadlineAt: 235,
-      recoveryExtensionsUsed: 1,
-    });
+    const lease = () => mgr.snapshot().agents.a1.execution.lease;
+    setTime(90);
+    await pushTurnEvent(session, "recovery", { stage: "retrying", source: "codex_stream" });
+    expect(mgr.snapshot().agents.a1).toMatchObject(
+      { lastNativeActivityAt: 90, lastNativeActivityKind: "recovery", runtimePhase: "recovery" },
+    );
+    expect(lease()).toMatchObject({ nativeDeadlineAt: 140, recoveryExtensionsUsed: 1 });
 
-    currentTime = 200;
-    await session.pushAgentEvent({
-      type: "recovery",
-      turnId: "test-turn",
-      stage: "retrying",
-      source: "codex_stream",
-    } as never);
-    expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({
-      nativeDeadlineAt: 235,
-      recoveryExtensionsUsed: 1,
-    });
+    setTime(135);
+    await pushTurnEvent(session, "recovery", { stage: "recovered", source: "pi_auto_retry" });
+    expect(mgr.snapshot().agents.a1).toMatchObject(
+      { lastNativeActivityAt: 135, lastNativeActivityKind: "recovery", runtimePhase: "inference" },
+    );
+    expect(lease()).toMatchObject({ nativeDeadlineAt: 235, recoveryExtensionsUsed: 1 });
+
+    setTime(200);
+    await pushTurnEvent(session, "recovery", { stage: "retrying", source: "codex_stream" });
+    expect(lease()).toMatchObject({ nativeDeadlineAt: 235, recoveryExtensionsUsed: 1 });
     await mgr.stopAll();
   });
 
   it("turn-correlated internal progress renews the execution lease after a false terminal", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({ logger, now: () => currentTime, tickIntervalMs: 5, staleThresholdMs: 100 });
-    mgr.start();
-    await startAndInit(mgr, session);
-    currentTime = 10;
+    const { mgr, session, logger, setTime, advanceTo } = await bootStallLogger();
+    setTime(10);
     await session.fire("runtime_event", { kind: "turn_end" });
     expect(mgr.snapshot().agents.a1).toMatchObject({ turnActive: false, idleSince: 10 });
 
-    currentTime = 50;
+    setTime(50);
     await session.fire("runtime_event", { kind: "internal_progress", source: "claude_system", itemType: "stream_event" });
-    currentTime = 150;
+    setTime(150);
     await session.fire("runtime_event", { kind: "internal_progress", source: "claude_system", itemType: "stream_event" });
 
-    currentTime = 200;
-    await vi.advanceTimersByTimeAsync(10);
+    await advanceTo(200);
 
     expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true, idleSince: null });
-    expect(logger.calls.info.some(([m, d]) => m === "agent session ended" && (d[0] as any).reason === "terminate_stalled")).toBe(false);
+    expect(hasLog(logger.calls.info, "agent session ended", { reason: "terminate_stalled" })).toBe(false);
   }));
 
   it("logs info on session ended with reason=stopped from the idle-hibernation tick", () => withFakeTimers(async () => {
@@ -2365,116 +2273,70 @@ describe("AgentProcessManager — session race conditions", () => {
       idleTimeoutMs: 50,
     });
     await startAndInit(mgr, session, { turnEnd: true });
-
     mgr.start();
     currentTime = 100;
     await vi.advanceTimersByTimeAsync(10);
-
-    expect(
-      logger.calls.info.some(
-        ([m, d]) =>
-          m === "agent session ended" && (d[0] as any).reason === "stopped" && (d[0] as any).sessionId === "s1",
-      ),
-    ).toBe(true);
+    expect(hasLog(logger.calls.info, "agent session ended", { reason: "stopped", sessionId: "s1" })).toBe(true);
   }));
 
-  it("force_exits an agent wedged in `stopping` when its stop produced no exit (batch L3 black-hole escape)", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const stopSpy = vi.fn();
-    const { mgr, session } = makeManager({
-      driver: persistentFakeDriver(),
-      now: () => currentTime,
-      tickIntervalMs: 5,
-      idleTimeoutMs: 50,
-      stoppingStuckThresholdMs: 100,
-    });
-    session.stop = stopSpy; // spy: was the process asked to die?
-    await startAndInit(mgr, session, { turnEnd: true });
-    mgr.start();
+  it(
+    "force_exits an agent wedged in `stopping` when its stop produced no exit (batch L3 black-hole escape)",
+    () => withFakeTimers(async () => {
+      const stopSpy = vi.fn();
+      const { mgr, advanceTo } = await bootStoppingWedge({ stopSpy });
+      const stopCallsAfterIdle = stopSpy.mock.calls.length;
 
-    // Idle-timeout tick → status=stopping, issues a stop. Crucially we DO NOT
-    // fire the session's `exit` — the wedge: stop was requested, exit never came.
-    currentTime = 100;
-    await vi.advanceTimersByTimeAsync(10);
-    const stopCallsAfterIdle = stopSpy.mock.calls.length; // idle-timeout stop
+      await advanceTo(300);
 
-    // Now sit in `stopping` past the stopping-stuck threshold with NO exit.
-    currentTime = 300; // 300 - 100(stoppingSince) = 200 >= 100
-    await vi.advanceTimersByTimeAsync(10);
+      expect(stopSpy.mock.calls.length).toBeGreaterThan(stopCallsAfterIdle);
+      expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
+    }),
+  );
 
-    // force_exit fired: the handler force-killed (a 2nd stop) AND dispatched a
-    // synthetic exit that drove the FSM out of `stopping`.
-    expect(stopSpy.mock.calls.length).toBeGreaterThan(stopCallsAfterIdle);
-    expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
-  }));
+  it(
+    "force_exit delegates bounded teardown to the logical session without reading a pid",
+    () => withFakeTimers(async () => {
+      const stopSpy = vi.fn().mockRejectedValue(new Error("stop rejected"));
+      const { mgr, advanceTo } = await bootStoppingWedge({ stopSpy });
 
-  it("force_exit delegates bounded teardown to the logical session without reading a pid", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const stopSpy = vi.fn().mockRejectedValue(new Error("stop rejected"));
-    const { mgr, session } = makeManager({
-      driver: persistentFakeDriver(),
-      now: () => currentTime,
-      tickIntervalMs: 5,
-      idleTimeoutMs: 50,
-      stoppingStuckThresholdMs: 100,
-    });
-    session.stop = stopSpy;
-    await startAndInit(mgr, session, { turnEnd: true });
-    mgr.start();
-    currentTime = 100;
-    await vi.advanceTimersByTimeAsync(10); // → stopping
+      await advanceTo(300);
 
-    currentTime = 300;
-    await vi.advanceTimersByTimeAsync(10); // → force_exit through AgentSession.stop
+      expect(stopSpy).toHaveBeenCalled();
+      expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
+    }),
+  );
 
-    expect(stopSpy).toHaveBeenCalled();
-    expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping"); // escaped via synthetic exit
-  }));
+  it(
+    "force_exit with neither session handle nor recorded pid warns and does not crash (SDK-style)",
+    () => withFakeTimers(async () => {
+      const logger = stubLogger();
+      const { mgr, advanceTo } = await bootStoppingWedge({ logger });
+      mgrInternal(mgr).sessions.delete("a1");
 
-  it("force_exit with neither session handle nor recorded pid warns and does not crash (SDK-style)", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const logger = stubLogger();
-    const { mgr, session } = makeManager({
-      driver: persistentFakeDriver(),
-      logger,
-      now: () => currentTime,
-      tickIntervalMs: 5,
-      idleTimeoutMs: 50,
-      stoppingStuckThresholdMs: 100,
-    });
-    await startAndInit(mgr, session, { turnEnd: true });
-    mgr.start();
-    currentTime = 100;
-    await vi.advanceTimersByTimeAsync(10); // → stopping
-    (mgr as unknown as { sessions: Map<string, unknown> }).sessions.delete("a1"); // no handle
-    currentTime = 300;
-    await vi.advanceTimersByTimeAsync(10); // → force_exit: no session, no pid
+      await advanceTo(300);
 
-    // Warned about the unkillable orphan, and still escaped stopping (no crash).
-    expect(logger.calls.warn.some(([m]) => typeof m === "string" && m.includes("logical session handle is already absent"))).toBe(true);
-    expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
-  }));
+      expect(logger.calls.warn.some(
+        ([m]) => typeof m === "string" && m.includes("logical session handle is already absent"),
+      )).toBe(true);
+      expect(mgr.snapshot().agents["a1"]?.status).not.toBe("stopping");
+    }),
+  );
 });
 
 describe("AgentProcessManager — onAgentActivity (derived activity reporting)", () => {
+  const directDriver = () => persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
+  const activitiesOf = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.map((c) => c[0]);
+
   it.each(["turn-before-spawn", "spawn-before-turn"] as const)(
     "publishes one running edge without a transient idle when admission order is %s",
     async (order) => {
       const session = fakeSession(`activity-${order}`);
       const onAgentActivity = vi.fn();
-      const mgr = createTestManager({
-        sessionFactory: () => session,
-        onAgentActivity,
-      });
-      const dispatch = (event: Record<string, unknown>) => (
-        mgr as unknown as { dispatch(value: unknown): void }
-      ).dispatch(event);
+      const { mgr } = makeManager({ sessions: [session], onAgentActivity });
+      const dispatch = (event: Record<string, unknown>) => mgrInternal(mgr).dispatch(event);
 
-      mgr.register("a1");
       mgr.deliver("a1", { id: "root", text: "hello" });
-      expect(onAgentActivity.mock.calls.map((call) => call[0])).toEqual([
-        { agentId: "a1", state: "starting" },
-      ]);
+      expect(activitiesOf(onAgentActivity)).toEqual([{ agentId: "a1", state: "starting" }]);
 
       const turnStarted = {
         type: "turn_started",
@@ -2499,7 +2361,7 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
         dispatch(turnStarted);
       }
 
-      expect(onAgentActivity.mock.calls.map((call) => call[0])).toEqual([
+      expect(activitiesOf(onAgentActivity)).toEqual([
         { agentId: "a1", state: "starting" },
         { agentId: "a1", state: "running" },
       ]);
@@ -2507,45 +2369,38 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
   );
 
   it("fires exactly once per real derived transition — the turn_end→idle transition fires once, not re-fired while the FSM stays running until hibernation", () => withFakeTimers(async () => {
-    let currentTime = 0;
+    const clock = makeTestClock();
     const onAgentActivity = vi.fn();
     const { mgr, session } = makeManager({
-      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
+      driver: directDriver(),
       onAgentActivity,
-      now: () => currentTime,
+      now: clock.now,
       tickIntervalMs: 5,
       idleTimeoutMs: 50,
     });
     await startAndInit(mgr, session, { turnEnd: true });
 
     mgr.start();
-    currentTime = 100; // past idleTimeoutMs — FSM flips running->stopping via hibernation
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(100);
 
-    // turn_end's derived "idle" already fired once; the later hibernation
-    // stop flips the raw FSM status to "stopping" — a real derived
-    // transition too — but must NOT re-fire a second "idle".
-    expect(onAgentActivity.mock.calls.map((c) => c[0])).toEqual([
+    expect(activitiesOf(onAgentActivity)).toEqual([
       { agentId: "a1", state: "starting" },
       { agentId: "a1", state: "running" },
       { agentId: "a1", state: "idle" },
       { agentId: "a1", state: "stopping" },
     ]);
-    expect(onAgentActivity.mock.calls.filter((c) => c[0].state === "idle")).toHaveLength(1);
+    expect(activitiesOf(onAgentActivity).filter((c) => c.state === "idle")).toHaveLength(1);
   }));
 
   it("full cycle on a persistent agent — wake, spawned, turn_end, re-wake, turn_end — fires the right derived state at each step", async () => {
     const onAgentActivity = vi.fn();
-    const { mgr, session } = makeManager({
-      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
-      onAgentActivity,
-    });
+    const { mgr, session } = makeManager({ driver: directDriver(), onAgentActivity });
     await startAndInit(mgr, session, { turnEnd: true });
 
-    mgr.deliver("a1", { seq: 2, text: "second turn" }); // re-wake: running,turnActive=false -> running
-    await session.fire("runtime_event", { kind: "turn_end" }); // -> idle again
+    mgr.deliver("a1", { seq: 2, text: "second turn" });
+    await session.fire("runtime_event", { kind: "turn_end" });
 
-    expect(onAgentActivity.mock.calls.map((c) => c[0])).toEqual([
+    expect(activitiesOf(onAgentActivity)).toEqual([
       { agentId: "a1", state: "starting" },
       { agentId: "a1", state: "running" },
       { agentId: "a1", state: "idle" },
@@ -2555,75 +2410,53 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
   });
 
   it("liveAgentActivities / agentActivity report the DERIVED state (running while a turn is in flight, idle once it ends) — the level-triggered source for resync + heartbeat re-assert", async () => {
-    const { mgr, session } = makeManager({
-      driver: persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" }),
-    });
-    // register alone: known but not running ⇒ idle.
+    const { mgr, session } = makeManager({ driver: directDriver() });
     expect(mgr.agentActivity("a1")).toBe("idle");
 
     await startAndInit(mgr, session);
     expect(mgr.agentActivity("a1")).toBe("running");
     expect(mgr.liveAgentActivities()).toEqual([{ agentId: "a1", state: "running" }]);
 
-    await session.fire("runtime_event", { kind: "turn_end" }); // running, !turnActive, empty inbox -> idle
+    await session.fire("runtime_event", { kind: "turn_end" });
     expect(mgr.agentActivity("a1")).toBe("idle");
     expect(mgr.liveAgentActivities()).toEqual([{ agentId: "a1", state: "idle" }]);
 
-    // Unknown agent has no derivable activity.
     expect(mgr.agentActivity("nope")).toBeNull();
   });
 
   it("a tick that stalls/hibernates two different agents at once fires onAgentActivity for both", () => withFakeTimers(async () => {
-    let currentTime = 0;
-    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
+    const clock = makeTestClock();
     const sessionA = fakeSession();
     const sessionB = fakeSession();
     const onAgentActivity = vi.fn();
     const mgr = createTestManager({
-      driverFor: () => persistentDriver,
+      driverFor: directDriver,
       baseContextFor: (agentId) => defaultBaseContext({ agentId }),
       sessionFactory: (hooks) => (hooks.agentId === "a1" ? sessionA : sessionB),
       onAgentActivity,
-      now: () => currentTime,
+      now: clock.now,
       tickIntervalMs: 5,
       idleTimeoutMs: 50,
     });
     mgr.register("a1");
     mgr.register("b1");
-    mgr.deliver("a1", { seq: 1, text: "hello" });
-    mgr.deliver("b1", { seq: 1, text: "hello" });
-    sessionA.startResolver?.();
-    sessionB.startResolver?.();
-    await Promise.resolve();
-    await sessionA.fire("runtime_event", { kind: "session_init", sessionId: "sa" });
-    await sessionA.fire("runtime_event", { kind: "turn_end" });
-      await sessionB.fire("runtime_event", { kind: "session_init", sessionId: "sb" });
-      await sessionB.fire("runtime_event", { kind: "turn_end" });
-      onAgentActivity.mockClear();
+    await startAndInit(mgr, sessionA, { agentId: "a1", sessionId: "sa", turnEnd: true });
+    await startAndInit(mgr, sessionB, { agentId: "b1", sessionId: "sb", turnEnd: true });
+    onAgentActivity.mockClear();
 
-      mgr.start();
-      currentTime = 100; // both past idleTimeoutMs
-      await vi.advanceTimersByTimeAsync(10);
+    mgr.start();
+    await clock.advance(100);
 
-      // Hibernation flips both agents' FSM status to "stopping" in the SAME
-      // tick — the derived value changes for both (idle -> stopping), so a
-      // single dispatch must fire onAgentActivity for each independently.
-      expect(onAgentActivity.mock.calls.map((c) => c[0])).toEqual(
-        expect.arrayContaining([
-          { agentId: "a1", state: "stopping" },
-          { agentId: "b1", state: "stopping" },
-        ]),
-      );
+    expect(activitiesOf(onAgentActivity)).toEqual(expect.arrayContaining([
+      { agentId: "a1", state: "stopping" },
+      { agentId: "b1", state: "stopping" },
+    ]));
     expect(onAgentActivity).toHaveBeenCalledTimes(2);
   }));
 
   it("register alone (no wake) never fires onAgentActivity", async () => {
     const onAgentActivity = vi.fn();
-    const mgr = createTestManager({
-      sessionFactory: () => fakeSession(),
-      onAgentActivity,
-    });
-    mgr.register("a1");
+    makeManager({ onAgentActivity });
     expect(onAgentActivity).not.toHaveBeenCalled();
   });
 });
@@ -2909,30 +2742,24 @@ describe("AgentProcessManager — error audit emission", () => {
 
   it("adds a stuck-reset correlation trace for a reborn error while the reset window is wedged without suppressing the error", async () => {
     let clock = 0;
-    const logger = stubLogger();
-    const { mgr, auditEventsOfKind } = makeAuditedManager({ logger, now: () => clock, resetStuckThresholdMs: 100 });
-
+    const { mgr, logger, auditEventsOfKind } = makeAuditedManager({ now: () => clock, resetStuckThresholdMs: 100 });
     clock = 10;
     mgr.markResetting("a1");
-    clock = 200; // now - resettingSince = 190 >= 100 → stuck
+    clock = 200;
     fireManagedError(mgr, "reborn hit a rate limit", false);
-
     expect(auditEventsOfKind("error")).toHaveLength(1);
-    expect(logger.calls.warn.some(([m]) => m === "runtime error during a stuck reset window")).toBe(true);
+    expect(hasLog(logger.calls.warn, "runtime error during a stuck reset window")).toBe(true);
   });
 
   it("does NOT add the stuck-reset trace for a reborn error when the reset window is NOT stuck (batch D)", async () => {
     let clock = 0;
-    const logger = stubLogger();
-    const { mgr, auditEventsOfKind } = makeAuditedManager({ logger, now: () => clock, resetStuckThresholdMs: 100 });
-
+    const { mgr, logger, auditEventsOfKind } = makeAuditedManager({ now: () => clock, resetStuckThresholdMs: 100 });
     clock = 10;
     mgr.markResetting("a1");
-    clock = 50; // now - resettingSince = 40 < 100 → NOT stuck
+    clock = 50;
     fireManagedError(mgr, "reborn hit a rate limit", false);
-
     expect(auditEventsOfKind("error")).toHaveLength(1);
-    expect(logger.calls.warn.some(([m]) => m === "runtime error during a stuck reset window")).toBe(false);
+    expect(hasLog(logger.calls.warn, "runtime error during a stuck reset window")).toBe(false);
   });
 
   it("scrubs secrets and caps an error message before it becomes an audit row", async () => {
@@ -2955,70 +2782,44 @@ describe("AgentProcessManager — handshake watchdog", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("terminates a session that never handshakes, emits an `error` row, and returns the FSM to idle", async () => {
+  async function setupHandshake(exitOnStop = false) {
     const onBotAuditEvent = vi.fn();
     const session = fakeSession();
-    const stopSpy = vi.fn(() => session.fire("exit", { reason: "requested" }));
+    const stopSpy = exitOnStop ? vi.fn(() => session.fire("exit", { reason: "requested" })) : vi.fn();
     session.stop = stopSpy as never;
     const onRuntimeSpawnFailed = vi.fn();
-    const mgr = createTestManager({
-      sessionFactory: () => session,
+    const { mgr } = makeManager({
+      sessions: [session],
       onRuntimeSpawnFailed,
       onBotAuditEvent: onBotAuditEvent as never,
       handshakeTimeoutMs: 1000,
     });
-    mgr.register("a1");
-    mgr.deliver("a1", { seq: 1, text: "hello" });
+    await startAndInit(mgr, session, { sessionId: false, extraMicrotask: true });
+    return { mgr, session, stopSpy, onBotAuditEvent, onRuntimeSpawnFailed };
+  }
 
-    // start() resolves → `spawned` dispatched → watchdog armed. Drain microtasks.
-    session.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
+  it("terminates a session that never handshakes, emits an `error` row, and returns the FSM to idle", async () => {
+    const { mgr, stopSpy, onBotAuditEvent, onRuntimeSpawnFailed } = await setupHandshake(true);
     expect(mgr.snapshot().agents["a1"]?.status).toBe("running");
 
-    // No handshake ever arrives; the deadline elapses.
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(onRuntimeSpawnFailed).toHaveBeenCalledWith("codex", "handshake_timeout");
     expect(stopSpy).toHaveBeenCalledTimes(1);
-    const errCalls = onBotAuditEvent.mock.calls.filter(
-      ([, ev]) => (ev as { kind?: string })?.kind === "error",
-    );
+    const errCalls = auditErrors(onBotAuditEvent);
     expect(errCalls).toHaveLength(1);
     expect((errCalls[0]![1] as { payload: { scope: string } }).payload.scope).toBe("handshake_timeout");
-    // FSM returned to idle so a subsequent wake can retry.
     expect(mgr.snapshot().agents["a1"]?.status).toBe("idle");
   });
 
   it("does NOT fire when the handshake arrives before the deadline", async () => {
-    const onBotAuditEvent = vi.fn();
-    const stopSpy = vi.fn();
-    const session = fakeSession();
-    session.stop = stopSpy as never;
-    const onRuntimeSpawnFailed = vi.fn();
-    const mgr = createTestManager({
-      sessionFactory: () => session,
-      onRuntimeSpawnFailed,
-      onBotAuditEvent: onBotAuditEvent as never,
-      handshakeTimeoutMs: 1000,
-    });
-    mgr.register("a1");
-    mgr.deliver("a1", { seq: 1, text: "hello" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // Handshake lands well within the window.
+    const { session, stopSpy, onBotAuditEvent, onRuntimeSpawnFailed } = await setupHandshake(false);
     await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
     vi.advanceTimersByTime(1000);
 
     expect(onRuntimeSpawnFailed).not.toHaveBeenCalled();
     expect(stopSpy).not.toHaveBeenCalled();
-    const errCalls = onBotAuditEvent.mock.calls.filter(
-      ([, ev]) => (ev as { kind?: string })?.kind === "error",
-    );
-    expect(errCalls).toHaveLength(0);
+    expect(auditErrors(onBotAuditEvent)).toHaveLength(0);
   });
 });
 
@@ -3234,61 +3035,51 @@ describe("isAlookShellInvocation", () => {
 });
 
 describe("extractToolAudit — driver coverage matrix", () => {
-  const cases: Array<{ driver: string; rawName: string; rawInput: unknown; expected: { name: string; target?: string; suppressed: boolean } }> = [
-    { driver: "claude", rawName: "Bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "claude", rawName: "Read", rawInput: { file_path: "/x" }, expected: { name: "read", target: "/x", suppressed: false } },
-    { driver: "claude", rawName: "Edit", rawInput: { file_path: "/x" }, expected: { name: "edit", target: "/x", suppressed: false } },
-    { driver: "claude", rawName: "MultiEdit", rawInput: { file_path: "/y" }, expected: { name: "edit", target: "/y", suppressed: false } },
-    { driver: "claude", rawName: "Write", rawInput: { file_path: "/x" }, expected: { name: "write", target: "/x", suppressed: false } },
-    { driver: "claude", rawName: "Grep", rawInput: { pattern: "TODO" }, expected: { name: "grep", target: "TODO", suppressed: false } },
-    { driver: "claude", rawName: "Glob", rawInput: { pattern: "**/*" }, expected: { name: "glob", target: "**/*", suppressed: false } },
-    { driver: "claude", rawName: "LS", rawInput: { path: "/src" }, expected: { name: "ls", target: "/src", suppressed: false } },
-    { driver: "claude", rawName: "NotebookEdit", rawInput: { notebook_path: "nb.ipynb" }, expected: { name: "notebook_edit", target: "nb.ipynb", suppressed: false } },
-    { driver: "claude", rawName: "WebSearch", rawInput: { query: "cats" }, expected: { name: "web_search", target: "cats", suppressed: false } },
-    { driver: "claude", rawName: "WebFetch", rawInput: { url: "https://x" }, expected: { name: "web_fetch", target: "https://x", suppressed: false } },
-    { driver: "claude", rawName: "TodoWrite", rawInput: { todos: [] }, expected: { name: "todo_write", suppressed: false } },
-
-    { driver: "cursor", rawName: "Bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-
-    { driver: "pi", rawName: "bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "pi", rawName: "read", rawInput: { path: "/x" }, expected: { name: "read", target: "/x", suppressed: false } },
-    { driver: "pi", rawName: "edit", rawInput: { path: "/x", edits: [] }, expected: { name: "edit", target: "/x", suppressed: false } },
-    { driver: "pi", rawName: "write", rawInput: { path: "/x", content: "" }, expected: { name: "write", target: "/x", suppressed: false } },
-    { driver: "pi", rawName: "grep", rawInput: { pattern: "TODO" }, expected: { name: "grep", target: "TODO", suppressed: false } },
-    { driver: "pi", rawName: "find", rawInput: { pattern: "*.ts" }, expected: { name: "find", target: "*.ts", suppressed: false } },
-    { driver: "pi", rawName: "ls", rawInput: { path: "/src" }, expected: { name: "ls", target: "/src", suppressed: false } },
-
-    { driver: "codex", rawName: "shell", rawInput: { command: "pnpm test" }, expected: { name: "bash", target: "pnpm test", suppressed: false } },
-    { driver: "codex", rawName: "shell", rawInput: { command: ["bash", "-lc", "rm tmp"] }, expected: { name: "bash", target: "bash -lc rm tmp", suppressed: false } },
-    { driver: "codex", rawName: "file_change", rawInput: { path: "a.ts, b.ts" }, expected: { name: "edit", target: "a.ts, b.ts", suppressed: false } },
-    { driver: "codex", rawName: "web_search", rawInput: { query: "cats" }, expected: { name: "web_search", target: "cats", suppressed: false } },
-    { driver: "codex", rawName: "mcp_search", rawInput: { query: "foo" }, expected: { name: "mcp_search", target: "foo", suppressed: false } },
-    { driver: "codex", rawName: "collab_tool_call", rawInput: { name: "x" }, expected: { name: "collab_tool_call", target: "x", suppressed: false } },
-
-    { driver: "generic-json", rawName: "bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "generic-json", rawName: "read", rawInput: { path: "/x" }, expected: { name: "read", target: "/x", suppressed: false } },
-    { driver: "generic-json", rawName: "edit", rawInput: { file_path: "/x" }, expected: { name: "edit", target: "/x", suppressed: false } },
-    { driver: "generic-json", rawName: "write", rawInput: { path: "/x" }, expected: { name: "write", target: "/x", suppressed: false } },
-    { driver: "generic-json", rawName: "grep", rawInput: { pattern: "TODO" }, expected: { name: "grep", target: "TODO", suppressed: false } },
-
-    { driver: "generic-lowercase", rawName: "bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "generic-lowercase", rawName: "read", rawInput: { path: "/x" }, expected: { name: "read", target: "/x", suppressed: false } },
-    { driver: "generic-lowercase", rawName: "edit", rawInput: { file_path: "/x" }, expected: { name: "edit", target: "/x", suppressed: false } },
-    { driver: "generic-lowercase", rawName: "write", rawInput: { path: "/x" }, expected: { name: "write", target: "/x", suppressed: false } },
-    { driver: "generic-lowercase", rawName: "grep", rawInput: { pattern: "TODO" }, expected: { name: "grep", target: "TODO", suppressed: false } },
-
-    { driver: "opencode", rawName: "bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "opencode", rawName: "read", rawInput: { file_path: "/x" }, expected: { name: "read", target: "/x", suppressed: false } },
-    { driver: "opencode", rawName: "edit", rawInput: { file_path: "/x" }, expected: { name: "edit", target: "/x", suppressed: false } },
-    { driver: "opencode", rawName: "write", rawInput: { file_path: "/x" }, expected: { name: "write", target: "/x", suppressed: false } },
-    { driver: "opencode", rawName: "grep", rawInput: { pattern: "TODO" }, expected: { name: "grep", target: "TODO", suppressed: false } },
-
-    { driver: "generic-string-input", rawName: "bash", rawInput: '{"command":"rm tmp"}', expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "generic-file-path", rawName: "bash", rawInput: { command: "rm tmp" }, expected: { name: "bash", target: "rm tmp", suppressed: false } },
-    { driver: "generic-file-path", rawName: "read", rawInput: { file_path: "/x" }, expected: { name: "read", target: "/x", suppressed: false } },
-    { driver: "generic-file-path", rawName: "edit", rawInput: { file_path: "/x" }, expected: { name: "edit", target: "/x", suppressed: false } },
-    { driver: "generic-file-path", rawName: "write", rawInput: { file_path: "/x" }, expected: { name: "write", target: "/x", suppressed: false } },
-    { driver: "generic-file-path", rawName: "grep", rawInput: { pattern: "TODO" }, expected: { name: "grep", target: "TODO", suppressed: false } },
+  const tc = (driver: string, rawName: string, rawInput: unknown, name: string, target?: string) => ({
+    driver,
+    rawName,
+    rawInput,
+    expected: target === undefined ? { name, suppressed: false } : { name, target, suppressed: false },
+  });
+  const genericFive = (driver: string, readKey: "path" | "file_path", writeKey: "path" | "file_path") => [
+    tc(driver, "bash", { command: "rm tmp" }, "bash", "rm tmp"),
+    tc(driver, "read", { [readKey]: "/x" }, "read", "/x"),
+    tc(driver, "edit", { file_path: "/x" }, "edit", "/x"),
+    tc(driver, "write", { [writeKey]: "/x" }, "write", "/x"),
+    tc(driver, "grep", { pattern: "TODO" }, "grep", "TODO"),
+  ];
+  const cases = [
+    tc("claude", "Bash", { command: "rm tmp" }, "bash", "rm tmp"),
+    tc("claude", "Read", { file_path: "/x" }, "read", "/x"),
+    tc("claude", "Edit", { file_path: "/x" }, "edit", "/x"),
+    tc("claude", "MultiEdit", { file_path: "/y" }, "edit", "/y"),
+    tc("claude", "Write", { file_path: "/x" }, "write", "/x"),
+    tc("claude", "Grep", { pattern: "TODO" }, "grep", "TODO"),
+    tc("claude", "Glob", { pattern: "**/*" }, "glob", "**/*"),
+    tc("claude", "LS", { path: "/src" }, "ls", "/src"),
+    tc("claude", "NotebookEdit", { notebook_path: "nb.ipynb" }, "notebook_edit", "nb.ipynb"),
+    tc("claude", "WebSearch", { query: "cats" }, "web_search", "cats"),
+    tc("claude", "WebFetch", { url: "https://x" }, "web_fetch", "https://x"),
+    tc("claude", "TodoWrite", { todos: [] }, "todo_write"),
+    tc("cursor", "Bash", { command: "rm tmp" }, "bash", "rm tmp"),
+    tc("pi", "bash", { command: "rm tmp" }, "bash", "rm tmp"),
+    tc("pi", "read", { path: "/x" }, "read", "/x"),
+    tc("pi", "edit", { path: "/x", edits: [] }, "edit", "/x"),
+    tc("pi", "write", { path: "/x", content: "" }, "write", "/x"),
+    tc("pi", "grep", { pattern: "TODO" }, "grep", "TODO"),
+    tc("pi", "find", { pattern: "*.ts" }, "find", "*.ts"),
+    tc("pi", "ls", { path: "/src" }, "ls", "/src"),
+    tc("codex", "shell", { command: "pnpm test" }, "bash", "pnpm test"),
+    tc("codex", "shell", { command: ["bash", "-lc", "rm tmp"] }, "bash", "bash -lc rm tmp"),
+    tc("codex", "file_change", { path: "a.ts, b.ts" }, "edit", "a.ts, b.ts"),
+    tc("codex", "web_search", { query: "cats" }, "web_search", "cats"),
+    tc("codex", "mcp_search", { query: "foo" }, "mcp_search", "foo"),
+    tc("codex", "collab_tool_call", { name: "x" }, "collab_tool_call", "x"),
+    ...genericFive("generic-json", "path", "path"),
+    ...genericFive("generic-lowercase", "path", "path"),
+    ...genericFive("opencode", "file_path", "file_path"),
+    tc("generic-string-input", "bash", '{"command":"rm tmp"}', "bash", "rm tmp"),
+    ...genericFive("generic-file-path", "file_path", "file_path"),
   ];
   it.each(cases)("$driver × $rawName produces canonical shape", ({ rawName, rawInput, expected }) => {
     expect(extractToolAudit(rawName, rawInput)).toEqual(expected);
@@ -3297,10 +3088,7 @@ describe("extractToolAudit — driver coverage matrix", () => {
 
 describe("onBotAuditEvent — integration through onRuntimeEvent (T9/T10)", () => {
   it("emits canonical lowercase name for every driver × tool combo", async () => {
-    const onBotAuditEvent = vi.fn();
-    const { mgr, session } = makeManager({ onBotAuditEvent });
-    mgr.deliver("a1", { seq: 1, text: "hello" });
-
+    const { session, auditEventsOfKind } = makeAuditedManager();
     const combos: Array<{ name: string; input: unknown; expect: { name: string; target?: string } }> = [
       { name: "Bash", input: { command: "rm" }, expect: { name: "bash", target: "rm" } },
       { name: "bash", input: { command: "rm" }, expect: { name: "bash", target: "rm" } },
@@ -3312,37 +3100,21 @@ describe("onBotAuditEvent — integration through onRuntimeEvent (T9/T10)", () =
       { name: "shell", input: { command: "pnpm test" }, expect: { name: "bash", target: "pnpm test" } },
       { name: "file_change", input: { path: "a.ts, b.ts" }, expect: { name: "edit", target: "a.ts, b.ts" } },
     ];
-
     for (const c of combos) {
       await session.fire("runtime_event", { kind: "tool_call", name: c.name, input: c.input });
     }
-
-    const payloads = onBotAuditEvent.mock.calls
-      .filter(([, ev]) => (ev as { kind?: string })?.kind === "tool_call")
-      .map(([, ev]) => (ev as { payload: { name: string; target?: string } }).payload);
-    expect(payloads).toEqual(combos.map((c) => c.expect));
+    expect(auditEventsOfKind("tool_call")).toEqual(combos.map((c) => c.expect));
   });
 
   it("alook-shell suppression fires for Bash, pi bash, AND codex shell", async () => {
-    const onBotAuditEvent = vi.fn();
-    const { mgr, session } = makeManager({ onBotAuditEvent });
-    mgr.deliver("a1", { seq: 1, text: "hello" });
-
+    const { session, auditEventsOfKind } = makeAuditedManager();
     await session.fire("runtime_event", { kind: "tool_call", name: "Bash", input: { command: "alook inbox pull" } });
     await session.fire("runtime_event", { kind: "tool_call", name: "bash", input: { command: "alook" } });
     await session.fire("runtime_event", { kind: "tool_call", name: "shell", input: { command: "alook message send" } });
-
-    const toolCalls = onBotAuditEvent.mock.calls.filter(
-      ([, ev]) => (ev as { kind?: string })?.kind === "tool_call"
-    );
-    expect(toolCalls).toHaveLength(0);
+    expect(auditEventsOfKind("tool_call")).toHaveLength(0);
   });
 });
 
-// FSM transition trace: pure-observability hook
-// used to make a wedge that logs nothing else reconstructable. Two guarantees:
-// it fires per dispatch with the fields the wedge-triage needs, and it does NOT
-// change behavior (effects identical whether or not the hook is wired).
 describe("AgentProcessManager — onFsmTransition trace (observability, zero behavior change)", () => {
   const makeTraced = (opts: Parameters<typeof makeManager>[0] = {}) => {
     const recs: Record<string, unknown>[] = [];
@@ -3357,16 +3129,32 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       expect(rec).toBeTruthy();
       return rec!;
     };
-    const findEffect = (effect: string) => recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes(effect));
-    const startEstablished = async (optsStart: { resolveStart?: boolean; sessionId?: string } = {}) => {
+    const findEffect = (effect: string) =>
+      recs.find((r) => Array.isArray(r.effects) && (r.effects as string[]).includes(effect));
+    const startEstablished = async (
+      optsStart: { resolveStart?: boolean; sessionId?: string; turnEnd?: boolean } = {},
+    ) => {
       created.mgr.deliver("a1", { seq: 1, text: "hi" });
       if (optsStart.resolveStart) {
         created.session.startResolver?.();
         await Promise.resolve();
       }
       await created.session.fire("runtime_event", { kind: "session_init", sessionId: optsStart.sessionId ?? "s1" });
+      if (optsStart.turnEnd) await created.session.fire("runtime_event", { kind: "turn_end" });
     };
     return { ...created, recs, findEvent, requireEvent, findEffect, startEstablished };
+  };
+
+  const startTimedTraced = async (
+    opts: Parameters<typeof makeManager>[0] & { turnEnd?: boolean; stopNoop?: boolean } = {},
+  ) => {
+    const { turnEnd, stopNoop, ...rest } = opts;
+    const clock = makeTestClock();
+    const traced = makeTraced({ now: clock.now, tickIntervalMs: 5, ...rest });
+    if (stopNoop) traced.session.stop = vi.fn();
+    traced.mgr.start();
+    await traced.startEstablished({ resolveStart: true, turnEnd });
+    return { ...traced, clock };
   };
 
   it("fires once per agent-scoped dispatch with the wedge-triage fields", async () => {
@@ -3448,24 +3236,16 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   }));
 
   it("carries stoppingSince + sinceStoppingMs — null while not stopping, populated once in `stopping` (batch H)", () => withFakeTimers(async () => {
-    let now = 0;
-    const { mgr, session, recs, startEstablished } = makeTraced({
+    const { recs, clock } = await startTimedTraced({
       driver: persistentFakeDriver(),
-      now: () => now,
-      tickIntervalMs: 5,
       idleTimeoutMs: 50,
       stoppingStuckThresholdMs: 1_000_000,
+      turnEnd: true,
     });
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    await session.fire("runtime_event", { kind: "turn_end" });
-
-    const runningRec = recs.find((r) => r.status === "running");
-    expect(runningRec).toMatchObject({ stoppingSince: null, sinceStoppingMs: null });
+    expect(recs.find((r) => r.status === "running")).toMatchObject({ stoppingSince: null, sinceStoppingMs: null });
 
     recs.length = 0;
-    now = 100;
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(100);
     const stoppingRec = recs.find((r) => r.status === "stopping" && r.agentId === "a1");
     expect(stoppingRec?.stoppingSince).toBe(100);
     expect(typeof stoppingRec?.sinceStoppingMs).toBe("number");
@@ -3525,12 +3305,8 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   });
 
   it("red line 6 — a REAL stall (no progress past threshold → terminate_stalled) tags the turn_end killed_stalled, NOT injected error (Blair's actual case)", () => withFakeTimers(async () => {
-    let now = 0;
-    const { mgr, session, recs, findEvent, findEffect, startEstablished } = makeTraced({ now: () => now, tickIntervalMs: 5, staleThresholdMs: 100 });
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    now = 200;
-    await vi.advanceTimersByTimeAsync(10);
+    const { session, recs, findEvent, findEffect, clock } = await startTimedTraced({ staleThresholdMs: 100 });
+    await clock.advance(200);
     expect(findEffect("terminate_stalled")).toBeTruthy();
 
     recs.length = 0;
@@ -3539,24 +3315,16 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   }));
 
   it("force_exit clears the killed_stalled marker so it does NOT leak onto the next reborn turn's turn_end", () => withFakeTimers(async () => {
-    let now = 0;
-    const session = fakeSession();
     const rebornSession = fakeSession();
-    session.stop = vi.fn();
-    const { mgr, recs, findEvent, findEffect, startEstablished } = makeTraced({
-      sessions: [session, rebornSession],
-      now: () => now,
-      tickIntervalMs: 5,
+    const { mgr, recs, findEvent, findEffect, clock } = await startTimedTraced({
+      sessions: [fakeSession(), rebornSession],
       staleThresholdMs: 100,
       stoppingStuckThresholdMs: 100,
+      stopNoop: true,
     });
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    now = 200;
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(200);
     expect(findEffect("terminate_stalled")).toBeTruthy();
-    now = 500;
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(500);
     expect(findEffect("force_exit")).toBeTruthy();
 
     mgr.deliver("a1", { seq: 2, text: "reborn" });
@@ -3572,20 +3340,14 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   }));
 
   it("a VOLUNTARY idle-timeout stop (which also flips status→stopping) does NOT produce a tagged turn_end (red line 2 — cause, not bare status)", () => withFakeTimers(async () => {
-    let now = 0;
-    const { mgr, session, recs, startEstablished } = makeTraced({
+    const { recs, clock } = await startTimedTraced({
       driver: persistentFakeDriver(),
-      now: () => now,
-      tickIntervalMs: 5,
       idleTimeoutMs: 50,
       stoppingStuckThresholdMs: 1_000_000,
+      turnEnd: true,
     });
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    await session.fire("runtime_event", { kind: "turn_end" });
     recs.length = 0;
-    now = 100;
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(100);
     expect(recs.find((r) => r.status === "stopping" && r.agentId === "a1")).toBeTruthy();
     expect(recs.find((r) => r.event === "turn_end" && r.endReason === "errored")).toBeUndefined();
   }));
@@ -3670,55 +3432,37 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
   });
 
   it("T3 — terminate_stalled then its real exit records terminationSemantics=killed_stalled", () => withFakeTimers(async () => {
-    let now = 0;
-    const { mgr, session, recs, requireEvent, startEstablished } = makeTraced({ now: () => now, tickIntervalMs: 5, staleThresholdMs: 100 });
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    now = 200;
-    await vi.advanceTimersByTimeAsync(10);
+    const { session, recs, requireEvent, clock } = await startTimedTraced({ staleThresholdMs: 100 });
+    await clock.advance(200);
     recs.length = 0;
     await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
     expect(requireEvent("exit").terminationSemantics).toBe("killed_stalled");
   }));
 
   it("T3 — a VOLUNTARY idle-timeout stop's real exit records idle_stop, NOT killed_stalled (mis-label guard, Claudette #407)", () => withFakeTimers(async () => {
-    let now = 0;
-    const { mgr, session, recs, requireEvent, startEstablished } = makeTraced({
+    const { session, recs, requireEvent, clock } = await startTimedTraced({
       driver: persistentFakeDriver(),
-      now: () => now,
-      tickIntervalMs: 5,
       idleTimeoutMs: 50,
       stoppingStuckThresholdMs: 1_000_000,
+      turnEnd: true,
     });
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    await session.fire("runtime_event", { kind: "turn_end" });
-    now = 100;
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(100);
     recs.length = 0;
     await session.fire("exit", { signal: "SIGTERM", reason: "requested" });
     expect(requireEvent("exit").terminationSemantics).toBe("idle_stop");
   }));
 
   it("T3 — force_exit's synthetic exit records terminationSemantics=force_exit and does NOT pollute the physical fields (Claudette #407)", () => withFakeTimers(async () => {
-    let now = 0;
-    const { mgr, session, recs, requireEvent, startEstablished } = makeTraced({
+    const { recs, requireEvent, clock } = await startTimedTraced({
       driver: persistentFakeDriver(),
-      now: () => now,
-      tickIntervalMs: 5,
       idleTimeoutMs: 50,
       stoppingStuckThresholdMs: 100,
+      turnEnd: true,
+      stopNoop: true,
     });
-    session.stop = vi.fn();
-    mgr.start();
-    await startEstablished({ resolveStart: true });
-    await session.fire("runtime_event", { kind: "turn_end" });
-    now = 100;
-    await vi.advanceTimersByTimeAsync(10);
+    await clock.advance(100);
     recs.length = 0;
-    now = 300;
-    await vi.advanceTimersByTimeAsync(10);
-
+    await clock.advance(300);
     expect(requireEvent("exit")).toMatchObject({
       terminationSemantics: "force_exit",
       abnormal: false,
@@ -3748,37 +3492,23 @@ describe("T1 — abnormal-exit user audit stays gated (no nap-noise on deliberat
       onBotAuditEvent: onBotAuditEvent as never,
     });
     mgr.start();
-    mgr.deliver("a1", { seq: 1, text: "hi" });
-    session.startResolver?.();
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-    // Stall → terminate_stalled sets suppressExitLog before the kill.
+    await startAndInit(mgr, session);
     now = 200;
     await vi.advanceTimersByTimeAsync(10);
-    // The killed process exits on a signal (a requested/deliberate stop path).
     await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
 
-    // Trace: the physical fact IS recorded (forensics needs it).
     const exitRec = recs.find((r) => r.event === "exit" && r.agentId === "a1");
     expect(exitRec).toBeTruthy();
     expect(exitRec!.exitSignal).toBe("SIGKILL");
-    // User audit: NO abnormal_exit row — a deliberate kill must not look like a
-    // fault in the user's activity (the nap-noise bug must not reappear here).
-    const abnormalAudits = onBotAuditEvent.mock.calls.filter(
-      ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "abnormal_exit",
-    );
-    expect(abnormalAudits).toHaveLength(0);
+    expect(auditErrors(onBotAuditEvent, "abnormal_exit")).toHaveLength(0);
   }));
 });
 
 type B1TraceRow = Record<string, unknown>;
 
-const B1_RUNTIME_CONFIG: RuntimeConfig = {
-  version: 1,
-  runtime: "codex",
+const B1_RUNTIME_CONFIG: RuntimeConfig = defaultRuntimeCfg({
   model: { kind: "named", name: "test-model" },
-  mode: { kind: "default" },
-};
+});
 
 const b1PersistentDriver = (): Driver => persistentDriverWithStdin("direct");
 const b1GatedDriver = (): Driver => persistentDriverWithStdin("gated");
@@ -3815,19 +3545,83 @@ function b1Manager(opts: Partial<ConstructorParameters<typeof AgentProcessManage
   });
 }
 
+function makeB1Harness(opts: Parameters<typeof b1Manager>[0] & {
+  recordSpanOrder?: "turnOrdinal" | "daemonTurnOrdinal" | "turn_abort";
+} = {}) {
+  const { recordSpanOrder, ...rest } = opts;
+  const rows: B1TraceRow[] = [];
+  const order: string[] = [];
+  const sessions = rest.sessions ?? [b1Session(order)];
+  const created = b1Manager({
+    ...rest,
+    sessions,
+    trace: (row) => {
+      rows.push(row);
+      if (recordSpanOrder && row.recordKind === "turn_span") {
+        if (recordSpanOrder === "turn_abort" && row.event === "turn_abort") {
+          order.push(`trace:turn_abort:${String(row.abortCause)}`);
+        } else if (recordSpanOrder !== "turn_abort") {
+          order.push(`trace:${String(row.event)}:${String(row[recordSpanOrder])}`);
+        }
+      }
+      rest.trace?.(row);
+    },
+  });
+  return { ...created, rows, order };
+}
+
+async function b1DeliverInit(
+  mgr: AgentProcessManager,
+  session: FakeSession,
+  opts: { msg?: Record<string, unknown>; sessionId?: string | false; turnEnd?: boolean } = {},
+): Promise<void> {
+  mgr.deliver("a1", (opts.msg ?? { seq: 1, text: "active" }) as never);
+  await Promise.resolve();
+  if (opts.sessionId !== false) {
+    await session.fire("runtime_event", { kind: "session_init", sessionId: opts.sessionId ?? "s1" });
+  }
+  if (opts.turnEnd) await session.fire("runtime_event", { kind: "turn_end" });
+}
+
+function hasEffectRow(
+  rows: B1TraceRow[],
+  effect: string,
+  pred?: (row: B1TraceRow) => boolean,
+): boolean {
+  return rows.some(
+    (row) =>
+      (!pred || pred(row))
+      && Array.isArray(row.effects)
+      && (row.effects as string[]).includes(effect),
+  );
+}
+
 describe("AgentProcessManager — stopped delivery and original inputs", () => {
+  function attachStoppingState(session: FakeSession) {
+    const originalSnapshot = session.snapshot.bind(session);
+    let stopping = false;
+    session.snapshot = () => ({ ...originalSnapshot(), state: stopping ? "stopping" : "working" });
+    return {
+      setStopping: (v: boolean) => {
+        stopping = v;
+      },
+    };
+  }
+
+  function deliverAll(mgr: AgentProcessManager, msgs: Array<Record<string, unknown>>) {
+    for (const msg of msgs) mgr.deliver("a1", msg as never);
+  }
+
   it("replays the complete decorated input in a new session after failed admission and an old terminal", () => withFakeTimers(async () => {
     vi.setSystemTime(new Date("2026-10-13T07:00:00Z"));
     const first = b1Session([], "first", "test-turn", "epoch-first");
     const second = b1Session([], "second", "test-turn", "epoch-second");
-    const originalSnapshot = first.snapshot.bind(first);
-    let stopping = false;
-    first.snapshot = () => ({ ...originalSnapshot(), state: stopping ? "stopping" : "working" });
+    const { setStopping } = attachStoppingState(first);
     first.stop = vi.fn(async () => {
-      stopping = true;
+      setStopping(true);
       return { status: "accepted" as const, requestId: "stop-first" };
     });
-    first.send = vi.fn(async (input: AgentMessage) => ({ status: "queued" as const, reason: "runtime_busy" as const, commandId: input.id }));
+    makeQueuedSend(first, "runtime_busy");
     const { mgr } = b1Manager({ sessions: [first, second], stampWakePromptTime: true, wakePromptFooter: "original footer" });
     try {
       mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
@@ -3836,23 +3630,30 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
       mgr.deliver("a1", { id: "retry", seq: 2, text: "retry text", includeWakeFooter: true });
       await vi.advanceTimersByTimeAsync(0);
       const input = vi.mocked(first.send).mock.calls[0]![0];
-      expect(input).toEqual({ id: "retry", kind: "user", text: expect.stringMatching(/^\[[^\]]+\] retry text\n\noriginal footer$/), sequence: 2 });
-      vi.setSystemTime(new Date("2026-10-13T07:00:30Z"));
-      await first.pushAgentEvent({
-        type: "command_failed", scope: "turn", commandId: "retry",
-        error: { category: "process", code: "delivery_failed", message: "failed", retryable: true },
+      const expectedRetry = { id: "retry", seq: 2, text: "retry text", includeWakeFooter: true, preparedInput: input };
+      expect(input).toEqual({
+        id: "retry",
+        kind: "user",
+        text: expect.stringMatching(/^\[[^\]]+\] retry text\n\noriginal footer$/),
+        sequence: 2,
       });
+      vi.setSystemTime(new Date("2026-10-13T07:00:30Z"));
+      await first.pushAgentEvent(
+        makeCommandFailed("retry", "delivery_failed", { scope: "turn", turnId: undefined, retryable: true }),
+      );
       expect(first.stop).toHaveBeenCalledOnce();
-      expect(mgr.snapshot().agents.a1.inbox).toEqual([{ id: "retry", seq: 2, text: "retry text", includeWakeFooter: true, preparedInput: input }]);
+      expect(mgr.snapshot().agents.a1.inbox).toEqual([expectedRetry]);
       await first.fire("runtime_event", { kind: "turn_end" });
       expect(first.send).toHaveBeenCalledOnce();
       expect(second.start).not.toHaveBeenCalled();
-      expect(mgr.snapshot().agents.a1.inbox).toEqual([{ id: "retry", seq: 2, text: "retry text", includeWakeFooter: true, preparedInput: input }]);
+      expect(mgr.snapshot().agents.a1.inbox).toEqual([expectedRetry]);
       await first.fire("exit", { reason: "requested" });
       await vi.advanceTimersByTimeAsync(0);
       expect(second.start).toHaveBeenCalledExactlyOnceWith(input);
       expect(second.send).not.toHaveBeenCalled();
-      expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", inbox: [], execution: { sessionInstanceId: "epoch-second" } });
+      expect(mgr.snapshot().agents.a1).toMatchObject(
+        { status: "running", inbox: [], execution: { sessionInstanceId: "epoch-second" } },
+      );
       await second.fire("exit", { reason: "requested" });
     } finally {
       await mgr.stopAll();
@@ -3894,12 +3695,7 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
         sequence: undefined,
       });
 
-      mgr.deliver("a1", {
-        id: "chat-wake",
-        seq: 3,
-        text: "You have unread messages.",
-        includeWakeFooter: true,
-      });
+      mgr.deliver("a1", { id: "chat-wake", seq: 3, text: "You have unread messages.", includeWakeFooter: true });
       await vi.advanceTimersByTimeAsync(0);
       expect(vi.mocked(session.send).mock.calls[1]![0]).toEqual({
         id: "chat-wake",
@@ -3920,22 +3716,27 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
     const second = b1Session([], "replacement", "test-turn", "start-new");
     first.send = vi.fn(first.send);
     const { mgr } = b1Manager({ sessions: [first, second] });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
-    mgr.deliver("a1", { id: "second", seq: 2, text: "second" });
-    mgr.deliver("a1", { id: "third", seq: 3, text: "third" });
+    deliverAll(mgr, [
+      { id: "first", seq: 1, text: "first" },
+      { id: "second", seq: 2, text: "second" },
+      { id: "third", seq: 3, text: "third" },
+    ]);
     await mgr.stop("a1");
     first.startResolver?.();
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await drainEventTasks();
     expect(first.send).not.toHaveBeenCalled();
     expect(second.start).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "starting", inbox: [
-      { id: "second", seq: 2, text: "second" }, { id: "third", seq: 3, text: "third" },
-    ] });
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      status: "starting",
+      inbox: [{ id: "second", seq: 2, text: "second" }, { id: "third", seq: 3, text: "third" }],
+    });
     await first.fire("exit", { reason: "requested" });
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await drainEventTasks();
     expect(second.start).toHaveBeenCalledExactlyOnceWith({ id: "second", kind: "user", text: "second", sequence: 2 });
     expect(second.send).toHaveBeenCalledExactlyOnceWith({ id: "third", kind: "user", text: "third", sequence: 3 });
-    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", inbox: [], execution: { sessionInstanceId: "start-new" } });
+    expect(mgr.snapshot().agents.a1).toMatchObject(
+      { status: "running", inbox: [], execution: { sessionInstanceId: "start-new" } },
+    );
     await second.fire("exit", { reason: "requested" });
   });
 
@@ -3945,18 +3746,28 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
     second.send = vi.fn(second.send);
     const { mgr } = b1Manager({ sessions: [first, second] });
     mgr.deliver("a1", { id: "old-root", text: "old" });
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await drainEventTasks();
     await mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "new-launch", rewakePrompt: "new context" });
     await first.fire("exit", { reason: "requested" });
-    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "starting", resetting: true, execution: { sessionInstanceId: "reset-new" } });
+    expect(mgr.snapshot().agents.a1).toMatchObject(
+      { status: "starting", resetting: true, execution: { sessionInstanceId: "reset-new" } },
+    );
     expect(second.startResolver).toBeDefined();
     mgr.deliver("a1", { id: "current-work", text: "new work" });
     await first.fire("runtime_event", { kind: "turn_end" });
     expect(second.send).not.toHaveBeenCalled();
     second.startResolver?.();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", resetting: false, resettingSince: null, inbox: [], execution: { sessionInstanceId: "reset-new" } });
-    expect(second.send).toHaveBeenCalledExactlyOnceWith({ id: "current-work", kind: "user", text: "new work", sequence: undefined });
+    await drainEventTasks();
+    expect(mgr.snapshot().agents.a1).toMatchObject({
+      status: "running",
+      resetting: false,
+      resettingSince: null,
+      inbox: [],
+      execution: { sessionInstanceId: "reset-new" },
+    });
+    expect(second.send).toHaveBeenCalledExactlyOnceWith(
+      { id: "current-work", kind: "user", text: "new work", sequence: undefined },
+    );
     await second.fire("exit", { reason: "requested" });
   });
 
@@ -3965,12 +3776,14 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
     session.start = vi.fn(session.start);
     session.send = vi.fn(session.send);
     const { mgr } = b1Manager({ sessions: [session] });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
-    mgr.deliver("a1", { id: "second", seq: 2, text: "second" });
-    mgr.deliver("a1", { id: "third", seq: 3, text: "third" });
+    deliverAll(mgr, [
+      { id: "first", seq: 1, text: "first" },
+      { id: "second", seq: 2, text: "second" },
+      { id: "third", seq: 3, text: "third" },
+    ]);
     expect(session.send).not.toHaveBeenCalled();
     session.startResolver?.();
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await drainEventTasks();
     expect(session.start).toHaveBeenCalledOnce();
     expect(vi.mocked(session.send).mock.calls.map(([input]) => input)).toEqual([
       { id: "second", kind: "user", text: "second", sequence: 2 },
@@ -3984,21 +3797,20 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
     const first = fakeSession("blocked-old");
     const second = b1Session([], "new", "test-turn", "blocked-new");
     first.send = vi.fn(first.send);
-    const snapshot = first.snapshot.bind(first);
-    let stopping = false;
-    first.snapshot = () => ({ ...snapshot(), state: stopping ? "stopping" : "working" });
-    const { mgr } = b1Manager({ sessions: [first, second], trace: (row) => {
-      if (row.event === "spawned") stopping = true;
-    } });
-    mgr.deliver("a1", { id: "first", text: "first" });
-    mgr.deliver("a1", { id: "second", text: "second" });
-    mgr.deliver("a1", { id: "third", text: "third" });
+    const { setStopping } = attachStoppingState(first);
+    const { mgr } = b1Manager({
+      sessions: [first, second],
+      trace: (row) => {
+        if (row.event === "spawned") setStopping(true);
+      },
+    });
+    deliverAll(mgr, [{ id: "first", text: "first" }, { id: "second", text: "second" }, { id: "third", text: "third" }]);
     first.startResolver?.();
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await drainEventTasks();
     expect(first.send).not.toHaveBeenCalled();
     expect(mgr.snapshot().agents.a1.inbox.map((message) => message.id)).toEqual(["second", "third"]);
     await first.fire("exit", { reason: "requested" });
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await drainEventTasks();
     expect(second.start).toHaveBeenCalledOnce();
     expect(vi.mocked(second.start).mock.calls[0]![0].id).toBe("second");
     expect(vi.mocked(second.send).mock.calls.map(([input]) => input.id)).toEqual(["third"]);
@@ -4014,20 +3826,25 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
       if (++attempts === failingSend) throw new Error("synchronous input refusal");
       return send(input);
     });
-    const onBotAuditEvent = vi.fn();
-    const { mgr } = b1Manager({ sessions: [first], onBotAuditEvent });
+    const { mgr, onBotAuditEvent } = b1Manager({ sessions: [first] });
     try {
-      mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
-      mgr.deliver("a1", { id: "tail-a", seq: 2, text: "tail a" });
-      mgr.deliver("a1", { id: "tail-b", seq: 3, text: "tail b" });
+      deliverAll(mgr, [
+        { id: "root", seq: 1, text: "root" },
+        { id: "tail-a", seq: 2, text: "tail a" },
+        { id: "tail-b", seq: 3, text: "tail b" },
+      ]);
       first.startResolver?.();
       await drainEventTasks();
       expect(first.send).toHaveBeenCalledTimes(2);
       expect(stop).not.toHaveBeenCalled();
-      expect(mgr.snapshot().agents.a1).toMatchObject({ turnActive: true, inbox: [], execution: { sessionInstanceId: "throw-old" } });
-      expect(onBotAuditEvent).toHaveBeenCalledWith("a1", expect.objectContaining({
-        kind: "error", payload: expect.objectContaining({ code: "send_failed" }),
-      }), expect.anything());
+      expect(mgr.snapshot().agents.a1).toMatchObject(
+        { turnActive: true, inbox: [], execution: { sessionInstanceId: "throw-old" } },
+      );
+      expect(onBotAuditEvent).toHaveBeenCalledWith(
+        "a1",
+        expect.objectContaining({ kind: "error", payload: expect.objectContaining({ code: "send_failed" }) }),
+        expect.anything(),
+      );
       mgr.deliver("a1", { id: "newer", seq: 4, text: "newer" });
       expect(first.send).toHaveBeenCalledTimes(3);
       await first.fire("runtime_event", { kind: "turn_end" });
@@ -4045,11 +3862,7 @@ function b1SpanRows(rows: B1TraceRow[], event?: "turn_begin" | "turn_end" | "tur
 function b1CallProjection(session: FakeSession): Record<"start" | "send" | "stop", unknown[][]> {
   const callsOf = (fn: unknown): unknown[][] =>
     (fn as { mock: { calls: unknown[][] } }).mock.calls.map((args) => [...args]);
-  return {
-    start: callsOf(session.start),
-    send: callsOf(session.send),
-    stop: callsOf(session.stop),
-  };
+  return { start: callsOf(session.start), send: callsOf(session.send), stop: callsOf(session.stop) };
 }
 
 function b1FsmEffectProjection(rows: B1TraceRow[]): Array<{
@@ -4058,28 +3871,14 @@ function b1FsmEffectProjection(rows: B1TraceRow[]): Array<{
   effects: unknown;
 }> {
   return rows
-    // Pre-B1 rows are unstamped; B1 stamps them `fsm`. In either shape, every
-    // non-span trace row belongs to the FSM projection under comparison.
     .filter((row) => row.recordKind !== "turn_span")
     .map((row) => ({ agentId: row.agentId, event: row.event, effects: row.effects }));
 }
 
 describe("B1 red gate — daemon-owned turn span lifecycle", () => {
   it("opens at the start/send last mile, reuses busy, increments persistent turn ordinal, and closes before the next begin", async () => {
-    const order: string[] = [];
-    const rows: B1TraceRow[] = [];
-    const session = b1Session(order);
-    const { mgr } = b1Manager({
-      sessions: [session],
-      trace: (row) => {
-        rows.push(row);
-        if (row.recordKind === "turn_span") order.push(`trace:${String(row.event)}:${String(row.turnOrdinal)}`);
-      },
-    });
-
-    mgr.deliver("a1", { seq: 1, text: "first" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "session-a" });
+    const { mgr, session, rows, order } = makeB1Harness({ recordSpanOrder: "turnOrdinal" });
+    await b1DeliverInit(mgr, session, { msg: { seq: 1, text: "first" }, sessionId: "session-a" });
     mgr.deliver("a1", { seq: 2, text: "busy" });
     await session.fire("runtime_event", { kind: "turn_end" });
     mgr.deliver("a1", { seq: 3, text: "idle-second" });
@@ -4091,7 +3890,9 @@ describe("B1 red gate — daemon-owned turn span lifecycle", () => {
     expect(ends).toHaveLength(2);
     expect(begins.map((row) => row.traceTurnId)).toEqual(["launch-a:1", "launch-a:2"]);
     expect(begins.map((row) => row.turnOrdinal)).toEqual([1, 2]);
-    expect(rows.filter((row) => row.event === "runtime_signal" && row.traceTurnId === "launch-a:1").length).toBeGreaterThan(0);
+    expect(
+      rows.filter((row) => row.event === "runtime_signal" && row.traceTurnId === "launch-a:1").length,
+    ).toBeGreaterThan(0);
     expect(order.indexOf("trace:turn_begin:1")).toBeLessThan(order.indexOf("s:start:first"));
     expect(order.indexOf("trace:turn_end:1")).toBeLessThan(order.indexOf("trace:turn_begin:2"));
     expect(order.filter((entry) => entry.includes("send:busy"))).toHaveLength(1);
@@ -4099,20 +3900,15 @@ describe("B1 red gate — daemon-owned turn span lifecycle", () => {
 
   it("keeps a queued next-turn command inside the same logical-session span boundary", async () => {
     const order: string[] = [];
-    const rows: B1TraceRow[] = [];
     const first = b1Session(order, "a");
     const second = b1Session(order, "b");
-    const { mgr } = b1Manager({
+    const { mgr, rows } = makeB1Harness({
       sessions: [first, second],
       driver: fakeDriver("codex"),
-      trace: (row) => {
-        rows.push(row);
-        if (row.recordKind === "turn_span") order.push(`trace:${String(row.event)}:${String(row.daemonTurnOrdinal)}`);
-      },
+      recordSpanOrder: "daemonTurnOrdinal",
     });
 
-    mgr.deliver("a1", { seq: 1, text: "first" });
-    await Promise.resolve();
+    await b1DeliverInit(mgr, first, { msg: { seq: 1, text: "first" }, sessionId: false });
     mgr.deliver("a1", { seq: 2, text: "queued" });
     await first.fire("runtime_event", { kind: "turn_end" });
     await first.fire("exit", { code: 0, reason: "runtime_exit" });
@@ -4126,9 +3922,7 @@ describe("B1 red gate — daemon-owned turn span lifecycle", () => {
   });
 
   it("uses the process nonce fallback only when launchId is absent", async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session], launchId: null, trace: (row) => rows.push(row) });
+    const { mgr, rows } = makeB1Harness({ launchId: null });
     mgr.deliver("a1", { seq: 1, text: "no launch" });
 
     const begin = b1SpanRows(rows, "turn_begin")[0];
@@ -4140,49 +3934,30 @@ describe("B1 red gate — daemon-owned turn span lifecycle", () => {
   });
 
   it("records clean, runtime-error, and unknown turn-end outcomes with fixed semantics", async () => {
-    const cleanRows: B1TraceRow[] = [];
-    const cleanSession = b1Session([]);
-    const { mgr: cleanManager } = b1Manager({
-      sessions: [cleanSession],
-      trace: (row) => cleanRows.push(row),
+    const clean = makeB1Harness();
+    await b1DeliverInit(clean.mgr, clean.session, {
+      msg: { seq: 1, text: "clean" },
+      sessionId: "clean-session",
+      turnEnd: true,
     });
-    cleanManager.deliver("a1", { seq: 1, text: "clean" });
-    await Promise.resolve();
-    await cleanSession.fire("runtime_event", { kind: "session_init", sessionId: "clean-session" });
-    await cleanSession.fire("runtime_event", { kind: "turn_end" });
-
-    const cleanEnd = b1SpanRows(cleanRows, "turn_end")[0];
+    const cleanEnd = b1SpanRows(clean.rows, "turn_end")[0];
     expect(cleanEnd).toBeTruthy();
     expect(cleanEnd!.outcome).toBe("clean");
     expect(cleanEnd!.terminationCause).toBeUndefined();
 
-    const errorRows: B1TraceRow[] = [];
-    const errorSession = b1Session([]);
-    const { mgr: errorManager } = b1Manager({
-      sessions: [errorSession],
-      trace: (row) => errorRows.push(row),
-    });
-    errorManager.deliver("a1", { seq: 1, text: "error" });
-    await Promise.resolve();
-    await errorSession.fire("runtime_event", { kind: "session_init", sessionId: "error-session" });
-    await errorSession.fire("runtime_event", { kind: "error", message: "HOSTILE_RUNTIME_DETAIL_220b" });
-    await errorSession.fire("runtime_event", { kind: "turn_end" });
-
-    const errorEnd = b1SpanRows(errorRows, "turn_end")[0];
+    const errored = makeB1Harness();
+    await b1DeliverInit(errored.mgr, errored.session, { msg: { seq: 1, text: "error" }, sessionId: "error-session" });
+    await errored.session.fire("runtime_event", { kind: "error", message: "HOSTILE_RUNTIME_DETAIL_220b" });
+    await errored.session.fire("runtime_event", { kind: "turn_end" });
+    const errorEnd = b1SpanRows(errored.rows, "turn_end")[0];
     expect(errorEnd).toBeTruthy();
     expect(errorEnd!.outcome).toBe("errored");
     expect(errorEnd!.terminationCause).toBe("runtime_error");
 
-    const unknownRows: B1TraceRow[] = [];
-    const unknownSession = b1Session([]);
-    const { mgr: unknownManager } = b1Manager({
-      sessions: [unknownSession],
-      trace: (row) => unknownRows.push(row),
-    });
-    unknownManager.deliver("a1", { seq: 1, text: "unknown" });
+    const unknown = makeB1Harness();
+    await b1DeliverInit(unknown.mgr, unknown.session, { msg: { seq: 1, text: "unknown" }, sessionId: false });
     await Promise.resolve();
-    await Promise.resolve();
-    (unknownManager as unknown as { dispatch(event: unknown): void }).dispatch({
+    mgrInternal(unknown.mgr).dispatch({
       type: "turn_completed",
       agentId: "a1",
       sessionInstanceId: "test-instance",
@@ -4191,28 +3966,18 @@ describe("B1 red gate — daemon-owned turn span lifecycle", () => {
       endReason: "errored",
       terminationCause: "HOSTILE_UNKNOWN_CAUSE_832a",
     });
-
-    const unknownEnd = b1SpanRows(unknownRows, "turn_end")[0];
+    const unknownEnd = b1SpanRows(unknown.rows, "turn_end")[0];
     expect(unknownEnd).toBeTruthy();
     expect(unknownEnd!.outcome).toBe("errored");
     expect(unknownEnd!.terminationCause).toBe("other");
-    expect(JSON.stringify(unknownRows)).not.toContain("HOSTILE_UNKNOWN_CAUSE_832a");
+    expect(JSON.stringify(unknown.rows)).not.toContain("HOSTILE_UNKNOWN_CAUSE_832a");
   });
 
   it("annotates active tick/root_work/runtime_signal rows and leaves tail diagnostics observational", () => withFakeTimers(async () => {
     let now = 1_000;
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({
-      sessions: [session],
-      trace: (row) => rows.push(row),
-      now: () => now,
-      tickIntervalMs: 5,
-    });
+    const { mgr, session, rows } = makeB1Harness({ now: () => now, tickIntervalMs: 5 });
     mgr.start();
-    mgr.deliver("a1", { seq: 1, text: "active" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await b1DeliverInit(mgr, session);
     await session.fire("runtime_event", { kind: "text", text: "root work" });
     now = 1_005;
     await vi.advanceTimersByTimeAsync(5);
@@ -4243,10 +4008,7 @@ describe("B1 red gate — strict read-only trace sink", () => {
     const calls: string[] = [];
     const session = b1Session(calls);
     const { mgr } = b1Manager({ sessions: [session], trace, now: () => 1_700_000_000_000 });
-    mgr.deliver("a1", { seq: 1, text: "one" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-    await session.fire("runtime_event", { kind: "turn_end" });
+    await b1DeliverInit(mgr, session, { msg: { seq: 1, text: "one" }, turnEnd: true });
     mgr.deliver("a1", { seq: 2, text: "two" });
     await mgr.stop("a1");
     return { state: mgr.snapshot(), calls, runtimeCalls: b1CallProjection(session) };
@@ -4283,20 +4045,16 @@ describe("B1 red gate — strict read-only trace sink", () => {
 });
 
 describe("AgentProcessManager — terminal usage shutdown contract", () => {
-  function gate<T>() {
-    let resolve!: (value: T) => void;
-    const promise = new Promise<T>((finish) => { resolve = finish; });
-    return { promise, resolve };
-  }
-
-  const managerFor = (sessionFactory: SessionFactory, extra: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> = {}) =>
-    makeManager({ driverFor: () => b1PersistentDriver(), sessionFactory, ...extra });
+  const managerFor = (
+    sessionFactory: SessionFactory,
+    extra: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> = {},
+  ) => makeManager({ driverFor: () => b1PersistentDriver(), sessionFactory, ...extra });
 
   function holdUsage(session: FakeSession) {
-    const reached = gate<void>();
-    const released = gate<void>();
+    const reached = makeDeferred();
+    const released = makeDeferred();
     const events = session.events;
-    Object.defineProperty(session, "events", { value: {
+    setSessionProp(session, "events", {
       maxBufferedBytes: events.maxBufferedBytes,
       [Symbol.asyncIterator]() {
         const iterator = events[Symbol.asyncIterator]();
@@ -4311,49 +4069,55 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
           },
         };
       },
-    } });
+    });
     return { reached: reached.promise, release: () => released.resolve() };
   }
 
   const usage = { type: "token_usage", source: "native:test", usage: { input: 13, output: 5, cache: 2 } } as const;
 
-  it.each(["accepted", "already_stopping", "closed"] as const)("joins buffered usage after closed with a %s stop receipt", async (status) => {
-    const session = b1Session([]);
-    const held = holdUsage(session);
-    const stop = session.stop.bind(session);
-    session.stop = vi.fn(async (input) => {
-      await stop(input);
-      return status === "closed"
-        ? { status, result: await session.closed }
-        : { status, requestId: "terminal-contract" };
-    });
-    const { mgr, onTokenUsage } = managerFor(() => session);
-    mgr.deliver("a1", { id: "first", text: "first" });
-    await session.fire("runtime_event", { kind: "session_init" });
-    await session.pushAgentEvent(usage);
-    await held.reached;
+  it.each(["accepted", "already_stopping", "closed"] as const)(
+    "joins buffered usage after closed with a %s stop receipt",
+    async (status) => {
+      const session = b1Session([]);
+      const held = holdUsage(session);
+      const stop = session.stop.bind(session);
+      session.stop = vi.fn(async (input) => {
+        await stop(input);
+        return status === "closed"
+          ? { status, result: await session.closed }
+          : { status, requestId: "terminal-contract" };
+      });
+      const { mgr, onTokenUsage } = managerFor(() => session);
+      mgr.deliver("a1", { id: "first", text: "first" });
+      await session.fire("runtime_event", { kind: "session_init" });
+      await session.pushAgentEvent(usage);
+      await held.reached;
 
-    const shutdown = mgr.stopAll();
-    expect(mgr.stopAll()).toBe(shutdown);
-    let settled = false;
-    void shutdown.then(() => { settled = true; });
-    await session.closed;
-    await drainEventTasks();
-    expect(settled).toBe(false);
-    expect(onTokenUsage).not.toHaveBeenCalled();
-    expect(mgr.deliver("a1", { text: "new work" })).toBe(false);
-    expect(() => mgr.register("new")).toThrow("shutting down");
-    await expect(mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "reset" })).rejects.toThrow("shutting down");
+      const shutdown = mgr.stopAll();
+      expect(mgr.stopAll()).toBe(shutdown);
+      const settled = trackSettled(shutdown);
+      await session.closed;
+      await drainEventTasks();
+      expect(settled()).toBe(false);
+      expect(onTokenUsage).not.toHaveBeenCalled();
+      expect(mgr.deliver("a1", { text: "new work" })).toBe(false);
+      expect(() => mgr.register("new")).toThrow("shutting down");
+      await expect(
+        mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "reset" }),
+      ).rejects.toThrow("shutting down");
 
-    held.release();
-    await shutdown;
-    expect(onTokenUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: "a1", usage: usage.usage }));
-    expect(session.stop).toHaveBeenCalledTimes(1);
-    expect(session.send).not.toHaveBeenCalled();
-  });
+      held.release();
+      await shutdown;
+      expect(onTokenUsage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ agentId: "a1", usage: usage.usage }),
+      );
+      expect(session.stop).toHaveBeenCalledTimes(1);
+      expect(session.send).not.toHaveBeenCalled();
+    },
+  );
 
   it("waits for a late factory and closes its public stream without starting a prompt", async () => {
-    const factory = gate<FakeSession>();
+    const factory = makeDeferred<FakeSession>();
     const session = b1Session([]);
     const held = holdUsage(session);
     const stop = session.stop.bind(session);
@@ -4364,15 +4128,14 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     const { mgr, onTokenUsage } = managerFor(() => factory.promise);
     mgr.deliver("a1", { text: "queued before shutdown" });
     const shutdown = mgr.stopAll();
-    let settled = false;
-    void shutdown.then(() => { settled = true; });
+    const settled = trackSettled(shutdown);
     await drainEventTasks();
-    expect(settled).toBe(false);
+    expect(settled()).toBe(false);
     factory.resolve(session);
     await held.reached;
     await session.closed;
     expect(session.start).not.toHaveBeenCalled();
-    expect(settled).toBe(false);
+    expect(settled()).toBe(false);
     held.release();
     await shutdown;
     expect(onTokenUsage).toHaveBeenCalledOnce();
@@ -4388,7 +4151,7 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     await session.pushAgentEvent(usage);
     await held.reached;
     mgr.enqueueRewake("a1", { id: "queued", text: "queued work" });
-    await session.pushAgentEvent({ type: "turn_completed", turnId: "test-turn", commandIds: ["first"], result: { outcome: "success", backendSessionId: "test-session" } });
+    await completeTurn(session, { commandIds: ["first"], backendSessionId: "test-session" });
     await session.pushAgentEvent(usage);
     const shutdown = mgr.stopAll();
     await session.closed;
@@ -4401,25 +4164,30 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
   });
 
   it("joins a retired owner while its late closure leaves the replacement intact", () => withFakeTimers(async () => {
-    let now = 0;
+    const clock = makeTestClock(0, 5);
     const first = b1Session([], "old", "old-turn", "old-instance");
     const second = b1Session([], "new", "new-turn", "new-instance");
     const held = holdUsage(first);
     const sessions = [first, second];
     const factory = vi.fn(() => sessions.shift()!);
     const { mgr, onTokenUsage } = managerFor(factory, {
-      now: () => now, tickIntervalMs: 5, resetStuckThresholdMs: 50, stoppingStuckThresholdMs: 50,
+      now: clock.now,
+      tickIntervalMs: 5,
+      resetStuckThresholdMs: 50,
+      stoppingStuckThresholdMs: 50,
     });
     mgr.start();
     mgr.deliver("a1", { id: "first", text: "first" });
     await first.fire("runtime_event", { kind: "session_init", sessionId: "old-backend" });
     await first.pushAgentEvent(usage);
     await held.reached;
-    await mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "replacement", rewakePrompt: "new work" });
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
-    now = 200;
-    await vi.advanceTimersByTimeAsync(5);
+    await mgr.switchModel("a1", {
+      runtimeConfig: B1_RUNTIME_CONFIG,
+      launchId: "replacement",
+      rewakePrompt: "new work",
+    });
+    await clock.advance(100);
+    await clock.advance(200);
     expect(factory).toHaveBeenCalledTimes(2);
     await second.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
     await second.pushAgentEvent(usage);
@@ -4451,27 +4219,29 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
   }));
 
   it("a late old factory rejection cannot exit or audit the replacement owner", () => withFakeTimers(async () => {
-    let now = 0;
-    let reject!: (error: unknown) => void;
-    const old = new Promise<FakeSession>((_resolve, fail) => { reject = fail; });
+    const clock = makeTestClock(0, 5);
+    const old = makeDeferred<FakeSession>();
     const replacement = b1Session([], "replacement", "new-turn", "new-instance");
-    const factory = vi.fn<SessionFactory>().mockReturnValueOnce(old).mockReturnValue(replacement);
-    const onRuntimeSpawnFailed = vi.fn();
-    const { mgr } = managerFor(factory, {
-      now: () => now, tickIntervalMs: 5, resetStuckThresholdMs: 50, stoppingStuckThresholdMs: 50,
-      onRuntimeSpawnFailed,
+    const factory = vi.fn<SessionFactory>().mockReturnValueOnce(old.promise).mockReturnValue(replacement);
+    const { mgr, onRuntimeSpawnFailed } = managerFor(factory, {
+      now: clock.now,
+      tickIntervalMs: 5,
+      resetStuckThresholdMs: 50,
+      stoppingStuckThresholdMs: 50,
     });
     mgr.start();
     mgr.deliver("a1", { text: "old factory" });
-    await mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "replacement", rewakePrompt: "new work" });
-    now = 100;
-    await vi.advanceTimersByTimeAsync(5);
-    now = 200;
-    await vi.advanceTimersByTimeAsync(5);
+    await mgr.switchModel("a1", {
+      runtimeConfig: B1_RUNTIME_CONFIG,
+      launchId: "replacement",
+      rewakePrompt: "new work",
+    });
+    await clock.advance(100);
+    await clock.advance(200);
     expect(factory).toHaveBeenCalledTimes(2);
     await replacement.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
     const before = mgr.snapshot().agents.a1;
-    reject(Object.assign(new Error("old factory rejected"), { code: "old_factory_failed" }));
+    old.reject(Object.assign(new Error("old factory rejected"), { code: "old_factory_failed" }));
     await drainEventTasks();
     expect(mgr.snapshot().agents.a1).toEqual(before);
     expect(mgr.liveSessionReports()[0]?.sessionId).toBe("new-backend");
@@ -4482,16 +4252,16 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
   it("rejects mismatched instances in the public consumer before session or usage side effects", async () => {
     const session = b1Session([], "current", "test-turn", "current-instance");
     const events = session.events;
-    Object.defineProperty(session, "events", { value: {
+    setSessionProp(session, "events", {
       maxBufferedBytes: events.maxBufferedBytes,
       async *[Symbol.asyncIterator]() {
         for await (const event of events) {
-          const hostile = event.type === "session_started" && event.backendSessionId === "stale-backend"
-            || event.type === "token_usage" && event.source === "stale-usage";
+          const hostile = (event.type === "session_started" && event.backendSessionId === "stale-backend")
+            || (event.type === "token_usage" && event.source === "stale-usage");
           yield hostile ? { ...event, sessionInstanceId: "wrong-instance" } : event;
         }
       },
-    } });
+    });
     const setSession = vi.fn((..._args: unknown[]) => true);
     const onAgentSession = vi.fn();
     const onRuntimeSessionEstablished = vi.fn();
@@ -4522,9 +4292,8 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     const old = b1Session([], "old", "old-turn", "old-instance");
     const replacement = b1Session([], "new", "new-turn", "new-instance");
     const held = holdUsage(old);
-    let rejectClosed!: (error: unknown) => void;
-    const closed = new Promise<AgentSessionResult>((_resolve, reject) => { rejectClosed = reject; });
-    Object.defineProperty(old, "closed", { value: closed });
+    const closed = makeDeferred<AgentSessionResult>();
+    setSessionProp(old, "closed", closed.promise);
     const sessions = [old, replacement];
     const setSession = vi.fn((..._args: unknown[]) => true);
     const onAgentSession = vi.fn();
@@ -4537,7 +4306,7 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     await old.pushAgentEvent(usage);
     await held.reached;
     mgr.enqueueRewake("a1", { id: "replacement-command", text: "replacement work" });
-    rejectClosed(new Error("old public closed rejected"));
+    closed.reject(new Error("old public closed rejected"));
     await drainEventTasks();
     await replacement.fire("runtime_event", { kind: "session_init", sessionId: "new-backend" });
     const before = mgr.snapshot().agents.a1;
@@ -4556,64 +4325,86 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
   });
 
   it("retains factory rejection as a failed shutdown", async () => {
-    let reject!: (error: unknown) => void;
-    const factory = new Promise<FakeSession>((_resolve, fail) => { reject = fail; });
-    const { mgr } = managerFor(() => factory);
+    const factory = makeDeferred<FakeSession>();
+    const { mgr } = managerFor(() => factory.promise);
     mgr.deliver("a1", { text: "first" });
     const shutdown = mgr.stopAll();
     const rejected = expect(shutdown).rejects.toThrow("Agent shutdown did not complete cleanly");
-    reject(new Error("factory rejected"));
+    factory.reject(new Error("factory rejected"));
     await rejected;
   });
 
-  it.each(["event_stream", "closed", "stop", "cleanup", "timed_out", "forced"] as const)("keeps %s failure while another owner consumes valid tail usage", async (failure) => {
-    const failed = b1Session([], "failed", "failed-turn", "failed-instance");
-    if (failure === "event_stream") {
-      Object.defineProperty(failed, "events", { value: {
-        maxBufferedBytes: 4_194_304,
-        [Symbol.asyncIterator]: async function* () { throw new Error("stream rejected"); },
-      } });
-    } else if (failure === "closed") {
-      Object.defineProperty(failed, "closed", { value: Promise.reject(new Error("closed rejected")) });
-    } else if (failure === "stop") {
-      const stop = failed.stop.bind(failed);
-      failed.stop = vi.fn(async (input) => {
-        await stop(input);
-        return {
-          status: "failed" as const,
-          requestId: "failed-stop",
-          error: { category: "process" as const, code: "stop_failed", message: "stop failed", retryable: false },
+  it.each(["event_stream", "closed", "stop", "cleanup", "timed_out", "forced"] as const)(
+    "keeps %s failure while another owner consumes valid tail usage",
+    async (failure) => {
+      const failed = b1Session([], "failed", "failed-turn", "failed-instance");
+      if (failure === "event_stream") {
+        setSessionProp(failed, "events", {
+          maxBufferedBytes: 4_194_304,
+          [Symbol.asyncIterator]: async function* () {
+            throw new Error("stream rejected");
+          },
+        });
+      } else if (failure === "closed") {
+        setSessionProp(failed, "closed", Promise.reject(new Error("closed rejected")));
+      } else if (failure === "stop") {
+        const stop = failed.stop.bind(failed);
+        failed.stop = vi.fn(async (input) => {
+          await stop(input);
+          return {
+            status: "failed" as const,
+            requestId: "failed-stop",
+            error: { category: "process" as const, code: "stop_failed", message: "stop failed", retryable: false },
+          };
+        });
+      } else {
+        const error = {
+          category: "process" as const,
+          code: "cleanup_failed",
+          message: "cleanup failed",
+          retryable: false,
         };
-      });
-    } else {
-      const error = { category: "process" as const, code: "cleanup_failed", message: "cleanup failed", retryable: false };
-      const result: AgentSessionResult = failure === "forced"
-        ? { outcome: "forced", requested: true, error, cleanup: { status: "released" } }
-        : { outcome: "stopped", requested: true, exitCode: null, signal: null, cleanup: { status: failure === "timed_out" ? "timed_out" : "failed", error } };
-      Object.defineProperty(failed, "closed", { value: Promise.resolve(result) });
-    }
-    const other = b1Session([], "other", "other-turn", "other-instance");
-    const held = holdUsage(other);
-    const { mgr, onTokenUsage } = managerFor(({ agentId }) => agentId === "a1" ? failed : other);
-    mgr.register("a2");
-    mgr.deliver("a1", { text: "first" });
-    mgr.deliver("a2", { text: "second" });
-    await other.pushAgentEvent(usage);
-    await held.reached;
-    const shutdown = mgr.stopAll();
-    const rejected = expect(shutdown).rejects.toThrow("Agent shutdown did not complete cleanly");
-    let settled = false;
-    void shutdown.catch(() => { settled = true; });
-    await other.closed;
-    await drainEventTasks();
-    expect(settled).toBe(false);
-    held.release();
-    await rejected;
-    expect(onTokenUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: "a2", usage: usage.usage }));
-  });
+        const result: AgentSessionResult = failure === "forced"
+          ? { outcome: "forced", requested: true, error, cleanup: { status: "released" } }
+          : {
+              outcome: "stopped",
+              requested: true,
+              exitCode: null,
+              signal: null,
+              cleanup: { status: failure === "timed_out" ? "timed_out" : "failed", error },
+            };
+        setSessionProp(failed, "closed", Promise.resolve(result));
+      }
+      const other = b1Session([], "other", "other-turn", "other-instance");
+      const held = holdUsage(other);
+      const { mgr, onTokenUsage } = managerFor(({ agentId }) => (agentId === "a1" ? failed : other));
+      mgr.register("a2");
+      mgr.deliver("a1", { text: "first" });
+      mgr.deliver("a2", { text: "second" });
+      await other.pushAgentEvent(usage);
+      await held.reached;
+      const shutdown = mgr.stopAll();
+      const rejected = expect(shutdown).rejects.toThrow("Agent shutdown did not complete cleanly");
+      const settled = trackSettled(shutdown);
+      await other.closed;
+      await drainEventTasks();
+      expect(settled()).toBe(false);
+      held.release();
+      await rejected;
+      expect(onTokenUsage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ agentId: "a2", usage: usage.usage }),
+      );
+    },
+  );
 });
 
 describe("B1 red gate — exact-once terminal matrix", () => {
+  const b1Reset = (rewakePrompt: string, barrierType?: "nap") => ({
+    runtimeConfig: B1_RUNTIME_CONFIG,
+    launchId: "launch-b",
+    rewakePrompt,
+    ...(barrierType ? { barrierType } : {}),
+  });
   const requestedCases: Array<{
     name: string;
     cause: string;
@@ -4621,37 +4412,14 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   }> = [
     { name: "requested stop", cause: "requested_stop", run: (mgr) => mgr.stop("a1") },
     { name: "shutdown", cause: "shutdown", run: (mgr) => mgr.stopAll() },
-    {
-      name: "reset",
-      cause: "reset",
-      run: (mgr) => mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "launch-b", rewakePrompt: "reset" }),
-    },
-    {
-      name: "nap",
-      cause: "nap",
-      run: (mgr) => mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "launch-b", rewakePrompt: "nap", barrierType: "nap" }),
-    },
-    {
-      name: "model switch",
-      cause: "model_switch",
-      run: (mgr) => mgr.switchModel("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "launch-b", rewakePrompt: "switch" }),
-    },
+    { name: "reset", cause: "reset", run: (mgr) => mgr.resetSession("a1", b1Reset("reset")) },
+    { name: "nap", cause: "nap", run: (mgr) => mgr.resetSession("a1", b1Reset("nap", "nap")) },
+    { name: "model switch", cause: "model_switch", run: (mgr) => mgr.switchModel("a1", b1Reset("switch")) },
   ];
 
   for (const terminal of requestedCases) {
     it(`${terminal.name} aborts the active span once before the existing stop path`, async () => {
-      const rows: B1TraceRow[] = [];
-      const order: string[] = [];
-      const session = b1Session(order);
-      const { mgr } = b1Manager({
-        sessions: [session],
-        trace: (row) => {
-          rows.push(row);
-          if (row.recordKind === "turn_span" && row.event === "turn_abort") {
-            order.push(`trace:turn_abort:${String(row.abortCause)}`);
-          }
-        },
-      });
+      const { mgr, rows, order } = makeB1Harness({ recordSpanOrder: "turn_abort" });
       mgr.deliver("a1", { seq: 1, text: "active" });
       await Promise.resolve();
       await terminal.run(mgr);
@@ -4673,58 +4441,50 @@ describe("B1 red gate — exact-once terminal matrix", () => {
       requestId: "stop-fail",
       error: { category: "process" as const, code: "stop_failed", message: "still alive", retryable: true },
     };
-    const s1 = b1Session([]);
-    s1.stop = vi.fn(async () => failedReceipt);
-    const { mgr: mgr1 } = b1Manager({ sessions: [s1] });
-    mgr1.deliver("a1", { seq: 1, text: "active" });
-    await Promise.resolve();
+    const makeFailingStop = async () => {
+      const { mgr, session } = b1Manager();
+      session.stop = vi.fn(async () => failedReceipt);
+      mgr.deliver("a1", { seq: 1, text: "active" });
+      await Promise.resolve();
+      return mgr;
+    };
+    const mgr1 = await makeFailingStop();
     const rejections: unknown[] = [];
-    const onUnhandled = (reason: unknown) => { rejections.push(reason); };
+    const onUnhandled = (reason: unknown) => {
+      rejections.push(reason);
+    };
     process.on("unhandledRejection", onUnhandled);
     try {
       void mgr1.stop("a1");
-      await new Promise((resolve) => setImmediate(resolve));
+      await drainEventTasks();
       expect(rejections).toEqual([]);
       expect(mgr1.hasLiveSession("a1")).toBe(false);
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
 
-    const s2 = b1Session([]);
-    s2.stop = vi.fn(async () => failedReceipt);
-    const { mgr: mgr2 } = b1Manager({ sessions: [s2] });
-    mgr2.deliver("a1", { seq: 1, text: "active" });
-    await Promise.resolve();
+    const mgr2 = await makeFailingStop();
     await expect(mgr2.stop("a1", { throwOnStopFailure: true })).rejects.toThrow("Agent session stop failed");
     expect(mgr2.hasLiveSession("a1")).toBe(true);
   });
 
   it("shutdown joins a session cleanup that was already stopping", async () => {
-    const session = b1Session([]);
-    let finishCleanup!: (result: AgentSessionResult) => void;
-    const cleanupFinished = new Promise<AgentSessionResult>((resolve) => {
-      finishCleanup = resolve;
-    });
-    Object.defineProperty(session, "closed", { value: cleanupFinished });
-    session.stop = vi.fn(async () => ({
-      status: "already_stopping" as const,
-      requestId: "cleanup-in-flight",
-    }));
-    const { mgr } = b1Manager({ sessions: [session] });
+    const cleanup = makeDeferred<AgentSessionResult>();
+    const { mgr, session } = b1Manager();
+    setSessionProp(session, "closed", cleanup.promise);
+    session.stop = vi.fn(async () => ({ status: "already_stopping" as const, requestId: "cleanup-in-flight" }));
     mgr.deliver("a1", { seq: 1, text: "active Cursor turn" });
     await Promise.resolve();
 
-    let shutdownSettled = false;
-    const shutdown = mgr.stopAll().then(() => {
-      shutdownSettled = true;
-    });
-    await new Promise((resolve) => setImmediate(resolve));
+    const shutdown = mgr.stopAll();
+    const settled = trackSettled(shutdown);
+    await drainEventTasks();
 
     expect(session.stop).toHaveBeenCalledWith({ reason: "shutdown", forceAfterMs: 2_000 });
-    expect(shutdownSettled).toBe(false);
+    expect(settled()).toBe(false);
 
     await session.fire("exit", { reason: "requested", code: 0 });
-    finishCleanup({
+    cleanup.resolve({
       outcome: "stopped",
       requested: true,
       exitCode: null,
@@ -4732,16 +4492,12 @@ describe("B1 red gate — exact-once terminal matrix", () => {
       cleanup: { status: "released" },
     });
     await shutdown;
-    expect(shutdownSettled).toBe(true);
+    expect(settled()).toBe(true);
   });
 
   it("physical exit aborts once and its duplicate late exit cannot close again", async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
-    mgr.deliver("a1", { seq: 1, text: "active" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    const { mgr, session, rows } = makeB1Harness();
+    await b1DeliverInit(mgr, session);
     await session.fire("exit", { signal: "SIGKILL", reason: "runtime_exit" });
     await session.fire("exit", { signal: "SIGKILL", reason: "runtime_exit" });
 
@@ -4751,13 +4507,10 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   });
 
   it("start synchronous throw aborts once and reports the public open failure", async () => {
-    const rows: B1TraceRow[] = [];
-    const error = new Error("unique-start-sync-secret");
-    const session = b1Session([]);
+    const { mgr, session, rows } = makeB1Harness();
     session.start = vi.fn(() => {
-      throw error;
+      throw new Error("unique-start-sync-secret");
     });
-    const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
 
     expect(() => mgr.deliver("a1", { seq: 1, text: "active" })).not.toThrow();
     const aborts = b1SpanRows(rows, "turn_abort");
@@ -4766,12 +4519,10 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   });
 
   it("start promise rejection closes in the existing rejection branch exactly once", async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
+    const { mgr, session, rows } = makeB1Harness();
     session.start = vi.fn(() => Promise.reject(new Error("unique-start-reject-secret")));
-    const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
     mgr.deliver("a1", { seq: 1, text: "active" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
 
     const aborts = b1SpanRows(rows, "turn_abort");
     expect(aborts).toHaveLength(1);
@@ -4779,16 +4530,13 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   });
 
   it("a rejected start receipt reports the public reason and stops the session", async () => {
-    const session = b1Session([]);
-    session.start = vi.fn(async () => ({
-      status: "rejected" as const,
-      reason: "runtime_unavailable" as const,
-      error: { category: "process" as const, code: "start_denied", message: "denied", retryable: true },
+    const { mgr, session, onRuntimeSpawnFailed } = b1Manager();
+    session.start = vi.fn(async () => makeRejectedReceipt("start_denied", {
+      reason: "runtime_unavailable",
+      message: "denied",
     }));
-    const onRuntimeSpawnFailed = vi.fn();
-    const { mgr } = b1Manager({ sessions: [session], onRuntimeSpawnFailed });
     mgr.deliver("a1", { seq: 1, text: "active" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
 
     expect(onRuntimeSpawnFailed).toHaveBeenCalledWith("codex", "start_denied");
     expect(session.stop).toHaveBeenCalledTimes(1);
@@ -4796,16 +4544,12 @@ describe("B1 red gate — exact-once terminal matrix", () => {
 
   it("drains messages queued during start and audits a rejected queued receipt", async () => {
     const session = fakeSession();
-    session.send = vi.fn(async () => ({
-      status: "rejected" as const,
-      reason: "closed" as const,
-      error: { category: "process" as const, code: "queued_denied", message: "closed", retryable: true },
-    }));
+    session.send = vi.fn(async () => makeRejectedReceipt("queued_denied"));
     const { mgr } = b1Manager({ sessions: [session] });
     mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
     mgr.deliver("a1", { id: "queued", seq: 2, text: "queued" });
     session.startResolver?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
 
     expect(session.send).toHaveBeenCalledTimes(1);
   });
@@ -4817,47 +4561,33 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
     mgr.deliver("a1", { id: "queued", seq: 2, text: "queued" });
     session.startResolver?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
 
     expect(session.send).toHaveBeenCalledTimes(1);
   });
 
   it("stops a session whose asynchronous factory resolves after its spawn state was superseded", async () => {
-    let resolveFactory!: (session: FakeSession) => void;
-    const created = new Promise<FakeSession>((resolve) => { resolveFactory = resolve; });
+    const created = makeDeferred<FakeSession>();
     const session = b1Session([]);
-    const mgr = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory: (() => created) as SessionFactory,
-    });
-    mgr.register("a1", { launchId: "launch-a" });
+    const { mgr } = b1Manager({ sessionFactory: () => created.promise });
     mgr.deliver("a1", { seq: 1, text: "first" });
-    const internal = mgr as unknown as { activeSpawnState: Map<string, object> };
-    internal.activeSpawnState.delete("a1");
-    resolveFactory(session);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    mgrInternal(mgr).activeSpawnState.delete("a1");
+    created.resolve(session);
+    await flushTick();
 
     expect(session.stop).toHaveBeenCalledWith({ reason: "shutdown", forceAfterMs: 2_000 });
     expect(session.start).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["rejected receipt", () => Promise.resolve({
-      status: "rejected" as const,
-      reason: "closed" as const,
-      error: { category: "process" as const, code: "send_denied", message: "closed", retryable: true },
-    })],
+    ["rejected receipt", () => Promise.resolve(makeRejectedReceipt("send_denied"))],
     ["rejected promise", () => Promise.reject(new Error("send rejected"))],
   ] as const)("%s from an extra input preserves the active turn", async (_name, send) => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
-    mgr.deliver("a1", { seq: 1, text: "first" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    const { mgr, session, rows } = makeB1Harness();
+    await b1DeliverInit(mgr, session, { msg: { seq: 1, text: "first" } });
     session.send = vi.fn(send);
     mgr.deliver("a1", { seq: 2, text: "second" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
 
     expect(session.send).toHaveBeenCalledTimes(1);
     expect(b1SpanRows(rows, "turn_abort").filter((row) => row.abortCause === "send_threw")).toHaveLength(0);
@@ -4868,33 +4598,27 @@ describe("B1 red gate — exact-once terminal matrix", () => {
 
   it("reports an event-stream rejection and a closed-promise rejection", async () => {
     const eventFailure = b1Session([]);
-    Object.defineProperty(eventFailure, "events", {
-      value: {
-        maxBufferedBytes: 4_194_304,
-        [Symbol.asyncIterator]() {
-          return { next: () => Promise.reject(new Error("event stream rejected")) };
-        },
+    setSessionProp(eventFailure, "events", {
+      maxBufferedBytes: 4_194_304,
+      [Symbol.asyncIterator]() {
+        return { next: () => Promise.reject(new Error("event stream rejected")) };
       },
     });
-    const eventFailureReported = vi.fn();
-    const { mgr: eventMgr } = b1Manager({ sessions: [eventFailure], onRuntimeSpawnFailed: eventFailureReported });
+    const { mgr: eventMgr, onRuntimeSpawnFailed: eventFailureReported } = b1Manager({ sessions: [eventFailure] });
     eventMgr.deliver("a1", { seq: 1, text: "event failure" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
     expect(eventFailureReported).toHaveBeenCalledWith("codex", "event_stream_failed");
 
     const closeFailure = b1Session([]);
-    Object.defineProperty(closeFailure, "closed", { value: Promise.reject(new Error("closed rejected")) });
-    const closeFailureReported = vi.fn();
-    const { mgr: closeMgr } = b1Manager({ sessions: [closeFailure], onRuntimeSpawnFailed: closeFailureReported });
+    setSessionProp(closeFailure, "closed", Promise.reject(new Error("closed rejected")));
+    const { mgr: closeMgr, onRuntimeSpawnFailed: closeFailureReported } = b1Manager({ sessions: [closeFailure] });
     closeMgr.deliver("a1", { seq: 1, text: "close failure" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
     expect(closeFailureReported).toHaveBeenCalledWith("codex", "session_closed_rejected");
   });
 
   it("maps only turn activity into runtime signals and excludes telemetry/diagnostics", async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
+    const { mgr, rows } = makeB1Harness();
     mgr.deliver("a1", { seq: 1, text: "active" });
     await Promise.resolve();
     const baselineSignals = rows.filter((row) => row.event === "runtime_signal").length;
@@ -4906,33 +4630,18 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     publish({ type: "token_usage", turnId: "test-turn", source: "codex", usage: {}, details: {} });
     publish({ type: "rate_limits", turnId: "test-turn", source: "codex", details: {} });
     publish({ type: "work_heartbeat", turnId: "test-turn" });
-    publish({
-      type: "assistant_reasoning_completed",
-      turnId: "test-turn",
-      text: "reasoning",
-      truncated: false,
-    });
-    publish({
-      type: "assistant_message_completed",
-      turnId: "test-turn",
-      text: "answer",
-      truncated: false,
-    });
+    publish({ type: "assistant_reasoning_completed", turnId: "test-turn", text: "reasoning", truncated: false });
+    publish({ type: "assistant_message_completed", turnId: "test-turn", text: "answer", truncated: false });
     publish({ type: "command_queued", commandId: "queued", reason: "runtime_busy" });
     publish({ type: "command_accepted", commandId: "accepted", turnId: "test-turn", delivery: "steer" });
-    publish({
-      type: "command_failed",
-      commandId: "failed",
-      error: { category: "process", code: "failed", message: "failed", retryable: true },
-    });
+    publish(makeCommandFailed("failed", "failed", { retryable: true }));
     publish({ type: "turn_started", turnId: "test-turn", commandIds: ["accepted"] });
 
     expect(rows.filter((row) => row.event === "runtime_signal")).toHaveLength(baselineSignals + 6);
   });
 
   it("keeps tail telemetry observational while turn-correlated work can recover a false terminal", async () => {
-    const session = b1Session([], "s", "root-turn");
-    const { mgr } = b1Manager({ sessions: [session] });
+    const { mgr } = b1Manager({ sessions: [b1Session([], "s", "root-turn")] });
     mgr.deliver("a1", { id: "root-command", seq: 1, text: "active" });
     await Promise.resolve();
     let sequence = 200;
@@ -4958,27 +4667,24 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   });
 
   it("requeues a later asynchronous command_failed exactly once by delivery id", async () => {
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session] });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-    session.send = vi.fn(async () => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: "later" }));
+    const { mgr, session } = b1Manager();
+    await b1DeliverInit(mgr, session, { msg: { id: "first", seq: 1, text: "first" } });
+    makeQueuedSend(session, "unsafe_boundary");
     mgr.deliver("a1", { id: "later", seq: 2, text: "later" });
     await Promise.resolve();
 
-    const failed = {
-      type: "command_failed",
+    const failed = makeCommandFailed("later", "delivery_failed", {
       scope: "turn",
-      commandId: "later",
       turnId: "test-turn",
-      error: { category: "process", code: "delivery_failed", message: "failed", retryable: true },
-    } as const;
+      retryable: true,
+    });
     emitInternalEvent(mgr, failed, { sequence: 300 });
     emitInternalEvent(mgr, failed, { sequence: 301 });
 
     expect(mgr.snapshot().agents.a1.inbox).toEqual([{
-      id: "later", seq: 2, text: "later",
+      id: "later",
+      seq: 2,
+      text: "later",
       preparedInput: { id: "later", kind: "user", text: "later", sequence: 2 },
     }]);
     expect(session.stop).toHaveBeenCalledTimes(1);
@@ -4986,29 +4692,19 @@ describe("B1 red gate — exact-once terminal matrix", () => {
 
   it("does not expire a driver-acknowledged queued admission while the active root keeps making progress", () => withFakeTimers(async () => {
     let now = 0;
-    const rows: B1TraceRow[] = [];
     const session = b1Session([], "codex", "root-turn");
-    const { mgr } = b1Manager({
+    const { mgr, rows } = makeB1Harness({
       sessions: [session],
       driver: fakeDriver("codex"),
-      trace: (row) => rows.push(row),
       now: () => now,
       tickIntervalMs: 5,
       staleThresholdMs: 50,
     });
     mgr.start();
-    mgr.deliver("a1", { id: "root", seq: 1, text: "root" });
-    await Promise.resolve();
+    await b1DeliverInit(mgr, session, { msg: { id: "root", seq: 1, text: "root" }, sessionId: false });
     await Promise.resolve();
 
-    session.send = vi.fn(async (input: { id: string }) => {
-      void session.pushAgentEvent({
-        type: "command_queued",
-        commandId: input.id,
-        reason: "runtime_busy",
-      });
-      return { status: "queued" as const, reason: "runtime_busy" as const, commandId: input.id };
-    });
+    makeQueuedSend(session, "runtime_busy", { emitEvent: true });
 
     now = 10;
     mgr.deliver("a1", { id: "next", seq: 2, text: "next" });
@@ -5016,24 +4712,15 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     await Promise.resolve();
     expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
 
-    // The driver owns the queued command while the original root is
-    // demonstrably healthy. Queue dwell may exceed the generic admission
-    // watchdog without turning into a send stall.
     now = 55;
-    await session.pushAgentEvent({
-      type: "internal_progress",
-      turnId: "root-turn",
-      source: "codex",
-    });
+    await session.pushAgentEvent({ type: "internal_progress", turnId: "root-turn", source: "codex" });
     now = 70;
     await vi.advanceTimersByTimeAsync(10);
 
     expect(mgr.snapshot().agents.a1.status).toBe("running");
     expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
     expect(session.stop).not.toHaveBeenCalled();
-    expect(rows.some((row) =>
-      Array.isArray(row.effects) && (row.effects as string[]).includes("expire_admission")
-    )).toBe(false);
+    expect(hasEffectRow(rows, "expire_admission")).toBe(false);
 
     await mgr.stopAll();
   }));
@@ -5041,96 +4728,73 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   it("does not terminate a long tool wait hidden by a next-turn queue, but resumes ordinary stall detection", () => withFakeTimers(async () => {
     let now = 0;
     let deliveryPhase: "working" | "tool_wait" | "next_turn_queued" = "working";
-    const rows: B1TraceRow[] = [];
     const session = withDiagnosticsSnapshot(b1Session([], "codex", "root-turn"), {
       deliveryPhase: () => deliveryPhase,
       metrics: { resumeOutcome: "fresh" },
     });
-      const { mgr } = b1Manager({
-        sessions: [session],
-        driver: fakeDriver("codex"),
-        trace: (row) => rows.push(row),
-        now: () => now,
-        tickIntervalMs: 5,
-        staleThresholdMs: 50,
-      });
-      mgr.start();
-      mgr.deliver("a1", { id: "root", seq: 1, text: "run a long command" });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true });
+    const { mgr, rows } = makeB1Harness({
+      sessions: [session],
+      driver: fakeDriver("codex"),
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 50,
+    });
+    mgr.start();
+    await b1DeliverInit(mgr, session, { msg: { id: "root", seq: 1, text: "run a long command" }, sessionId: false });
+    await Promise.resolve();
+    expect(mgr.snapshot().agents.a1).toMatchObject({ status: "running", turnActive: true });
 
-      await session.pushAgentEvent({
-        type: "tool_started",
-        turnId: "root-turn",
-        callId: "long-call",
-        name: "Shell",
-        input: { command: "long-running" },
-      });
-      deliveryPhase = "tool_wait";
-      session.send = vi.fn(async (input: { id: string }) => {
+    await session.pushAgentEvent({
+      type: "tool_started",
+      turnId: "root-turn",
+      callId: "long-call",
+      name: "Shell",
+      input: { command: "long-running" },
+    });
+    deliveryPhase = "tool_wait";
+    makeQueuedSend(session, "runtime_busy", {
+      emitEvent: true,
+      onQueue: () => {
         deliveryPhase = "next_turn_queued";
-        void session.pushAgentEvent({
-          type: "command_queued",
-          commandId: input.id,
-          reason: "runtime_busy",
-        });
-        return { status: "queued" as const, reason: "runtime_busy" as const, commandId: input.id };
-      });
-      now = 10;
-      mgr.deliver("a1", { id: "next", seq: 2, text: "handle this next" });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(mgr.snapshot().agents.a1.pendingAdmissions).toMatchObject([
-        { commandId: "next", driverAcknowledged: true },
-      ]);
+      },
+    });
+    now = 10;
+    mgr.deliver("a1", { id: "next", seq: 2, text: "handle this next" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mgr.snapshot().agents.a1.pendingAdmissions).toMatchObject([
+      { commandId: "next", driverAcknowledged: true },
+    ]);
 
-      // The single diagnostics phase is now the queue overlay, not tool_wait.
-      // The independently fenced tool lifecycle must keep the legitimate long
-      // command alive beyond the generic root-silence threshold.
-      now = 60;
-      await vi.advanceTimersByTimeAsync(10);
-      expect(mgr.snapshot().agents.a1.status).toBe("running");
-      expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
-      expect(session.stop).not.toHaveBeenCalled();
-      expect(rows.some((row) =>
-        row.deliveryPhase === "next_turn_queued"
-        && Array.isArray(row.effects)
-        && (row.effects as string[]).includes("terminate_stalled")
-      )).toBe(false);
+    now = 60;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mgr.snapshot().agents.a1.status).toBe("running");
+    expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(hasEffectRow(rows, "terminate_stalled", (row) => row.deliveryPhase === "next_turn_queued")).toBe(false);
 
-      // Finishing the tool removes the blocker and counts as root work. Do not
-      // turn this into a global watchdog bypass: ordinary silence after that
-      // point must still hit the existing threshold exactly once.
-      now = 65;
-      await session.pushAgentEvent({
-        type: "tool_finished",
-        turnId: "root-turn",
-        callId: "long-call",
-        name: "Shell",
-      });
-      deliveryPhase = "working";
-      now = 120;
-      await vi.advanceTimersByTimeAsync(10);
-      expect(mgr.snapshot().agents.a1.status).toBe("stopping");
-      expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
-      expect(rows.filter((row) =>
-        Array.isArray(row.effects) && (row.effects as string[]).includes("terminate_stalled")
-      )).toHaveLength(1);
+    now = 65;
+    await session.pushAgentEvent({
+      type: "tool_finished",
+      turnId: "root-turn",
+      callId: "long-call",
+      name: "Shell",
+    });
+    deliveryPhase = "working";
+    now = 120;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mgr.snapshot().agents.a1.status).toBe("stopping");
+    expect(session.stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(rows.filter((row) => hasEffectRow([row], "terminate_stalled"))).toHaveLength(1);
 
     await mgr.stopAll();
   }));
 
   for (const mode of ["idle", "busy"] as const) {
     it(`${mode} send synchronous throw follows root ownership without another send`, async () => {
-      const rows: B1TraceRow[] = [];
       const error = new Error(`unique-send-${mode}-secret`);
-      const session = b1Session([]);
-      const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
-      mgr.deliver("a1", { seq: 1, text: "first" });
-      await Promise.resolve();
-      await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-      if (mode === "idle") await session.fire("runtime_event", { kind: "turn_end" });
+      const { mgr, session, rows } = makeB1Harness();
+      await b1DeliverInit(mgr, session, { msg: { seq: 1, text: "first" }, turnEnd: mode === "idle" });
       session.send = vi.fn(() => {
         throw error;
       });
@@ -5146,13 +4810,7 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   }
 
   it("handshake timeout aborts once before the session's terminal close", () => withFakeTimers(async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({
-      sessions: [session],
-      trace: (row) => rows.push(row),
-      handshakeTimeoutMs: 100,
-    });
+    const { mgr, session, rows } = makeB1Harness({ handshakeTimeoutMs: 100 });
     mgr.deliver("a1", { seq: 1, text: "active" });
     await Promise.resolve();
     await vi.advanceTimersByTimeAsync(101);
@@ -5167,22 +4825,16 @@ describe("B1 red gate — exact-once terminal matrix", () => {
 
   it("terminate_stalled then force_exit emits one abort total", () => withFakeTimers(async () => {
     let now = 0;
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    session.stop = vi.fn();
-    const { mgr } = b1Manager({
-      sessions: [session],
+    const { mgr, session, rows } = makeB1Harness({
       driver: fakeDriver("codex"),
-      trace: (row) => rows.push(row),
       now: () => now,
       tickIntervalMs: 5,
       staleThresholdMs: 50,
       stoppingStuckThresholdMs: 50,
     });
+    session.stop = vi.fn();
     mgr.start();
-    mgr.deliver("a1", { seq: 1, text: "active" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await b1DeliverInit(mgr, session);
     now = 100;
     await vi.advanceTimersByTimeAsync(10);
     now = 200;
@@ -5191,18 +4843,21 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     const aborts = b1SpanRows(rows, "turn_abort");
     expect(aborts).toHaveLength(1);
     expect(aborts[0]!.abortCause).toBe("terminate_stalled");
-    expect(rows.some((row) => Array.isArray(row.effects) && (row.effects as string[]).includes("force_exit"))).toBe(true);
+    expect(hasEffectRow(rows, "force_exit")).toBe(true);
   }));
 });
 
 describe("B1 red gate — stale owner isolation", () => {
   it("old launch callbacks and a late deferred start rejection never borrow or close the replacement span", async () => {
-    const rows: B1TraceRow[] = [];
     const first = fakeSession();
     const second = b1Session([], "b");
-    const { mgr } = b1Manager({ sessions: [first, second], trace: (row) => rows.push(row), launchId: "launch-a" });
+    const { mgr, rows } = makeB1Harness({ sessions: [first, second], launchId: "launch-a" });
     mgr.deliver("a1", { seq: 1, text: "first" });
-    await mgr.resetSession("a1", { runtimeConfig: B1_RUNTIME_CONFIG, launchId: "launch-b", rewakePrompt: "reborn" });
+    await mgr.resetSession("a1", {
+      runtimeConfig: B1_RUNTIME_CONFIG,
+      launchId: "launch-b",
+      rewakePrompt: "reborn",
+    });
     await first.fire("exit", { signal: "SIGTERM", reason: "requested" });
     await Promise.resolve();
 
@@ -5213,22 +4868,18 @@ describe("B1 red gate — stale owner isolation", () => {
     await first.fire("runtime_event", { kind: "text", text: "late old output" });
     await first.fire("runtime_event", { kind: "turn_end" });
     first.startRejector!(new Error("HOSTILE_LATE_START_REJECTION_19cf"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
     const staleRows = [...rows];
-    expect(
-      staleRows.every((row) => row.traceTurnId !== replacementId),
-      JSON.stringify(staleRows),
-    ).toBe(true);
-    expect(
+    expect(staleRows.every((row) => row.traceTurnId !== replacementId), JSON.stringify(staleRows)).toBe(true);
+    const closesForReplacement = () =>
       b1SpanRows(rows).filter(
         (row) => row.traceTurnId === replacementId && (row.event === "turn_end" || row.event === "turn_abort"),
-      ),
-    ).toHaveLength(0);
+      );
+    expect(closesForReplacement()).toHaveLength(0);
     expect(JSON.stringify(rows)).not.toContain("HOSTILE_LATE_START_REJECTION_19cf");
 
     await second.fire("runtime_event", { kind: "turn_end" });
-    const replacementCloses = b1SpanRows(rows).filter((row) => row.traceTurnId === replacementId && (row.event === "turn_end" || row.event === "turn_abort"));
-    expect(replacementCloses).toHaveLength(1);
+    expect(closesForReplacement()).toHaveLength(1);
   });
 });
 
@@ -5237,19 +4888,22 @@ describe("AgentProcessManager — defensive owner fences", () => {
     const logger = stubLogger();
     const { mgr } = makeManager({ logger });
     mgr.deliver("a1", { seq: 1, text: "hello" });
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, { sessionInstanceId: string | null; superseded: boolean }>;
-      state: { agents: { a1: { execution: { sessionInstanceId: string } } } };
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
+    const internal = mgrInternal(mgr);
+    const owner = internal.activeSpawnState.get("a1");
     owner.sessionInstanceId = "test-instance";
     emitInternalEvent(mgr, {
-      type: "assistant_reasoning_completed", turnId: "turn", text: "stale", truncated: false,
+      type: "assistant_reasoning_completed",
+      turnId: "turn",
+      text: "stale",
+      truncated: false,
     }, { sequence: 1, sessionInstanceId: "stale-instance", owner });
     owner.superseded = true;
     internal.state.agents.a1.execution.sessionInstanceId = "replacement-instance";
     emitInternalEvent(mgr, {
-      type: "assistant_reasoning_completed", turnId: "turn", text: "superseded", truncated: false,
+      type: "assistant_reasoning_completed",
+      turnId: "turn",
+      text: "superseded",
+      truncated: false,
     }, { sequence: 2, sessionInstanceId: "test-instance", owner });
     expect(logger.calls.warn.map(([message]) => message)).toEqual([
       "ignored event from stale session epoch",
@@ -5258,24 +4912,15 @@ describe("AgentProcessManager — defensive owner fences", () => {
   });
 
   it.each(["resolve", "reject"] as const)("ignores a stale send promise %s", async (outcome) => {
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session] });
+    const { mgr, session } = b1Manager();
     mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
     await Promise.resolve();
-    let resolve!: (receipt: DeliveryReceipt) => void;
-    let reject!: (error: unknown) => void;
-    session.send = vi.fn(() => new Promise<DeliveryReceipt>((yes, no) => {
-      resolve = yes;
-      reject = no;
-    }));
+    const pending = makeDeferred<DeliveryReceipt>();
+    session.send = vi.fn(() => pending.promise);
     mgr.deliver("a1", { id: "later", seq: 2, text: "later" });
-    const internal = mgr as unknown as { activeSpawnState: Map<string, { torndown: boolean }> };
-    internal.activeSpawnState.get("a1")!.torndown = true;
-    if (outcome === "resolve") {
-      resolve({ status: "rejected", reason: "closed" });
-    } else {
-      reject(new Error("late rejection"));
-    }
+    mgrInternal(mgr).activeSpawnState.get("a1").torndown = true;
+    if (outcome === "resolve") pending.resolve({ status: "rejected", reason: "closed" });
+    else pending.reject(new Error("late rejection"));
     await Promise.resolve();
     await Promise.resolve();
     expect(session.stop).not.toHaveBeenCalled();
@@ -5283,24 +4928,23 @@ describe("AgentProcessManager — defensive owner fences", () => {
 
   it("rejects a send with no attached session and expires owned admissions", async () => {
     const { mgr, session } = makeManager();
-    const internal = mgr as unknown as {
-      applyEffect(effect: object): void;
-      activeSpawnState: Map<string, {
-        sessionInstanceId: string | null;
-        pendingDeliverySpans: Map<string, object>;
-        terminationSemantics: string | null;
-      }>;
-    };
+    const internal = mgrInternal(mgr);
     internal.applyEffect({
-      type: "send", agentId: "a1", message: { id: "missing", seq: 1, text: "missing" }, mode: "busy",
+      type: "send",
+      agentId: "a1",
+      message: { id: "missing", seq: 1, text: "missing" },
+      mode: "busy",
     });
     mgr.deliver("a1", { id: "first", seq: 2, text: "first" });
     session.stop = vi.fn(session.stop);
-    const owner = internal.activeSpawnState.get("a1")!;
+    const owner = internal.activeSpawnState.get("a1");
     owner.sessionInstanceId = "test-instance";
     owner.pendingDeliverySpans.set("expired", { sessionInstanceId: "test-instance", span: null });
     internal.applyEffect({
-      type: "expire_admission", agentId: "a1", sessionInstanceId: "test-instance", commandIds: ["expired"],
+      type: "expire_admission",
+      agentId: "a1",
+      sessionInstanceId: "test-instance",
+      commandIds: ["expired"],
     });
     expect(owner.pendingDeliverySpans.has("expired")).toBe(false);
     expect(owner.terminationSemantics).toBe("killed_stalled");
@@ -5308,17 +4952,10 @@ describe("AgentProcessManager — defensive owner fences", () => {
   });
 
   it("marks a previous spawn owner superseded before replacing it", () => {
-    const mgr = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory: (() => new Promise<FakeSession>(() => {})) as SessionFactory,
-    });
-    mgr.register("a1");
-    const internal = mgr as unknown as {
-      doSpawn(agentId: string, messages: Array<{ id: string; seq: number; text: string }>, resumeSessionId: null): void;
-      activeSpawnState: Map<string, { superseded: boolean }>;
-    };
+    const { mgr } = b1Manager({ sessionFactory: () => new Promise<FakeSession>(() => {}) });
+    const internal = mgrInternal(mgr);
     internal.doSpawn("a1", [{ id: "one", seq: 1, text: "one" }], null);
-    const first = internal.activeSpawnState.get("a1")!;
+    const first = internal.activeSpawnState.get("a1");
     internal.doSpawn("a1", [{ id: "two", seq: 2, text: "two" }], null);
     expect(first.superseded).toBe(true);
   });
@@ -5327,41 +4964,34 @@ describe("AgentProcessManager — defensive owner fences", () => {
     const session = fakeSession();
     session.send = vi.fn(session.send);
     const { mgr } = b1Manager({ sessions: [session] });
-    const internal = mgr as unknown as {
-      doSpawn(agentId: string, messages: Array<{ id: string; seq: number; text: string }>, resumeSessionId: null): void;
-      dispatch(event: { type: string }, owner?: object): unknown[];
-      activeSpawnState: Map<string, object>;
-    };
+    const internal = mgrInternal(mgr);
     const dispatch = internal.dispatch.bind(mgr);
-    vi.spyOn(internal, "dispatch").mockImplementation((event, owner) => {
+    vi.spyOn(internal, "dispatch").mockImplementation((...args: unknown[]) => {
+      const [event, owner] = args as [{ type: string }, object | undefined];
       if (event.type === "spawned") internal.activeSpawnState.delete("a1");
       return dispatch(event, owner);
     });
     mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
     mgr.deliver("a1", { id: "queued", seq: 2, text: "queued" });
     session.startResolver?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
     expect(session.send).not.toHaveBeenCalled();
   });
 
   it("abandons a queued receipt that settles after owner teardown", async () => {
     const session = fakeSession();
     session.stop = vi.fn(session.stop);
-    let resolve!: (receipt: DeliveryReceipt) => void;
-    session.send = vi.fn(() => new Promise<DeliveryReceipt>((done) => { resolve = done; }));
+    const pending = makeDeferred<DeliveryReceipt>();
+    session.send = vi.fn(() => pending.promise);
     const { mgr } = b1Manager({ sessions: [session] });
-    const internal = mgr as unknown as {
-      doSpawn(agentId: string, messages: Array<{ id: string; seq: number; text: string }>, resumeSessionId: null): void;
-      activeSpawnState: Map<string, { torndown: boolean }>;
-    };
     mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
     mgr.deliver("a1", { id: "queued", seq: 2, text: "queued" });
     session.startResolver?.();
     await Promise.resolve();
     await Promise.resolve();
     expect(session.send).toHaveBeenCalledOnce();
-    internal.activeSpawnState.get("a1")!.torndown = true;
-    resolve({ status: "accepted", delivery: "steer", commandId: "queued", turnId: "test-turn" });
+    mgrInternal(mgr).activeSpawnState.get("a1").torndown = true;
+    pending.resolve({ status: "accepted", delivery: "steer", commandId: "queued", turnId: "test-turn" });
     await Promise.resolve();
     await Promise.resolve();
     expect(session.stop).not.toHaveBeenCalled();
@@ -5370,14 +5000,10 @@ describe("AgentProcessManager — defensive owner fences", () => {
   it("audits an unexpected queued-delivery orchestration failure", async () => {
     const session = fakeSession();
     const { mgr } = b1Manager({ sessions: [session] });
-    const internal = mgr as unknown as {
-      doSpawn(agentId: string, messages: Array<{ id: string; seq: number; text: string }>, resumeSessionId: null): void;
-      beginPendingDelivery(...args: unknown[]): void;
-      emitErrorAudit(...args: unknown[]): void;
-    };
+    const internal = mgrInternal(mgr);
     const begin = internal.beginPendingDelivery.bind(mgr);
     let calls = 0;
-    vi.spyOn(internal, "beginPendingDelivery").mockImplementation((...args) => {
+    vi.spyOn(internal, "beginPendingDelivery").mockImplementation((...args: unknown[]) => {
       if (++calls === 2) throw new Error("queued orchestration failed");
       begin(...args);
     });
@@ -5385,21 +5011,14 @@ describe("AgentProcessManager — defensive owner fences", () => {
     mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
     mgr.deliver("a1", { id: "queued", seq: 2, text: "queued" });
     session.startResolver?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushTick();
     expect(audit).toHaveBeenCalledWith("a1", "runtime", "send_failed", "Error: queued orchestration failed");
   });
 });
 
 describe("B1 red gate — privacy normalization and coherent time", () => {
   it("drops hostile prompt/error detail, normalizes unknown spawn reason, and preserves the audit callback input", async () => {
-    const rows: B1TraceRow[] = [];
-    const onRuntimeSpawnFailed = vi.fn();
-    const session = b1Session([]);
-    const { mgr } = b1Manager({
-      sessions: [session],
-      trace: (row) => rows.push(row),
-      onRuntimeSpawnFailed,
-    });
+    const { mgr, session, rows, onRuntimeSpawnFailed } = makeB1Harness();
     const prompt = "UNIQUE_PROMPT_SECRET_8f26";
     const hostileCode = "UNIQUE_RAW_REASON_SECRET_71ac";
     mgr.deliver("a1", { seq: 1, text: prompt });
@@ -5417,13 +5036,7 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
   });
 
   it("drops send/response/thinking/tool and gated-hold detail at every producer boundary", async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({
-      sessions: [session],
-      driver: b1GatedDriver(),
-      trace: (row) => rows.push(row),
-    });
+    const { mgr, session, rows } = makeB1Harness({ driver: b1GatedDriver() });
     const secrets = {
       prompt: "HOSTILE_INITIAL_PROMPT_ea31",
       send: "HOSTILE_SEND_TEXT_581b",
@@ -5433,9 +5046,7 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
       recentEvent: "HOSTILE_RECENT_EVENT_47bd",
     };
 
-    mgr.deliver("a1", { seq: 1, text: secrets.prompt });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await b1DeliverInit(mgr, session, { msg: { seq: 1, text: secrets.prompt } });
     await session.fire("runtime_event", { kind: "text", text: secrets.response });
     await session.fire("runtime_event", { kind: "thinking", text: secrets.thinking });
     await session.fire("runtime_event", {
@@ -5446,7 +5057,7 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
     await session.fire("runtime_event", { kind: secrets.recentEvent, text: secrets.response });
     mgr.deliver("a1", { seq: 2, text: secrets.send });
 
-    expect(rows.some((row) => Array.isArray(row.effects) && (row.effects as string[]).includes("gated_hold"))).toBe(false);
+    expect(hasEffectRow(rows, "gated_hold")).toBe(false);
     const serialized = JSON.stringify(rows);
     for (const secret of Object.values(secrets)) expect(serialized).not.toContain(secret);
     expect(serialized).not.toContain("mid_turn_wake");
@@ -5454,12 +5065,10 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
   });
 
   it("normalizes unknown termination semantics without leaking the raw token", async () => {
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({ sessions: [session], trace: (row) => rows.push(row) });
+    const { mgr, rows } = makeB1Harness();
     mgr.deliver("a1", { seq: 1, text: "active" });
     await Promise.resolve();
-    (mgr as unknown as { dispatch(event: unknown): void }).dispatch({
+    mgrInternal(mgr).dispatch({
       type: "exit",
       agentId: "a1",
       terminationSemantics: "HOSTILE_TERMINATION_SEMANTIC_03cc",
@@ -5473,16 +5082,8 @@ describe("B1 red gate — privacy normalization and coherent time", () => {
 
   it("derives every row timeIso from that row's single nowMs sample", async () => {
     let tick = 0;
-    const rows: B1TraceRow[] = [];
-    const session = b1Session([]);
-    const { mgr } = b1Manager({
-      sessions: [session],
-      trace: (row) => rows.push(row),
-      now: () => Date.UTC(2026, 0, 1) + tick++,
-    });
-    mgr.deliver("a1", { seq: 1, text: "time" });
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
-    await session.fire("runtime_event", { kind: "turn_end" });
+    const { mgr, session, rows } = makeB1Harness({ now: () => Date.UTC(2026, 0, 1) + tick++ });
+    await b1DeliverInit(mgr, session, { msg: { seq: 1, text: "time" }, turnEnd: true });
 
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
@@ -5650,32 +5251,153 @@ describe("native background session activity", () => {
 });
 
 describe("JIT pre-delivery unread preparation", () => {
-  const runtimeConfig: RuntimeConfig = {
-    version: 1,
-    runtime: "codex",
-    model: { kind: "default" },
-    mode: { kind: "default" },
-  };
+  const runtimeConfig = defaultRuntimeCfg();
+  const namedCfg = (rev: number, model: string, extra: Partial<RuntimeConfig> = {}): RuntimeConfig =>
+    defaultRuntimeCfg({ model: { kind: "named", name: model }, runtimeConfigRevision: rev, ...extra });
 
-  function makeJitManager(opts: {
+  const makeDeliverPrep = (text: string, extra: Record<string, unknown> = {}) =>
+    vi.fn(async () => ({ kind: "deliver" as const, text, includeWakeFooter: false, ...extra }));
+
+  function makeCountingUnreadPrep(prefix = "inline batch") {
+    let pullCount = 0;
+    const acceptedBeacons: string[] = [];
+    const returnedCalls: Array<{ beacon: string; retryable: boolean }> = [];
+    const prepareUnreadDelivery = vi.fn(async () => {
+      const beacon = `b${++pullCount}`;
+      return {
+        kind: "deliver" as const,
+        text: `${prefix} ${beacon}`,
+        includeWakeFooter: false,
+        onAccepted: () => {
+          acceptedBeacons.push(beacon);
+        },
+        onReturned: (retryable: boolean) => {
+          returnedCalls.push({ beacon, retryable });
+        },
+      };
+    });
+    return { prepareUnreadDelivery, acceptedBeacons, returnedCalls };
+  }
+
+  function makeJitManager(opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
     launchId: string;
     onSession?: (s: FakeSession, hooks: Parameters<SessionFactory>[0]) => void;
-    managerOpts?: Partial<ConstructorParameters<typeof AgentProcessManager>[0]>;
   }) {
+    const { launchId, onSession, ...managerOpts } = opts;
     let capturedSession!: FakeSession;
     const mgr = createTestManager({
       baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
       sessionFactory: (hooks) => {
         const s = fakeSession();
-        opts.onSession?.(s, hooks);
+        onSession?.(s, hooks);
         capturedSession = s;
         return s;
       },
-      ...opts.managerOpts,
+      ...managerOpts,
     });
     mgr.start();
-    mgr.register("a1", { runtimeConfig, launchId: opts.launchId });
+    mgr.register("a1", { runtimeConfig, launchId });
     return { mgr, getSession: () => capturedSession };
+  }
+
+  async function bootPersistent(opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
+    agentId?: string;
+    launchId?: string;
+    sessionId?: string;
+    runtimeConfig?: RuntimeConfig;
+    session?: ReturnType<typeof b1Session>;
+    deliverMsg?: Record<string, unknown>;
+    init?: boolean;
+    turnEnd?: boolean;
+  } = {}) {
+    const {
+      agentId = "a1", launchId, sessionId, runtimeConfig: rc, session: provided, deliverMsg, init, turnEnd,
+      ...managerOpts
+    } = opts;
+    const session = provided ?? b1Session([], "codex");
+    const mgr = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: () => session,
+      ...managerOpts,
+    });
+    mgr.register(agentId, { launchId: launchId ?? `l_${agentId}`, ...(rc ? { runtimeConfig: rc } : {}) });
+    mgr.deliver(agentId, (deliverMsg ?? { id: `m_${agentId}`, seq: 1, text: "root" }) as never);
+    await vi.waitFor(() => expect(mgr.snapshot().agents[agentId]?.status).toBe("running"));
+    if (init) await session.fire("runtime_event", { kind: "session_init", sessionId: sessionId ?? `s_${agentId}` });
+    if (turnEnd) await session.fire("runtime_event", { kind: "turn_end", sessionId: sessionId ?? `s_${agentId}` });
+    return { mgr, session };
+  }
+
+  const pushSessionActivity = (session: FakeSession, status: "running" | "idle" | "unknown") =>
+    session.pushAgentEvent({ type: "session_activity", observation: { status, source: "native" } });
+
+  async function bootBatchPrep(opts: {
+    agentId: string;
+    launchId: string;
+    sessionId: string;
+    prepareUnreadDelivery: ConstructorParameters<typeof AgentProcessManager>[0]["prepareUnreadDelivery"];
+    onUnreadDropped?: ConstructorParameters<typeof AgentProcessManager>[0]["onUnreadDropped"];
+  }) {
+    const session = b1Session([], "codex");
+    let prepareBatch!: (
+      batch: Array<{ id: string; kind: "user"; text: string }>,
+    ) => Promise<Array<{ id: string; kind: "user"; text: string }>>;
+    const { mgr } = await bootPersistent({
+      agentId: opts.agentId,
+      launchId: opts.launchId,
+      sessionId: opts.sessionId,
+      session,
+      init: true,
+      sessionSupportsBatchPreparation: true,
+      prepareUnreadDelivery: opts.prepareUnreadDelivery,
+      ...(opts.onUnreadDropped ? { onUnreadDropped: opts.onUnreadDropped } : {}),
+      sessionFactory: (hooks) => {
+        prepareBatch = hooks.prepareDeliveryBatch as unknown as typeof prepareBatch;
+        return session;
+      },
+    });
+    makeQueuedSend(session, "unsafe_boundary");
+    return { mgr, session, prepareBatch: () => prepareBatch };
+  }
+
+  const deliverUnread = (
+    mgr: AgentProcessManager,
+    agentId: string,
+    id: string,
+    seq: number,
+    unreadLaunchId?: string,
+    text = "You have unread messages.",
+  ) => mgr.deliver(agentId, {
+    id,
+    seq,
+    text,
+    includeWakeFooter: true,
+    ...(unreadLaunchId ? { unreadLaunchId } : {}),
+  });
+
+  function startFailManager(opts: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> & {
+    agentId: string;
+    launchId: string;
+    msg: Record<string, unknown>;
+    mode: "throw" | "reject";
+    error: Error;
+  }) {
+    const { agentId, launchId, msg, mode, error, ...managerOpts } = opts;
+    const session = b1Session([], "codex");
+    const stopSpy = vi.spyOn(session, "stop");
+    const mgr = createTestManager({
+      driverFor: () => b1PersistentDriver(),
+      sessionFactory: () => Object.assign({}, session, {
+        start: () => {
+          if (mode === "throw") throw error;
+          return Promise.reject(error);
+        },
+      }),
+      ...managerOpts,
+    });
+    mgr.register(agentId, { launchId });
+    mgr.deliver(agentId, msg as never);
+    return { mgr, session, stopSpy };
   }
 
   it("runs prepareUnreadDelivery once right before cold delivery and triggers onAccepted + timeline on acceptance", async () => {
@@ -5684,17 +5406,20 @@ describe("JIT pre-delivery unread preparation", () => {
     const beginTurn = vi.fn();
     const recordInboxPull = vi.fn();
     const abortTurn = vi.fn();
-    const timeline = timelineStub({ beginTurn, recordInboxPull, abortTurn });
     const inlinedMessages = [
-      { seq: "#12", channel: "/demo#1234/general", sender: "@alice#0001", content: { text: "hello jit" }, time: "2026-12-01T10:00:00Z" },
+      {
+        seq: "#12",
+        channel: "/demo#1234/general",
+        sender: "@alice#0001",
+        content: { text: "hello jit" },
+        time: "2026-12-01T10:00:00Z",
+      },
     ];
-    const prepareUnreadDelivery = vi.fn(async () => ({
-      kind: "deliver" as const,
-      text: "You have 1 new Alook message(s) below. They are already delivered; do not run `alook inbox pull`.\n\n" + JSON.stringify(inlinedMessages[0]),
-      includeWakeFooter: false,
-      inlinedMessages,
-      onAccepted,
-    }));
+    const prepareUnreadDelivery = makeDeliverPrep(
+      "You have 1 new Alook message(s) below. They are already delivered; do not run `alook inbox pull`.\n\n"
+      + JSON.stringify(inlinedMessages[0]),
+      { inlinedMessages, onAccepted },
+    );
     const { mgr, getSession } = makeJitManager({
       launchId: "launch-jit-1",
       onSession: (s) => {
@@ -5704,11 +5429,9 @@ describe("JIT pre-delivery unread preparation", () => {
           return origStart(msg);
         };
       },
-      managerOpts: {
-        timeline,
-        wakePromptFooter: "Use `alook inbox pull` to read your messages.",
-        prepareUnreadDelivery,
-      },
+      timeline: timelineStub({ beginTurn, recordInboxPull, abortTurn }),
+      wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+      prepareUnreadDelivery,
     });
     try {
       mgr.deliver("a1", { id: "wake-1", text: "You have unread messages.", includeWakeFooter: true });
@@ -5729,7 +5452,6 @@ describe("JIT pre-delivery unread preparation", () => {
       expect(beginTurn).toHaveBeenCalledTimes(1);
       expect(abortTurn).not.toHaveBeenCalled();
 
-      // Mid-turn steer while a turn is active ALSO runs prepareUnreadDelivery (read-only pre-pull + beacon, zero bodiless notice).
       const sentWhileBusy: string[] = [];
       const origSend = getSession().send.bind(getSession());
       getSession().send = async (msg) => {
@@ -5748,19 +5470,7 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("delegates retryable command_returned on pre-pulled unread steer to onReturned(true) without re-queuing into agent.inbox", async () => {
-    let pullCount = 0;
-    const acceptedBeacons: string[] = [];
-    const returnedCalls: Array<{ beacon: string; retryable: boolean }> = [];
-    const prepareUnreadDelivery = vi.fn(async () => {
-      const beacon = `b${++pullCount}`;
-      return {
-        kind: "deliver" as const,
-        text: `inline batch ${beacon}`,
-        includeWakeFooter: false,
-        onAccepted: () => { acceptedBeacons.push(beacon); },
-        onReturned: (retryable: boolean) => { returnedCalls.push({ beacon, retryable }); },
-      };
-    });
+    const { prepareUnreadDelivery, acceptedBeacons, returnedCalls } = makeCountingUnreadPrep();
     const sentInputs: AgentMessage[] = [];
     const { mgr, getSession } = makeJitManager({
       launchId: "launch-returned-unread",
@@ -5769,25 +5479,15 @@ describe("JIT pre-delivery unread preparation", () => {
         s.send = async (msg) => {
           sentInputs.push(msg);
           if (sentInputs.length === 1) {
-            await s.pushAgentEvent({
-              type: "command_returned",
-              input: { commandId: msg.id, attemptId: msg.attemptId ?? msg.id },
-              message: msg,
-              ordinal: 2,
-              evidence: "explicitly_rejected",
-              reason: "turn_closing",
-              retryable: true,
-            });
+            await s.pushAgentEvent(makeReturnedEvent(msg, { reason: "turn_closing" }));
             return { status: "queued" as const, reason: "unsafe_boundary" as const, commandId: msg.id };
           }
           return origSend(msg);
         };
       },
-      managerOpts: {
-        timeline: timelineStub(),
-        wakePromptFooter: "Use `alook inbox pull` to read your messages.",
-        prepareUnreadDelivery,
-      },
+      timeline: timelineStub(),
+      wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+      prepareUnreadDelivery,
     });
     try {
       mgr.deliver("a1", { id: "wake-1", text: "You have unread messages.", includeWakeFooter: true });
@@ -5801,9 +5501,8 @@ describe("JIT pre-delivery unread preparation", () => {
       expect(returnedCalls).toEqual([{ beacon: "b2", retryable: true }]);
       expect(mgr.snapshot().agents.a1.inbox).toHaveLength(0);
 
-      // Turn 1 ends -> manager-runtime MUST NOT auto-requeue wake-2; doorbell owns fresh retry.
       await getSession().fire("runtime_event", { kind: "turn_end" });
-      await new Promise((r) => setTimeout(r, 20));
+      await sleep(20);
       expect(sentInputs).toHaveLength(1);
       expect(acceptedBeacons).toEqual(["b1"]);
     } finally {
@@ -5812,19 +5511,7 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("rolls back beacon via onReturned(true) and never re-queues old commandId when command_accepted is followed by retryable command_returned", async () => {
-    let pullCount = 0;
-    const acceptedBeacons: string[] = [];
-    const rolledBackBeacons: Array<{ beacon: string; retryable: boolean }> = [];
-    const prepareUnreadDelivery = vi.fn(async () => {
-      const beacon = `b${++pullCount}`;
-      return {
-        kind: "deliver" as const,
-        text: `inline batch ${beacon}`,
-        includeWakeFooter: false,
-        onAccepted: () => { acceptedBeacons.push(beacon); },
-        onReturned: (retryable: boolean) => { rolledBackBeacons.push({ beacon, retryable }); },
-      };
-    });
+    const { prepareUnreadDelivery, acceptedBeacons, returnedCalls: rolledBackBeacons } = makeCountingUnreadPrep();
     let capturedPrepareBatch:
       | ((batch: readonly AgentMessage[]) => Promise<readonly AgentMessage[]>)
       | undefined;
@@ -5838,17 +5525,16 @@ describe("JIT pre-delivery unread preparation", () => {
           const prepared = capturedPrepareBatch ? [...await capturedPrepareBatch([msg])] : [msg];
           return origStart(prepared[0]!);
         };
-        s.send = async (msg) => {
-          queued.push(msg);
-          return { status: "queued" as const, reason: "unsafe_boundary" as const, commandId: msg.id };
-        };
+        makeQueuedSend(s, "unsafe_boundary", {
+          onQueue: (msg) => {
+            queued.push(msg);
+          },
+        });
       },
-      managerOpts: {
-        sessionSupportsBatchPreparation: true,
-        timeline: timelineStub(),
-        wakePromptFooter: "Use `alook inbox pull` to read your messages.",
-        prepareUnreadDelivery,
-      },
+      sessionSupportsBatchPreparation: true,
+      timeline: timelineStub(),
+      wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+      prepareUnreadDelivery,
     });
     try {
       mgr.deliver("a1", { id: "wake-1", text: "wake 1", includeWakeFooter: true });
@@ -5874,21 +5560,12 @@ describe("JIT pre-delivery unread preparation", () => {
       });
       expect(acceptedBeacons).toEqual(["b1", "b2"]);
 
-      await getSession().pushAgentEvent({
-        type: "command_returned",
-        input: { commandId: prepared1[0]!.id, attemptId: prepared1[0]!.attemptId ?? prepared1[0]!.id },
-        message: prepared1[0]!,
-        ordinal: 2,
-        evidence: "explicitly_rejected",
-        reason: "turn_closing",
-        retryable: true,
-      });
+      await getSession().pushAgentEvent(makeReturnedEvent(prepared1[0]!, { reason: "turn_closing" }));
       expect(rolledBackBeacons).toEqual([{ beacon: "b2", retryable: true }]);
       expect(mgr.snapshot().agents.a1.inbox).toHaveLength(0);
 
-      // End Turn 1 -> manager-runtime never re-queues wake-2; doorbell dispatches a fresh commandId instead.
       await getSession().fire("runtime_event", { kind: "turn_end" });
-      await new Promise((r) => setTimeout(r, 20));
+      await sleep(20);
       expect(queued).toHaveLength(0);
     } finally {
       await mgr.stopAll();
@@ -5910,14 +5587,12 @@ describe("JIT pre-delivery unread preparation", () => {
           return origSend(msg);
         };
       },
-      managerOpts: {
-        timeline: timelineStub({ beginTurn, abortTurn }),
-        prepareUnreadDelivery: vi.fn(async () => (
-          ++callCount === 1
-            ? { kind: "deliver" as const, text: "first inline", includeWakeFooter: false }
-            : { kind: "skip" as const, onSkipped }
-        )),
-      },
+      timeline: timelineStub({ beginTurn, abortTurn }),
+      prepareUnreadDelivery: vi.fn(async () => (
+        ++callCount === 1
+          ? { kind: "deliver" as const, text: "first inline", includeWakeFooter: false }
+          : { kind: "skip" as const, onSkipped }
+      )),
     });
     try {
       mgr.deliver("a1", { id: "wake-1", text: "You have unread messages.", includeWakeFooter: true });
@@ -5958,10 +5633,8 @@ describe("JIT pre-delivery unread preparation", () => {
         };
         stopSpy = vi.spyOn(s, "stop");
       },
-      managerOpts: {
-        timeline: timelineStub({ beginTurn, abortTurn }),
-        prepareUnreadDelivery: vi.fn(async () => ({ kind: "skip" as const, onSkipped })),
-      },
+      timeline: timelineStub({ beginTurn, abortTurn }),
+      prepareUnreadDelivery: vi.fn(async () => ({ kind: "skip" as const, onSkipped })),
     });
     try {
       mgr.deliver("a1", { id: "wake-empty-cold", text: "You have unread messages.", includeWakeFooter: true });
@@ -5980,14 +5653,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const onAccepted = vi.fn();
     const { mgr, getSession } = makeJitManager({
       launchId: "launch-jit-4",
-      managerOpts: {
-        prepareUnreadDelivery: vi.fn(async () => ({
-          kind: "deliver" as const,
-          text: "inline payload",
-          includeWakeFooter: false,
-          onAccepted,
-        })),
-      },
+      prepareUnreadDelivery: makeDeliverPrep("inline payload", { onAccepted }),
     });
     try {
       mgr.deliver("a1", { id: "wake-fail", text: "You have unread messages.", includeWakeFooter: true });
@@ -6009,30 +5675,21 @@ describe("JIT pre-delivery unread preparation", () => {
 
   it("notifies onRejected(true) on turn_completed_before_command_acceptance without error audit or agent.inbox requeue", async () => {
     const session = b1Session([], "codex", "root-turn");
-    const onBotAuditEvent = vi.fn();
     const onAcceptedRetry = vi.fn();
     const onRejected = vi.fn();
     let prepareCount = 0;
-    const mgr = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory: () => session,
-      onBotAuditEvent,
+    const { mgr, onBotAuditEvent } = b1Manager({
+      sessions: [session],
       sessionSupportsBatchPreparation: false,
-      prepareUnreadDelivery: vi.fn(async () => {
-        prepareCount += 1;
-        return {
-          kind: "deliver" as const,
-          text: `unread batch ${prepareCount}`,
-          includeWakeFooter: false,
-          onAccepted: onAcceptedRetry,
-          onRejected,
-        };
-      }),
+      prepareUnreadDelivery: vi.fn(async () => ({
+        kind: "deliver" as const,
+        text: `unread batch ${++prepareCount}`,
+        includeWakeFooter: false,
+        onAccepted: onAcceptedRetry,
+        onRejected,
+      })),
     });
-    mgr.register("a1", { launchId: "launch-a" });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    await b1DeliverInit(mgr, session, { msg: { id: "first", seq: 1, text: "first" } });
 
     const sentInputs: Array<{ id: string; attemptId?: string; text: string }> = [];
     session.send = vi.fn(async (input) => {
@@ -6040,35 +5697,16 @@ describe("JIT pre-delivery unread preparation", () => {
       return { status: "accepted" as const, delivery: "steer" as const, commandId: input.id, turnId: "root-turn" };
     });
 
-    mgr.deliver("a1", {
-      id: "steer-1",
-      seq: 2,
-      text: "You have 1 new unread message.",
-      includeWakeFooter: true,
-    });
+    mgr.deliver("a1", { id: "steer-1", seq: 2, text: "You have 1 new unread message.", includeWakeFooter: true });
     await vi.waitFor(() => expect(sentInputs).toHaveLength(1));
     expect(prepareCount).toBe(1);
     expect(sentInputs[0]!.text).toContain("unread batch 1");
 
-    const internal = mgr as unknown as {
-      activeSpawnState: Map<string, {
-        pendingUnreadMessages: Map<string, unknown>;
-        acceptedCallbacks: Map<string, unknown>;
-      }>;
-    };
-    const owner = internal.activeSpawnState.get("a1")!;
-    emitInternalEvent(mgr, {
-      type: "command_failed",
-      scope: "input",
-      commandId: "steer-1",
-      turnId: "root-turn",
-      error: {
-        category: "cancelled",
-        code: "turn_completed_before_command_acceptance",
-        message: "Turn completed before command acceptance",
-        retryable: false,
-      },
-    }, { sequence: 300, owner });
+    const owner = mgrInternal(mgr).activeSpawnState.get("a1");
+    emitInternalEvent(mgr, makeCommandFailed("steer-1", "turn_completed_before_command_acceptance", {
+      category: "cancelled",
+      message: "Turn completed before command acceptance",
+    }), { sequence: 300, owner });
 
     expect(owner.pendingUnreadMessages.has("steer-1")).toBe(false);
     expect(owner.acceptedCallbacks.has("steer-1")).toBe(false);
@@ -6084,7 +5722,7 @@ describe("JIT pre-delivery unread preparation", () => {
       commandIds: ["first"],
       result: { outcome: "success", backendSessionId: "s1" },
     }, { sequence: 301, owner });
-    await new Promise((r) => setTimeout(r, 20));
+    await sleep(20);
     expect(sentInputs).toHaveLength(1);
     expect(onBotAuditEvent).not.toHaveBeenCalled();
   });
@@ -6094,14 +5732,8 @@ describe("JIT pre-delivery unread preparation", () => {
     "turn_closed_before_command_acceptance",
   ] as const)("handles %s rejection receipt before command_failed once without error audit", async (code) => {
     const session = b1Session([], "codex", "root-turn");
-    const onBotAuditEvent = vi.fn();
-    const { mgr } = b1Manager({
-      sessions: [session],
-      onBotAuditEvent,
-    });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    const { mgr, onBotAuditEvent } = b1Manager({ sessions: [session] });
+    await b1DeliverInit(mgr, session, { msg: { id: "first", seq: 1, text: "first" } });
 
     const sentInputs: Array<{ id: string; attemptId?: string }> = [];
     let attempt = 0;
@@ -6109,16 +5741,12 @@ describe("JIT pre-delivery unread preparation", () => {
       attempt += 1;
       sentInputs.push({ id: input.id, attemptId: input.attemptId });
       if (attempt === 1) {
-        return {
-          status: "rejected" as const,
-          reason: "runtime_unavailable" as const,
-          error: {
-            category: "cancelled" as const,
-            code,
-            message: "Turn completed before command acceptance",
-            retryable: false,
-          },
-        };
+        return makeRejectedReceipt(code, {
+          reason: "runtime_unavailable",
+          category: "cancelled",
+          message: "Turn completed before command acceptance",
+          retryable: false,
+        });
       }
       return { status: "accepted" as const, delivery: "prompt" as const, commandId: input.id, turnId: "next-turn" };
     });
@@ -6126,18 +5754,10 @@ describe("JIT pre-delivery unread preparation", () => {
     mgr.deliver("a1", { id: "steer-race", seq: 2, text: "follow-up" });
     await vi.waitFor(() => expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1));
 
-    emitInternalEvent(mgr, {
-      type: "command_failed",
-      scope: "input",
-      commandId: "steer-race",
-      turnId: "root-turn",
-      error: {
-        category: "cancelled",
-        code,
-        message: "Turn completed before command acceptance",
-        retryable: false,
-      },
-    }, { sequence: 300 });
+    emitInternalEvent(mgr, makeCommandFailed("steer-race", code, {
+      category: "cancelled",
+      message: "Turn completed before command acceptance",
+    }), { sequence: 300 });
 
     expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1);
     expect(session.stop).not.toHaveBeenCalled();
@@ -6158,31 +5778,17 @@ describe("JIT pre-delivery unread preparation", () => {
 
   it("still rejects and emits an error audit for non-boundary input failures", async () => {
     const session = b1Session([], "codex", "root-turn");
-    const onBotAuditEvent = vi.fn();
-    const { mgr } = b1Manager({
-      sessions: [session],
-      onBotAuditEvent,
-    });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+    const { mgr, onBotAuditEvent } = b1Manager({ sessions: [session] });
+    await b1DeliverInit(mgr, session, { msg: { id: "first", seq: 1, text: "first" } });
 
-    session.send = vi.fn(async () => ({ status: "queued" as const, reason: "runtime_busy" as const, commandId: "steer-err" }));
+    makeQueuedSend(session, "runtime_busy");
     mgr.deliver("a1", { id: "steer-err", seq: 2, text: "follow-up" });
     await Promise.resolve();
 
-    emitInternalEvent(mgr, {
-      type: "command_failed",
-      scope: "input",
-      commandId: "steer-err",
-      turnId: "root-turn",
-      error: {
-        category: "process",
-        code: "delivery_failed",
-        message: "pipe write failed",
-        retryable: true,
-      },
-    }, { sequence: 300 });
+    emitInternalEvent(mgr, makeCommandFailed("steer-err", "delivery_failed", {
+      message: "pipe write failed",
+      retryable: true,
+    }), { sequence: 300 });
 
     expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
     expect(session.stop).not.toHaveBeenCalled();
@@ -6207,18 +5813,17 @@ describe("JIT pre-delivery unread preparation", () => {
       return origSend(input);
     });
     const { mgr } = b1Manager({ sessions: [session], now: () => now });
-    mgr.deliver("a1", { id: "first", seq: 1, text: "initial work" });
-    await Promise.resolve();
-    await session.fire("runtime_event", { kind: "session_init", sessionId: "s-active" });
-    await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-active" });
+    await b1DeliverInit(mgr, session, {
+      msg: { id: "first", seq: 1, text: "initial work" },
+      sessionId: "s-active",
+      turnEnd: true,
+    });
 
-    // Start fresh active turn 10s before a1's daily slot so bot is actively working (idleSince === null, not stalled).
     now = slot.slotMs - 10_000;
     mgr.deliver("a1", { id: "second", seq: 2, text: "working continuously" });
     await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
     expect(mgr.snapshot().agents.a1.idleSince).toBeNull();
 
-    // Tick at a1's daily slot inside [05:00, 08:00) -> fires shared MEMORY_MAINTENANCE_PROMPT even though idleSince is null.
     now = slot.slotMs;
     dispatchTick(mgr, now);
     await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
@@ -6258,42 +5863,12 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(sentTexts[1]).toContain("commit");
   });
 
-  async function bootPersistent(opts: {
-    agentId?: string;
-    launchId?: string;
-    sessionId?: string;
-    runtimeConfig?: RuntimeConfig;
-    session?: ReturnType<typeof b1Session>;
-    managerOpts?: Partial<ConstructorParameters<typeof AgentProcessManager>[0]>;
-    deliverMsg?: Record<string, unknown>;
-    init?: boolean;
-    turnEnd?: boolean;
-  } = {}) {
-    const agentId = opts.agentId ?? "a1";
-    const session = opts.session ?? b1Session([], "codex");
-    const mgr = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory: () => session,
-      ...opts.managerOpts,
-    });
-    mgr.register(agentId, {
-      launchId: opts.launchId ?? `l_${agentId}`,
-      ...(opts.runtimeConfig ? { runtimeConfig: opts.runtimeConfig } : {}),
-    });
-    mgr.deliver(agentId, (opts.deliverMsg ?? { id: `m_${agentId}`, seq: 1, text: "root" }) as never);
-    await vi.waitFor(() => expect(mgr.snapshot().agents[agentId]?.status).toBe("running"));
-    if (opts.init) await session.fire("runtime_event", { kind: "session_init", sessionId: opts.sessionId ?? `s_${agentId}` });
-    if (opts.turnEnd) await session.fire("runtime_event", { kind: "turn_end", sessionId: opts.sessionId ?? `s_${agentId}` });
-    return { mgr, session };
-  }
-
   it("invokes onUnreadDropped and onSessionBoundaryReset on expire_admission, force_exit, and first terminate_stalled", async () => {
     for (const mode of ["expire_admission", "force_exit"] as const) {
       let now = 1_000;
       const dropped: Array<{ agentId: string; launchId?: string; retryable?: boolean }> = [];
       const boundaryResets: Array<{ agentId: string; preservePending: boolean }> = [];
       const session = b1Session([], "codex");
-      // Hold `send()` unacknowledged so the unread admission stays pending!
       session.send = vi.fn(() => new Promise(() => {})) as never;
       const { mgr } = await bootPersistent({
         launchId: "launch-root",
@@ -6301,49 +5876,40 @@ describe("JIT pre-delivery unread preparation", () => {
         session,
         init: true,
         turnEnd: true,
-        managerOpts: {
-          now: () => now,
-          staleThresholdMs: 5_000,
-          stoppingStuckThresholdMs: 5_000,
-          prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "prepared unread", includeWakeFooter: false }),
-          onUnreadDropped: (agentId, launchId, retryable) => { dropped.push({ agentId, launchId, retryable }); },
-          onSessionBoundaryReset: (agentId, opts) => { boundaryResets.push({ agentId, ...opts }); },
+        now: () => now,
+        staleThresholdMs: 5_000,
+        stoppingStuckThresholdMs: 5_000,
+        prepareUnreadDelivery: makeDeliverPrep("prepared unread"),
+        onUnreadDropped: (agentId, launchId, retryable) => {
+          dropped.push({ agentId, launchId, retryable });
+        },
+        onSessionBoundaryReset: (agentId, opts) => {
+          boundaryResets.push({ agentId, ...opts });
         },
       });
       await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
 
-      // Deliver a pending unread wake while session is idle so `expire_admission` (not root stall) fires on tick!
-      mgr.deliver("a1", {
-        id: `unread-${mode}`,
-        seq: 2,
-        text: "You have unread messages.",
-        includeWakeFooter: true,
-        unreadLaunchId: `l_${mode}`,
-      });
+      deliverUnread(mgr, "a1", `unread-${mode}`, 2, `l_${mode}`);
       await vi.waitFor(() => expect(session.send).toHaveBeenCalled());
       expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
 
-      if (mode === "expire_admission") {
-        now += 6_000;
-        dispatchTick(mgr, now);
-      } else {
-        const internal = mgr as unknown as {
-          activeSpawnState: Map<string, {
-            pendingDeliverySpans: Map<string, unknown>;
-            pendingUnreadMessages: Map<string, { id: string; text: string; includeWakeFooter?: boolean; unreadLaunchId?: string }>;
-            unreadHooks: Map<string, { launchId?: string }>;
-          }>;
-        };
-        now += 6_000;
-        dispatchTick(mgr, now);
+      now += 6_000;
+      dispatchTick(mgr, now);
+      if (mode === "force_exit") {
         dropped.length = 0;
         boundaryResets.length = 0;
-        const st = internal.activeSpawnState.get("a1")!;
-        st.pendingDeliverySpans.set("force-cmd", { sessionInstanceId: "test-instance", span: null, mode: "busy", driverObserved: true });
-        st.pendingUnreadMessages.set("force-cmd", { id: "force-cmd", text: "unread", includeWakeFooter: true, unreadLaunchId: "l_force_exit" });
+        const st = mgrInternal(mgr).activeSpawnState.get("a1");
+        const pendingSpan = { sessionInstanceId: "test-instance", span: null, mode: "busy", driverObserved: true };
+        st.pendingDeliverySpans.set("force-cmd", pendingSpan);
+        st.pendingUnreadMessages.set("force-cmd", {
+          id: "force-cmd",
+          text: "unread",
+          includeWakeFooter: true,
+          unreadLaunchId: "l_force_exit",
+        });
         st.unreadHooks.set("force-cmd", { launchId: "l_force_exit" });
         st.unreadHooks.set("already-accepted", { launchId: "l_old_accepted" });
-        st.pendingDeliverySpans.set("no-launch", { sessionInstanceId: "test-instance", span: null, mode: "busy", driverObserved: true });
+        st.pendingDeliverySpans.set("no-launch", { ...pendingSpan });
         st.pendingUnreadMessages.set("no-launch", { id: "no-launch", text: "unread", includeWakeFooter: true });
         now += 6_000;
         dispatchTick(mgr, now);
@@ -6353,120 +5919,113 @@ describe("JIT pre-delivery unread preparation", () => {
       expect(boundaryResets).toEqual([{ agentId: "a1", preservePending: true }]);
     }
 
-    // Also verify `terminate_stalled` invokes onSessionBoundaryReset(agentId, { preservePending: true })!
     let nowStall = 1_000;
     const stallResets: Array<{ agentId: string; preservePending: boolean }> = [];
     const { mgr: stallMgr } = await bootPersistent({
       launchId: "launch-stall",
       sessionId: "s-stall",
       init: true,
-      managerOpts: {
-        now: () => nowStall,
-        staleThresholdMs: 5_000,
-        onSessionBoundaryReset: (agentId, opts) => { stallResets.push({ agentId, ...opts }); },
+      now: () => nowStall,
+      staleThresholdMs: 5_000,
+      onSessionBoundaryReset: (agentId, opts) => {
+        stallResets.push({ agentId, ...opts });
       },
     });
     nowStall += 6_000;
     dispatchTick(stallMgr, nowStall);
     expect(stallResets).toEqual([{ agentId: "a1", preservePending: true }]);
 
-    // Verify clean `agent:stop` (owner_request) receiving command_failed("session_stopping") emits ZERO runtime error audit and does not double-stop!
     const auditEvents: unknown[] = [];
     const { mgr: stopMgr, session: stopSession } = await bootPersistent({
       launchId: "launch-stop",
       sessionId: "s-stop",
       init: true,
       deliverMsg: { id: "stop-root", seq: 1, text: "root" },
-      managerOpts: { onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); } },
+      onBotAuditEvent: (_agentId, ev) => {
+        auditEvents.push(ev);
+      },
     });
     const stopSpy = vi.spyOn(stopSession, "stop");
-    const stopOwner = (stopMgr as unknown as {
-      activeSpawnState: Map<string, { terminationSemantics: string | null }>;
-    }).activeSpawnState.get("a1")!;
+    const stopOwner = mgrInternal(stopMgr).activeSpawnState.get("a1");
     stopOwner.terminationSemantics = "owner_request";
-    emitInternalEvent(stopMgr, {
-      type: "command_failed",
+    emitInternalEvent(stopMgr, makeCommandFailed("stop-root", "session_stopping", {
       scope: "turn",
-      commandId: "stop-root",
       turnId: "test-turn",
-      error: { category: "cancelled", code: "session_stopping", message: "stopping", retryable: false },
-    }, { sequence: 99, owner: stopOwner });
+      category: "cancelled",
+      message: "stopping",
+    }), { sequence: 99, owner: stopOwner });
     expect(auditEvents).toEqual([]);
     expect(stopSpy).not.toHaveBeenCalled();
   });
 
   it("needsAsyncPrep (non-batch) opens Turn 2 span when Turn 1 ends mid-prep and requeues non-unread behind unread prep on superseded", async () => {
-    let resolvePrep!: (value: { kind: "deliver"; text: string; includeWakeFooter: boolean }) => void;
-    const prepGate = new Promise<{ kind: "deliver"; text: string; includeWakeFooter: boolean }>((resolve) => { resolvePrep = resolve; });
+    const prepGate = makeDeferred<{ kind: "deliver"; text: string; includeWakeFooter: boolean }>();
     const { mgr, session } = await bootPersistent({
       launchId: "launch-nb",
       sessionId: "s-nb",
       init: true,
-      managerOpts: { sessionSupportsBatchPreparation: false, prepareUnreadDelivery: () => prepGate },
+      sessionSupportsBatchPreparation: false,
+      prepareUnreadDelivery: () => prepGate.promise,
     });
 
     mgr.deliver("a1", { id: "u-nb", seq: 2, text: "unread", includeWakeFooter: true, unreadLaunchId: "l_nb" });
     await Promise.resolve();
     await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-nb" });
-    await vi.waitFor(() => expect((mgr as unknown as { activeSpawnState: Map<string, { activeSpan: unknown }> }).activeSpawnState.get("a1")?.activeSpan).toBeNull());
+    await vi.waitFor(() => expect(mgrInternal(mgr).activeSpawnState.get("a1")?.activeSpan).toBeNull());
 
-    resolvePrep({ kind: "deliver", text: "prepared-nb", includeWakeFooter: false });
+    prepGate.resolve({ kind: "deliver", text: "prepared-nb", includeWakeFooter: false });
     await vi.waitFor(() => expect(session.send).toHaveBeenCalled());
-    const owner = (mgr as unknown as { activeSpawnState: Map<string, { activeSpan: unknown }> }).activeSpawnState.get("a1")!;
-    expect(owner.activeSpan).not.toBeNull();
+    expect(mgrInternal(mgr).activeSpawnState.get("a1").activeSpan).not.toBeNull();
 
-    // Part 2: durable non-unread message queued behind an in-flight unread prep when owner is superseded MUST requeue into agent.inbox!
-    let resolvePrep2!: (value: { kind: "deliver"; text: string; includeWakeFooter: boolean }) => void;
-    const prepGate2 = new Promise<{ kind: "deliver"; text: string; includeWakeFooter: boolean }>((resolve) => { resolvePrep2 = resolve; });
+    const prepGate2 = makeDeferred<{ kind: "deliver"; text: string; includeWakeFooter: boolean }>();
     const { mgr: mgr2 } = await bootPersistent({
       launchId: "launch-nb2",
       sessionId: "s-nb2",
       init: true,
-      managerOpts: { sessionSupportsBatchPreparation: false, prepareUnreadDelivery: () => prepGate2 },
+      sessionSupportsBatchPreparation: false,
+      prepareUnreadDelivery: () => prepGate2.promise,
     });
     mgr2.deliver("a1", { id: "u-nb2", seq: 2, text: "unread2", includeWakeFooter: true, unreadLaunchId: "l_nb2" });
     mgr2.deliver("a1", { id: "durable-behind-unread", seq: 3, text: "must-not-drop" });
     await Promise.resolve();
 
-    const owner2 = (mgr2 as unknown as { activeSpawnState: Map<string, { superseded: boolean }> }).activeSpawnState.get("a1")!;
-    owner2.superseded = true;
-    resolvePrep2({ kind: "deliver", text: "prepared-2", includeWakeFooter: false });
-    await vi.waitFor(() => expect(mgr2.snapshot().agents.a1.inbox.some((m) => m.id === "durable-behind-unread")).toBe(true));
+    mgrInternal(mgr2).activeSpawnState.get("a1").superseded = true;
+    prepGate2.resolve({ kind: "deliver", text: "prepared-2", includeWakeFooter: false });
+    await vi.waitFor(() =>
+      expect(mgr2.snapshot().agents.a1.inbox.some((m) => m.id === "durable-behind-unread")).toBe(true),
+    );
   });
 
   it("publishes idle on spawned when a turn completes during starting (fast finish) and suppresses error audit on clean close codes", async () => {
     const activities: string[] = [];
     const auditEvents: unknown[] = [];
-    let releaseStart!: () => void;
-    const startGate = new Promise<void>((resolve) => { releaseStart = resolve; });
+    const startGate = makeDeferred();
     const session = b1Session([], "codex");
     const origStart = session.start.bind(session);
     session.start = vi.fn(async (input) => {
       const res = await origStart(input);
-      // Emit turn_end BEFORE start() resolves so turn_completed arrives while agent.status === "starting"!
       await session.fire("runtime_event", { kind: "turn_end", sessionId: "s-fast" });
-      await startGate;
+      await startGate.promise;
       return res;
     });
-    const mgr = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory: () => session,
-      onAgentActivity: ({ state }) => { activities.push(state); },
-      onBotAuditEvent: (_id, event) => { auditEvents.push(event); },
+    const { mgr } = b1Manager({
+      sessions: [session],
+      launchId: "l-fast",
+      onAgentActivity: ({ state }) => {
+        activities.push(state);
+      },
+      onBotAuditEvent: (_id, event) => {
+        auditEvents.push(event);
+      },
     });
-    mgr.register("a1", { launchId: "l-fast" });
     mgr.deliver("a1", { id: "fast-root", seq: 1, text: "fast" });
     await vi.waitFor(() => expect(activities).toContain("starting"));
-    releaseStart();
-    // spawned MUST publish "idle" because the startup turn already terminated!
+    startGate.resolve();
     await vi.waitFor(() => expect(activities.at(-1)).toBe("idle"));
 
-    // Clean close codes ("closed" / "session_closed") under owner_request emit ZERO error audit!
-    const owner = (mgr as unknown as { activeSpawnState: Map<string, { terminationSemantics: string | null }> }).activeSpawnState.get("a1")!;
+    const owner = mgrInternal(mgr).activeSpawnState.get("a1");
     owner.terminationSemantics = "owner_request";
-    (mgr as unknown as {
-      handleFailedCommand: (opts: unknown) => void;
-    }).handleFailedCommand({
+    mgrInternal(mgr).handleFailedCommand({
       agentId: "a1",
       owner,
       commandId: "non-pending-cmd",
@@ -6493,10 +6052,11 @@ describe("JIT pre-delivery unread preparation", () => {
         return s;
       },
       onAgentActivity: () => {},
-      onAgentIdleSettled: (agentId) => { idleSettled.push(agentId); },
+      onAgentIdleSettled: (agentId) => {
+        idleSettled.push(agentId);
+      },
     });
 
-    // Synchronous throw in driverFor MUST exit cleanly back to idle (never wedge at "starting")!
     mgr.register("bot-sync-fail", { launchId: "l-fail" });
     expect(() => mgr.deliver("bot-sync-fail", { id: "m-fail", seq: 1, text: "fail" })).toThrow("runtime unavailable");
     expect(mgr.snapshot().agents["bot-sync-fail"]?.status).toBe("idle");
@@ -6504,7 +6064,6 @@ describe("JIT pre-delivery unread preparation", () => {
     mgr.deliver("bot-sync-fail", { id: "m-ok", seq: 2, text: "ok" });
     await vi.waitFor(() => expect(sessions.has("bot-sync-fail")).toBe(true));
 
-    // Exiting bot-A MUST NOT fire onAgentIdleSettled for unrelated warm-idle bot-B!
     mgr.register("bot-A", { launchId: "l-a" });
     mgr.register("bot-B", { launchId: "l-b" });
     mgr.deliver("bot-A", { id: "ma", seq: 1, text: "a" });
@@ -6518,7 +6077,6 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("R5/R9 runtime boundary contracts: onExit sync doSpawn throw notifies onUnreadDropped, session.closed rejection runs teardown+boundaryReset, startResult rejection settles+stops, and handshake_timeout/killed_stalled suppress spurious runtime audits", async () => {
-    // 1. Synchronous doSpawn throw triggered from onExit MUST notify onUnreadDropped so inFlightLaunchId never wedges!
     const dropped: Array<{ agentId: string; launchId?: string }> = [];
     let throwOnSecondSpawn = false;
     let spawnCount = 0;
@@ -6528,30 +6086,27 @@ describe("JIT pre-delivery unread preparation", () => {
       sessionId: "s1",
       turnEnd: true,
       deliverMsg: { id: "m1", seq: 1, text: "first", includeWakeFooter: true, unreadLaunchId: "l1" },
-      managerOpts: {
-        driverFor: () => {
-          spawnCount += 1;
-          if (spawnCount >= 2 && throwOnSecondSpawn) throw new Error("runtime_unavailable");
-          return b1PersistentDriver();
-        },
-        onUnreadDropped: (agentId, launchId) => { dropped.push({ agentId, launchId }); },
+      driverFor: () => {
+        spawnCount += 1;
+        if (spawnCount >= 2 && throwOnSecondSpawn) throw new Error("runtime_unavailable");
+        return b1PersistentDriver();
+      },
+      onUnreadDropped: (agentId, launchId) => {
+        dropped.push({ agentId, launchId });
       },
     });
-    // Enter idle_stop so a queued wake stays in agent.inbox and spawns on exit!
     dispatchTick(mgr1, Date.now() + 60 * 60_000);
     await vi.waitFor(() => expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("stopping"));
     throwOnSecondSpawn = true;
-    mgr1.deliver("bot-exit-throw", { id: "m2", seq: 2, text: "queued", includeWakeFooter: true, unreadLaunchId: "l2_queued" });
+    deliverUnread(mgr1, "bot-exit-throw", "m2", 2, "l2_queued", "queued");
     await s1.fire("exit", { reason: "requested" });
     await vi.waitFor(() => expect(dropped).toContainEqual({ agentId: "bot-exit-throw", launchId: "l2_queued" }));
     expect(mgr1.snapshot().agents["bot-exit-throw"]?.status).toBe("idle");
 
-    // 2. session.closed rejection runs full teardown + onSessionBoundaryReset
     const resets: Array<{ agentId: string; preservePending: boolean }> = [];
     const s2 = b1Session([], "codex");
-    let rejectClosed!: (err: Error) => void;
-    const rejectedClosed = new Promise<never>((_res, rej) => { rejectClosed = rej; });
-    rejectedClosed.catch(() => {});
+    const closedDef = makeDeferred<never>();
+    closedDef.promise.catch(() => {});
     let s2Spawns = 0;
     await bootPersistent({
       agentId: "bot-closed-rej",
@@ -6559,56 +6114,63 @@ describe("JIT pre-delivery unread preparation", () => {
       sessionId: "s_cr",
       session: s2,
       init: true,
-      managerOpts: {
-        sessionFactory: () => {
-          s2Spawns += 1;
-          const chosen = s2Spawns === 1 ? s2 : b1Session([], "codex");
-          return s2Spawns === 1 ? Object.assign({}, chosen, { closed: rejectedClosed }) : chosen;
-        },
-        onSessionBoundaryReset: (agentId, opts) => { resets.push({ agentId, ...opts }); },
+      sessionFactory: () => {
+        s2Spawns += 1;
+        return s2Spawns === 1 ? Object.assign({}, s2, { closed: closedDef.promise }) : b1Session([], "codex");
+      },
+      onSessionBoundaryReset: (agentId, opts) => {
+        resets.push({ agentId, ...opts });
       },
     });
-    rejectClosed(new Error("transport closed unexpectedly"));
+    closedDef.reject(new Error("transport closed unexpectedly"));
     await vi.waitFor(() => expect(resets).toEqual([{ agentId: "bot-closed-rej", preservePending: true }]));
 
-    // 3. startResult rejection settles pending delivery, calls session.stop, and notifies unread drop!
-    const s3 = b1Session([], "codex");
-    const s3Stop = vi.spyOn(s3, "stop");
     const s3Dropped: string[] = [];
-    const mgr3 = createTestManager({
-      driverFor: () => b1PersistentDriver(),
-      sessionFactory: () => Object.assign({}, s3, {
-        start: () => Promise.reject(Object.assign(new Error("start boom"), { code: "start_boom" })),
-      }),
-      prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "hi", includeWakeFooter: false }),
-      onUnreadDropped: (_id, launchId) => { if (launchId) s3Dropped.push(launchId); },
+    const { stopSpy: s3Stop } = startFailManager({
+      agentId: "bot-start-rej",
+      launchId: "l_sr",
+      msg: { id: "m_sr", seq: 1, text: "hi", includeWakeFooter: true, unreadLaunchId: "l_sr" },
+      mode: "reject",
+      error: Object.assign(new Error("start boom"), { code: "start_boom" }),
+      prepareUnreadDelivery: makeDeliverPrep("hi"),
+      onUnreadDropped: (_id, launchId) => {
+        if (launchId) s3Dropped.push(launchId);
+      },
     });
-    mgr3.register("bot-start-rej", { launchId: "l_sr" });
-    mgr3.deliver("bot-start-rej", { id: "m_sr", seq: 1, text: "hi", includeWakeFooter: true, unreadLaunchId: "l_sr" });
     await vi.waitFor(() => expect(s3Stop).toHaveBeenCalled());
     expect(s3Dropped).toEqual(["l_sr"]);
 
-    // 4. handshake_timeout & killed_stalled command_failed("session_stopping") emit ZERO spurious runtime error audits!
     const audits: Array<{ scope: string; code: string }> = [];
     const { mgr: mgr4 } = await bootPersistent({
       agentId: "bot-hs",
       launchId: "l_hs",
-      managerOpts: {
-        onBotAuditEvent: (_id, ev) => { if (ev.kind === "error") audits.push({ scope: ev.payload.scope, code: ev.payload.code }); },
+      onBotAuditEvent: (_id, ev) => {
+        if (ev.kind === "error") audits.push({ scope: ev.payload.scope, code: ev.payload.code });
       },
     });
-    const owner4 = (mgr4 as unknown as {
-      activeSpawnState: Map<string, { spawnFailureReason: string | null; terminationSemantics: string | null }>;
-    }).activeSpawnState.get("bot-hs")!;
-    const failCmd = (mgr4 as unknown as { handleFailedCommand: (opts: unknown) => void }).handleFailedCommand.bind(mgr4);
+    const internal4 = mgrInternal(mgr4);
+    const owner4 = internal4.activeSpawnState.get("bot-hs");
     owner4.spawnFailureReason = "handshake_timeout";
-    failCmd({ agentId: "bot-hs", owner: owner4, commandId: "q_hs", inputFailure: true, code: "session_stopping", detail: "stopping for handshake timeout" });
+    internal4.handleFailedCommand({
+      agentId: "bot-hs",
+      owner: owner4,
+      commandId: "q_hs",
+      inputFailure: true,
+      code: "session_stopping",
+      detail: "stopping for handshake timeout",
+    });
     owner4.spawnFailureReason = null;
     owner4.terminationSemantics = "killed_stalled";
-    failCmd({ agentId: "bot-hs", owner: owner4, commandId: "q_st", inputFailure: true, code: "session_stopping", detail: "stopping for stall" });
+    internal4.handleFailedCommand({
+      agentId: "bot-hs",
+      owner: owner4,
+      commandId: "q_st",
+      inputFailure: true,
+      code: "session_stopping",
+      detail: "stopping for stall",
+    });
     expect(audits).toEqual([]);
 
-    // 5. idle_timeout hibernation invokes onSessionBoundaryReset(agentId, { preservePending: true })
     let nowIdle = 1_000;
     const idleResets: Array<{ agentId: string; preservePending: boolean; dropLaunchId?: string }> = [];
     const { mgr: mgr5 } = await bootPersistent({
@@ -6616,10 +6178,10 @@ describe("JIT pre-delivery unread preparation", () => {
       launchId: "l_hib",
       sessionId: "s_hib",
       turnEnd: true,
-      managerOpts: {
-        now: () => nowIdle,
-        idleTimeoutMs: 50,
-        onSessionBoundaryReset: (agentId, opts) => { idleResets.push({ agentId, ...opts }); },
+      now: () => nowIdle,
+      idleTimeoutMs: 50,
+      onSessionBoundaryReset: (agentId, opts) => {
+        idleResets.push({ agentId, ...opts });
       },
     });
     nowIdle += 100;
@@ -6628,22 +6190,17 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("R8/R12 guards: non-batch sync start throw stops session, teardown try/finally releases stripped unread on respawn throw, and register without runtimeConfig converges pending update", async () => {
-    // 1. Non-batch startAttachedSession sync throw MUST call session.stop (no leaked session).
-    const sSync = b1Session([], "codex");
-    const sSyncStop = vi.spyOn(sSync, "stop");
-    const mgrSync = createTestManager({
-      driverFor: () => b1PersistentDriver(),
+    const { stopSpy: sSyncStop } = startFailManager({
+      agentId: "bot-sync-throw",
+      launchId: "l_sync",
+      msg: { id: "m_sync", seq: 1, text: "hi", includeWakeFooter: true, unreadLaunchId: "l_sync" },
+      mode: "throw",
+      error: Object.assign(new Error("sync start boom"), { code: "sync_boom" }),
       sessionSupportsBatchPreparation: false,
-      sessionFactory: () => Object.assign({}, sSync, {
-        start: () => { throw Object.assign(new Error("sync start boom"), { code: "sync_boom" }); },
-      }),
-      prepareUnreadDelivery: async () => ({ kind: "deliver" as const, text: "hi", includeWakeFooter: false }),
+      prepareUnreadDelivery: makeDeliverPrep("hi"),
     });
-    mgrSync.register("bot-sync-throw", { launchId: "l_sync" });
-    mgrSync.deliver("bot-sync-throw", { id: "m_sync", seq: 1, text: "hi", includeWakeFooter: true, unreadLaunchId: "l_sync" });
     await vi.waitFor(() => expect(sSyncStop).toHaveBeenCalled());
 
-    // 2. Teardown with strippedInboxUnread whose synchronous respawn throws MUST still invoke onUnreadDropped(..., true).
     const droppedOnThrow: Array<{ launchId: string; retryable: boolean }> = [];
     let driverCalls = 0;
     const { mgr: mgrThrow, session: sExit } = await bootPersistent({
@@ -6651,21 +6208,16 @@ describe("JIT pre-delivery unread preparation", () => {
       launchId: "l_e1",
       sessionId: "s_e1",
       init: true,
-      managerOpts: {
-        driverFor: () => {
-          driverCalls += 1;
-          if (driverCalls >= 2) throw new Error("respawn driver unavailable");
-          return b1PersistentDriver();
-        },
-        onUnreadDropped: (_id, launchId, retryable) => {
-          if (launchId) droppedOnThrow.push({ launchId, retryable: Boolean(retryable) });
-        },
+      driverFor: () => {
+        driverCalls += 1;
+        if (driverCalls >= 2) throw new Error("respawn driver unavailable");
+        return b1PersistentDriver();
+      },
+      onUnreadDropped: (_id, launchId, retryable) => {
+        if (launchId) droppedOnThrow.push({ launchId, retryable: Boolean(retryable) });
       },
     });
-    const internalThrow = mgrThrow as unknown as {
-      state: { agents: Record<string, { inbox: Array<Record<string, unknown>> }> };
-    };
-    internalThrow.state.agents["bot-exit-throw"]!.inbox.push(
+    mgrInternal(mgrThrow).state.agents["bot-exit-throw"].inbox.push(
       { id: "m_e2", seq: 2, text: "keep-respawn" },
       { id: "m_e3", seq: 3, text: "unread-wake", includeWakeFooter: true, unreadLaunchId: "l_e3" },
     );
@@ -6673,102 +6225,73 @@ describe("JIT pre-delivery unread preparation", () => {
     await sExit.fire("exit", { reason: "requested" }).catch(() => {});
     await vi.waitFor(() => expect(droppedOnThrow).toContainEqual({ launchId: "l_e3", retryable: true }));
 
-    // 3. register() without runtimeConfig (e.g. doorbell replay) MUST still converge pendingRuntimeConfigUpdates on warm-idle session.
     const { mgr: mgrReg, session: sReg } = await bootPersistent({
       agentId: "bot-reg-rc",
       launchId: "l_r1",
       sessionId: "s_r1",
       init: true,
-      runtimeConfig: {
-        version: 1,
-        runtime: "codex",
-        model: { kind: "named", name: "gpt-5.4" },
-        mode: { kind: "default" },
-        runtimeConfigRevision: 1,
-      },
+      runtimeConfig: namedCfg(1, "gpt-5.4"),
     });
     const sRegStop = vi.spyOn(sReg, "stop");
-    await expect(mgrReg.updateRuntimeConfig("bot-reg-rc", {
-      version: 1,
-      runtime: "codex",
-      model: { kind: "named", name: "o3" },
-      mode: { kind: "default" },
-      runtimeConfigRevision: 2,
-    })).resolves.toBe("deferred");
+    await expect(mgrReg.updateRuntimeConfig("bot-reg-rc", namedCfg(2, "o3"))).resolves.toBe("deferred");
     await sReg.fire("runtime_event", { kind: "turn_end", sessionId: "s_r1" });
     mgrReg.register("bot-reg-rc", { launchId: "l_r2" });
     await vi.waitFor(() => expect(sRegStop).toHaveBeenCalled());
   });
 
   it("R9/R13 guards: async-spawn runtimeConfig preservation, turn_completed crash ownership, session_activity/deliver convergence, terminate_stalled reset order, and sync start/resetSession cleanup", async () => {
-    const cfg = (rev: number, model: string): RuntimeConfig => ({
-      version: 1,
-      runtime: "codex",
-      model: { kind: "named", name: model },
-      mode: { kind: "default" },
-      runtimeConfigRevision: rev,
-    });
-
-    // 1. updateRuntimeConfig arriving during async sessionFactory open defers & survives attach(), then converges on turn_end.
-    let releaseOpen!: () => void;
+    const openGate = makeDeferred<ReturnType<typeof b1Session>>();
     const sSpawn1 = b1Session([], "codex");
     const sSpawn1Stop = vi.spyOn(sSpawn1, "stop");
     let openCount = 0;
     const mgrSpawn = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      sessionFactory: () => {
-        openCount += 1;
-        return openCount === 1
-          ? new Promise<typeof sSpawn1>((res) => { releaseOpen = () => res(sSpawn1); }) as never
-          : b1Session([], "codex");
-      },
+      sessionFactory: () => (++openCount === 1 ? openGate.promise : b1Session([], "codex")),
     });
-    mgrSpawn.register("bot-open-rc", { launchId: "l_o1", runtimeConfig: cfg(1, "gpt-5.4") });
+    mgrSpawn.register("bot-open-rc", { launchId: "l_o1", runtimeConfig: namedCfg(1, "gpt-5.4") });
     mgrSpawn.deliver("bot-open-rc", { id: "m_o1", seq: 1, text: "hi" });
-    await expect(mgrSpawn.updateRuntimeConfig("bot-open-rc", cfg(2, "o3"))).resolves.toBe("deferred");
-    releaseOpen();
+    await expect(mgrSpawn.updateRuntimeConfig("bot-open-rc", namedCfg(2, "o3"))).resolves.toBe("deferred");
+    openGate.resolve(sSpawn1);
     await vi.waitFor(() => expect(mgrSpawn.snapshot().agents["bot-open-rc"]?.status).toBe("running"));
     await sSpawn1.fire("runtime_event", { kind: "turn_end", sessionId: "s_o1" });
     await vi.waitFor(() => expect(sSpawn1Stop).toHaveBeenCalled());
 
-    // 2. turn_completed convergence whose updateSettings resolves after S1 exits & S2 spawns MUST NOT poison S2 with resetting!
-    let resolveSettings!: (v: { status: "unsupported" }) => void;
+    const settingsGate = makeDeferred<{ status: "unsupported" }>();
     const sOld = b1Session([], "codex");
-    sOld.updateSettings = vi.fn(() => new Promise<{ status: "unsupported" }>((res) => { resolveSettings = res; }));
+    sOld.updateSettings = vi.fn(() => settingsGate.promise);
     const sNew = b1Session([], "codex");
     let sIdx = 0;
     const { mgr: mgrOwn } = await bootPersistent({
       agentId: "bot-own-rc",
       launchId: "l_w1",
-      runtimeConfig: cfg(1, "gpt-5.4"),
-      managerOpts: { sessionFactory: () => (++sIdx === 1 ? sOld : sNew) },
+      runtimeConfig: namedCfg(1, "gpt-5.4"),
+      sessionFactory: () => (++sIdx === 1 ? sOld : sNew),
     });
-    await expect(mgrOwn.updateRuntimeConfig("bot-own-rc", { ...cfg(2, "gpt-5.4"), reasoningEffort: "high" })).resolves.toBe("deferred");
+    const nextCfg = namedCfg(2, "gpt-5.4", { reasoningEffort: "high" });
+    await expect(mgrOwn.updateRuntimeConfig("bot-own-rc", nextCfg)).resolves.toBe("deferred");
     await sOld.fire("runtime_event", { kind: "turn_end", sessionId: "s_w1" });
     await vi.waitFor(() => expect(sOld.updateSettings).toHaveBeenCalledTimes(1));
     await sOld.fire("exit", { code: 1 });
-    mgrOwn.register("bot-own-rc", { launchId: "l_w2", runtimeConfig: { ...cfg(2, "gpt-5.4"), reasoningEffort: "high" } });
+    mgrOwn.register("bot-own-rc", { launchId: "l_w2", runtimeConfig: nextCfg });
     mgrOwn.deliver("bot-own-rc", { id: "m_w2", seq: 2, text: "t2" });
     await vi.waitFor(() => expect(mgrOwn.snapshot().agents["bot-own-rc"]?.status).toBe("running"));
-    resolveSettings({ status: "unsupported" });
-    await new Promise((r) => setTimeout(r, 20));
+    settingsGate.resolve({ status: "unsupported" });
+    await sleep(20);
     expect(mgrOwn.snapshot().agents["bot-own-rc"]?.resetting).toBe(false);
 
-    // 3. session_activity -> idle converges deferred runtimeConfig (no wedge on subsequent non-register deliver).
     const { mgr: mgrAct, session: sAct } = await bootPersistent({
       agentId: "bot-act-rc",
       launchId: "l_a1",
       sessionId: "s_a1",
       turnEnd: true,
-      runtimeConfig: cfg(1, "gpt-5.4"),
+      runtimeConfig: namedCfg(1, "gpt-5.4"),
     });
     const sActStop = vi.spyOn(sAct, "stop");
-    await sAct.pushAgentEvent({ type: "session_activity", observation: { status: "running", source: "native" } });
-    await expect(mgrAct.updateRuntimeConfig("bot-act-rc", cfg(2, "o3"))).resolves.toBe("deferred");
-    await sAct.pushAgentEvent({ type: "session_activity", observation: { status: "idle", source: "native" } });
+    await pushSessionActivity(sAct, "running");
+    await expect(mgrAct.updateRuntimeConfig("bot-act-rc", namedCfg(2, "o3"))).resolves.toBe("deferred");
+    await pushSessionActivity(sAct, "idle");
     await vi.waitFor(() => expect(sActStop).toHaveBeenCalled());
 
-    // 4. terminate_stalled calls onSessionBoundaryReset BEFORE session.stop() and sets terminationSemantics first.
     const order: string[] = [];
     const sOrd = b1Session([], "codex");
     sOrd.stop = vi.fn(async () => {
@@ -6780,80 +6303,57 @@ describe("JIT pre-delivery unread preparation", () => {
       agentId: "bot-ord",
       launchId: "l_ord",
       session: sOrd,
-      managerOpts: {
-        now: () => nowOrd,
-        staleThresholdMs: 50,
-        onSessionBoundaryReset: () => { order.push("boundary_reset"); },
+      now: () => nowOrd,
+      staleThresholdMs: 50,
+      onSessionBoundaryReset: () => {
+        order.push("boundary_reset");
       },
     });
     nowOrd += 100;
     dispatchTick(mgrOrd, nowOrd);
     expect(order).toEqual(["boundary_reset", "session.stop"]);
 
-    // 5. Sync throw in batch/direct session.start() cleans up sessions map & stops leaked session (failedOpen).
-    const sLeak = b1Session([], "codex");
-    const sLeakStop = vi.spyOn(sLeak, "stop");
-    const mgrLeak = createTestManager({
-      driverFor: () => b1PersistentDriver(),
+    const { mgr: mgrLeak, stopSpy: sLeakStop } = startFailManager({
+      agentId: "bot-leak",
+      launchId: "l_lk",
+      msg: { id: "m_lk", seq: 1, text: "hi" },
+      mode: "throw",
+      error: Object.assign(new Error("sync open throw"), { code: "sync_open_boom" }),
       sessionSupportsBatchPreparation: true,
-      sessionFactory: () => Object.assign({}, sLeak, {
-        start: () => { throw Object.assign(new Error("sync open throw"), { code: "sync_open_boom" }); },
-      }),
     });
-    mgrLeak.register("bot-leak", { launchId: "l_lk" });
-    mgrLeak.deliver("bot-leak", { id: "m_lk", seq: 1, text: "hi" });
     await vi.waitFor(() => expect(sLeakStop).toHaveBeenCalled());
-    expect((mgrLeak as unknown as { sessions: Map<string, unknown> }).sessions.has("bot-leak")).toBe(false);
+    expect(mgrInternal(mgrLeak).sessions.has("bot-leak")).toBe(false);
     expect(mgrLeak.snapshot().agents["bot-leak"]?.status).toBe("idle");
 
-    // 6. Unaccepted mid-steer non-unread message hitting command_failed(scope=input, session_closed) on crash is requeued.
     const { mgr: mgrEv, session: sEv } = await bootPersistent({
       agentId: "bot-ev-crash",
       launchId: "l_ev1",
       sessionId: "s_ev1",
       init: true,
     });
-    sEv.send = vi.fn(async () => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: "m_ev_steer" }));
+    makeQueuedSend(sEv, "unsafe_boundary");
     mgrEv.deliver("bot-ev-crash", { id: "m_ev_steer", seq: 2, text: "important webhook" });
     await Promise.resolve();
-    await sEv.pushAgentEvent({
-      type: "command_failed",
-      scope: "input",
-      commandId: "m_ev_steer",
+    await sEv.pushAgentEvent(makeCommandFailed("m_ev_steer", "session_closed", {
       turnId: "test-turn",
-      error: { category: "process", code: "session_closed", message: "crashed", retryable: false },
-    });
+      message: "crashed",
+    }));
     expect(mgrEv.snapshot().agents["bot-ev-crash"]?.inbox.some((m) => m.id === "m_ev_steer")).toBe(true);
 
-    // 7. R3 P1-1: prepareDeliveryBatch preserves defined unreadLaunchId when coalescing cloud + local-clone wakes.
-    const sBatch = b1Session([], "codex");
-    let capturedPrepareBatch:
-      | ((batch: Array<{ id: string; kind: "user"; text: string }>) => Promise<Array<{ id: string; kind: "user"; text: string }>>)
-      | undefined;
     const preparedLaunchIds: Array<string | undefined> = [];
-    const { mgr: mgrBatch } = await bootPersistent({
+    const { mgr: mgrBatch, prepareBatch } = await bootBatchPrep({
       agentId: "bot-batch-launch",
       launchId: "l_root",
       sessionId: "s_batch",
-      session: sBatch,
-      init: true,
-      managerOpts: {
-        sessionSupportsBatchPreparation: true,
-        prepareUnreadDelivery: async (_agentId, msg) => {
-          preparedLaunchIds.push(msg.unreadLaunchId);
-          return { kind: "deliver", text: msg.text, includeWakeFooter: false };
-        },
-        sessionFactory: (hooks) => {
-          capturedPrepareBatch = hooks.prepareDeliveryBatch as typeof capturedPrepareBatch;
-          return sBatch;
-        },
+      prepareUnreadDelivery: async (_agentId, msg) => {
+        preparedLaunchIds.push(msg.unreadLaunchId);
+        return { kind: "deliver", text: msg.text, includeWakeFooter: false };
       },
     });
-    sBatch.send = vi.fn(async (input: { id: string }) => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: input.id }));
-    mgrBatch.deliver("bot-batch-launch", { id: "m_cloud_wake", seq: 2, text: "cloud wake", includeWakeFooter: true, unreadLaunchId: "launch-cloud-1" });
-    mgrBatch.deliver("bot-batch-launch", { id: "m_local_clone_wake", seq: 3, text: "local clone wake", includeWakeFooter: true });
+    deliverUnread(mgrBatch, "bot-batch-launch", "m_cloud_wake", 2, "launch-cloud-1", "cloud wake");
+    deliverUnread(mgrBatch, "bot-batch-launch", "m_local_clone_wake", 3, undefined, "local clone wake");
     await Promise.resolve();
-    const prepared = await capturedPrepareBatch!([
+    const prepared = await prepareBatch()([
       { id: "m_cloud_wake", kind: "user", text: "cloud wake" },
       { id: "m_local_clone_wake", kind: "user", text: "local clone wake" },
     ]);
@@ -6862,71 +6362,70 @@ describe("JIT pre-delivery unread preparation", () => {
   });
 
   it("Cecilia P1-2 regression: pre-pull liveness guards skip prepareUnreadDelivery across spawner, batch teardown, and non-batch queued non-unread follow-up", async () => {
-    const neverPrep = () => vi.fn(async () => ({ kind: "deliver" as const, text: "never", includeWakeFooter: false }));
-
-    // 1. manager-session-spawner.ts: stopped before queued cold-spawn prep runs -> 0 prepareUnreadDelivery calls.
     const sSpawn = b1Session([], "codex");
     const spawnStop = vi.spyOn(sSpawn, "stop");
-    const spawnPrep = neverPrep();
+    const spawnPrep = makeDeliverPrep("never");
     const spawnDropped: string[] = [];
     const mgrSpawn = createTestManager({
-      driverFor: () => b1PersistentDriver(), sessionSupportsBatchPreparation: false, sessionFactory: () => sSpawn,
-      prepareUnreadDelivery: spawnPrep, onUnreadDropped: (_id, l) => { if (l) spawnDropped.push(l); },
+      driverFor: () => b1PersistentDriver(),
+      sessionSupportsBatchPreparation: false,
+      sessionFactory: () => sSpawn,
+      prepareUnreadDelivery: spawnPrep,
+      onUnreadDropped: (_id, l) => {
+        if (l) spawnDropped.push(l);
+      },
     });
     mgrSpawn.register("bot-pre-spawn", { launchId: "l_ps1" });
-    mgrSpawn.deliver("bot-pre-spawn", { id: "m_ps1", seq: 1, text: "cold wake", includeWakeFooter: true, unreadLaunchId: "l_ps1" });
+    deliverUnread(mgrSpawn, "bot-pre-spawn", "m_ps1", 1, "l_ps1", "cold wake");
     void mgrSpawn.stopAll();
     await vi.waitFor(() => expect(spawnStop).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 20));
+    await sleep(20);
     expect(spawnPrep).toHaveBeenCalledTimes(0);
     expect(spawnDropped).toContain("l_ps1");
 
-    // 2. manager-session-teardown.ts: prepareDeliveryBatch invoked while shuttingDown -> 0 prepareUnreadDelivery calls.
-    const sBatch = b1Session([], "codex");
-    let capturedPrepareBatch: ((batch: Array<{ id: string; kind: "user"; text: string }>) => Promise<Array<{ id: string; kind: "user"; text: string }>>) | undefined;
-    const batchPrep = neverPrep();
+    const batchPrep = makeDeliverPrep("never");
     const batchDropped: string[] = [];
-    const mgrBatch = createTestManager({
-      driverFor: () => b1PersistentDriver(), sessionSupportsBatchPreparation: true, prepareUnreadDelivery: batchPrep,
-      onUnreadDropped: (_id, l) => { if (l) batchDropped.push(l); },
-      sessionFactory: (hooks) => { capturedPrepareBatch = hooks.prepareDeliveryBatch as typeof capturedPrepareBatch; return sBatch; },
+    const { mgr: mgrBatch, prepareBatch } = await bootBatchPrep({
+      agentId: "bot-pre-batch",
+      launchId: "l_pb_root",
+      sessionId: "s_pb",
+      prepareUnreadDelivery: batchPrep,
+      onUnreadDropped: (_id, l) => {
+        if (l) batchDropped.push(l);
+      },
     });
-    mgrBatch.register("bot-pre-batch", { launchId: "l_pb_root" });
-    mgrBatch.deliver("bot-pre-batch", { id: "m_pb_root", seq: 1, text: "root" });
-    await vi.waitFor(() => expect(capturedPrepareBatch).toBeDefined());
-    await sBatch.fire("runtime_event", { kind: "session_init", sessionId: "s_pb" });
-    sBatch.send = vi.fn(async (input: { id: string }) => ({ status: "queued" as const, reason: "unsafe_boundary" as const, commandId: input.id }));
-    mgrBatch.deliver("bot-pre-batch", { id: "m_pb_unread", seq: 2, text: "unread wake", includeWakeFooter: true, unreadLaunchId: "l_pb_unread" });
-    (mgrBatch as unknown as { shuttingDown: boolean }).shuttingDown = true;
-    expect(await capturedPrepareBatch!([{ id: "m_pb_unread", kind: "user", text: "unread wake" }])).toEqual([]);
+    await vi.waitFor(() => expect(prepareBatch()).toBeDefined());
+    deliverUnread(mgrBatch, "bot-pre-batch", "m_pb_unread", 2, "l_pb_unread", "unread wake");
+    mgrInternal(mgrBatch).shuttingDown = true;
+    expect(await prepareBatch()([{ id: "m_pb_unread", kind: "user", text: "unread wake" }])).toEqual([]);
     expect(batchPrep).toHaveBeenCalledTimes(0);
     expect(batchDropped).toEqual(["l_pb_unread"]);
 
-    // 3. manager-effects.ts: non-unread message queued behind in-flight unread prep delivers cleanly without extra prepareUnreadDelivery.
     const sEff = b1Session([], "codex");
-    let releaseEffPrep!: () => void;
-    const effPrep = vi.fn(() => new Promise<{ kind: "deliver"; text: string; includeWakeFooter: false }>((r) => {
-      releaseEffPrep = () => r({ kind: "deliver", text: "inlined-unread", includeWakeFooter: false });
-    }));
+    const effGate = makeDeferred<{ kind: "deliver"; text: string; includeWakeFooter: false }>();
+    const effPrep = vi.fn(() => effGate.promise);
     const effSent: string[] = [];
-    const mgrEff = createTestManager({
-      driverFor: () => b1PersistentDriver(), sessionSupportsBatchPreparation: false, prepareUnreadDelivery: effPrep,
-      sessionFactory: () => {
-        const origSend = sEff.send.bind(sEff);
-        sEff.send = vi.fn(async (input: { id: string; text: string }) => { effSent.push(input.text); return origSend(input as never); });
-        return sEff;
-      },
+    const origEffSend = sEff.send.bind(sEff);
+    sEff.send = vi.fn(async (input: AgentMessage) => {
+      effSent.push(input.text);
+      return origEffSend(input);
     });
-    mgrEff.register("bot-eff", { launchId: "l_eff" });
-    mgrEff.deliver("bot-eff", { id: "m_eff_0", seq: 1, text: "boot" });
-    await vi.waitFor(() => expect(mgrEff.snapshot().agents["bot-eff"]?.status).toBe("running"));
-    await sEff.fire("runtime_event", { kind: "session_init", sessionId: "s_eff" });
-    await sEff.fire("runtime_event", { kind: "turn_end", sessionId: "s_eff" });
-
-    mgrEff.deliver("bot-eff", { id: "m_eff_1", seq: 2, text: "wake", includeWakeFooter: true, unreadLaunchId: "l_eff_1" });
+    const { mgr: mgrEff } = await bootPersistent({
+      agentId: "bot-eff",
+      launchId: "l_eff",
+      sessionId: "s_eff",
+      session: sEff,
+      init: true,
+      turnEnd: true,
+      deliverMsg: { id: "m_eff_0", seq: 1, text: "boot" },
+      sessionSupportsBatchPreparation: false,
+      prepareUnreadDelivery: effPrep,
+    });
+    expect(mgrEff.snapshot().agents["bot-eff"]?.status).toBe("running");
+    deliverUnread(mgrEff, "bot-eff", "m_eff_1", 2, "l_eff_1", "wake");
     await vi.waitFor(() => expect(effPrep).toHaveBeenCalledTimes(1));
     mgrEff.deliver("bot-eff", { id: "m_eff_2", seq: 3, text: "plain-local-msg", includeWakeFooter: false });
-    releaseEffPrep();
+    effGate.resolve({ kind: "deliver", text: "inlined-unread", includeWakeFooter: false });
     await vi.waitFor(() => expect(effSent).toContain("plain-local-msg"));
     expect(effPrep).toHaveBeenCalledTimes(1);
     await mgrEff.stopAll();
