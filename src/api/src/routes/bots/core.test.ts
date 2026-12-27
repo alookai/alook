@@ -346,6 +346,69 @@ describe("community bots core routes", () => {
     expect(switchBody.application).toBe("next_turn")
   })
 
+  it("validates OpenCode custom provider/model format on PATCH without blocking unrelated edits", async () => {
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: "bot-oc",
+      name: "OpenCodeBot",
+      discriminator: "1234",
+      description: "",
+      image: null,
+      avatarVersion: 0,
+      avatarObjectKey: null,
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      runtime: "opencode",
+      modelName: "anthropic/claude-sonnet-4-5",
+      reasoningEffort: null,
+      runtimeConfigRevision: 1,
+      isActive: true,
+      allowRemoteMachines: true,
+    })
+    q.communityMachine.isBotOnline.mockResolvedValue(true)
+    q.communityBot.getMachineForOwner.mockResolvedValue({
+      id: "mach-1",
+      availableRuntimes: [
+        {
+          id: "opencode",
+          status: "healthy",
+          reasoning: {
+            updateMode: "live_next_turn",
+            models: [{ id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] }],
+          },
+        },
+      ],
+    })
+
+    const bad = await req.human("PATCH", "/api/community/bots/bot-oc", {
+      body: { model: "claude-sonnet-4-5" },
+      env: makeEnv(),
+    })
+    expect(bad.status).toBe(400)
+    await expect(bad.json()).resolves.toMatchObject({
+      error: expect.objectContaining({
+        message: expect.stringContaining("provider/model"),
+      }),
+    })
+
+    q.communityBot.updateBot.mockResolvedValueOnce({
+      id: "bot-oc",
+      name: "RenamedBot",
+      discriminator: "1234",
+      description: "",
+      image: null,
+      avatarVersion: 0,
+      previousAvatarObjectKey: null,
+      previousImage: null,
+    })
+    q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Owner", discriminator: "0001" })
+    q.communityUserProfile.getProfile.mockResolvedValueOnce(null)
+    const renamed = await req.human("PATCH", "/api/community/bots/bot-oc", {
+      body: { name: "RenamedBot" },
+      env: makeEnv(),
+    })
+    expect(renamed.status).toBe(200)
+  })
+
   it("handles DELETE /bots/:id fail-closed 500 without ctx and bounded fanout + 204 with ctx", async () => {
     q.communityBot.getBotOwnedBy.mockResolvedValue({
       id: "bot-1",

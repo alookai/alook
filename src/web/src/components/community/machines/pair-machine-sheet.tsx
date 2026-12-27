@@ -7,8 +7,18 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
-import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Copy, Loader2, Monitor, RefreshCw, Share, TerminalIcon } from "@/components/icons/lucide";
 import { isDesktop, isTauri } from "@alook/shared"
+import { useDownloadEnvironment } from "@/hooks/use-download-environment"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useIsMobile } from "@/hooks/use-mobile"
+import { useTransientState } from "@/hooks/use-transient-state"
+import {
+  canNativeShareDesktopLink,
+  DESKTOP_DOWNLOAD_SHARE_URL,
+  isMobileMachinePairingContext,
+  shareOrCopyDesktopDownloadLink,
+} from "@/lib/community/machines/mobile-pairing"
 import {
   DESKTOP_CONNECT_TIMEOUT_MS,
   useDesktopMachinePair,
@@ -107,7 +117,19 @@ export function PairMachineSheet({
   const origin = useCommunityMutationOrigin()
   const openKey = mode.kind === "reconnect" ? `reconnect:${mode.machineId}` : "pair"
   const source = useCommunityViewSource(`machine-pair:${openKey}`, open)
+  const hydratedClient = useHydratedClient()
+  const isMobileViewport = useIsMobile()
+  const downloadEnvironment = useDownloadEnvironment(undefined, open)
   const desktopNative = isTauri() && isDesktop()
+  const isMobilePairGate = !isReconnect && isMobileMachinePairingContext({
+    hydrated: hydratedClient,
+    isMobileViewport,
+    downloadPlatform: downloadEnvironment.platform,
+  })
+  const [mobileComputerOpen, setMobileComputerOpen] = useState(false)
+  const [shareFeedback, setShareFeedback] = useTransientState<"shared" | "copied">(2500, open)
+  const canShareDesktopLink = hydratedClient && canNativeShareDesktopLink()
+  const shouldGenerateToken = open && hydratedClient && (!isMobilePairGate || mobileComputerOpen)
   const generation = useMutation({
     gcTime: 0,
     mutationKey: ["community", "machine-pair", openKey],
@@ -150,14 +172,17 @@ export function PairMachineSheet({
   }, [mutateGeneration, source, origin, setPendingTokenId, onLimitReached])
   const generatedForKey = useCreateAtom<{ key: string; signal: AbortSignal } | null>(null)
   useEffect(() => {
-    if (!open) { generatedForKey.set(null); return }
+    if (!shouldGenerateToken) {
+      generatedForKey.set(null)
+      return
+    }
     const previous = generatedForKey.get()
     if (previous?.key === openKey && previous.signal === source.signal) return
     if (!source.tryCapture()) return
     generatedForKey.set({ key: openKey, signal: source.signal })
     setPendingTokenId(null)
     void generate()
-  }, [open, openKey, setPendingTokenId, source, generatedForKey, generate])
+  }, [shouldGenerateToken, openKey, setPendingTokenId, source, generatedForKey, generate])
   const {
     runtimeCapability,
     checkingRuntime,
@@ -209,6 +234,22 @@ export function PairMachineSheet({
     }
   }
 
+  const handleShareDesktopLink = async () => {
+    const assert = source.tryCapture()
+    if (!assert) return
+    const outcome = await shareOrCopyDesktopDownloadLink()
+    try { assert() } catch { return }
+    if (outcome === "shared") {
+      setShareFeedback("shared")
+      toast.success("Desktop link shared")
+    } else if (outcome === "copied") {
+      setShareFeedback("copied")
+      toast.success("Desktop link copied")
+    } else if (outcome === "failed") {
+      toast.error("Couldn't copy link")
+    }
+  }
+
   return (
     <CommunitySheet
       open={open}
@@ -216,13 +257,16 @@ export function PairMachineSheet({
         if (!nextOpen) {
           setTabOverride(null)
           setPromptCopied(false)
+          setMobileComputerOpen(false)
         }
         onOpenChange(nextOpen)
       }}
       title={isReconnect ? `Reconnect ${mode.hostname || "machine"}` : "Connect a machine"}
       description={isReconnect
         ? "Safely reconnect Alook on this machine."
-        : "Link the computer where your bots run."}
+        : isMobilePairGate && !mobileComputerOpen
+          ? "Bots run on your computer. Chat with them here anytime."
+          : "Link the computer where your bots run."}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" onClick={requestClose}>
@@ -230,13 +274,101 @@ export function PairMachineSheet({
         </Button>
       )}
     >
-      <Tabs
-        value={activeTab}
-        onValueChange={(value) => {
-          if (value === "agent" || value === "manual") setTabOverride(value)
-        }}
-        className="flex flex-col gap-6"
-      >
+      {isMobilePairGate && !mobileComputerOpen ? (
+        <div data-testid={tid.machinePairMobileGuide} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4 rounded-xl border border-border/70 bg-muted/25 p-4">
+            <div className="flex items-start gap-3">
+              <span
+                aria-hidden="true"
+                className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/60 bg-background text-foreground"
+              >
+                <Monitor className="size-4" />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <h3 className="text-sm font-medium leading-snug text-foreground">
+                  Set up Alook on your computer
+                </h3>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Install Alook Desktop on macOS, Windows, or Linux to run local coding agents. Your phone stays synced for chatting and remote control.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background px-3 py-2 font-mono text-xs text-muted-foreground">
+              <span className="truncate">{DESKTOP_DOWNLOAD_SHARE_URL.replace(/^https?:\/\//, "")}</span>
+              <span className="shrink-0 text-xs text-muted-foreground/80">macOS · Win · Linux</span>
+            </div>
+            <Button
+              type="button"
+              data-testid={tid.machineMobileShareLink}
+              className="h-11 w-full sm:h-9"
+              onClick={() => { void handleShareDesktopLink() }}
+            >
+              {shareFeedback ? (
+                <Check aria-hidden="true" className="size-4" />
+              ) : canShareDesktopLink ? (
+                <Share aria-hidden="true" className="size-4" />
+              ) : (
+                <Copy aria-hidden="true" className="size-4" />
+              )}
+              <span>
+                {shareFeedback === "shared"
+                  ? "Link shared"
+                  : shareFeedback === "copied"
+                    ? "Link copied"
+                    : canShareDesktopLink
+                      ? "Send link to computer"
+                      : "Copy desktop link"}
+              </span>
+            </Button>
+            {shareFeedback ? (
+              <p role="status" className="text-center text-xs text-muted-foreground">
+                Open the link on your computer to finish setup.
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-border/60 pt-4">
+            <p className="text-xs text-muted-foreground">
+              Already at your desk with a terminal or AI agent open?
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              data-testid={tid.machinePairMobileExpand}
+              className="h-11 w-full justify-between px-3 sm:h-9"
+              onClick={() => setMobileComputerOpen(true)}
+            >
+              <span className="inline-flex items-center gap-2">
+                <TerminalIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                <span>I have a computer nearby</span>
+              </span>
+              <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {isMobilePairGate ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Run this on your computer to connect it.</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => setMobileComputerOpen(false)}
+              >
+                Desktop link
+              </Button>
+            </div>
+          ) : null}
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => {
+              if (value === "agent" || value === "manual") setTabOverride(value)
+            }}
+            className="flex flex-col gap-6"
+          >
         <TabsList aria-label="Machine connection method" className="w-fit">
           <TabsTrigger value="agent">With AI agent</TabsTrigger>
           <TabsTrigger value="manual">Manual setup</TabsTrigger>
@@ -325,6 +457,8 @@ export function PairMachineSheet({
           />
         </TabsContent>
       </Tabs>
+        </>
+      )}
     </CommunitySheet>
   )
 }

@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   resolveModelConfig,
   requiresExplicitModel,
+  isValidOpenCodeModelFormat,
+  OPENCODE_MODEL_FORMAT_ERROR,
+  validateRuntimeModelFormat,
   formatModelLabel,
   isObservedModelMatchingSelection,
   modelSelectState,
@@ -97,4 +100,41 @@ it.each(["opencode", "pi-durable", "cursor-sdk"])("%s requires a selected model"
 });
 it.each(["codex", "claude", "cursor", "pi", "qoder", "copilot", "unknown"])("%s preserves runtime defaults", (runtime) => {
   expect(requiresExplicitModel(runtime)).toBe(false);
+});
+
+describe("OpenCode provider/model validation", () => {
+  it.each([
+    "anthropic/claude-sonnet-4-5",
+    "openai/gpt-5",
+    "openrouter/anthropic/claude-sonnet-4-5",
+    "opencode/space-bunny-free#high",
+  ])("accepts valid provider/model id %s", (model) => {
+    expect(isValidOpenCodeModelFormat(model)).toBe(true);
+    expect(validateRuntimeModelFormat("opencode", model)).toBeUndefined();
+  });
+
+  it.each([
+    "claude-sonnet-4-5",
+    "/claude-sonnet-4-5",
+    "anthropic/",
+    "provider//",
+    "provider//model",
+    "anthropic / claude-sonnet-4-5",
+    "anthropic/claude sonnet",
+    "",
+    "   ",
+  ])("rejects malformed OpenCode model id %j", (model) => {
+    expect(isValidOpenCodeModelFormat(model)).toBe(false);
+    if (model.trim().length > 0) {
+      expect(validateRuntimeModelFormat("opencode", model)).toBe(OPENCODE_MODEL_FORMAT_ERROR);
+    } else {
+      expect(validateRuntimeModelFormat("opencode", model)).toBeUndefined();
+    }
+  });
+
+  it("exempts catalog-selected models and ignores non-opencode runtimes", () => {
+    expect(validateRuntimeModelFormat("opencode", "legacy-catalog-id", ["legacy-catalog-id"])).toBeUndefined();
+    expect(validateRuntimeModelFormat("claude", "claude-sonnet-4-6")).toBeUndefined();
+    expect(validateRuntimeModelFormat("pi-durable", "gpt-5")).toBeUndefined();
+  });
 });

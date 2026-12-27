@@ -397,7 +397,15 @@ describe("DesktopOnboardingPrompt", () => {
     rerender()
 
     expectDialogKind("no-agents")
-    expect(screen.getByText("No AI agent installed yet")).toBeVisible()
+    expect(screen.getByText("Install an AI agent")).toBeVisible()
+    expect(screen.queryByText(/Gemini/i)).toBeNull()
+    expect(screen.getByTestId(tid.desktopOnboardingInstallCard("claude"))).toBeVisible()
+    expect(screen.getByTestId(tid.desktopOnboardingInstallCard("codex"))).toBeVisible()
+    expect(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode"))).toBeVisible()
+    expect(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor"))).toBeVisible()
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingTroubleshoot))
+    expect(screen.getByText(/restart Alook/i)).toBeVisible()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
     expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)
@@ -405,6 +413,60 @@ describe("DesktopOnboardingPrompt", () => {
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
     expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
+  })
+
+  it("renders OS-aware install commands for macOS and Windows with copy confirmation and advances to pick-agent on Refresh", async () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      clipboard: { writeText },
+    })
+    try {
+      const macView = render(
+        <DesktopOnboardingDialog
+          open
+          platform="macos"
+          state={{ kind: "no-agents" }}
+          onRefresh={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      )
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("claude"))).toHaveTextContent("curl -fsSL https://claude.ai/install.sh | bash")
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode"))).toHaveTextContent("curl -fsSL https://opencode.ai/install | bash")
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor"))).toHaveTextContent("curl https://cursor.com/install -fsS | bash")
+
+      const copyBtn = screen.getByTestId(tid.desktopOnboardingInstallCopy("claude"))
+      fireEvent.click(copyBtn)
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("curl -fsSL https://claude.ai/install.sh | bash"))
+      expect(copyBtn).toHaveTextContent("Copied")
+
+      macView.rerender(
+        <DesktopOnboardingDialog
+          open
+          platform="windows"
+          state={{ kind: "no-agents" }}
+          onRefresh={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      )
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("claude"))).toHaveTextContent("irm https://claude.ai/install.ps1 | iex")
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("codex"))).toHaveTextContent("npm install -g @openai/codex")
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode"))).toHaveTextContent("npm install -g opencode-ai")
+      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor"))).toHaveTextContent("irm 'https://cursor.com/install?win32=true' | iex")
+
+      macView.rerender(
+        <DesktopOnboardingDialog
+          open
+          platform="windows"
+          state={{ kind: "pick-agent", agents: [{ id: "claude", label: "Claude Code" }] }}
+          onRefresh={vi.fn()}
+          onSkip={vi.fn()}
+        />,
+      )
+      expect(screen.getByText("Pick an agent")).toBeVisible()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("renders calm error fallback on runtime unavailable, launch error, and timeout with Try again and Skip for now", () => {

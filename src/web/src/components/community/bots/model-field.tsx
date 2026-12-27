@@ -9,6 +9,7 @@ import {
   MODEL_SELECT_DEFAULT,
   MODEL_SELECT_CUSTOM,
   requiresExplicitModel,
+  validateRuntimeModelFormat,
 } from "@alook/shared"
 import type { CommunityMachineRuntime } from "@alook/shared"
 import { Label } from "@/components/ui/label"
@@ -85,6 +86,15 @@ export function ModelField({
   }, [seed, runtime, value, localChange, setCustomName, setFilterQuery, setSelectValue])
 
   const isCustom = selectValue === MODEL_SELECT_CUSTOM
+  const isOpenCode = runtime?.id === "opencode"
+  const liveFormatError = isCustom ? validateRuntimeModelFormat(runtime?.id, customName, modelIds) : undefined
+  const effectiveError = error ?? liveFormatError
+  const helperCopy = isOpenCode
+    ? isCustom
+      ? "Use provider/model format (e.g. anthropic/claude-sonnet-4-5 or openai/gpt-5)."
+      : "Choose a model or enter provider/model (e.g. anthropic/claude-sonnet-4-5)."
+    : "Choose a model before saving."
+  const showHint = Boolean(effectiveError || required || (isOpenCode && isCustom))
   const defaultLabel = runtime ? `Default (${runtimeLabel(runtime.id)}'s own default)` : "Default"
   const placeholder = required ? "Select a model" : defaultLabel
   const normalizedFilter = filterQuery.trim().toLowerCase()
@@ -140,8 +150,8 @@ export function ModelField({
           data-testid={tid.botModelSelect}
           aria-label="Model"
           aria-required={required}
-          aria-describedby={required || error ? hintId : undefined}
-          aria-invalid={Boolean(error)}
+          aria-describedby={showHint ? hintId : undefined}
+          aria-invalid={Boolean(effectiveError)}
           aria-busy={discovery?.isPending || undefined}
           className="w-full data-[size=default]:h-11 sm:data-[size=default]:h-8"
         >
@@ -245,11 +255,11 @@ export function ModelField({
           data-testid="bot-model-custom-input"
           aria-label="Custom model"
           aria-required={required}
-          aria-describedby={required || error ? hintId : undefined}
-          aria-invalid={Boolean(error)}
+          aria-describedby={showHint ? hintId : undefined}
+          aria-invalid={Boolean(effectiveError)}
           value={customName}
           disabled={disabled}
-          placeholder="e.g. provider/model-id"
+          placeholder={isOpenCode ? "e.g. anthropic/claude-sonnet-4-5" : "e.g. provider/model-id"}
           onChange={(e) => {
             setCustomName(e.target.value)
             const nextModel = modelNameFromSelect(MODEL_SELECT_CUSTOM, e.target.value)
@@ -259,7 +269,11 @@ export function ModelField({
           className="h-11 font-mono sm:h-8"
         />
       )}
-      {(required || error) && <p id={hintId} role={error ? "alert" : undefined} className={error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>{error ?? "Choose a model before saving."}</p>}
+      {showHint ? (
+        <p id={hintId} role={effectiveError ? "alert" : undefined} className={effectiveError ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+          {effectiveError ?? helperCopy}
+        </p>
+      ) : null}
     </div>
   )
 }

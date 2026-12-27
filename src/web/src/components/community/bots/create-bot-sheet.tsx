@@ -14,6 +14,7 @@ import { toastApiError } from "@/lib/api/client"
 import {
   isPresenceOnline,
   requiresExplicitModel,
+  validateRuntimeModelFormat,
   type ReasoningEffort,
 } from "@alook/shared"
 
@@ -95,6 +96,11 @@ export function CreateBotSheet({
 
   const selectedMachine = machines.find((m) => m.id === machineId)
   const runtimeOptions = useMemo(() => normalizeRuntimes(selectedMachine), [selectedMachine])
+  const selectedCatalogModelIds = useMemo(
+    () => runtimeOptions.find((item) => item.id === runtime)?.reasoning?.models.map((item) => item.id),
+    [runtimeOptions, runtime],
+  )
+  const liveModelFormatError = validateRuntimeModelFormat(runtime, model, selectedCatalogModelIds)
   // Randomize name + avatar on client mount (not during SSR — Math.random would
   // hydration-mismatch). Fires once per sheet open.
   const initialization = useMemo(() => ({ scope: [source.signal], store: createStore(false) }), [source.signal]).store
@@ -205,7 +211,13 @@ export function CreateBotSheet({
     if (["create-command", "avatar-command"].some((kind) => client.isMutating({ mutationKey: [...communityKeys.bots(), kind], exact: true, predicate: (mutation) => (mutation.state.variables as { input?: { assertActive?: { signal: AbortSignal } } }).input?.assertActive?.signal === source.signal }) > 0)) return
     const assert = source.capture()
     assert()
-    const nextErrors = validateBotCreateFields({ name, machineId, runtime, model })
+    const nextErrors = validateBotCreateFields({
+      name,
+      machineId,
+      runtime,
+      model,
+      catalogModelIds: selectedCatalogModelIds,
+    })
     setFieldErrors(nextErrors)
     if (hasBotCreateFieldErrors(nextErrors)) return
 
@@ -287,7 +299,14 @@ export function CreateBotSheet({
           <Button variant="outline" onClick={requestClose}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={isSubmitting || (requiresExplicitModel(runtime) && !model?.trim())}>
+          <Button
+            onClick={submit}
+            disabled={
+              isSubmitting
+              || (requiresExplicitModel(runtime) && !model?.trim())
+              || Boolean(liveModelFormatError)
+            }
+          >
             {create.isPending ? "Creating…" : "Create bot"}
           </Button>
         </>
@@ -339,7 +358,7 @@ export function CreateBotSheet({
                 onReasoningEffortChange={setReasoningEffort}
                 radioName="bot-runtime"
                 runtimeError={fieldErrors.runtime}
-                modelError={fieldErrors.model}
+                modelError={fieldErrors.model ?? liveModelFormatError}
                 disableUnhealthyOptions
                 onOpenMachines={handleOpenMachines}
               />

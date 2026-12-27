@@ -66,37 +66,53 @@ export function doNameFromHash(hash: string): string {
 // Token helpers
 // ---------------------------------------------------------------------------
 
+const COMMUNITY_MACHINE_PAIR_TOKEN_MIN_REUSE_MS = 5 * 60_000;
+
 /**
- * Mint a fresh pending pairing token for a user (first pair) or bind it to
- * an existing machine (reconnect). Any prior pending token for the same user
- * is revoked first — the sheet auto-mints on open, and the user's latest
- * click is authoritative. `cmk_` credentials are unaffected; only the
- * ephemeral `cmt_` row is replaced.
+ * Reuse an unexpired pending pairing token for the same user and mode when it
+ * has at least 5 minutes left (without extending its TTL), or revoke any prior
+ * pending token and mint a fresh one. `cmk_` credentials are unaffected and
+ * only the ephemeral `cmt_` row is reused or replaced.
  *
- * `machineId` — when set, /activate will treat this as a reconnect and reuse
- * the existing machine row. When null, /activate creates a fresh row.
+ * `machineId` — when set, /activate treats this as a reconnect and reuses the
+ * existing machine row. When null, /activate creates a fresh row.
  */
 export async function createPairingToken(
   db: Database,
   userId: string,
-  opts: { machineId?: string | null } = {}
+  opts: { machineId?: string | null; forceNew?: boolean } = {}
 ): Promise<{ tokenId: string; expiresAt: string }> {
-  if (!opts.machineId) await assertMachineCapacity(db, userId, "owned");
+  const targetMachineId = opts.machineId ?? null;
+  if (!targetMachineId) await assertMachineCapacity(db, userId, "owned");
+  if (!opts.forceNew) {
+    const existing = await db
+      .select({
+        id: communityMachineToken.id,
+        machineId: communityMachineToken.machineId,
+        expiresAt: communityMachineToken.expiresAt,
+      })
+      .from(communityMachineToken)
+      .where(and(eq(communityMachineToken.userId, userId), eq(communityMachineToken.status, "pending")))
+      .limit(1);
+    const pending = existing[0];
+    if (
+      pending
+      && (pending.machineId ?? null) === targetMachineId
+      && pending.expiresAt > new Date(Date.now() + COMMUNITY_MACHINE_PAIR_TOKEN_MIN_REUSE_MS).toISOString()
+    ) {
+      return { tokenId: pending.id, expiresAt: pending.expiresAt };
+    }
+  }
   await db
     .update(communityMachineToken)
     .set({ status: "revoked" })
-    .where(
-      and(
-        eq(communityMachineToken.userId, userId),
-        eq(communityMachineToken.status, "pending")
-      )
-    );
+    .where(and(eq(communityMachineToken.userId, userId), eq(communityMachineToken.status, "pending")));
   const expiresAt = new Date(Date.now() + COMMUNITY_MACHINE_PAIR_TOKEN_TTL_MS).toISOString();
   const rows = await db
     .insert(communityMachineToken)
     .values({
       userId,
-      machineId: opts.machineId ?? null,
+      machineId: targetMachineId,
       status: "pending",
       expiresAt,
     })

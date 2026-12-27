@@ -146,15 +146,28 @@ const modelFieldRenders: Array<{ runtime: { id: string; reasoning?: unknown } | 
 vi.mock("./model-field", () => {
   const React = require("react")
   return {
-    ModelField: ({ runtime, onChange }: {
+    ModelField: ({ runtime, onChange, error }: {
       runtime: { id: string; reasoning?: RuntimeReasoningCatalog } | null
       onChange: (v: string | null) => void
+      error?: string
     }) => {
       modelFieldRenders.push({ runtime })
-      return React.createElement("button", {
-        "data-testid": "set-model",
-        onClick: () => onChange(runtime?.reasoning?.defaultModelId ?? "claude-sonnet-4-6"),
-      })
+      return React.createElement(
+        "div",
+        {},
+        React.createElement("button", {
+          "data-testid": "set-model",
+          onClick: () => onChange(
+            runtime?.reasoning?.defaultModelId
+            ?? (runtime?.id === "opencode" ? "anthropic/claude-sonnet-4-6" : "claude-sonnet-4-6"),
+          ),
+        }),
+        React.createElement("button", {
+          "data-testid": "set-invalid-model",
+          onClick: () => onChange("claude-sonnet-4-6"),
+        }),
+        error ? React.createElement("p", { role: "alert", "data-testid": "mock-model-error" }, error) : null,
+      )
     },
   }
 })
@@ -277,7 +290,20 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
     expect(saveButton(renderer)).toBeEnabled()
     act(() => { fireEvent.click(saveButton(renderer)) })
     await flush()
-    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({ model: "claude-sonnet-4-6" }))
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      model: runtime === "opencode" ? "anthropic/claude-sonnet-4-6" : "claude-sonnet-4-6",
+    }))
+  })
+
+  it("blocks malformed OpenCode custom model format with inline error and re-enables Save on valid provider/model", () => {
+    const renderer = renderSheet({ ...BOT, runtime: "opencode", modelName: "anthropic/claude-sonnet-4-5" })
+    fireEvent.click(renderer.getByTestId("set-invalid-model"))
+    expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/provider\/model/i)
+    expect(saveButton(renderer)).toBeDisabled()
+
+    fireEvent.click(renderer.getByTestId("set-model"))
+    expect(renderer.queryByTestId("mock-model-error")).toBeNull()
+    expect(saveButton(renderer)).toBeEnabled()
   })
 
   it.each(["opencode", "pi-durable", "cursor-sdk"])("requires a fresh model before switching into %s and restores Default on switching back", (runtime) => {

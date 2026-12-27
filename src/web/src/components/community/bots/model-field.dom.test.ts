@@ -366,4 +366,31 @@ describe("ModelField", () => {
     act(() => selectCalls.at(-1)!.onValueChange("__default__"))
     expect(onChange).toHaveBeenLastCalledWith(null)
   })
+
+  it("shows OpenCode provider/model hint, flags malformed custom values inline, and clears on valid provider/model", () => {
+    const onChange = vi.fn()
+    const renderer = render({
+      runtime: runtime("opencode", ["anthropic/claude-sonnet-4-5"]),
+      value: null,
+      onChange,
+    })
+    expect(renderer.getByText(/provider\/model/i)).toBeInTheDocument()
+
+    act(() => selectCalls.at(-1)!.onValueChange("__custom__"))
+    const input = renderer.getByTestId("bot-model-custom-input")
+    expect(input).toHaveAttribute("placeholder", "e.g. anthropic/claude-sonnet-4-5")
+    expect(renderer.queryByRole("alert")).toBeNull()
+
+    fireEvent.change(input, { target: { value: "claude-sonnet-4-5" } })
+    expect(renderer.getByRole("alert")).toHaveTextContent(/provider\/model/i)
+    expect(input).toHaveAttribute("aria-invalid", "true")
+
+    fireEvent.change(input, { target: { value: "provider//" } })
+    expect(renderer.getByRole("alert")).toHaveTextContent(/provider\/model/i)
+
+    fireEvent.change(input, { target: { value: "openai/gpt-5" } })
+    expect(renderer.queryByRole("alert")).toBeNull()
+    expect(input).toHaveAttribute("aria-invalid", "false")
+    expect(onChange).toHaveBeenLastCalledWith("openai/gpt-5")
+  })
 })

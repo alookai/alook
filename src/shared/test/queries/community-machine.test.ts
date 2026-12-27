@@ -158,7 +158,60 @@ describe("machine queries on migrated SQLite", () => {
     await q.revokeToken(db, "pair");
     const [revoked] = await db.select().from(communityMachineToken).where(eq(communityMachineToken.id, "pair"));
     expect(revoked).toMatchObject({ status: "revoked" });
+  });
 
+  it("reuses unexpired pending pairing tokens for the same mode without extending TTL and rotates on mode change, near expiry, claim, or capacity error", async () => {
+    const { db } = database;
+    const ownerId = "owner-reuse";
+    await db.insert(user).values({ id: ownerId, name: "ReuseOwner", email: "reuse@example.test" }).run();
+    await db.insert(communityMachine).values([
+      { id: "m-reuse-1", userId: ownerId, hostname: "box-1", status: "online" },
+      { id: "m-reuse-2", userId: ownerId, hostname: "box-2", status: "online" },
+    ]).run();
+
+    // First pair mints a pending token.
+    const pair1 = await q.createPairingToken(db, ownerId);
+    // Reopening pair reuses the exact same token & expiresAt without revoking.
+    const pair2 = await q.createPairingToken(db, ownerId);
+    expect(pair2).toEqual(pair1);
+
+    // Switching mode from pair -> reconnect:m-reuse-1 revokes pair1 and mints a machine-bound token.
+    const rec1 = await q.createReconnectPairingToken(db, ownerId, "m-reuse-1");
+    expect(rec1.tokenId).not.toBe(pair1.tokenId);
+    const [pair1Row] = await db.select().from(communityMachineToken).where(eq(communityMachineToken.id, pair1.tokenId));
+    expect(pair1Row?.status).toBe("revoked");
+
+    // Reopening reconnect for the same machine reuses rec1.
+    const rec1Again = await q.createReconnectPairingToken(db, ownerId, "m-reuse-1");
+    expect(rec1Again).toEqual(rec1);
+
+    // Switching to a different machine rotates.
+    const rec2 = await q.createReconnectPairingToken(db, ownerId, "m-reuse-2");
+    expect(rec2.tokenId).not.toBe(rec1.tokenId);
+
+    // Back to pair rotates and forceNew forces rotation.
+    const pair3 = await q.createPairingToken(db, ownerId);
+    expect(pair3.tokenId).not.toBe(rec2.tokenId);
+    const pairForced = await q.createPairingToken(db, ownerId, { forceNew: true });
+    expect(pairForced.tokenId).not.toBe(pair3.tokenId);
+
+    // Near-expiry (< 5m remaining) rotates instead of reusing.
+    const nearExpiry = new Date(Date.now() + 2 * 60_000).toISOString();
+    await db.update(communityMachineToken)
+      .set({ expiresAt: nearExpiry })
+      .where(eq(communityMachineToken.id, pairForced.tokenId))
+      .run();
+    const pairRotated = await q.createPairingToken(db, ownerId);
+    expect(pairRotated.tokenId).not.toBe(pairForced.tokenId);
+
+    // Claimed token (status = active) is not reused.
+    await q.claimPairingToken(db, pairRotated.tokenId);
+    const pairAfterClaim = await q.createPairingToken(db, ownerId);
+    expect(pairAfterClaim.tokenId).not.toBe(pairRotated.tokenId);
+  });
+
+  it("persists quota scope, active presence and owner-only machine removal", async () => {
+    const { db } = database;
     const observedAt = "2026-09-07T06:00:00Z";
     const dailyHistory = [{
       day: "2026-09-07",
@@ -581,18 +634,42 @@ describe("reconcileBotActivityFromRunningAgents", () => {
 });
 
 describe("createPairingToken", () => {
-  function makeChain(insertRows: Array<{ id: string; expiresAt: string }>) {
+  function makeChain(
+    insertRows: Array<{ id: string; expiresAt: string }>,
+    existingPending: Array<{ id: string; machineId: string | null; expiresAt: string }> = [],
+  ) {
     const chain: any = {};
+    chain.select = vi.fn(() => chain);
+    chain.from = vi.fn(() => chain);
+    chain.limit = vi.fn(() => Promise.resolve(existingPending));
     // update().set().where() — awaited directly, returns nothing meaningful
     chain.update = vi.fn(() => chain);
     chain.set = vi.fn(() => chain);
-    chain.where = vi.fn(() => Promise.resolve());
+    let selectPhase = false;
+    chain.select = vi.fn(() => {
+      selectPhase = true;
+      return chain;
+    });
+    chain.update = vi.fn(() => {
+      selectPhase = false;
+      return chain;
+    });
+    chain.where = vi.fn(() => (selectPhase ? chain : Promise.resolve()));
     // insert().values().returning()
     chain.insert = vi.fn(() => chain);
     chain.values = vi.fn(() => chain);
     chain.returning = vi.fn(() => Promise.resolve(insertRows));
     return chain;
   }
+
+  it("reuses an unexpired pending token for the same mode without revoking or inserting", async () => {
+    const future = new Date(Date.now() + 10 * 60_000).toISOString();
+    const chain = makeChain([{ id: "cmt_new", expiresAt: "future" }], [{ id: "cmt_existing", machineId: null, expiresAt: future }]);
+    const r = await q.createPairingToken(chain, "u_1");
+    expect(r).toEqual({ tokenId: "cmt_existing", expiresAt: future });
+    expect(chain.update).not.toHaveBeenCalled();
+    expect(chain.insert).not.toHaveBeenCalled();
+  });
 
   it("revokes any existing pending token for the user before insert", async () => {
     const chain = makeChain([{ id: "cmt_new", expiresAt: "future" }]);
@@ -636,15 +713,22 @@ describe("createReconnectPairingToken", () => {
 
   it("mints a machine-bound token on success", async () => {
     const chain = makeDbChain({
-      limitRows: [{ id: "cm_x" }],
       returningRows: [{ id: "cmt_new", expiresAt: "future" }],
     });
-    // select().from().where().limit() → owned row; update().set().where() → pre-revoke
-    let whereCallCount = 0;
-    chain.where = vi.fn(() => {
-      whereCallCount += 1;
-      // 2nd where() is the pre-revoke tail; resolves to nothing
-      return whereCallCount >= 2 ? Promise.resolve() : chain;
+    let selectPhase = false;
+    let limitCalls = 0;
+    chain.select = vi.fn(() => {
+      selectPhase = true;
+      return chain;
+    });
+    chain.update = vi.fn(() => {
+      selectPhase = false;
+      return chain;
+    });
+    chain.where = vi.fn(() => (selectPhase ? chain : Promise.resolve()));
+    chain.limit = vi.fn(() => {
+      limitCalls += 1;
+      return Promise.resolve(limitCalls === 1 ? [{ id: "cm_x", status: "online" }] : []);
     });
     const r = await q.createReconnectPairingToken(chain, "u_1", "cm_x");
     expect(r).toEqual({ tokenId: "cmt_new", expiresAt: "future" });

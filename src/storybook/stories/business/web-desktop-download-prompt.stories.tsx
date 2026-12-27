@@ -1,9 +1,12 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { http } from "msw"
+import { communityJson } from "../../preview/community-response"
 import {
   WebDesktopDownloadDialog,
   WebMobileWelcomeDialog,
 } from "../../../web/src/components/community/shell/web-desktop-download-dialog"
+import { PairMachineSheet } from "../../../web/src/components/community/machines/pair-machine-sheet"
 import { Button } from "../../../web/src/components/ui/button"
 import type { DownloadEnvironment, DownloadInstaller } from "../../../web/src/lib/download-platforms"
 import {
@@ -108,6 +111,28 @@ function MobileWebMachinesEmptySurface() {
   return <EmptyAccountMachinesSurface user={STORY_USER} />
 }
 
+function MobilePairSheetPreview({ themeMode = "light" }: { themeMode?: "light" | "dark" }) {
+  const [tokenId, setTokenId] = useState<string | null>("cmt_preview_pair_demo_123")
+  return (
+    <EmptyAccountOnboardingShell
+      user={STORY_USER}
+      scopeId={`storybook-mobile-pair-sheet-${themeMode}`}
+      themeMode={themeMode}
+      breakpoint="mobile"
+      overlays={(
+        <PairMachineSheet
+          open
+          onOpenChange={() => {}}
+          pendingTokenId={tokenId}
+          setPendingTokenId={setTokenId}
+          connectedHostname={null}
+          daemonVersion="0.1.125"
+        />
+      )}
+    />
+  )
+}
+
 const meta = {
   title: "Web/Business/Web Desktop Download Prompt",
   component: NewAccountShell,
@@ -162,6 +187,26 @@ export const WebMachinesEmptyMobile: Story = {
 export const WebMobileWelcome: Story = {
   render: (_args, context) => (
     <MobileWebWelcomeSurface
+      themeMode={context.globals.theme === "dark" ? "dark" : "light"}
+    />
+  ),
+}
+
+export const MobilePairSheet: Story = {
+  parameters: {
+    msw: {
+      handlers: [
+        http.post("*/api/community/machines/pair", () =>
+          communityJson({
+            tokenId: "cmt_preview_pair_demo_123",
+            expiresAt: "2099-01-01T00:00:00.000Z",
+          }),
+        ),
+      ],
+    },
+  },
+  render: (_args, context) => (
+    <MobilePairSheetPreview
       themeMode={context.globals.theme === "dark" ? "dark" : "light"}
     />
   ),

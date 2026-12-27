@@ -5,8 +5,32 @@ const KNOWN_REASONING_EFFORT_SET: ReadonlySet<string> = new Set(KNOWN_REASONING_
 
 export const BOT_MODEL_NAME_MAX_LENGTH = 100;
 
+export const OPENCODE_MODEL_FORMAT_ERROR =
+  "Use provider/model format (e.g. anthropic/claude-sonnet-4-5)";
+
 export function requiresExplicitModel(runtime: string | null | undefined): boolean {
   return runtime === "opencode" || runtime === "pi-durable" || runtime === "cursor-sdk";
+}
+
+export function isValidOpenCodeModelFormat(model: string): boolean {
+  const trimmed = model.trim();
+  if (trimmed.length === 0 || /\s/.test(trimmed)) return false;
+  const slash = trimmed.indexOf("/");
+  if (slash < 1 || slash === trimmed.length - 1) return false;
+  const modelId = trimmed.slice(slash + 1);
+  return modelId.length > 0 && !modelId.startsWith("/");
+}
+
+export function validateRuntimeModelFormat(
+  runtime: string | null | undefined,
+  model: string | null | undefined,
+  catalogModelIds?: readonly string[],
+): string | undefined {
+  if (runtime !== "opencode") return undefined;
+  const trimmed = (model ?? "").trim();
+  if (trimmed.length === 0) return undefined;
+  if (catalogModelIds?.includes(trimmed)) return undefined;
+  return isValidOpenCodeModelFormat(trimmed) ? undefined : OPENCODE_MODEL_FORMAT_ERROR;
 }
 
 export const MODEL_SELECT_DEFAULT = "__default__";

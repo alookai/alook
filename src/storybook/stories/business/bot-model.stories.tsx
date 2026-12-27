@@ -1,10 +1,17 @@
+import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { http } from "msw"
 import { fn } from "storybook/test"
 import { BotCardView } from "@/components/community/bots/bot-card-view"
+import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
 import { HOME_TAB_COLUMN_CLASS } from "@/components/community/home-tab-layout"
 import { MoreVertical } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { communityKeys } from "@/lib/query-keys"
 import { cn } from "@/lib/utils"
+import { AccountFixtures } from "../../preview/business-fixtures"
+import { communityJson } from "../../preview/community-response"
 
 const meta = {
   title: "Web/Business/Bot model",
@@ -77,7 +84,86 @@ function ModelCards({ states }: { states: Example[] }) {
   )
 }
 
+function OpenCodeCreateBotPreview() {
+  const registry = useOptionalCommunityDbRegistry()
+  const [seeded] = useState(() => {
+    const fresh = { updatedAt: Date.now() + 365 * 864e5 }
+    registry?.queryClient.setQueryData(communityKeys.machines(), {
+      machines: [
+        {
+          id: "m-opencode",
+          displayName: "Gus's MacBook",
+          hostname: "gus-mbp",
+          platform: "darwin",
+          arch: "arm64",
+          osRelease: "24.0.0",
+          daemonVersion: "0.1.125",
+          status: "online",
+          lastSeenAt: "2026-12-27T00:00:00.000Z",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-27T00:00:00.000Z",
+          availableRuntimes: [
+            {
+              id: "opencode",
+              version: "1.4.0",
+              status: "healthy",
+              reasoning: {
+                catalogOrigin: "native_report",
+                updateMode: "live_next_turn",
+                defaultModelId: "anthropic/claude-sonnet-4-5",
+                models: [
+                  { id: "anthropic/claude-sonnet-4-5", displayName: "Claude Sonnet 4.5", supportedReasoningEfforts: [] },
+                  { id: "openai/gpt-5", displayName: "GPT-5", supportedReasoningEfforts: [] },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      complete: true,
+      observed: true,
+      source: "network",
+    }, fresh)
+    return true
+  })
+  return seeded ? (
+    <div className="min-h-screen bg-background">
+      <CreateBotSheet open onOpenChange={fn()} avatarSeed="opencode-preview" />
+    </div>
+  ) : null
+}
+
 export const AllStates: Story = { render: () => <ModelCards states={examples} /> }
 export const Mismatches: Story = {
   render: () => <ModelCards states={examples.filter(item => item.actual && item.selected && item.actual !== item.selected)} />,
+}
+export const OpenCodeCreateBot: Story = {
+  parameters: {
+    msw: {
+      handlers: [
+        http.post("*/api/community/machines/:id/discover-models", () =>
+          communityJson({
+            runtime: {
+              id: "opencode",
+              status: "healthy",
+              reasoning: {
+                catalogOrigin: "native_report",
+                updateMode: "live_next_turn",
+                defaultModelId: "anthropic/claude-sonnet-4-5",
+                models: [
+                  { id: "anthropic/claude-sonnet-4-5", displayName: "Claude Sonnet 4.5", supportedReasoningEfforts: [] },
+                  { id: "openai/gpt-5", displayName: "GPT-5", supportedReasoningEfforts: [] },
+                ],
+              },
+            },
+          }),
+        ),
+      ],
+    },
+  },
+  render: () => (
+    <AccountFixtures>
+      <OpenCodeCreateBotPreview />
+    </AccountFixtures>
+  ),
 }

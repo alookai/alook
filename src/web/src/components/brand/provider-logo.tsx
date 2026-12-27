@@ -35,9 +35,9 @@ function CodexLogo({ className }: { className: string }) {
 
 function OpenCodeLogo({ className }: { className: string }) {
   return (
-    <svg viewBox="0 0 240 300" fill="none" className={className}>
-      <path d="M180 240H60V120H180V240Z" fill="#CFCECD" />
-      <path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" fill="#211E1E" />
+    <svg viewBox="0 0 240 300" fill="none" className={className} data-provider-logo="opencode" aria-hidden="true">
+      <path d="M180 240H60V120H180V240Z" fill="#CFCECD" className="dark:fill-muted-foreground/55" />
+      <path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" fill="#211E1E" className="dark:fill-foreground" />
     </svg>
   );
 }

@@ -9,6 +9,12 @@ const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
   invoke: vi.fn(),
   isTauri: vi.fn(() => true),
+  isDesktop: vi.fn(() => true),
+  isMobile: vi.fn(() => false),
+  clientPlatform: vi.fn(() => "desktop" as "mobile" | "desktop" | "unknown"),
+  hydratedClient: vi.fn(() => true),
+  isMobileViewport: vi.fn(() => false),
+  downloadPlatform: vi.fn(() => "unknown" as "macos" | "windows" | "linux" | "ios" | "android" | "unknown"),
   isLocalServiceEnvironment: vi.fn(() => false),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
@@ -16,9 +22,31 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@alook/shared", async (importOriginal) => ({
   ...await importOriginal<typeof import("@alook/shared")>(),
-  isDesktop: () => true,
+  isDesktop: mocks.isDesktop,
+  isMobile: mocks.isMobile,
   isTauri: mocks.isTauri,
   tauriInvoke: mocks.invoke,
+}))
+
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@alook/shared/mode")>(),
+  getClientPlatform: mocks.clientPlatform,
+  isDesktop: mocks.isDesktop,
+  isMobile: mocks.isMobile,
+  isTauri: mocks.isTauri,
+}))
+
+vi.mock("@/hooks/use-hydrated-client", () => ({
+  useHydratedClient: () => mocks.hydratedClient(),
+}))
+
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => mocks.isMobileViewport(),
+  useBreakpoint: () => (mocks.isMobileViewport() ? "mobile" : "desktop"),
+}))
+
+vi.mock("@/hooks/use-download-environment", () => ({
+  useDownloadEnvironment: () => ({ platform: mocks.downloadPlatform(), architecture: "unknown" }),
 }))
 
 vi.mock("sonner", () => ({
@@ -83,6 +111,12 @@ describe("PairMachineSheet desktop daemon integration", () => {
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
     }))
     mocks.isTauri.mockReturnValue(true)
+    mocks.isDesktop.mockReturnValue(true)
+    mocks.isMobile.mockReturnValue(false)
+    mocks.clientPlatform.mockReturnValue("desktop")
+    mocks.hydratedClient.mockReturnValue(true)
+    mocks.isMobileViewport.mockReturnValue(false)
+    mocks.downloadPlatform.mockReturnValue("unknown")
     mocks.isLocalServiceEnvironment.mockReturnValue(false)
     mocks.apiFetch.mockResolvedValue({ tokenId: "cmt_generated", expiresAt: "soon" })
     mocks.invoke.mockImplementation((command: string) => {
@@ -425,5 +459,75 @@ describe("portable pairing commands", () => {
     const manualHelp = await renderer.findByTestId(tid.machinePairHelpContent)
     expect(manualHelp).toHaveTextContent("Only chat messages pass through Alook — your files stay on your computer.")
     expect(manualHelp.querySelector("a")).toBeNull()
+  })
+
+  it("gates mobile pair mode behind desktop download guidance without prematurely minting a token until expanded, while keeping reconnect 1-tap", async () => {
+    mocks.isTauri.mockReturnValue(false)
+    mocks.isDesktop.mockReturnValue(false)
+    mocks.isMobileViewport.mockReturnValue(true)
+    mocks.downloadPlatform.mockReturnValue("ios")
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      share: undefined,
+      clipboard: { writeText },
+    })
+
+    const renderer = renderSheet({ pendingTokenId: null })
+    try {
+      expect(renderer.getByTestId(tid.machinePairMobileGuide)).toBeInTheDocument()
+      expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+      fireEvent.click(renderer.getByTestId(tid.machineMobileShareLink))
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://alook.ai/download"))
+      expect(renderer.getByTestId(tid.machineMobileShareLink)).toHaveTextContent("Link copied")
+      expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+      // Expanding "I have a computer nearby" reveals pairing tabs and mints once.
+      fireEvent.click(renderer.getByTestId(tid.machinePairMobileExpand))
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
+      expect(renderer.queryByTestId(tid.machinePairMobileGuide)).toBeNull()
+      expect(renderer.getByRole("tab", { name: "With AI agent" })).toBeInTheDocument()
+
+      // Reconnect stays 1-tap on mobile (does not show the pair-only mobile guide).
+      mocks.apiFetch.mockClear()
+      const reconnect = renderSheet({
+        pendingTokenId: null,
+        mode: { kind: "reconnect", machineId: "cm_1", hostname: "MacBook" },
+      })
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
+      expect(reconnect.queryByTestId(tid.machinePairMobileGuide)).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("never mints a pairing token before client hydration or on wide tablet browsers before expanding", async () => {
+    mocks.isTauri.mockReturnValue(false)
+    mocks.isDesktop.mockReturnValue(false)
+    mocks.isMobileViewport.mockReturnValue(false)
+    mocks.clientPlatform.mockReturnValue("mobile")
+    mocks.downloadPlatform.mockReturnValue("unknown")
+    mocks.hydratedClient.mockReturnValue(false)
+
+    const renderer = renderSheet({ pendingTokenId: null })
+    await act(async () => { await Promise.resolve() })
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+    // Once hydrated on a wide tablet (clientPlatform === "mobile", downloadPlatform still "unknown"),
+    // mobile guidance renders immediately with still 0 token mints.
+    mocks.hydratedClient.mockReturnValue(true)
+    renderer.rerender(
+      React.createElement(PairMachineSheet, {
+        open: true,
+        onOpenChange: vi.fn(),
+        pendingTokenId: null,
+        setPendingTokenId: vi.fn(),
+        connectedHostname: null,
+      }),
+    )
+    await act(async () => { await Promise.resolve() })
+    expect(renderer.getByTestId(tid.machinePairMobileGuide)).toBeInTheDocument()
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
   })
 })

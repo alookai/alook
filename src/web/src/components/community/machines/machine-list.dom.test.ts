@@ -33,6 +33,9 @@ const mocks = vi.hoisted(() => ({
   machines: { current: [] as unknown[] },
   bots: { current: [] as Array<{ id: string; name: string; machineId: string }> },
   tauri: { current: false },
+  tauriMobile: { current: false },
+  isMobileViewport: { current: false },
+  downloadPlatform: { current: "unknown" as "macos" | "windows" | "linux" | "ios" | "android" | "unknown" },
 }))
 
 vi.mock("sonner", () => ({
@@ -88,6 +91,15 @@ vi.mock("next/navigation", () => ({
 vi.mock("@alook/shared/mode", async (importOriginal) => ({
   ...await importOriginal<typeof import("@alook/shared/mode")>(),
   isTauri: () => mocks.tauri.current,
+  isDesktop: () => mocks.tauri.current && !mocks.tauriMobile.current,
+  isMobile: () => mocks.tauri.current && mocks.tauriMobile.current,
+}))
+vi.mock("@/hooks/use-mobile", () => ({
+  useIsMobile: () => mocks.isMobileViewport.current,
+  useBreakpoint: () => (mocks.isMobileViewport.current ? "mobile" : "desktop"),
+}))
+vi.mock("@/hooks/use-download-environment", () => ({
+  useDownloadEnvironment: () => ({ platform: mocks.downloadPlatform.current, architecture: "unknown" }),
 }))
 vi.mock("@/components/ui/button", () => ({
   Button: ({ children, render: renderEl, nativeButton: _nativeButton, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -510,6 +522,9 @@ describe("machine daemon update UI", () => {
   it("hides Download Desktop app in the empty state inside Tauri Desktop and switches cleanly to machine cards on 0 -> 1", () => {
     mocks.machines.current = []
     mocks.tauri.current = true
+    mocks.tauriMobile.current = false
+    mocks.isMobileViewport.current = false
+    mocks.downloadPlatform.current = "macos"
     const renderer = render(React.createElement(MachineList))
 
     expect(renderer.getByTestId(tid.machinesWebEmptyState)).toBeInTheDocument()
@@ -521,6 +536,58 @@ describe("machine daemon update UI", () => {
 
     expect(renderer.queryByTestId(tid.machinesWebEmptyState)).toBeNull()
     expect(renderer.getByTestId("machine-row-machine-1")).toBeInTheDocument()
+  })
+
+  it("shows mobile computer-first empty state with navigator.share, clipboard fallback, and Tauri mobile support", async () => {
+    mocks.machines.current = []
+    mocks.tauri.current = true
+    mocks.tauriMobile.current = true
+    mocks.isMobileViewport.current = true
+    mocks.downloadPlatform.current = "ios"
+
+    const share = vi.fn<() => Promise<void>>()
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      share,
+      clipboard: { writeText },
+    })
+
+    const renderer = render(React.createElement(MachineList))
+    try {
+      expect(renderer.getByRole("heading", { name: "Connect a computer" })).toBeInTheDocument()
+      expect(renderer.getByText(/Bots run on your computer/i)).toBeInTheDocument()
+      const shareBtn = renderer.getByTestId(tid.machineMobileShareLink)
+      expect(shareBtn).toHaveTextContent("Send link to computer")
+      expect(renderer.getByTestId(tid.machinePairOpen)).toHaveTextContent("I have a computer nearby")
+
+      // User cancels native share -> silent no-op.
+      share.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"))
+      fireEvent.click(shareBtn)
+      await waitFor(() => expect(share).toHaveBeenCalledTimes(1))
+      expect(mocks.toastSuccess).not.toHaveBeenCalled()
+      expect(mocks.toastError).not.toHaveBeenCalled()
+      expect(writeText).not.toHaveBeenCalled()
+
+      // Non-abort share error -> clipboard fallback with inline confirmation.
+      share.mockRejectedValueOnce(new Error("Share unavailable"))
+      fireEvent.click(shareBtn)
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://alook.ai/download"))
+      expect(shareBtn).toHaveTextContent("Link copied")
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link copied")
+
+      // Successful native share -> shared confirmation.
+      share.mockResolvedValueOnce(undefined)
+      fireEvent.click(shareBtn)
+      await waitFor(() => expect(shareBtn).toHaveTextContent("Link shared"))
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link shared")
+    } finally {
+      mocks.tauri.current = false
+      mocks.tauriMobile.current = false
+      mocks.isMobileViewport.current = false
+      mocks.downloadPlatform.current = "unknown"
+      vi.unstubAllGlobals()
+    }
   })
 
   it("loads Community update eligibility from the daemon package endpoint", async () => {
