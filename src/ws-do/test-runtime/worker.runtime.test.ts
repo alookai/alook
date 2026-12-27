@@ -2,7 +2,11 @@
 
 import { runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  WS_UPGRADE_AUTH_HEADER,
+  signWsUpgradeAuth,
+} from "@alook/shared"
 import { describe, expect, it } from "vitest"
 import { resolveRateLimitShardName } from "../src/rate-limit-sharding"
 
@@ -266,5 +270,144 @@ describe("ws-do workerd runtime", () => {
       body: JSON.stringify({ type: "runtime.ping" }),
     }))
     expect(crossOrigin.status).toBe(403)
+  })
+
+  it("delivers 1-RTT auth.ok, auth.error+1008 on stale contract, and 1008 on invalid session in workerd", async () => {
+    const secret = "workerd-upgrade-secret"
+    const userId = `u_upgrade_${crypto.randomUUID().slice(0, 8)}`
+    const sessionToken = `tok_${crypto.randomUUID()}`
+    const now = new Date().toISOString()
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO user (id, name, discriminator, email, emailVerified, isBot, createdAt, updatedAt)"
+      + " VALUES (?, ?, ?, ?, 1, 0, ?, ?)",
+    ).bind(userId, "UpgradeUser", "1234", `${userId}@example.test`, now, now).run()
+    await runtimeEnv.DB.prepare(
+      "INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(`sess_${userId}`, sessionToken, userId, expiresAt, now, now).run()
+
+    const stub = runtimeEnv.WS_DO.get(runtimeEnv.WS_DO.idFromName(`user:${userId}`))
+    let prevInternalToken: string | undefined
+    await runInDurableObject(stub, async (instance) => {
+      const targetEnv = (instance as unknown as { env: { ALOOK_INTERNAL_TOKEN?: string } }).env
+      prevInternalToken = targetEnv.ALOOK_INTERNAL_TOKEN
+      targetEnv.ALOOK_INTERNAL_TOKEN = secret
+    })
+
+    try {
+      // 1. Valid 1-RTT upgrade -> receives auth.ok without sending any client frame, 0 DO alarms
+      const okAuth = (await signWsUpgradeAuth(userId, String(BUSINESS_SCHEMA_VERSION), sessionToken, secret))!
+      const okRes = await stub.fetch(new Request(
+        `https://worker.test/ws?userId=${userId}&communityContract=${BUSINESS_SCHEMA_VERSION}&clientKind=web`,
+        {
+          headers: {
+            Upgrade: "websocket",
+            [WS_UPGRADE_AUTH_HEADER]: okAuth,
+          },
+        },
+      ))
+      expect(okRes.status).toBe(101)
+      const okWs = okRes.webSocket!
+      const firstFrame = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timed out waiting for 1-RTT auth.ok")), 3_000)
+        okWs.addEventListener("message", (event) => {
+          clearTimeout(timer)
+          resolve(JSON.parse(String(event.data)) as Record<string, unknown>)
+        }, { once: true })
+      })
+      okWs.accept()
+      try {
+        await expect(firstFrame).resolves.toEqual({
+          type: "auth.ok",
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        })
+        await runInDurableObject(stub, async (_instance, state) => {
+          expect(await state.storage.getAlarm()).toBeNull()
+        })
+      } finally {
+        okWs.close(1000, "done")
+      }
+
+      // 2. Stale contract on Upgrade -> falls back to post-101 auth so auth.error + 1008 deliver cleanly in workerd
+      const staleContract = String(BUSINESS_SCHEMA_VERSION - 1)
+      const staleAuth = (await signWsUpgradeAuth(userId, staleContract, sessionToken, secret))!
+      const staleRes = await stub.fetch(new Request(
+        `https://worker.test/ws?userId=${userId}&communityContract=${staleContract}`,
+        {
+          headers: {
+            Upgrade: "websocket",
+            [WS_UPGRADE_AUTH_HEADER]: staleAuth,
+          },
+        },
+      ))
+      expect(staleRes.status).toBe(101)
+      const staleWs = staleRes.webSocket!
+      const staleEvents = new Promise<{ frame: Record<string, unknown>; close: { code: number; reason: string } }>(
+        (resolve, reject) => {
+          let frame: Record<string, unknown> | null = null
+          const timer = setTimeout(() => reject(new Error("timed out waiting for auth.error + close")), 3_000)
+          staleWs.addEventListener("message", (event) => {
+            frame = JSON.parse(String(event.data)) as Record<string, unknown>
+          }, { once: true })
+          staleWs.addEventListener("close", (event) => {
+            clearTimeout(timer)
+            resolve({ frame: frame ?? {}, close: { code: event.code, reason: event.reason } })
+          }, { once: true })
+        },
+      )
+      staleWs.accept()
+      staleWs.send(JSON.stringify({
+        type: "auth",
+        token: sessionToken,
+        communityContract: BUSINESS_SCHEMA_VERSION - 1,
+      }))
+      await expect(staleEvents).resolves.toEqual({
+        frame: {
+          type: "auth.error",
+          error: "Unsupported community contract",
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        },
+        close: { code: 1008, reason: "Unsupported community contract" },
+      })
+
+      // 3. Invalid session on Upgrade -> falls back to post-101 auth, then closes 1008 Unauthorized cleanly in workerd
+      const badAuth = (await signWsUpgradeAuth(
+        userId,
+        String(BUSINESS_SCHEMA_VERSION),
+        "nonexistent-session",
+        secret,
+      ))!
+      const badRes = await stub.fetch(new Request(
+        `https://worker.test/ws?userId=${userId}&communityContract=${BUSINESS_SCHEMA_VERSION}`,
+        {
+          headers: {
+            Upgrade: "websocket",
+            [WS_UPGRADE_AUTH_HEADER]: badAuth,
+          },
+        },
+      ))
+      expect(badRes.status).toBe(101)
+      const badWs = badRes.webSocket!
+      const badClose = new Promise<{ code: number; reason: string }>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timed out waiting for 1008 close")), 3_000)
+        badWs.addEventListener("close", (event) => {
+          clearTimeout(timer)
+          resolve({ code: event.code, reason: event.reason })
+        }, { once: true })
+      })
+      badWs.accept()
+      badWs.send(JSON.stringify({
+        type: "auth",
+        token: "nonexistent-session",
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }))
+      await expect(badClose).resolves.toEqual({ code: 1008, reason: "Unauthorized" })
+    } finally {
+      await runInDurableObject(stub, async (instance) => {
+        const targetEnv = (instance as unknown as { env: { ALOOK_INTERNAL_TOKEN?: string } }).env
+        if (prevInternalToken === undefined) delete targetEnv.ALOOK_INTERNAL_TOKEN
+        else targetEnv.ALOOK_INTERNAL_TOKEN = prevInternalToken
+      })
+    }
   })
 })

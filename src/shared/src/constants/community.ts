@@ -214,6 +214,7 @@ export type MentionKind = typeof MENTION_KIND[keyof typeof MENTION_KIND]
 export const CACHE_REVALIDATE = "private, max-age=0, stale-while-revalidate=31536000"
 
 export const MEDIA_EDGE_PATH_PREFIX = "/media/v1/"
+export const WS_UPGRADE_AUTH_HEADER = "X-Alook-Ws-Upgrade-Auth"
 export type MediaEdgeKind = "file" | "thumb"
 const MEDIA_EDGE_PATH_RE =
   /^\/media\/v1\/c\/([A-Za-z0-9_-]{1,64})\/a\/([A-Za-z0-9_-]{1,64})\/(file|thumb)\/([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/

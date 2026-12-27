@@ -1,0 +1,433 @@
+import {
+  BUSINESS_SCHEMA_VERSION,
+  type CommunityWsEvent,
+  SDK_WS_SESSION_PREFIX,
+  WS_EVENTS,
+  encodeCommunityBrowserEventBatchForContract,
+  isValidCommunityUserTarget,
+} from "@alook/shared"
+import { createDb, withD1Retry } from "@alook/shared/db"
+import {
+  invalidCommunityBrowserEventResponse,
+  logCommunityBrowserEventRejected,
+  readCommunityBrowserEventBundleRequest,
+  readCommunityBrowserEventRequest,
+} from "../community-browser-event-ingress"
+import { canDeliverCommunityContent, filterDeliverableCommunityContent } from "../community-content-access"
+import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
+import { getInternalCommunityUserTarget, getInternalUserTarget } from "../internal-user-broadcast"
+import type { ConnectionState, WsDurableContext } from "./internal"
+import { applyOwnedBotRuntimeBroadcastBatch, handleOwnedBotRuntimeRequest } from "./owned-bot-runtime"
+import { evictRevokedFocusForControlEvents } from "./presence-typing"
+import { deactivateUserSocket, isCurrentBusinessSocket } from "./user-auth"
+import { handleUserBroadcastBatch } from "./user-broadcast-batch"
+import { refreshSockets } from "./user-session-refresh"
+
+const SDK_BLOCKED_WS_EVENTS = new Set<string>([
+  WS_EVENTS.BOT_AUDIT_EVENT, WS_EVENTS.BOT_PII, WS_EVENTS.BOT_RUNTIME_SNAPSHOT, WS_EVENTS.BOT_RUNTIME_UPDATE,
+  WS_EVENTS.MACHINE_ACCOUNTS, WS_EVENTS.MACHINE_QUOTA_UPDATED, WS_EVENTS.MACHINE_UPDATE_STATUS,
+  WS_EVENTS.RUNTIME_MODELS, WS_EVENTS.BOT_IM_STATUS, WS_EVENTS.INVITE_CREATE,
+])
+
+const USER_FETCH_REFRESH_PATHS = new Set([
+  "/community-broadcast-bundle", "/community-broadcast-batch", "/community-broadcast",
+  "/broadcast", "/check-user-online", "/owned-bot-runtime",
+])
+
+function hasUnverifiedTargetSocket(unverifiedSockets: ReadonlySet<WebSocket>, targetUserId: string): boolean {
+  for (const ws of unverifiedSockets) {
+    const state = ws.deserializeAttachment() as ConnectionState
+    if (state?.type === "user" && state.authenticated && state.userId === targetUserId) return true
+  }
+  return false
+}
+
+function hasAuthenticatedTargetSocket(context: WsDurableContext, targetUserId: string): boolean {
+  return context.ctx.getWebSockets().some((ws) => {
+    const state = ws.deserializeAttachment() as ConnectionState
+    return state?.type === "user" && state.authenticated && state.userId === targetUserId
+  })
+}
+
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
+function deliveryErrorResponse(
+  status: 400,
+  value: { operationId: string | null; code: "invalid_request" },
+): Response {
+  return jsonResponse({ status: "invalid", validated: false, ...value }, status)
+}
+
+function invalidateMismatchedUserSocket(
+  context: WsDurableContext,
+  ws: WebSocket,
+  state: Extract<ConnectionState, { type: "user" }>,
+  targetUserId: string | null,
+  source: "broadcast" | "online-check",
+): void {
+  ws.serializeAttachment({ ...state, authenticated: false } as ConnectionState)
+  context.log.warn("historical user websocket target mismatch", {
+    source,
+    targetUserId,
+    authenticatedUserId: state.userId,
+  })
+  try {
+    ws.close(1008, "Unauthorized")
+  } catch { }
+}
+
+async function authorizeCommunityDeliveryEvents(
+  context: WsDurableContext,
+  targetUserId: string,
+  events: Parameters<typeof canDeliverCommunityContent>[2],
+  unverifiedSockets: ReadonlySet<WebSocket>,
+  options: { readonly route: string; readonly errorLog: string; readonly operationId?: string },
+): Promise<boolean[] | Response> {
+  for (const ev of events) context.channelAccessCache.invalidateForControlEvent(targetUserId, ev)
+  await evictRevokedFocusForControlEvents(context, targetUserId, events)
+  const errorBase = options.operationId !== undefined ? { operationId: options.operationId } : {}
+  if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
+    return jsonResponse({ ...errorBase, error: "session_check_failed" }, 503)
+  }
+  if (!hasAuthenticatedTargetSocket(context, targetUserId)) return events.map(() => true)
+  try {
+    return await withD1Retry(
+      () => filterDeliverableCommunityContent(
+        createDb(context.env.DB),
+        targetUserId,
+        events,
+        context.channelAccessCache,
+      ),
+      { route: options.route },
+    )
+  } catch (error) {
+    context.log.warn(options.errorLog, {
+      targetUserId,
+      error: String(error),
+      cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
+    })
+    return jsonResponse({ ...errorBase, error: "access_check_failed" }, 503)
+  }
+}
+
+async function authorizeCommunityDelivery(
+  context: WsDurableContext,
+  targetUserId: string,
+  events: Parameters<typeof canDeliverCommunityContent>[2],
+  unverifiedSockets: ReadonlySet<WebSocket>,
+  options: { readonly route: string; readonly errorLog: string; readonly operationId?: string },
+): Promise<"deliver" | "denied" | Response> {
+  const allowed = await authorizeCommunityDeliveryEvents(context, targetUserId, events, unverifiedSockets, options)
+  return allowed instanceof Response ? allowed : allowed.every(Boolean) ? "deliver" : "denied"
+}
+
+function broadcast(
+  context: WsDurableContext,
+  message: string,
+  targetUserId: string | null,
+  unverifiedSockets?: ReadonlySet<WebSocket>,
+): number {
+  let sent = 0
+  for (const ws of context.ctx.getWebSockets()) {
+    if (unverifiedSockets?.has(ws)) continue
+    const state = ws.deserializeAttachment() as ConnectionState
+    if (!state?.authenticated) continue
+    if (state.type === "user") {
+      if (state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
+      if (!targetUserId || state.userId !== targetUserId) {
+        invalidateMismatchedUserSocket(context, ws, state, targetUserId, "broadcast")
+        continue
+      }
+    } else if (targetUserId) {
+      continue
+    }
+    try {
+      ws.send(message)
+      sent++
+    } catch { }
+  }
+  return sent
+}
+
+function broadcastCommunityBatch(
+  context: WsDurableContext,
+  entries: ReadonlyArray<{
+    event: CommunityWsEvent
+    body: string
+  }>,
+  targetUserId: string,
+): number {
+  if (entries.length === 0) return 0
+  const allTargets: WebSocket[] = []
+  const nonSdkTargets: WebSocket[] = []
+  for (const ws of context.ctx.getWebSockets()) {
+    const state = ws.deserializeAttachment() as ConnectionState
+    if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
+    if (!isCurrentBusinessSocket(context, ws, state)) continue
+    allTargets.push(ws)
+    if (!state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) nonSdkTargets.push(ws)
+  }
+  if (allTargets.length === 0) return 0
+  let sent = 0
+  for (const entry of entries) {
+    const sockets = SDK_BLOCKED_WS_EVENTS.has(entry.event.type) ? nonSdkTargets : allTargets
+    for (const ws of sockets) {
+      try {
+        ws.send(entry.body)
+        sent += 1
+      } catch {
+        // Ignore closed socket send failures while delivering to remaining sockets.
+      }
+    }
+  }
+  return sent
+}
+
+type ValidCommunityBundle = Extract<
+  Awaited<ReturnType<typeof readCommunityBrowserEventBundleRequest>>,
+  { ok: true }
+>
+
+async function deliverCommunityBundle(
+  context: WsDurableContext,
+  bundle: ValidCommunityBundle,
+  targetUserId: string,
+): Promise<Response> {
+  const blockSdk = bundle.prepared.events.some((event) => SDK_BLOCKED_WS_EVENTS.has(event.type))
+  const targetSockets: WebSocket[] = []
+  for (const ws of context.ctx.getWebSockets()) {
+    const state = ws.deserializeAttachment() as ConnectionState
+    if (!state?.authenticated) continue
+    if (state.type !== "user" || state.userId !== targetUserId) {
+      if (state.type === "user") {
+        invalidateMismatchedUserSocket(context, ws, state, targetUserId, "broadcast")
+      }
+      continue
+    }
+    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
+    if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push(ws)
+  }
+
+  if (targetSockets.length === 0) {
+    return jsonResponse(createCommunityDeliveryReceipt({
+      status: "complete",
+      operationId: bundle.operationId,
+      operationDigest: bundle.operationDigest,
+      eventCount: bundle.eventCount,
+      matched: 0,
+      enqueued: 0,
+      failed: 0,
+    }), 200)
+  }
+
+  const encodedBatch = await encodeCommunityBrowserEventBatchForContract({
+    operationId: bundle.operationId,
+    prepared: bundle.prepared,
+    contract: BUSINESS_SCHEMA_VERSION,
+    skipReverify: true,
+  })
+  if (!encodedBatch.ok) {
+    context.log.error("community_delivery_batch_encoder_invariant_failed", {
+      operationId: bundle.operationId,
+      reason: encodedBatch.reason,
+      ...(encodedBatch.byteLength === undefined ? {} : { byteLength: encodedBatch.byteLength }),
+      eventCount: bundle.eventCount,
+      matched: targetSockets.length,
+    })
+    return jsonResponse(createCommunityDeliveryReceipt({
+      status: "incomplete",
+      operationId: bundle.operationId,
+      operationDigest: bundle.operationDigest,
+      eventCount: bundle.eventCount,
+      matched: targetSockets.length,
+      enqueued: 0,
+      failed: targetSockets.length,
+    }), 503)
+  }
+
+  let enqueued = 0
+  let failed = 0
+  for (const ws of targetSockets) {
+    try {
+      ws.send(encodedBatch.body)
+      enqueued += 1
+    } catch {
+      failed += 1
+      try {
+        ws.close(4000, "Delivery failed")
+      } catch {}
+    }
+  }
+  return jsonResponse(createCommunityDeliveryReceipt({
+    status: failed === 0 ? "complete" : "incomplete",
+    operationId: bundle.operationId,
+    operationDigest: bundle.operationDigest,
+    eventCount: bundle.eventCount,
+    matched: targetSockets.length,
+    enqueued,
+    failed,
+  }), failed === 0 ? 200 : 503)
+}
+
+export async function handleUserFetch(
+  context: WsDurableContext,
+  request: Request,
+  url: URL,
+): Promise<Response | null> {
+  const unverifiedSockets = new Set<WebSocket>()
+  if (USER_FETCH_REFRESH_PATHS.has(url.pathname)) {
+    await refreshSockets(
+      context,
+      context.ctx.getWebSockets(),
+      { isCurrentBusinessSocket, deactivateUserSocket },
+      unverifiedSockets,
+    )
+  }
+  if (url.pathname === "/community-broadcast-batch" && request.method === "POST") {
+    return handleUserBroadcastBatch(context, request, unverifiedSockets, {
+      authorizeCommunityDeliveryEvents,
+      broadcastCommunityBatch,
+    })
+  }
+  if (url.pathname === "/community-broadcast-bundle" && request.method === "POST") {
+    const targetUserId = getInternalCommunityUserTarget(request)
+    if (!isValidCommunityUserTarget(targetUserId)) {
+      const failure = { ok: false, reason: "invalid-target", type: "unknown" } as const
+      logCommunityBrowserEventRejected(context.log, "target-do-bundle", failure)
+      return deliveryErrorResponse(400, { operationId: null, code: "invalid_request" })
+    }
+    const bundle = await readCommunityBrowserEventBundleRequest(request)
+    if (!bundle.ok) {
+      logCommunityBrowserEventRejected(context.log, "target-do-bundle", bundle)
+      return deliveryErrorResponse(400, { operationId: null, code: "invalid_request" })
+    }
+    const auth = await authorizeCommunityDelivery(context, targetUserId, bundle.prepared.events, unverifiedSockets, {
+      route: "ws-do:community-delivery-access",
+      errorLog: "community_delivery_access_failed",
+      operationId: bundle.operationId,
+    })
+    if (auth instanceof Response) return auth
+    if (auth === "denied") {
+      return jsonResponse({
+        status: "cancelled",
+        reason: "access-revoked",
+        targetUserId,
+        operationId: bundle.operationId,
+        operationDigest: bundle.operationDigest,
+        eventCount: bundle.eventCount,
+      }, 200)
+    }
+    return deliverCommunityBundle(context, bundle, targetUserId)
+  }
+
+  if (url.pathname === "/owned-bot-runtime" && (request.method === "GET" || request.method === "POST")) {
+    return handleOwnedBotRuntimeRequest(context, request, unverifiedSockets)
+  }
+
+  if (url.pathname === "/community-broadcast" && request.method === "POST") {
+    const targetUserId = getInternalCommunityUserTarget(request)
+    if (!isValidCommunityUserTarget(targetUserId)) {
+      const failure = { ok: false, reason: "invalid-target", type: "unknown" } as const
+      logCommunityBrowserEventRejected(context.log, "target-do", failure)
+      return invalidCommunityBrowserEventResponse(failure)
+    }
+    const event = await readCommunityBrowserEventRequest(request)
+    if (!event.ok) {
+      logCommunityBrowserEventRejected(context.log, "target-do", event)
+      return invalidCommunityBrowserEventResponse(event)
+    }
+    const auth = await authorizeCommunityDelivery(context, targetUserId, [event.event], unverifiedSockets, {
+      route: "ws-do:community-content-access",
+      errorLog: "community_content_access_failed",
+    })
+    if (auth instanceof Response) return auth
+    if (auth === "denied") {
+      context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
+      return jsonResponse({ sent: 0 }, 200)
+    }
+    if (event.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
+      const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, [event.event])
+      if (!updated.ok) return jsonResponse({ error: updated.error }, updated.status)
+      if (!updated.changed[0]) return jsonResponse({ sent: 0 }, 200)
+    }
+    return Response.json({ sent: broadcastCommunityBatch(context, [event], targetUserId) })
+  }
+
+  if (url.pathname === "/broadcast" && request.method === "POST") {
+    const body = await request.text()
+    return Response.json({ sent: broadcast(context, body, getInternalUserTarget(request), unverifiedSockets) })
+  }
+
+  if (url.pathname === "/revoke-session" && request.method === "POST") {
+    let payload: { userId?: unknown; sessionId?: unknown }
+    try {
+      payload = (await request.json()) as { userId?: unknown; sessionId?: unknown }
+    } catch {
+      return jsonResponse({ error: "invalid_json" }, 400)
+    }
+    const targetUserId = typeof payload?.userId === "string" && payload.userId.length > 0 ? payload.userId : null
+    const sessionId = typeof payload?.sessionId === "string" && payload.sessionId.length > 0 ? payload.sessionId : null
+    const targets: WebSocket[] = []
+    for (const ws of context.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as ConnectionState
+      if (state?.type !== "user" || !state.authenticated) continue
+      if (targetUserId && state.userId !== targetUserId) continue
+      if (sessionId && state.sessionId !== sessionId) continue
+      targets.push(ws)
+    }
+    if (targets.length > 0) {
+      await Promise.all(targets.map((ws) => deactivateUserSocket(context, ws)))
+      for (const ws of targets) {
+        try { ws.close(1008, "Session revoked") } catch { }
+      }
+    }
+    return Response.json({ closed: targets.length })
+  }
+
+  if (url.pathname === "/check-user-online") {
+    const targetUserId = url.searchParams.get("userId")
+    let hasAuthUser = false
+    for (const ws of context.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as ConnectionState
+      if (state?.type !== "user" || !state.authenticated) continue
+      if (targetUserId && state.userId === targetUserId) {
+        hasAuthUser = true
+      } else {
+        invalidateMismatchedUserSocket(context, ws, state, targetUserId, "online-check")
+      }
+    }
+    return Response.json({ online: hasAuthUser })
+  }
+
+  if (url.pathname === "/check-desktop-active") {
+    const targetUserId = url.searchParams.get("userId")
+    const isDesktopActive = (state: ConnectionState, at: number) =>
+      state?.type === "user" && state.authenticated && state.userId === targetUserId
+      && state.clientKind === "desktop" && typeof state.desktopActiveUntil === "number" && state.desktopActiveUntil > at
+    const now = Date.now()
+    const candidates: WebSocket[] = []
+    for (const ws of context.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as ConnectionState
+      if (state?.type !== "user" || !state.authenticated) continue
+      if (!targetUserId || state.userId !== targetUserId) {
+        invalidateMismatchedUserSocket(context, ws, state, targetUserId, "online-check")
+      } else if (isDesktopActive(state, now)) {
+        candidates.push(ws)
+      }
+    }
+    if (candidates.length === 0) return Response.json({ active: false })
+    await refreshSockets(context, candidates, { isCurrentBusinessSocket, deactivateUserSocket }, unverifiedSockets)
+    const checkNow = Date.now()
+    const active = candidates.some(
+      (ws) => !unverifiedSockets.has(ws) && isDesktopActive(ws.deserializeAttachment() as ConnectionState, checkNow),
+    )
+    return Response.json({ active })
+  }
+
+  return null
+}

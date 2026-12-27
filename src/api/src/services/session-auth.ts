@@ -370,6 +370,23 @@ async function resolveVerifiedSessionToken(
   return null
 }
 
+async function resolveSessionCookieContext(request: Pick<Request, "headers" | "url">, secret: string | undefined) {
+  const trimmedSecret = secret?.trim()
+  if (!trimmedSecret) return null
+  const cookies = parseCookieHeader(request.headers.get("cookie"))
+  const isHttps = new URL(request.url).protocol === "https:"
+  const candidates = candidateCookieValues(cookies, SECURE_SESSION_TOKEN_COOKIE, SESSION_TOKEN_COOKIE, isHttps, false)
+  const token = await resolveVerifiedSessionToken(candidates, trimmedSecret)
+  return token ? { cookies, isHttps, secret: trimmedSecret, token } : null
+}
+
+export async function resolveSignedSessionTokenFromCookie(
+  request: Pick<Request, "headers" | "url">,
+  secret: string | undefined,
+): Promise<string | null> {
+  return (await resolveSessionCookieContext(request, secret))?.token ?? null
+}
+
 export async function createAnalyticsUidCookieValue(input: {
   userId: string
   sessionToken: string
@@ -439,20 +456,10 @@ export async function maybeBuildAnalyticsUidSetCookie(
     nowMs?: number
   },
 ): Promise<string | null> {
-  const trimmedSecret = input.secret?.trim()
-  if (!trimmedSecret || !ANALYTICS_UID_USER_RE.test(input.userId)) return null
-  const cookies = parseCookieHeader(request.headers.get("cookie"))
-  const isHttps = new URL(request.url).protocol === "https:"
-  const tokenCandidates = candidateCookieValues(
-    cookies,
-    SECURE_SESSION_TOKEN_COOKIE,
-    SESSION_TOKEN_COOKIE,
-    isHttps,
-    false,
-  )
-  if (tokenCandidates.length === 0) return null
-  const verifiedToken = await resolveVerifiedSessionToken(tokenCandidates, trimmedSecret)
-  if (!verifiedToken) return null
+  if (!ANALYTICS_UID_USER_RE.test(input.userId)) return null
+  const ctx = await resolveSessionCookieContext(request, input.secret)
+  if (!ctx) return null
+  const { cookies, isHttps, secret: trimmedSecret, token: verifiedToken } = ctx
 
   const nowMs = input.nowMs ?? Date.now()
   const nowSec = Math.floor(nowMs / 1000)
@@ -505,20 +512,9 @@ export async function resolveCachedHumanSessionUserId(
   secret: string | undefined,
   nowMs = Date.now(),
 ): Promise<string | null> {
-  const trimmedSecret = secret?.trim()
-  if (!trimmedSecret) return null
-  const cookies = parseCookieHeader(request.headers.get("cookie"))
-  const isHttps = new URL(request.url).protocol === "https:"
-  const tokenCandidates = candidateCookieValues(
-    cookies,
-    SECURE_SESSION_TOKEN_COOKIE,
-    SESSION_TOKEN_COOKIE,
-    isHttps,
-    false,
-  )
-  if (tokenCandidates.length === 0) return null
-  const verifiedToken = await resolveVerifiedSessionToken(tokenCandidates, trimmedSecret)
-  if (!verifiedToken) return null
+  const ctx = await resolveSessionCookieContext(request, secret)
+  if (!ctx) return null
+  const { cookies, isHttps, secret: trimmedSecret, token: verifiedToken } = ctx
   const expectedAccount = request.headers.get(API_SESSION_ACCOUNT_HEADER)
   const cached = await resolveVerifiedCookieCache(
     cookies,

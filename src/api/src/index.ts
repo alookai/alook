@@ -1,5 +1,11 @@
 import { Buffer } from "node:buffer"
 import {
+  BUSINESS_SCHEMA_VERSION,
+  WS_UPGRADE_AUTH_HEADER,
+  WS_USER_ID_RE,
+  signWsUpgradeAuth,
+} from "@alook/shared"
+import {
   ALOOK_PUBLIC_FAVICON_ICO_BASE64,
   ALOOK_PUBLIC_LOGO_SVG,
 } from "@alook/shared/public-share-constants"
@@ -17,6 +23,7 @@ import {
 } from "./services/html-preview-token"
 import { checkRateLimit } from "./services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "./services/request-security"
+import { isCookieHumanSameOrigin, resolveSignedSessionTokenFromCookie } from "./services/session-auth"
 import type { ApiEnv } from "./types"
 
 const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
@@ -28,6 +35,7 @@ const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})(?:\/assets\/[A
 const PUBLIC_SHARE_API_PREFIX = "/api/public/pages/"
 const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"
+const WS_USER_PATH = "/api/ws/user"
 const DAEMON_LATEST_VERSION_PATH = "/api/daemon/latest-version"
 
 function normalizeHostname(hostname: string): string {
@@ -198,6 +206,7 @@ const worker: ExportedHandler<ApiEnv> = {
     const sanitized = new Request(request, signal ? { signal } : undefined)
     sanitized.headers.delete("X-Alook-Internal")
     sanitized.headers.delete("X-Alook-Client-Ip-Key")
+    sanitized.headers.delete(WS_UPGRADE_AUTH_HEADER)
 
     const url = new URL(sanitized.url)
     const previewUrl = resolveHtmlPreviewRequestUrl(sanitized, url)
@@ -236,6 +245,26 @@ const worker: ExportedHandler<ApiEnv> = {
           })
         }
         sanitized.headers.set("X-Alook-Client-Ip-Key", ipKey)
+        const targetUserId = url.searchParams.get("userId")
+        const contractParam = url.searchParams.get("communityContract")
+        if (
+          sanitized.method === "GET"
+          && url.pathname === WS_USER_PATH
+          && !sanitized.headers.has("Authorization")
+          && targetUserId
+          && WS_USER_ID_RE.test(targetUserId)
+          && contractParam === String(BUSINESS_SCHEMA_VERSION)
+          && sanitized.headers.get("Sec-Fetch-Site") !== "cross-site"
+          && isCookieHumanSameOrigin(sanitized)
+          && env.BETTER_AUTH_SECRET
+          && env.ALOOK_INTERNAL_TOKEN
+        ) {
+          const sessionToken = await resolveSignedSessionTokenFromCookie(sanitized, env.BETTER_AUTH_SECRET)
+          const upgradeAuth = sessionToken
+            ? await signWsUpgradeAuth(targetUserId, contractParam, sessionToken, env.ALOOK_INTERNAL_TOKEN)
+            : null
+          if (upgradeAuth) sanitized.headers.set(WS_UPGRADE_AUTH_HEADER, upgradeAuth)
+        }
       }
       try {
         return await env.WS_DO_WORKER.fetch(sanitized)

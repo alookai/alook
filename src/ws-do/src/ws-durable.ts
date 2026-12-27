@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers"
-import { createLogger, TYPING_INDICATOR_THROTTLE_MS, type MachineTunnelResFrame } from "@alook/shared"
+import {
+  WS_UPGRADE_AUTH_HEADER,
+  createLogger,
+  TYPING_INDICATOR_THROTTLE_MS,
+  type MachineTunnelResFrame,
+} from "@alook/shared"
 import type { MachineIdentityCache, UserAuthAlarmState, WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
@@ -9,11 +14,11 @@ import { createOwnedBotRuntimeState } from "./ws-durable/owned-bot-runtime"
 import {
   acceptUserWebSocket,
   handleUserAuthAlarm,
-  handleUserFetch,
   handleWebSocketClose,
   handleWebSocketError,
   handleWebSocketMessage,
 } from "./ws-durable/user-auth"
+import { handleUserFetch } from "./ws-durable/user-delivery"
 import { notifyUserDO } from "./ws-durable/presence-typing"
 import {
   acceptCommunityMachineWebSocket,
@@ -95,10 +100,15 @@ export class WebSocketDurableObject extends DurableObject<Env> {
         return acceptCommunityMachineWebSocket(this.domainContext(), authHeader.slice(7).trim())
       }
 
-      return acceptUserWebSocket(
+      return await acceptUserWebSocket(
         this.domainContext(),
         url.searchParams.get("userId") ?? undefined,
         request.headers.get("X-Alook-Client-Ip-Key") ?? undefined,
+        {
+          upgradeAuth: request.headers.get(WS_UPGRADE_AUTH_HEADER) ?? undefined,
+          communityContractRaw: url.searchParams.get("communityContract") ?? undefined,
+          clientKind: url.searchParams.get("clientKind") ?? undefined,
+        },
       )
     }
 

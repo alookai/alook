@@ -491,4 +491,172 @@ describe("createAlookStream", () => {
     expect(onReconnect).not.toHaveBeenCalled()
     expect(stream.isAuthenticated()).toBe(false)
   })
+
+  it("supports 1-RTT cookie upgrade auth with N-1 fallback, race abort, and clean close teardown", async () => {
+    expect("upgradeAuthFallbackMs" in ALOOK_STREAM_DEFAULTS).toBe(false)
+
+    // 1. Happy path: 1-RTT server sends auth.ok immediately -> 0 /api/ws/token calls & 0 outbound auth frames
+    const fetch1 = vi.fn<typeof fetch>()
+    const ctrl1 = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch1 }),
+      WebSocket: FakeSocket,
+      upgradeAuthFallbackMs: 200,
+      resolveUrl: (c) =>
+        `wss://alook.test/api/ws/user?userId=${c.userId}&communityContract=${COMMUNITY_CONTRACT_VERSION}`,
+      resolveCredentials: ({ rejectedSessionTag }) => (
+        rejectedSessionTag !== "__cookie__" ? { userId: "u1", token: "", sessionTag: "__cookie__" } : undefined
+      ),
+    })
+    ctrl1.start()
+    await flush()
+    expect(fetch1).not.toHaveBeenCalled()
+    const ws1 = FakeSocket.instances[0]!
+    expect(ws1.sent).toEqual([])
+    ws1.emitAuthOk()
+    expect(ctrl1.isAuthenticated()).toBe(true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fetch1).not.toHaveBeenCalled()
+    ctrl1.close()
+
+    // 2. N-1 fallback: no auth.ok within upgradeAuthFallbackMs -> fetches /api/ws/token (without ?refresh=1)
+    const fetch2 = vi.fn<typeof fetch>().mockResolvedValueOnce(tokenRes({ userId: "u1", token: "fallback-tok" }))
+    const onCredRejected = vi.fn()
+    const ctrl2 = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch2 }),
+      WebSocket: FakeSocket,
+      upgradeAuthFallbackMs: 200,
+      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
+        rejectedSessionTag === null && !upgradeAuthUnavailable
+          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
+          : undefined
+      ),
+      onCredentialRejected: onCredRejected,
+    })
+    ctrl2.start()
+    await flush()
+    const ws2 = FakeSocket.instances.at(-1)!
+    ws2.emitOpen()
+    expect(ws2.sent).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
+    await flush()
+    expect(fetch2).toHaveBeenCalledTimes(1)
+    expect(fetch2.mock.calls[0]?.[0]).toBe("https://alook.test/api/ws/token")
+    expect(ws2.sent.map((s) => JSON.parse(s))).toEqual([
+      { type: "auth", token: "fallback-tok", communityContract: COMMUNITY_CONTRACT_VERSION },
+    ])
+    // If the fallback token itself is rejected with 1008, stops immediately without looping on __cookie__
+    ws2.emitClose(1008, "Unauthorized")
+    expect(onCredRejected).toHaveBeenCalledTimes(1)
+    ctrl2.close()
+
+    // 3. Race: auth.ok arrives while fallback /api/ws/token fetch is in flight -> aborts fetch cleanly
+    let aborted = false
+    const fetch3 = vi.fn<typeof fetch>((_input, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true
+        reject(new DOMException("Aborted", "AbortError"))
+      })
+    }))
+    const ctrl3 = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch3 }),
+      WebSocket: FakeSocket,
+      upgradeAuthFallbackMs: 100,
+      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
+        rejectedSessionTag === null && !upgradeAuthUnavailable
+          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
+          : undefined
+      ),
+    })
+    ctrl3.start()
+    await flush()
+    const ws3 = FakeSocket.instances.at(-1)!
+    ws3.emitOpen()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetch3).toHaveBeenCalledTimes(1)
+    ws3.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    expect(aborted).toBe(true)
+    expect(ctrl3.isAuthenticated()).toBe(true)
+    ctrl3.close()
+
+    // 4. Race: connectTimeout fires while fallback fetch is in flight -> aborts pendingToken & reconnects cleanly
+    let abortedOnTimeout = false
+    const fetch4 = vi.fn<typeof fetch>()
+      .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          abortedOnTimeout = true
+          reject(new DOMException("Aborted", "AbortError"))
+        })
+      }))
+      .mockResolvedValueOnce(tokenRes({ userId: "u1", token: "tok-after-timeout" }))
+    const ctrl4 = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch4 }),
+      WebSocket: FakeSocket,
+      upgradeAuthFallbackMs: 100,
+      reconnectInitMs: 100,
+      connectTimeoutMs: 500,
+      tokenTimeoutMs: 2_000,
+      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
+        rejectedSessionTag === null && !upgradeAuthUnavailable
+          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
+          : undefined
+      ),
+    })
+    ctrl4.start()
+    await flush()
+    const ws4 = FakeSocket.instances.at(-1)!
+    ws4.emitOpen()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetch4).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(abortedOnTimeout).toBe(true)
+    await vi.advanceTimersByTimeAsync(150)
+    await flush()
+    expect(fetch4).toHaveBeenCalledTimes(2)
+    expect(FakeSocket.instances.at(-1)!).not.toBe(ws4)
+    ctrl4.close()
+
+    // 5. Transient >upgradeAuthFallbackMs cold start does NOT permanently latch upgradeAuthUnavailable
+    const fetch5 = vi.fn<typeof fetch>().mockResolvedValueOnce(tokenRes({ userId: "u1", token: "slow-fallback-tok" }))
+    const ctrl5 = createWebWsController({
+      transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch5 }),
+      WebSocket: FakeSocket,
+      upgradeAuthFallbackMs: 100,
+      reconnectInitMs: 100,
+      resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+      resolveCredentials: ({ rejectedSessionTag, upgradeAuthUnavailable }) => (
+        rejectedSessionTag === null && !upgradeAuthUnavailable
+          ? { userId: "u1", token: "", sessionTag: "__cookie__" }
+          : undefined
+      ),
+    })
+    ctrl5.start()
+    await flush()
+    const ws5a = FakeSocket.instances.at(-1)!
+    ws5a.emitOpen()
+    await vi.advanceTimersByTimeAsync(100)
+    await flush()
+    expect(fetch5).toHaveBeenCalledTimes(1)
+    expect(fetch5.mock.calls[0]?.[0]).toBe("https://alook.test/api/ws/token")
+    expect(ws5a.sent.map((s) => JSON.parse(s))).toEqual([
+      { type: "auth", token: "slow-fallback-tok", communityContract: COMMUNITY_CONTRACT_VERSION },
+    ])
+    ws5a.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    expect(ctrl5.isAuthenticated()).toBe(true)
+
+    // Subsequent reconnect must re-attempt 1-RTT upgrade with 0 /api/ws/token calls
+    ws5a.emitClose(1006, "network blip")
+    await vi.advanceTimersByTimeAsync(200)
+    await flush()
+    const ws5b = FakeSocket.instances.at(-1)!
+    expect(ws5b).not.toBe(ws5a)
+    expect(fetch5).toHaveBeenCalledTimes(1)
+    ws5b.emitOpen()
+    expect(ws5b.sent).toEqual([])
+    ws5b.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+    expect(ctrl5.isAuthenticated()).toBe(true)
+    ctrl5.close()
+  })
 })

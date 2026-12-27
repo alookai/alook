@@ -12,7 +12,7 @@ import {
   createInternalCommunityUserBatchRequest,
 } from "../internal-user-broadcast"
 import { handleCommunityDeliveriesBroadcast } from "../routes/broadcast"
-import { handleUserFetch } from "./user-auth"
+import { handleUserFetch } from "./user-delivery"
 import { createOwnedBotRuntimeState } from "./owned-bot-runtime"
 import { handleUserBroadcastBatch, notifyUserDOBatch } from "./user-broadcast-batch"
 import type { WsDurableContext } from "./internal"
