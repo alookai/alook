@@ -13,9 +13,11 @@ import {
   LS_VALUE,
   TRAP_CACHE,
   createReleaseServerController,
+  listWindowsWebViewProcesses,
   log,
   parseBundlesArg,
   startDualStackServer,
+  waitForWindowsWebViewTeardown,
 } from "./smoke-cache-reset-server.mjs";
 import {
   REFETCH_ONLINE_SCRIPT,
@@ -202,40 +204,6 @@ function prepareLaunchExecutable(binaryPath, smokeDir, runId) {
   return exePath;
 }
 
-async function waitForWindowsWebViewLockRelease(smokeDir, label) {
-  if (process.platform !== "win32") return;
-  const start = Date.now();
-  const deadline = start + 15_000;
-  const lockPaths = [
-    path.join(smokeDir, "EBWebView", "lockfile"),
-    path.join(smokeDir, "EBWebView", "Default", "LOCK"),
-    path.join(smokeDir, "EBWebView", "Default", "Service Worker", "Database", "LOCK"),
-    path.join(smokeDir, "EBWebView", "Default", "Local Storage", "leveldb", "LOCK"),
-    path.join(smokeDir, "EBWebView", "Default", "Network", "Cookies"),
-  ];
-  while (Date.now() < deadline) {
-    let locked = false;
-    for (const lockPath of lockPaths) {
-      try {
-        const fd = fs.openSync(lockPath, "r+");
-        fs.closeSync(fd);
-      } catch (error) {
-        if (error?.code !== "ENOENT") {
-          locked = true;
-          break;
-        }
-      }
-    }
-    if (!locked) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      log(`${label}: Windows EBWebView lock released in ${Date.now() - start}ms`);
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  log(`warning: ${label}: Windows EBWebView lock still busy after ${Date.now() - start}ms`);
-}
-
 function launchDesktop(binaryPath, smokeDir, runId, port, label) {
   const launchPath = prepareLaunchExecutable(binaryPath, smokeDir, runId);
   log(`launching ${label}: ${launchPath} (port=${port})`);
@@ -263,13 +231,18 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
 
+  const isAlive = () => child.exitCode === null && child.signalCode === null;
+  const snapshotWindowsProcesses = async () =>
+    process.platform === "win32" ? (await listWindowsWebViewProcesses(smokeDir)) ?? [] : [];
+
   return {
     child,
     exitPromise,
     recentOutput: () => output.trim(),
     async stopGracefully() {
+      const trackedProcesses = isAlive() ? await snapshotWindowsProcesses() : [];
       let exitResult;
-      if (child.exitCode !== null || child.signalCode !== null) {
+      if (!isAlive()) {
         exitResult = await exitPromise;
       } else {
         writeTriggerAtomic(path.join(smokeDir, "trigger-exit"), "1");
@@ -285,8 +258,16 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
           exitResult = await exitPromise;
         }
       }
-      await waitForWindowsWebViewLockRelease(smokeDir, label);
+      await waitForWindowsWebViewTeardown(smokeDir, label, { trackedProcesses });
       return exitResult;
+    },
+    async forceStop(overrideLabel = label) {
+      const trackedProcesses = isAlive() ? await snapshotWindowsProcesses() : [];
+      if (isAlive()) {
+        child.kill("SIGKILL");
+      }
+      await exitPromise.catch(() => {});
+      await waitForWindowsWebViewTeardown(smokeDir, overrideLabel, { trackedProcesses });
     },
   };
 }
@@ -322,7 +303,11 @@ async function probeOnce(smokeDir, bus, proc, timeoutMs = 4_000) {
   return outcome.report;
 }
 
-async function waitForCondition(smokeDir, bus, proc, label, predicate, timeoutMs) {
+function hasHeadBuild(probe, expectedBuildId) {
+  return probe.buildId === expectedBuildId && probe.buildIdSource === "meta";
+}
+
+async function waitForCondition(smokeDir, bus, proc, controller, label, predicate, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   let lastProbe = null;
   while (Date.now() < deadline) {
@@ -330,6 +315,9 @@ async function waitForCondition(smokeDir, bus, proc, label, predicate, timeoutMs
       const probe = await probeOnce(smokeDir, bus, proc, Math.min(3_000, Math.max(500, deadline - Date.now())));
       lastProbe = probe;
       if (probe.event === "probe" && predicate(probe)) {
+        if (probe.buildIdSource === "boot-script") {
+          log(`${label}: resolved buildId=${probe.buildId} via boot-script fallback (meta detached)`);
+        }
         return probe;
       }
     } catch (error) {
@@ -340,7 +328,9 @@ async function waitForCondition(smokeDir, bus, proc, label, predicate, timeoutMs
     await new Promise((resolve) => setTimeout(resolve, PROBE_INTERVAL_MS));
   }
   throw new Error(
-    `Timed out after ${timeoutMs}ms waiting for ${label}. Last probe=${JSON.stringify(lastProbe)}\n${proc.recentOutput()}`,
+    `Timed out after ${timeoutMs}ms waiting for ${label}.` +
+      ` Last probe=${JSON.stringify(lastProbe)} Stats=${JSON.stringify(controller.state.stats)}\n` +
+      `${proc.recentOutput()}`,
   );
 }
 
@@ -353,6 +343,7 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
       smokeDir,
       bus,
       proc,
+      controller,
       `${label} PrevRelease SW active`,
       (probe) =>
         probe.buildId === releases.PrevRelease.mainBuildId &&
@@ -375,6 +366,7 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
       smokeDir,
       bus,
       proc,
+      controller,
       `${label} PrevRelease SW controlling /c`,
       (probe) =>
         probe.buildId === releases.PrevRelease.mainBuildId &&
@@ -392,7 +384,11 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
     const exit = await proc.stopGracefully();
     assert.equal(exit.code, 0, `${label} exited with ${JSON.stringify(exit)}`);
   } catch (error) {
-    await proc.stopGracefully();
+    try {
+      await proc.stopGracefully();
+    } catch {
+      await proc.forceStop();
+    }
     throw error;
   }
 }
@@ -462,6 +458,7 @@ async function main() {
       run1Dir,
       bus,
       activeProcess,
+      controller,
       "Case 1b cached PrevRelease boot across restart",
       (probe) =>
         probe.buildId === releases.PrevRelease.mainBuildId &&
@@ -481,6 +478,7 @@ async function main() {
       run1Dir,
       bus,
       activeProcess,
+      controller,
       "Case 1b PrevRelease version check seeing Build N",
       () => controller.state.stats.versionRequests >= 1,
       ACTION_TIMEOUT_MS,
@@ -495,9 +493,10 @@ async function main() {
         run1Dir,
         bus,
         activeProcess,
+        controller,
         "Case 1b hidden-window smooth upgrade PrevRelease -> Build N",
         (probe) =>
-          probe.buildId === releases.N.mainBuildId &&
+          hasHeadBuild(probe, releases.N.mainBuildId) &&
           probe.hasController &&
           probe.controllerVersion?.buildId === releases.N.mainBuildId,
         5_000,
@@ -526,9 +525,10 @@ async function main() {
         run1Dir,
         bus,
         activeProcess,
+        controller,
         "Case 1b smooth upgrade PrevRelease -> Build N",
         (probe) =>
-          probe.buildId === releases.N.mainBuildId &&
+          hasHeadBuild(probe, releases.N.mainBuildId) &&
           probe.hasController &&
           probe.controllerVersion?.buildId === releases.N.mainBuildId,
         ACTION_TIMEOUT_MS,
@@ -569,9 +569,10 @@ async function main() {
       run1Dir,
       bus,
       activeProcess,
+      controller,
       "Case 2 pre-426 Build N active, hydrated & visible",
       (probe) =>
-        probe.buildId === releases.N.mainBuildId &&
+        hasHeadBuild(probe, releases.N.mainBuildId) &&
         probe.hasController &&
         probe.controllerVersion?.buildId === releases.N.mainBuildId &&
         probe.href.includes("/c/me/") &&
@@ -602,9 +603,10 @@ async function main() {
       run1Dir,
       bus,
       activeProcess,
+      controller,
       "Case 2 real 426 Build N -> Build N+1 upgrade",
       (probe) =>
-        probe.buildId === releases.Nplus1.mainBuildId &&
+        hasHeadBuild(probe, releases.Nplus1.mainBuildId) &&
         (probe.activeWorkerVersion?.buildId === releases.Nplus1.mainBuildId ||
           probe.controllerVersion?.buildId === releases.Nplus1.mainBuildId) &&
         !probe.overlayVisible,
@@ -656,13 +658,14 @@ async function main() {
           run1Dir,
           bus,
           activeProcess,
+          controller,
           attempt === 1
             ? "Case 3 pre-trap Build N+1 SW settled"
             : `Case 3 retry ${attempt} Build N+1 or trap SW settled`,
           (probe) =>
             case3PreTrapSettled(probe) &&
             (attempt === 1 ||
-              probe.buildId === releases.Nplus1.mainBuildId ||
+              hasHeadBuild(probe, releases.Nplus1.mainBuildId) ||
               case3TrapControllerActive(probe)),
           attempt === 1 ? 10_000 : LAUNCH_TIMEOUT_MS,
         );
@@ -701,9 +704,7 @@ async function main() {
         try {
           await procToStop.stopGracefully();
         } catch {
-          procToStop.child.kill("SIGKILL");
-          await procToStop.exitPromise.catch(() => {});
-          await waitForWindowsWebViewLockRelease(run1Dir, `suite1-launch3-case3-retry${attempt}`);
+          await procToStop.forceStop(`suite1-launch3-case3-retry${attempt}`);
         }
         controller.setRelease("Nplus1", { seedCookies: false });
         activeProcess = launchDesktop(
@@ -722,6 +723,7 @@ async function main() {
       run1Dir,
       bus,
       activeProcess,
+      controller,
       "Case 3 trapped 200-OK SW shell at #room-42",
       case3FullyTrapped,
       ACTION_TIMEOUT_MS,
@@ -735,9 +737,10 @@ async function main() {
       run1Dir,
       bus,
       activeProcess,
+      controller,
       "Case 3 escape from trapped SW shell to real Build N+1",
       (probe) =>
-        probe.buildId === releases.Nplus1.mainBuildId &&
+        hasHeadBuild(probe, releases.Nplus1.mainBuildId) &&
         !probe.cachesTimedOut &&
         Array.isArray(probe.cacheKeys) &&
         !probe.cacheKeys.includes(TRAP_CACHE) &&
@@ -799,6 +802,7 @@ async function main() {
       run2Dir,
       bus,
       activeProcess,
+      controller,
       "Case 1a Desktop upgrade auto-clear PrevRelease -> HEAD Nplus1",
       (probe) => probe.buildId !== null,
       LAUNCH_TIMEOUT_MS,
@@ -807,6 +811,11 @@ async function main() {
       case1a.buildId,
       releases.Nplus1.mainBuildId,
       `Case 1a (Desktop upgrade auto-clear): expected immediate HEAD Nplus1 (${releases.Nplus1.mainBuildId}), got ${case1a.buildId} (probe=${JSON.stringify(case1a)})`,
+    );
+    assert.equal(
+      case1a.buildIdSource,
+      "meta",
+      `Case 1a (Desktop upgrade auto-clear): expected HEAD meta[name=alook-web-build], got ${JSON.stringify(case1a)}`,
     );
     assert.notEqual(
       case1a.controllerVersion?.buildId,
@@ -835,7 +844,7 @@ async function main() {
       try {
         await activeProcess.stopGracefully();
       } catch {
-        activeProcess.child.kill("SIGKILL");
+        await activeProcess.forceStop();
       }
     }
     await server.close();
