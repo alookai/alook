@@ -22,7 +22,7 @@ import {
   resolveSpawnSpec,
 } from "../../internal/probe.js";
 import { CursorAcpLane, type CursorAcpProcessFactory } from "./acp-lane.js";
-import { probeCursorAcpCatalog } from "./catalog-probe.js";
+import { CURSOR_ACP_ARGS, probeCursorAcpCatalog } from "./catalog-probe.js";
 import type { RuntimeReasoningCatalog } from "../../contract.js";
 import { discoverCursorRecentContext } from "./recent-context.js";
 
@@ -68,7 +68,7 @@ export class CursorDriver implements BackendAdapter, CursorAcpProcessFactory {
   async spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
     const { spawnEnv } = await prepareCliTransport(ctx);
     const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command;
-    const spec = resolveSpawnSpec("cursor-agent", ["acp"], override);
+    const spec = resolveSpawnSpec("cursor-agent", [...CURSOR_ACP_ARGS], override);
     return {
       process: spawnAgentProcess(spec.command, spec.args, {
         cwd: ctx.workingDirectory,

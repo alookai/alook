@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -119,7 +120,7 @@ describe("Cursor ACP model catalog", () => {
     });
     expect(spawn).toHaveBeenCalledWith(
       "/custom/cursor-agent",
-      ["acp"],
+      ["acp", "--trust"],
       expect.objectContaining({ cwd: "/safe/workspace" }),
     );
     expect(messages.map((message) => message.method)).toEqual([
@@ -228,6 +229,54 @@ describe("Cursor ACP model catalog", () => {
       timeoutMs: 25,
     })).resolves.toBeUndefined();
     expect(pidless.kill).toHaveBeenCalledWith("SIGTERM");
+  });
+
+  it("isolates and cleans up a temporary probe directory when cwd is omitted", async () => {
+    const observedCwds: string[] = [];
+    const sessionCwds: string[] = [];
+    const spawn = vi.fn((_command: string, _args: string[], opts: { cwd: string }) => {
+      observedCwds.push(opts.cwd);
+      expect(existsSync(opts.cwd)).toBe(true);
+      return fakeProcess((proc, message) => {
+        if (message.method === "initialize") {
+          respond(proc, message, { protocolVersion: 1, authMethods: [{ id: "cursor_login" }] });
+        } else if (message.method === "authenticate") {
+          respond(proc, message, null);
+        } else if (message.method === "session/new") {
+          sessionCwds.push(String((message.params as { cwd?: unknown } | undefined)?.cwd));
+          respond(proc, message, {
+            sessionId: "isolated-probe",
+            configOptions: [{ id: "model", options: [{ value: "claude-opus-4.1" }] }],
+          });
+        }
+      });
+    });
+
+    await expect(probeCursorAcpCatalog(undefined, {
+      spawn,
+      cleanup: async () => {},
+      timeoutMs: 100,
+    })).resolves.toEqual({
+      updateMode: "unsupported",
+      models: [{ id: "claude-opus-4.1", supportedReasoningEfforts: [] }],
+    });
+
+    expect(observedCwds).toHaveLength(1);
+    expect(observedCwds[0]).not.toBe(process.cwd());
+    expect(sessionCwds).toEqual(observedCwds);
+    expect(existsSync(observedCwds[0]!)).toBe(false);
+
+    // Also cleans up the isolated temp directory when spawn throws synchronously.
+    let failedSpawnCwd: string | undefined;
+    await expect(probeCursorAcpCatalog(undefined, {
+      spawn: (_command, _args, opts) => {
+        failedSpawnCwd = opts.cwd;
+        expect(existsSync(opts.cwd)).toBe(true);
+        throw new Error("spawn ENOENT");
+      },
+    })).resolves.toBeUndefined();
+    expect(failedSpawnCwd).toBeDefined();
+    expect(existsSync(failedSpawnCwd!)).toBe(false);
   });
 });
 
