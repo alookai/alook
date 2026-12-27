@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
-import { cleanupHarness, createDO, mockUpsertMachineByMachineId, mockTouchMachineHeartbeat, mockStubFetch, mockGetMachineByIdForUser, resetHarness } from "./test-harness"
+import {
+  cleanupHarness,
+  createDO,
+  mockUpsertMachineByMachineId,
+  mockTouchMachineHeartbeat,
+  mockStubFetch,
+  mockGetMachineByIdForUser,
+  resetHarness,
+  sendWsJson,
+} from "./test-harness"
 const identity = { userId: "owner", machineId: "machine", credentialHash: "a".repeat(64) }
 const catalog = { updateMode: "unsupported", models: [{ id: "native-model", supportedReasoningEfforts: [] }] }
 const frame = { type: "runtime_models", runtimeId: "codex", requestId: "request", result: { status: "complete", runtimeReport: [{ id: "codex", status: "healthy", reasoning: catalog }] } }
@@ -22,7 +31,7 @@ describe("model discovery frames", () => {
   afterEach(() => cleanupHarness())
   it("persists under the credential epoch before notifying only the owner", async () => {
     const { durable, socket, env } = setup()
-    await durable.webSocketMessage(socket as any, JSON.stringify(frame))
+    await sendWsJson(durable, socket, frame)
     expect(mockUpsertMachineByMachineId).toHaveBeenCalledWith(expect.anything(), "owner", "machine", { availableRuntimes: frame.result.runtimeReport }, identity.credentialHash)
     expect(mockUpsertMachineByMachineId.mock.invocationCallOrder[0]).toBeLessThan(mockStubFetch.mock.invocationCallOrder[0])
     expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:owner")
@@ -34,26 +43,29 @@ describe("model discovery frames", () => {
   it("drops results from revoked epochs", async () => {
     mockUpsertMachineByMachineId.mockResolvedValue(null)
     const { durable, socket } = setup()
-    await durable.webSocketMessage(socket as any, JSON.stringify(frame))
+    await sendWsJson(durable, socket, frame)
     expect(mockStubFetch).not.toHaveBeenCalled()
   })
   it("reports persistence failure without claiming a discovered catalog", async () => {
     mockUpsertMachineByMachineId.mockRejectedValue(new Error("private db error"))
     const { durable, socket } = setup()
-    await durable.webSocketMessage(socket as any, JSON.stringify(frame))
+    await sendWsJson(durable, socket, frame)
     expect(await (mockStubFetch.mock.calls[0][0] as Request).json()).toMatchObject({ result: { status: "error", code: "model_discovery_failed" } })
   })
   it("fences an error response without replacing runtime catalogs", async () => {
     const { durable, socket } = setup()
-    await durable.webSocketMessage(socket as any, JSON.stringify({ ...frame, result: { status: "error", code: "auth_required", message: "Sign in" } }))
+    await sendWsJson(durable, socket, {
+      ...frame,
+      result: { status: "error", code: "auth_required", message: "Sign in" },
+    })
     expect(mockTouchMachineHeartbeat).toHaveBeenCalledWith(expect.anything(), "owner", "machine", identity.credentialHash)
     expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
     expect(await (mockStubFetch.mock.calls[0][0] as Request).json()).toMatchObject({ result: { status: "error", code: "auth_required" } })
   })
   it("drops malformed or mismatched-runtime results", async () => {
     const { durable, socket } = setup()
-    await durable.webSocketMessage(socket as any, JSON.stringify({ ...frame, runtimeId: "missing" }))
-    await durable.webSocketMessage(socket as any, JSON.stringify({ ...frame, requestId: "" }))
+    await sendWsJson(durable, socket, { ...frame, runtimeId: "missing" }, { allowInvalid: true })
+    await sendWsJson(durable, socket, { ...frame, requestId: "" }, { allowInvalid: true })
     expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
     expect(mockStubFetch).not.toHaveBeenCalled()
   })

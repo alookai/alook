@@ -1,8 +1,8 @@
 import type { AgentActivityState } from "@alook/shared";
 import type { ActiveRuntimeAttribution, ActiveRuntimeSegment } from "./daily-token-usage.js";
 
-export const DEFAULT_ACTIVE_RUNTIME_CHECKPOINT_MS = 30_000;
-export const DEFAULT_SLEEP_JUMP_TOLERANCE_MS = 15_000;
+const DEFAULT_ACTIVE_RUNTIME_CHECKPOINT_MS = 30_000;
+const DEFAULT_SLEEP_JUMP_TOLERANCE_MS = 15_000;
 
 export function parentRuntimeWorkerKey(botId: string): string {
   return `parent:${botId}`;

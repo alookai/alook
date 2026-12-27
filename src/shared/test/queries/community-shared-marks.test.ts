@@ -23,12 +23,31 @@ describe("shared bot progress with real SQLite permissions", () => {
       seed.insert(user).values({ id, name: id, email: `${id}@mark.test`, discriminator: "0001", isBot: !id.startsWith("human"), ownerUserId: id === "a" ? "human" : id === "b" ? "human2" : null, deletedAt: id === "gone" ? createdAt : null, createdAt, updatedAt: createdAt }).run()
     }
     seed.insert(communityServer).values({ id: "s", name: "test", discriminator: "0001", ownerId: "human", createdAt }).run()
-    for (const userId of ["a", "b", "human", "human2", "gone"]) seed.insert(communityServerMember).values({ serverId: "s", userId, role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true, createdAt }).run()
-    seed.insert(communityCategory).values({ id: "private", serverId: "s", name: "private", private: 1, createdAt }).run()
+    for (const userId of ["a", "b", "human", "human2", "gone"]) {
+      seed
+        .insert(communityServerMember)
+        .values({
+          serverId: "s",
+          userId,
+          role: "member",
+          hideMyBots: false,
+          allowBotInPrivateWithoutOwner: true,
+          joinedAt: createdAt,
+        })
+        .run()
+    }
+    seed.insert(communityCategory).values({ id: "private", serverId: "s", name: "private", private: 1 }).run()
     for (const id of ["public", "private"]) seed.insert(communityChannel).values({ id, name: id, type: "text", serverId: "s", categoryId: id === "private" ? "private" : null, createdAt }).run()
     seed.insert(communityChannel).values({ id: "thread", type: "thread", serverId: "s", parentChannelId: "private", createdAt }).run()
     seed.insert(communityChannel).values({ id: "dm", type: "dm", createdAt }).run()
-    for (const channelId of ["private", "dm"]) for (const userId of ["a", "b"]) seed.insert(communityChannelMember).values({ channelId, userId, relation: "access", createdAt }).run()
+    for (const channelId of ["private", "dm"]) {
+      for (const userId of ["a", "b"]) {
+        seed
+          .insert(communityChannelMember)
+          .values({ channelId, userId, relation: "access", addedAt: createdAt })
+          .run()
+      }
+    }
     for (const channelId of ["public", "private", "thread", "dm"]) seed.insert(communityMessage).values({ id: channelId, channelId, authorId: "human", seq: 1, content: "task", createdAt }).run()
     queryParams = []
   })
@@ -103,7 +122,10 @@ describe("shared bot progress with real SQLite permissions", () => {
     seed.insert(communityChannel).values({ id: "gdm", name: "Squad", type: "group_dm", creatorId: "human", createdAt }).run()
     seed.insert(communityChannel).values({ id: "gdm_thread", name: "Side", type: "thread", parentChannelId: "gdm", creatorId: "human", createdAt }).run()
     for (const userId of ["human", "human2", "a", "b", "b2"]) {
-      seed.insert(communityChannelMember).values({ channelId: "gdm", userId, relation: "access", createdAt }).run()
+      seed
+        .insert(communityChannelMember)
+        .values({ channelId: "gdm", userId, relation: "access", addedAt: createdAt })
+        .run()
     }
     seed.insert(communityMessage).values({ id: "gdm_msg", channelId: "gdm", authorId: "human", seq: 1, content: "hi", createdAt }).run()
     seed.insert(communityMessage).values({ id: "gdm_th_msg", channelId: "gdm_thread", authorId: "human", seq: 1, content: "side", createdAt }).run()

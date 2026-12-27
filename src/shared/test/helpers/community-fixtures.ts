@@ -31,6 +31,7 @@ type ChannelMemberSeed = Partial<typeof communityChannelMember.$inferInsert> & {
   id: string
   channelId: string
   userId: string
+  hasUnread?: number
 }
 type MessageSeed = Partial<typeof communityMessage.$inferInsert> & {
   id: string
@@ -100,7 +101,7 @@ export async function seedChannels(db: Database, rows: ChannelSeed[]): Promise<v
 
 export async function seedChannelMembers(db: Database, rows: ChannelMemberSeed[]): Promise<void> {
   if (rows.length === 0) return
-  await db.insert(communityChannelMember).values(rows.map(row => ({
+  await db.insert(communityChannelMember).values(rows.map(({ hasUnread: _hasUnread, ...row }) => ({
     relation: "access",
     addedAt: DEFAULT_TS,
     ...row,

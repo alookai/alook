@@ -132,7 +132,7 @@ const STATUS_BY_CODE = new Map<string, number>(
 );
 
 export type ComputerDriverFactory = () => ComputerDriver | Promise<ComputerDriver>;
-export interface ComputerStepPayload { op: string; params?: unknown }
+interface ComputerStepPayload { op: string; params?: unknown }
 
 export interface ComputerProxyController {
   execute(actorKey: string, command: ComputerStepPayload, options?: { signal?: AbortSignal }): Promise<unknown>;

@@ -142,11 +142,11 @@ function intentPath(baseDir: string, machineId: string): string {
   return path.join(daemonDirById(baseDir, machineId), "update-intent.json");
 }
 
-export function updateLogPath(baseDir: string, machineId: string): string {
+function updateLogPath(baseDir: string, machineId: string): string {
   return path.join(daemonDirById(baseDir, machineId), "update.log");
 }
 
-export function updatePackageMapPath(baseDir: string, machineId: string): string {
+function updatePackageMapPath(baseDir: string, machineId: string): string {
   return path.join(daemonDirById(baseDir, machineId), "update-package-map.json");
 }
 

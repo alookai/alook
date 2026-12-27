@@ -32,7 +32,7 @@ export const poolToBackends = (pool: AccountPool): readonly BuiltinBackendId[] =
   }
 };
 
-export interface PersistedAccountEntry {
+interface PersistedAccountEntry {
   id: string; label: string; email?: string; order: number; createdAt: string; signedOutAt?: string; cooldownUntil?: string;
 }
 export interface PersistedPoolState {

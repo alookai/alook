@@ -39,7 +39,7 @@ export interface DiagnosticTransportResult {
   status: "uploaded" | "failed";
 }
 
-export interface DiagnosticRetryResult {
+interface DiagnosticRetryResult {
   kind: "retryable";
 }
 

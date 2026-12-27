@@ -139,7 +139,7 @@ async function probeSingleRuntime(id: RuntimeId, nowIso: string): Promise<{ info
   }
 }
 
-export async function detectRuntimesWithMetrics(): Promise<{
+async function detectRuntimesWithMetrics(): Promise<{
   runtimes: RuntimeInfo[];
   metrics: RuntimeDiscoveryMetrics;
 }> {

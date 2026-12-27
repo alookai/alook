@@ -243,7 +243,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   }
 }
 
-export type LocalExternalSendHandler = (input: {
+type LocalExternalSendHandler = (input: {
   agentId: string;
   externalRef: string;
   text: string;

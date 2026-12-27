@@ -583,7 +583,7 @@ export interface LocalCloneRecord {
   ownerDmRef?: string;
 }
 
-export interface PersistedCloneOverride {
+interface PersistedCloneOverride {
   backendId: string;
   model?: string;
 }
@@ -752,7 +752,7 @@ export function savePersistedClones(
 }
 
 const PENDING_OWNER_DM_DELETES_SUFFIX = ".pending-dm-deletes.json";
-export const MAX_PENDING_OWNER_DM_DELETES = 64;
+const MAX_PENDING_OWNER_DM_DELETES = 64;
 
 export function pendingOwnerDmDeletesFilePath(stateDir: string, agentId: string): string {
   return path.join(stateDir, `${sanitizeAgentId(agentId)}${PENDING_OWNER_DM_DELETES_SUFFIX}`);
@@ -778,7 +778,7 @@ export function loadPendingOwnerDmDeletes(filePath: string): string[] {
   }
 }
 
-export function savePendingOwnerDmDeletes(
+function savePendingOwnerDmDeletes(
   stateDir: string,
   filePath: string,
   channelIds: readonly string[],

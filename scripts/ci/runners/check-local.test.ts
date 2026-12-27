@@ -4,7 +4,13 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { buildExecutionPlan, loadScopeManifest, queryNativeTasks } from "./changed-scopes.mjs"
-import { collectLocalChanges, localCheckCommands, localCheckWaves, runCli, runLocalChecks } from "./check-local.mjs"
+import {
+  collectLocalChanges,
+  localCheckCommands,
+  localCheckWaves,
+  runCli,
+  runLocalChecks,
+} from "./check-local.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 function repository(files: Record<string, string> = { "base.ts": "export const base = 1\n" }) {
@@ -254,6 +260,18 @@ describe("local canonical checks", () => {
       expect(localCheckCommands(null, { fast: true, changes: stagedInput.changes, root: fixture.root })).toEqual([
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
       ])
+      const executedFast: string[][] = []
+      await runCli(["--fast"], {
+        root: fixture.root,
+        executeAsync: async (command: string, args: string[]) => {
+          executedFast.push([command, ...args])
+          return { status: 0 }
+        },
+      })
+      expect(executedFast).toEqual([[
+        "pnpm", "--dir", "src/daemon", "exec", "eslint",
+        "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts",
+      ]])
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
     }
@@ -324,6 +342,98 @@ describe("local canonical checks", () => {
       expect(order).toHaveLength(1)
     } finally {
       rmSync(failRoot, { recursive: true, force: true })
+    }
+  })
+
+  it("reuses plan.suites.knip_tasks (including dependents) in --fast --knip without affecting --fast", async () => {
+    const sharedSource = "src/shared/src/constants.ts"
+    const fixture = repository({
+      [sharedSource]: "export const v = 1\n",
+      "src/shared/.oxlintrc.json": "{}\n",
+    })
+    try {
+      writeFileSync(join(fixture.root, sharedSource), "export const v = 2\n")
+      const input = collectLocalChanges({ root: fixture.root })
+      const plan = buildExecutionPlan(input.changes, {
+        nativeTasks: queryNativeTasks({ root: fixture.root, ...input }),
+      })
+      expect(plan.suites.knip_tasks).toContain("@alook/shared#knip")
+      expect(plan.suites.knip_tasks).toContain("@alook/daemon#knip")
+
+      const fastKnipWaves = localCheckWaves(plan, {
+        fast: true,
+        knip: true,
+        changes: input.changes,
+        root: fixture.root,
+      })
+      expect(fastKnipWaves).toEqual([[
+        [
+          "pnpm", "--dir", "src/shared", "exec", "oxlint", "--type-aware", "--threads=2",
+          "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json",
+          "src/constants.ts",
+        ],
+        ["node", "scripts/ci/runners/run-turbo.mjs", "run", ...plan.suites.knip_tasks],
+      ]])
+
+      const fullFastKnip = localCheckWaves(buildExecutionPlan([], { forceFull: true }), {
+        fast: true,
+        knip: true,
+        changes: [],
+        root: fixture.root,
+      })
+      expect(fullFastKnip).toEqual([[["pnpm", "knip"]]])
+
+      const fastOnlyCmds = localCheckCommands(plan, {
+        fast: true,
+        changes: input.changes,
+        root: fixture.root,
+      })
+      expect(fastOnlyCmds.some((cmd) => cmd.some((arg) => arg.includes("knip")))).toBe(false)
+
+      const executed: string[][] = []
+      const cliPlan = await runCli(["--fast", "--", "--knip"], {
+        root: fixture.root,
+        executeAsync: async (command: string, args: string[]) => {
+          executed.push([command, ...args])
+          return { status: 0 }
+        },
+      })
+      expect(cliPlan?.suites.knip_tasks).toEqual(plan.suites.knip_tasks)
+      expect(executed).toEqual(fastKnipWaves.flat())
+
+      // Empty knip_tasks (e.g. docs-only change) skips knip command cleanly in --fast --knip
+      const docsPlan = buildExecutionPlan([{ status: "M", path: "README.md" }])
+      expect(localCheckWaves(docsPlan, { fast: true, knip: true, changes: [], root: fixture.root })).toEqual([])
+      const docsFixture = repository({ "README.md": "base\n" })
+      try {
+        writeFileSync(join(docsFixture.root, "README.md"), "updated\n")
+        const docsExecuted: string[][] = []
+        await runCli(["--fast", "--knip"], {
+          root: docsFixture.root,
+          executeAsync: async (command: string, args: string[]) => {
+            docsExecuted.push([command, ...args])
+            return { status: 0 }
+          },
+        })
+        expect(docsExecuted).toEqual([])
+      } finally {
+        rmSync(docsFixture.root, { recursive: true, force: true })
+      }
+
+      const planOut = JSON.parse(
+        execFileSync(
+          process.execPath,
+          ["scripts/ci/runners/check-local.mjs", "--fast", "--", "--knip", "--base", "HEAD", "--plan"],
+          { encoding: "utf8" },
+        ),
+      )
+      expect(planOut.waves).toEqual(localCheckWaves(planOut.plan, {
+        fast: true,
+        knip: true,
+        changes: planOut.plan.changes,
+      }))
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
     }
   })
 })

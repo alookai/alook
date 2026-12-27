@@ -14,14 +14,9 @@
  */
 
 export {
-  RUNTIME_CONFIG_VERSION,
   makeRuntimeConfig,
 } from "@alook/shared/runtime-config";
 export type {
-  ReasoningEffort,
-  ModelConfig,
-  ProviderConfig,
-  ModeConfig,
   RuntimeConfig,
 } from "@alook/shared/runtime-config";
 

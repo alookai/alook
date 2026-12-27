@@ -65,7 +65,7 @@ function scriptedDb(steps: Array<{ method: string; rows: unknown[] }>) {
   db.select = chain.select;
   db.insert = chain.insert;
   db.update = chain.update;
-  return { db, chain, calls, remaining: steps };
+  return { db: db as unknown as Database, chain, calls, remaining: steps };
 }
 
 function queryDb(resultRows: unknown[][]) {
@@ -100,7 +100,7 @@ function queryDb(resultRows: unknown[][]) {
     }
   };
   return {
-    db: { select: chain.select, insert: chain.insert, update: chain.update },
+    db: { select: chain.select, insert: chain.insert, update: chain.update } as unknown as Database,
     chain,
     calls,
     remaining: resultRows,
@@ -202,7 +202,7 @@ describe("diagnostic report query contract", () => {
       config.indexes
         .map((entry) => ({
           name: entry.config.name,
-          columns: entry.config.columns.map((column) => column.name),
+          columns: entry.config.columns.map((column) => ("name" in column ? column.name : "")),
           unique: entry.config.unique,
           partial: entry.config.where !== undefined,
         }))
@@ -720,7 +720,7 @@ describe("diagnostic report query contract", () => {
         q.failPendingDiagnosticReport(db, {
           reportId: "",
           machineId: MACHINE_ID,
-          failureCode: "machine_offline",
+          failureCode: "offline",
           nowMs: NOW_MS,
         }),
       ).resolves.toBeNull();

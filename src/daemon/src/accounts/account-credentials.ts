@@ -82,7 +82,7 @@ const readClaudeEmail = (homeDir: string): string | undefined => {
   }
 };
 
-export function isSafeStagingPath(rootDir: string, targetPath: string): boolean {
+function isSafeStagingPath(rootDir: string, targetPath: string): boolean {
   const base = resolve(rootDir);
   const target = resolve(targetPath);
   const rel = relative(base, target);

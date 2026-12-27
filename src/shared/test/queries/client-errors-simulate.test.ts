@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-// @ts-expect-error -- runtime ESM simulation script tested directly offline
 import {
   assertSafeSimulationBaseUrl,
   parseSimulateCliArgs,
   runClientErrorSimulation,
+  // @ts-expect-error -- runtime ESM simulation script tested directly offline
 } from "../../../../scripts/analytics/client-errors-simulate.mjs"
 
 describe("client-errors-simulate.mjs safety guard & simulation runner", () => {

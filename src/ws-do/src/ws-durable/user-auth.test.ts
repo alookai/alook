@@ -82,10 +82,24 @@ const setupAnaUnauthDO = () => {
 const createTargetSocket = (userId = "user-42", extra: Record<string, unknown> = {}) =>
   createAuthUserSocket(userId, { targetUserId: userId, ...extra })
 
-const sendAuth = (durable: Durable, ws: MockWebSocket, extra: Record<string, unknown> = {}) =>
-  sendWsJson(durable, ws, { type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION, ...extra })
-const sendAuthAndFlush = async (durable: Durable, ws: MockWebSocket, extra: Record<string, unknown> = {}) => {
-  await sendAuth(durable, ws, extra)
+const sendAuth = (
+  durable: Durable,
+  ws: MockWebSocket,
+  extra: Record<string, unknown> = {},
+  options?: { allowInvalid?: boolean },
+) => sendWsJson(
+  durable,
+  ws,
+  { type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION, ...extra },
+  options,
+)
+const sendAuthAndFlush = async (
+  durable: Durable,
+  ws: MockWebSocket,
+  extra: Record<string, unknown> = {},
+  options?: { allowInvalid?: boolean },
+) => {
+  await sendAuth(durable, ws, extra, options)
   await flushAsyncWork()
 }
 const closeSocket = async (durable: Durable, ws: MockWebSocket, reason = "test complete") => {
@@ -824,14 +838,14 @@ describe("WebSocketDurableObject", () => {
       { type: "connection.pong", nonce: "resume_123" },
     ])("consumes invalid or client-response control frame %#", async (frame) => {
       const { durable, ws } = setupDirectDO()
-      await sendWsJson(durable, ws, frame)
+      await sendWsJson(durable, ws, frame, { allowInvalid: true })
       expectSilent(ws)
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
     })
 
     it.each([[], {}, { type: 4 }, null, "text", 4])("ignores malformed control frames %j", async (frame) => {
       const { durable, ws } = setupDirectDO()
-      await sendWsJson(durable, ws, frame)
+      await sendWsJson(durable, ws, frame, { allowInvalid: true })
       expectSilent(ws)
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
     })
@@ -877,7 +891,7 @@ describe("WebSocketDurableObject", () => {
           type: "auth",
           token: "valid-token",
           ...(version === undefined ? {} : { communityContract: version }),
-        })
+        }, { allowInvalid: true })
         expectAttachment(ws, { authenticated: false })
         expectUnsupportedContractError(ws)
       },
@@ -1013,21 +1027,26 @@ describe("WebSocketDurableObject", () => {
 
     it("closes with 1008 when auth message has no token", async () => {
       const { durable, ws } = setupUnauthDO()
-      await sendWsJson(durable, ws, { type: "auth", communityContract: BUSINESS_SCHEMA_VERSION })
+      await sendWsJson(
+        durable,
+        ws,
+        { type: "auth", communityContract: BUSINESS_SCHEMA_VERSION },
+        { allowInvalid: true },
+      )
       expectClosedSilent(ws, 1008, "Unauthorized")
       expect(mockGetValidSession).not.toHaveBeenCalled()
     })
 
     it("closes with 1008 when auth message has empty string token", async () => {
       const { durable, ws } = setupUnauthDO()
-      await sendAuth(durable, ws, { token: "" })
+      await sendAuth(durable, ws, { token: "" }, { allowInvalid: true })
       expectClosedSilent(ws, 1008, "Unauthorized")
       expect(mockGetValidSession).not.toHaveBeenCalled()
     })
 
     it("closes unauthenticated connection sending non-auth message", async () => {
       const { durable, ws } = setupUnauthDO()
-      await sendWsJson(durable, ws, { type: "some-event" })
+      await sendWsJson(durable, ws, { type: "some-event" }, { allowInvalid: true })
       expect(ws.close).toHaveBeenCalledWith(1008, "Not authenticated")
     })
 
@@ -1050,7 +1069,7 @@ describe("WebSocketDurableObject", () => {
       await durable.webSocketMessage(authWs as any, new ArrayBuffer(4))
       expectSilent(authWs)
 
-      await durable.webSocketMessage(authWs as any, JSON.stringify({ type: "noop", pad: "x".repeat(70_000) }))
+      await sendWsJson(durable, authWs, { type: "noop", pad: "x".repeat(70_000) }, { allowInvalid: true })
       expect(authWs.close).toHaveBeenCalledWith(1009, "Message too big")
 
       const unauthBinary = createUnauthSocket("user-42")
@@ -1058,12 +1077,12 @@ describe("WebSocketDurableObject", () => {
       expect(unauthBinary.close).toHaveBeenCalledWith(1008, "Not authenticated")
 
       const unauthBig = createUnauthSocket("user-42")
-      await durable.webSocketMessage(unauthBig as any, JSON.stringify({ type: "auth", token: "a".repeat(5_000) }))
+      await sendWsJson(durable, unauthBig, { type: "auth", token: "a".repeat(5_000) }, { allowInvalid: true })
       expect(unauthBig.close).toHaveBeenCalledWith(1009, "Message too big")
 
       for (const frame of [{}, [], { type: 123 }, null, "hello", 42]) {
         const ws = createUnauthSocket("user-42")
-        await sendWsJson(durable, ws, frame)
+        await sendWsJson(durable, ws, frame, { allowInvalid: true })
         expect(ws.close, `unauth frame ${JSON.stringify(frame)}`).toHaveBeenCalledWith(1008, "Not authenticated")
       }
     })
@@ -1124,7 +1143,12 @@ describe("WebSocketDurableObject", () => {
 
   it("refuses the retired machine-token handshake without querying credentials", async () => {
     const { durable, ws } = setupDirectDO(createUnauthSocket("user-1"))
-    await sendWsJson(durable, ws, { type: "auth", machineToken: "al_retired", daemonId: "old-daemon" })
+    await sendWsJson(
+      durable,
+      ws,
+      { type: "auth", machineToken: "al_retired", daemonId: "old-daemon" },
+      { allowInvalid: true },
+    )
     expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
     expect(mockGetValidSessionWithIdentity).not.toHaveBeenCalled()
   })
@@ -1235,7 +1259,7 @@ describe("current socket frame version admission", () => {
         userId: "user-42",
         statusEmoji: null,
         statusText: "Must not publish",
-      })
+      }, { allowInvalid: true })
 
       expectClosedSilent(ws, 1008, "Unsupported community contract")
       expect(mockUpdateProfile).not.toHaveBeenCalled()
@@ -1824,7 +1848,7 @@ describe("current socket frame version admission", () => {
         schemaVersion: BUSINESS_SCHEMA_VERSION,
         channelId: "ch-1",
       })
-      await sendWsJson(durable, roWs, { type: "agent:interrupt", requestId: "req-1", agentId: "bot-1", reason: "stop" })
+      await sendWsJson(durable, roWs, { type: "agent:interrupt", agentId: "bot-1" })
       await flushAsyncWork()
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
@@ -2031,7 +2055,7 @@ describe("current socket frame version admission", () => {
       mockGetValidSessionWithIdentity.mockResolvedValue(makeSessionIdentity(ANA_IDENTITY, "sess-1"))
       await sendAuth(durable, desktopWs!, { clientKind: "desktop" })
       await sendAuth(durable, webWs!, { clientKind: "web" })
-      await sendAuthAndFlush(durable, unknownWs!, { clientKind: "smartwatch" })
+      await sendAuthAndFlush(durable, unknownWs!, { clientKind: "smartwatch" }, { allowInvalid: true })
       expectAttachment(desktopWs!, { authenticated: true, clientKind: "desktop" })
       expectAttachment(webWs!, { authenticated: true, clientKind: "web" })
       expectAttachment(unknownWs!, { authenticated: true })

@@ -100,8 +100,8 @@ describe("community query contracts", () => {
 
       const channelAudience = await getPrivateChannelAudienceUserIds(db, "ch-priv")
       const threadAudience = await getPrivateChannelAudienceUserIds(db, "th-1")
-      expect(channelAudience.toSorted()).toEqual(["member", "owner"])
-      expect(threadAudience.toSorted()).toEqual(["member", "owner"])
+      expect([...channelAudience].sort()).toEqual(["member", "owner"])
+      expect([...threadAudience].sort()).toEqual(["member", "owner"])
       await expect(getPrivateChannelAudienceUserIds(db, "missing")).resolves.toEqual([])
     } finally {
       sqlite.close()
@@ -301,7 +301,7 @@ describe("community query contracts", () => {
         .select({ userId: communityQuestionTodo.userId })
         .from(communityQuestionTodo)
         .where(eq(communityQuestionTodo.messageId, srvQuestion.id))
-      expect(todos.map((t) => t.userId).toSorted()).toEqual(["alice", "carol"])
+      expect(todos.map((t) => t.userId).sort()).toEqual(["alice", "carol"])
 
       await db.insert(communityMention).values({
         id: "mn-srv-q",
@@ -356,7 +356,7 @@ describe("community query contracts", () => {
         authorKind: "human",
         content: "DM answer",
         replyToId: dmRoot.id,
-        preserveReadStateWhenOtherUnread: { serverId: null },
+        preserveReadStateWhenOtherUnread: {},
       })
 
       const [dmReadState] = await db
@@ -372,7 +372,7 @@ describe("community query contracts", () => {
         { channelId: "ch-srv", seq: 99 },
         { channelId: "ch-srv", seq: 0 },
       ])
-      expect(bySeqs.map((m) => m.seq).toSorted((a, b) => a - b)).toEqual([1, 3])
+      expect(bySeqs.map((m) => m.seq).sort((a, b) => a - b)).toEqual([1, 3])
 
       const repliers = await listReplierUserIdsByReplyTargets(db, "ch-srv", [srvQuestion.id])
       expect(repliers.get(srvQuestion.id)).toEqual(["alice"])

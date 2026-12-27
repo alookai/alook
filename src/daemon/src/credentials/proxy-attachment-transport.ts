@@ -22,7 +22,7 @@ import {
 
 const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-export const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
+const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const DOC_SCAN_MAX_BYTES = 2 * ALOOK_DOC_MAX_BYTES + 256 * 1024;
 const STATE_SCAN_MAX_BYTES = 2 * ALOOK_PAGE_STATE_MAX_BYTES + 16 * 1024;
 const PAGE_PASS_STATUSES = new Set([400, 403, 404, 429, 503, 504]);
@@ -73,7 +73,7 @@ export function resolveUpstreamTimeoutMs(
   }
 }
 
-export function fetchUpstreamAttachmentViaPool(
+function fetchUpstreamAttachmentViaPool(
   upstream: URL,
   upstreamClient: typeof http | typeof https,
   upstreamAgent: http.Agent,

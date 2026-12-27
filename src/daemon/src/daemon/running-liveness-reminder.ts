@@ -1,7 +1,7 @@
 import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 
 export const DEFAULT_LIVENESS_REMINDER_INTERVAL_MS = 30 * 60_000;
-export const DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS = 3;
+const DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS = 3;
 const MAX_LOG_ERROR_LEN = 160;
 
 export interface RunningLivenessActivity {

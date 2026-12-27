@@ -35,7 +35,7 @@ export async function readSnapshotJsonLines(args: {
   return { rows, warnings: stream.warnings, droppedRows: stream.stats.droppedRows };
 }
 
-export function openSnapshotJsonLineStream(args: {
+function openSnapshotJsonLineStream(args: {
   source: Pick<RotatingFileSink, "openSnapshot">;
   sourceName: SnapshotSourceName;
   fromMs: number;

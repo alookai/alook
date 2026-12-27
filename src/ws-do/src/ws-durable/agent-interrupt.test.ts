@@ -9,6 +9,7 @@ import {
   mockLogWarn,
   mockStubFetch,
   resetHarness,
+  sendWsJson,
 } from "./test-harness"
 
 const request = { type: "agent:interrupt", agentId: "bot_1" }
@@ -35,7 +36,7 @@ describe("agent running-turn interrupt WS routing", () => {
     const ws = userSocket("other_1")
     mockGetBotBindingWithOwner.mockResolvedValue(binding)
 
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, ws, request)
 
     expect(mockGetActiveDoNamesForMachine).not.toHaveBeenCalled()
     expect(mockStubFetch).not.toHaveBeenCalled()
@@ -46,7 +47,7 @@ describe("agent running-turn interrupt WS routing", () => {
     const ws = userSocket()
     mockGetBotBindingWithOwner.mockResolvedValue({ ...binding, isActive: false })
 
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, ws, request)
 
     expect(mockGetActiveDoNamesForMachine).not.toHaveBeenCalled()
     expect(mockStubFetch).not.toHaveBeenCalled()
@@ -57,7 +58,7 @@ describe("agent running-turn interrupt WS routing", () => {
     const ws = userSocket()
     mockGetBotBindingWithOwner.mockRejectedValue(new Error("D1 unavailable"))
 
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, ws, request)
 
     expect(mockGetActiveDoNamesForMachine).not.toHaveBeenCalled()
     expect(mockStubFetch).not.toHaveBeenCalled()
@@ -73,7 +74,7 @@ describe("agent running-turn interrupt WS routing", () => {
     mockGetBotBindingWithOwner.mockResolvedValue(binding)
     mockGetActiveDoNamesForMachine.mockResolvedValue(["do_1"])
 
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, ws, request)
 
     expect(env.WS_DO.idFromName).toHaveBeenCalledWith("community-machine:do_1")
     const forwarded = mockStubFetch.mock.calls[0]![0] as Request
@@ -89,7 +90,7 @@ describe("agent running-turn interrupt WS routing", () => {
     mockGetActiveDoNamesForMachine.mockResolvedValue(["stale", "active"])
     mockStubFetch.mockRejectedValueOnce(new Error("stale DO"))
 
-    await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, ws, request)
 
     expect(env.WS_DO.idFromName).toHaveBeenNthCalledWith(1, "community-machine:stale")
     expect(env.WS_DO.idFromName).toHaveBeenNthCalledWith(2, "community-machine:active")
@@ -108,40 +109,37 @@ describe("agent running-turn interrupt WS routing", () => {
       mockGetActiveDoNamesForMachine.mockResolvedValue(["do_1"])
 
       for (let i = 0; i < 30; i += 1) {
-        await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+        await sendWsJson(durable, ws, request)
       }
 
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(1)
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
 
       // Distinct agentId on the same socket is allowed immediately
-      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify({ type: "agent:interrupt", agentId: "bot_2" }))
+      await sendWsJson(durable, ws, { type: "agent:interrupt", agentId: "bot_2" })
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(2)
       expect(mockStubFetch).toHaveBeenCalledTimes(2)
 
       // After cooldown window, bot_1 is allowed again
       vi.advanceTimersByTime(500)
-      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      await sendWsJson(durable, ws, request)
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(3)
       expect(mockStubFetch).toHaveBeenCalledTimes(3)
 
       // Rotating fake agentIds hits the per-socket sliding-window cap (6 / 2s) and cannot evict real bot cooldowns
       for (let i = 0; i < 80; i += 1) {
-        await durable.webSocketMessage(
-          ws as unknown as WebSocket,
-          JSON.stringify({ type: "agent:interrupt", agentId: `fake_bot_${i}` }),
-        )
+        await sendWsJson(durable, ws, { type: "agent:interrupt", agentId: `fake_bot_${i}` })
       }
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(6)
       expect(mockStubFetch).toHaveBeenCalledTimes(6)
 
       // bot_1 is still within its 500ms cooldown and cannot be bypassed via fake agentId rotation
-      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      await sendWsJson(durable, ws, request)
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(6)
 
       // Once the 2s socket window clears, normal interrupts resume
       vi.advanceTimersByTime(2_100)
-      await durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(request))
+      await sendWsJson(durable, ws, request)
       expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(7)
       expect(mockStubFetch).toHaveBeenCalledTimes(7)
     } finally {
@@ -164,13 +162,13 @@ describe("agent running-turn interrupt WS routing", () => {
       sessionValidUntil: Date.now() + 60_000,
     })
 
-    await durable.webSocketMessage(sdkWriteWs as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, sdkWriteWs, request)
     expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     expect(mockStubFetch).not.toHaveBeenCalled()
 
     // Positive control: normal browser session forwards identical frame to machine DO
     const browserWs = userSocket("owner_1")
-    await durable.webSocketMessage(browserWs as unknown as WebSocket, JSON.stringify(request))
+    await sendWsJson(durable, browserWs, request)
     expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(1)
     expect(mockStubFetch).toHaveBeenCalledTimes(1)
   })

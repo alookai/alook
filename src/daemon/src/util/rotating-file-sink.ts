@@ -38,7 +38,7 @@ import {
   type Stats,
 } from "node:fs";
 
-export interface RotatingFileSnapshot {
+interface RotatingFileSnapshot {
   files: Array<{ path: string; fd: number; size: number }>;
   close(): void;
 }

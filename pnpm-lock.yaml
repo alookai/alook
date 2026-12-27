@@ -226,6 +226,9 @@ importers:
       fast-check:
         specifier: ^5.0.1
         version: 5.0.1
+      knip:
+        specifier: ^6.32.2
+        version: 6.32.2
       sucrase:
         specifier: ^3.35.1
         version: 3.35.1
@@ -999,6 +1002,9 @@ importers:
       wrangler:
         specifier: 4.176.0
         version: 4.176.0(@types/node@25.9.4)(vitest@5.1.2)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   tests/utils:
     dependencies:
@@ -15666,10 +15672,6 @@ snapshots:
     dependencies:
       walk-up-path: 4.0.0
 
-  fdir@6.5.0(picomatch@4.0.5):
-    optionalDependencies:
-      picomatch: 4.0.5
-
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
@@ -16431,18 +16433,18 @@ snapshots:
 
   knip@6.32.2:
     dependencies:
-      fdir: 6.5.0(picomatch@4.0.5)
+      fdir: 6.5.0(picomatch@4.0.7)
       formatly: 0.3.0
       get-tsconfig: 4.14.1
       jiti: 2.7.0
       oxc-parser: 0.143.0
       oxc-resolver: 11.24.2
-      picomatch: 4.0.5
+      picomatch: 4.0.7
       smol-toml: 1.9.1
       strip-json-comments: 5.0.3
       tinyglobby: 0.2.17
       unbash: 4.0.10
-      yaml: 2.9.0
+      yaml: 2.9.1
       zod: 4.6.7
 
   kolorist@1.8.0: {}

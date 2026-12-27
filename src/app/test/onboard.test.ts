@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   isRunning: vi.fn(() => false),
   patchWranglerConfigs: vi.fn(),
   runMigrations: vi.fn(),
-  spawn: vi.fn(() => ({ unref: vi.fn() })),
+  spawn: vi.fn<() => { unref: ReturnType<typeof vi.fn>; on?: ReturnType<typeof vi.fn> }>(() => ({ unref: vi.fn() })),
   startServices: vi.fn(),
   waitForServer: vi.fn(),
   writeSavedPorts: vi.fn(),

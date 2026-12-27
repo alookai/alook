@@ -71,7 +71,7 @@ function createTrackedMigratedDb() {
   })
   const tracker = wrapNativeBatchCounter(db, sqlite, batch)
   onQuery = tracker.onLogQuery
-  return { sqlite, db, ...tracker }
+  return { db, ...tracker }
 }
 
 describe("Track 4 batching contracts (real migrated SQLite)", () => {

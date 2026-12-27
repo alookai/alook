@@ -65,7 +65,7 @@ it("tracks inherited private channel access and scoped writes on the migrated sc
       ok: true,
       resolved: { channel: { id: "thread" }, parentChannel: { id: "private" }, caps: { isPrivate: true } },
     });
-    expect((await resolveScopeMembers(db, "thread")).toSorted((a, b) => a.userId.localeCompare(b.userId))).toEqual([
+    expect([...(await resolveScopeMembers(db, "thread"))].sort((a, b) => a.userId.localeCompare(b.userId))).toEqual([
       { userId: "owner", role: "member", source: "explicit" },
       { userId: "viewer", role: "admin", source: "explicit" },
     ]);

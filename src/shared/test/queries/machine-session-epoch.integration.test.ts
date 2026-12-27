@@ -65,7 +65,14 @@ describe("machine session epoch SQL transaction", () => {
 
   it("preserves machine identity metadata on a catalog-only ready update", async () => {
     sqlite.prepare("UPDATE community_machine SET display_name = ? WHERE id = ?").run("My laptop", "cm_machine");
-    const availableRuntimes = [{ id: "codex", reasoning: { updateMode: "unsupported" as const, models: [{ id: "native-model", supportedReasoningEfforts: [] }] } }];
+    const availableRuntimes = [{
+      id: "codex",
+      status: "healthy" as const,
+      reasoning: {
+        updateMode: "unsupported" as const,
+        models: [{ id: "native-model", supportedReasoningEfforts: [] }],
+      },
+    }];
     const result = await transitionMachineSessionEpoch(db as any, {
       type: "ready", epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH }, metadata: { availableRuntimes },
     });

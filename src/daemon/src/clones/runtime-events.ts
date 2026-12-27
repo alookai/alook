@@ -165,7 +165,7 @@ function formatWatchdogTimeout(ms: number): string {
   return `${ms}ms`;
 }
 
-export function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
+function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
   if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
   if (host.stuckTurnTimeoutMs <= 0 || entry.stopping) return;
   entry.stuckTurnTimer = setTimeout(() => {

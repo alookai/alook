@@ -7,6 +7,7 @@ import {
 import { createMockCtx, createUserSocket } from "../__mocks__/cf"
 import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
 import { createCountingSqliteD1, seedServerWithMembers } from "../test/sqlite-d1"
+import { assertValidWsTestFrame, type WsFrameBuilderOptions } from "../test/ws-frame-validator"
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -176,8 +177,15 @@ const readRoomOnline = async (roomDo: WsDoInstance): Promise<string[]> => {
   return body.onlineUserIds
 }
 
-const sendUserFrame = (doInst: WsDoInstance, ws: unknown, frame: Record<string, unknown>) =>
-  doInst.webSocketMessage(ws as WebSocket, JSON.stringify(frame))
+const sendUserFrame = (
+  doInst: WsDoInstance,
+  ws: unknown,
+  frame: Record<string, unknown>,
+  options?: WsFrameBuilderOptions,
+) => {
+  if (!options?.allowInvalid) assertValidWsTestFrame(frame, "sendUserFrame")
+  return doInst.webSocketMessage(ws as WebSocket, JSON.stringify(frame))
+}
 const sendFocus = (doInst: WsDoInstance, ws: unknown, serverId: string | null, channelIds: string[]) =>
   sendUserFrame(doInst, ws, {
     type: COMMUNITY_FOCUS_SET_EVENT,

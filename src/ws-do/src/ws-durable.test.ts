@@ -7,6 +7,7 @@ import {
   mockLogWarn,
   mockUpdateProfile,
   resetHarness,
+  sendWsJson,
 } from "./ws-durable/test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -28,10 +29,7 @@ describe("WebSocketDurableObject", () => {
     it("drops inbound frames before parsing when the cached identity is missing", async () => {
       const { durable, storage } = createDO()
 
-      await durable.webSocketMessage(
-        machineWs() as any,
-        JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }),
-      )
+      await sendWsJson(durable, machineWs(), { type: "agent_activity", agentId: "bot_1", state: "running" })
 
       expect(storage.get).toHaveBeenCalledWith("community-machine-identity")
       expect(mockGetBotBinding).not.toHaveBeenCalled()

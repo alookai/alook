@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/index.ts",
+    "src/cli/index.ts",
+    "scripts/**/*.{ts,mjs}"
+  ],
+  "project": [
+    "src/**/*.ts",
+    "scripts/**/*.{ts,mjs}"
+  ],
+  "ignoreDependencies": [
+    "@jitl/quickjs-wasmfile-release-sync",
+    "quickjs-emscripten-core"
+  ],
+  "ignoreBinaries": [
+    "mkfifo",
+    "openssl"
+  ],
+  "vitest": {
+    "entry": [
+      "src/**/*.test.ts"
+    ]
+  }
+}

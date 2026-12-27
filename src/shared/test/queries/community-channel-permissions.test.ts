@@ -116,8 +116,18 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       });
 
       // 5 & 6. DM & Group DM stay unaffected by server channel permissions.
-      const chDm = await channelQueries.createChannel(db, { type: "dm", creatorId: "u_member" });
-      const chGroup = await channelQueries.createChannel(db, { type: "group_dm", name: "squad", creatorId: "u_member" });
+      const chDm = await channelQueries.createChannel(db, {
+        serverId: null,
+        name: "",
+        type: "dm",
+        creatorId: "u_member",
+      });
+      const chGroup = await channelQueries.createChannel(db, {
+        serverId: null,
+        type: "group_dm",
+        name: "squad",
+        creatorId: "u_member",
+      });
       await db.insert(communityChannelMember).values([
         { id: "cm_dm_1", channelId: chDm.id, userId: "u_member", relation: "access", source: "explicit" },
         { id: "cm_dm_2", channelId: chDm.id, userId: "b_member", relation: "access", source: "explicit" },

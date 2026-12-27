@@ -1448,6 +1448,29 @@ describe("scope manifest", () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+
+    for (const badKnip of [
+      undefined, "", "true", "echo ok", "knip || true", "knip --no-exit-code",
+      'knip "--no-exit-code"', "knip --help", "knip --max-issues=9999",
+      "knip --production", "knip --exclude files", "knip --fix", "knip > /dev/null",
+      "knip\u00a0--strict", "knip\n--strict",
+    ]) {
+      const { manifest: knipManifest, root: knipRoot } = workspaceFixture()
+      try {
+        const knipPkg = knipManifest.packages.find((entry) => entry.knip)!
+        const pkgPath = join(knipRoot, knipPkg.root, "package.json")
+        const pkgJson = JSON.parse(readFileSync(pkgPath, "utf8"))
+        if (badKnip === undefined) delete pkgJson.scripts.knip
+        else pkgJson.scripts.knip = badKnip
+        writeFileSync(pkgPath, JSON.stringify(pkgJson))
+        expect(() => validateScopeManifest(knipManifest, {
+          root: knipRoot,
+          specs: allManifestUiSpecs(knipManifest),
+        })).toThrow("declares knip scope")
+      } finally {
+        rmSync(knipRoot, { recursive: true, force: true })
+      }
+    }
   })
 })
 

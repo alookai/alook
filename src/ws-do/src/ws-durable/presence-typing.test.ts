@@ -94,13 +94,14 @@ function sendTyping(
   channelId?: unknown,
   kind: "start" | "stop" = "start",
   extra: Record<string, unknown> = {},
+  options?: { allowInvalid?: boolean },
 ) {
   return sendWsJson(durable, ws, {
     type: `community:typing.${kind}`,
     ...(channelId !== undefined ? { channelId } : {}),
     schemaVersion: BUSINESS_SCHEMA_VERSION,
     ...extra,
-  })
+  }, options)
 }
 
 function sendFocusSet(durable: Durable, ws: MockWebSocket, serverId: string, channelIds: string[]) {
@@ -716,7 +717,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws)
+      await sendTyping(durable, ws, undefined, "start", {}, { allowInvalid: true })
       await flushAsyncWork()
 
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
@@ -1015,8 +1016,8 @@ describe("WebSocketDurableObject", () => {
       const ws = createAuthUserSocket("sender-1")
 
       for (const badChannelId of [123, { id: "ch" }, ["ch"], ""]) {
-        await sendTyping(durable, ws, badChannelId, "start")
-        await sendTyping(durable, ws, badChannelId, "stop")
+        await sendTyping(durable, ws, badChannelId, "start", {}, { allowInvalid: true })
+        await sendTyping(durable, ws, badChannelId, "stop", {}, { allowInvalid: true })
       }
       await flushAsyncWork()
 
@@ -1094,7 +1095,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, undefined, "stop")
+      await sendTyping(durable, ws, undefined, "stop", {}, { allowInvalid: true })
       await flushAsyncWork()
 
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
@@ -1115,7 +1116,7 @@ describe("WebSocketDurableObject", () => {
       await flushAsyncWork()
       mockStubFetch.mockClear()
 
-      await sendTyping(durable, ws, "chan-1", "stop", { userId: "spoofed-user" })
+      await sendTyping(durable, ws, "chan-1", "stop", { userId: "spoofed-user" }, { allowInvalid: true })
       await flushAsyncWork()
 
       expect(typingDedup.get("chan-1")).toEqual(new Map([["other-1", 11_000], ["sender-1", 10_000]]))

@@ -15,7 +15,7 @@ import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 
-export interface LocalMemoryService {
+interface LocalMemoryService {
   commit: (
     identity: { agentId: string; launchId: string },
     input: { log: string; reset: boolean },
@@ -27,7 +27,7 @@ export interface LocalChannelFollowService {
   applyMutation: (input: ChannelFollowMutation) => void;
 }
 
-export interface LocalImService {
+interface LocalImService {
   sendExternalReply: (input: {
     agentId: string;
     externalRef: string;

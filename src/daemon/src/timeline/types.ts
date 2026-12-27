@@ -50,7 +50,7 @@ export type SystemEntryType =
   | "stall_recovery_clear"
   | "stall_recovery";
 
-export interface SystemEntry {
+interface SystemEntry {
   /** Event kind. Extend by adding to `SystemEntryType`. */
   type: SystemEntryType;
   /** ISO timestamp when the event landed — the row is otherwise untimed. */

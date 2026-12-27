@@ -196,7 +196,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
       parentChannelId: "private-text",
       creatorId: "author",
     });
-    expect(threadNotify.toSorted()).toEqual(["outsider", "participant"]);
+    expect([...threadNotify].sort()).toEqual(["outsider", "participant"]);
     expect(countChannelReads()).toBe(0);
   });
 
@@ -246,7 +246,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
         for (const uid of await resolveChannelContentRecipientUserIds(db, id)) expected.add(uid);
       }
       const actual = await resolveChannelsContentRecipientUserIdsBatch(db, channelIds);
-      expect(actual.toSorted(), channelIds.join(",")).toEqual([...expected].toSorted());
+      expect([...actual].sort(), channelIds.join(",")).toEqual([...expected].sort());
     }
 
     // Specific security invariants: muted_h excluded on bot_none_ch, admin_h bypasses perm_none,
@@ -277,8 +277,8 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
 
     expect(await resolveChannelsContentRecipientUserIdsBatch(db, [])).toEqual([]);
     const singleParity = await resolveChannelsContentRecipientUserIdsBatch(db, ["bot_none_ch"]);
-    expect(singleParity.toSorted()).toEqual(
-      (await resolveChannelContentRecipientUserIds(db, "bot_none_ch")).toSorted(),
+    expect([...singleParity].sort()).toEqual(
+      [...(await resolveChannelContentRecipientUserIds(db, "bot_none_ch"))].sort(),
     );
     // Anti-oracle invariant: hidden bot (hide_my_bots=1) remains included even in botDefault=none
     const hiddenBotBatch = await resolveChannelsContentRecipientUserIdsBatch(db, ["bot_none_ch", "gdm_thread"]);
@@ -295,7 +295,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
         }
       }
       const actual = await resolveChannelsContentRecipientUserIdsBatch(db, ids, { forPresenceRoster });
-      expect(actual.toSorted(), `forPresenceRoster=${String(forPresenceRoster)}`).toEqual([...expected].toSorted());
+      expect([...actual].sort(), `forPresenceRoster=${String(forPresenceRoster)}`).toEqual([...expected].sort());
     }
     const rosterBatch = await resolveChannelsContentRecipientUserIdsBatch(
       db,

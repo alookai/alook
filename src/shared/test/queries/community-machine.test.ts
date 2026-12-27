@@ -377,6 +377,8 @@ function makeMachineRow(overrides: Partial<Parameters<typeof q.toSummary>[0]> = 
     lastSeenAt: "earlier",
     createdAt: "earlier",
     updatedAt: "earlier",
+    timeZone: null,
+    deviceFingerprint: null,
     ...overrides,
   };
 }
@@ -454,12 +456,12 @@ describe("toSummary", () => {
     const s = q.toSummary(makeMachineRow({
       id: "cm_x",
       osRelease: "23.6.0",
-      availableRuntimes: [{ id: "claude", version: "1.0.0" }],
+      availableRuntimes: [{ id: "claude", version: "1.0.0", status: "healthy" }],
       lastSeenAt: now,
       createdAt: now,
       updatedAt: now,
     }));
-    expect(s.availableRuntimes).toEqual([{ id: "claude", version: "1.0.0" }]);
+    expect(s.availableRuntimes).toEqual([{ id: "claude", version: "1.0.0", status: "healthy" }]);
   });
 });
 
@@ -743,7 +745,7 @@ describe("createReconnectPairingToken", () => {
 // ---------------------------------------------------------------------------
 
 describe("session ready transition", () => {
-  const priorRow = makeMachineRow({ availableRuntimes: [{ id: "claude" }], status: "offline" });
+  const priorRow = makeMachineRow({ availableRuntimes: [{ id: "claude", status: "healthy" }], status: "offline" });
 
   it("returns null when the machine row is missing", async () => {
     const chain = makeDbChain({ limitRows: [] });
@@ -753,17 +755,32 @@ describe("session ready transition", () => {
   });
 
   it("passes availableRuntimes through the update when supplied", async () => {
-    const updated = { ...priorRow, availableRuntimes: [{ id: "claude" }, { id: "codex" }] };
+    const updated = {
+      ...priorRow,
+      availableRuntimes: [
+        { id: "claude", status: "healthy" as const },
+        { id: "codex", status: "healthy" as const },
+      ],
+    };
     const chain = makeDbChain({ limitRows: [priorRow], returningRows: [updated] });
     const res = await readyEpoch(chain, "u_1", "cm_1", {
-      availableRuntimes: [{ id: "claude" }, { id: "codex" }],
+      availableRuntimes: [
+        { id: "claude", status: "healthy" },
+        { id: "codex", status: "healthy" },
+      ],
     }, "hash");
-    expect(res?.priorAvailableRuntimes).toEqual([{ id: "claude" }]);
+    expect(res?.priorAvailableRuntimes).toEqual([{ id: "claude", status: "healthy" }]);
     expect(res?.priorDaemonVersion).toBe("0.1.0");
-    expect(res?.machine.availableRuntimes).toEqual([{ id: "claude" }, { id: "codex" }]);
+    expect(res?.machine.availableRuntimes).toEqual([
+      { id: "claude", status: "healthy" },
+      { id: "codex", status: "healthy" },
+    ]);
     expect(chain.set).toHaveBeenCalledWith(
       expect.objectContaining({
-        availableRuntimes: [{ id: "claude" }, { id: "codex" }],
+        availableRuntimes: [
+          { id: "claude", status: "healthy" },
+          { id: "codex", status: "healthy" },
+        ],
       })
     );
   });
@@ -772,7 +789,7 @@ describe("session ready transition", () => {
     const chain = makeDbChain({ limitRows: [priorRow], returningRows: [priorRow] });
     await readyEpoch(chain, "u_1", "cm_1", { hostname: "host2" }, "hash");
     expect(chain.set).toHaveBeenCalledWith(
-      expect.objectContaining({ availableRuntimes: [{ id: "claude" }] })
+      expect.objectContaining({ availableRuntimes: [{ id: "claude", status: "healthy" }] })
     );
   });
 

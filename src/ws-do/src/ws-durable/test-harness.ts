@@ -1,5 +1,10 @@
 import { vi } from "vitest"
 import { createMockCtx, createMockWebSocket, createUserSocket, type MockWebSocket } from "../__mocks__/cf"
+import {
+  assertValidReadyTestFrame,
+  assertValidWsTestFrame,
+  type WsFrameBuilderOptions,
+} from "../test/ws-frame-validator"
 export { createUserSocket }
 
 const loggerMocks = vi.hoisted(() => ({
@@ -292,41 +297,25 @@ vi.mock("@alook/shared/messaging-kernel", async () => {
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  mockEncodeCommunityBrowserEventBatchForContract.mockImplementation(
+  deliveryTransportMocks.encodePreparedCommunityBrowserEventBatch.mockImplementation(
     (input: Parameters<typeof actual.encodeCommunityBrowserEventBatchForContract>[0]) =>
       actual.encodeCommunityBrowserEventBatchForContract(input),
   )
   const noopLogger = {
-    debug: mockLogDebug,
-    info: mockLogInfo,
-    warn: mockLogWarn,
-    error: mockLogError,
+    debug: loggerMocks.mockLogDebug,
+    info: loggerMocks.mockLogInfo,
+    warn: loggerMocks.mockLogWarn,
+    error: loggerMocks.mockLogError,
     child: () => noopLogger,
   }
   return {
     ...actual,
     encodeCommunityBrowserEventBatchForContract: (
       input: Parameters<typeof actual.encodeCommunityBrowserEventBatchForContract>[0],
-    ) => mockEncodeCommunityBrowserEventBatchForContract(input),
+    ) => deliveryTransportMocks.encodePreparedCommunityBrowserEventBatch(input),
     createLogger: () => noopLogger,
     COMMUNITY_MACHINE_HEARTBEAT_MS: 60_000,
     COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS: 120_000,
-    SessionErrorFrameSchema: {
-      safeParse(v: unknown) {
-        const m = v as { type?: unknown; code?: unknown; agentId?: unknown; launchId?: unknown; payload?: unknown }
-        if (m?.type !== "session.error" || m?.code !== "runtime_not_available") return { success: false } as const
-        return {
-          success: true as const,
-          data: {
-            type: "session.error" as const,
-            code: "runtime_not_available" as const,
-            agentId: typeof m.agentId === "string" ? m.agentId : undefined,
-            launchId: typeof m.launchId === "string" ? m.launchId : undefined,
-            payload: (m.payload as Record<string, unknown> | undefined) ?? undefined,
-          },
-        }
-      },
-    },
     pickBotActivityPreset: (state: string) => {
       if (state === "running") return { emoji: "⚡", text: "Working on it" }
       if (state === "starting") return { emoji: "🌀", text: "Waking up" }
@@ -743,7 +732,11 @@ export function sendWsJson(
   durable: InstanceType<typeof WebSocketDurableObject>,
   ws: MockWebSocket,
   frame: unknown,
+  options?: WsFrameBuilderOptions,
 ) {
+  if (!options?.allowInvalid) {
+    assertValidWsTestFrame(frame, "sendWsJson")
+  }
   return durable.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(frame))
 }
 
@@ -824,14 +817,21 @@ export function makeMachineTransition(
   }
 }
 
-export function makeReadyFrame(overrides: Record<string, unknown> = {}) {
-  return {
+export function makeReadyFrame(
+  overrides: Record<string, unknown> = {},
+  options?: WsFrameBuilderOptions,
+) {
+  const frame = {
     type: "ready",
     runtimeReport: [],
     capabilities: ["control-heartbeat-v1"],
     runningAgents: [],
     ...overrides,
   }
+  if (!options?.allowInvalid) {
+    assertValidReadyTestFrame(frame, "makeReadyFrame")
+  }
+  return frame
 }
 
 export function cleanupHarness() {

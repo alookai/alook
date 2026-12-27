@@ -18,7 +18,7 @@ function isRetiredBackend(id: string): boolean {
   return visibleRuntimes([{ id }]).length === 0;
 }
 
-export function healthyAvailableBackends(machine: CloneMachineRuntimeReader): string[] {
+function healthyAvailableBackends(machine: CloneMachineRuntimeReader): string[] {
   return visibleRuntimes(machine.listRuntimes())
     .filter((runtime) => (runtime.status ?? "healthy") === "healthy")
     .map((runtime) => runtime.id);

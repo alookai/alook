@@ -485,7 +485,7 @@ export async function buildBotMemoryUpdatePayload(args: {
   });
 }
 
-export interface MemoryTurnFinishContext extends Pick<BotAuditContext, "sessionId" | "launchId"> {
+interface MemoryTurnFinishContext extends Pick<BotAuditContext, "sessionId" | "launchId"> {
   sessionClosing?: boolean;
 }
 

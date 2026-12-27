@@ -32,7 +32,7 @@ import {
 } from "./proxy-local-clones.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
-export type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
+type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
 
 export type PreparedRequestBodyResult =
   | { handled: true }

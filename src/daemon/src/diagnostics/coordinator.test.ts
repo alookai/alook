@@ -87,7 +87,7 @@ interface CoordinatorModule {
 }
 
 async function loadSubject(): Promise<CoordinatorModule> {
-  return vi.importActual<CoordinatorModule>("./coordinator.js");
+  return import("./coordinator.js") as unknown as Promise<CoordinatorModule>;
 }
 
 const dirs = new Set<string>();

@@ -308,8 +308,8 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
       set: { readSeq: 1, readMessageId: "m-read", readAt: msgIso, hasUnread: 0 },
     });
-    await setChannelLevel(db, { userId: "alice", channelId: "th-mentions", level: "mentions" });
-    await setChannelLevel(db, { userId: "alice", channelId: "th-nothing", level: "nothing" });
+    await setChannelLevel(db, { userId: "alice", channelId: "th-mentions", level: "mentions", actorKind: "human" });
+    await setChannelLevel(db, { userId: "alice", channelId: "th-nothing", level: "nothing", actorKind: "human" });
 
     await db.insert(communityAttachment).values([
       { id: "att-1", uploaderId: "bob", r2Key: "k1", filename: "a.png", contentType: "image/png", size: 100, createdAt: oldIso },
