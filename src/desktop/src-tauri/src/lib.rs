@@ -27,6 +27,8 @@ mod desktop_clipboard;
 #[cfg(desktop)]
 mod desktop_idle;
 #[cfg(desktop)]
+mod desktop_network_monitor;
+#[cfg(desktop)]
 mod local_bridge;
 mod file_save;
 #[cfg(desktop)]
@@ -290,6 +292,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder.setup(|app| {
         startup_log::mark(startup_log::Phase::SetupEnter);
         startup_log::install(app.handle());
+        window_lifecycle::register_app_handle(app.handle());
+        desktop_network_monitor::start();
         #[cfg(windows)]
         windows_startup::begin(app.handle());
 
@@ -517,6 +521,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             windows_startup::cancel();
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(desktop)]
+            desktop_network_monitor::stop();
             startup_log::mark(startup_log::Phase::ProcessExit);
             startup_log::publish();
         }
