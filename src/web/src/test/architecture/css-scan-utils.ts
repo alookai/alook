@@ -111,3 +111,153 @@ export function splitWhitespaceTopLevel(value: string): string[] {
   if (tail) tokens.push(tail)
   return tokens
 }
+
+export function splitCombinatorParts(selector: string): string[] {
+  const parts: string[] = []
+  let start = 0
+  scanTopLevel(selector, 0, (idx, ch) => {
+    if (!/[\s>+~]/.test(ch)) return
+    const part = selector.slice(start, idx).trim()
+    if (part) parts.push(part)
+    start = idx + 1
+  })
+  const tail = selector.slice(start).trim()
+  if (tail) parts.push(tail)
+  return parts
+}
+
+export interface UnlayeredPropertyRule {
+  selector: string
+  order: number
+}
+
+function expandNestedSelectors(parents: string[], nestedList: string[]): string[] {
+  const out: string[] = []
+  for (const parent of parents) {
+    for (const rawNested of nestedList) {
+      const nested = rawNested.trim()
+      if (!nested) continue
+      if (!parent) out.push(nested)
+      else if (nested.includes("&")) out.push(nested.replaceAll("&", parent))
+      else out.push(`${parent} ${nested}`)
+    }
+  }
+  return out
+}
+
+export function collectUnlayeredPropertyRules(
+  css: string,
+  property: string,
+  inLayer = false,
+  state = { order: 0 },
+  out: UnlayeredPropertyRule[] = [],
+  parentSelectors: string[] = [""],
+): UnlayeredPropertyRule[] {
+  const targetProp = property.toLowerCase()
+  let i = 0
+  let ownDecls = ""
+  const emitOwnDecls = (): void => {
+    if (inLayer || !ownDecls.trim()) return
+    const resolvedParents = parentSelectors.filter(Boolean)
+    if (resolvedParents.length === 0) return
+    if (parseCssDecls(ownDecls).some((d) => d.property === targetProp)) {
+      state.order += 1
+      for (const sel of resolvedParents) out.push({ selector: sel, order: state.order })
+    }
+    ownDecls = ""
+  }
+
+  while (i < css.length) {
+    while (i < css.length && /\s/.test(css[i]!)) i += 1
+    if (i >= css.length) break
+    const start = i
+    const end = scanTopLevel(css, i, (_idx, ch) => ch === "{" || ch === ";")
+    const header = css.slice(start, end).trim()
+    if (end >= css.length || css[end] === ";") {
+      if (header && !header.startsWith("@")) ownDecls += `${header};`
+      i = end + 1
+      continue
+    }
+    emitOwnDecls()
+    const close = findClose(css, end, "{", "}")
+    const body = css.slice(end + 1, close - 1)
+    i = close
+
+    if (header.startsWith("@")) {
+      const isLayer = /^@layer\b/i.test(header)
+      if (/^@(?:media|supports|layer|container|scope|starting-style)\b/i.test(header)) {
+        collectUnlayeredPropertyRules(body, targetProp, inLayer || isLayer, state, out, parentSelectors)
+      }
+      continue
+    }
+
+    const expanded = expandNestedSelectors(parentSelectors, splitTopLevel(header, ","))
+    collectUnlayeredPropertyRules(body, targetProp, inLayer, state, out, expanded)
+  }
+  emitOwnDecls()
+  return out
+}
+
+export function stripNotPseudos(compound: string): string {
+  let out = ""
+  for (let i = 0; i < compound.length; ) {
+    if (compound.startsWith(":not(", i)) {
+      i = findClose(compound, i + 4, "(", ")")
+      continue
+    }
+    out += compound[i]!
+    i += 1
+  }
+  return out
+}
+
+export function hasPseudoElement(compound: string): boolean {
+  for (let i = 0; i < compound.length; ) {
+    if (compound[i] === "[") {
+      i = findClose(compound, i, "[", "]")
+      continue
+    }
+    if (compound[i] === ":" && compound[i + 1] === ":") return true
+    i += 1
+  }
+  return false
+}
+
+export function extractLocalClassesFromCompound(
+  compound: string,
+  out = new Set<string>(),
+): Set<string> {
+  for (let i = 0; i < compound.length; ) {
+    const ch = compound[i]!
+    if (ch === "[") {
+      i = findClose(compound, i, "[", "]")
+      continue
+    }
+    if (ch === ":") {
+      const fnMatch = /^:([a-zA-Z-]+)\(/.exec(compound.slice(i))
+      if (fnMatch) {
+        const openIdx = i + fnMatch[1]!.length + 1
+        const closeIdx = findClose(compound, openIdx, "(", ")")
+        const fnName = fnMatch[1]!.toLowerCase()
+        if (fnName === "is" || fnName === "where") {
+          for (const inner of splitTopLevel(compound.slice(openIdx + 1, closeIdx - 1), ",")) {
+            const innerSubject = splitCombinatorParts(inner).at(-1)
+            if (innerSubject) extractLocalClassesFromCompound(innerSubject, out)
+          }
+        }
+        i = closeIdx
+        continue
+      }
+    }
+    if (ch === ".") {
+      const clsMatch = /^\.([a-zA-Z_][a-zA-Z0-9_-]*)/.exec(compound.slice(i))
+      if (clsMatch) {
+        out.add(clsMatch[1]!)
+        i += clsMatch[0].length
+        continue
+      }
+    }
+    i += 1
+  }
+  return out
+}

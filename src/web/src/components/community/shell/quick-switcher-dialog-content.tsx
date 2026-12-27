@@ -379,7 +379,12 @@ function QuickSwitcherPaletteBody({
               type="button"
               onClick={onClose}
               aria-label="Close Quick Switcher"
-              className={cn(styles.keycap, styles.keycapButton, styles.desktopOnly, "shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+              className={cn(
+                styles.keycap,
+                styles.keycapButton,
+                styles.desktopOnly,
+                "shrink-0 outline-none",
+              )}
             >
               ESC
             </button>
