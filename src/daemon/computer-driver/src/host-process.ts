@@ -187,38 +187,6 @@ export function withUnprovenCommitment(
   return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
 }
 
-function drainNdjsonChunk(
-  buffer: Uint8Array,
-  chunk: Uint8Array,
-  maxBytes: number,
-): { buffer: Uint8Array; values: unknown[]; error?: ComputerError } {
-  if (buffer.length + chunk.length > maxBytes) {
-    return {
-      buffer: Buffer.alloc(0),
-      values: [],
-      error: new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`),
-    };
-  }
-  let next = buffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([buffer, chunk]);
-  const values: unknown[] = [];
-  for (let nl = next.indexOf(0x0a); nl !== -1; nl = next.indexOf(0x0a)) {
-    const line = next.subarray(0, nl).toString("utf8").replace(/\r$/, "").trim();
-    const rest = next.subarray(nl + 1);
-    next = rest.length === 0 ? Buffer.alloc(0) : rest;
-    if (line.length === 0) continue;
-    try {
-      values.push(JSON.parse(line));
-    } catch (err) {
-      return {
-        buffer: Buffer.alloc(0),
-        values,
-        error: new ComputerError("helper_unavailable", `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`),
-      };
-    }
-  }
-  return { buffer: next, values };
-}
-
 export function isTrustedNoSymlinkPath(
   baseDir: string,
   segments: readonly string[],
@@ -252,6 +220,8 @@ export function isTrustedNoSymlinkPath(
 export abstract class NdjsonSerializedHostBase {
   protected active: ActiveNdjsonRequest | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
+  private readonly ndjsonChunks: Buffer[] = [];
+  private ndjsonBytes = 0;
   protected queue: Promise<void> = Promise.resolve();
   protected pendingCount = 0;
   protected disposed = false;
@@ -334,17 +304,53 @@ export abstract class NdjsonSerializedHostBase {
     });
   }
 
+  protected resetNdjsonBuffer(): void {
+    this.ndjsonChunks.length = 0;
+    this.ndjsonBytes = 0;
+  }
+
   protected processNdjsonChunk(
-    currentBuffer: Uint8Array,
     chunk: Uint8Array,
     onError: (error: ComputerError) => void,
-  ): Uint8Array {
-    const drained = drainNdjsonChunk(currentBuffer, chunk, this.baseOptions.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES);
-    for (const value of drained.values) {
-      if (this.active) this.settleActive("resolve", value);
+  ): void {
+    const maxBytes = this.baseOptions.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
+    if (this.ndjsonBytes + chunk.length > maxBytes) {
+      this.resetNdjsonBuffer();
+      onError(new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`));
+      return;
     }
-    if (drained.error) onError(drained.error);
-    return drained.buffer;
+    const isBuf = Buffer.isBuffer(chunk);
+    const chunkBuf = isBuf ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    let offset = 0;
+    for (let nl = chunkBuf.indexOf(0x0a, offset); nl !== -1; nl = chunkBuf.indexOf(0x0a, offset)) {
+      let lineBuf: Buffer;
+      if (this.ndjsonChunks.length > 0) {
+        if (nl > offset) this.ndjsonChunks.push(chunkBuf.subarray(offset, nl));
+        lineBuf = Buffer.concat(this.ndjsonChunks, this.ndjsonBytes + (nl - offset));
+        this.resetNdjsonBuffer();
+      } else {
+        lineBuf = chunkBuf.subarray(offset, nl);
+      }
+      const line = lineBuf.toString("utf8").trim();
+      offset = nl + 1;
+      if (line.length === 0) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch (err) {
+        onError(new ComputerError(
+          "helper_unavailable",
+          `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        ));
+        return;
+      }
+      if (this.active) this.settleActive("resolve", parsed);
+    }
+    if (offset < chunkBuf.length) {
+      const tail = isBuf && offset === 0 ? chunkBuf : Buffer.from(chunkBuf.subarray(offset));
+      this.ndjsonChunks.push(tail);
+      this.ndjsonBytes += tail.length;
+    }
   }
 
   protected settleActive(kind: "resolve" | "reject", value: unknown): void {
@@ -377,7 +383,6 @@ export abstract class NdjsonSerializedHostBase {
 
 export class NdjsonProcessHost extends NdjsonSerializedHostBase {
   private child: ManagedChild | null = null;
-  private stdoutBuffer: Uint8Array = Buffer.alloc(0);
   private stderrTail = "";
   constructor(private readonly options: NdjsonProcessHostOptions) {
     super(options);
@@ -396,7 +401,7 @@ export class NdjsonProcessHost extends NdjsonSerializedHostBase {
     this.clearIdleTimer();
     const child = this.child;
     this.child = null;
-    this.stdoutBuffer = Buffer.alloc(0);
+    this.resetNdjsonBuffer();
     this.settleActive("reject", new ComputerError("helper_unavailable", "Helper host was disposed while a request was in flight."));
     if (child) await this.terminateChild(child);
   }
@@ -415,7 +420,7 @@ export class NdjsonProcessHost extends NdjsonSerializedHostBase {
   private detachChild(child: ManagedChild): void {
     if (this.child === child) {
       this.child = null;
-      this.stdoutBuffer = Buffer.alloc(0);
+      this.resetNdjsonBuffer();
     }
   }
 
@@ -447,7 +452,7 @@ export class NdjsonProcessHost extends NdjsonSerializedHostBase {
   private ensureChild(): ManagedChild {
     if (this.disposed) throw new ComputerError("helper_unavailable", "Helper host has been disposed.");
     if (this.isRunning && this.child) return this.child;
-    this.stdoutBuffer = Buffer.alloc(0);
+    this.resetNdjsonBuffer();
     this.stderrTail = "";
     const env = sanitizeChildEnv(this.options.env ?? process.env, {
       overrides: this.options.envOverrides,
@@ -474,7 +479,7 @@ export class NdjsonProcessHost extends NdjsonSerializedHostBase {
 
   private handleStdoutChunk(child: ManagedChild, chunk: Buffer): void {
     if (this.child !== child) return;
-    this.stdoutBuffer = this.processNdjsonChunk(this.stdoutBuffer, chunk, (err) => this.failAndKill(child, err));
+    this.processNdjsonChunk(chunk, (err) => this.failAndKill(child, err));
   }
 
   private handleChildFailure(child: ManagedChild, message: string): void {

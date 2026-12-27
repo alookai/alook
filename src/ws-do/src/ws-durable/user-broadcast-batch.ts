@@ -4,7 +4,6 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   isValidCommunityUserTarget,
   WS_EVENTS,
-  type CommunityContract,
   type CommunityWsEvent,
 } from "@alook/shared"
 import {
@@ -23,7 +22,7 @@ import {
   prepareInternalBrowserBroadcastPayload,
 } from "../internal-user-broadcast"
 import type { WsDurableContext } from "./internal"
-import { applyOwnedBotRuntimeBroadcastUpdate } from "./owned-bot-runtime"
+import { applyOwnedBotRuntimeBroadcastBatch } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { normalizeBrowserPayload } from "./typing-fanout"
 
@@ -41,12 +40,10 @@ export async function handleUserBroadcastBatch(
       unverifiedSockets: ReadonlySet<WebSocket>,
       options: { readonly route: string; readonly errorLog: string },
     ) => Promise<boolean[] | Response>
-    broadcastCommunity: (
+    broadcastCommunityBatch: (
       context: WsDurableContext,
-      event: CommunityWsEvent,
+      entries: ReadonlyArray<{ event: CommunityWsEvent; body: string }>,
       targetUserId: string,
-      sourceContract?: CommunityContract,
-      preEncodedBody?: string,
     ) => number
   },
 ): Promise<Response> {
@@ -77,11 +74,11 @@ export async function handleUserBroadcastBatch(
     })
   }
 
-  const normalized: Array<{ event: CommunityWsEvent; body: string; contract: CommunityContract }> = []
+  const normalized: Array<{ event: CommunityWsEvent; body: string }> = []
   for (const item of rawEvents) {
     const res = normalizeCommunityBrowserEvent(item, undefined, BUSINESS_SCHEMA_VERSION)
     if (!res.ok) return reject(res)
-    normalized.push({ event: res.event, body: res.body, contract: res.contract })
+    normalized.push({ event: res.event, body: res.body })
   }
 
   const auth = await deps.authorizeCommunityDeliveryEvents(
@@ -93,25 +90,47 @@ export async function handleUserBroadcastBatch(
   )
   if (auth instanceof Response) return auth
 
-  let sent = 0
   let deniedCount = 0
+  const authorizedEntries: Array<{ event: CommunityWsEvent; body: string }> = []
+  const runtimeEvents: Array<Extract<CommunityWsEvent, { type: typeof WS_EVENTS.BOT_RUNTIME_UPDATE }>> = []
   for (let i = 0; i < normalized.length; i += 1) {
     if (!auth[i]) {
       deniedCount += 1
       continue
     }
     const entry = normalized[i]!
-    if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
-      const updated = await applyOwnedBotRuntimeBroadcastUpdate(context, targetUserId, entry.event)
-      if (!updated.ok) {
-        if (normalized.length === 1) return Response.json({ error: updated.error }, { status: updated.status })
-        context.log.warn("owned_bot_runtime_batch_update_failed", { targetUserId, status: updated.status, error: updated.error })
-        continue
-      }
-      if (!updated.changed) continue
-    }
-    sent += deps.broadcastCommunity(context, entry.event, targetUserId, entry.contract, entry.body)
+    if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) runtimeEvents.push(entry.event)
+    authorizedEntries.push(entry)
   }
+
+  let runtimeChanged: boolean[] | null = null
+  if (runtimeEvents.length > 0) {
+    const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, runtimeEvents)
+    if (!updated.ok) {
+      if (authorizedEntries.length === runtimeEvents.length) {
+        return Response.json({ error: updated.error }, { status: updated.status })
+      }
+      context.log.warn("owned_bot_runtime_batch_update_failed", {
+        targetUserId,
+        status: updated.status,
+        error: updated.error,
+        count: runtimeEvents.length,
+      })
+      runtimeChanged = runtimeEvents.map(() => false)
+    } else {
+      runtimeChanged = updated.changed
+    }
+  }
+
+  let runtimeCursor = 0
+  const deliverable = runtimeChanged
+    ? authorizedEntries.filter(
+        (entry) => entry.event.type !== WS_EVENTS.BOT_RUNTIME_UPDATE || runtimeChanged[runtimeCursor++] === true,
+      )
+    : authorizedEntries
+  const sent = deliverable.length > 0
+    ? deps.broadcastCommunityBatch(context, deliverable, targetUserId)
+    : 0
   if (deniedCount > 0) {
     context.log.info("community_content_access_denied", { targetUserId, deniedCount, eventCount: normalized.length })
   }

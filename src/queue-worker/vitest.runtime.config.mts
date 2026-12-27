@@ -13,6 +13,20 @@ async function wsReceiptStub(request: Request): Promise<Response> {
     return Response.json({ ok: true })
   }
   if (url.pathname === "/test/wakes") return Response.json(wakeRequests)
+  if (url.pathname.endsWith("/forward-agent-wake-batch")) {
+    const { commands } = await request.json() as {
+      commands: Array<{ agentId: string; unreadNotice: { latestSeq: number } }>
+    }
+    for (const command of commands) wakeRequests.push({ path: url.pathname, command })
+    if (
+      failOnce
+      && commands.some((c) => c.agentId === failOnce?.agentId && c.unreadNotice.latestSeq === failOnce.seq)
+    ) {
+      failOnce = undefined
+      return Response.json({ error: "controlled downstream fault" }, { status: 503 })
+    }
+    return Response.json({ attempted: commands.length })
+  }
   if (url.pathname.endsWith("/forward-agent-wake")) {
     const command = await request.json() as { agentId: string; unreadNotice: { latestSeq: number } }
     wakeRequests.push({ path: url.pathname, command })

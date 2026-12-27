@@ -2,11 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import queueWorkerPkg from "../package.json"
 
 const mockCreateDb = vi.fn((..._args: unknown[]) => ({ database: true }))
-const { mockLogWarn, mockLogError, mockRecordQueueDlqMessage } = vi.hoisted(() => ({
+const { mockLogWarn, mockLogError, mockRecordQueueDlqMessage, mockCreateUnreadWakeBatchContext } = vi.hoisted(() => ({
   mockLogWarn: vi.fn(),
   mockLogError: vi.fn(),
   mockRecordQueueDlqMessage: vi.fn(),
+  mockCreateUnreadWakeBatchContext: vi.fn(),
 }))
+vi.mock("@alook/shared/wake-dispatch", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>("@alook/shared/wake-dispatch")
+  return {
+    ...actual,
+    createUnreadWakeBatchContext: (...args: Parameters<typeof actual.createUnreadWakeBatchContext>) => {
+      mockCreateUnreadWakeBatchContext(...args)
+      return actual.createUnreadWakeBatchContext(...args)
+    },
+  }
+})
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
@@ -606,6 +617,15 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(ctxA).toBeDefined()
     expect(ctxA).toBe(ctxB)
     expect(ctxSolo).toBe(ctxA)
+    expect(mockCreateUnreadWakeBatchContext).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.arrayContaining([
+        expect.objectContaining({ messageId: "msg-shared", botUserId: "bot-a" }),
+        expect.objectContaining({ messageId: "msg-solo", botUserId: "bot-c" }),
+      ]),
+      expect.objectContaining({ coalesceByMachine: true }),
+    )
     expect(msgA.ack).toHaveBeenCalledTimes(1)
     expect(msgA.retry).not.toHaveBeenCalled()
     expect(msgB.retry).toHaveBeenCalledTimes(1)

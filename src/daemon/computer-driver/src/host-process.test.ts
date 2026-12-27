@@ -219,7 +219,7 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
               if (this.mode === "cb-err") { cb(new Error("cb-boom")); return; }
               if (this.mode === "retry-once") { this.mode = "ok"; cb(new Error("transient")); return; }
               cb(null);
-              this.processNdjsonChunk(Buffer.alloc(0), Buffer.from('{"ok":true}\n'), () => {});
+              this.processNdjsonChunk(Buffer.from('{"ok":true}\n'), () => {});
             },
           },
           payload, timeoutMs, replayable, () => {}, (msg) => this.settleActive("reject", new ComputerError("helper_unavailable", msg)),
@@ -239,5 +239,84 @@ describe("NdjsonProcessHost and env/asset helpers", () => {
     } finally {
       await retryHost.dispose();
     }
+  });
+
+  it("frames split multi-byte UTF-8, split CRLF, multi-line chunks, and resets on overflow or invalid JSON", async () => {
+    const errors: ComputerError[] = [];
+    class ChunkTestHost extends NdjsonSerializedHostBase {
+      chunks: Uint8Array[] = [];
+      constructor() { super({ requestTimeoutMs: 500, idleTimeoutMs: 0, maxBufferBytes: 128 }); }
+      get isRunning(): boolean { return true; }
+      protected onIdleTimeout(): void {}
+      protected sendSerializedPayload(payload: string, timeoutMs: number, replayable: boolean): Promise<unknown> {
+        return this.writeActiveRequest(
+          {
+            write: (_data, _enc, cb) => {
+              cb(null);
+              for (const chunk of this.chunks) {
+                this.processNdjsonChunk(chunk, (err) => {
+                  errors.push(err);
+                  this.settleActive("reject", err);
+                });
+              }
+            },
+          },
+          payload,
+          timeoutMs,
+          replayable,
+          () => {},
+          (msg) => this.settleActive("reject", new ComputerError("helper_unavailable", msg)),
+        );
+      }
+    }
+    const host = new ChunkTestHost();
+    const utf8Frame = Buffer.from('{"ok":true,"text":"hi 🚀 café"}\r\n', "utf8");
+    const emojiStart = utf8Frame.indexOf(0xf0);
+    const crStart = utf8Frame.indexOf(0x0d);
+    host.chunks = [
+      utf8Frame.subarray(0, emojiStart + 2),
+      utf8Frame.subarray(emojiStart + 2, crStart + 1),
+      utf8Frame.subarray(crStart + 1),
+    ];
+    await expect(host.call({ op: "utf8" })).resolves.toEqual({ ok: true, text: "hi 🚀 café" });
+
+    // Multi-line chunk with blank lines and trailing partial line carried into next chunk.
+    host.chunks = [Buffer.from('\r\n  \n{"ok":true,"step":1}\n{"ok":true,', "utf8")];
+    await expect(host.call({ op: "multi1" })).resolves.toEqual({ ok: true, step: 1 });
+    // Non-Buffer Uint8Array subarray with non-zero byteOffset + post-call mutation isolation.
+    const backing = new Uint8Array(64);
+    const tailPart = new TextEncoder().encode('"step":');
+    backing.set(tailPart, 8);
+    const view = backing.subarray(8, 8 + tailPart.length);
+    host.chunks = [];
+    const secondCall = host.call({ op: "multi2" });
+    await Promise.resolve();
+    (host as unknown as { processNdjsonChunk(c: Uint8Array, onErr: (e: ComputerError) => void): void })
+      .processNdjsonChunk(view, (e) => errors.push(e));
+    backing.fill(0x58); // Mutate caller buffer immediately after buffering to prove copy isolation.
+    (host as unknown as { processNdjsonChunk(c: Uint8Array, onErr: (e: ComputerError) => void): void })
+      .processNdjsonChunk(new TextEncoder().encode("2}\n"), (e) => errors.push(e));
+    await expect(secondCall).resolves.toEqual({ ok: true, step: 2 });
+
+    // Exact maxBufferBytes boundary: 128 bytes across split chunks passes, 129 fails.
+    const exactPayload = `{"ok":true,"pad":"${"a".repeat(128 - '{"ok":true,"pad":""}\n'.length)}"}\n`;
+    expect(Buffer.byteLength(exactPayload)).toBe(128);
+    host.chunks = [Buffer.from(exactPayload.slice(0, 64)), Buffer.from(exactPayload.slice(64))];
+    await expect(host.call({ op: "exact128" })).resolves.toMatchObject({ ok: true });
+    host.chunks = [Buffer.alloc(64, 0x61), Buffer.alloc(65, 0x61)];
+    await expect(host.call({ op: "over129" })).rejects.toMatchObject({ code: "helper_unavailable" });
+
+    // Overflow resets buffer cleanly so subsequent valid request succeeds.
+    host.chunks = [Buffer.alloc(200, 0x61)];
+    await expect(host.call({ op: "overflow" })).rejects.toMatchObject({ code: "helper_unavailable" });
+    host.chunks = [Buffer.from('{"ok":true,"step":"after-overflow"}\n', "utf8")];
+    await expect(host.call({ op: "recover1" })).resolves.toEqual({ ok: true, step: "after-overflow" });
+
+    // Invalid JSON resets buffer cleanly so subsequent valid request succeeds.
+    host.chunks = [Buffer.from("{bad-json\n", "utf8")];
+    await expect(host.call({ op: "bad" })).rejects.toMatchObject({ code: "helper_unavailable" });
+    host.chunks = [Buffer.from('{"ok":true,"step":"after-invalid"}\n', "utf8")];
+    await expect(host.call({ op: "recover2" })).resolves.toEqual({ ok: true, step: "after-invalid" });
+    expect(errors).toHaveLength(3);
   });
 });

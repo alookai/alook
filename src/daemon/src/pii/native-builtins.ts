@@ -12,6 +12,7 @@ const PEM_BEGIN_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 const PEM_END_RE = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
 const API_KEY_RE = /(?<![A-Za-z0-9_-])(?:sk-(?:ant-|proj-|or-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}|[a-z]{2,4}_sk_[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|xox[abposr]-[0-9A-Za-z-]{10,}|(?:pk|sk|rk)_(?:live|test)_[A-Za-z0-9_+\/-]{20,}={0,2}|sb_(?:publishable|secret)_[A-Za-z0-9_-]{20,}|whsec_[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|dop_v1_[a-f0-9]{64}|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}|(?:cmk|cmt|crk|vch)_[A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])/;
 const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-])/;
+const AUTH_SCHEME_HINT_RE = /\b(?:bearer|basic)[ \t]/i;
 const AUTH_TOKEN_RE = /\b(Authorization["']?[ \t]*:[ \t]*["']?)?(Bearer|Basic)[ \t]+((?:[A-Za-z0-9_~+\/-]|\.(?=[A-Za-z0-9_~+\/-]))+={0,2})/gi;
 const AUTH_BASIC_SCHEME_RE = /^basic$/i;
 const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -26,9 +27,7 @@ const BEARER_LOWER2_RE = /[a-z][^a-z]*[a-z]/;
 const BEARER_WORD_CASE_RE = /^(?:[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,})*|[A-Z][a-z]+(?:-[A-Z][a-z]+)*)$/;
 const URL_PASSWORD_RE = /(?<![A-Za-z0-9+.-])[0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:@/?#"'<>]*:([^\s@/?#"'<>]{3,})@/g;
 const URL_ENV_VAR_RE = /^\$(?:[A-Z_][A-Z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/;
-const SECRET_FIELD_RUN_RE = /[A-Za-z0-9_.-]+/g;
-const SECRET_LEADING_PUNCT_RE = /^[.-]+/;
-const SECRET_KEYWORD_RE = /(?:password(?!less)|passwd|secret(?!ar(?:y|iat)|ion)|token(?!iz)|api[_-]?key|access[_-]?key|credential)/i;
+const SECRET_KEYWORD_G_RE = /(?:password(?!less)|passwd|secret(?!ar(?:y|iat)|ion)|token(?!iz)|api[_-]?key|access[_-]?key|credential)/gi;
 const SECRET_ASSIGN_SUFFIX_RE = /(["']?[ \t]*[:=][ \t]*["']?)([A-Za-z0-9_\-./+=~!@#%^&*]{8,})/y;
 const IGNORED_META_SUFFIX = "At|Date|Time|Timestamp|Ttl|Expir(?:y|es|ation)|Timeout|Duration|Count|Len|Length|Size|Limit|Min|Max|Path|File|Dir|Url|Uri|Endpoint|Type|Kind|Status|State|Mode|Version|Format|Policy|Enabled|Disabled|Required|Created|Updated|Modified|Deleted|Rotated|Revoked";
 const IGNORED_FIELD_CI_RE = new RegExp("(?:id|ids|uuid|guid|hash|digest|checksum|cursor|[_.-](?:" + IGNORED_META_SUFFIX + "))$", "i");
@@ -118,19 +117,35 @@ function isStandaloneBearerToken(tok: string): boolean {
   return BEARER_UPPER2_RE.test(tok) && BEARER_LOWER2_RE.test(tok) && !BEARER_WORD_CASE_RE.test(tok);
 }
 
+function isSecretFieldChar(code: number): boolean {
+  return (
+    (code >= 0x41 && code <= 0x5a)
+    || (code >= 0x61 && code <= 0x7a)
+    || (code >= 0x30 && code <= 0x39)
+    || code === 0x5f
+    || code === 0x2e
+    || code === 0x2d
+  );
+}
+
 function hasSecretAssignment(text: string): boolean {
   if (!text.includes(":") && !text.includes("=")) return false;
-  SECRET_FIELD_RUN_RE.lastIndex = 0;
-  let runMatch: RegExpExecArray | null;
-  while ((runMatch = SECRET_FIELD_RUN_RE.exec(text)) !== null) {
-    const runEnd = runMatch.index + runMatch[0].length;
-    const field = runMatch[0].replace(SECRET_LEADING_PUNCT_RE, "");
-    if (!field || !SECRET_KEYWORD_RE.test(field) || IGNORED_FIELD_CI_RE.test(field) || IGNORED_FIELD_CS_RE.test(field)) continue;
+  SECRET_KEYWORD_G_RE.lastIndex = 0;
+  let kwMatch: RegExpExecArray | null;
+  while ((kwMatch = SECRET_KEYWORD_G_RE.exec(text)) !== null) {
+    const kwStart = kwMatch.index;
+    let runEnd = kwStart + kwMatch[0].length;
+    while (runEnd < text.length && isSecretFieldChar(text.charCodeAt(runEnd))) {
+      runEnd += 1;
+    }
+    SECRET_KEYWORD_G_RE.lastIndex = runEnd;
+    const field = text.slice(kwStart, runEnd);
+    if (IGNORED_FIELD_CI_RE.test(field) || IGNORED_FIELD_CS_RE.test(field)) continue;
     SECRET_ASSIGN_SUFFIX_RE.lastIndex = runEnd;
     const suffixMatch = SECRET_ASSIGN_SUFFIX_RE.exec(text);
     if (!suffixMatch) continue;
     const value = suffixMatch[2]!;
-    SECRET_FIELD_RUN_RE.lastIndex = runEnd + suffixMatch[0].length;
+    SECRET_KEYWORD_G_RE.lastIndex = runEnd + suffixMatch[0].length;
     if (
       !ENV_REF_RE.test(value)
       && !ISO_TS_PREFIX_RE.test(value)
@@ -155,14 +170,16 @@ function hasPemBlock(text: string): boolean {
 function runBuiltinSecrets(text: string): boolean {
   if (hasPemBlock(text) || API_KEY_RE.test(text)) return true;
   if (text.includes("eyJ") && JWT_RE.test(text)) return true;
-  AUTH_TOKEN_RE.lastIndex = 0;
-  let authMatch: RegExpExecArray | null;
-  while ((authMatch = AUTH_TOKEN_RE.exec(text)) !== null) {
-    if (
-      authMatch[1]
-      || (AUTH_BASIC_SCHEME_RE.test(authMatch[2]!) ? isBasicAuthToken(authMatch[3]!) : isStandaloneBearerToken(authMatch[3]!))
-    ) {
-      return true;
+  if (AUTH_SCHEME_HINT_RE.test(text)) {
+    AUTH_TOKEN_RE.lastIndex = 0;
+    let authMatch: RegExpExecArray | null;
+    while ((authMatch = AUTH_TOKEN_RE.exec(text)) !== null) {
+      if (
+        authMatch[1]
+        || (AUTH_BASIC_SCHEME_RE.test(authMatch[2]!) ? isBasicAuthToken(authMatch[3]!) : isStandaloneBearerToken(authMatch[3]!))
+      ) {
+        return true;
+      }
     }
   }
   if (text.includes("://") && text.includes("@")) {

@@ -283,29 +283,34 @@ async function applyMutation(
   }
 }
 
-export async function applyOwnedBotRuntimeBroadcastUpdate(
+export async function applyOwnedBotRuntimeBroadcastBatch(
   context: WsDurableContext,
   targetUserId: string,
-  event: CommunityBotRuntimeUpdate,
-): Promise<{ ok: true; changed: boolean } | { ok: false; status: number; error: string }> {
+  events: readonly CommunityBotRuntimeUpdate[],
+): Promise<{ ok: true; changed: boolean[] } | { ok: false; status: number; error: string }> {
+  if (events.length === 0) return { ok: true, changed: [] }
   const hydrated = await hydrateForWrite(context, targetUserId)
   if (!hydrated.ok) return hydrated
   const runtimeState = hydrated.state
-  if (!runtimeState) return { ok: true, changed: false }
+  if (!runtimeState) return { ok: true, changed: events.map(() => false) }
 
-  const byBotId = runtimeState.byBotId
-  let changed = false
-  for (const botId of event.removedBotIds ?? []) {
-    if (byBotId.delete(botId)) changed = true
-  }
-  for (const entry of event.bots) {
-    const normalized = normalizeEntry(entry)
-    if (!areEntriesEqual(byBotId.get(normalized.botId), normalized)) {
-      setBoundedMapEntry(byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
-      changed = true
+  let anyChanged = false
+  const changed = events.map((event) => {
+    let eventChanged = false
+    for (const botId of event.removedBotIds ?? []) {
+      if (runtimeState.byBotId.delete(botId)) eventChanged = true
     }
-  }
-  if (changed) await persist(context, runtimeState)
+    for (const entry of event.bots) {
+      const normalized = normalizeEntry(entry)
+      if (!areEntriesEqual(runtimeState.byBotId.get(normalized.botId), normalized)) {
+        setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+        eventChanged = true
+      }
+    }
+    if (eventChanged) anyChanged = true
+    return eventChanged
+  })
+  if (anyChanged) await persist(context, runtimeState)
   return { ok: true, changed }
 }
 

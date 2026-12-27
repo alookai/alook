@@ -1,6 +1,6 @@
 import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { createPageZip, extractPageZipEntry, readPageZipEntries } from "./page-zip";
+import { createPageZip, extractPageZipEntry, findCanonicalZipEocd, readPageZipEntries } from "./page-zip";
 
 function makeLocal(
   name: string,
@@ -182,8 +182,12 @@ describe("page-zip canonical EOCD & contiguity validation", () => {
     expect(stdInspected.top).toBe("page");
     expect(extractPageZipEntry(standard, stdInspected.files[0]!).toString("utf8")).toBe("<h1>OK</h1>");
 
-    // 2. Clean 22-byte empty ZIP
+    // 2. Clean 22-byte empty ZIP, benign commented ZIP (fallback scan), and non-ZIP
     expect(readPageZipEntries(makeEocd(0, 0, 0))).toEqual({ top: null, files: [] });
+    const commentedZip = Buffer.concat([makeEocd(0, 0, 0, Buffer.from("benign-comment"))]);
+    expect(findCanonicalZipEocd(commentedZip)).toBe(0);
+    expect(readPageZipEntries(commentedZip)).toEqual({ top: null, files: [] });
+    expect(findCanonicalZipEocd(Buffer.alloc(128, 0x41))).toBe(-1);
 
     // 3. Bit-3 data-descriptor ZIP (directory entry + 16B/12B and 24B/20B ZIP64 DD)
     const buildDd = (kind: "sig16" | "raw12" | "sig24" | "raw20", crcVal: number, comp: number, uncomp: number) => {
@@ -223,7 +227,7 @@ describe("page-zip canonical EOCD & contiguity validation", () => {
       expect(extractPageZipEntry(zip, parsed.files[0]!).toString("utf8")).toBe("<h1>Streamed</h1>");
     }
 
-    // 4. Benign nested stored .zip inside a ZIP
+    // 4. Benign nested stored .zip inside a ZIP (including commented outer ZIP with 2 EOCD sigs in last 64 KiB)
     const inner = Buffer.from(createPageZip([{ path: "hello.txt", data: new TextEncoder().encode("hi") }], "inner"));
     const outerEntry = makeLocal("page/nested.zip", inner, { method: 0 });
     const outerCd = makeCd(outerEntry, 0);
@@ -235,6 +239,13 @@ describe("page-zip canonical EOCD & contiguity validation", () => {
     const nested = readPageZipEntries(outerZip);
     expect(nested.files).toHaveLength(1);
     expect(extractPageZipEntry(outerZip, nested.files[0]!).equals(inner)).toBe(true);
+    const commentedNestedZip = Buffer.concat([
+      outerEntry.record,
+      outerCd,
+      makeEocd(1, outerCd.length, outerEntry.record.length, Buffer.from("outer-comment")),
+    ]);
+    expect(findCanonicalZipEocd(commentedNestedZip)).toBe(outerEntry.record.length + outerCd.length);
+    expect(readPageZipEntries(commentedNestedZip).files).toHaveLength(1);
   });
 
   it("stores incompressible precompressed media without wasteful deflate while still compressing synthetic and container assets", () => {
