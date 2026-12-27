@@ -84,7 +84,11 @@ const controllerData = {
   },
 }
 
-const controller = controllerData as unknown as OverlayController
+function makeController(overrides: Record<string, unknown> = {}): OverlayController {
+  return { ...controllerData, ...overrides } as unknown as OverlayController
+}
+
+const controller = makeController()
 
 describe("ShellFrameOverlays", () => {
   beforeEach(() => {
@@ -152,12 +156,11 @@ describe("ShellFrameOverlays", () => {
     expect(controllerData.userSettingsProps.onClose).toHaveBeenCalledTimes(1)
 
     renderer.rerender(createElement(ShellFrameOverlays, {
-      controller: {
-        ...controllerData,
+      controller: makeController({
         activePage: null,
         attachmentPreview: null,
         preview: null,
-      } as unknown as OverlayController,
+      }),
       breakpoint: "desktop",
       extraDialogs: createElement("extra-dialog"),
     }))
@@ -181,7 +184,7 @@ describe("ShellFrameOverlays", () => {
     const view = render(createElement(ShellFrameOverlays, { controller, breakpoint }))
     expect(hostProps.get("profile-card")?.canMessage).toBe(true)
     view.rerender(createElement(ShellFrameOverlays, {
-      controller: { ...controllerData, canMessage: false } as unknown as OverlayController,
+      controller: makeController({ canMessage: false }),
       breakpoint,
     }))
     expect(hostProps.get("profile-card")).toMatchObject({
@@ -192,8 +195,7 @@ describe("ShellFrameOverlays", () => {
   })
 
   it("omits nullable overlays until first opened and preserves closed sheet/settings wiring after closing", async () => {
-    const emptyController = {
-      ...controllerData,
+    const emptyController = makeController({
       profile: null,
       preview: null,
       attachmentPreview: null,
@@ -201,7 +203,7 @@ describe("ShellFrameOverlays", () => {
       activePage: null,
       editingProfile: false,
       pendingAvatarCrop: null,
-    } as unknown as OverlayController
+    })
     const renderer = render(createElement(ShellFrameOverlays, {
       controller: emptyController,
       breakpoint: "desktop",
