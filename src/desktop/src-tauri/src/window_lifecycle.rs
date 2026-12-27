@@ -2,13 +2,22 @@ use crate::current_listener::CurrentListener;
 use crate::native_command_guard::guard;
 use serde::Serialize;
 use std::sync::Mutex;
+#[cfg(mobile)]
+use std::sync::OnceLock;
+#[cfg(any(mobile, test))]
+use std::time::{Duration, Instant};
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
+
+#[cfg(any(mobile, test))]
+const NETWORK_CHANGE_DEBOUNCE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowLifecycleEvent {
     Suspended,
     Resumed,
+    #[cfg(any(mobile, test))]
+    NetworkChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -21,6 +30,8 @@ pub struct WindowLifecycleListenResult {
 struct WindowLifecycleCore<T> {
     suspended: bool,
     listeners: CurrentListener<T>,
+    #[cfg(any(mobile, test))]
+    last_network_changed_at: Option<Instant>,
 }
 
 impl<T> Default for WindowLifecycleCore<T> {
@@ -28,6 +39,8 @@ impl<T> Default for WindowLifecycleCore<T> {
         Self {
             suspended: false,
             listeners: CurrentListener::default(),
+            #[cfg(any(mobile, test))]
+            last_network_changed_at: None,
         }
     }
 }
@@ -70,11 +83,37 @@ impl<T> WindowLifecycleCore<T> {
         }
         self.record(suspended, send);
     }
+
+    #[cfg(any(mobile, test))]
+    fn record_network_changed_at(
+        &mut self,
+        now: Instant,
+        send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
+    ) -> bool {
+        if self
+            .last_network_changed_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < NETWORK_CHANGE_DEBOUNCE)
+        {
+            return false;
+        }
+        self.last_network_changed_at = Some(now);
+        self.listeners
+            .notify(|channel| send(channel, WindowLifecycleEvent::NetworkChanged));
+        true
+    }
 }
 
 #[derive(Default)]
 pub struct WindowLifecycleState {
     core: Mutex<WindowLifecycleCore<Channel<WindowLifecycleEvent>>>,
+}
+
+#[cfg(mobile)]
+static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+#[cfg(mobile)]
+pub fn register_app_handle(app: &AppHandle) {
+    let _ = APP_HANDLE.set(app.clone());
 }
 
 pub fn retire_listener(app: &AppHandle) {
@@ -92,6 +131,39 @@ pub fn record_lifecycle(app: &AppHandle, suspended: bool) {
             core.record(suspended, |channel, event| channel.send(event).is_ok());
         }
     }
+}
+
+#[cfg(mobile)]
+pub fn record_network_changed(app: &AppHandle) {
+    if let Some(state) = app.try_state::<WindowLifecycleState>() {
+        if let Ok(mut core) = state.core.lock() {
+            core.record_network_changed_at(Instant::now(), |channel, event| {
+                channel.send(event).is_ok()
+            });
+        }
+    }
+}
+
+#[cfg(mobile)]
+pub fn notify_network_changed() {
+    if let Some(app) = APP_HANDLE.get() {
+        record_network_changed(app);
+    }
+}
+
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn alook_network_changed() {
+    notify_network_changed();
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_ai_alook_android_StartupLog_networkChanged(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) {
+    notify_network_changed();
 }
 
 #[cfg(desktop)]
@@ -134,9 +206,10 @@ pub fn window_lifecycle_unlisten(
 
 #[cfg(test)]
 mod tests {
-    use super::{WindowLifecycleCore, WindowLifecycleEvent};
+    use super::{WindowLifecycleCore, WindowLifecycleEvent, NETWORK_CHANGE_DEBOUNCE};
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn listen_returns_current_suspended_snapshot_and_retire_preserves_os_state() {
@@ -226,5 +299,72 @@ mod tests {
                 WindowLifecycleEvent::Resumed
             ]
         );
+    }
+
+    #[test]
+    fn network_changed_serializes_as_snake_case_and_preserves_suspended_state() {
+        assert_eq!(
+            serde_json::to_string(&WindowLifecycleEvent::NetworkChanged).unwrap(),
+            "\"network_changed\""
+        );
+
+        let mut core = WindowLifecycleCore::<Rc<RefCell<Vec<WindowLifecycleEvent>>>>::default();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        core.listen(events.clone());
+
+        let t0 = Instant::now();
+        assert!(core.record_network_changed_at(t0, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        }));
+        assert_eq!(
+            *events.borrow(),
+            vec![WindowLifecycleEvent::NetworkChanged]
+        );
+
+        // Rapid duplicate within debounce window is suppressed.
+        assert!(!core.record_network_changed_at(
+            t0 + NETWORK_CHANGE_DEBOUNCE - Duration::from_millis(1),
+            |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }
+        ));
+        assert_eq!(events.borrow().len(), 1);
+
+        // Network change while suspended must NOT clear suspended snapshot.
+        core.record(true, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        assert!(core.record_network_changed_at(
+            t0 + NETWORK_CHANGE_DEBOUNCE,
+            |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }
+        ));
+        let snapshot = core.listen(Rc::new(RefCell::new(Vec::new())));
+        assert!(snapshot.suspended);
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                WindowLifecycleEvent::NetworkChanged,
+                WindowLifecycleEvent::Suspended,
+                WindowLifecycleEvent::NetworkChanged,
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_network_changed_send_retires_listener_cleanly() {
+        let mut core = WindowLifecycleCore::<u8>::default();
+        core.listen(1);
+        let t0 = Instant::now();
+        assert!(core.record_network_changed_at(t0, |_, _| false));
+        assert!(core.record_network_changed_at(
+            t0 + NETWORK_CHANGE_DEBOUNCE,
+            |_, _| panic!("retired channel must not be called")
+        ));
     }
 }

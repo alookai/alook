@@ -55,6 +55,7 @@ class MainActivity : TauriActivity() {
         syncGeometry()
     }
     private var startupAttachListener: View.OnAttachStateChangeListener? = null
+    private var networkMonitor: AndroidNetworkMonitor? = null
     private val mobileShareImageDocumentOwner = MobileShareImageDocumentOwner(this)
     private val ipcDispatcher = AndroidNativeBridge.IpcDispatcher { webViewId, currentUrl, payload ->
         Rust.ipc(webViewId, currentUrl, payload)
@@ -70,6 +71,9 @@ class MainActivity : TauriActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         StartupLog.nativeLibraryReady()
+        networkMonitor = AndroidNetworkMonitor(this) { StartupLog.networkChanged() }.also {
+            it.start()
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         mobileShareImageDocumentOwner.attach(savedInstanceState)
 
@@ -173,6 +177,8 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onDestroy() {
+        networkMonitor?.stop()
+        networkMonitor = null
         ipcDispatcher.shutdown()
         clearStartupAttachListener()
         pendingCrashNavigationUrl = null

@@ -50,4 +50,5 @@ object StartupLog {
     @JvmStatic external fun foregroundChanged(active: Boolean)
     @JvmStatic external fun handoffBegin()
     @JvmStatic external fun handoffReturned()
+    @JvmStatic external fun networkChanged()
 }

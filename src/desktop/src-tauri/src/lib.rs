@@ -189,6 +189,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder.setup(|app| {
         startup_log::mark(startup_log::Phase::SetupEnter);
         startup_log::install(app.handle());
+        window_lifecycle::register_app_handle(app.handle());
         if file_save_runtime::setup(app.handle()).is_err() {
             eprintln!("file save storage unavailable");
         }

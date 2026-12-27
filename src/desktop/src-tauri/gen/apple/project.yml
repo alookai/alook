@@ -101,6 +101,7 @@ targets:
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: MetricKit.framework
+      - sdk: Network.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
       - sdk: UIKit.framework
