@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.126",
+    "date": "2026-12-27",
+    "summary": "Smoother onboarding, unified model validation, and timeout error cards",
+    "highlights": [
+      "Simplified mobile machine pairing with desktop download sharing, deferred pairing instructions, and unexpired token reuse",
+      "Upgraded desktop zero-agent onboarding to a focused two-step agent picker and OS-aware install guide",
+      "Unified model validation across all 13 agent runtimes with catalog-strict pickers, provider/model format checks, and safe-character validation",
+      "Surfaced clear timeout error cards in bot DMs when a turn stalls without response",
+      "Added per-bot server visibility controls, mobile readability improvements, and backend hot-path performance speedups"
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.126"
+  },
+  {
     "version": "v0.1.125",
     "date": "2026-12-27",
     "summary": "Smoother theme transitions, faster channel switching, and resilient desktop boot",

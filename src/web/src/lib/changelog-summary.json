@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.126",
+    "date": "2026-12-27",
+    "summary": "Smoother onboarding, unified model validation, and timeout error cards",
+    "highlightCount": 5
+  },
+  {
     "version": "v0.1.125",
     "date": "2026-12-27",
     "summary": "Smoother theme transitions, faster channel switching, and resilient desktop boot",
