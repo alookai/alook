@@ -5,9 +5,12 @@ import { describe, expect, it } from "vitest"
 import {
   collectReturnExprs,
   findConstInit,
+  getJsxAttribute,
+  jsxTagName,
   parseTs,
   parseTsFixture,
   SRC_ROOT,
+  staticStringAttr,
   unwrapTsExpression,
   walkProductionTs,
 } from "./ts-scan-utils"
@@ -16,31 +19,6 @@ const TAILWIND_UNIT_PX = 4
 const MIN_MOBILE_TOUCH_TARGET_PX = 44
 const ICON_BUTTON_SIZES = ["icon", "icon-xs", "icon-sm", "icon-lg"] as const
 const COMPOSITE_TRIGGER_RE = /(?:^|\.)(?:PopoverTrigger|DropdownMenuTrigger|DialogTrigger|DialogClose|SheetTrigger|SheetClose|AlertDialogTrigger|TooltipTrigger|ContextMenuTrigger)$/
-
-function jsxTagName(tagName: ts.JsxTagNameExpression): string {
-  if (ts.isIdentifier(tagName)) return tagName.text
-  if (ts.isPropertyAccessExpression(tagName)) return `${jsxTagName(tagName.expression)}.${tagName.name.text}`
-  return ""
-}
-
-function getJsxAttribute(attrs: ts.JsxAttributes, name: string): ts.JsxAttribute | undefined {
-  for (const prop of attrs.properties) {
-    if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === name) {
-      return prop
-    }
-  }
-  return undefined
-}
-
-function staticStringAttr(attr: ts.JsxAttribute | undefined): string | null {
-  if (!attr?.initializer) return null
-  if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text
-  if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
-    const expr = unwrapTsExpression(attr.initializer.expression)
-    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text
-  }
-  return null
-}
 
 function parseButtonVariantClasses(sf: ts.SourceFile): { base: string; sizes: Record<string, string> } {
   let base = ""
@@ -313,32 +291,35 @@ function resolveStaticStringBranches(
   }
   if (
     unwrapped.kind === ts.SyntaxKind.NullKeyword
+    || unwrapped.kind === ts.SyntaxKind.FalseKeyword
+    || unwrapped.kind === ts.SyntaxKind.TrueKeyword
     || (ts.isIdentifier(unwrapped) && unwrapped.text === "undefined")
   ) {
     return { values: [""], exact: true }
   }
   if (ts.isConditionalExpression(unwrapped)) {
-    const t = resolveStaticStringBranches(unwrapped.whenTrue, seen)
-    const f = resolveStaticStringBranches(unwrapped.whenFalse, seen)
+    const t = resolveStaticStringBranches(unwrapped.whenTrue, new Set(seen))
+    const f = resolveStaticStringBranches(unwrapped.whenFalse, new Set(seen))
     return { values: [...t.values, ...f.values], exact: t.exact && f.exact }
   }
   if (ts.isBinaryExpression(unwrapped)) {
     const op = unwrapped.operatorToken.kind
     if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
-      const r = resolveStaticStringBranches(unwrapped.right, seen)
+      const r = resolveStaticStringBranches(unwrapped.right, new Set(seen))
       return { values: ["", ...r.values], exact: r.exact }
     }
     if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
-      const l = resolveStaticStringBranches(unwrapped.left, seen)
-      const r = resolveStaticStringBranches(unwrapped.right, seen)
+      const l = resolveStaticStringBranches(unwrapped.left, new Set(seen))
+      const r = resolveStaticStringBranches(unwrapped.right, new Set(seen))
       return { values: [...l.values, ...r.values], exact: l.exact && r.exact }
     }
   }
   if (ts.isIdentifier(unwrapped) && !seen.has(unwrapped.text)) {
-    seen.add(unwrapped.text)
+    const nextSeen = new Set(seen)
+    nextSeen.add(unwrapped.text)
     const resolved = findConstInit(unwrapped.text, unwrapped)
     if (resolved && !resolved.destructuredProp) {
-      return resolveStaticStringBranches(resolved.init, seen)
+      return resolveStaticStringBranches(resolved.init, nextSeen)
     }
   }
   return { values: [], exact: false }
@@ -648,13 +629,15 @@ describe("a11y and mobile touch-target contracts", () => {
             <span aria-hidden="true">{compact ? "/" : "of"}</span>
             <span aria-hidden="true">{compact ? "/" : "·"}</span>
             <span aria-hidden="true">{RATIO_SEP}</span>
+            <span aria-hidden="true">{compact ? RATIO_SEP : RATIO_SEP}</span>
+            <span aria-hidden="true">{compact ? "/" : false}</span>
           </div>
         )
       }
     `, "broken-separator.tsx")
     expect(
       findAriaHiddenSemanticSeparatorViolations(broken, "broken-separator.tsx"),
-    ).toHaveLength(7)
+    ).toHaveLength(9)
 
     const valid = parseTsFixture(`
       export function ValidSeparators({ current, total }: { current: number; total: number }) {

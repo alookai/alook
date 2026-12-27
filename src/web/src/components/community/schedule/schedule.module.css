@@ -544,6 +544,18 @@
     0 5px 14px -4px rgb(0 0 0 / 60%);
 }
 
+@media (hover: hover) {
+  .eventBlockSelected:hover,
+  :global(.dark) .eventBlockSelected:hover,
+  :global([data-color-mode="dark"]) .eventBlockSelected:hover {
+    z-index: 40;
+    box-shadow:
+      0 0 0 1px var(--background),
+      0 0 0 3px var(--ring),
+      0 4px 12px -4px rgb(31 26 21 / 20%);
+  }
+}
+
 .eventBlock:focus-visible,
 :global(.dark) .eventBlock:focus-visible,
 :global([data-color-mode="dark"]) .eventBlock:focus-visible {
@@ -595,6 +607,26 @@
   box-shadow:
     0 0 0 1.5px var(--background),
     0 4px 12px -4px rgb(0 0 0 / 60%);
+}
+
+.overflowRailSelected[data-open="true"],
+:global(.dark) .overflowRailSelected[data-open="true"],
+:global([data-color-mode="dark"]) .overflowRailSelected[data-open="true"] {
+  box-shadow:
+    0 0 0 1px var(--background),
+    0 0 0 3px var(--ring),
+    0 3px 10px -4px rgb(31 26 21 / 18%);
+}
+
+@media (hover: hover) {
+  .overflowRailSelected:hover,
+  :global(.dark) .overflowRailSelected:hover,
+  :global([data-color-mode="dark"]) .overflowRailSelected:hover {
+    box-shadow:
+      0 0 0 1px var(--background),
+      0 0 0 3px var(--ring),
+      0 3px 10px -4px rgb(31 26 21 / 18%);
+  }
 }
 
 .overflowRail:focus-visible,
