@@ -21,9 +21,10 @@ export const ALOOK_STREAM_DEFAULTS = {
   connectTimeoutMs: 10_000,
   reconnectInitMs: 1_000,
   reconnectMaxMs: 30_000,
-  heartbeatIntervalMs: 25_000,
+  heartbeatIntervalMs: 15_000,
+  pongTimeoutMs: 5_000,
   livenessIntervalMs: 5_000,
-  livenessTimeoutMs: 30_000,
+  livenessTimeoutMs: 20_000,
   roomRenewIntervalMs: 10 * 60 * 1_000,
   maxPendingAdmissions: 32,
 } as const
@@ -155,11 +156,15 @@ const detachSocket = (ws: AlookStreamSocketLike) => {
 
 export function createStreamEngine(cfg: StreamEngineConfig) {
   const num = <K extends keyof typeof WEB_WS_DEFAULTS>(k: K) => cfg[k] ?? WEB_WS_DEFAULTS[k]
-  const timers: Record<"reconnect" | "token" | "connect" | "upgradeFallback", ReturnType<typeof setTimeout> | null> = {
+  const timers: Record<
+    "reconnect" | "token" | "connect" | "upgradeFallback" | "pong",
+    ReturnType<typeof setTimeout> | null
+  > = {
     reconnect: null,
     token: null,
     connect: null,
     upgradeFallback: null,
+    pong: null,
   }
   const intervals: Record<"ping" | "liveness", ReturnType<typeof setInterval> | null> = {
     ping: null,
@@ -210,6 +215,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   }
 
   const stopHeartbeat = () => {
+    clearT("pong")
     for (const k of ["ping", "liveness"] as const) {
       if (intervals[k] !== null) clearInterval(intervals[k])
       intervals[k] = null
@@ -301,6 +307,16 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     scheduleReconnect(gen)
   }
 
+  const armPongTimeout = (ws: AlookStreamSocketLike, gen: number) => {
+    if (timers.pong !== null) return
+    const pongMs = num("pongTimeoutMs")
+    if (pongMs <= 0) return
+    timers.pong = setTimeout(() => {
+      timers.pong = null
+      if (!isPaused() && ownsAuth(ws, gen)) recoverTimedOut(ws, gen)
+    }, pongMs)
+  }
+
   const startHeartbeat = (ws: AlookStreamSocketLike, gen: number) => {
     stopHeartbeat()
     if (isPaused() || !ownsAuth(ws, gen)) return
@@ -315,6 +331,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         } else {
           ws.send("ping")
         }
+        armPongTimeout(ws, gen)
       } catch (err) {
         cfg.onError?.(err, { phase: "send" })
       }
@@ -459,6 +476,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     ws.onmessage = (event) => {
       if (!owns(ws, gen) || isOffline()) return
       lastMessageAt = Date.now()
+      clearT("pong")
       const parsed = parseStreamFrame(event.data)
       if (parsed.kind === "pong") return
       if (parsed.kind === "drop") {

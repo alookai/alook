@@ -19,6 +19,7 @@ import { websocketUrl } from "@/lib/websocket-url"
 import {
   createWsConnectTelemetry,
   currentSdkWsSession,
+  getBrowserNetworkConnection,
   isBrowserOffline,
   isCurrentWsAccount,
   isPageHidden,
@@ -38,6 +39,8 @@ export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
 export const WS_ROOM_RENEW_INTERVAL_MS = WEB_WS_DEFAULTS.roomRenewIntervalMs
+export const WS_NETWORK_CHANGE_DEBOUNCE_MS = 500
+export const WS_NETWORK_CHANGE_COOLDOWN_MS = 2_000
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
 export type UserWsConnectionPhase = WebWsPhase
@@ -50,6 +53,7 @@ export type UseUserWsOptions = {
   onAuthenticated?: () => void | Promise<void>
   onInitialAuthenticated?: () => void | Promise<void>
   onForeground?: (info?: { willReconnect?: boolean }) => void | Promise<void>
+  onNetworkChange?: () => void | Promise<void>
   onConnectionStateChange?: (phase: UserWsConnectionPhase) => void | Promise<void>
 }
 
@@ -77,6 +81,8 @@ function createUserWsController(
   let nativeSuspended = false
   let sentinelInterval: ReturnType<typeof setInterval> | null = null
   let lastSentinelTickAt = 0
+  let lastNetworkRecoveryAt: number | null = null
+  let networkChangeDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let offline = isBrowserOffline()
   let offlineCleanupApplied = false
   let activityReporter: DesktopWsActivityReporter | null = null
@@ -269,6 +275,30 @@ function createUserWsController(
     stream.reconnect({ resetBackoff: isLongSuspend })
   }
 
+  const recoverNetworkChange = (source: "native" | "browser") => {
+    consumeOfflineRecovery()
+    if (isOffline() || isBackground() || frozen) return
+    const now = Date.now()
+    if (lastNetworkRecoveryAt !== null && now - lastNetworkRecoveryAt < WS_NETWORK_CHANGE_COOLDOWN_MS) return
+    lastNetworkRecoveryAt = now
+
+    reconcileOnlineManager()
+    const trigger: CommunityWsLifecycleRecoveryTrigger = "network_changed"
+    recordClientErrorBreadcrumb(`ws:${trigger}:${source}`)
+    runLifecycleCallback("network-change", currentOptions?.onNetworkChange)
+    if (isOffline() || isBackground() || frozen) return
+
+    const status = stream.getStatus()
+    if (status.isValidating) return
+    if (status.isAuthenticated) {
+      validationNeeded = false
+      stream.validateConnection()
+      return
+    }
+    validationNeeded = false
+    stream.reconnect({ resetBackoff: true })
+  }
+
   const recoverFromOfflineEdge = () => {
     if (!consumeOfflineRecovery()) return false
     if (!isBackground() && !frozen) recoverForeground("online", true)
@@ -318,6 +348,39 @@ function createUserWsController(
       ),
     })
     activityReporter = reporter
+    const connection = getBrowserNetworkConnection()
+    const readNetworkFingerprint = (): string | null => {
+      if (!connection) return null
+      const type = typeof connection.type === "string" ? connection.type : ""
+      const effectiveType = typeof connection.effectiveType === "string" ? connection.effectiveType : ""
+      if (!type && !effectiveType) return null
+      return `${type}|${effectiveType}`
+    }
+    let lastNetworkFingerprint = readNetworkFingerprint()
+    const clearNetworkDebounce = () => {
+      if (networkChangeDebounceTimer === null) return
+      clearTimeout(networkChangeDebounceTimer)
+      networkChangeDebounceTimer = null
+    }
+    const onBrowserNetworkChange = () => {
+      if (isBackground() || isOffline() || frozen) return
+      const nextFingerprint = readNetworkFingerprint()
+      if (
+        nextFingerprint !== null
+        && lastNetworkFingerprint !== null
+        && nextFingerprint === lastNetworkFingerprint
+      ) {
+        return
+      }
+      lastNetworkFingerprint = nextFingerprint
+      clearNetworkDebounce()
+      networkChangeDebounceTimer = setTimeout(() => {
+        networkChangeDebounceTimer = null
+        recoverNetworkChange("browser")
+      }, WS_NETWORK_CHANGE_DEBOUNCE_MS)
+    }
+    connection?.addEventListener?.("change", onBrowserNetworkChange)
+
     const unlistenNative = listenNativeWindowLifecycle({
       suspended: () => {
         nativeSuspended = true
@@ -328,6 +391,11 @@ function createUserWsController(
         nativeSuspended = false
         reporter.setBackground(isBackground())
         recoverForeground("resume", true)
+      },
+      networkChanged: () => {
+        lastNetworkFingerprint = readNetworkFingerprint()
+        clearNetworkDebounce()
+        recoverNetworkChange("native")
       },
     })
     stream.start()
@@ -379,6 +447,9 @@ function createUserWsController(
       reporter.dispose()
       activityReporter = null
       unlistenNative()
+      clearNetworkDebounce()
+      connection?.removeEventListener?.("change", onBrowserNetworkChange)
+      lastNetworkRecoveryAt = null
       nativeSuspended = false
       suspendedAt = null
       toggle("removeEventListener")

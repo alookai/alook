@@ -1515,14 +1515,14 @@ describe("useUserWs", () => {
       ws.simulateOpen()
       interval.mockClear()
       ws.authOk()
-      expect(interval.mock.calls.filter(([, delay]) => delay === 25_000 || delay === 5_000)).toHaveLength(0)
+      expect(interval.mock.calls.filter(([, delay]) => delay === 15_000 || delay === 5_000)).toHaveLength(0)
       await vi.advanceTimersByTimeAsync(30_000)
       expect(ws.sent).not.toContain("ping")
       expect(ws.closed).toBe(false)
       setVisibility("visible")
       const [{ nonce }] = connectionPings(ws)
       ws.pong(nonce)
-      await vi.advanceTimersByTimeAsync(25_000)
+      await vi.advanceTimersByTimeAsync(15_000)
       expect(ws.sent.filter(frame => frame === "ping")).toHaveLength(1)
       expect(MockWebSocket.instances).toEqual([ws])
     } finally {
@@ -1533,7 +1533,7 @@ describe("useUserWs", () => {
   it("parks an authenticated hidden socket without heartbeat or reconnect work", async () => {
     const onConnectionStateChange = vi.fn()
     const { ws } = await mountAuthenticated({ onConnectionStateChange })
-    await vi.advanceTimersByTimeAsync(25_000)
+    await vi.advanceTimersByTimeAsync(15_000)
     expect(ws.sent.filter(frame => frame === "ping")).toHaveLength(1)
 
     setVisibility("hidden")
@@ -2378,9 +2378,9 @@ describe("useUserWs", () => {
     const { ws } = await mountAuthenticated()
     warn.mockClear()
 
-    await vi.advanceTimersByTimeAsync(29_000)
+    await vi.advanceTimersByTimeAsync(19_000)
     ws.simulateRawMessage("pong")
-    await vi.advanceTimersByTimeAsync(29_000)
+    await vi.advanceTimersByTimeAsync(15_000)
 
     expect(ws.closed).toBe(false)
     expect(warn).not.toHaveBeenCalled()
@@ -2545,7 +2545,7 @@ describe("useUserWs", () => {
         if (kind === "heartbeat") old.authOk()
       }
       const count = MockWebSocket.instances.length
-      await vi.advanceTimersByTimeAsync(kind === "heartbeat" ? 35_000 : mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+      await vi.advanceTimersByTimeAsync(kind === "heartbeat" ? 20_000 : mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
 
       if (kind === "token") tokenResponseDeferred.reject(new Error("late transport failure"))
       else {
@@ -2576,7 +2576,7 @@ describe("useUserWs", () => {
     old.close = vi.fn(() => { old.readyState = MockWebSocket.CLOSING })
     old.simulateOpen()
     if (kind === "heartbeat") old.authOk()
-    const deadline = kind === "authentication" ? mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS : 35_000
+    const deadline = kind === "authentication" ? mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS : 20_000
     await vi.advanceTimersByTimeAsync(deadline - 1)
     expect(old.close).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
@@ -2741,10 +2741,10 @@ describe("useUserWs", () => {
     const { mod, ws } = await mountAuthenticated()
 
     // Simulate 31 minutes of continuous foreground viewing, answering every ping/connection.ping.
-    const totalTicks = Math.floor((31 * 60_000) / 25_000)
+    const totalTicks = Math.floor((31 * 60_000) / 15_000)
     for (let tick = 0; tick < totalTicks; tick++) {
       const beforeLen = ws.sent.length
-      await vi.advanceTimersByTimeAsync(25_000)
+      await vi.advanceTimersByTimeAsync(15_000)
       const latest = ws.sent[ws.sent.length - 1]
       if (ws.sent.length > beforeLen) {
         if (latest === "ping") {
@@ -2874,8 +2874,8 @@ describe("useUserWs", () => {
       const [{ nonce }] = connectionPings(ws)
       ws.pong(nonce)
 
-      for (let i = 0; i < 6; i += 1) {
-        await vi.advanceTimersByTimeAsync(20_000)
+      for (let i = 0; i < 8; i += 1) {
+        await vi.advanceTimersByTimeAsync(15_000)
         ws.simulateRawMessage("pong")
       }
       expect(activityFrames(ws)).toEqual([true, false, true, false])
@@ -3298,6 +3298,114 @@ describe("useUserWs", () => {
     } finally {
       mockWindow.location = prevLocation
       vi.unstubAllEnvs()
+    }
+  })
+
+  it("handles native network_changed by validating live sockets, reconnecting stuck attempts, and staying silent when backgrounded or offline", async () => {
+    const { channels } = installNativeLifecycleMock(async (command) => (
+      command === "window_lifecycle_listen" ? { registrationId: 42, suspended: false } : undefined
+    ))
+    const onNetworkChange = vi.fn()
+    const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+
+    // 1. Live foreground socket: network_changed invokes onNetworkChange and validates with connection.ping.
+    channels[0]!.onmessage("network_changed")
+    expect(onNetworkChange).toHaveBeenCalledTimes(1)
+    const pings = connectionPings(ws)
+    expect(pings).toHaveLength(1)
+
+    // If dead socket does not answer validation within validationTimeoutMs, reconnects immediately.
+    setupTokenFetch()
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
+    await flushPromises()
+    expect(ws.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+
+    // 2. While disconnected/awaiting auth, network_changed (after cooldown) immediately resets backoff & reconnects.
+    const ws2 = MockWebSocket.instances[1]!
+    ws2.simulateOpen()
+    setupTokenFetch()
+    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
+    channels[0]!.onmessage("network_changed")
+    await flushPromises()
+    expect(onNetworkChange).toHaveBeenCalledTimes(2)
+    expect(ws2.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(3)
+
+    // 3. Backgrounded or offline: native network_changed is ignored (zero DO wakes / callbacks).
+    const ws3 = MockWebSocket.instances[2]!
+    ws3.authenticate()
+    setVisibility("hidden")
+    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
+    channels[0]!.onmessage("network_changed")
+    expect(onNetworkChange).toHaveBeenCalledTimes(2)
+    expect(connectionPings(ws3)).toHaveLength(0)
+
+    setVisibility("visible")
+    ws3.pong(connectionPings(ws3)[0]!.nonce)
+    mockNavigator.onLine = false
+    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
+    channels[0]!.onmessage("network_changed")
+    expect(onNetworkChange).toHaveBeenCalledTimes(2)
+  })
+
+  it("filters navigator.connection rtt jitter, debounces real type switches, enforces cooldown, and cleans up on unmount", async () => {
+    const navRecord = globalThis.navigator as unknown as Record<string, unknown>
+    const prevConnection = navRecord.connection
+    const listeners = new Set<EventListener>()
+    const fakeConnection = {
+      type: "wifi",
+      effectiveType: "4g",
+      addEventListener: vi.fn((event: string, fn: EventListener) => {
+        if (event === "change") listeners.add(fn)
+      }),
+      removeEventListener: vi.fn((event: string, fn: EventListener) => {
+        if (event === "change") listeners.delete(fn)
+      }),
+    }
+    const dispatchConnectionChange = () => {
+      for (const fn of [...listeners]) fn(new Event("change"))
+    }
+    navRecord.connection = fakeConnection
+    try {
+      const onNetworkChange = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+      expect(fakeConnection.addEventListener).toHaveBeenCalledWith("change", expect.any(Function))
+
+      // 1. Harmless rtt/downlink jitter with unchanged (type, effectiveType) is ignored.
+      dispatchConnectionChange()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      expect(connectionPings(ws)).toHaveLength(0)
+
+      // 2. Real interface switch (wifi -> cellular) is debounced then triggers recovery.
+      fakeConnection.type = "cellular"
+      dispatchConnectionChange()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS - 1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      const firstPing = connectionPings(ws)[0]!
+      ws.pong(firstPing.nonce)
+
+      // 3. Another rapid switch within cooldown is suppressed.
+      fakeConnection.type = "wifi"
+      dispatchConnectionChange()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+
+      // 4. After cooldown, a switch recovers again; unmount removes listener & pending debounce.
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
+      fakeConnection.type = "cellular"
+      dispatchConnectionChange()
+      for (const entry of effectMemo.values()) entry.cleanup?.()
+      expect(fakeConnection.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))
+      expect(listeners.size).toBe(0)
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+    } finally {
+      if (prevConnection === undefined) delete navRecord.connection
+      else navRecord.connection = prevConnection
     }
   })
 })

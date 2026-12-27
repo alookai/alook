@@ -454,6 +454,33 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     recordClientErrorBreadcrumb("ws:reconcile")
     return reconcileCommunityForeground(queryClient)
   }, [isCurrentActiveViewer, queryClient])
+  const handleNetworkChange = useCallback(async () => {
+    if (!isCurrentActiveViewer()) return
+    recordClientErrorBreadcrumb("ws:reconcile:net")
+    const wedgedQueries = new Set(
+      queryClient
+        .getQueryCache()
+        .findAll({ fetchStatus: "fetching", type: "active" })
+        .filter((query) => query.queryKey.at(-1) !== "reconcile"),
+    )
+    await queryClient.cancelQueries({ fetchStatus: "fetching" })
+    if (!isCurrentActiveViewer()) return
+    const foregroundPromise = reconcileCommunityForeground(queryClient)
+    const refetchWedged = wedgedQueries.size > 0
+      ? queryClient.refetchQueries(
+          {
+            type: "active",
+            predicate: (query) =>
+              wedgedQueries.has(query)
+              && query.state.fetchStatus === "idle"
+              && queryClient.isFetching({ queryKey: [...query.queryKey, "reconcile"] }) === 0,
+          },
+          { cancelRefetch: false },
+        )
+      : undefined
+    const [foregroundResult] = await Promise.allSettled([foregroundPromise, refetchWedged])
+    if (foregroundResult.status === "rejected") throw foregroundResult.reason
+  }, [isCurrentActiveViewer, queryClient])
   const { send, reconnectNow } = useUserWs(handleMessage, {
     viewerUserId: onlineAccount ? viewerUserId : null,
     communityContract: options?.communityContract,
@@ -462,6 +489,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     onAuthenticated: handleAuthenticated,
     onInitialAuthenticated: reconcileInitialMessages,
     onForeground: reconcileForeground,
+    onNetworkChange: handleNetworkChange,
     onConnectionStateChange: handleConnectionStateChange,
   })
   useLayoutEffect(() => {

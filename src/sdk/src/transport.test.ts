@@ -5,8 +5,9 @@ import {
   AlookApiError, AlookCommunityError, AlookResourceError, AlookSchemaMismatchError, AlookUnauthorizedError,
 } from "./errors"
 import {
-  assertCommunityContractHeader, bindTransportMethods, cookieAuth, createAlookTransport, IDEMPOTENCY_KEY_HEADER,
-  SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER, tokenAuth, type AlookTransportOptions,
+  assertCommunityContractHeader, bindTransportMethods, cookieAuth, createAlookTransport,
+  DEFAULT_REQUEST_TIMEOUT_MS, IDEMPOTENCY_KEY_HEADER, SESSION_ACCOUNT_HEADER,
+  SESSION_ACCOUNT_MISMATCH_HEADER, tokenAuth, type AlookTransportOptions,
 } from "./transport"
 
 const okHeaders = { [HDR]: String(V) }
@@ -193,5 +194,145 @@ describe("@alook/sdk transport", () => {
       .toThrow(AlookResourceError)
     expect(onServerBehind).toHaveBeenCalledOnce()
     expect(() => assertCommunityContractHeader(new Response(), "/api/community/bots")).toThrow(AlookResourceError)
+  })
+
+  it("enforces bounded default timeout across fetch and body read, retries safe reads once, and never retries mutations", async () => {
+    vi.useFakeTimers()
+    expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(15_000)
+
+    const hangingFetch = (onAttempt?: (attempt: number, signal?: AbortSignal | null) => Promise<Response> | null) => {
+      let attempt = 0
+      const signals: Array<AbortSignal | null | undefined> = []
+      const fn = vi.fn((_url: string, init?: RequestInit) => {
+        attempt += 1
+        signals.push(init?.signal)
+        const custom = onAttempt?.(attempt, init?.signal)
+        if (custom) return custom
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"))
+          })
+        })
+      })
+      return { fn, signals }
+    }
+
+    // 1. Safe community GET retries once on timeout and succeeds on attempt 2.
+    const safeRetry = hangingFetch((n) => (
+      n === 2 ? Promise.resolve(Response.json({ recovered: true }, { headers: okHeaders })) : null
+    ))
+    const safeTransport = createAlookTransport({ fetch: safeRetry.fn as unknown as typeof fetch })
+    const safePromise = safeTransport.get<{ recovered: boolean }>("/api/community/bots")
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(safeRetry.signals[0]?.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(safePromise).resolves.toEqual({ recovered: true })
+    expect(safeRetry.fn).toHaveBeenCalledTimes(2)
+
+    // 2. Safe community GET fails with AlookApiError (status 0, NOT AbortError) after exhausting its 1 retry.
+    const alwaysStall = hangingFetch()
+    const stallErr = createAlookTransport({ fetch: alwaysStall.fn as unknown as typeof fetch })
+      .get("/api/community/bots")
+      .catch((e) => e)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(15_000)
+    const resolvedStallErr = await stallErr
+    expect(resolvedStallErr).toBeInstanceOf(AlookApiError)
+    expect(resolvedStallErr).toMatchObject({ status: 0, isNetworkError: true })
+    expect((resolvedStallErr as Error).name).not.toBe("AbortError")
+    expect(alwaysStall.fn).toHaveBeenCalledTimes(2)
+
+    // 3. POST mutation times out once and NEVER retries.
+    const postStall = hangingFetch()
+    const postErr = createAlookTransport({ fetch: postStall.fn as unknown as typeof fetch })
+      .post("/api/community/channels/c1/messages", { content: "hi" })
+      .catch((e) => e)
+    await vi.advanceTimersByTimeAsync(35_000)
+    const resolvedPostErr = await postErr
+    expect(resolvedPostErr).toBeInstanceOf(AlookApiError)
+    expect(resolvedPostErr).toMatchObject({ status: 0, isNetworkError: true })
+    expect(postStall.fn).toHaveBeenCalledTimes(1)
+
+    // 4. Mid-body res.text() hang after headers arrive is aborted by the same per-attempt timeout.
+    const bodyStallFetch = vi.fn(async (_url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ ...okHeaders, "Content-Type": "application/json" }),
+      body: null,
+      text: () => new Promise<string>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"))
+        })
+      }),
+    }) as unknown as Response)
+    const bodyStallErr = createAlookTransport({ fetch: bodyStallFetch as unknown as typeof fetch })
+      .post("/api/community/channels/c1/messages", { content: "hi" })
+      .catch((e) => e)
+    await vi.advanceTimersByTimeAsync(15_000)
+    const resolvedBodyErr = await bodyStallErr
+    expect(resolvedBodyErr).toBeInstanceOf(AlookApiError)
+    expect(resolvedBodyErr).toMatchObject({ status: 0, isNetworkError: true })
+    expect(bodyStallFetch).toHaveBeenCalledTimes(1)
+
+    // 5. Caller signal abort still surfaces as AbortError (never AlookApiError) and does not retry.
+    const callerAbort = hangingFetch()
+    const callerAc = new AbortController()
+    const callerErr = createAlookTransport({ fetch: callerAbort.fn as unknown as typeof fetch })
+      .get("/api/community/bots", { signal: callerAc.signal })
+      .catch((e) => e)
+    await vi.advanceTimersByTimeAsync(1_000)
+    callerAc.abort()
+    await expect(callerErr).resolves.toMatchObject({ name: "AbortError" })
+    expect(callerAbort.fn).toHaveBeenCalledTimes(1)
+
+    // 6. Non-JSON uploads and explicit timeoutMs: null / 0 bypass the 15s default timeout.
+    let resolveUpload!: (res: Response) => void
+    let resolveNoTimeout!: (res: Response) => void
+    const exemptFetch = vi.fn((url: string) => new Promise<Response>((resolve) => {
+      if (url.includes("/upload")) resolveUpload = resolve
+      else resolveNoTimeout = resolve
+    }))
+    const exemptTransport = createAlookTransport({ fetch: exemptFetch as unknown as typeof fetch })
+    const fd = new FormData()
+    fd.append("file", new Blob(["data"]), "a.bin")
+    const uploadReq = exemptTransport.post("/api/community/upload", fd)
+    const explicitNullReq = exemptTransport.get("/api/community/slow", { timeoutMs: null })
+    await vi.advanceTimersByTimeAsync(45_000)
+    resolveUpload(Response.json({ uploaded: true }, { headers: okHeaders }))
+    resolveNoTimeout(Response.json({ slow: true }, { headers: okHeaders }))
+    await expect(uploadReq).resolves.toEqual({ uploaded: true })
+    await expect(explicitNullReq).resolves.toEqual({ slow: true })
+
+    // 7. Custom timeoutMs overrides default cleanly.
+    const customStall = hangingFetch()
+    const customErr = createAlookTransport({ fetch: customStall.fn as unknown as typeof fetch })
+      .post("/api/other", { a: 1 }, { timeoutMs: 2_000 })
+      .catch((e) => e)
+    await vi.advanceTimersByTimeAsync(2_000)
+    await expect(customErr).resolves.toBeInstanceOf(AlookApiError)
+
+    // 8. 200 OK body-stream TypeError propagates as TypeError (not wrapped into AlookApiError).
+    const bodyTypeErrFetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ ...okHeaders, "Content-Type": "application/json" }),
+      body: null,
+      text: async () => { throw new TypeError("HTTP body transport disconnected") },
+    }) as unknown as Response)
+    await expect(createAlookTransport({ fetch: bodyTypeErrFetch as unknown as typeof fetch })
+      .get("/api/community/bots")).rejects.toBeInstanceOf(TypeError)
+
+    // 9. 401 whose hooks.onUnauthorized retires assertActive still throws AlookUnauthorizedError (not AbortError).
+    let active = true
+    const retiringUnauth = createAlookTransport({
+      fetch: vi.fn(async () => new Response(null, { status: 401 })) as unknown as typeof fetch,
+      hooks: {
+        onUnauthorized: () => { active = false },
+      },
+    })
+    await expect(retiringUnauth.get("/api/test", {
+      assertActive: () => { if (!active) throw new DOMException("Retired owner", "AbortError") },
+    })).rejects.toBeInstanceOf(AlookUnauthorizedError)
   })
 })

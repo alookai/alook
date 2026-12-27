@@ -1,7 +1,12 @@
 import { isTauri, tauriInvoke } from "@alook/shared/mode"
 
-type LifecycleEvent = "resumed" | "suspended"
-type LifecycleHandlers = { resumed: () => void; suspended: () => void }
+type LifecycleStateEvent = "resumed" | "suspended"
+type LifecycleEvent = LifecycleStateEvent | "network_changed"
+type LifecycleHandlers = {
+  resumed: () => void
+  suspended: () => void
+  networkChanged?: () => void
+}
 type TauriChannel = { onmessage: (payload?: unknown) => void }
 export type TauriWindow = Window & {
   __TAURI__?: { core?: { Channel?: new () => TauriChannel } }
@@ -18,7 +23,7 @@ const hub: {
   status: "idle" | "connecting" | "connected"
   registrationId: number | null
   suspended: boolean
-  pending: LifecycleEvent | null
+  pending: LifecycleStateEvent | null
   generation: number
   subscribers: Set<Subscriber>
 } = {
@@ -55,8 +60,12 @@ function invokeUnlisten(registrationId: number): void {
 
 function deliverToSubscriber(subscriber: Subscriber, event: LifecycleEvent): void {
   if (!subscriber.active) return
+  const callback = event === "network_changed"
+    ? subscriber.handlers.networkChanged
+    : subscriber.handlers[event]
+  if (!callback) return
   try {
-    subscriber.handlers[event]()
+    callback()
   } catch {
     console.warn("[ws] native lifecycle callback failed", { event })
   }
@@ -114,6 +123,10 @@ function startNativeChannel(): boolean {
 
   channel.onmessage = (payload?: unknown) => {
     if (generation !== hub.generation) return
+    if (payload === "network_changed") {
+      if (hub.status === "connected") deliverToAll("network_changed")
+      return
+    }
     if (payload !== "resumed" && payload !== "suspended") return
     if (hub.status === "connecting") {
       hub.pending = payload
