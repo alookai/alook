@@ -77,7 +77,7 @@ test.describe("home temporary group chat", () => {
     await bob.page.getByRole("button", { name: "More channel options" }).click()
     await expect(bob.page.getByTestId(tid.groupDmDissolve)).toBeVisible({ timeout: 15_000 })
     await bob.page.getByTestId(tid.groupDmDissolve).click()
-    await bob.page.getByRole("button", { name: "Dissolve Group" }).last().click()
+    await bob.page.getByRole("button", { name: "Delete group" }).last().click()
     await bob.page.waitForURL(/\/c\/me(\/(?:bots|friends))?$/, { timeout: 20_000 })
 
     await carol.page.waitForURL(/\/c\/me(\/(?:bots|friends))?$/, { timeout: 20_000 })

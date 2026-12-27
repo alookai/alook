@@ -382,8 +382,8 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   return (
     <>
       <Tabs value={activeTab} onValueChange={(value) => actions?.onTabChange?.(value as BotTriggerCategory)}>
-        <div className="max-w-full overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scrollbar-none max-sm:-my-2 max-sm:py-2">
-          <TabsList aria-label="Trigger categories" className="w-fit max-w-none flex-nowrap max-sm:w-full max-sm:justify-between max-sm:gap-0 scrollbar-none">
+        <div className="-my-2 max-w-full overflow-x-auto overscroll-x-contain py-2 scroll-fade-x scroll-fade-4 scrollbar-none">
+          <TabsList aria-label="Trigger categories" className="min-w-full w-max max-w-none flex-nowrap sm:min-w-0 sm:w-fit max-sm:justify-between max-sm:gap-0 scrollbar-none">
             {categoryTabs.map(([value, label, count, noun]) => (
               <TabsTrigger key={value} value={value} data-testid={tid.botTriggersTab(value)} className="max-sm:flex-auto max-sm:px-2 max-sm:text-xs">
                 <span className="inline-flex items-center gap-1 sm:gap-1.5">

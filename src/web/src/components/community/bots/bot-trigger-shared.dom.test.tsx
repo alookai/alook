@@ -72,7 +72,10 @@ describe("BotTriggersListPanel mobile readability", () => {
     )
     const tablist = ui.getByRole("tablist", { name: "Trigger categories" })
     expect(tablist.parentElement?.className).toContain("scroll-fade-x")
-    expect(tablist.className).toContain("max-sm:w-full")
+    expect(tablist.parentElement?.className).toContain("-my-2")
+    expect(tablist.parentElement?.className).toContain("py-2")
+    expect(tablist.className).toContain("min-w-full")
+    expect(tablist.className).toContain("w-max")
     for (const tab of ui.getAllByRole("tab")) {
       expect(tab.className).toContain("max-sm:flex-auto")
       expect(tab.className).toContain("max-sm:text-xs")

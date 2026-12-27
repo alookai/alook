@@ -886,7 +886,7 @@ export function ScheduleWeekView({
                             } as CSSProperties}
                             className={cn(
                               styles.eventBlock,
-                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md border text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md border text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
                               singleLine
                                 ? "flex-row items-center gap-1 px-1.5 py-0.5"
                                 : isNarrow

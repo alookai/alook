@@ -220,7 +220,7 @@ test.describe("direct messages", () => {
       await expect(alice.page.getByTestId(tid.wsReconnectOverlay)).toHaveCount(0)
 
       const verificationAlert = alice.page.getByRole("alert").filter({
-        hasText: "Couldn\'t verify this conversation",
+        hasText: "Couldn\'t load this conversation",
       })
       await expect(verificationAlert).toBeVisible()
       await expect(alice.page).toHaveURL(new RegExp(`/c/me/${missingDmId}$`))

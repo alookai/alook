@@ -187,7 +187,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         {advanced ? <fieldset id="automation-rate-limits" className="space-y-4" disabled={pending}>
           <legend className="mb-2 text-sm font-medium">Request limits</legend>
           <p className="text-xs leading-5 text-muted-foreground">
-            Cap how often a script can run each action (default {AUTOMATION_PERMISSION_LIMITS.hour}/hour). Alook SDK
+            Cap how often a script can run each action (default {AUTOMATION_PERMISSION_LIMITS.hour}/hour). Full app access
             permissions use fixed per-minute limits.
           </p>
           {permissionOptions.map(({ permission, label, fixedPerMinute }, index) => {

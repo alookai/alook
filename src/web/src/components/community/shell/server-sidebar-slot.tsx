@@ -782,8 +782,8 @@ function ServerSettingsHost({
               if (!membersHook.isCurrentRead()) return
               const assert = settingsView.capture()
               kickMemberMut.mutate({ serverId, memberId, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("Member kicked") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to kick member", assert),
+                onSuccess: () => { try { assert(); toast("Member removed") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to remove member", assert),
               })
             } : undefined}
             onBanMember={membersHook.observed ? (memberId, userId, reason) => {
@@ -812,8 +812,8 @@ function ServerSettingsHost({
             onRevokeInvite={(code) => {
               const assert = settingsView.capture()
               revokeInviteMut.mutate({ serverId, code, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("Invite revoked") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to revoke invite", assert),
+                onSuccess: () => { try { assert(); toast("Invite disabled") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to disable invite", assert),
               })
             }}
             onCopyInvite={(code) => {

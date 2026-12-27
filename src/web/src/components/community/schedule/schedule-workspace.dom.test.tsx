@@ -594,7 +594,10 @@ describe("ScheduleWorkspace", () => {
     await user.click(catalogView.getByRole("button", { name: /Daily summary/i }))
     expect(onAskBot).not.toHaveBeenCalled()
     await user.click(catalogView.getByRole("button", { name: "Elwira" }))
-    expect(onAskBot).toHaveBeenCalledWith("bot_elwira", expect.stringContaining("standup digest"))
+    expect(onAskBot).toHaveBeenCalledWith("bot_elwira", expect.stringContaining("daily summary"))
+    await user.click(catalogView.getByRole("button", { name: /Morning project check/i }))
+    await user.click(catalogView.getByRole("button", { name: "Elwira" }))
+    expect(onAskBot).toHaveBeenLastCalledWith("bot_elwira", expect.stringContaining("open tasks and flag blockers"))
     catalogView.unmount()
 
     const onOpenBots = vi.fn()

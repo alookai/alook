@@ -219,7 +219,7 @@ export function AlookSlidesSheetSurface({
                   <PopoverContent align="end" className="w-60 p-3">
                     <p className="mb-2 text-xs font-medium text-foreground">Slide image</p>
                     <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImageUpload(f); e.target.value = "" }} />
-                    <Button type="button" size="sm" variant="secondary" disabled={uploadingImg} onClick={() => fileInputRef.current?.click()} className="w-full text-xs">{uploadingImg ? "Uploading…" : "Upload image (≤ 5 MiB)"}</Button>
+                    <Button type="button" size="sm" variant="secondary" disabled={uploadingImg} onClick={() => fileInputRef.current?.click()} className="w-full text-xs">{uploadingImg ? "Uploading…" : "Upload image (up to 5 MB)"}</Button>
                     <p className="mt-2 text-xs text-muted-foreground">Or drag and drop onto the slide.</p>
                   </PopoverContent>
                 </Popover>
@@ -382,7 +382,7 @@ export function AlookSlidesSheetSurface({
                 <span className="font-mono text-xs font-medium text-foreground">Slide text</span>
                 <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Close slide text" onClick={() => setShowMd(false)} className="size-6"><XIcon className="size-3.5" /></IconButton>
               </div>
-              <textarea value={activeMarkdown} readOnly={!editing} onChange={(e) => { if (editing) setDraftMarkdown(e.target.value) }} aria-label="Slides Markdown source" className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none" />
+              <textarea value={activeMarkdown} readOnly={!editing} onChange={(e) => { if (editing) setDraftMarkdown(e.target.value) }} aria-label="Slide text" className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs leading-relaxed text-foreground outline-none" />
             </SideTag>
           )}
         </div>
