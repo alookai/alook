@@ -1220,7 +1220,7 @@ describe("useBotListController", () => {
     }
   })
 
-  it("propagates live community:bot.context_usage WS events to rendered My Bots cards and clears on null or runtime snapshot", () => {
+  it("propagates live context_usage WS events to My Bots cards and clears on null or snapshot", () => {
     mocks.target = null
     mocks.bots = [bot("b1", "mac1"), bot("b2", "mac1")]
     mocks.machines = [{ id: "mac1", displayName: "My Mac", hostname: "mac", status: "online" }]
@@ -1264,11 +1264,20 @@ describe("useBotListController", () => {
 
     act(() => {
       registry.runtime.ws.actions.applyBotContextUsage([
-        { botId: "b1", contextUsage: { used: 42_040, limit: 272_000 } },
+        { botId: "b1", contextUsage: { used: 42_500, limit: 272_000 } },
       ])
     })
-    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("42K / 272K")
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("42.5K / 272K")
 
+    // Foreground resync snapshot keeps online bot context intact (zero flicker)
+    act(() => {
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([
+        { botId: "b1", machineId: "mac1", online: true, state: "idle", clones: [] },
+      ])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("42.5K / 272K")
+
+    // Runtime snapshot dropping b1 prunes its stale context
     act(() => {
       registry.runtime.ws.actions.applyBotRuntimeSnapshot([])
     })

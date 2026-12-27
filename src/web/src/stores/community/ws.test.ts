@@ -323,18 +323,33 @@ describe("useCommunityWsStore", () => {
       expect(notifications).toBe(5)
       expect(nativeStore.get().botContextUsageById.size).toBe(0)
 
-      // BOT_RUNTIME_SNAPSHOT clears stale context even when no BOT_CONTEXT_USAGE follows
+      // BOT_RUNTIME_SNAPSHOT preserves still-online bots' context (zero flicker) while pruning offline/removed bots
       nativeStore.actions.applyBotContextUsage([
         { botId: "bot_1", contextUsage: { used: 80_000, limit: 200_000 } },
+        { botId: "bot_2", contextUsage: { used: 40_000, limit: 200_000 } },
+        { botId: "bot_3", contextUsage: { used: 20_000, limit: 200_000 } },
+      ])
+      expect(nativeStore.get().botContextUsageById.size).toBe(3)
+      nativeStore.actions.applyBotRuntimeSnapshot([
+        { botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] },
+        { botId: "bot_2", machineId: "m_1", online: false, state: "offline", clones: [] },
       ])
       expect(nativeStore.get().botContextUsageById.size).toBe(1)
+      expect(nativeStore.get().botContextUsageById.get("bot_1")).toEqual({ used: 80_000, limit: 200_000 })
+      const preservedRef = nativeStore.get().botContextUsageById
+
+      // Repeating same online runtime snapshot keeps context map ref intact (no-op)
+      const beforeNoop = notifications
+      nativeStore.actions.applyBotRuntimeSnapshot([
+        { botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] },
+        { botId: "bot_2", machineId: "m_1", online: false, state: "offline", clones: [] },
+      ])
+      expect(notifications).toBe(beforeNoop)
+      expect(nativeStore.get().botContextUsageById).toBe(preservedRef)
+
+      // Empty runtime snapshot prunes remaining bots
       nativeStore.actions.applyBotRuntimeSnapshot([])
       expect(nativeStore.get().botContextUsageById.size).toBe(0)
-
-      // Repeating empty runtime snapshot stays a no-op when context is already empty
-      const beforeNoop = notifications
-      nativeStore.actions.applyBotRuntimeSnapshot([])
-      expect(notifications).toBe(beforeNoop)
 
       // markAccessDisconnected clears contextUsageById; repeated disconnect stays a no-op
       nativeStore.actions.markAccessConnected()
@@ -348,12 +363,29 @@ describe("useCommunityWsStore", () => {
       nativeStore.actions.markAccessDisconnected()
       expect(notifications).toBe(beforeDisconnect + 1)
 
-      // forgetPresence removes context for that bot
+      // forgetPresence removes target bot without cloning botContextUsageById for unrelated users
       nativeStore.actions.applyBotContextUsage([
         { botId: "bot_1", contextUsage: { used: 10_000, limit: 100_000 } },
       ])
+      const beforeUnrelatedForget = nativeStore.get().botContextUsageById
+      nativeStore.actions.setBotActivity("other_bot", "⚡", "Working")
+      nativeStore.actions.forgetPresence("other_bot")
+      expect(nativeStore.get().botContextUsageById).toBe(beforeUnrelatedForget)
       nativeStore.actions.forgetPresence("bot_1")
       expect(nativeStore.get().botContextUsageById.has("bot_1")).toBe(false)
+
+      // activateProfileAccount and reset clear botContextUsageById
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 12_000, limit: 100_000 } },
+      ])
+      nativeStore.actions.activateProfileAccount("viewer-next")
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
+
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 12_000, limit: 100_000 } },
+      ])
+      nativeStore.actions.reset()
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
     } finally {
       unsub.unsubscribe()
     }

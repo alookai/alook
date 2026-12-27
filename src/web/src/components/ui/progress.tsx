@@ -12,7 +12,8 @@ function Progress({
       <ProgressPrimitive.Track
         data-slot="progress-track"
         className={cn(
-          "relative flex h-2.5 w-full items-center overflow-x-hidden rounded-full bg-muted shadow-(--tn-recessed-shadow)",
+          "relative flex h-2.5 w-full items-center overflow-x-hidden rounded-full",
+          "bg-muted shadow-(--tn-recessed-shadow)",
           trackClassName,
         )}
       >
