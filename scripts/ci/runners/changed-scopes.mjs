@@ -119,7 +119,7 @@ const COVERAGE_EXCLUDES = [
   /^src\/shared\/src\/index\.ts$/,
   /^src\/web\/scripts\//,
   /^src\/web\/readme-capture\//,
-  /^src\/web\/src\/.*\.tsx$/,
+  /^src\/web\/src\/test\/.*\.tsx$/,
   /^src\/web\/src\/components\/community\/bots\/bot-list-types\.ts$/,
   /^src\/web\/src\/test\/fixtures\//,
   /^src\/web\/src\/test\/(?:e2e|e2e-ui)\//,

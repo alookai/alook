@@ -68,13 +68,12 @@ export default defineConfig({
         "**/test-runtime/**",
         "src/web/scripts/**",
         "src/web/readme-capture/**",
-        "src/web/src/**/*.tsx",
+        "src/web/src/test/**/*.tsx",
         // React hooks (useEffect/useState/render-time refs) with no jsdom/RTL
-        // test path — excluded for the same reason as the .tsx exclude above.
-        // Their pure helpers are covered via separate unit tests where extracted
-        // (e.g. chat-message-utils.ts, which IS covered). Listed individually
-        // (not a blanket hooks glob) so genuinely-testable non-React hooks stay
-        // included.
+        // test path. Their pure helpers are covered via separate unit tests
+        // where extracted (e.g. chat-message-utils.ts, which IS covered).
+        // Listed individually (not a blanket hooks glob) so genuinely-testable
+        // hooks stay included.
         "src/web/src/hooks/use-agent-chat.ts",
         "src/web/src/hooks/use-chat-sheets.ts",
         "src/web/src/hooks/use-file-attachments.ts",

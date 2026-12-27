@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { isAbsolute, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -6,12 +6,14 @@ import { fileURLToPath } from "node:url"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
+const GIT_MAX_BUFFER = 64 * 1024 * 1024
 
 function repositoryGit(root, args) {
   return execFileSync("git", args, {
     cwd: root,
     encoding: "utf8",
     env: isolatedRepositoryGitEnvironment(),
+    maxBuffer: GIT_MAX_BUFFER,
   })
 }
 
@@ -25,15 +27,21 @@ export function validateCoverageReport(report) {
   for (const [path, file] of Object.entries(report)) {
     if (!record(file)) throw new Error(`invalid Istanbul file: ${path}`)
     for (const [mapName, countsName] of [["statementMap", "s"], ["fnMap", "f"], ["branchMap", "b"]]) {
-      const map = file[mapName], counts = file[countsName]
-      if (!record(map) || !record(counts)
-        || JSON.stringify(Object.keys(map).sort()) !== JSON.stringify(Object.keys(counts).sort())) {
+      const map = file[mapName]
+      const counts = file[countsName]
+      if (
+        !record(map)
+        || !record(counts)
+        || JSON.stringify(Object.keys(map).sort()) !== JSON.stringify(Object.keys(counts).sort())
+      ) {
         throw new Error(`invalid Istanbul ${countsName} map: ${path}`)
       }
       for (const value of Object.values(counts)) {
         const values = countsName === "b" && Array.isArray(value) ? value : [value]
-        if ((countsName === "b" && !Array.isArray(value))
-          || values.some((count) => typeof count !== "number" || !Number.isFinite(count) || count < 0)) {
+        if (
+          (countsName === "b" && !Array.isArray(value))
+          || values.some((count) => typeof count !== "number" || !Number.isFinite(count) || count < 0)
+        ) {
           throw new Error(`invalid Istanbul ${countsName} counter: ${path}`)
         }
       }
@@ -151,11 +159,14 @@ export function collectChangedPatchCoverage(changedLines, report, options = {}) 
     .filter((file) => file.total > 0)
     .sort((left, right) => left.path.localeCompare(right.path))
 
-  const totals = fileResults.reduce((sum, file) => ({
-    covered: sum.covered + file.covered,
-    missed: sum.missed + file.missed,
-    total: sum.total + file.total,
-  }), { covered: 0, missed: 0, total: 0 })
+  const totals = fileResults.reduce(
+    (sum, file) => ({
+      covered: sum.covered + file.covered,
+      missed: sum.missed + file.missed,
+      total: sum.total + file.total,
+    }),
+    { covered: 0, missed: 0, total: 0 },
+  )
 
   return {
     covered_lines: totals.covered,
@@ -168,47 +179,131 @@ export function collectChangedPatchCoverage(changedLines, report, options = {}) 
 
 function untrackedAddedLinesDiff(root) {
   const paths = repositoryGit(root, ["ls-files", "--others", "--exclude-standard", "-z"])
-  return paths.split("\0").filter(Boolean).map((path) => {
-    const lineCount = readFileSync(resolve(root, path), "utf8").split("\n").length
-    return [
-      "--- /dev/null",
-      `+++ b/${normalizedPath(path)}`,
-      `@@ -0,0 +1,${lineCount} @@`,
-    ].join("\n")
-  }).join("\n")
+  return paths
+    .split("\0")
+    .filter(Boolean)
+    .map((path) => {
+      const lineCount = readFileSync(resolve(root, path), "utf8").split("\n").length
+      return [
+        "--- /dev/null",
+        `+++ b/${normalizedPath(path)}`,
+        `@@ -0,0 +1,${lineCount} @@`,
+      ].join("\n")
+    })
+    .join("\n")
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = {}
   for (let index = 0; index < argv.length; index += 1) {
-    const key = argv[index].replace(/^--/, "").replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
+    const flag = argv[index]
+    if (!flag.startsWith("--") || index + 1 >= argv.length) {
+      throw new Error(`invalid or incomplete CLI option: ${flag}`)
+    }
+    const key = flag.slice(2).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
     args[key] = argv[++index]
   }
   return args
 }
 
+export function parseMinPct(value) {
+  if (value === undefined) return null
+  if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) {
+    throw new Error(`--min-pct must be a finite number between 0 and 100 (got ${value})`)
+  }
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+    throw new Error(`--min-pct must be a finite number between 0 and 100 (got ${value})`)
+  }
+  return parsed
+}
+
+export function evaluatePatchCoverageGate(result, minPct) {
+  if (minPct === null) return { passed: true, enforced: false, min_pct: null }
+  if (result.total_lines === 0) return { passed: true, enforced: true, min_pct: minPct }
+  const [whole, frac = ""] = minPct.toFixed(12).replace(/\.?0+$/, "").split(".")
+  const scale = 10n ** BigInt(frac.length)
+  const scaledMin = BigInt(`${whole}${frac}`)
+  const passed = BigInt(result.covered_lines) * 100n * scale >= scaledMin * BigInt(result.total_lines)
+  return { passed, enforced: true, min_pct: minPct }
+}
+
+function formatPctForGate(result, gate) {
+  const fixed2 = result.percent.toFixed(2)
+  if (!gate.passed && gate.min_pct !== null && fixed2 === gate.min_pct.toFixed(2)) {
+    return result.percent.toFixed(4)
+  }
+  return fixed2
+}
+
+export function formatPatchCoverageSummary(result, gate) {
+  const pct = formatPctForGate(result, gate)
+  const threshold = gate.enforced ? `>= ${gate.min_pct}%` : "informational"
+  const status = gate.passed ? "PASS" : "FAIL"
+  const lines = [
+    "## Changed patch coverage",
+    "",
+    `- **Status**: ${status} (${result.covered_lines}/${result.total_lines} lines, `
+      + `${pct}%, threshold: ${threshold})`,
+  ]
+  if (result.total_lines === 0) {
+    lines.push("- No executable changed lines in covered scope.")
+  } else {
+    for (const file of result.files.filter((entry) => entry.missed > 0)) {
+      lines.push(`- \`${file.path}\`: missed lines ${file.missed_lines.join(", ")}`)
+    }
+  }
+  return `${lines.join("\n")}\n\n`
+}
+
+export function readDiff(root, base, head = "WORKTREE") {
+  const baseArgs = [
+    "-c",
+    "core.quotepath=false",
+    "diff",
+    "--unified=0",
+    "--no-color",
+    "--no-ext-diff",
+  ]
+  const diffArgs =
+    head === "WORKTREE" ? [...baseArgs, base, "--"] : [...baseArgs, `${base}...${head}`, "--"]
+  const trackedDiff = repositoryGit(root, diffArgs)
+  return [
+    trackedDiff,
+    head === "WORKTREE" ? untrackedAddedLinesDiff(root) : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+}
+
 export function runCli(argv) {
   const args = parseArgs(argv)
   if (!args.base || !args.report) throw new Error("--base and --report are required")
+  const minPct = parseMinPct(args.minPct)
   const root = resolve(args.root ?? ROOT)
   const head = args.head ?? "WORKTREE"
-  const revisions = head === "WORKTREE" ? [args.base] : [args.base, head]
-  const trackedDiff = repositoryGit(root, ["diff", "--unified=0", ...revisions, "--"])
-  const diff = [
-    trackedDiff,
-    head === "WORKTREE" ? untrackedAddedLinesDiff(root) : "",
-  ].filter(Boolean).join("\n")
+  const diff = readDiff(root, args.base, head)
   const report = validateCoverageReport(JSON.parse(readFileSync(resolve(args.report), "utf8")))
   const result = collectChangedPatchCoverage(parseAddedLines(diff), report, { root })
-  const output = `${JSON.stringify(result, null, 2)}\n`
+  const gate = evaluatePatchCoverageGate(result, minPct)
+  const payload = { ...result, min_pct: gate.min_pct, passed: gate.passed }
+  const output = `${JSON.stringify(payload, null, 2)}\n`
   if (args.output) writeFileSync(resolve(args.output), output)
-  process.stdout.write(
-    `Changed patch coverage: ${result.covered_lines}/${result.total_lines} lines (${result.percent.toFixed(6)}%); ${result.missed_lines} missed.\n`,
-  )
+  if (args.summary) appendFileSync(resolve(args.summary), formatPatchCoverageSummary(result, gate))
+  const summaryLine =
+    `Changed patch coverage: ${result.covered_lines}/${result.total_lines} lines `
+    + `(${result.percent.toFixed(6)}%); ${result.missed_lines} missed.\n`
+  process.stdout.write(summaryLine)
   for (const file of result.files.filter((entry) => entry.missed > 0)) {
     process.stdout.write(`${file.path}: ${file.missed_lines.join(", ")}\n`)
   }
-  return result
+  if (!gate.passed) {
+    throw new Error(
+      `Changed patch coverage ${formatPctForGate(result, gate)}% `
+        + `(${result.covered_lines}/${result.total_lines} lines) is below required ${minPct}%`,
+    )
+  }
+  return payload
 }
 
 export function runIfMain(metaUrl, argvPath = process.argv[1], argv = process.argv.slice(2)) {

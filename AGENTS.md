@@ -37,7 +37,7 @@ Review the `release: vX.Y.Z` commit, then `git push origin main` (triggers full 
 ## CI, Testing & QA
 - `.github/workflows/ci.yml` and `scripts/ci/change-scope-manifest.json` own the canonical affected-check plan (see [CONTRIBUTING.md](CONTRIBUTING.md#ci-trigger-and-test-responsibilities)).
 - Browser E2E specs live in `src/web/src/test/e2e-ui/` (1 worker, 0 retries, zone-aware build-once). Do not add a new `.spec.ts` file per bugfix — prove logic/DOM regressions in fast Vitest suites, or fold genuine browser-boundary assertions into an existing domain spec.
-- Codecov (`codecov.yml`) project and patch statuses are informational in hosted CI (no repository verifier percentage floor); failed tests, missing required instrumentation, malformed reports, and contract failures still fail CI.
+- Hosted CI enforces a blocking `>=95%` changed-line patch-coverage gate via `report-changed-patch-coverage.mjs --min-pct 95` alongside test, instrumentation, report, and contract checks; Codecov (`codecov.yml`) statuses remain informational.
 - Test at the lowest real boundary that proves the risk. Preserve distinct negative, concurrency, failure, auth, and cleanup cases. Never read source files as plain text to assert regex/substring matches in place of behavioral tests; static checks belong in AST contracts under `scripts/ci/contracts/`.
 - When removing or merging tests, state the former risk, the remaining executable guard, and any coverage change.
 
