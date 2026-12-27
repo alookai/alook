@@ -130,11 +130,15 @@ export const MODEL_PRICING = {
   "deepseek-v4-pro": { inputPerM: 1.32, outputPerM: 3.96, cacheReadPerM: 0.044, cacheWritePerM: 1.32 },
   "deepseek-v4.1-flash": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.006, cacheWritePerM: 0.3 },
   "qwen4-max": { inputPerM: 1.5, outputPerM: 4.5, cacheReadPerM: 0.15, cacheWritePerM: 1.875 },
+  "qwen4-35b-a3b": { inputPerM: 0.06, outputPerM: 0.36, cacheReadPerM: 0.006, cacheWritePerM: 0.075 },
   "qwen3.8-max": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.17, cacheWritePerM: 2.5 },
+  "qwen3.8-2.4t-a95b": { inputPerM: 2, outputPerM: 6, cacheReadPerM: 0.2, cacheWritePerM: 2.5 },
+  "qwen3.8-27b": { inputPerM: 0.5, outputPerM: 3, cacheReadPerM: 0.05, cacheWritePerM: 0.625 },
   "qwen3.8-flash": { inputPerM: 0.15, outputPerM: 0.47, cacheReadPerM: 0.015, cacheWritePerM: 0.1875 },
   "qwen3.8-omni-flash": { inputPerM: 0.15, outputPerM: 0.47, cacheReadPerM: 0.016, cacheWritePerM: 0.15 },
   "qwen3.7-max": { inputPerM: 2.5, outputPerM: 7.5, cacheReadPerM: 0.25, cacheWritePerM: 3.125 },
   "qwen3.7-plus": { inputPerM: 0.4, outputPerM: 1.6, cacheReadPerM: 0.04, cacheWritePerM: 0.5 },
+  "qwen3.7-flash": { inputPerM: 0.03, outputPerM: 0.13, cacheReadPerM: 0.003, cacheWritePerM: 0.0375 },
   "qwen3.6-plus": { inputPerM: 0.5, outputPerM: 3, cacheReadPerM: 0.05, cacheWritePerM: 0.625 },
   "qwen3.6-flash": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.3125 },
   "kimi-k3.2-flash": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.006, cacheWritePerM: 0.3 },
@@ -160,6 +164,10 @@ export const MODEL_PRICING = {
   "glm-4.7": { inputPerM: 0.6, outputPerM: 2.2, cacheReadPerM: 0.11, cacheWritePerM: 0.6 },
   "glm-4.7-flash": { inputPerM: 0, outputPerM: 0, cacheReadPerM: 0, cacheWritePerM: 0 },
   "glm-4.6": { inputPerM: 0.6, outputPerM: 2.2, cacheReadPerM: 0.11, cacheWritePerM: 0.6 },
+  "glm-4.6v": { inputPerM: 0.3, outputPerM: 0.9, cacheReadPerM: 0.05, cacheWritePerM: 0.3 },
+  "glm-4.5": { inputPerM: 0.6, outputPerM: 2.2, cacheReadPerM: 0.11, cacheWritePerM: 0.6 },
+  "glm-4.5v": { inputPerM: 0.6, outputPerM: 1.8, cacheReadPerM: 0.11, cacheWritePerM: 0.6 },
+  "glm-4.5-air": { inputPerM: 0.2, outputPerM: 1.1, cacheReadPerM: 0.03, cacheWritePerM: 0.2 },
 
   // Provider-qualified Cursor / Grok Build models (cursor.com/docs/models-and-pricing)
   "cursor/auto": { inputPerM: 1.25, outputPerM: 6, cacheReadPerM: 0.25, cacheWritePerM: 0 },
@@ -248,8 +256,8 @@ const BEDROCK_VENDOR_RE =
   /^(?:[a-z][a-z0-9_-]*[/:])*(?:(?:us|eu|apac|global|au|ca|in|jp)\.)?(?:anthropic|openai|xai|zai|moonshotai|deepseek|qwen|minimax|google)\.([^/]+)$/;
 const BEDROCK_VERSION_RE = /-v\d+(?::\d+)?$/;
 const DATE_OR_LATEST_RE = /(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest)$/;
-const EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra|persistent)$/;
-const OPENCODE_VARIANT_SUFFIX_RE = /#(?:minimal|low|medium|high|xhigh|max|ultra|persistent|thinking)$/;
+const EFFORT_SUFFIX_RE = /-(?:none|minimal|low|medium|high|xhigh|max|ultra|persistent)$/;
+const OPENCODE_VARIANT_SUFFIX_RE = /#(?:none|minimal|low|medium|high|xhigh|max|ultra|persistent|thinking)$/;
 const COLON_VARIANT_SUFFIX_RE = /:(?:thinking|free|exacto|extended|nitro|floor|online|beta)$/;
 const CLAUDE_THINKING_SUFFIX_RE = /-thinking$/;
 const CLAUDE_FAMILY_FIRST_RE = /^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?$/;
