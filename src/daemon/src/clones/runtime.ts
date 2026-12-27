@@ -11,8 +11,7 @@ import {
   selectActiveCloneModel,
 } from "./clone-snapshots.js";
 import { TokenMilestoneCounter, type MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
-import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
-import type { HostLaunchContext } from "../manager/host-context.js";
+import type { CredentialBroker } from "../credentials/credential-broker.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import {
   LOCAL_CLONES_REF,
@@ -33,16 +32,22 @@ import {
 import {
   armCloneGcTimer,
   createOwnerDmThread,
-  deleteOwnerDmThread,
+  deleteSinglePendingOwnerDmInHost,
+  drainAllPendingOwnerDmDeletesInHost,
+  drainPendingOwnerDmDeletesInHost,
   expireInactiveAgentClones,
   handleCloneIdleRollover,
   rolloverIdleCloneSessions,
   launchCloneSession,
   recoverCloneOwnerDm,
+  syncOwnerDmThreadTitleInHost,
   teardownCloneEntry,
   wakeOrCreateSidechatCloneInHost,
   type CloneLifecycleHost,
   type InFlightCloneStart,
+  type MainAgentCloneContext,
+  type OpenCloneSessionInput,
+  type OwnerDmHttpOptions,
 } from "./runtime-lifecycle.js";
 import {
   assertBackendAvailable,
@@ -83,6 +88,8 @@ export {
   type CloneTokenUsageEvent,
   type CloneMachineRuntimeReader,
   type CreateCloneOptions,
+  type MainAgentCloneContext,
+  type OpenCloneSessionInput,
 };
 
 export interface ActiveCloneInfo {
@@ -93,31 +100,6 @@ export interface ActiveCloneInfo {
   model: string | null;
   createdAt: string;
   ownerDmRef?: string;
-}
-
-export interface OpenCloneSessionInput {
-  agentId: string;
-  clone: LocalCloneRecord;
-  voucher: VoucherRegistration;
-  parentHandle: string;
-  workingDirectory: string;
-  standingPrompt: string;
-  resumeSessionId?: string;
-}
-
-export interface MainAgentCloneContext {
-  handle: string;
-  name: string;
-  runnerKey?: string;
-  capabilities?: readonly string[];
-  online: boolean;
-  idle?: boolean;
-  status?: { emoji?: string; text?: string };
-  workingDirectory: string;
-  backendId?: string;
-  hasCustomEndpoint?: boolean;
-  model?: string | null;
-  hostConfig?: HostLaunchContext["config"];
 }
 
 export interface MainWakeBatchMeta { channel: string; messages: Message[]; hasMore: boolean; ackBeaconId: string | null }
@@ -148,6 +130,7 @@ export interface LocalCloneRuntimeOptions {
   stuckTurnTimeoutMs?: number;
   softDeleteTtlMs?: number;
   softDeleteGcIntervalMs?: number;
+  ownerDmHttp?: OwnerDmHttpOptions;
 }
 
 const DEFAULT_SEND_RETRY_BASE_MS = 250;
@@ -168,6 +151,7 @@ export class LocalCloneRuntime {
   private readonly gcTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private softDeleteGcTimer: ReturnType<typeof setInterval> | null = null;
   private readonly clearEpochs = new Map<string, number>();
+  private readonly pendingDmDeleteDrains = new Map<string, Promise<void>>();
   private readonly mainWakeInFlight = new Set<string>();
   private readonly mainWakeDirty = new Map<string, string>();
   private readonly sendRetryBaseMs: number;
@@ -264,6 +248,8 @@ export class LocalCloneRuntime {
       recoverClone: (agentId, handle) => this.recoverClone(agentId, handle),
       deleteClone: (agentId, handleRaw, options) => this.deleteClone(agentId, handleRaw, options),
       hardDeleteClone: (agentId, handleRaw) => this.hardDeleteClone(agentId, handleRaw),
+      drainPendingOwnerDmDeletes: (agentId) => this.drainPendingOwnerDmDeletes(agentId),
+      ownerDmHttp: opts.ownerDmHttp,
     };
     if ((opts.softDeleteGcIntervalMs ?? 0) > 0) this.startSoftDeleteGcTimer(opts.softDeleteGcIntervalMs);
   }
@@ -299,6 +285,7 @@ export class LocalCloneRuntime {
 
   purgeExpiredDeletedClones(now = Date.now(), agentId?: string): string[] {
     if (agentId !== undefined) {
+      void this.drainPendingOwnerDmDeletes(agentId);
       try {
         const { handles, hasRemainingClones } = this.store.purgeExpiredDeletedClones(agentId, now);
         this.cleanupPurgedAgentClones(agentId, handles, hasRemainingClones);
@@ -308,6 +295,7 @@ export class LocalCloneRuntime {
         return [];
       }
     }
+    drainAllPendingOwnerDmDeletesInHost(this.lifecycleHost, this.pendingDmDeleteDrains);
     const allHandles: string[] = [];
     const onError = (failedAgentId: string, err: unknown) => this.opts.onError?.(failedAgentId, "soft-delete-gc", err);
     for (const entry of this.store.purgeAllExpiredDeletedClones(now, onError)) {
@@ -498,14 +486,23 @@ export class LocalCloneRuntime {
     this.expireInactiveClones(agentId);
     const cleanPurpose = this.store.validateCreateClone(agentId, purpose);
     const ownerDm = await createOwnerDmThread(
-      this.opts.broker.upstreamBaseUrl,
-      agentId,
-      main.runnerKey ?? "",
-      cleanPurpose,
+      this.opts.broker.upstreamBaseUrl, agentId, main.runnerKey ?? "", cleanPurpose, this.opts.ownerDmHttp,
     );
-    if (this.closing) throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
-    const record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
-    await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
+    if (this.closing) {
+      if (ownerDm) this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
+      throw new LocalClonesError(503, "daemon_stopping", "daemon is shutting down");
+    }
+    let record: LocalCloneRecord;
+    try {
+      record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
+      await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
+    } catch (err) {
+      if (ownerDm) {
+        this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
+        void this.drainPendingOwnerDmDeletes(agentId);
+      }
+      throw err;
+    }
     this.opts.onClonesChanged?.(agentId);
     return {
       ...this.toActiveCloneInfo(record, main, this.entries.get(entryKey(agentId, record.handle))),
@@ -522,6 +519,14 @@ export class LocalCloneRuntime {
     title?: string,
   ): Promise<boolean> {
     return wakeOrCreateSidechatCloneInHost(this.lifecycleHost, { agentId, channelId, channelRef, latestSeq, title });
+  }
+
+  syncOwnerDmThreadTitle(agentId: string, channelId: string, title: string): boolean {
+    return syncOwnerDmThreadTitleInHost(this.lifecycleHost, agentId, channelId, title);
+  }
+
+  drainPendingOwnerDmDeletes(agentId: string, skipChannelId?: string): Promise<void> {
+    return drainPendingOwnerDmDeletesInHost(this.lifecycleHost, agentId, this.pendingDmDeleteDrains, skipChannelId);
   }
 
   listActiveOwnerDmChannelIds(agentId: string): string[] {
@@ -561,6 +566,7 @@ export class LocalCloneRuntime {
       const ownerDmChannelIdToDelete = isSoft && !preserveOwnerDm
         ? this.store.getClone(agentId, clean)?.ownerDmChannelId
         : undefined;
+      if (ownerDmChannelIdToDelete) this.store.addPendingOwnerDmDelete(agentId, ownerDmChannelIdToDelete);
       // Synchronously claim removal in the store BEFORE any `await` so concurrent
       // wakeClone / sendMessage / duplicate deleteClone calls never respawn or double-delete.
       const existing = isSoft
@@ -618,10 +624,9 @@ export class LocalCloneRuntime {
         }
       }
       if (!wasReportedWorking) this.opts.onClonesChanged?.(agentId);
-      const rk = this.opts.resolveMainAgent(agentId)?.runnerKey ?? "";
-      if (ownerDmChannelIdToDelete && this.opts.broker.upstreamBaseUrl && rk) {
-        const ok = await deleteOwnerDmThread(this.opts.broker.upstreamBaseUrl, agentId, rk, ownerDmChannelIdToDelete);
-        if (!ok) this.opts.onError?.(agentId, resolvedHandle, new Error(`failed to delete owner DM thread ${ownerDmChannelIdToDelete}`));
+      if (ownerDmChannelIdToDelete) {
+        await deleteSinglePendingOwnerDmInHost(this.lifecycleHost, agentId, ownerDmChannelIdToDelete);
+        void this.drainPendingOwnerDmDeletes(agentId, ownerDmChannelIdToDelete);
       }
       return { handle: resolvedHandle, deletedAtMs: existing?.deletedAt ?? now };
     } finally {

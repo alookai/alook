@@ -226,6 +226,7 @@ export async function buildUnreadWakeCommandFromResolved(input: {
   messageId: string;
   channelId: string;
   channel: ChannelRef;
+  channelName?: string | null;
   seq: number;
   authorId: string;
   isMention?: boolean;
@@ -235,11 +236,13 @@ export async function buildUnreadWakeCommandFromResolved(input: {
     botUserId: input.botUserId,
     messageId: input.messageId,
   });
+  const cleanChannelName = input.channelName?.trim().slice(0, 200);
   const unreadNotice: UnreadNotice = {
     kind: "unread_notice",
     channel: input.channel,
     latestSeq: input.seq,
     channelId: input.channelId,
+    ...(cleanChannelName ? { channelName: cleanChannelName } : {}),
   };
   const agentName = input.name ?? "";
   const config = makeRuntimeConfig({
@@ -316,9 +319,12 @@ async function prepareUnreadWakeCommand(
   const policy = policyByUser.get(input.botUserId);
   const policyEligible = isPolicyEligible(policy);
 
+  const channelNames = new Map<string, string>();
   const [canRead, channel, launchId] = await Promise.all([
     member.canBotReadWakeScope(db, input.botUserId, scope),
-    policyEligible ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId) : Promise.resolve(null),
+    policyEligible
+      ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId, channelNames)
+      : Promise.resolve(null),
     policyEligible ? unreadWakeLaunchId({ botUserId: botCtx.botUserId, messageId: msg.id }) : Promise.resolve(""),
   ]);
 
@@ -330,6 +336,7 @@ async function prepareUnreadWakeCommand(
     messageId: msg.id,
     channelId: scope.channelId,
     channel: channel!,
+    channelName: channelNames.get(scope.channelId),
     seq: msg.seq,
     authorId: msg.authorId,
     launchId,
@@ -765,10 +772,11 @@ export function createUnreadWakeBatchContext(
         }
       }
 
+      const channelNames = new Map<string, string>();
       let noticeByKey = new Map<string, ChannelRef | null>();
       if (noticeRequests.length > 0) {
         try {
-          noticeByKey = await agentInbox.resolveUnreadNoticeChannelsBatch(db, noticeRequests);
+          noticeByKey = await agentInbox.resolveUnreadNoticeChannelsBatch(db, noticeRequests, channelNames);
         } catch (error) {
           setRejected([...noticeNeededKeys], error);
         }
@@ -800,6 +808,7 @@ export function createUnreadWakeBatchContext(
                 messageId: item.msg.id,
                 channelId: item.msg.channelId,
                 channel: channel!,
+                channelName: channelNames.get(item.msg.channelId),
                 seq: item.msg.seq,
                 authorId: item.msg.authorId,
               })),

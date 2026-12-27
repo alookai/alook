@@ -740,8 +740,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     routeWakeToClone: async (cmd) => {
       if (!isOwnerDmWake(cmd)) return false;
-      const { channelId, channel, latestSeq } = cmd.unreadNotice;
-      return localClones.runtime.wakeOrCreateSidechatClone(cmd.agentId, channelId!, channel, latestSeq);
+      const { channelId, channel, latestSeq, channelName } = cmd.unreadNotice;
+      return localClones.runtime.wakeOrCreateSidechatClone(cmd.agentId, channelId!, channel, latestSeq, channelName);
     },
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,

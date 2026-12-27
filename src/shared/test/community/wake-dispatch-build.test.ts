@@ -158,7 +158,44 @@ describe("buildUnreadWakeCommand", () => {
       ["bot_1"],
       "msg_1",
     );
-    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledWith(fakeDb, { channelId: "ch_1" }, "bot_1");
+    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledWith(fakeDb, { channelId: "ch_1" }, "bot_1", expect.any(Map));
+  });
+
+  it("ready: populates unreadNotice.channelName when channel resolution supplies a title and omits it when empty", async () => {
+    seedHappyPath({ message: { channelId: "th_titled" }, channel: "/.dm/owner#0001/#9" });
+    mockResolveUnreadNoticeChannel.mockImplementationOnce(
+      async (_db: unknown, _scope: unknown, _botId: unknown, names?: Map<string, string>) => {
+        names?.set("th_titled", "Audit sidechat title");
+        return "/.dm/owner#0001/#9";
+      },
+    );
+    const titled = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+    expect(titled.state).toBe("ready");
+    if (titled.state !== "ready" || titled.command.type !== "agent:wake") throw new Error("expected agent:wake");
+    expect(titled.command.unreadNotice).toEqual({
+      kind: "unread_notice",
+      channel: "/.dm/owner#0001/#9",
+      latestSeq: 7,
+      channelId: "th_titled",
+      channelName: "Audit sidechat title",
+    });
+
+    mockResolveUnreadNoticeChannel.mockImplementationOnce(
+      async (_db: unknown, _scope: unknown, _botId: unknown, names?: Map<string, string>) => {
+        names?.set("th_titled", "   ");
+        return "/.dm/owner#0001/#9";
+      },
+    );
+    const untitled = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+    expect(untitled.state).toBe("ready");
+    if (untitled.state !== "ready" || untitled.command.type !== "agent:wake") throw new Error("expected agent:wake");
+    expect(untitled.command.unreadNotice).toEqual({
+      kind: "unread_notice",
+      channel: "/.dm/owner#0001/#9",
+      latestSeq: 7,
+      channelId: "th_titled",
+    });
+    expect("channelName" in untitled.command.unreadNotice).toBe(false);
   });
 
   it("reuses one launchId across queue retry, reconnect resync, and duplicate concurrent rebuilds", async () => {
@@ -232,7 +269,7 @@ describe("buildUnreadWakeCommand", () => {
       channelId: "dm_ch_1",
     });
     expect(mockCanBotReadWakeScope).toHaveBeenCalledWith(fakeDb, "bot_1", { channelId: "dm_ch_1" });
-    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledWith(fakeDb, { channelId: "dm_ch_1" }, "bot_1");
+    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledWith(fakeDb, { channelId: "dm_ch_1" }, "bot_1", expect.any(Map));
   });
 
   it("ready: resolves a thread scope (channelId still set — thread channels ARE channels)", async () => {

@@ -973,4 +973,36 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       nowSpy.mockRestore();
     }
   });
+
+  it("persists deduplicated pending owner DM deletes, ignores corrupt/non-array files, and removes file when drained or wiped", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    expect(store.listPendingOwnerDmDeleteAgents()).toEqual([]);
+    store.addPendingOwnerDmDelete("bot-del", "  ");
+    store.addPendingOwnerDmDelete("bot-del", "ch_1");
+    store.addPendingOwnerDmDelete("bot-del", "ch_1");
+    store.addPendingOwnerDmDelete("bot-del", "ch_2");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_1", "ch_2"]);
+    expect(store.listPendingOwnerDmDeleteAgents()).toEqual(["bot-del"]);
+    store.removePendingOwnerDmDelete("bot-del", "ch_1");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_2"]);
+    store.removePendingOwnerDmDelete("bot-del", "ch_2");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+    expect(store.listPendingOwnerDmDeleteAgents()).toEqual([]);
+
+    const pendingFile = path.join(dir, "bot-del.pending-dm-deletes.json");
+    fs.writeFileSync(pendingFile, "{corrupt");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+    fs.writeFileSync(pendingFile, JSON.stringify({ not: "array" }));
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+    fs.writeFileSync(pendingFile, JSON.stringify([123, "  ", " ch_3 ", "ch_3"]));
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_3"]);
+    for (let i = 0; i < 70; i += 1) store.addPendingOwnerDmDelete("bot-del", `ch_cap_${i}`);
+    const capped = store.listPendingOwnerDmDeletes("bot-del");
+    expect(capped).toHaveLength(64);
+    expect(capped[0]).toBe("ch_cap_6");
+    expect(capped.at(-1)).toBe("ch_cap_69");
+    store.wipeAgent("bot-del");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+  });
 });

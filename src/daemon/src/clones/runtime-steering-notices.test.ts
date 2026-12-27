@@ -118,6 +118,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
     const runtime = new LocalCloneRuntime({
       stateDir,
       broker,
+      ownerDmHttp: { retryDelaysMs: [] },
       resolveMainAgent: () => ({
         handle: "Worker#1234",
         name: "Worker",
@@ -787,8 +788,10 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
     });
     const stateDir = makeTmpDir("alook-sidechat-reuse-");
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-sidechat-") });
+    const changedAgents: string[] = [];
     const runtime = makeRt("alook-sidechat-unused-", {
       stateDir, broker, idleTimeoutMs: 0, inactivityDeleteMs: 5_000, maxLifetimeMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10,
+      onClonesChanged: (id) => { changedAgents.push(id); },
       openSession: async ({ workingDirectory }) => {
         const s = Object.assign(new FakeCloneSession(), { workingDirectory });
         s.midTurnDelivery = "steer";
@@ -869,6 +872,25 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(await wake(1, "  /.dm/gus#1813/#10  ", "ch_dm_empty")).toBe(true);
       expect(runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")?.record)
         .toMatchObject({ purpose: "New chat", ownerDmRef: "/.dm/gus#1813/#10" });
+
+      // Existing bound clone woken with an updated thread title persists purpose, refreshes AGENTS.md, and notifies onClonesChanged
+      changedAgents.length = 0;
+      const emptyClone = runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")!.record;
+      expect(await wake(2, emptyClone.ownerDmRef!, "ch_dm_empty", "Renamed via wake title")).toBe(true);
+      expect(runtime.store.getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
+      expect(new LocalClonesStore(stateDir).getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
+      expect(changedAgents).toContain("bot-1");
+      const emptyCloneDir = path.join(stateDir, "workspaces", "bot-1", emptyClone.handle.replace(/[^a-zA-Z0-9._-]/g, "_"));
+      expect(fs.readFileSync(path.join(emptyCloneDir, "AGENTS.md"), "utf8")).toContain("Renamed via wake title");
+
+      // P2-1: stale seq <= latestSeq and default "New chat"/"sidechat" titles must NOT clobber custom purpose
+      changedAgents.length = 0;
+      expect(await wake(1, emptyClone.ownerDmRef!, "ch_dm_empty", "Stale seq title")).toBe(true);
+      expect(await wake(2, emptyClone.ownerDmRef!, "ch_dm_empty", "Equal seq title")).toBe(true);
+      expect(await wake(3, emptyClone.ownerDmRef!, "ch_dm_empty", "New chat")).toBe(true);
+      expect(await wake(4, emptyClone.ownerDmRef!, "ch_dm_empty", "sidechat")).toBe(true);
+      expect(runtime.store.getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
+      expect(changedAgents).toEqual([]);
     } finally {
       nowSpy.restore();
       await runtime.closeAll();
@@ -903,6 +925,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await expect(pendingCreate).rejects.toMatchObject({ status: 503, code: "daemon_stopping" });
       await closingPromise;
       expect(rt3.store.listClones("bot-1")).toHaveLength(0);
+      expect(rt3.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_late"]);
     } finally {
       globalThis.fetch = origFetch;
       await rt2.closeAll();

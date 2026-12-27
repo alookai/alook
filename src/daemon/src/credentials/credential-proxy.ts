@@ -555,6 +555,13 @@ export async function startCredentialProxy(
         onPullSettled: reg.clone ? undefined : onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
+        ...(clonesService
+          ? {
+              onChannelRenamed: (agentId: string, channelId: string, name: string) => {
+                clonesService.syncOwnerDmThreadTitle?.(agentId, channelId, name);
+              },
+            }
+          : {}),
         ...(isInboxPull && clonesService && (!reg.clone || reg.clone.ownerDmChannelId)
           ? {
               appendLocalInboxPull: (cloudCount: number) => {

@@ -78,9 +78,19 @@ export function clearDmHasSidechatsFlag(queryClient: QueryClient, parentChannelI
   })
 }
 
+export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
+
 export function normalizeSidechatTopic(topic: string | null | undefined): string {
   const clean = topic?.trim() || ""
   return /^(new chat|sidechat)$/i.test(clean) ? "" : clean
+}
+
+export function resolveBotClonePurpose(
+  task: { id: string; purpose: string },
+  channelName?: string | null,
+): string {
+  if (isSyntheticCloneId(task.id)) return task.purpose
+  return normalizeSidechatTopic(channelName) || normalizeSidechatTopic(task.purpose) || "New chat"
 }
 
 export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean): string {
