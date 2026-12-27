@@ -111,7 +111,7 @@ export function ServerSettingsChannelsView({
             <span className="text-muted-foreground">Server default:</span>
             <span className="font-medium text-foreground">{serverDefaultDisplay}</span>
           </div>
-          <span className="text-muted-foreground">Override per channel below</span>
+          <span className="text-muted-foreground">Change individual channels below</span>
         </div>
       )}
       {groupedChannels && groupedChannels.map(([id, group]) => {
@@ -145,7 +145,7 @@ export function ServerSettingsChannelsView({
                   const tooltip = noAccess
                     ? "Join this private channel to change its default notifications"
                     : level === null
-                      ? `Default: Server default (${serverDefaultDisplay})`
+                      ? `Uses server default (${serverDefaultDisplay})`
                       : `Channel default: ${notifOptions.find((o) => o.value === level)?.label ?? level}`
                   const trigger = (
                     <Button

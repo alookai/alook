@@ -79,7 +79,7 @@ describe("ServerSetupRequestCard", () => {
       <ServerSetupRequestCard request={fixture()} messageId="msg-1" viewerUserId="other-user" />,
     )
     expect(screen.queryByTestId(tid.serverSetupApprove)).toBeNull()
-    expect(screen.getByRole("status")).toHaveTextContent(/Waiting for your owner/)
+    expect(screen.getByRole("status")).toHaveTextContent(/Waiting for the bot’s owner to approve/)
 
     rerender(
       <ServerSetupRequestCard

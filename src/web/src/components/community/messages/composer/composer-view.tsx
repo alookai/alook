@@ -204,7 +204,7 @@ function PendingAttachmentChip({
       </IconButton>
       {pendingFile.preparationFailed && (
         <span role="alert" className="basis-full text-destructive">
-          Could not prepare. Remove this file and try again.
+          Couldn’t attach this file. Remove it and add it again.
         </span>
       )}
     </div>

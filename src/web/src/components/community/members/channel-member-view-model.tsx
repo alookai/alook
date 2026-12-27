@@ -511,7 +511,10 @@ export function useChannelMemberViewModel({
     const assert = originalView(caller)
     assert()
     if (!isMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
-    return kickMemberMut.mutateAsync({ serverId, memberId, assertActive: assert }).then(() => { assert(); toast("Member kicked") })
+    return kickMemberMut.mutateAsync({ serverId, memberId, assertActive: assert }).then(() => {
+      assert()
+      toast("Member removed")
+    })
   }, [isMembersCurrentRead, kickMemberMut, originalView, serverId])
 
   const memberPanelProps = useMemo<ChannelMemberPanelProps>(() => ({
@@ -625,7 +628,7 @@ export function useChannelMemberViewModel({
       avatar: member.avatar,
       disabledReason:
         member.addRestrictedReason === "owner_not_in_channel"
-          ? "Owner not in channel"
+          ? "Add this bot's owner first"
           : undefined,
     }))
     return (

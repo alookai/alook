@@ -336,9 +336,9 @@ export const ReactivePoolsDevinAndOpenCode: Story = {
     await userEvent.click(devinTab!)
     await waitFor(async () => {
       const dialog = document.querySelector(`[data-testid="${tid.machineManageAccountsDialog(WORK_MACBOOK.id)}"]`)
-      await expect(dialog?.textContent).toContain("Rate limited")
+      await expect(dialog?.textContent).toContain("Limit reached")
       await expect(dialog?.textContent).toContain("Ready")
-      await expect(dialog?.textContent).toContain("Auto-switch on rate limit")
+      await expect(dialog?.textContent).toContain("Auto-switch at limit")
       await expect(dialog?.textContent).not.toContain("Below 5%")
     })
   },

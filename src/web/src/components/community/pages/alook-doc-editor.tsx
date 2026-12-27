@@ -77,7 +77,7 @@ export function AlookDocEditor({
               className={styles.docTitleInput}
             />
             <p className={styles.byline}>
-              Markdown shortcuts active · Type <code>/</code> for blocks · ⌘S to save
+              Type <code>/</code> to insert blocks · Press Ctrl/⌘+S to save
             </p>
           </div>
 

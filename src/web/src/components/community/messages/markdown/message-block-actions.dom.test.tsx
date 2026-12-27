@@ -721,7 +721,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     await waitFor(() => expect(view.container.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull())
 
     // Copy raw Mermaid source
-    fireEvent.click(view.getByRole("button", { name: "Copy diagram source" }))
+    fireEvent.click(view.getByRole("button", { name: "Copy diagram text" }))
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(`${chart}\n`)
       expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()

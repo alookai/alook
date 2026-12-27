@@ -617,7 +617,7 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
     )
 
-    expect(view.getByText("Session expired")).toBeInTheDocument()
+    expect(view.getByText("Sign-in expired")).toBeInTheDocument()
     mocks.startingQrTriggerId = "im_wx_1"
     fireEvent.click(view.getByTestId(tid.botImRescan("im_wx_1")))
 

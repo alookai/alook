@@ -62,7 +62,7 @@ test.describe("bot activity recovery", () => {
           expect(response.status()).toBe(503)
           steps.push({ phase: `injected-error-${index + 1}`, url: pending.url, status: response.status() })
         }
-        const retry = sheet.getByRole("button", { name: "Retry older", exact: true })
+        const retry = sheet.getByRole("button", { name: "Load older activity", exact: true })
         await expect(retry).toBeEnabled()
         await expectActivityPosition(scroller, anchor)
         await scroller.evaluate(() => new Promise<void>(resolveFrame => {

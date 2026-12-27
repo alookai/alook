@@ -17,7 +17,7 @@ import type {
   ScheduleSourceMessageView,
 } from "./schedule-types"
 
-const SCHEDULE_BADGE_CLASS = "py-0.5 text-[11px] leading-4"
+const SCHEDULE_BADGE_CLASS = "py-0.5 text-[0.6875rem] leading-snug"
 
 function scheduleBotHue(actorId: string): number {
   return tagHue(actorId)

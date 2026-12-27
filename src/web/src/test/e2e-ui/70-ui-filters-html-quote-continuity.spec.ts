@@ -145,7 +145,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(modal).toContainText("inspect_layout")
 
     // Lifecycle shows only the wake_trigger event
-    const lifecycleBtn = activityFilter.getByRole("button", { name: "Lifecycle", exact: true })
+    const lifecycleBtn = activityFilter.getByRole("button", { name: "Starts & changes", exact: true })
     await lifecycleBtn.click()
     await expect(lifecycleBtn).toHaveAttribute("aria-pressed", "true")
     await expect(modal.locator('[data-activity-event-id]')).toHaveCount(1)

@@ -480,5 +480,14 @@ describe("PlanTokenCapacityCard", () => {
     expect(crosshair).toBeTruthy()
     expect(crosshair!.getAttribute("stroke")).toBe("currentColor")
     expect(crosshair!.getAttribute("class")).toContain("text-emerald-600")
+    soloCodex.unmount()
+
+    // Multi-agent day readout omits leading middots so wrapping on 390px 125% never leaves an orphan dot
+    const multiView = render(<PlanTokenCapacityCard estimates={SAMPLE_MULTI_ESTIMATES} />)
+    fireEvent.click(multiView.getByTestId(tid.botPlanCapacityDay("2026-12-11")))
+    const readoutText = multiView.getByTestId(tid.botPlanCapacityMeta).textContent ?? ""
+    expect(readoutText).toContain("Claude")
+    expect(readoutText).toContain("Codex")
+    expect(readoutText).not.toContain("·")
   })
 })

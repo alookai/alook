@@ -397,7 +397,7 @@ describe("DesktopOnboardingPrompt", () => {
     rerender()
 
     expectDialogKind("no-agents")
-    expect(screen.getByText("No coding agent found")).toBeVisible()
+    expect(screen.getByText("No AI agent installed yet")).toBeVisible()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
     expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)

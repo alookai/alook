@@ -569,10 +569,10 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     expect(tabCounts).toEqual(["6", "2"])
 
     fireEvent.click(screen.getByRole("tab", { name: /Devin/ }))
-    expect(reactiveDialog).toHaveTextContent("Rate limited")
+    expect(reactiveDialog).toHaveTextContent("Limit reached")
     expect(reactiveDialog).toHaveTextContent("Ready")
     expect(reactiveDialog).not.toHaveTextContent("Quota unavailable")
-    expect(reactiveDialog).toHaveTextContent("Auto-switch on rate limit")
+    expect(reactiveDialog).toHaveTextContent("Auto-switch at limit")
     expect(reactiveDialog).not.toHaveTextContent("Below 5%")
     expect(screen.queryByRole("button", { name: "Refresh quotas" })).toBeNull()
     expect(screen.getByLabelText("Paste sign-in token")).toBeInTheDocument()
@@ -582,7 +582,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
 
     fireEvent.click(screen.getByRole("tab", { name: /OpenCode/ }))
     expect(reactiveDialog).toHaveTextContent("Ready")
-    expect(reactiveDialog).toHaveTextContent("Auto-switch on rate limit")
+    expect(reactiveDialog).toHaveTextContent("Auto-switch at limit")
     expect(screen.getByLabelText("Paste OpenCode API key (or provider:key)")).toBeInTheDocument()
     expect(reactiveDialog).toHaveTextContent("opencode.ai/auth")
     reactiveView.unmount()

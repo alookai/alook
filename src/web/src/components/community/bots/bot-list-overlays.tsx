@@ -96,7 +96,7 @@ export function renderBotListOverlaySlots(
         open={!!controller.confirmResetMachine}
         onOpenChange={(open) => !open && controller.setConfirmResetMachine(null)}
         title={`Restart all bots on ${controller.confirmResetMachine ? controller.machineName(controller.confirmResetMachine) : "this machine"}?`}
-        description="Every bot on this machine will start a fresh session. Any that aren't currently running will wake up too."
+        description="All bots on this machine will stop current work and start fresh. Saved memory and tasks stay safe."
         confirmLabel="Restart all"
         confirmTestId="machine-reset-all-confirm"
         onConfirm={controller.resetConfirmedMachine}

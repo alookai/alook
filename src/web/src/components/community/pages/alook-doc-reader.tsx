@@ -244,9 +244,9 @@ function renderDocBlocks(
 }
 
 function formatDocUpdatedMeta(updatedAt?: string): string {
-  if (!updatedAt) return "Markdown doc"
+  if (!updatedAt) return "Document"
   const parsed = new Date(updatedAt)
-  if (!Number.isFinite(parsed.getTime())) return "Markdown doc"
+  if (!Number.isFinite(parsed.getTime())) return "Document"
   return `Updated ${parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
 }
 

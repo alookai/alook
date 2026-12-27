@@ -12,7 +12,7 @@ import type { ScheduleActor } from "./schedule-types"
 const SCHEDULE_STARTER_TEMPLATES = [
   {
     id: "daily-standup",
-    title: "Daily standup digest",
+    title: "Daily summary",
     description: "Summarize channel updates every weekday at 9:00 AM.",
     cadence: "Weekdays · 9:00 AM",
     icon: FileText,
@@ -21,8 +21,8 @@ const SCHEDULE_STARTER_TEMPLATES = [
   },
   {
     id: "pr-ci-watch",
-    title: "PR & CI watch",
-    description: "Check open pull requests and failing checks every morning.",
+    title: "Morning project check",
+    description: "Check open tasks and flag anything that needs attention every morning.",
     cadence: "Weekdays · 10:00 AM",
     icon: Activity,
     prompt:

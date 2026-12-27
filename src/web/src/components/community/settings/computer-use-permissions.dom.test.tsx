@@ -154,7 +154,7 @@ describe("ComputerUsePermissions", () => {
       screen.getByText(
         (_, node) =>
           node?.tagName === "P"
-          && node.textContent?.startsWith("Turn on Alook Computer Use so your assistant can read") === true,
+          && node.textContent?.startsWith("Turn on Alook Computer Use so your bot can see") === true,
       ),
     ).toBeInTheDocument()
     expect(
@@ -373,7 +373,7 @@ describe("ComputerUsePermissions", () => {
     // Confirming Reset clears the hint and names Alook Computer Use in the dialog.
     await user.click(screen.getByRole("button", { name: /Reset permissions/i }))
     const dialog = await screen.findByRole("alertdialog")
-    expect(within(dialog).getByText(/Alook Computer Use so you can grant them fresh/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/Alook Computer Use so you can turn them on fresh/i)).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "Reset permissions" }))
     await waitFor(() => {
       expect(screen.queryByText(/Already turned on in System Settings/i)).toBeNull()
@@ -547,7 +547,7 @@ describe("UserSettings Advanced switch-tab integration", () => {
     expect(screen.getByTestId(tid.settingsWebVersion)).toHaveTextContent("Web v0.1.110")
 
     await user.click(within(subTabList).getByRole("tab", { name: "Storage" }))
-    expect(screen.getByText("Device cache")).toBeInTheDocument()
+    expect(screen.getByText("Temporary files")).toBeInTheDocument()
     expect(screen.getByTestId(tid.settingsWebVersion)).toHaveTextContent("Web v0.1.110")
   })
 

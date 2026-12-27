@@ -15,8 +15,8 @@ const PII_STARTER_PRESETS = [
   },
   {
     id: "api-keys-tokens",
-    title: "API Keys & Tokens",
-    description: "Block API keys, access tokens, and webhook secrets.",
+    title: "Secret keys & logins",
+    description: "Block secret app keys and login codes before they leave your computer.",
     icon: KeyRound,
     prompt:
       "Add a privacy filter that catches API keys, bearer tokens, and webhook secrets before anything leaves my computer. Show me a brief confirmation once the filter is active.",

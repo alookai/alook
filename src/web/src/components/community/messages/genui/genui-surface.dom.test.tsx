@@ -221,11 +221,11 @@ describe("GenUI catalog, renderer & message integration", () => {
 
   it("renders diagnostic error cards for parse errors, blocked SVG, and runtime OOM/event errors", async () => {
     const syntax = render(<GenUiSurfaceRenderer surfaceKey="err-1" source="<Card title='broken'" />)
-    expect(syntax.getByText("Interactive card couldn’t parse")).toBeInTheDocument()
+    expect(syntax.getByText("Couldn’t open this interactive card")).toBeInTheDocument()
     syntax.unmount()
 
     const oom = render(<GenUiSurfaceRenderer surfaceKey="err-2" source='const s = "a".repeat(1e7); <Text>{s}</Text>' />)
-    expect(oom.getByText("Interactive card stopped")).toBeInTheDocument()
+    expect(oom.getByText("This interactive card ran into a problem")).toBeInTheDocument()
     expect(oom.container.textContent).toContain("String.repeat output exceeds")
     oom.unmount()
 
@@ -297,7 +297,7 @@ describe("GenUI catalog, renderer & message integration", () => {
     }))
 
     const retryView = render(<GenUiAttachmentPreview attachment={attachment} messageId="m-retry" />)
-    await waitFor(() => expect(retryView.getByText(/HTTP 500/)).toBeInTheDocument())
+    await waitFor(() => expect(retryView.getByText(/Check your connection and try again/)).toBeInTheDocument())
     await act(async () => {
       fireEvent.click(retryView.getByText("Retry"))
     })

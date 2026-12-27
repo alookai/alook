@@ -8,7 +8,7 @@ export function PresenceStatus({ online, known = true, label, className }: { onl
       data-online={online || undefined}
       data-presence={!known ? "unknown" : online ? "online" : "offline"}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium",
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[0.6875rem] font-medium",
         online ? "bg-status-online/15 text-approval-pass dark:text-status-online" : "bg-muted text-muted-foreground",
         className,
       )}

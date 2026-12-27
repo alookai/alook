@@ -265,7 +265,7 @@ export function AlookDocSheetSurface({
       <div className={styles.shell}>
         {conflict && editing && (
           <ArtifactConflictBanner
-            message="This doc changed on the server while you were editing. Your draft is still here."
+            message="Someone else updated this doc while you were editing. Your changes are still here."
             saving={saving}
             onReload={handleReloadConflict}
             onOverwrite={() => { void performSave(conflict.etag) }}

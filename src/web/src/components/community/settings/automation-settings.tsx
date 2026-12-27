@@ -50,9 +50,9 @@ const permissionOptions: ReadonlyArray<{
   { permission: "message.send", label: "Send messages", group: "Write" },
   {
     permission: "sdk.write",
-    label: "Alook SDK (write)",
+    label: "Full app access (write)",
     group: "Write",
-    description: "For apps built with the Alook SDK: send messages and update profile, friends, pages, and memes.",
+    description: "Let external apps send messages and update your profile, friends, pages, and memes.",
     fixedPerMinute: RATE_LIMITS["sdk:write"].max,
   },
   { permission: "machine.read", label: "List machines", group: "Read" },
@@ -60,9 +60,9 @@ const permissionOptions: ReadonlyArray<{
   { permission: "server.read", label: "List servers and members", group: "Read" },
   {
     permission: "sdk.read",
-    label: "Alook SDK (read)",
+    label: "Full app access (read)",
     group: "Read",
-    description: "For apps built with the Alook SDK: read channels, messages, pages, and live updates.",
+    description: "Let external apps read your channels, messages, pages, and live updates.",
     fixedPerMinute: RATE_LIMITS["sdk:read"].max,
   },
 ]
@@ -158,7 +158,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           const policy = policies[index]
           const blockedByOnboarding = isOnboarding && isSdkPermission(permission)
           const detail = blockedByOnboarding
-            ? "Create a new access code to use Alook SDK permissions."
+            ? "This setup code can't grant full app access — create a new access code instead."
             : description
           const descId = detail ? `automation-perm-desc-${permission}` : undefined
           return <div key={permission} className="space-y-0.5">
@@ -194,14 +194,14 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
             const policy = policies[index]
             if (!policy.enabled) return null
             if (fixedPerMinute !== undefined) {
-              return <div key={permission} className="flex items-center justify-between gap-4">
+              return <div key={permission} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                 <span className="min-w-0 flex-1 text-sm">{label}</span>
                 <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                   {`Fixed ${fixedPerMinute}/min`}
                 </span>
               </div>
             }
-            return <div key={permission} className="flex items-center gap-4">
+            return <div key={permission} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
               <span className="min-w-0 flex-1 text-sm">{label}</span>
               <div className="flex shrink-0 items-center gap-2">
                 <Input type="number" aria-label={`${label} request limit`} className={`${control} w-24 font-mono tabular-nums`} min={1} max={AUTOMATION_PERMISSION_LIMITS[policy.period]} step={1} required value={policy.limit} onChange={(event) => updatePolicy(index, { limit: event.target.value })} />
@@ -268,7 +268,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
         <div className="min-w-0 space-y-1">
           <h2 className="text-base font-medium text-foreground">Access codes</h2>
           <p className="max-w-prose text-sm text-muted-foreground">
-            Let your own scripts, CLI tools, or custom apps connect to your Alook account.
+            Use access codes when you want external apps or scripts to read or send things in your Alook account.
           </p>
         </div>
         <Button variant="outline" className={`${control} shrink-0`} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
@@ -279,7 +279,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
           <EmptyState
             icon={KeyRound}
             label="No access codes yet"
-            description="Create an access code to connect your own scripts, CLI tools, or custom apps to Alook."
+            description="Create an access code when you want an external app or script to connect to Alook."
           />
         )
         : <ul className="space-y-6">{list.data.accessCodes.map((code) => <li key={code.id} data-testid={tid.automationCode(code.id)} className="space-y-3">

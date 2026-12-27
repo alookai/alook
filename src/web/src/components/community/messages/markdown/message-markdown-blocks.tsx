@@ -735,7 +735,7 @@ function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: 
   return (
     <div
       role="region" tabIndex={0} draggable={false} data-zoom-scale={zoom.view.scale} data-dragging={zoom.isDragging ? "true" : undefined}
-      aria-label="Mermaid diagram canvas. Use plus and minus to zoom, zero to reset, or drag to pan."
+      aria-label="Diagram canvas. Use plus and minus to zoom, zero to reset, or drag to pan."
       className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
       style={{ touchAction: "none" }}
       onDragStart={(event) => event.preventDefault()}
@@ -746,7 +746,7 @@ function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: 
       {...zoom.handlers}
     >
       <div
-        role="img" aria-label="Mermaid diagram" draggable={false}
+        role="img" aria-label="Diagram" draggable={false}
         onDragStart={(event) => event.preventDefault()}
         className={cn(
           "flex max-h-full max-w-full items-center justify-center motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:max-h-full [&_svg]:max-w-full [&_svg]:select-none [-webkit-user-drag:none]",
@@ -782,7 +782,7 @@ function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; ope
     <MessageBlockFullscreenModal
       open={open}
       onOpenChange={(nextOpen) => { if (!nextOpen) zoom.reset(); onOpenChange(nextOpen) }}
-      title="Mermaid diagram"
+      title="Diagram"
       blockKind="mermaid"
       toolbarLabel="Diagram controls"
       data-streamdown="mermaid-fullscreen"
@@ -825,7 +825,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
     >
       <MessageBlockActionBar
         placement="header"
-        leading={<span className="font-mono">mermaid</span>}
+        leading={<span className="font-mono">Diagram</span>}
         ariaLabel="Diagram actions"
         data-streamdown="mermaid-block-actions"
         visible={copied}
@@ -843,7 +843,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={copied ? "Copied" : "Copy diagram source"}
+          label={copied ? "Copied" : "Copy diagram text"}
           onClick={() => void copyText(restoredChart)}
         >
           {copied ? <Check /> : <Copy />}
@@ -861,7 +861,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
           label={openPane ? "Open in side panel" : "View fullscreen"}
           disabled={!svg}
           onClick={() => openPane && svg
-            ? openPane({ key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`, title: "Mermaid diagram", icon: "diagram", body: <MermaidPaneView svg={svg} /> })
+            ? openPane({ key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`, title: "Diagram", icon: "diagram", body: <MermaidPaneView svg={svg} /> })
             : setFullscreenOpen(true)}
         >
           <Maximize2 />
@@ -918,7 +918,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {markup && (
           <div
             role="img"
-            aria-label="Mermaid diagram"
+            aria-label="Diagram"
             className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
             dangerouslySetInnerHTML={markup}
           />

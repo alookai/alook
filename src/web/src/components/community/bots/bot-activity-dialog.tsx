@@ -199,7 +199,7 @@ export function BotActivityModal({
               { id: "all", label: "All" },
               { id: "errors", label: errorCount > 0 ? `Errors ${errorCount}` : "Errors" },
               { id: "tools", label: "Tools" },
-              { id: "lifecycle", label: "Lifecycle" },
+              { id: "lifecycle", label: "Starts & changes" },
             ] as const
           ).map((option) => (
             <button
@@ -221,9 +221,9 @@ export function BotActivityModal({
           type="button"
           onClick={loadOlder}
           disabled={isFetching}
-          className="min-h-11 rounded-md px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8"
+          className="min-h-11 rounded-md px-3 py-1 font-mono text-[0.6875rem] uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8"
         >
-          Retry older
+          Load older activity
         </Button>
       ) : undefined}
       contentTestId={tid.botActivityModal}
@@ -280,7 +280,7 @@ function DayDivider({ date }: { date: string }) {
       className="border-b border-border/40 bg-background/95 px-4 py-1 backdrop-blur supports-backdrop-filter:bg-background/80"
       style={{ height: DAY_DIVIDER_HEIGHT }}
     >
-      <span className="font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+      <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">
         {formatDayLabel(date)}
       </span>
     </div>

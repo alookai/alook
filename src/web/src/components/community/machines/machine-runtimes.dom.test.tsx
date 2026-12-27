@@ -232,6 +232,7 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     expect(claudeChip.querySelector('[data-slot="runtime-update-dot"]')).toBeNull()
     fireEvent.click(claudeChip)
     const claudePopover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
+    expect(claudePopover.className).toContain("w-[min(17.5rem,280px,calc(var(--app-safe-width)-2rem))]")
     expect(claudePopover).toHaveTextContent("v1.0.2")
     expect(claudePopover).not.toHaveTextContent("v1.0.5")
     expect(view.queryByTestId(tid.machineRuntimeUpdateButton("m1", "claude"))).toBeNull()

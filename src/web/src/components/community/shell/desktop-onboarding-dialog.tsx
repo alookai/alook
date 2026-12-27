@@ -283,9 +283,9 @@ export function DesktopOnboardingDialog({
             <div className="flex flex-col items-center gap-4">
               <DesktopOnboardingEmblem />
               <DialogHeader className="items-center gap-1.5 text-center">
-                <DialogTitle>No coding agent found</DialogTitle>
+                <DialogTitle>No AI agent installed yet</DialogTitle>
                 <DialogDescription className="max-w-[32ch] text-balance leading-relaxed">
-                  Install Claude Code, Codex, or Gemini CLI, then refresh.
+                  Install Claude Code, Codex, or Gemini on this computer, then refresh.
                 </DialogDescription>
               </DialogHeader>
             </div>

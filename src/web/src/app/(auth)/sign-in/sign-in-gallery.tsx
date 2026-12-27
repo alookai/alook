@@ -24,8 +24,8 @@ const galleryScenes: readonly { scene: LandingScene; label: string; description:
   },
   {
     scene: "provider",
-    label: "Persistent identity and memory",
-    description: "Your agents stay themselves, independent of provider.",
+    label: "Same bot, any AI model",
+    description: "Your bots keep their name and memory even when you switch AI models.",
   },
 ]
 

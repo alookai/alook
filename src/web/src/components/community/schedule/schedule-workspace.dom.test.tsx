@@ -591,7 +591,7 @@ describe("ScheduleWorkspace", () => {
     const onAskBot = vi.fn()
     const catalogView = render(makeWorkspaceElement({ view: "week", occurrences: [], onAskBot }))
     expect(catalogView.container.querySelector('[data-slot="schedule-empty-catalog"]')).not.toBeNull()
-    await user.click(catalogView.getByRole("button", { name: /Daily standup digest/i }))
+    await user.click(catalogView.getByRole("button", { name: /Daily summary/i }))
     expect(onAskBot).not.toHaveBeenCalled()
     await user.click(catalogView.getByRole("button", { name: "Elwira" }))
     expect(onAskBot).toHaveBeenCalledWith("bot_elwira", expect.stringContaining("standup digest"))

@@ -66,7 +66,7 @@ export function BotTriggerProposalDetails({
     const spec = request.create
     const badges = [
       spec.feishuRegion && (spec.feishuRegion === "global" ? "Lark" : "Feishu"),
-      spec.accessPolicy && (spec.accessPolicy === "anyone" ? "Anyone can message" : "Allowlist only"),
+      spec.accessPolicy && (spec.accessPolicy === "anyone" ? "Anyone can message" : "Approved senders only"),
       meta.category === "im" && meta.supportsGroups && spec.requireMentionInGroups !== undefined
         && (spec.requireMentionInGroups ? "Groups: @mention only" : "Groups: all messages"),
       spec.requireSecret === true && "Verification key enabled",
@@ -134,7 +134,11 @@ export function BotTriggerProposalDetails({
       u.enabled !== undefined && { key: "enabled", label: "Status", value: u.enabled ? "Enable trigger" : "Pause trigger" },
       u.feishuRegion !== undefined && { key: "feishuRegion", label: "Region", value: u.feishuRegion === "global" ? "Lark" : "Feishu" },
       u.feishuAppId !== undefined && { key: "feishuAppId", label: "App ID", value: u.feishuAppId, mono: true },
-      u.accessPolicy !== undefined && { key: "accessPolicy", label: "Access", value: u.accessPolicy === "anyone" ? "Anyone" : "Allowlist only" },
+      u.accessPolicy !== undefined && {
+        key: "accessPolicy",
+        label: "Access",
+        value: u.accessPolicy === "anyone" ? "Anyone" : "Approved senders only",
+      },
       u.requireMentionInGroups !== undefined && { key: "requireMentionInGroups", label: "Groups", value: u.requireMentionInGroups ? "@mention only" : "All messages" },
       u.requireSecret !== undefined && { key: "requireSecret", label: "Verification key", value: u.requireSecret ? "Enable" : "Disable" },
       u.rotateCredentials && { key: "rotate", label: "Credentials", value: "Generate a new link & verification key" },
@@ -150,7 +154,7 @@ export function BotTriggerProposalDetails({
       u.accountEmail !== undefined && { key: "accountEmail", label: "Account", value: u.accountEmail, mono: true },
       u.outboundPolicy !== undefined && { key: "outboundPolicy", label: "Sending", value: formatEmailOutboundPolicyLabel(u.outboundPolicy) },
       u.folderOrLabel !== undefined && { key: "folderOrLabel", label: "Folder", value: formatEmailFolderLabel(u.folderOrLabel) },
-      u.readScope !== undefined && { key: "readScope", label: "Read scope", value: formatEmailReadScopeLabel(u.readScope) },
+      u.readScope !== undefined && { key: "readScope", label: "Emails it can read", value: formatEmailReadScopeLabel(u.readScope) },
       u.regeneratePairingCode && { key: "pairing", label: "Pairing", value: "Generate new 6-digit code" },
     ].filter((row): row is { key: string; label: string; value: string; mono?: boolean } => Boolean(row))
 
@@ -171,7 +175,7 @@ export function BotTriggerProposalDetails({
         />
 
         {u.allowedSenders !== undefined ? (
-          <AllowedSendersList senders={u.allowedSenders} emptyLabel="Clear allowlist" />
+          <AllowedSendersList senders={u.allowedSenders} emptyLabel="Clear approved list" />
         ) : null}
 
         {u.instruction !== undefined ? (

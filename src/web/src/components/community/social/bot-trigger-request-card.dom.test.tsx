@@ -662,7 +662,7 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByText("Ops Group")).toBeInTheDocument()
 
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
-    await waitFor(() => expect(screen.getByText("Sender added to allowlist.")).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText("Sender added to approved list.")).toBeInTheDocument())
 
     const deleteReq = requestFixture({
       requestId: "req-del",
@@ -677,7 +677,7 @@ describe("BotTriggerRequestCard", () => {
       <BotTriggerRequestCard request={deleteReq} messageId="msg-del" viewerUserId="other-user" />,
     )
     expect(screen.queryByTestId(tid.botTriggerApprove)).toBeNull()
-    expect(screen.getByRole("status")).toHaveTextContent(/Waiting for your owner/)
+    expect(screen.getByRole("status")).toHaveTextContent(/Waiting for the bot’s owner to approve/)
 
     rerender(
       <BotTriggerRequestCard request={deleteReq} messageId="msg-del" viewerUserId="owner-1" />,
@@ -823,7 +823,7 @@ describe("BotTriggerRequestCard", () => {
       allowSender: { senderId: "alice@example.com" },
     }), "wh-gm-1", { added: true, senderId: "alice@example.com" })
     rerender(<BotTriggerRequestCard request={emailAllowApproved} messageId="msg-gm-allow" viewerUserId="owner-1" />)
-    expect(screen.getByText("Sender added to allowlist.")).toBeInTheDocument()
+    expect(screen.getByText("Sender added to approved list.")).toBeInTheDocument()
     expect(screen.queryByText("Gmail connected")).toBeNull()
     expect(screen.queryByTestId(tid.botTriggerEmailAppPasswordInput)).toBeNull()
 

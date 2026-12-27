@@ -33,11 +33,11 @@ export const CodePreview = createPreloadableLazy(
     <div
       data-testid={tid.codePreview}
       role="status"
-      aria-label="Loading syntax highlighter"
+      aria-label="Loading code preview"
       aria-busy="true"
       className="flex min-h-40 flex-col gap-2.5 p-4"
     >
-      <span className="sr-only">Loading syntax highlighter…</span>
+      <span className="sr-only">Loading code preview…</span>
       {["w-2/5", "w-3/4", "w-3/5", "w-4/5", "w-1/2", "w-2/3"].map((width, index) => (
         <div key={index} aria-hidden="true" className="flex items-center gap-3">
           <Skeleton className="h-3.5 w-6 shrink-0 rounded" />
@@ -55,11 +55,11 @@ export const PdfPreview = createPreloadableLazy(
     <div
       data-testid={tid.pdfPreviewStatus}
       role="status"
-      aria-label="Loading PDF renderer"
+      aria-label="Loading PDF"
       aria-busy="true"
       className="flex min-h-40 flex-col items-center p-4"
     >
-      <span className="sr-only">Loading PDF renderer…</span>
+      <span className="sr-only">Loading PDF…</span>
       <div aria-hidden="true" className="w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
         <Skeleton className="h-5 w-1/3 rounded" />
         <Skeleton className="h-3.5 w-full rounded" />

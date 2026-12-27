@@ -139,8 +139,8 @@ describe("AttachmentPreviewSheet", () => {
     const state = container.querySelector('[data-testid="community-code-preview"]')!
     expect(state.getAttribute("role")).toBe("status")
     expect(state.getAttribute("aria-busy")).toBe("true")
-    expect(state.textContent).toContain("Loading syntax highlighter")
-    expect(state.querySelector(".sr-only")?.textContent).toContain("Loading syntax highlighter")
+    expect(state.textContent).toContain("Loading code preview")
+    expect(state.querySelector(".sr-only")?.textContent).toContain("Loading code preview")
     expect(state.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(6)
   })
 
@@ -151,8 +151,8 @@ describe("AttachmentPreviewSheet", () => {
     const state = container.querySelector('[data-testid="community-pdf-preview-status"]')!
     expect(state.getAttribute("role")).toBe("status")
     expect(state.getAttribute("aria-busy")).toBe("true")
-    expect(state.textContent).toContain("Loading PDF renderer")
-    expect(state.querySelector(".sr-only")?.textContent).toContain("Loading PDF renderer")
+    expect(state.textContent).toContain("Loading PDF")
+    expect(state.querySelector(".sr-only")?.textContent).toContain("Loading PDF")
     expect(state.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(4)
   })
 

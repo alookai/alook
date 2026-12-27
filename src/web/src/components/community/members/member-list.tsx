@@ -268,7 +268,7 @@ export function MemberList({
         ? state.kickTargetId === intent.memberId ? { ...state, kickTargetId: null } : state
         : state.manageConfirm?.memberId === intent.memberId && state.manageConfirm.kind === intent.kind ? { ...state, manageConfirm: null } : state)
     },
-    onError: (error, intent) => toastApiError(error, intent.kind === "kick" ? "Failed to kick member" : intent.kind === "leave" ? "Failed to leave" : "Failed to remove", intent.assert),
+    onError: (error, intent) => toastApiError(error, intent.kind === "kick" ? "Couldn't remove member" : intent.kind === "leave" ? "Failed to leave" : "Failed to remove", intent.assert),
   })
   const kicking = command.isPending && command.variables?.kind === "kick" && command.variables.assert.signal === source.signal
   const actioning = command.isPending && command.variables?.kind !== "kick" && command.variables?.assert.signal === source.signal
@@ -595,7 +595,7 @@ export function MemberList({
             {showPermissionTabs && items.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
                 {effectiveTab === "no_access"
-                  ? "No hidden members or bots"
+                  ? "Everyone here has access."
                   : effectiveTab === "read_only"
                     ? "Everyone here can post"
                     : "No members can post"}
@@ -900,7 +900,7 @@ function MemberRow({
             </ContextMenuSub>
             <ContextMenuSeparator />
             <ContextMenuItem disabled={!onKick} onClick={() => onKick?.(mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
-              <UserMinus className="size-4" /> Kick {mem.name}
+              <UserMinus className="size-4" /> Remove {mem.name}
             </ContextMenuItem>
           </>
         )}

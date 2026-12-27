@@ -108,7 +108,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
         open={confirmOpen}
         onOpenChange={(o) => { if (!o) setConfirmOpen(false) }}
         title="Clear temporary files?"
-        description="Removes temporary copies of messages and images on this device to free up space or fix loading glitches. Your messages stay safe in your account and reload automatically."
+        description="Deletes saved copies on this device to free space or fix loading glitches. Your messages stay safe and reload automatically."
         confirmLabel="Clear temporary files"
         loadingLabel="Clearing..."
         loading={clearing}
@@ -130,8 +130,8 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
             setConfirmOpen(false)
           } catch (error) {
             try { assertActive() } catch { return }
-            setClearError(error instanceof Error ? error.message : "Device cache has not been fully cleared. Please try again.")
-            toastApiError(error, "Failed to clear cache", assertActive)
+            setClearError(error instanceof Error ? error.message : "Couldn’t finish clearing temporary files. Please try again.")
+            toastApiError(error, "Couldn’t clear temporary files", assertActive)
             setConfirmOpen(false)
           }
         }}
@@ -139,7 +139,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
       <div className="flex min-h-full w-full flex-col">
         <section className="space-y-3">
           <div className="flex items-baseline justify-between gap-4">
-            <h2 className="text-base font-medium tracking-tight">Device cache</h2>
+            <h2 className="text-base font-medium tracking-tight">Temporary files</h2>
             <span
               data-testid={tid.settingsCacheSize}
               className="font-mono text-sm tabular-nums text-foreground"
@@ -153,7 +153,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
           </div>
           {clearError && <p role="alert" className="text-sm text-destructive">{clearError}</p>}
           <p className="text-sm text-muted-foreground">
-            Safe to clear — messages reload from your account.
+            Clear saved copies on this device to free space or fix loading glitches. Your messages stay safe.
           </p>
           <Button
             variant="outline"

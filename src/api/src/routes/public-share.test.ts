@@ -143,7 +143,12 @@ describe("GET /p/:token public share route", () => {
     const badRes = await app.request("https://alook.page/p/short", {}, makeEnv())
     expect(badRes.status).toBe(404)
     expect(mocks.byToken).not.toHaveBeenCalled()
-    expect(await badRes.text()).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageUnavailable}"`)
+    const badHtml = await badRes.text()
+    expect(badHtml).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageUnavailable}"`)
+    expect(badHtml).toContain("font-family:inherit;font-size:0.8125rem;font-weight:500")
+    expect(badHtml).not.toContain("font:500 13px/1 inherit")
+    expect(badHtml).toContain(".state h1{margin:0;font-size:1rem")
+    expect(badHtml).toContain("font-size:0.875rem;line-height:1.5")
 
     mocks.byToken.mockResolvedValueOnce(null)
     const revokedRes = await app.request(`https://alook.page/p/${validToken}`, {}, makeEnv())
@@ -318,6 +323,7 @@ describe("GET /p/:token public share route", () => {
 
     const html = await res.text()
     expect(html).not.toContain("<header")
+    expect(html).toContain("font-kerning:normal;font-optical-sizing:auto;text-autospace:normal")
     expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicSlidesDeck}"`)
     expect(html).toContain(`data-testid="${PUBLIC_PAGE_TESTIDS.publicPageBadge}"`)
     expect(html).toContain('id="alook-badge-clip"')

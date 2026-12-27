@@ -232,12 +232,13 @@ export function HealthyRuntimePopoverChip({
       <PopoverContent
         side="bottom"
         align="start"
+        collisionPadding={16}
         initialFocus={false}
         data-testid={machineId ? tid.machineRuntimePopover(machineId, runtime.id) : undefined}
         className={cn(
           hasAccountsPanel
             ? "flex max-h-[min(42rem,calc(var(--app-overlay-safe-height)-2rem))] w-88 max-w-[calc(var(--app-safe-width)-2rem)] flex-col overflow-hidden p-0"
-            : "w-76 max-w-[calc(var(--app-safe-width)-2rem)] p-4",
+            : "w-[min(17.5rem,280px,calc(var(--app-safe-width)-2rem))] p-4",
         )}
       >
         {hasAccountsPanel && accountsPool ? (

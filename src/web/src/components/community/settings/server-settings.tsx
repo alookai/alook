@@ -775,7 +775,7 @@ function SettingsInvites({
         <EmptyState
           icon={Link2}
           label="No active invites"
-          description="Use the invite icon in the sidebar header to share this server."
+          description="Click the invite button at the top of the channel list to share this server."
         />
       )}
       {invites.map((iv) => (
@@ -788,15 +788,15 @@ function SettingsInvites({
             </div>
           </div>
           <Button disabled={!onCopyInvite} variant="secondary" size="sm" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
-          <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
+          <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Disable invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
         </div>
       ))}
       <ConfirmDialog
         open={revokingCode !== null}
         onOpenChange={(o) => { if (!o) setRevokingCode(null) }}
-        title="Revoke this invite?"
-        description="Anyone who hasn't used it yet won't be able to join with this link. Existing members aren't affected."
-        confirmLabel="Revoke invite"
+        title="Disable this invite?"
+        description="Anyone who hasn't used it yet won't be able to join with this link. Existing members stay in the server."
+        confirmLabel="Disable invite"
         onConfirm={() => { if (revokingCode) onRevokeInvite?.(revokingCode); setRevokingCode(null) }}
       />
     </div>

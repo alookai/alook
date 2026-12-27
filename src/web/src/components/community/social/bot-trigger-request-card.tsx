@@ -603,7 +603,7 @@ export function BotTriggerRequestCard({
         >
           {revealedUrl || revealedSecret ? (
             <p className="text-xs leading-5 text-muted-foreground">
-              Copy now — not saved in chat history and hidden once you leave this view.
+              Copy this now to finish setting up {meta.label} — it’s only shown once.
             </p>
           ) : null}
 
@@ -816,7 +816,7 @@ export function BotTriggerRequestCard({
               : effectiveRequest.action === "allow_sender"
                 ? effectiveRequest.result?.added === false
                   ? "Sender was already allowed."
-                  : "Sender added to allowlist."
+                  : "Sender added to approved list."
                 : effectiveRequest.action === "update"
                   ? "Changes applied."
                   : "Trigger created."}
@@ -884,7 +884,7 @@ export function BotTriggerRequestCard({
           {cardBody}
           {pending ? (
             <p role="status" className="text-xs font-medium text-muted-foreground">
-              Waiting for your owner’s decision
+              Waiting for the bot’s owner to approve
             </p>
           ) : null}
         </>

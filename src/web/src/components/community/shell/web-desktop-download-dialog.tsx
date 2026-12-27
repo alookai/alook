@@ -193,7 +193,7 @@ export function WebDesktopDownloadDialog({
           <DialogHeader className="items-center gap-2 text-center">
             <DialogTitle>Want a smoother start?</DialogTitle>
             <DialogDescription className="max-w-[34ch] text-balance leading-relaxed">
-              If you&apos;d like an easier onboarding experience, download the desktop app. It guides you through setup step by step.
+              Download the desktop app for guided step-by-step setup on your computer.
             </DialogDescription>
           </DialogHeader>
         </div>

@@ -78,7 +78,7 @@ export function DmMentionGroupDialog({
               onClick={onDismiss}
               className="h-11 w-full border-foreground/15 bg-background/95 hover:bg-card dark:border-foreground/20 dark:bg-foreground/10 dark:hover:bg-foreground/15 sm:h-10"
             >
-              No
+              Send here
             </Button>
             <Button
               type="button"
@@ -95,7 +95,7 @@ export function DmMentionGroupDialog({
                   <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
                   <span>Creating…</span>
                 </>
-              ) : <span>Yes</span>}
+              ) : <span>Start group</span>}
             </Button>
           </div>
 
@@ -108,7 +108,7 @@ export function DmMentionGroupDialog({
             onClick={onMute}
             className="h-8 rounded-full px-3 text-xs font-medium text-muted-foreground hover:text-foreground sm:h-7"
           >
-            Don&apos;t remind me
+            Always send here
           </Button>
         </div>
       </DialogContent>

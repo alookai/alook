@@ -353,6 +353,6 @@ export function renderGenUiNode(
       )
     }
     default:
-      return <div key={key} role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">Unknown GenUI component: <code className="font-mono">&lt;{tag}&gt;</code></div>
+      return <div key={key} role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">Part of this interactive card couldn’t be shown.</div>
   }
 }

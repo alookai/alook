@@ -13,5 +13,5 @@ it("keeps retry accessible and blocks duplicate requests", () => {
   expect(pending).toBeDisabled()
   fireEvent.click(pending)
   expect(onRetry).toHaveBeenCalledTimes(1)
-  expect(view.getByRole("alert")).toHaveTextContent("Couldn't verify this conversation")
+  expect(view.getByRole("alert")).toHaveTextContent("Couldn't load this conversation")
 })

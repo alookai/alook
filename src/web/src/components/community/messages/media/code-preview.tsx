@@ -88,7 +88,7 @@ export function CodePreview({
         wrap={wrap}
         gridCols="grid-cols-[3.5rem_minmax(0,1fr)]"
         compactGridCols="grid-cols-[auto_minmax(0,1fr)]"
-        scrollClassName="min-h-0 flex-1 bg-background font-mono text-[13px] leading-6"
+        scrollClassName="min-h-0 flex-1 bg-background font-mono text-13 leading-relaxed"
         innerPaddingClass="py-3"
         gutterClassName="select-none border-r border-border/60 pr-3 text-right text-muted-foreground/60"
         compactGutterClassName="select-none border-r border-border/60 px-3 text-right text-muted-foreground/60"
