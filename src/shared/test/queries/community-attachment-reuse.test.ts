@@ -414,8 +414,18 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     expect(await read(botARemoteB.id, "bot-a")).toMatchObject({ id: botARemoteB.id });
 
     // 3: Readable private-category (private = 1) server channels, forum posts, and side threads
-    // ARE reusable/forwardable by authorized bots, while unauthorized bots stay blocked by channelRead.
+    // ARE reusable/forwardable by authorized bots, while unauthorized actors & unattended bots stay blocked.
     fixture.sqlite.exec(`
+      INSERT INTO user(id, isBot, ownerUserId) VALUES
+        ('bot-unattended', 1, 'peer'),
+        ('bot-cross', 1, 'recipient');
+      INSERT INTO community_bot_binding(user_id, is_active) VALUES
+        ('bot-unattended', 1),
+        ('bot-cross', 1);
+      INSERT INTO community_server_member(id, server_id, user_id, allow_bot_in_private_without_owner) VALUES
+        ('m-bu1', 's1', 'bot-unattended', 0),
+        ('m-bu2', 's2', 'bot-unattended', 0),
+        ('m-bc2', 's2', 'bot-cross', 0);
       INSERT INTO community_category(id, private) VALUES ('cat-priv', 1), ('cat-pub', 0);
       INSERT INTO community_channel(id, server_id, category_id, type, creator_id, created_at) VALUES
         ('priv-ch', 's1', 'cat-priv', 'text', 'owner-u', 'now'),
@@ -427,8 +437,10 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       INSERT INTO community_channel_member(id, channel_id, user_id, relation, added_at) VALUES
         ('priv-o', 'priv-ch', 'owner-u', 'access', 'now'),
         ('priv-ba', 'priv-ch', 'bot-a', 'access', 'now'),
+        ('priv-bu', 'priv-ch', 'bot-unattended', 'access', 'now'),
         ('priv-forum-o', 'priv-forum', 'owner-u', 'access', 'now'),
-        ('priv-forum-ba', 'priv-forum', 'bot-a', 'access', 'now');
+        ('priv-forum-ba', 'priv-forum', 'bot-a', 'access', 'now'),
+        ('priv-forum-bu', 'priv-forum', 'bot-unattended', 'access', 'now');
     `);
     const privChFile = await upload("att-priv-ch", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "priv-ch", [privChFile.id], { authorKind: "human" });
@@ -439,12 +451,23 @@ describe("reusable files with real SQLite authorization and transactions", () =>
     const pubCatFile = await upload("att-pub-cat", { uploaderId: "owner-u", uploadScope: "human" });
     await send("owner-u", "pub-cat-ch", [pubCatFile.id], { authorKind: "human" });
 
-    // Unauthorized bot-b (lacking access to priv-ch / priv-forum) is still rejected
+    // Same-server human ('peer') and cross-server human ('recipient') lacking access cannot read or forward
     for (const privId of [privChFile.id, privThreadFile.id, privForumPostFile.id]) {
-      expect(await read(privId, "bot-b")).toBeNull();
-      expect(await getBotAttachableAttachmentById(fixture.db, privId, "bot-b")).toBeNull();
-      const unauthErr = await send("bot-b", "destination", [privId], { authorKind: "bot" }).catch((e) => e);
-      expect(isMessageAttachmentConflict(unauthErr), `bot-b ${privId} -> destination`).toBe(true);
+      for (const humanId of ["peer", "recipient"]) {
+        expect(await read(privId, humanId), `${humanId} read ${privId}`).toBeNull();
+        const humanErr = await send(humanId, "destination", [privId], { authorKind: "human" }).catch((e) => e);
+        expect(isMessageAttachmentConflict(humanErr), `${humanId} ${privId} -> destination`).toBe(true);
+      }
+      // Unauthorized bot ('bot-b'), unattended bot ('bot-unattended'), and cross-server bot ('bot-cross') stay blocked
+      for (const blockedBotId of ["bot-b", "bot-unattended", "bot-cross"]) {
+        expect(await read(privId, blockedBotId), `${blockedBotId} read ${privId}`).toBeNull();
+        expect(
+          await getBotAttachableAttachmentById(fixture.db, privId, blockedBotId),
+          `${blockedBotId} attachable ${privId}`,
+        ).toBeNull();
+        const botErr = await send(blockedBotId, "destination", [privId], { authorKind: "bot" }).catch((e) => e);
+        expect(isMessageAttachmentConflict(botErr), `${blockedBotId} ${privId} -> destination`).toBe(true);
+      }
     }
 
     // Authorized bot-a can read and forward private-category channel, forum post, and side-thread attachments
