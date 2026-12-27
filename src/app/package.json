@@ -31,7 +31,7 @@
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target node --format esm --external commander --external wrangler && node scripts/bundle-daemon.mjs",
-    "prepack": "node ../../scripts/ci/runners/run-turbo.mjs run @alook/app#build && node -e \"const{existsSync}=require('fs');if(!existsSync('bundled/web'))throw new Error('bundled/ missing — run pnpm bundle first')\"",
+    "prepack": "node -e \"const{execFileSync}=require('child_process'),{existsSync}=require('fs');if(process.env.ALOOK_APP_SKIP_PREPACK!=='1')execFileSync(process.execPath,['../../scripts/ci/runners/run-turbo.mjs','run','@alook/app#build'],{stdio:'inherit'});if(!existsSync('bundled/web'))throw new Error('bundled/ missing — run pnpm bundle first')\"",
     "bundle": "bun run scripts/bundle.ts",
     "knip": "knip",
     "lint": "node ../../node_modules/oxlint/bin/oxlint --type-aware --deny-warnings -c .oxlintrc.json src",

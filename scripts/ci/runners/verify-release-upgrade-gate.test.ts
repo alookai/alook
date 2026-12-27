@@ -2,9 +2,12 @@ import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
+  APP_RELEASE_GATE_CHECKS,
+  RELEASE_GATE_PROFILES,
   REQUIRED_RELEASE_UPGRADE_CHECKS,
   evaluateCheckRuns,
   parseArgs,
+  resolveRequiredChecksForProfile,
   selectLatestCheckRuns,
   verifyReleaseUpgradeGate,
 } from "./verify-release-upgrade-gate.mjs"
@@ -482,5 +485,61 @@ describe("verify-release-upgrade-gate", () => {
     })
     expect(nonMainCli.status).toBe(1)
     expect(nonMainCli.stderr).toContain("refs/heads/main")
+
+    expect(() => parseArgs(["--profile", "unknown"])).toThrow("Unknown release gate profile")
+    await expect(verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      profile: "unknown",
+    })).rejects.toThrow("Unknown release gate profile")
+  })
+
+  it("supports the scoped app release gate profile without altering the default profile", async () => {
+    expect(RELEASE_GATE_PROFILES.default).toEqual(REQUIRED_RELEASE_UPGRADE_CHECKS)
+    expect(resolveRequiredChecksForProfile("app")).toEqual(APP_RELEASE_GATE_CHECKS)
+    expect(parseArgs(["--profile", "app"]).profile).toBe("app")
+    expect(parseArgs([]).profile).toBe("default")
+
+    const appOnlyRuns = APP_RELEASE_GATE_CHECKS.map((name, index) => ghRun({
+      id: 200 + index,
+      name,
+      status: "completed",
+      conclusion: "success",
+    }))
+    // Unrelated Desktop Rust / iOS / CI Gate checks still in progress must not block --profile app.
+    const runsWithPendingDesktop = [
+      ...appOnlyRuns,
+      ghRun({ id: 300, name: "Desktop iOS (macos-latest)", status: "in_progress", conclusion: null }),
+      ghRun({ id: 301, name: "Desktop Rust (macos-latest)", status: "in_progress", conclusion: null }),
+      ghRun({ id: 302, name: "CI Gate", status: "queued", conclusion: null }),
+    ]
+
+    const appHarness = createClockHarness()
+    const appResult = await verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      profile: "app",
+      fetchImpl: async () => jsonResponse({ total_count: runsWithPendingDesktop.length, check_runs: runsWithPendingDesktop }),
+      ...appHarness,
+    })
+    expect(appResult.ok).toBe(true)
+    expect(appResult.attempts).toBe(1)
+    expect(appHarness.sleeps).toEqual([])
+
+    // Any failing app-profile check must still fail closed immediately.
+    const failedAppRuns = appOnlyRuns.map((run) =>
+      run.name === "App Packed Artifact" ? { ...run, conclusion: "failure" } : run,
+    )
+    const failHarness = createClockHarness()
+    await expect(verifyReleaseUpgradeGate({
+      repo: REPO,
+      sha: SHA,
+      token: TOKEN,
+      profile: "app",
+      fetchImpl: async () => jsonResponse({ total_count: failedAppRuns.length, check_runs: failedAppRuns }),
+      ...failHarness,
+    })).rejects.toThrow("Release upgrade gate FAILED")
   })
 })

@@ -12,7 +12,12 @@ import {
   buildCanonicalSubsetMap,
 } from "../runners/select-codeql-languages.mjs"
 import { parseBumpArgs } from "../../bump-version-lib.mjs"
-import { CI_CHECK_PREFIXES, REQUIRED_RELEASE_UPGRADE_CHECKS } from "../runners/verify-release-upgrade-gate.mjs"
+import {
+  APP_RELEASE_GATE_CHECKS,
+  CI_CHECK_PREFIXES,
+  RELEASE_GATE_PROFILES,
+  REQUIRED_RELEASE_UPGRADE_CHECKS,
+} from "../runners/verify-release-upgrade-gate.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
@@ -3303,9 +3308,13 @@ describe("Release upgrade gate contract", () => {
         expandedNames.add(job.name)
       }
     }
-    for (const requiredCheck of REQUIRED_RELEASE_UPGRADE_CHECKS) {
-      expect(expandedNames.has(requiredCheck), `missing in ci.yml: ${requiredCheck}`).toBe(true)
+    for (const [profile, checks] of Object.entries(RELEASE_GATE_PROFILES)) {
+      for (const requiredCheck of checks) {
+        expect(expandedNames.has(requiredCheck), `missing in ci.yml (${profile}): ${requiredCheck}`).toBe(true)
+      }
     }
+    expect(RELEASE_GATE_PROFILES.default).toEqual(REQUIRED_RELEASE_UPGRADE_CHECKS)
+    expect(RELEASE_GATE_PROFILES.app).toEqual(APP_RELEASE_GATE_CHECKS)
     const ciJobNames = Object.values(ci.jobs)
       .map((job) => job.name)
       .filter((name): name is string => typeof name === "string")
@@ -3378,6 +3387,11 @@ describe("Release upgrade gate contract", () => {
       const npmIdx = steps.findIndex((step) => step.run?.includes("npm publish"))
       expect(gateIdx, name).toBeGreaterThan(-1)
       expect(gateIdx, name).toBeLessThan(npmIdx)
+      if (name === "publish-app.yml") {
+        expect(steps[gateIdx].run).toContain(`${gateCmd} --profile app`)
+      } else {
+        expect(steps[gateIdx].run).not.toContain("--profile")
+      }
     }
 
     const parsedPublishDaemon = sharedYaml.parse(publishDaemonWorkflow) as {
@@ -3804,10 +3818,24 @@ describe("Release external-boundary idempotent retry contract", () => {
     expect(mobileReleaseWorkflow).toContain('node scripts/ci/release/release-retry.mjs -- gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes_file"')
 
     // 4. npm publish (app & daemon): idempotent npm view pre-check before each retry attempt.
-    const appNpmStep = parsedPublishApp.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))
+    const appSteps = parsedPublishApp.jobs.publish.steps
+    expect(publishWorkflows[0]).toContain("path: .turbo/cache")
+    expect(publishWorkflows[0]).toContain("path: src/web/.next/cache")
+    expect(publishWorkflows[0]).not.toContain("NEXT_PUBLIC_WS_DO_PORT")
+    const appPackStep = appSteps.find((step) => step.run?.includes("verify-packed-artifact.mjs"))
+    expect(appPackStep?.env?.ALOOK_APP_SKIP_PREPACK).toBe("1")
+    expect(appPackStep?.run).toContain("pnpm --filter @alook/app pack")
+    const appNpmStep = appSteps.find((step) => step.run?.includes("npm publish"))
     expect(appNpmStep?.env?.VERSION).toBe("${{ steps.version.outputs.version }}")
+    expect(appNpmStep?.env?.TARBALL).toBe("${{ steps.pack.outputs.tarball }}")
     expect(appNpmStep?.run).toContain("release-retry.mjs")
     expect(appNpmStep?.run).toContain('--check npm view "@alook/app@${VERSION}" version')
+    expect(appNpmStep?.run).toContain('npm publish "$TARBALL" --access public')
+    const appPkg = JSON.parse(readFileSync(resolve(repositoryRoot, "src/app/package.json"), "utf8")) as {
+      scripts?: { prepack?: string }
+    }
+    expect(appPkg.scripts?.prepack).toContain("ALOOK_APP_SKIP_PREPACK")
+    expect(appPkg.scripts?.prepack).toContain("bundled/web")
 
     const daemonNpmStep = parsedPublishDaemon.jobs.publish.steps.find((step) => step.run?.includes("npm publish"))
     expect(daemonNpmStep?.env?.VERSION).toBe("${{ needs.check.outputs.version }}")

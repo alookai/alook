@@ -12,6 +12,25 @@ export const REQUIRED_RELEASE_UPGRADE_CHECKS = [
   "UI E2E Gate",
 ]
 
+export const APP_RELEASE_GATE_CHECKS = [
+  "App Packed Artifact",
+  "Windows Tests (App)",
+  "Web and Blog static export artifacts",
+  "E2E Tests",
+]
+
+export const RELEASE_GATE_PROFILES = Object.freeze({
+  default: REQUIRED_RELEASE_UPGRADE_CHECKS,
+  app: APP_RELEASE_GATE_CHECKS,
+})
+
+export function resolveRequiredChecksForProfile(profile = "default") {
+  if (!Object.hasOwn(RELEASE_GATE_PROFILES, profile)) {
+    throw new Error(`Unknown release gate profile: ${profile} (expected one of: ${Object.keys(RELEASE_GATE_PROFILES).join(", ")})`)
+  }
+  return RELEASE_GATE_PROFILES[profile]
+}
+
 export const CI_CHECK_PREFIXES = [
   "PR Hygiene", "Change Scope", "Desktop Web Upgrade Bundles", "Web and Blog static export artifacts",
   "Static checks", "Tests & Coverage", "DB Query Check", "Windows Tests", "App Packed Artifact",
@@ -128,12 +147,13 @@ export async function fetchAllCheckRuns(opts) {
 }
 
 export async function verifyReleaseUpgradeGate({
-  repo, sha, token, ref, requiredChecks = REQUIRED_RELEASE_UPGRADE_CHECKS,
+  repo, sha, token, ref, profile = "default", requiredChecks,
   timeoutSeconds = 2400, pollIntervalSeconds = 20, graceSeconds = 90,
   apiBase = "https://api.github.com", fetchImpl = globalThis.fetch,
   now = () => Date.now(), sleep = defaultSleep, log = (line) => process.stdout.write(`${line}\n`),
   maxHttpRetries = 3, retryBaseDelayMs = 2000,
 }) {
+  const effectiveRequiredChecks = requiredChecks ?? resolveRequiredChecksForProfile(profile)
   if (ref && ref !== "refs/heads/main") throw new Error(`Release upgrade gate requires refs/heads/main (got ${ref})`)
   if (!REPO_RE.test(repo || "")) throw new Error(`Invalid --repo value: ${repo || "(empty)"}`)
   if (!SHA_RE.test(sha || "")) throw new Error(`Invalid --sha value: ${sha || "(empty)"}`)
@@ -151,7 +171,7 @@ export async function verifyReleaseUpgradeGate({
   while (true) {
     attempts += 1
     const checkRuns = await fetchAllCheckRuns({ repo, sha, token, apiBase, fetchImpl, sleep, maxHttpRetries, retryBaseDelayMs })
-    const evaluation = evaluateCheckRuns(checkRuns, requiredChecks, sha)
+    const evaluation = evaluateCheckRuns(checkRuns, effectiveRequiredChecks, sha)
     const currentNow = now()
     if (evaluation.outcome === "pass") {
       log(`Release upgrade gate PASSED for ${repo}@${sha}:\n${formatDiagnostics(evaluation)}`)
@@ -177,9 +197,28 @@ export async function verifyReleaseUpgradeGate({
 }
 
 export function parseArgs(argv, env = process.env) {
-  const args = { repo: env.GITHUB_REPOSITORY || "", sha: env.GITHUB_SHA || "", ref: env.GITHUB_REF || "", token: env.GH_TOKEN || env.GITHUB_TOKEN || "", apiBase: env.GITHUB_API_URL || "https://api.github.com", timeoutSeconds: 2400, pollIntervalSeconds: 20, graceSeconds: 90 }
-  const numericFlags = { "--timeout-seconds": "timeoutSeconds", "--poll-interval-seconds": "pollIntervalSeconds", "--grace-seconds": "graceSeconds" }
-  const stringFlags = { "--repo": "repo", "--sha": "sha", "--api-base": "apiBase" }
+  const args = {
+    repo: env.GITHUB_REPOSITORY || "",
+    sha: env.GITHUB_SHA || "",
+    ref: env.GITHUB_REF || "",
+    token: env.GH_TOKEN || env.GITHUB_TOKEN || "",
+    apiBase: env.GITHUB_API_URL || "https://api.github.com",
+    profile: "default",
+    timeoutSeconds: 2400,
+    pollIntervalSeconds: 20,
+    graceSeconds: 90,
+  }
+  const numericFlags = {
+    "--timeout-seconds": "timeoutSeconds",
+    "--poll-interval-seconds": "pollIntervalSeconds",
+    "--grace-seconds": "graceSeconds",
+  }
+  const stringFlags = {
+    "--repo": "repo",
+    "--sha": "sha",
+    "--api-base": "apiBase",
+    "--profile": "profile",
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
     const value = argv[++index]
@@ -188,6 +227,7 @@ export function parseArgs(argv, env = process.env) {
     else if (Object.hasOwn(numericFlags, flag)) args[numericFlags[flag]] = Number(value)
     else throw new Error(`Unknown flag: ${flag}`)
   }
+  resolveRequiredChecksForProfile(args.profile)
   return args
 }
 

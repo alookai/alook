@@ -58,6 +58,27 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: steps.check.outputs.skip == 'false'
 
+      - name: Restore Turborepo cache
+        id: turbo-cache
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-publish-app-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ runner.arch }}-publish-app-
+            turbo-${{ runner.os }}-${{ runner.arch }}-static-checks-
+
+      - name: Restore Web Next.js build cache
+        if: steps.check.outputs.skip == 'false'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/web/.next/cache
+          key: next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-e2e-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-e2e-web-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build and bundle workers once
         if: steps.check.outputs.skip == 'false'
         run: pnpm -C src/app run bundle
@@ -66,18 +87,40 @@ jobs:
         if: steps.check.outputs.skip == 'false'
         run: node scripts/ci/runners/run-turbo.mjs run @alook/app#build
 
+      - name: Save Turborepo cache
+        if: steps.check.outputs.skip == 'false' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-publish-app-${{ github.sha }}
+
+      - name: Pack and verify @alook/app tarball
+        id: pack
+        if: steps.check.outputs.skip == 'false'
+        env:
+          ALOOK_APP_SKIP_PREPACK: "1"
+        run: |
+          set -euo pipefail
+          PACK_DIR="$RUNNER_TEMP/app-pack"
+          mkdir -p "$PACK_DIR"
+          pnpm --filter @alook/app pack --pack-destination "$PACK_DIR"
+          TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name '*.tgz' | head -n 1)
+          test -n "$TARBALL"
+          node src/app/scripts/verify-packed-artifact.mjs "$TARBALL"
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+
       - name: Verify release upgrade gate
         if: steps.check.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs --profile app
 
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'
-        working-directory: src/app
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
         run: |
-          node ../../scripts/ci/release/release-retry.mjs \
+          node scripts/ci/release/release-retry.mjs \
             --check npm view "@alook/app@${VERSION}" version \
-            -- npm publish --access public
+            -- npm publish "$TARBALL" --access public
