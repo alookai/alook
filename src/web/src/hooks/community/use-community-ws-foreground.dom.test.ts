@@ -11,6 +11,7 @@ import { canonicalRegistry } from "../../test/community-ws/test-harness"
 import { FOREGROUND_RECONCILE_DEDUP_WINDOW_MS, reconcileCommunityWsReconnect } from "@/lib/community/ws/reconnect"
 import { communityWsReconnectPolicies } from "@/lib/community/ws/registry"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
 import { QueryObserver } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { messageWindowPage } from "@/lib/community/models/message"
@@ -24,6 +25,7 @@ import {
   cleanupCommunityWsHarness,
   flushEffects,
   getCommunityApiFetchMock,
+  getStableSend,
   messageCreate,
   mountHook,
   mountCanonicalHook,
@@ -843,5 +845,70 @@ describe("community foreground message reconciliation", () => {
     getCommunityApiFetchMock().mockClear()
     await staleNetworkChange()
     expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
+  })
+
+  it("sends COMMUNITY_BOT_RUNTIME_RESYNC_EVENT on network change when authenticated and invalidates active machines on foreground", async () => {
+    let machineFetches = 0
+    const machinesObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.machines(),
+      queryFn: async () => {
+        machineFetches += 1
+        return { machines: [{ id: "m1", status: "online" }] }
+      },
+      staleTime: Infinity,
+    })
+    subscriptions.push(machinesObserver.subscribe(() => undefined))
+    await vi.waitFor(() => expect(machineFetches).toBe(1))
+
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      const url = String(path)
+      if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (url.startsWith("/api/community/users/me/attention")) {
+        return {
+          resources: {
+            viewerId: "u_me",
+            servers: [],
+            serverMemberships: [],
+            channels: [],
+            memberships: [],
+            profiles: [],
+            messages: [],
+          },
+          scopes: [],
+          items: [],
+          limit: 50,
+          truncated: false,
+          included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    const send = getStableSend()
+    send.mockClear()
+
+    // Before authentication: network change does NOT send bot runtime resync, but still refreshes active machines.
+    await act(async () => { await capturedUseUserWsOptions!.onNetworkChange!() })
+    expect(send).not.toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+    expect(machineFetches).toBe(2)
+
+    // After authentication: network change sends bot runtime resync AND foreground refreshes active machines.
+    await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
+    send.mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onNetworkChange!() })
+    expect(send).toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+    expect(machineFetches).toBe(3)
+
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(machineFetches).toBe(4)
   })
 })

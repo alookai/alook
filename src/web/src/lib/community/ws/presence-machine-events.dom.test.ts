@@ -730,4 +730,69 @@ describe("useCommunityWs — machines", () => {
       isTauriSpy.mockRestore()
     }
   })
+
+  it("clears presence/activity and invalidates active bots on cross-tab removedBotIds and machine.removed", async () => {
+    const { QueryObserver } = await import("@tanstack/react-query")
+    await mountHook({ viewerUserId: "u_me" })
+
+    let botsFetches = 0
+    const botsObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.bots(),
+      queryFn: async () => {
+        botsFetches += 1
+        return { bots: [] }
+      },
+      staleTime: Infinity,
+    })
+    const unsubBots = botsObserver.subscribe(() => undefined)
+    let tasksFetches = 0
+    const tasksObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.botTasks(),
+      queryFn: async () => {
+        tasksFetches += 1
+        return { tasks: [] }
+      },
+      staleTime: Infinity,
+    })
+    const unsubTasks = tasksObserver.subscribe(() => undefined)
+    try {
+      await vi.waitFor(() => {
+        expect(botsObserver.getCurrentResult().isSuccess).toBe(true)
+        expect(tasksObserver.getCurrentResult().isSuccess).toBe(true)
+      })
+      expect(botsFetches).toBe(1)
+      expect(tasksFetches).toBe(1)
+
+      wsActions().setPresence("bot_del", "online")
+      wsActions().setBotActivity("bot_del", "⚡", "Working on it")
+      wsActions().applyBotRuntimeSnapshot([
+        { botId: "bot_del", machineId: "m_1", online: true, state: "working", clones: [] },
+      ])
+      wsActions().applyBotContextUsage([{ botId: "bot_del", contextUsage: { used: 1000, limit: 10_000 } }])
+
+      await dispatchMachine({
+        type: "community:bot.runtime_update",
+        bots: [],
+        removedBotIds: ["bot_del"],
+      })
+
+      expect(presenceOf("bot_del")).toBeUndefined()
+      expect(wsState().botActivityById.has("bot_del")).toBe(false)
+      expect(wsState().botRuntimeById.has("bot_del")).toBe(false)
+      expect(wsState().botContextUsageById.has("bot_del")).toBe(false)
+      await vi.waitFor(() => {
+        expect(botsFetches).toBe(2)
+        expect(tasksFetches).toBe(2)
+      })
+
+      capturedQueryClient.setQueryData(communityKeys.machines(), {
+        machines: [machine("m_del", "online")],
+      })
+      await dispatchMachine({ type: "community:machine.removed", machineId: "m_del" } satisfies CommunityMachineRemoved)
+      await vi.waitFor(() => expect(botsFetches).toBe(3))
+    } finally {
+      unsubBots()
+      unsubTasks()
+    }
+  })
 })

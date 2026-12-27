@@ -445,4 +445,44 @@ describe("renderBotMachineGroup", () => {
     ))
     expect(renderer.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
   })
+
+  it("unifies owned bot card online state on botRuntimeById when direct peer presence lags or drifts", () => {
+    const renderer = render(renderBotMachineGroup(
+      group({
+        machine: { id: "mac1", displayName: "My Mac", status: "online" } as BotMachineGroup["machine"],
+        bots: [bot({ id: "b1", name: "Lagging Presence Bot" })],
+      }),
+      controller({
+        profilesByUserId: new Map([["b1", { id: "b1", presence: "offline" }]]),
+        botRuntimeById: new Map([
+          ["b1", { botId: "b1", machineId: "mac1", online: true, state: "idle", clones: [] }],
+        ]),
+        botContextUsageById: new Map([
+          ["b1", { used: 64_000, limit: 200_000 }],
+        ]),
+      }),
+    ))
+    expect(renderer.getByText("Online")).toBeInTheDocument()
+    expect(renderer.queryByRole("button", { name: "Bring online" })).toBeNull()
+    expect(renderer.container.querySelector('[data-slot="bot-card-context"]')).not.toBeNull()
+
+    renderer.rerender(renderBotMachineGroup(
+      group({
+        machine: { id: "mac1", displayName: "My Mac", status: "offline" } as BotMachineGroup["machine"],
+        bots: [bot({ id: "b1", name: "Lagging Presence Bot" })],
+      }),
+      controller({
+        profilesByUserId: new Map([["b1", { id: "b1", presence: "online" }]]),
+        botRuntimeById: new Map([
+          ["b1", { botId: "b1", machineId: "mac1", online: false, state: "offline", clones: [] }],
+        ]),
+        botContextUsageById: new Map([
+          ["b1", { used: 64_000, limit: 200_000 }],
+        ]),
+      }),
+    ))
+    expect(renderer.getByText("Offline")).toBeInTheDocument()
+    expect(renderer.getByRole("button", { name: "Bring online" })).toBeInTheDocument()
+    expect(renderer.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+  })
 })

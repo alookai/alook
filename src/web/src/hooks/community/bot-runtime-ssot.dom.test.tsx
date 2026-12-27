@@ -14,7 +14,11 @@ import {
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCanonicalCommunityProfile, useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
-import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
+import {
+  deriveBotRuntimeState,
+  resolveOwnedBotOnlineState,
+} from "@/lib/community/bots/bot-activity-status"
+import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
 import { botProfilePatch } from "@/lib/community/bots/bots"
 import { loadAndSeedProfiles, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
@@ -788,6 +792,156 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       statusText: "Working on it",
     })
 
+    qc.clear()
+  })
+
+  it("uses botRuntimeById as SSOT for owned bots across custom status, idle-main with working clone, and offline states", async () => {
+    const { qc, registry, runtime, wrapper, renderRail, seedServerFollowing } = await createBotRuntimeFixture()
+
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: "⚡", statusText: "Working on it" },
+      "online",
+      { botId: "b1", machineId: "m1", online: false, state: "offline", clones: [] },
+    )).toEqual({ state: "offline", isWorking: false, canStop: false, statusEmoji: null, statusText: null })
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: "🎨", statusText: "Designing" },
+      "online",
+      { botId: "b1", machineId: "m1", online: false, state: "offline", clones: [] },
+    )).toEqual({ state: "offline", isWorking: false, canStop: false, statusEmoji: "🎨", statusText: "Designing" })
+    expect(deriveBotRuntimeState(
+      { presence: "offline", statusEmoji: "🎨", statusText: "Designing" },
+      "offline",
+      { botId: "b1", machineId: "m1", online: true, state: "working", clones: [] },
+    )).toEqual({ state: "running", isWorking: true, canStop: true, statusEmoji: "🎨", statusText: "Designing" })
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: BOT_ACTIVITY_PRESETS.idle.emoji, statusText: BOT_ACTIVITY_PRESETS.idle.text },
+      "online",
+      { botId: "b1", machineId: "m1", online: true, state: "working", clones: [] },
+    )).toEqual({ state: "running", isWorking: true, canStop: true, statusEmoji: null, statusText: null })
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: BOT_ACTIVITY_PRESETS.starting.emoji, statusText: BOT_ACTIVITY_PRESETS.starting.text },
+      "online",
+      { botId: "b1", machineId: "m1", online: true, state: "working", clones: [] },
+    )).toMatchObject({ state: "starting", isWorking: true, canStop: false })
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: BOT_ACTIVITY_PRESETS.stopping.emoji, statusText: BOT_ACTIVITY_PRESETS.stopping.text },
+      "online",
+      { botId: "b1", machineId: "m1", online: true, state: "working", clones: [] },
+    )).toMatchObject({ state: "stopping", isWorking: true, canStop: false })
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: "⚡", statusText: "Working on it" },
+      "online",
+      { botId: "b1", machineId: "m1", online: true, state: "idle", clones: [] },
+    )).toEqual({ state: "idle", isWorking: false, canStop: false, statusEmoji: null, statusText: null })
+    expect(deriveBotRuntimeState(
+      { presence: "online", statusEmoji: "⚡", statusText: "Working on it" },
+      "online",
+      {
+        botId: "b1",
+        machineId: "m1",
+        online: true,
+        state: "idle",
+        clones: [{ id: "ch_side", purpose: "Task", status: "working", createdAt: "2026-12-28T00:00:00.000Z" }],
+      },
+    )).toEqual({ state: "idle", isWorking: false, canStop: false, statusEmoji: "⚡", statusText: "Working on it" })
+
+    expect(resolveOwnedBotOnlineState({ isActive: false }, "online", {
+      botId: "b1", machineId: "m1", online: true, state: "idle", clones: [],
+    })).toEqual({ online: false, statusKnown: true })
+    expect(resolveOwnedBotOnlineState({ isActive: undefined }, "online")).toEqual({
+      online: false, statusKnown: false,
+    })
+    expect(resolveOwnedBotOnlineState({ isActive: true }, "offline", {
+      botId: "b1", machineId: "m1", online: true, state: "idle", clones: [],
+    })).toEqual({ online: true, statusKnown: true })
+    expect(resolveOwnedBotOnlineState({ isActive: true, presence: "online" }, undefined)).toEqual({
+      online: true, statusKnown: true,
+    })
+
+    await writeCommunityProfilePatches([
+      makeProfilePatch("bot_custom", {
+        name: "CustomBot", discriminator: "1010", kind: "bot", ownerUserId: "u_me",
+        statusEmoji: "🎨", statusText: "Designing",
+      }),
+      makeProfilePatch("bot_clone_only", {
+        name: "CloneOnlyBot", discriminator: "2020", kind: "bot", ownerUserId: "u_me",
+        statusEmoji: BOT_ACTIVITY_PRESETS.idle.emoji, statusText: BOT_ACTIVITY_PRESETS.idle.text,
+      }),
+      makeProfilePatch("bot_no_status", {
+        name: "NoStatusBot", discriminator: "3031", kind: "bot", ownerUserId: "u_me",
+        statusEmoji: null, statusText: null,
+      }),
+    ], registry)
+    runtime.ws.actions.setPresence("bot_custom", "online")
+    runtime.ws.actions.setPresence("bot_clone_only", "online")
+    runtime.ws.actions.applyBotRuntimeSnapshot([
+      { botId: "bot_custom", machineId: "m_1", online: true, state: "working", clones: [] },
+      {
+        botId: "bot_clone_only",
+        machineId: "m_1",
+        online: true,
+        state: "idle",
+        clones: [{ id: "ch_side_1", purpose: "Parallel task", status: "working", createdAt: "2026-12-28T00:00:00.000Z" }],
+      },
+      { botId: "bot_no_status", machineId: "m_1", online: true, state: "working", clones: [] },
+    ])
+    qc.setQueryData(communityKeys.bots(), {
+      bots: [
+        { id: "bot_custom", machineId: "m_1", runtime: "codex-cli", isActive: true },
+        { id: "bot_clone_only", machineId: "m_1", runtime: "codex-cli", isActive: true },
+        { id: "bot_no_status", machineId: "m_1", runtime: "codex-cli", isActive: true },
+        { id: "bot_inactive", machineId: "m_1", runtime: "codex-cli", isActive: false },
+      ],
+    })
+    seedServerFollowing("srv_ssot", {
+      ch_ssot: [
+        { id: "bot_custom", name: "CustomBot", discriminator: "1010" },
+        { id: "bot_clone_only", name: "CloneOnlyBot", discriminator: "2020" },
+      ],
+    })
+
+    const hooks = renderHook(() => ({
+      ownedRunning: useRunningOwnedBots(),
+      serverFollowing: useServerFollowingBots("srv_ssot"),
+      customBadge: useBotWorkingBadgeState("bot_custom"),
+      cloneOnlyBadge: useBotWorkingBadgeState("bot_clone_only"),
+    }), { wrapper })
+    const rail = renderRail("ssot-rail", "ch:ch_ssot")
+
+    expect(hooks.result.current.ownedRunning.runningBots.map((b) => b.id)).toEqual([
+      "bot_custom",
+      "bot_clone_only",
+      "bot_no_status",
+    ])
+    expect(hooks.result.current.ownedRunning.runningBots.find((b) => b.id === "bot_no_status")).toMatchObject({
+      activityEmoji: "⚡",
+      activityText: "Working",
+    })
+    expect(hooks.result.current.customBadge).toMatchObject({
+      isWorking: true, statusEmoji: "🎨", statusLabel: "Designing", ownedByViewer: true,
+    })
+    expect(hooks.result.current.cloneOnlyBadge).toMatchObject({
+      isWorking: true, statusEmoji: null, statusLabel: "Working", activeTaskCount: 1, ownedByViewer: true,
+    })
+    expect(hooks.result.current.serverFollowing.ch_ssot?.find((b) => b.id === "bot_custom")?.running).toBe(true)
+    expect(hooks.result.current.serverFollowing.ch_ssot?.find((b) => b.id === "bot_clone_only")?.running).toBe(false)
+    expect(rail.getByTestId("ssot-rail").textContent).toContain("CustomBot")
+    expect(rail.getByTestId("ssot-rail").textContent).not.toContain("CloneOnlyBot")
+
+    // Revoking the deleted sidechat removes bot_clone_only from useRunningOwnedBots & badge immediately.
+    act(() => {
+      runtime.ws.actions.revokeChannelAccess(null, "ch_side_1")
+    })
+    await waitFor(() => {
+      expect(hooks.result.current.ownedRunning.runningBots.map((b) => b.id)).toEqual([
+        "bot_custom",
+        "bot_no_status",
+      ])
+      expect(hooks.result.current.cloneOnlyBadge.isWorking).toBe(false)
+    })
+
+    hooks.unmount()
+    rail.unmount()
     qc.clear()
   })
 })

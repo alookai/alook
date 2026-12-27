@@ -2,7 +2,8 @@
 
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react"
 import { useQuery, type QueryClient } from "@tanstack/react-query"
-import type { CommunityBotFollowUpdate } from "@alook/shared"
+import { createStore, useSelector } from "@tanstack/react-store"
+import type { CommunityBotFollowUpdate, OwnedBotRuntimeEntry } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -36,6 +37,9 @@ const EMPTY_IDS: string[] = []
 const EMPTY_SIDEBAR_MAP: Record<string, ChannelFollowingBot[]> = {}
 const EMPTY_WORKING_BOTS: ReadonlyArray<{ id: string; name: string }> = []
 const FOLLOWING_BOTS_STALE_MS = 30_000
+const absentBotRuntimeStore = createStore({
+  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+})
 
 function parseIsoMs(iso: string): number {
   const parsed = Date.parse(iso)
@@ -227,6 +231,7 @@ export function sortFollowingBots(bots: readonly ChannelFollowingBot[]): Channel
 function projectFollowingBotWithCanonicalProfile(
   bot: ChannelFollowingBotRelation,
   liveProfiles: ReadonlyMap<string, CommunityProfile>,
+  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>,
 ): ChannelFollowingBot {
   const profile = liveProfiles.get(bot.id)
   return {
@@ -234,7 +239,7 @@ function projectFollowingBotWithCanonicalProfile(
     name: profile?.name || bot.name,
     discriminator: profile?.discriminator || bot.discriminator,
     avatar: profile && profile.avatar !== undefined ? profile.avatar : bot.avatar,
-    running: deriveBotRuntimeState(profile).isWorking,
+    running: deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(bot.id)).isWorking,
     lastActivityAt: bot.lastActivityAt,
   }
 }
@@ -243,6 +248,7 @@ function useCanonicalSidebarFollowingBots(
   rawChannels: Record<string, ChannelFollowingBotRelation[]> | undefined,
   active: boolean,
 ): Record<string, ChannelFollowingBot[]> {
+  const registry = useOptionalCommunityDbRegistry()
   const botIds = useMemo(() => {
     if (!rawChannels) return EMPTY_IDS
     const ids = new Set<string>()
@@ -252,17 +258,21 @@ function useCanonicalSidebarFollowingBots(
     return ids.size > 0 ? [...ids] : EMPTY_IDS
   }, [rawChannels])
   const liveProfiles = useCanonicalProfilesByUserId(botIds, active && botIds.length > 0)
+  const botRuntimeById = useSelector(
+    active && botIds.length > 0 ? (registry?.runtime.ws ?? absentBotRuntimeStore) : absentBotRuntimeStore,
+    (state) => state.botRuntimeById,
+  )
 
   return useMemo(() => {
     if (!rawChannels) return EMPTY_SIDEBAR_MAP
     const next: Record<string, ChannelFollowingBot[]> = {}
     for (const [channelId, list] of Object.entries(rawChannels)) {
       next[channelId] = sortFollowingBots(
-        list.map((bot) => projectFollowingBotWithCanonicalProfile(bot, liveProfiles)),
+        list.map((bot) => projectFollowingBotWithCanonicalProfile(bot, liveProfiles, botRuntimeById)),
       )
     }
     return next
-  }, [liveProfiles, rawChannels])
+  }, [botRuntimeById, liveProfiles, rawChannels])
 }
 
 function normalizeFollowingBotsResponse(
@@ -328,7 +338,8 @@ function readCachedFollowingRelationsForChannel(
 const noopSubscribe = () => () => {}
 
 export function useFollowedWorkingBotsInChannel(channelId: string | null): ReadonlyArray<{ id: string; name: string }> {
-  const queryClient = useOptionalCommunityDbRegistry()?.queryClient ?? null
+  const registry = useOptionalCommunityDbRegistry()
+  const queryClient = registry?.queryClient ?? null
   const snapshotRef = useRef<readonly ChannelFollowingBotRelation[]>(EMPTY_RELATIONS)
 
   const subscribe = useCallback((onStoreChange: () => void) => {
@@ -352,12 +363,21 @@ export function useFollowedWorkingBotsInChannel(channelId: string | null): Reado
   const relations = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_RELATIONS)
   const botIds = useMemo(() => (relations.length > 0 ? relations.map((bot) => bot.id) : EMPTY_IDS), [relations])
   const liveProfiles = useCanonicalProfilesByUserId(botIds, Boolean(channelId) && botIds.length > 0)
+  const botRuntimeById = useSelector(
+    Boolean(channelId) && botIds.length > 0
+      ? (registry?.runtime.ws ?? absentBotRuntimeStore)
+      : absentBotRuntimeStore,
+    (state) => state.botRuntimeById,
+  )
 
   return useMemo(() => {
     if (relations.length === 0) return EMPTY_WORKING_BOTS
     const working = relations
-      .filter((bot) => deriveBotRuntimeState(liveProfiles.get(bot.id)).isWorking)
+      .filter((bot) => {
+        const profile = liveProfiles.get(bot.id)
+        return deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(bot.id)).isWorking
+      })
       .map((bot) => ({ id: bot.id, name: liveProfiles.get(bot.id)?.name || bot.name }))
     return working.length > 0 ? working : EMPTY_WORKING_BOTS
-  }, [liveProfiles, relations])
+  }, [botRuntimeById, liveProfiles, relations])
 }

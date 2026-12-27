@@ -4,7 +4,11 @@ import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalS
 import { QueryClientContext } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { createStore } from "@tanstack/store"
-import type { BotCloneSummary, OwnedBotRuntimeEntry } from "@alook/shared"
+import {
+  BOT_ACTIVITY_PRESETS,
+  type BotCloneSummary,
+  type OwnedBotRuntimeEntry,
+} from "@alook/shared"
 import {
   useCanonicalCommunityProfile,
   useChannelsByIds,
@@ -12,7 +16,11 @@ import {
 } from "@/lib/community-db/projections"
 import { deriveBotRuntimeState, isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
-import { isSyntheticCloneId, resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
+import {
+  filterLiveBotClones,
+  isSyntheticCloneId,
+  resolveBotClonePurpose,
+} from "@/lib/community/channels/dm-cache"
 import { resolveOwnedBotSessionModelMeta } from "@/lib/community/rail/active-sessions-model"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { communityKeys } from "@/lib/query-keys"
@@ -24,42 +32,49 @@ const absentRuntimeStore = createStore({
   channelAccessScopes: new Map<string, { revoked?: boolean }>(),
 })
 
-export { isSyntheticCloneId }
+const EMPTY_OWNED_RUNTIME_SELECTION: {
+  entry: OwnedBotRuntimeEntry | undefined
+  clones: readonly BotCloneSummary[]
+} = Object.freeze({ entry: undefined, clones: EMPTY_BOT_CLONES })
 
-function filterLiveBotClones(
-  clones: readonly BotCloneSummary[],
-  scopes: ReadonlyMap<string, { revoked?: boolean }>,
-): readonly BotCloneSummary[] {
-  if (clones.length === 0 || scopes.size === 0) return clones
-  const hasRevoked = clones.some(
-    (task) => !isSyntheticCloneId(task.id) && Boolean(scopes.get(task.id)?.revoked),
-  )
-  return hasRevoked
-    ? clones.filter((task) => isSyntheticCloneId(task.id) || !scopes.get(task.id)?.revoked)
-    : clones
-}
+export { isSyntheticCloneId }
 
 function sameCloneList(a: readonly BotCloneSummary[], b: readonly BotCloneSummary[]): boolean {
   return a === b || (a.length === b.length && a.every((task, index) => task === b[index]))
 }
 
-export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
+function sameOwnedRuntimeSelection(
+  a: { entry: OwnedBotRuntimeEntry | undefined; clones: readonly BotCloneSummary[] },
+  b: { entry: OwnedBotRuntimeEntry | undefined; clones: readonly BotCloneSummary[] },
+): boolean {
+  return a.entry === b.entry && sameCloneList(a.clones, b.clones)
+}
+
+function useCanonicalOwnedBotRuntime(botId: string | null | undefined): {
+  entry: OwnedBotRuntimeEntry | undefined
+  clones: readonly BotCloneSummary[]
+} {
   const registry = useOptionalCommunityDbRegistry()
-  const rawClones = useSelector(
+  const selection = useSelector(
     botId ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore,
     (state) => {
-      if (!botId) return EMPTY_BOT_CLONES
-      const clones = state.botRuntimeById.get(botId)?.clones
-      return clones?.length ? filterLiveBotClones(clones, state.channelAccessScopes) : EMPTY_BOT_CLONES
+      if (!botId) return EMPTY_OWNED_RUNTIME_SELECTION
+      const entry = state.botRuntimeById.get(botId)
+      if (!entry) return EMPTY_OWNED_RUNTIME_SELECTION
+      const clones = entry.clones.length
+        ? filterLiveBotClones(entry.clones, state.channelAccessScopes)
+        : EMPTY_BOT_CLONES
+      return { entry, clones }
     },
-    { compare: sameCloneList },
+    { compare: sameOwnedRuntimeSelection },
   )
+  const rawClones = selection.clones
   const channelIds = useMemo(
     () => rawClones.filter((task) => !isSyntheticCloneId(task.id)).map((task) => task.id).sort(),
     [rawClones],
   )
   const channelsById = useChannelsByIds(channelIds, Boolean(botId) && channelIds.length > 0)
-  return useMemo(() => {
+  const clones = useMemo(() => {
     if (rawClones.length === 0) return rawClones
     let changed = false
     const resolved = rawClones.map((task) => {
@@ -70,6 +85,11 @@ export function useCanonicalBotClones(botId: string | null | undefined): readonl
     })
     return changed ? resolved : rawClones
   }, [rawClones, channelsById])
+  return useMemo(() => ({ entry: selection.entry, clones }), [selection.entry, clones])
+}
+
+export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
+  return useCanonicalOwnedBotRuntime(botId).clones
 }
 
 export function useBotWorkingBadgeState(
@@ -95,7 +115,9 @@ export function useBotWorkingBadgeState(
   )
   const viewerId = viewerUserIdOverride ?? registry?.accountId ?? null
   const ownedByViewer = isBot && isViewerOwnedBotProfile(profile, viewerId)
-  const tasks = useCanonicalBotClones(ownedByViewer ? userId : null)
+  const { entry: ownedRuntime, clones: tasks } = useCanonicalOwnedBotRuntime(
+    ownedByViewer ? userId : null,
+  )
 
   if (!isBot) {
     return {
@@ -110,13 +132,16 @@ export function useBotWorkingBadgeState(
     }
   }
 
-  const runtimeState = deriveBotRuntimeState(profile, profile?.presence)
+  const runtimeState = deriveBotRuntimeState(profile, profile?.presence, ownedRuntime)
   const activeTaskCount = ownedByViewer
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
     : 0
   const isWorking = runtimeState.isWorking || activeTaskCount > 0
-  const statusEmoji = runtimeState.statusEmoji?.trim() || null
-  const statusLabel = runtimeState.statusText?.trim() || "Working"
+  const hideIdlePreset = isWorking
+    && runtimeState.statusEmoji === BOT_ACTIVITY_PRESETS.idle.emoji
+    && runtimeState.statusText === BOT_ACTIVITY_PRESETS.idle.text
+  const statusEmoji = hideIdlePreset ? null : (runtimeState.statusEmoji?.trim() || null)
+  const statusLabel = hideIdlePreset ? "Working" : (runtimeState.statusText?.trim() || "Working")
 
   return {
     isBot: true,

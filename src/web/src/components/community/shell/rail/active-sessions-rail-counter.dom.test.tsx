@@ -1452,4 +1452,43 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     })
     expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow("ch-live-1"))).toHaveTextContent("Renamed Live Title")
   })
+
+  it("filters revoked sidechats from Combo snapshot and live badge count while keeping synthetic clones intact", async () => {
+    const syntheticId = "c_0123456789abcdef"
+    const scopes = new Map([
+      ["ch-deleted-sidechat", { revoked: true }],
+      [syntheticId, { revoked: true }],
+    ])
+    const unitSnap = buildActiveSessionsSnapshot({
+      ownedBots: [{ id: "bot-filter" }],
+      profilesByUserId: new Map([["bot-filter", { id: "bot-filter", name: "Claudette", presence: "online" }]]),
+      botRuntimeById: new Map([
+        makeBotEntry("bot-filter", "idle", [
+          makeTask({ id: "ch-deleted-sidechat", purpose: "Deleted sidechat", status: "working" }),
+          makeTask({ id: "ch-live-sidechat", purpose: "Live sidechat", status: "working" }),
+          makeTask({ id: syntheticId, purpose: "Synthetic task", status: "working" }),
+        ]),
+      ]),
+      channelAccessScopes: scopes,
+    })
+    expect(unitSnap.total).toBe(2)
+    expect(unitSnap.botGroups[0]?.tasks.map((t) => t.id)).toEqual([syntheticId, "ch-live-sidechat"])
+
+    const client = makeBotClient([{ id: "bot-live-revoke" }])
+    mocks.profiles.set("bot-live-revoke", { id: "bot-live-revoke", name: "Claudette", presence: "online" })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+      makeBotEntry("bot-live-revoke", "idle", [
+        makeTask({ id: "ch-to-delete", purpose: "Delete me", status: "working" }),
+      ])[1],
+    ])
+    const { queryByTestId, getByTestId } = render(
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
+    )
+    expect(getByTestId(tid.serverRailActiveSessions)).toBeInTheDocument()
+
+    act(() => {
+      mocks.registry!.runtime.ws.actions.revokeChannelAccess(null, "ch-to-delete")
+    })
+    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
+  })
 })

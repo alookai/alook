@@ -7,7 +7,7 @@ import {
 } from "@alook/shared"
 import { resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
-import { resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
+import { filterLiveBotClones, resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 export type ActiveSessionsHeatTier = "warm" | "charged" | "astral" | "liftoff"
@@ -91,6 +91,7 @@ export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  channelAccessScopes?: ReadonlyMap<string, { revoked?: boolean }>
   channelsById?: ReadonlyMap<string, { name?: string | null }>
 }): ActiveSessionsSnapshot {
   let total = 0
@@ -101,7 +102,10 @@ export function buildActiveSessionsSnapshot(input: {
     const runtime = input.botRuntimeById.get(bot.id)
     if (!runtime || !runtime.online || runtime.state === "offline") continue
     const isWorking = runtime.state === "working"
-    const tasks = runtime.clones
+    const liveClones = input.channelAccessScopes
+      ? filterLiveBotClones(runtime.clones, input.channelAccessScopes)
+      : runtime.clones
+    const tasks = liveClones
       .filter((task) => task.status === "working")
       .map((task) => {
         const purpose = resolveBotClonePurpose(task, input.channelsById?.get(task.id)?.name)
