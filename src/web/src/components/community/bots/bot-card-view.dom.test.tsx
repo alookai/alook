@@ -188,4 +188,124 @@ describe("BotCardView", () => {
     fireEvent.click(view.getByRole("button", { name: "Chat" }))
     expect(onClick).toHaveBeenCalledTimes(1)
   })
+
+  it("omits the context indicator when contextUsage is absent, zero, negative, or non-finite", () => {
+    const view = render(
+      <BotCardView bot={makeBot()} online statusKnown />,
+    )
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+
+    for (const contextUsage of [null, { used: 0, limit: 200_000 }, { used: -10, limit: 200_000 }, { used: Number.NaN, limit: 200_000 }]) {
+      view.rerender(<BotCardView bot={makeBot()} online statusKnown contextUsage={contextUsage} />)
+      expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+    }
+  })
+
+  it("renders the single-line context progress micro-bar with calm, warning, and destructive tones", () => {
+    const onClick = vi.fn()
+    const view = render(
+      <BotCardView
+        bot={makeBot({ lastRefreshContextAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString() })}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 42_040, limit: 272_000 }}
+      />,
+    )
+
+    const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
+    expect(ctx).not.toBeNull()
+    expect(ctx).toHaveAttribute("title", "Current context: 42,040 / 272,000 tokens (15%)")
+    expect(ctx).toHaveTextContent("Context")
+    expect(ctx).toHaveTextContent("42K / 272K")
+    expect(view.getByRole("progressbar", { name: "Current context length" })).toBeInTheDocument()
+    expect(ctx.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
+    expect(view.getByText("42K / 272K")).toHaveClass("text-muted-foreground")
+
+    // Clicking the read-only context bar still activates the card click
+    fireEvent.click(ctx)
+    expect(onClick).toHaveBeenCalledTimes(1)
+
+    // 80–89%: gentle amber bar, calm muted text
+    view.rerender(
+      <BotCardView
+        bot={makeBot()}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 162_100, limit: 200_000 }}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="bot-card-context"]'))
+      .toHaveAttribute("title", "Current context: 162,100 / 200,000 tokens (81%)")
+    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/85")
+    expect(view.getByText("162K / 200K")).toHaveClass("text-muted-foreground")
+
+    // >= 90%: gentle red bar and text
+    view.rerender(
+      <BotCardView
+        bot={makeBot()}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 192_300, limit: 200_000 }}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="bot-card-context"]'))
+      .toHaveAttribute("title", "Current context: 192,300 / 200,000 tokens (96%)")
+    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
+    expect(view.getByText("192K / 200K")).toHaveClass("text-destructive/80")
+  })
+
+  it("degrades to plain Context text when limit is missing or non-positive and coexists with model mismatch", () => {
+    const onClick = vi.fn()
+    const mismatchBot = makeBot({
+      machineId: "m1",
+      runtime: "agy",
+      runtimeConfigRevision: 1,
+      modelName: "claude-opus-5.5-high",
+      lastRefreshContextAt: new Date(Date.now() - 17 * 60 * 60 * 1000).toISOString(),
+      modelObservation: {
+        agentId: "bot_1",
+        machineId: "m1",
+        backendId: "agy",
+        runtimeConfigRevision: 1,
+        sessionInstanceId: "s1",
+        model: "gemini-4-neon-high",
+        source: "response",
+        observedAt: "2026-12-27T09:58:00.000Z",
+      },
+    })
+    const view = render(
+      <BotCardView
+        bot={mismatchBot}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 64_200, limit: null }}
+      />,
+    )
+    const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
+    expect(ctx).toHaveAttribute("title", "Current context: 64,200 tokens")
+    expect(ctx).toHaveTextContent("Context")
+    expect(ctx).toHaveTextContent("64.2K")
+    expect(view.queryByRole("progressbar")).toBeNull()
+    expect(view.getByTestId(tid.botCardModel)).toHaveTextContent("Using gemini-4-neon-high")
+    expect(view.getByText("Awake 17h")).toBeInTheDocument()
+
+    fireEvent.click(ctx)
+    expect(onClick).toHaveBeenCalledTimes(1)
+
+    view.rerender(
+      <BotCardView
+        bot={mismatchBot}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 64_200, limit: 0 }}
+      />,
+    )
+    expect(view.queryByRole("progressbar")).toBeNull()
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("64.2K")
+  })
 })

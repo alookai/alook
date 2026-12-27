@@ -416,4 +416,33 @@ describe("renderBotMachineGroup", () => {
     expect(renderer.getByText("Online")).toBeInTheDocument()
     expect(renderer.queryAllByText("Bring online")).toHaveLength(0)
   })
+
+  it("shows live context usage only for online bots and clears when offline or removed", () => {
+    const renderer = render(renderBotMachineGroup(
+      group({ bots: [bot({ id: "b1", name: "Online Bot" }), bot({ id: "b2", name: "Offline Bot" })] }),
+      controller({
+        profilesByUserId: new Map([
+          ["b1", { id: "b1", presence: "online" }],
+          ["b2", { id: "b2", presence: "offline" }],
+        ]),
+        botContextUsageById: new Map([
+          ["b1", { used: 128_420, limit: 272_000 }],
+          ["b2", { used: 90_000, limit: 200_000 }],
+        ]),
+      }),
+    ))
+    const indicators = renderer.container.querySelectorAll('[data-slot="bot-card-context"]')
+    expect(indicators).toHaveLength(1)
+    expect(indicators[0]).toHaveAttribute("title", "Current context: 128,420 / 272,000 tokens (47%)")
+    expect(indicators[0]).toHaveTextContent("128K / 272K")
+
+    renderer.rerender(renderBotMachineGroup(
+      group({ bots: [bot({ id: "b1", name: "Online Bot" })] }),
+      controller({
+        profilesByUserId: new Map([["b1", { id: "b1", presence: "online" }]]),
+        botContextUsageById: new Map(),
+      }),
+    ))
+    expect(renderer.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+  })
 })

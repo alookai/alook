@@ -1,6 +1,7 @@
 import type { Presence as CommunityPresence } from "@/lib/community/models/people"
 import {
   isBotActivityActive,
+  type BotContextUsage,
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import { createStore } from "@tanstack/store"
@@ -30,6 +31,10 @@ type PresenceRevisionState = {
 export type CommunityWsConnectionStatus = "connected" | "reconnecting" | "failed"
 
 const NOOP_RECONNECT = () => undefined
+
+function areBotContextUsagesEqual(prev: BotContextUsage | undefined, next: BotContextUsage): boolean {
+  return prev !== undefined && prev.used === next.used && (prev.limit ?? null) === (next.limit ?? null)
+}
 
 function areBotRuntimeEntriesEqual(prev: OwnedBotRuntimeEntry | undefined, next: OwnedBotRuntimeEntry): boolean {
   if (!prev || prev.botId !== next.botId || prev.machineId !== next.machineId
@@ -100,6 +105,7 @@ export type CommunityWsStoreState = {
   presenceRevisionsByUserId: Map<string, number>
   botActivityById: Map<string, LiveBotActivity | null>
   botRuntimeById: Map<string, OwnedBotRuntimeEntry>
+  botContextUsageById: Map<string, BotContextUsage>
   botRuntimeHydrated: boolean
   hasBotTasks: boolean
   seenMessageIds: Set<string>
@@ -123,6 +129,10 @@ export type CommunityWsStoreState = {
   applyBotRuntimeUpdate: (
     bots: readonly OwnedBotRuntimeEntry[],
     removedBotIds?: readonly string[],
+  ) => void
+  applyBotContextUsage: (
+    bots: ReadonlyArray<{ botId: string; contextUsage: BotContextUsage | null }>,
+    snapshot?: boolean,
   ) => void
   setHasBotTasks: (hasBotTasks: boolean) => void
   applyBotActivitySnapshot: (
@@ -151,7 +161,7 @@ const initialState = (): Pick<
   CommunityWsStoreState,
   "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
   | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botRuntimeById"
-  | "botRuntimeHydrated" | "hasBotTasks"
+  | "botContextUsageById" | "botRuntimeHydrated" | "hasBotTasks"
   | "seenMessageIds" | "seenDeliveryOperations"
   | "accessEpoch" | "accessConnected" | "disconnectEpoch" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
   | "connectionStatus" | "reconnectNow"
@@ -171,6 +181,7 @@ const initialState = (): Pick<
   presenceRevisionsByUserId: new Map(),
   botActivityById: new Map(),
   botRuntimeById: new Map(),
+  botContextUsageById: new Map(),
   botRuntimeHydrated: false,
   hasBotTasks: false,
   seenMessageIds: new Set(),
@@ -297,6 +308,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         presenceRevisionsByUserId: livePresenceRevisions,
         botActivityById: new Map(),
         botRuntimeById: new Map(),
+        botContextUsageById: new Map(),
         botRuntimeHydrated: false,
       } }))
       return profileAccountEpoch
@@ -319,12 +331,24 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions.set(userId, livePresenceRevision)
       liveBotActivityRevision += 1
       liveBotActivityRevisions.set(userId, liveBotActivityRevision)
-      if (get().botActivityById.has(userId) || get().botRuntimeById.has(userId)) {
-        const nextActivity = new Map(get().botActivityById)
+      const currentState = get()
+      if (
+        currentState.botActivityById.has(userId)
+        || currentState.botRuntimeById.has(userId)
+        || currentState.botContextUsageById.has(userId)
+      ) {
+        const nextActivity = new Map(currentState.botActivityById)
         nextActivity.delete(userId)
-        const nextRuntime = new Map(get().botRuntimeById)
+        const nextRuntime = new Map(currentState.botRuntimeById)
         nextRuntime.delete(userId)
-        setState((state) => ({ ...state, botActivityById: nextActivity, botRuntimeById: nextRuntime }))
+        const nextContext = new Map(currentState.botContextUsageById)
+        nextContext.delete(userId)
+        setState((state) => ({
+          ...state,
+          botActivityById: nextActivity,
+          botRuntimeById: nextRuntime,
+          botContextUsageById: nextContext,
+        }))
       }
       commitPresenceNow()
     },
@@ -336,20 +360,71 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     applyBotRuntimeSnapshot: (bots) => {
       const state = get()
       const nextBots = replaceMapIfChanged(state.botRuntimeById, bots, (e) => e.botId, areBotRuntimeEntriesEqual)
-      if (!nextBots.changed && state.botRuntimeHydrated) return
-      setState((prev) => ({ ...prev, botRuntimeById: nextBots.map, botRuntimeHydrated: true }))
+      const clearContext = state.botContextUsageById.size > 0
+      if (!nextBots.changed && state.botRuntimeHydrated && !clearContext) return
+      setState((prev) => ({
+        ...prev,
+        botRuntimeById: nextBots.map,
+        botRuntimeHydrated: true,
+        ...(clearContext ? { botContextUsageById: new Map() } : {}),
+      }))
     },
 
     applyBotRuntimeUpdate: (bots, removedBotIds) => {
-      const current = get().botRuntimeById
+      const state = get()
+      const current = state.botRuntimeById
       let next: Map<string, OwnedBotRuntimeEntry> | null = null
+      const currentContext = state.botContextUsageById
+      let nextContext: Map<string, BotContextUsage> | null = null
       for (const botId of removedBotIds ?? []) {
         if ((next ?? current).has(botId)) (next ??= new Map(current)).delete(botId)
+        if ((nextContext ?? currentContext).has(botId)) (nextContext ??= new Map(currentContext)).delete(botId)
       }
       for (const entry of bots) {
         if (!areBotRuntimeEntriesEqual((next ?? current).get(entry.botId), entry)) (next ??= new Map(current)).set(entry.botId, entry)
+        if (!entry.online && (nextContext ?? currentContext).has(entry.botId)) {
+          (nextContext ??= new Map(currentContext)).delete(entry.botId)
+        }
       }
-      if (next) setState((state) => ({ ...state, botRuntimeById: next! }))
+      if (next || nextContext) {
+        setState((prev) => ({
+          ...prev,
+          ...(next ? { botRuntimeById: next } : {}),
+          ...(nextContext ? { botContextUsageById: nextContext } : {}),
+        }))
+      }
+    },
+
+    applyBotContextUsage: (bots, snapshot) => {
+      const current = get().botContextUsageById
+      if (snapshot) {
+        const nextMap = new Map<string, BotContextUsage>()
+        for (const { botId, contextUsage } of bots) {
+          if (contextUsage !== null) nextMap.set(botId, contextUsage)
+        }
+        let changed = nextMap.size !== current.size
+        if (!changed) {
+          for (const [botId, usage] of nextMap) {
+            if (!areBotContextUsagesEqual(current.get(botId), usage)) {
+              changed = true
+              break
+            }
+          }
+        }
+        if (!changed) return
+        setState((state) => ({ ...state, botContextUsageById: nextMap }))
+        return
+      }
+      let next: Map<string, BotContextUsage> | null = null
+      for (const { botId, contextUsage } of bots) {
+        const target = next ?? current
+        if (contextUsage === null) {
+          if (target.has(botId)) (next ??= new Map(current)).delete(botId)
+        } else if (!areBotContextUsagesEqual(target.get(botId), contextUsage)) {
+          (next ??= new Map(current)).set(botId, contextUsage)
+        }
+      }
+      if (next) setState((state) => ({ ...state, botContextUsageById: next! }))
     },
 
     applyBotActivitySnapshot: (coveredUserIds, entries) => {
@@ -582,12 +657,14 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       const { pendingSelfCreateGrantUntil: _drop, ...rest } = scope
       ;(nextScopes ??= new Map(current.channelAccessScopes)).set(id, rest)
     }
-    if (!current.accessConnected && !nextScopes) return
+    const clearContext = current.botContextUsageById.size > 0
+    if (!current.accessConnected && !nextScopes && !clearContext) return
     setState((state) => ({
       ...state,
       accessConnected: false,
       ...(current.accessConnected ? { disconnectEpoch: state.disconnectEpoch + 1 } : {}),
       ...(nextScopes ? { channelAccessScopes: nextScopes } : {}),
+      ...(clearContext ? { botContextUsageById: new Map() } : {}),
     }))
   },
 

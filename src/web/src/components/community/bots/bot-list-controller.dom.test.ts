@@ -1220,4 +1220,60 @@ describe("useBotListController", () => {
     }
   })
 
+  it("propagates live community:bot.context_usage WS events to rendered My Bots cards and clears on null or runtime snapshot", () => {
+    mocks.target = null
+    mocks.bots = [bot("b1", "mac1"), bot("b2", "mac1")]
+    mocks.machines = [{ id: "mac1", displayName: "My Mac", hostname: "mac", status: "online" }]
+    mocks.online = new Set(["b1"])
+    let registry!: CommunityDbRegistry
+    function Harness() {
+      const qc = useQueryClient()
+      React.useLayoutEffect(() => {
+        registry = getCommunityDbRegistry(qc)!
+      }, [qc])
+      const state = useBotListController()
+      return renderBotListView({}, state)
+    }
+    const view = rtlRender(React.createElement(Harness))
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage(
+        [
+          { botId: "b1", contextUsage: { used: 128_420, limit: 272_000 } },
+          { botId: "b2", contextUsage: { used: 64_200, limit: 200_000 } },
+        ],
+        true,
+      )
+    })
+    const indicators = view.container.querySelectorAll('[data-slot="bot-card-context"]')
+    expect(indicators).toHaveLength(1)
+    expect(indicators[0]).toHaveTextContent("128K / 272K")
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage([
+        { botId: "b1", contextUsage: { used: 192_300, limit: 200_000 } },
+      ])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("192K / 200K")
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage([{ botId: "b1", contextUsage: null }])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage([
+        { botId: "b1", contextUsage: { used: 42_040, limit: 272_000 } },
+      ])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("42K / 272K")
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+    view.unmount()
+  })
+
 })

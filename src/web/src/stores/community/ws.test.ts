@@ -252,6 +252,112 @@ describe("useCommunityWsStore", () => {
       unsub.unsubscribe()
     }
   })
+
+  it("tracks botContextUsageById snapshots, incremental merges, runtime snapshot clears, and disconnect clears", () => {
+    let notifications = 0
+    const unsub = nativeStore.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      // Snapshot replaces map cleanly and ignores null entries
+      nativeStore.actions.applyBotContextUsage(
+        [
+          { botId: "bot_1", contextUsage: { used: 42_000, limit: 272_000 } },
+          { botId: "bot_2", contextUsage: { used: 64_200 } },
+          { botId: "bot_empty", contextUsage: null },
+        ],
+        true,
+      )
+      expect(notifications).toBe(1)
+      const afterSnapshot = nativeStore.get().botContextUsageById
+      expect(afterSnapshot.size).toBe(2)
+      expect(afterSnapshot.get("bot_1")).toEqual({ used: 42_000, limit: 272_000 })
+      expect(afterSnapshot.get("bot_2")).toEqual({ used: 64_200 })
+
+      // Identical snapshot resend is a zero-notification no-op (same map ref)
+      nativeStore.actions.applyBotContextUsage(
+        [
+          { botId: "bot_1", contextUsage: { used: 42_000, limit: 272_000 } },
+          { botId: "bot_2", contextUsage: { used: 64_200, limit: null } },
+        ],
+        true,
+      )
+      expect(notifications).toBe(1)
+      expect(nativeStore.get().botContextUsageById).toBe(afterSnapshot)
+
+      // Snapshot with different values replaces map
+      nativeStore.actions.applyBotContextUsage(
+        [
+          { botId: "bot_1", contextUsage: { used: 128_000, limit: 272_000 } },
+          { botId: "bot_2", contextUsage: { used: 64_200 } },
+        ],
+        true,
+      )
+      expect(notifications).toBe(2)
+      expect(nativeStore.get().botContextUsageById.get("bot_1")).toEqual({ used: 128_000, limit: 272_000 })
+
+      // Incremental merge updates existing, deletes on null, ignores no-ops
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 128_000, limit: 272_000 } },
+        { botId: "bot_absent", contextUsage: null },
+      ])
+      expect(notifications).toBe(2)
+
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 192_000, limit: 200_000 } },
+        { botId: "bot_2", contextUsage: null },
+      ])
+      expect(notifications).toBe(3)
+      expect(nativeStore.get().botContextUsageById.get("bot_1")).toEqual({ used: 192_000, limit: 200_000 })
+      expect(nativeStore.get().botContextUsageById.has("bot_2")).toBe(false)
+
+      // Runtime update removes context for removed or offline bots
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_3", contextUsage: { used: 50_000, limit: 200_000 } },
+      ])
+      expect(notifications).toBe(4)
+      nativeStore.actions.applyBotRuntimeUpdate(
+        [{ botId: "bot_3", machineId: "m_1", online: false, state: "offline", clones: [] }],
+        ["bot_1"],
+      )
+      expect(notifications).toBe(5)
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
+
+      // BOT_RUNTIME_SNAPSHOT clears stale context even when no BOT_CONTEXT_USAGE follows
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 80_000, limit: 200_000 } },
+      ])
+      expect(nativeStore.get().botContextUsageById.size).toBe(1)
+      nativeStore.actions.applyBotRuntimeSnapshot([])
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
+
+      // Repeating empty runtime snapshot stays a no-op when context is already empty
+      const beforeNoop = notifications
+      nativeStore.actions.applyBotRuntimeSnapshot([])
+      expect(notifications).toBe(beforeNoop)
+
+      // markAccessDisconnected clears contextUsageById; repeated disconnect stays a no-op
+      nativeStore.actions.markAccessConnected()
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 90_000, limit: 200_000 } },
+      ])
+      const beforeDisconnect = notifications
+      nativeStore.actions.markAccessDisconnected()
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
+      expect(notifications).toBe(beforeDisconnect + 1)
+      nativeStore.actions.markAccessDisconnected()
+      expect(notifications).toBe(beforeDisconnect + 1)
+
+      // forgetPresence removes context for that bot
+      nativeStore.actions.applyBotContextUsage([
+        { botId: "bot_1", contextUsage: { used: 10_000, limit: 100_000 } },
+      ])
+      nativeStore.actions.forgetPresence("bot_1")
+      expect(nativeStore.get().botContextUsageById.has("bot_1")).toBe(false)
+    } finally {
+      unsub.unsubscribe()
+    }
+  })
 })
 
 describe("current scoped denial facts",()=>{

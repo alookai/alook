@@ -1,7 +1,7 @@
 "use client"
 
 
-import { isSelfHostedPlan } from "@alook/shared"
+import { isSelfHostedPlan, type BotContextUsage } from "@alook/shared"
 import { createStore, useSelector, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useMutationState, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -33,10 +33,14 @@ import {
 } from "@/hooks/community/use-bots"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useUiHandlers } from "@/stores/community"
-import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
+import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
 import type { BotListController, BotStatusFilter } from "./bot-list-types"
 import type { UsageWindowDays } from "./bot-token-usage-model"
+
+const emptyBotContextUsageStore = createStore({
+  botContextUsageById: new Map<string, BotContextUsage>(),
+})
 
 export function useBotListController(): BotListController {
   const client = useQueryClient()
@@ -71,6 +75,11 @@ export function useBotListController(): BotListController {
     void refetchMachines({ cancelRefetch: false })
   }, [refetchMachines])
   const profilesByUserId = useCanonicalProfilesByUserId(bots.map((bot) => bot.id))
+  const communityRegistry = useOptionalCommunityDbRegistry()
+  const botContextUsageById = useSelector(
+    communityRegistry?.runtime.ws ?? emptyBotContextUsageStore,
+    (state) => state.botContextUsageById,
+  )
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
   const [editingBotId, setEditingBotId] = useAtom(useCreateAtom<string | null>(null))
@@ -439,6 +448,7 @@ export function useBotListController(): BotListController {
     retryingMachines: machinesQuery.isFetching,
     retryMachines,
     profilesByUserId,
+    botContextUsageById,
     createOpen,
     setCreateOpen,
     editingBot,

@@ -51,6 +51,7 @@ import {
 } from "@/lib/community/ws/social-events"
 import {
   handleBotAuditEvent,
+  handleBotContextUsage,
   handleBotModelChanged,
   handleBotRuntimeSnapshot,
   handleBotRuntimeUpdate,
@@ -138,6 +139,7 @@ export const communityWsRegistry = {
   "community:bot.audit_event": { handler: handleBotAuditEvent, reconnectPolicies: ["bot-audits"] },
   "community:bot.runtime_snapshot": { handler: handleBotRuntimeSnapshot, reconnectPolicies: ["status-overlay"] },
   "community:bot.runtime_update": { handler: handleBotRuntimeUpdate, reconnectPolicies: ["status-overlay"] },
+  "community:bot.context_usage": { handler: handleBotContextUsage, reconnectPolicies: ["status-overlay"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
   "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
   "community:page.state_updated": { handler: (event) => { emitPageStateUpdated(event) }, reconnectPolicies: ["ephemeral-typing"] },
