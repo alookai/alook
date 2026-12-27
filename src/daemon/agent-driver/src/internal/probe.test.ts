@@ -156,7 +156,7 @@ describe("resolveClaudeCommand", () => {
 
 /**
  * Regression tests: `probeCommandVersion` — used by every non-Pi driver's
- * `probe()` via `probeCliRuntime`/`probeClaudeAsync` — must agree with
+ * `probe()` via `probeCliRuntime`/`probeCommandVersionAsync` — must agree with
  * `resolveSpawnSpec` about whether a resolved binary needs a shell. Before
  * this fix, a `.cmd`/`.bat` shim spawned fine (via `resolveSpawnSpec`) but
  * still failed its own health probe on Windows (`execFileSync` with no

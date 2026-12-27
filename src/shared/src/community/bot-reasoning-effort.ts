@@ -16,6 +16,23 @@ export type ReasoningEffortResolution = {
   supported: boolean;
 };
 
+function resolveSuggestionCatalogEfforts(
+  catalog: RuntimeReasoningCatalog | undefined,
+): readonly ReasoningEffortOption[] {
+  if (catalog?.catalogOrigin !== "adapter_suggestions" || catalog.models.length === 0) {
+    return [];
+  }
+  const first = catalog.models[0]!.supportedReasoningEfforts;
+  if (first.length === 0) return [];
+  const expected = first.map((option) => option.value);
+  const uniform = catalog.models.every(
+    (model) =>
+      model.supportedReasoningEfforts.length === expected.length
+      && model.supportedReasoningEfforts.every((option, index) => option.value === expected[index]),
+  );
+  return uniform ? first : [];
+}
+
 export function resolveReasoningEffort(
   runtime: RuntimeReasoningDescriptor | null | undefined,
   modelName: string | null,
@@ -26,7 +43,9 @@ export function resolveReasoningEffort(
   const model = modelId
     ? catalog?.models.find((candidate) => candidate.id === modelId)
     : undefined;
-  const options = model?.supportedReasoningEfforts ?? [];
+  const options = model
+    ? model.supportedReasoningEfforts
+    : resolveSuggestionCatalogEfforts(catalog);
   const supported = requested === null || options.some((option) => option.value === requested);
   return {
     modelId,

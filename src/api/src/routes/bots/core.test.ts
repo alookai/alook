@@ -767,4 +767,88 @@ describe("community bots core routes", () => {
     })
     expect(q.communityBot.getBotWakeContext).not.toHaveBeenCalled()
   })
+
+  it("accepts Claude --effort on Default and custom explicit model IDs via adapter_suggestions", async () => {
+    const claudeRuntime = {
+      id: "claude",
+      status: "healthy",
+      reasoning: {
+        catalogOrigin: "adapter_suggestions",
+        updateMode: "context_preserving_restart",
+        models: ["opus", "sonnet", "haiku"].map((id) => ({
+          id,
+          supportedReasoningEfforts: [
+            { value: "low" },
+            { value: "medium" },
+            { value: "high" },
+            { value: "xhigh" },
+            { value: "max" },
+          ],
+        })),
+      },
+    }
+    q.productPlan.getBotCapacitySummary.mockResolvedValue({
+      plan: { id: "pro", displayName: "Pro" },
+      limit: 5,
+      ownedCount: 0,
+      activeCount: 0,
+    })
+    q.communityBot.getMachineForOwner.mockResolvedValue({
+      id: "mach-1",
+      status: "online",
+      availableRuntimes: [claudeRuntime],
+    })
+    q.communityBot.createBot.mockResolvedValue({
+      botId: "bot-claude-effort",
+      name: "ClaudeBot",
+      discriminator: "1234",
+      description: "Claude helper",
+      image: null,
+    })
+    q.user.getUserPublic.mockResolvedValue({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityDm.createOrGetDM.mockResolvedValue({ id: "dm-claude" })
+    const wsFetch = vi.fn(async () => Response.json({ sent: 1 }))
+
+    const defaultModelRes = await req.human("POST", "/api/community/bots", {
+      body: {
+        name: "ClaudeBot",
+        description: "Claude helper",
+        machineId: "mach-1",
+        runtime: "claude",
+        model: null,
+        reasoningEffort: "xhigh",
+        greet: false,
+      },
+      env: makeEnv(wsFetch),
+    })
+    expect(defaultModelRes.status).toBe(201)
+
+    const customModelRes = await req.human("POST", "/api/community/bots", {
+      body: {
+        name: "ClaudeBot",
+        description: "Claude helper",
+        machineId: "mach-1",
+        runtime: "claude",
+        model: "claude-opus-5-6",
+        reasoningEffort: "max",
+        greet: false,
+      },
+      env: makeEnv(wsFetch),
+    })
+    expect(customModelRes.status).toBe(201)
+
+    const unsupportedEffortRes = await req.human("POST", "/api/community/bots", {
+      body: {
+        name: "ClaudeBot",
+        description: "Claude helper",
+        machineId: "mach-1",
+        runtime: "claude",
+        model: "claude-opus-5-6",
+        reasoningEffort: "minimal",
+        greet: false,
+      },
+      env: makeEnv(wsFetch),
+    })
+    expect(unsupportedEffortRes.status).toBe(400)
+  })
 })

@@ -101,4 +101,50 @@ describe("community-machine-options shared projections", () => {
       model: { id: "unknown-model", reasoningEfforts: null, defaultReasoningEffort: null },
     });
   });
+
+  it("surfaces shared adapter_suggestions reasoning efforts for out-of-catalog Claude models", () => {
+    const efforts = [{ value: "low" }, { value: "high" }, { value: "max" }];
+    const claudeRuntime = {
+      id: "claude",
+      reasoning: {
+        updateMode: "context_preserving_restart" as const,
+        catalogOrigin: "adapter_suggestions" as const,
+        models: [
+          { id: "opus", supportedReasoningEfforts: efforts },
+          { id: "sonnet", supportedReasoningEfforts: efforts },
+          { id: "haiku", supportedReasoningEfforts: efforts },
+        ],
+      },
+    };
+    expect(projectModelOptions("m1", claudeRuntime, "claude-opus-5-6")).toMatchObject({
+      inCatalog: false,
+      catalogOrigin: "adapter_suggestions",
+      model: {
+        id: "claude-opus-5-6",
+        reasoningEfforts: efforts,
+        defaultReasoningEffort: null,
+      },
+    });
+
+    const olderClaudeRuntime = {
+      id: "claude",
+      reasoning: {
+        updateMode: "unsupported" as const,
+        catalogOrigin: "adapter_suggestions" as const,
+        models: [
+          { id: "opus", supportedReasoningEfforts: [] },
+          { id: "sonnet", supportedReasoningEfforts: [] },
+          { id: "haiku", supportedReasoningEfforts: [] },
+        ],
+      },
+    };
+    expect(projectModelOptions("m1", olderClaudeRuntime, "claude-opus-5-6")).toMatchObject({
+      inCatalog: false,
+      model: {
+        id: "claude-opus-5-6",
+        reasoningEfforts: null,
+        defaultReasoningEffort: null,
+      },
+    });
+  });
 });

@@ -4,48 +4,178 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ProbeResult } from "../../internal/adapter.js";
+import type { probeCommandOutputAsync as ProbeOutputFn, probeCommandVersionAsync as ProbeVersionFn } from "../../internal/probe.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
-import { ClaudeDriver } from "./index.js";
+import { ClaudeDriver, parseClaudeEffortOptions } from "./index.js";
+
+type VersionProbeResult = Awaited<ReturnType<typeof ProbeVersionFn>>;
+type CommandOutputProbeResult = Awaited<ReturnType<typeof ProbeOutputFn>>;
 
 const spawnAgentProcess = vi.hoisted(() => vi.fn());
-const probeClaude = vi.hoisted(() => vi.fn<() => ProbeResult>());
+const resolveClaudeCommand = vi.hoisted(() => vi.fn<() => string | null>());
+const probeCommandVersionAsync = vi.hoisted(() => vi.fn<(command: string) => Promise<VersionProbeResult>>());
+const probeCommandOutputAsync = vi.hoisted(() => vi.fn<(command: string, args: string[]) => Promise<CommandOutputProbeResult>>());
 vi.mock("../../internal/kill-tree.js", async () => ({
   ...(await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js")),
   spawnAgentProcess,
 }));
 vi.mock("../../internal/probe.js", async () => ({
   ...(await vi.importActual<typeof import("../../internal/probe.js")>("../../internal/probe.js")),
-  probeClaude,
-  probeClaudeAsync: async () => probeClaude(),
+  resolveClaudeCommand,
+  probeCommandVersionAsync,
+  probeCommandOutputAsync,
 }));
+
+const CLAUDE_HELP_WITH_EFFORT = [
+  "Usage: claude [options] [command] [prompt]",
+  "",
+  "Options:",
+  "  --effort <level>                      Effort level for the current session",
+  "                                        (low, medium, high, xhigh, max)",
+  "  --exclude-dynamic-system-prompt-sections",
+  "      Move per-machine sections from the system prompt.",
+].join("\n");
 
 const directories: string[] = [];
 afterEach(() => {
   spawnAgentProcess.mockReset();
-  probeClaude.mockReset();
+  resolveClaudeCommand.mockReset();
+  probeCommandVersionAsync.mockReset();
+  probeCommandOutputAsync.mockReset();
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-describe("ClaudeDriver", () => {
-  it("reports an explicit missing command as unhealthy", async () => {
-    expect(await new ClaudeDriver().probe("/definitely/missing/alook-claude")).toMatchObject({
-      status: "unhealthy",
-      lastError: expect.any(String),
-    });
+describe("parseClaudeEffortOptions", () => {
+  it("parses wrapped --effort choices in CLI order", () => {
+    expect(parseClaudeEffortOptions(CLAUDE_HELP_WITH_EFFORT)).toEqual([
+      { value: "low" },
+      { value: "medium" },
+      { value: "high" },
+      { value: "xhigh" },
+      { value: "max" },
+    ]);
   });
 
-  it("does not publish model aliases during installation-only probing", async () => {
-    probeClaude.mockReturnValue({ status: "healthy", version: "1.2.3" });
-    expect(await new ClaudeDriver().probe(undefined, false)).toMatchObject({ status: "healthy", version: "1.2.3" });
-    expect((await new ClaudeDriver().probe(undefined, false)).reasoning).toBeUndefined();
+  it("ignores unrelated flags, non-choice parentheticals, and deduplicates safely", () => {
+    const output = [
+      "  --effort-budget <n>  Other flag (a, b, c)",
+      "  --effort <level>     Effort level (default: medium) (Low, HIGH, high, max)",
+      "  --model <model>      Model (opus, sonnet)",
+    ].join("\n");
+    expect(parseClaudeEffortOptions(output)).toEqual([
+      { value: "low" },
+      { value: "high" },
+      { value: "max" },
+    ]);
+  });
+
+  it("fails closed on older CLIs without --effort or prose parentheticals", () => {
+    expect(parseClaudeEffortOptions("  --model <model>  Choose model (opus, sonnet)\n")).toEqual([]);
+    expect(parseClaudeEffortOptions("  --effort <level>  Effort level (e.g. high, max)\n")).toEqual([]);
+    expect(parseClaudeEffortOptions("  --effort <level>  Effort level for the session\n")).toEqual([]);
+  });
+});
+
+describe("ClaudeDriver", () => {
+  it("reports an explicit missing command as unhealthy without probing --help", async () => {
+    probeCommandVersionAsync.mockResolvedValue({ ok: false, error: "ENOENT" });
+    expect(await new ClaudeDriver().probe("/definitely/missing/alook-claude")).toEqual({
+      status: "unhealthy",
+      lastError: "ENOENT",
+    });
+    expect(probeCommandVersionAsync).toHaveBeenCalledWith("/definitely/missing/alook-claude");
+    expect(probeCommandOutputAsync).not.toHaveBeenCalled();
+  });
+
+  it("does not publish model aliases or run --help during installation-only probing", async () => {
+    resolveClaudeCommand.mockReturnValue("/usr/local/bin/claude");
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "2.1.220" });
+    expect(await new ClaudeDriver().probe(undefined, false)).toEqual({
+      status: "healthy",
+      version: "2.1.220",
+    });
+    expect(probeCommandOutputAsync).not.toHaveBeenCalled();
     expect(spawnAgentProcess).not.toHaveBeenCalled();
   });
 
-  it("reports only the three stable Claude aliases after a healthy probe", async () => {
-    probeClaude.mockReturnValue({ status: "healthy", version: "1.2.3" });
+  it("discovers --effort levels on the resolved binary and marks context_preserving_restart", async () => {
+    resolveClaudeCommand.mockReturnValue("/usr/local/bin/claude");
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "2.1.220" });
+    probeCommandOutputAsync.mockResolvedValue({ ok: true, output: CLAUDE_HELP_WITH_EFFORT });
 
     expect(await new ClaudeDriver().probe()).toEqual({
+      status: "healthy",
+      version: "2.1.220",
+      reasoning: {
+        updateMode: "context_preserving_restart",
+        models: [
+          {
+            id: "opus",
+            supportedReasoningEfforts: [
+              { value: "low" },
+              { value: "medium" },
+              { value: "high" },
+              { value: "xhigh" },
+              { value: "max" },
+            ],
+          },
+          {
+            id: "sonnet",
+            supportedReasoningEfforts: [
+              { value: "low" },
+              { value: "medium" },
+              { value: "high" },
+              { value: "xhigh" },
+              { value: "max" },
+            ],
+          },
+          {
+            id: "haiku",
+            supportedReasoningEfforts: [
+              { value: "low" },
+              { value: "medium" },
+              { value: "high" },
+              { value: "xhigh" },
+              { value: "max" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(resolveClaudeCommand).toHaveBeenCalledTimes(1);
+    expect(probeCommandVersionAsync).toHaveBeenCalledWith("/usr/local/bin/claude");
+    expect(probeCommandOutputAsync).toHaveBeenCalledWith("/usr/local/bin/claude", ["--help"]);
+  });
+
+  it("probes --version and --help on an explicit command override without PATH discovery", async () => {
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "2.1.220" });
+    probeCommandOutputAsync.mockResolvedValue({ ok: true, output: "  --effort <level> (low, high)\n" });
+
+    const result = await new ClaudeDriver().probe("/custom/claude");
+    expect(result).toMatchObject({
+      status: "healthy",
+      version: "2.1.220",
+      reasoning: {
+        updateMode: "context_preserving_restart",
+        models: [
+          { id: "opus", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
+          { id: "sonnet", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
+          { id: "haiku", supportedReasoningEfforts: [{ value: "low" }, { value: "high" }] },
+        ],
+      },
+    });
+    expect(resolveClaudeCommand).not.toHaveBeenCalled();
+    expect(probeCommandVersionAsync).toHaveBeenCalledWith("/custom/claude");
+    expect(probeCommandOutputAsync).toHaveBeenCalledWith("/custom/claude", ["--help"]);
+  });
+
+  it("falls back to unsupported with empty efforts when --help fails or lacks --effort", async () => {
+    resolveClaudeCommand.mockReturnValue("/usr/local/bin/claude");
+    probeCommandVersionAsync.mockResolvedValue({ ok: true, version: "1.2.3" });
+    probeCommandOutputAsync.mockResolvedValueOnce({ ok: false, error: "ETIMEDOUT" });
+    probeCommandOutputAsync.mockResolvedValueOnce({ ok: true, output: "  --model <model>\n" });
+
+    const expected = {
       status: "healthy",
       version: "1.2.3",
       reasoning: {
@@ -56,16 +186,20 @@ describe("ClaudeDriver", () => {
           { id: "haiku", supportedReasoningEfforts: [] },
         ],
       },
-    });
+    };
+    expect(await new ClaudeDriver().probe()).toEqual(expected);
+    expect(await new ClaudeDriver().probe()).toEqual(expected);
   });
 
   it("keeps an unhealthy default Claude probe unchanged without adding a catalog", async () => {
-    probeClaude.mockReturnValue({ status: "unhealthy", lastError: "not_on_path" });
+    resolveClaudeCommand.mockReturnValue(null);
 
     expect(await new ClaudeDriver().probe()).toEqual({
       status: "unhealthy",
       lastError: "not_on_path",
     });
+    expect(probeCommandVersionAsync).not.toHaveBeenCalled();
+    expect(probeCommandOutputAsync).not.toHaveBeenCalled();
   });
 
   it("encodes same-turn safe-boundary input with the active resumed session", () => {

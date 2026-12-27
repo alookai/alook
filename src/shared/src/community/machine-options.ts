@@ -1,4 +1,5 @@
 import { requiresExplicitModel } from "./bot-model";
+import { resolveReasoningEffort } from "./bot-reasoning-effort";
 import type { RuntimeReasoningCatalog } from "../runtime-config";
 
 export interface ProjectableMachineRuntime {
@@ -62,10 +63,22 @@ export function projectModelOptions(
   });
   if (model != null) {
     const entry = catalog?.models.find((item) => item.id === model);
+    if (entry) {
+      return {
+        ...base,
+        inCatalog: true,
+        model: present(entry),
+      };
+    }
+    const fallback = resolveReasoningEffort(runtime, model, null);
     return {
       ...base,
-      inCatalog: Boolean(entry),
-      model: entry ? present(entry) : { id: model, reasoningEfforts: null, defaultReasoningEffort: null },
+      inCatalog: false,
+      model: {
+        id: model,
+        reasoningEfforts: fallback.options.length > 0 ? fallback.options : null,
+        defaultReasoningEffort: null,
+      },
     };
   }
   return {
