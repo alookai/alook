@@ -32,12 +32,12 @@ function attachmentFor(mediaKind: "audio" | "video") {
 function renderMedia({
   item = attachment(),
   mediaKind = "video",
-  play = vi.fn().mockResolvedValue(undefined),
+  play = vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
   readyState = 4,
 }: {
   item?: FileAttachment
   mediaKind?: "audio" | "video"
-  play?: ReturnType<typeof vi.fn>
+  play?: ReturnType<typeof vi.fn<() => Promise<void>>>
   readyState?: number
 } = {}) {
   let currentTime = readyState === 0 ? 0 : 12

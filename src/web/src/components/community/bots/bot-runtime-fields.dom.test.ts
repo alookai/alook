@@ -132,8 +132,8 @@ it("selects Codex App and CLI as separate backends and clears incompatible model
     options: [{ id: "codex-app", unhealthy: false }, { id: "codex-cli", unhealthy: false }],
     runtime: "codex-app",
   })
-  expect(renderer.getByRole("radio", { name: "Codex App", exact: true })).toBeChecked()
-  fireEvent.click(renderer.getByRole("radio", { name: "Codex CLI", exact: true }))
+  expect(renderer.getByRole("radio", { name: "Codex App" })).toBeChecked()
+  fireEvent.click(renderer.getByRole("radio", { name: "Codex CLI" }))
   expect(onRuntimeChange).toHaveBeenCalledExactlyOnceWith("codex-cli")
   expect(onModelChange).toHaveBeenCalledExactlyOnceWith(null)
   expect(onReasoningEffortChange).toHaveBeenCalledExactlyOnceWith(null)

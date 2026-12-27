@@ -87,7 +87,7 @@ describe("ComposerAccessoryRail", () => {
 
   it.each([undefined, 0])("keeps jump available without inventing a positive unread count: %s", (scrollCount) => {
     const renderer = renderRail({ scrollCount })
-    const jump = renderer.getByRole("button", { name: "Jump to present", exact: true })
+    const jump = renderer.getByRole("button", { name: /^Jump to present$/ })
     expect(jump).toHaveAttribute("data-testid", tid.scrollToPresent)
     expect(renderer.getByTestId(tid.composerAccessoryRail)).toHaveAttribute("data-layout", "centered")
     expect(jump.querySelector("mock-ticker")).toBeNull()

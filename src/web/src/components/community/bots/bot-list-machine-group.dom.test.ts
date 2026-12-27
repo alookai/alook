@@ -67,9 +67,12 @@ const bot = (overrides: Partial<BotSummary> = {}): BotSummary => ({
   name: "Blake",
   description: "",
   image: null,
+  avatarVersion: 0,
   machineId: "mac1",
   runtime: "claude",
   modelName: "claude-opus-4-6",
+  reasoningEffort: null,
+  runtimeConfigRevision: 0,
   isActive: true,
   lastRefreshContextAt: null,
   ...overrides,
@@ -283,8 +286,8 @@ describe("renderBotMachineGroup", () => {
   it("keeps hidden collapse semantics and exact copied-Set toggling", () => {
     let nextSet: Set<string> | undefined
     const initial = new Set<string>()
-    const setCollapsedMachines = vi.fn((updater: (value: Set<string>) => Set<string>) => {
-      nextSet = updater(initial)
+    const setCollapsedMachines = vi.fn((updater: Set<string> | ((value: Set<string>) => Set<string>)) => {
+      nextSet = typeof updater === "function" ? updater(initial) : updater
     })
     const state = controller({ collapsedMachines: initial, setCollapsedMachines })
     const renderer = render(renderBotMachineGroup(group(), state))
@@ -295,8 +298,8 @@ describe("renderBotMachineGroup", () => {
 
     let expandedSet: Set<string> | undefined
     const collapsed = new Set(["mac1"])
-    const expandMachines = vi.fn((updater: (value: Set<string>) => Set<string>) => {
-      expandedSet = updater(collapsed)
+    const expandMachines = vi.fn((updater: Set<string> | ((value: Set<string>) => Set<string>)) => {
+      expandedSet = typeof updater === "function" ? updater(collapsed) : updater
     })
     renderer.rerender(renderBotMachineGroup(group(), controller({
       collapsedMachines: collapsed,

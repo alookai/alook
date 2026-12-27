@@ -19,6 +19,7 @@ const member = (id: string, name: string, discriminator = "0000"): Member => ({
   name,
   discriminator,
   avatar: name[0],
+  avatarVersion: 0,
   status: "online",
   sub: "",
   role: "member",

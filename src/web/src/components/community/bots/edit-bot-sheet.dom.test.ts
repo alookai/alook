@@ -190,9 +190,12 @@ const BOT: BotSummary = {
   name: "Blake",
   description: "",
   image: "beam:b1",
+  avatarVersion: 0,
   machineId: "mac1",
   runtime: "claude",
   modelName: null,
+  reasoningEffort: null,
+  runtimeConfigRevision: 0,
   lastRefreshContextAt: null,
 }
 

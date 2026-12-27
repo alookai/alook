@@ -1,4 +1,5 @@
 import React from "react"
+import { USE_SERVER_DEFAULT } from "@alook/shared"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { TextChannelSurface } from "./text-channel-surface"
@@ -74,14 +75,18 @@ vi.mock("@/components/community/messages/list/message-channel-controller", () =>
     contextTarget: null,
     setContextTarget: vi.fn(),
     openContextSeq: vi.fn(),
+    openContextId: vi.fn(),
     onSheetReply: vi.fn(),
     jumpToSeq: vi.fn(),
+    jumpToQuote: vi.fn(),
+    sendDecisionReply: vi.fn(),
     messageActions: {} as MessageChannelControllerValue["messageActions"],
     threadActions: {} as MessageChannelControllerValue["threadActions"],
     localSubmitVersion: 0,
     acceptMessage: vi.fn(() => true),
     handleTyping: vi.fn(),
     typingUsers: [],
+    typingScope: "ch:channel_1",
   }),
 }))
 
@@ -97,7 +102,7 @@ describe("TextChannelSurface reply target wiring", () => {
       viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
       canManagePins: false,
       anchorMessageId: null,
-      notificationLevel: "default",
+      notificationLevel: USE_SERVER_DEFAULT,
       onSetNotificationLevel: vi.fn(),
       composerMembers: [],
       composerMentionCandidates: undefined,

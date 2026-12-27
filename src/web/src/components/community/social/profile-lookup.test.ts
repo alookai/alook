@@ -16,6 +16,7 @@ function member(overrides: Partial<Member>): Member {
     name: overrides.name ?? "Default",
     discriminator: overrides.discriminator ?? "0000",
     avatar: overrides.avatar ?? "D",
+    avatarVersion: overrides.avatarVersion ?? 0,
     status: overrides.status ?? "online",
     sub: overrides.sub ?? "",
     role: overrides.role ?? "member",
@@ -56,7 +57,16 @@ describe("resolveProfileTarget", () => {
   })
 
   it("checks friends when userId doesn't match any member", () => {
-    const friend: Friend = { id: "fr_a", userId: "user_c", name: "Ren", discriminator: "0000", avatar: "R", status: "online", sub: "" }
+    const friend: Friend = {
+      id: "fr_a",
+      userId: "user_c",
+      name: "Ren",
+      discriminator: "0000",
+      avatar: "R",
+      avatarVersion: 0,
+      status: "online",
+      sub: "",
+    }
     expect(resolveProfileTarget([], [friend], { name: "Ren", userId: "user_c" })).toBe(friend)
   })
 })
@@ -80,7 +90,16 @@ describe("profile context", () => {
   })
 
   it("does not turn a friend row into a server member badge", () => {
-    const friend: Friend = { id: "friend_1", userId: "user_1", name: "Ren", discriminator: "0001", avatar: "R", status: "online", sub: "" }
+    const friend: Friend = {
+      id: "friend_1",
+      userId: "user_1",
+      name: "Ren",
+      discriminator: "0001",
+      avatar: "R",
+      avatarVersion: 0,
+      status: "online",
+      sub: "",
+    }
 
     expect(resolveProfileContextLabel("server_1", friend)).toBeUndefined()
   })

@@ -139,7 +139,7 @@ describe("message channel send helpers", () => {
           width: 10,
           height: 20,
         }],
-        mentionType: "user",
+        mentionType: "everyone",
       })
       return true
     })
@@ -150,7 +150,7 @@ describe("message channel send helpers", () => {
       runtime,
       markdown: "hello",
       attachments: [{ file, thumbnailBlob, width: 10, height: 20 }],
-      mentionType: "user",
+      mentionType: "everyone",
       messageScope: scope,
       viewer,
       replyTo: { id: "reply_1", authorName: "Alice", text: "prior" },
@@ -249,7 +249,7 @@ describe("message channel send helpers", () => {
         content: "hello",
         attachments: [{ kind: "image", url: "/att/existing", thumbnailUrl: "/thumb" }],
       },
-      mentionType: "user",
+      mentionType: "everyone",
     })
     await runAcceptedMessageIntent({ assertCommand: () => {},
       runtime,
@@ -312,7 +312,7 @@ describe("message channel send helpers", () => {
         content: "hello",
         replyTo: { id: "reply_1", authorName: "Alice", text: "prior" },
       },
-      mentionType: "user",
+      mentionType: "everyone",
     })
     const uploadFileAsync = vi.fn(async ({ file }: { file: File }) => {
       order.push(`upload:${file.name}`)
@@ -378,7 +378,7 @@ describe("message channel send helpers", () => {
       forumParentChannelId: "forum_1",
       content: "hello",
       replyToId: "reply_1",
-      mentionType: "user",
+      mentionType: "everyone",
       attachments: uploaded,
       nonce: "nonce_upload",
       author: viewer,

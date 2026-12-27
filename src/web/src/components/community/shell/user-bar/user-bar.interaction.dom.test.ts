@@ -125,10 +125,10 @@ describe("UserBar Inbox switching", () => {
       const panelFocusCalls = focus.mock.calls.filter((_, index) => focus.mock.contexts[index] === dialog)
       expect(panelFocusCalls.length).toBeGreaterThan(0)
       for (const args of panelFocusCalls) expect(args).toEqual([{ preventScroll: true }])
-      await user.click(screen.getByRole("button", { name: "User", exact: true }))
+      await user.click(screen.getByRole("button", { name: /^User$/ }))
       expect(screen.queryByRole("dialog", { name: "Inbox" })).not.toBeInTheDocument()
       expect(screen.queryByRole("dialog", { name: "Your profile" })).not.toBeInTheDocument()
-      await user.click(screen.getByRole("button", { name: "User", exact: true }))
+      await user.click(screen.getByRole("button", { name: /^User$/ }))
       const profileDialog = screen.getByRole("dialog", { name: "Your profile" })
       expect(profileDialog).toBeVisible()
       await waitFor(() => expect(profileDialog).toHaveFocus())
@@ -174,7 +174,12 @@ describe("UserBar Inbox switching", () => {
         }, "Start pending content"),
         createElement("button", { onClick: () => setLabel(null) }, "Close drawer"),
         createElement(Suspense, { fallback: createElement("span", null, "Pending") },
-          createElement(UserBarExtensionDrawer, { onDismiss: () => setLabel(null) },
+          createElement(
+            UserBarExtensionDrawer as React.ComponentType<{
+              onDismiss: () => void
+              children?: React.ReactNode
+            }>,
+            { onDismiss: () => setLabel(null) },
             label === null ? null : createElement(Content, { label }),
           ),
         ),
@@ -265,7 +270,7 @@ describe("UserBar Inbox switching", () => {
 
   it.each([false, true])("switches desktop pop-ups and restores focus with hidden name=%s", async (hideName) => {
     function Harness() {
-      const [active, setActive] = useState<UserBarExtensionKind>("none")
+      const [active, setActive] = useState<UserBarSlotKind>("none")
       const inbox = createElement("button", null, "Inbox item")
       return createElement("div", null,
         createElement("button", null, "Outside"),
@@ -291,15 +296,15 @@ describe("UserBar Inbox switching", () => {
     const trigger = screen.getByTestId(tid.inboxTrigger)
     await user.click(trigger)
     expect(screen.getByRole("dialog", { name: "Inbox" })).toHaveFocus()
-    await user.click(screen.getByRole("button", { name: "User", exact: true }))
+    await user.click(screen.getByRole("button", { name: /^User$/ }))
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "User", exact: true }))
+    await user.click(screen.getByRole("button", { name: /^User$/ }))
     expect(screen.getByRole("dialog", { name: "Your profile" })).toHaveFocus()
-    const nameTrigger = screen.getByRole("button", { name: "User", exact: true })
+    const nameTrigger = screen.getByRole("button", { name: /^User$/ })
     if (hideName) nameTrigger.style.display = "none"
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-    const expectedFocus = hideName ? screen.getByRole("button", { name: "Open profile", exact: true }) : nameTrigger
+    const expectedFocus = hideName ? screen.getByRole("button", { name: /^Open profile$/ }) : nameTrigger
     await vi.waitFor(() => expect(expectedFocus).toHaveFocus())
     await user.click(trigger)
     await user.click(screen.getByRole("button", { name: "Outside" }))
@@ -343,9 +348,9 @@ describe("UserBar Inbox switching", () => {
         const view = render(createElement(Harness, { initial }))
         expect(screen.getByRole("dialog")).toBeInTheDocument()
         const clickTarget = targetKind === "avatar"
-          ? screen.getByRole("button", { name: "Open profile", exact: true })
+          ? screen.getByRole("button", { name: /^Open profile$/ })
           : targetKind === "name"
-            ? screen.getByRole("button", { name: "User", exact: true })
+            ? screen.getByRole("button", { name: /^User$/ })
             : screen.getByTestId(tid.userBar).querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')!
         await user.click(clickTarget)
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
@@ -384,9 +389,9 @@ describe("UserBar Inbox switching", () => {
         onOpenProfile,
       }))
       const clickTarget = targetKind === "avatar"
-        ? screen.getByRole("button", { name: "Open profile", exact: true })
+        ? screen.getByRole("button", { name: /^Open profile$/ })
         : targetKind === "name"
-          ? screen.getByRole("button", { name: "User", exact: true })
+          ? screen.getByRole("button", { name: /^User$/ })
           : screen.getByTestId(tid.userBar).querySelector<HTMLElement>('[data-slot="community-user-bar-base"]')!
       await user.click(clickTarget)
       expect(onInboxOpenChange).toHaveBeenCalledExactlyOnceWith(false)
@@ -424,8 +429,10 @@ describe("UserBar Inbox switching", () => {
 
   it("renders the inbox trigger with the unread button variant only when closed with unread items", () => {
     const view = render(createElement(UserBar, {
-      user: { name: "User", avatar: "U", status: "online" },
+      breakpoint: "desktop",
+      user: { id: "u1", name: "User", avatar: "U", presence: "online" },
       inbox: createElement("div", null, "Inbox content"),
+      hasUnread: false,
       unreadCount: 3,
       inboxOpen: false,
       onInboxOpenChange: vi.fn(),
@@ -434,8 +441,10 @@ describe("UserBar Inbox switching", () => {
     expect(trigger).toHaveAttribute("data-variant", "unread")
 
     view.rerender(createElement(UserBar, {
-      user: { name: "User", avatar: "U", status: "online" },
+      breakpoint: "desktop",
+      user: { id: "u1", name: "User", avatar: "U", presence: "online" },
       inbox: createElement("div", null, "Inbox content"),
+      hasUnread: false,
       unreadCount: 3,
       inboxOpen: true,
       onInboxOpenChange: vi.fn(),
@@ -443,8 +452,10 @@ describe("UserBar Inbox switching", () => {
     expect(trigger).toHaveAttribute("data-variant", "ghost")
 
     view.rerender(createElement(UserBar, {
-      user: { name: "User", avatar: "U", status: "online" },
+      breakpoint: "desktop",
+      user: { id: "u1", name: "User", avatar: "U", presence: "online" },
       inbox: createElement("div", null, "Inbox content"),
+      hasUnread: false,
       unreadCount: 0,
       inboxOpen: false,
       onInboxOpenChange: vi.fn(),
@@ -475,7 +486,7 @@ describe("UserBar Inbox switching", () => {
         expect(row.className).not.toContain("sm:@max-[224px]/user-bar:gap-1")
       }
 
-      const avatarButton = view.getByRole("button", { name: "Open profile", exact: true })
+      const avatarButton = view.getByRole("button", { name: /^Open profile$/ })
       const settingsButton = view.getByTestId(tid.userSettingsOpen)
       const inboxButton = view.getByTestId(tid.inboxTrigger)
       expect(avatarButton).toHaveClass(styles.target)

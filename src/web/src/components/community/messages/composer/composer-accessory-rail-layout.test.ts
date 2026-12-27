@@ -13,12 +13,12 @@ describe("allocateComposerAccessoryRail", () => {
   ] satisfies Array<[boolean, boolean, ComposerAccessoryRailLayout]>) (
     "maps normal left=%s center=%s to %s",
     (left, center, expected) => {
-      expect(allocateComposerAccessoryRail({ mode: "normal", left, center })).toBe(expected)
+      expect(allocateComposerAccessoryRail({ left, center })).toBe(expected)
     },
   )
 
   it.each([false, true])("uses the remaining left space beside New, typing=%s", left => {
-    expect(allocateComposerAccessoryRail({ mode: "normal", left, center: false, right: true })).toBe("edges")
-    expect(allocateComposerAccessoryRail({ mode: "normal", left, center: true, right: true })).toBe("centered")
+    expect(allocateComposerAccessoryRail({ left, center: false, right: true })).toBe("edges")
+    expect(allocateComposerAccessoryRail({ left, center: true, right: true })).toBe("centered")
   })
 })

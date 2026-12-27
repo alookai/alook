@@ -1,4 +1,5 @@
 import React from "react"
+import { USE_SERVER_DEFAULT } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { act, fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
@@ -131,7 +132,7 @@ function feed(overrides: Record<string, unknown> = {}) {
     isFetchingNewer: false,
     pinned: [],
     ...overrides,
-  } as ReturnType<typeof useChannelMessageFeed>
+  } as unknown as ReturnType<typeof useChannelMessageFeed>
 }
 
 const mockedChannelHeader = vi.mocked(ChannelHeader)
@@ -149,26 +150,24 @@ function renderController(
     passivePinVersion?: number
   } = {},
 ) {
-  return React.createElement(
-    MessageChannelController,
-    {
-      channelId: "channel_1",
-      serverId: "server_1",
-      serverParam: "server_1",
-      channelName: "general",
-      viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
-      anchorMessageId: targetId,
-      feed: messageFeed,
-      uiHandlers: {},
-      onOpenThread: callbacks.onOpenThread ?? vi.fn(),
-      onOpenPinned: callbacks.onOpenPinned ?? vi.fn(),
-      resolveUserName: (userId: string) => userId,
-    },
-    (controller) => React.createElement(PassiveActionProbe, {
+  const props: React.ComponentProps<typeof MessageChannelController> = {
+    channelId: "channel_1",
+    serverId: "server_1",
+    serverParam: "server_1",
+    channelName: "general",
+    viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
+    anchorMessageId: targetId,
+    feed: messageFeed,
+    uiHandlers: {},
+    onOpenThread: callbacks.onOpenThread ?? vi.fn(),
+    onOpenPinned: callbacks.onOpenPinned ?? vi.fn(),
+    resolveUserName: (userId: string) => userId,
+    children: (controller) => React.createElement(PassiveActionProbe, {
       controller,
       pinVersion: callbacks.passivePinVersion ?? 0,
     }),
-  )
+  }
+  return React.createElement(MessageChannelController, props)
 }
 
 function PassiveActionProbe({
@@ -372,7 +371,9 @@ describe("MessageChannelController scroll target ownership", () => {
   })
 })
 
-function surfaceProps(overrides: Record<string, unknown> = {}) {
+function surfaceProps(
+  overrides: Partial<React.ComponentProps<typeof TextChannelSurface>> = {},
+): React.ComponentProps<typeof TextChannelSurface> {
   return {
     channelId: "channel_1",
     serverId: "server_1",
@@ -381,7 +382,7 @@ function surfaceProps(overrides: Record<string, unknown> = {}) {
     viewer: { id: "viewer_1", name: "Viewer", avatar: "V" },
     canManagePins: false,
     anchorMessageId: null,
-    notificationLevel: "default" as const,
+    notificationLevel: USE_SERVER_DEFAULT,
     onSetNotificationLevel: vi.fn(),
     composerMembers: [],
     composerMentionCandidates: undefined,
@@ -403,6 +404,7 @@ function testMember(id: string, name: string) {
     name,
     discriminator: "0001",
     avatar: name[0]!,
+    avatarVersion: 0,
     status: "online" as const,
     sub: "",
     role: "member" as const,

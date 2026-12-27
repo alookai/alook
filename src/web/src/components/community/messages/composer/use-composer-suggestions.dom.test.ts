@@ -249,8 +249,12 @@ describe("useComposerSuggestions", () => {
     expect(exitSuggestion).not.toHaveBeenCalled()
 
     // Inactive suggestion plugin keys must not dispatch no-op exitSuggestion transactions.
-    const mentionKey = current.mentionExtension.options.suggestion.pluginKey as { getState: ReturnType<typeof vi.fn> }
-    const channelKey = current.channelRefExtension.options.suggestion.pluginKey as { getState: ReturnType<typeof vi.fn> }
+    const mentionKey = current.mentionExtension.options.suggestion.pluginKey as unknown as {
+      getState: ReturnType<typeof vi.fn>
+    }
+    const channelKey = current.channelRefExtension.options.suggestion.pluginKey as unknown as {
+      getState: ReturnType<typeof vi.fn>
+    }
     mentionKey.getState.mockReturnValue({ active: false })
     channelKey.getState.mockReturnValue({ active: false })
     act(() => {

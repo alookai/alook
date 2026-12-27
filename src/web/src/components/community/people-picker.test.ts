@@ -10,7 +10,6 @@ import {
 function state(overrides: Partial<Parameters<typeof resolvePeoplePickerViewState>[0]> = {}) {
   return resolvePeoplePickerViewState({
     resolved: false,
-    loading: true,
     error: false,
     sourceCount: 0,
     visibleCount: 0,
@@ -22,25 +21,23 @@ function state(overrides: Partial<Parameters<typeof resolvePeoplePickerViewState
 describe("resolvePeoplePickerViewState", () => {
   it("never treats an unresolved fallback array as empty", () => {
     expect(state()).toBe("loading")
-    expect(state({ loading: false })).toBe("loading")
+    expect(state({ resolved: false, error: false })).toBe("loading")
   })
 
   it("shows a first-load error before empty", () => {
-    expect(state({ loading: false, error: true })).toBe("error")
+    expect(state({ error: true })).toBe("error")
   })
 
   it("distinguishes resolved empty, local search-empty, and ready rows", () => {
-    expect(state({ resolved: true, loading: false })).toBe("empty")
+    expect(state({ resolved: true })).toBe("empty")
     expect(state({
       resolved: true,
-      loading: false,
       sourceCount: 2,
       visibleCount: 0,
       query: "nobody",
     })).toBe("search-empty")
     expect(state({
       resolved: true,
-      loading: false,
       sourceCount: 2,
       visibleCount: 2,
     })).toBe("ready")
@@ -49,7 +46,6 @@ describe("resolvePeoplePickerViewState", () => {
   it("keeps cached content usable during background fetching or error", () => {
     expect(state({
       resolved: true,
-      loading: true,
       error: true,
       sourceCount: 1,
       visibleCount: 1,

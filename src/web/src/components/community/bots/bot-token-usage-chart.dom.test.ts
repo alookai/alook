@@ -198,7 +198,20 @@ describe("BotTokenUsagePanel", () => {
   })
 
   it("renders a calm empty state when no bot supports token usage", () => {
-    const unsupported = { id: "b3", name: "Cursor", image: null, usage: { capability: "unsupported" as const, days: [] } } as BotSummary
+    const unsupported: BotSummary = {
+      id: "b3",
+      name: "Cursor",
+      description: "",
+      image: null,
+      avatarVersion: 0,
+      machineId: "m1",
+      runtime: "cursor",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+      lastRefreshContextAt: null,
+      usage: { capability: "unsupported", days: [] },
+    }
     const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
       groups: [{ machineId: "m1", machine: null, bots: [unsupported] }],
       machineName: () => "MacBook",

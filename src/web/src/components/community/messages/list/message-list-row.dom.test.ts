@@ -19,7 +19,7 @@ async function withTailwindStyles(container: HTMLElement, check: () => void) {
   })
   const style = document.createElement("style")
   style.textContent = optimize(css.build(Array.from(container.querySelectorAll("[class]")).flatMap((element) => Array.from(element.classList))), { minify: true }).code
-  document.head.append(style)
+  document.head.appendChild(style)
   try {
     check()
   } finally {
@@ -58,6 +58,7 @@ const props = {
   messages: [],
   variant: "channel" as const,
   initialScrollReady: true,
+  hoverCapable: true,
   viewerUserId: "viewer_1",
   pinnedIds: new Set(["m1"]),
   ...callbacks,
@@ -95,8 +96,12 @@ describe("renderMessageListRow", () => {
     const items = flattenMessageItems(Array.from({ length: 3 }, (_, i) => ({
       id: `m${i}`, type: "chat" as const, authorId: "same", createdAt: new Date(0).toISOString(),
     })), undefined)
-    const view = render(React.createElement(React.Fragment, null, items.map((item, index) =>
-      React.createElement(React.Fragment, { key: item.key }, renderMessageListRow(item, props, { ...controller, items }, index)),
+    const view = render(React.createElement(React.Fragment, null, items.map((item) =>
+      React.createElement(
+        React.Fragment,
+        { key: item.key },
+        renderMessageListRow(item, props, { ...controller, items }),
+      ),
     )))
     const rows = Array.from(view.container.querySelectorAll<HTMLElement>("[data-msg-id]")).map(row => row.parentElement!)
     expect(rows.map(row => getComputedStyle(row).paddingBlock))
@@ -111,11 +116,15 @@ describe("renderMessageListRow", () => {
     const items: FlatItem[] = [
       { kind: "leading", key: "leading" },
       { kind: "divider", key: "new:m1", messageId: "m1", dateLabel: "Today", newDivider: true },
-      { kind: "message", key: "m1", m: { id: "m1", type: "chat" } },
+      { kind: "message", key: "m1", m: { id: "m1", type: "chat", grouped: false } },
       { kind: "trailing", key: "trailing" },
     ]
-    const view = render(React.createElement(React.Fragment, null, items.map((item, index) =>
-      React.createElement(React.Fragment, { key: item.key }, renderMessageListRow(item, { ...props, hasMore: true, hasMoreNewer: true }, { ...controller, items }, index)),
+    const view = render(React.createElement(React.Fragment, null, items.map((item) =>
+      React.createElement(
+        React.Fragment,
+        { key: item.key },
+        renderMessageListRow(item, { ...props, hasMore: true, hasMoreNewer: true }, { ...controller, items }),
+      ),
     )))
     const body = view.container.querySelector('[data-msg-id="m1"]')!
     expect(view.container.querySelector("[data-new-divider]")).toHaveTextContent("Today")
@@ -141,7 +150,6 @@ describe("renderMessageListRow", () => {
       { kind: "message", key: "m1", m: message } as FlatItem,
       props,
       controller,
-      0,
     ))
     expect(renderer.container.querySelector('[data-msg-id="m1"]'))
       .toHaveAttribute("data-testid", "community-message-m1")
@@ -177,7 +185,6 @@ describe("renderMessageListRow", () => {
       { kind: "message", key: "m1", m: { ...message, authorId: "peer_1" } } as FlatItem,
       props,
       controller,
-      0,
     ))
     expect(mockedMessageRow.mock.calls.at(-1)?.[0].onImageLoad).toBeUndefined()
   })
@@ -187,7 +194,7 @@ describe("renderMessageListRow", () => {
       { kind: "divider", key: "new:m1", messageId: "m1", dateLabel, newDivider: true },
       { kind: "message", key: "m1", m: { id: "m1", type: "chat", grouped: false } },
     ]
-    const view = render(renderMessageListRow(items[0], props, { ...controller, items }, 0))
+    const view = render(renderMessageListRow(items[0], props, { ...controller, items }))
     const divider = view.container.querySelector("[data-new-divider]")!
     const pill = view.getByText("New")
     await withTailwindStyles(view.container, () => {
@@ -230,8 +237,12 @@ describe("renderMessageListRow", () => {
       { kind: "divider", key: "divider", messageId: "m1", dateLabel, newDivider },
       { kind: "message", key: "m1", m: { id: "m1", type, grouped } },
     ]
-    const view = render(React.createElement(React.Fragment, null, items.map((item, index) =>
-      React.createElement(React.Fragment, { key: item.key }, renderMessageListRow(item, props, { ...controller, items }, index)),
+    const view = render(React.createElement(React.Fragment, null, items.map((item) =>
+      React.createElement(
+        React.Fragment,
+        { key: item.key },
+        renderMessageListRow(item, props, { ...controller, items }),
+      ),
     )))
     await withTailwindStyles(view.container, () => {
       const divider = view.container.querySelector('[data-message-divider-for="m1"] > div')!
@@ -250,8 +261,12 @@ describe("renderMessageListRow", () => {
       ...(next === "message" ? [] : [{ kind: "divider" as const, key: "divider", messageId: "m1", dateLabel: next === "NEW" ? undefined : "Today", newDivider: next !== "date" }]),
       { kind: "message", key: "m1", m: { id: "m1", type: "chat", grouped: false } },
     ]
-    const view = render(React.createElement(React.Fragment, null, items.map((item, index) =>
-      React.createElement(React.Fragment, { key: item.key }, renderMessageListRow(item, { ...props, hasMore: true }, { ...controller, items }, index)),
+    const view = render(React.createElement(React.Fragment, null, items.map((item) =>
+      React.createElement(
+        React.Fragment,
+        { key: item.key },
+        renderMessageListRow(item, { ...props, hasMore: true }, { ...controller, items }),
+      ),
     )))
     await withTailwindStyles(view.container, () => {
       const leading = view.container.querySelector('[data-message-row-key="leading"] > div')!
@@ -263,11 +278,19 @@ describe("renderMessageListRow", () => {
   })
 
   it("renders # in the default thread hero and / in ordinary channels", () => {
-    const channelHero = render(renderMessageListRow({ kind: "leading", key: "leading" }, { ...props, historyStartKnown: true }, controller, 0))
+    const channelHero = render(renderMessageListRow(
+      { kind: "leading", key: "leading" },
+      { ...props, historyStartKnown: true },
+      controller,
+    ))
     expect(channelHero.container.querySelector(".lucide-hash")).toBeNull()
     channelHero.unmount()
 
-    const threadHero = render(renderMessageListRow({ kind: "leading", key: "leading" }, { ...props, kind: "thread", historyStartKnown: true }, controller, 0))
+    const threadHero = render(renderMessageListRow(
+      { kind: "leading", key: "leading" },
+      { ...props, kind: "thread", historyStartKnown: true },
+      controller,
+    ))
     expect(threadHero.container.querySelector(".lucide-hash")).not.toBeNull()
     threadHero.unmount()
   })
@@ -287,7 +310,6 @@ describe("renderMessageListRow", () => {
       },
       props,
       { ...controller, toggleBotErrorGroup },
-      0,
     ))
     const button = view.getByTestId("community-bot-error-fold")
     expect(button).toHaveTextContent("3 earlier errors")

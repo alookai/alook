@@ -1,10 +1,16 @@
+import { createRequire } from "node:module"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { JSDOM } from "jsdom"
 import { within } from "@testing-library/react/pure"
 import { afterEach, describe, expect, it } from "vitest"
 import { serializeBeamSeed } from "@/lib/avatar/seed-url"
 import { ProfileAvatar, type ProfileAvatarProps } from "./profile-avatar"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string, options?: { url?: string }) => {
+    window: { document: Document; close(): void }
+  }
+}
 
 const closeDocuments = new Set<() => void>()
 

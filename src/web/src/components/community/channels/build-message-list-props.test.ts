@@ -10,6 +10,7 @@ const sampleMessage: RenderMsg = {
   authorName: "Alice",
   content: "hello",
   createdAt: "2026-11-29T00:00:00.000Z",
+  grouped: false,
 }
 
 function makeFeed() {
@@ -21,7 +22,10 @@ function makeFeed() {
     retryingInitialLoad: false,
     retryInitialLoad: vi.fn(),
     newDividerBefore: "msg-1",
-    newBoundary: { afterSeq: 0, target: { id: "msg-1", seq: 1 } },
+    newBoundary: {
+      afterSeq: 0,
+      target: { id: "msg-1", channelId: "ch-1", seq: 1, authorId: "user-1" },
+    },
     retiredNewTargetId: undefined,
     setScrollRootEl: vi.fn(),
     initialDisplayReady: true,

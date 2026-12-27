@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   setLastMeLocation: vi.fn(),
   clearLastMeLocation: vi.fn(),
   commitLastCommunityRoute: vi.fn(),
-  consumeColdEntryFailure: vi.fn(() => false),
+  consumeColdEntryFailure: vi.fn<(...args: unknown[]) => boolean>(() => false),
   pending: [] as Array<{
     id: string
     userId: string

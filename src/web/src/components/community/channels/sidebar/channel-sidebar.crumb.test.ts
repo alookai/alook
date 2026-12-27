@@ -22,7 +22,6 @@ const render = () =>
     createElement(ChannelSidebar, {
       tree: emptyTree,
       serverName: "Alpha",
-      serverIcon: null,
       serverId: "srv_1",
       activeChannel: "",
       setActiveChannel: vi.fn(),

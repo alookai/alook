@@ -1,9 +1,15 @@
-import { JSDOM } from "jsdom"
+import { createRequire } from "node:module"
 import { createElement } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Friend } from "@/lib/community/models/people"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string, options?: { url?: string }) => {
+    window: { document: Document; close(): void }
+  }
+}
 
 const mocks = vi.hoisted(() => ({
   toastSpy: vi.fn(),
@@ -92,6 +98,7 @@ const friend: Friend = {
   name: "Alice",
   discriminator: "0001",
   avatar: "A",
+  avatarVersion: 0,
   status: "online",
   sub: "@Alice#0001",
 }
@@ -262,7 +269,7 @@ describe("invite funnel completion boundaries", () => {
     {
       accepted: true,
       nonce: "nonce",
-      committed: Promise.resolve({ ok: false, error: new Error("commit failed") }),
+      committed: Promise.resolve({ ok: false as const, error: new Error("commit failed") }),
     } as const,
   ])("does not report sent for rejected or failed receipts", async (receipt) => {
     await expect(awaitCommittedInvite(receipt)).rejects.toThrow()

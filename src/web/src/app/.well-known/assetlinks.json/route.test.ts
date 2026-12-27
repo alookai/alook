@@ -10,7 +10,7 @@ describe("GET /.well-known/assetlinks.json", () => {
 
   it("returns valid asset links structure", async () => {
     const response = await GET();
-    const body = await response.json();
+    const body = (await response.json()) as unknown[];
     expect(body).toBeInstanceOf(Array);
     expect(body).toHaveLength(1);
     expect(body[0]).toEqual({

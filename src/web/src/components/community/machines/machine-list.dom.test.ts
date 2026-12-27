@@ -243,7 +243,7 @@ function renderOwnedMachineList(owner: Awaited<ReturnType<typeof createCommunity
 }
 
 async function confirmMachineUpdate(view: ReturnType<typeof render>) {
-  fireEvent.click(await view.findByRole("button", { name: "Update", exact: true }))
+  fireEvent.click(await view.findByRole("button", { name: "Update" }))
   fireEvent.click(view.getByTestId(tid.machineUpdateConfirm))
 }
 
@@ -253,7 +253,7 @@ function confirmMachineStop(view: ReturnType<typeof render>) {
 }
 
 function confirmMachineRefresh(view: ReturnType<typeof render>) {
-  fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
+  fireEvent.click(view.getByRole("button", { name: "Refresh" }))
   fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
 }
 
@@ -281,7 +281,7 @@ describe("SSR mobile Back footprint", () => {
     const container = document.createElement("div")
     container.innerHTML = renderToString(node)
     document.body.appendChild(container)
-    let view: ReturnType<typeof renderNative> | undefined
+    let view: { unmount(): void } | undefined
     try {
       const header = container.querySelector("header")
       expect(header).not.toBeNull()
@@ -372,7 +372,7 @@ describe("machine daemon update UI", () => {
   it("cancels Refresh without sending a command", () => {
     mocks.machines.current = [machine()]
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
+    fireEvent.click(view.getByRole("button", { name: "Refresh" }))
     fireEvent.click(view.getByRole("button", { name: "Cancel refresh" }))
     expect(view.queryByRole("button", { name: "Confirm refresh" })).toBeNull()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
@@ -384,16 +384,16 @@ describe("machine daemon update UI", () => {
     mocks.apiFetch.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const view = render(React.createElement(MachineList))
     confirmMachineRefresh(view)
-    fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
+    fireEvent.click(view.getByRole("button", { name: "Refresh" }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/refresh", expect.objectContaining({ method: "POST" }))
     expect(mocks.apiFetch.mock.calls[0][1].body).toBeUndefined()
-    expect(view.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled()
+    expect(view.getByRole("button", { name: "Refresh" })).toBeDisabled()
     expect(view.getByRole("button", { name: "Stop" })).toBeDisabled()
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     await act(async () => { finish({ dispatched: true }) })
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Restart requested"))
-    expect(view.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled()
+    expect(view.getByRole("button", { name: "Refresh" })).toBeEnabled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
   })
 
@@ -564,7 +564,12 @@ describe("machine daemon update UI", () => {
   })
 
   it("turns a loading Back request into an inert skeleton slot", () => {
-    const renderer = render(React.createElement(MachineListSkeleton, { onBack: vi.fn() }))
+    const renderer = render(
+      React.createElement<NonNullable<Parameters<typeof MachineListSkeleton>[0]>>(
+        MachineListSkeleton,
+        { onBack: vi.fn() },
+      ),
+    )
 
     expect(renderer.container.querySelectorAll('[data-slot="loading-back-placeholder"]'))
       .toHaveLength(1)

@@ -389,11 +389,11 @@ describe("CreateBotSheet — auto-select defaults", () => {
   })
 
   it("creates AGY with exact native model/effort and keeps Default null", async () => {
-    const reasoning: RuntimeReasoningCatalog = {
-      updateMode: "live_next_turn",
+    const reasoning = {
+      updateMode: "live_next_turn" as const,
       defaultModelId: "gemini-3.1-pro-high",
       models: [{ id: "gemini-3.1-pro-high", displayName: "Gemini 3.1 Pro (High)",
-        supportedReasoningEfforts: [{ value: "high" }, { value: "low" }] }],
+        supportedReasoningEfforts: [{ value: "high" as const }, { value: "low" as const }] }],
     }
     useMachinesMock.mockReturnValue({ machines: [machine({
       id: "mac", daemonVersion: "0.1.43",

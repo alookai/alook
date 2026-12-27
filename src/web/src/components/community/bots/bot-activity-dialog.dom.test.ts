@@ -2,6 +2,7 @@ import staticContractInput0 from "./bot-activity-dialog.tsx?raw"
 import { resolve } from "node:path"
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { BotSummary } from "@/hooks/community/use-bots"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 
 const {
@@ -81,14 +82,17 @@ vi.mock("./bot-activity-row", () => ({
 
 import { BotActivityModal, filterBotActivityEvents } from "./bot-activity-dialog"
 
-const bot = {
+const bot: BotSummary = {
   id: "bot-1",
   name: "Build Bot",
   description: "",
   image: null,
+  avatarVersion: 0,
   machineId: "machine-1",
   runtime: "codex",
   modelName: null,
+  reasoningEffort: null,
+  runtimeConfigRevision: 0,
   lastRefreshContextAt: null,
 }
 
@@ -303,7 +307,10 @@ describe("BotActivityModal CommunitySheet contract", () => {
       seed: "bot-1",
       size: 32,
     })
-    const description = sheet.description as React.ReactElement<{ className: string; children: React.ReactElement[] }>
+    const description = sheet.description as React.ReactElement<{
+      className: string
+      children: React.ReactElement<{ children?: React.ReactNode }>[]
+    }>
     expect(description.props.className).toBe("flex items-center gap-1.5")
     expect(description.props.children[1].props.children).toBe("Live")
 
@@ -334,7 +341,7 @@ describe("BotActivityModal CommunitySheet contract", () => {
       size: 32,
     })
     const description = sheet.description as React.ReactElement<{
-      children: React.ReactElement[]
+      children: React.ReactElement<{ children?: React.ReactNode }>[]
     }>
     expect(description.props.children[1].props.children).toBe("Live")
     expect(profileHook).toHaveBeenLastCalledWith("bot-1")

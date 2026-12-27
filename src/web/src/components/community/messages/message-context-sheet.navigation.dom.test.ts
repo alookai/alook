@@ -215,10 +215,10 @@ describe("MessageContextSheet thread navigation", () => {
     mocks.createThreadAsync.mockReset()
     mocks.pin = undefined
     mocks.reply = undefined
-    mocks.canonicalMessages.mockReturnValue(new Map([["message_1", {
+    mocks.canonicalMessages.mockReturnValue(new Map([["message_1", messageResourceFixture({
       id: "message_1", seq: 1, type: "chat", authorId: "author_1", authorName: "Author", content: "Message",
       createdAt: "2026-08-20T00:00:00.000Z", thread: { id: "child_1", name: "Child", messageCount: 1 },
-    }]]))
+    })]]))
     mocks.toggleReaction = undefined
     mocks.addReaction = undefined
     mocks.noData = false
@@ -241,10 +241,14 @@ describe("MessageContextSheet thread navigation", () => {
   })
 
   it("carries the source author ID and complete visible body into a sheet reply", () => {
-    mocks.canonicalMessages.mockReturnValue(new Map([["message_1", {
-      id: "message_1", type: "chat", authorId: "author_1", authorName: "Author",
-      content: "@Author#1234 body", replyTo: { id: "prior", authorName: "Author", text: "old" },
-    }]]))
+    mocks.canonicalMessages.mockReturnValue(new Map([["message_1", messageResourceFixture({
+      id: "message_1",
+      type: "chat",
+      authorId: "author_1",
+      authorName: "Author",
+      content: "@Author#1234 body",
+      replyTo: { id: "prior", authorId: "author_1", authorName: "Author" },
+    })]]))
     const onReply = vi.fn()
     render(React.createElement(MessageContextSheet, {
       open: true, onOpenChange: mocks.close, channelId: "parent_1", targetSeq: 1, onReply,

@@ -184,7 +184,7 @@ describe("useShellRailController", () => {
     expect(hook.current.railProps.servers.map((server) => [server.id, server.active]))
       .toEqual([["s1", false], ["s2", true]])
 
-    await act(async () => hook.current.railProps.onOpenSettings("s2"))
+    await act(async () => hook.current.railProps.onOpenSettings!("s2"))
     expect(openSettings).not.toHaveBeenCalled()
     expect(hook.pushed).toEqual(["/c/channels/s2?settings=1"])
   })
@@ -201,7 +201,7 @@ describe("useShellRailController", () => {
     expect(hook.current.railProps.activeServerId).toBeUndefined()
     expect(hook.current.railProps.servers.every((server) => !server.active)).toBe(true)
 
-    await act(async () => hook.current.railProps.onOpenSettings("s1"))
+    await act(async () => hook.current.railProps.onOpenSettings!("s1"))
     expect(openSettings).toHaveBeenCalledTimes(1)
     expect(hook.pushed).toEqual([])
   })
@@ -222,8 +222,8 @@ describe("useShellRailController", () => {
     hook.navigation.publishedHref = "/c/channels/s1/c1?keep=1#message_1"
     await hook.rerender()
     await act(async () => {
-      hook.current.railProps.onOpenSettings("s1")
-      hook.current.railProps.onOpenInvitePopover("s1")
+      hook.current.railProps.onOpenSettings!("s1")
+      hook.current.railProps.onOpenInvitePopover!("s1")
     })
     expect(hook.pushed).toEqual([
       "/c/channels/s1/c1?keep=1&settings=1#message_1",
@@ -239,17 +239,17 @@ describe("useShellRailController", () => {
       onOpenActiveServerInvite: openInvite,
     })
     await act(async () => {
-      hook.current.railProps.onOpenSettings("s1")
+      hook.current.railProps.onOpenSettings!("s1")
     })
     expect(openSettings).toHaveBeenCalledTimes(1)
     expect(hook.pushed).toEqual([])
     await act(async () => {
-      hook.current.railProps.onOpenInvitePopover("s1")
+      hook.current.railProps.onOpenInvitePopover!("s1")
     })
     expect(openInvite).toHaveBeenCalledTimes(1)
     expect(hook.pushed).toEqual([])
-    await act(async () => hook.current.railProps.onOpenSettings("s2"))
-    await act(async () => hook.current.railProps.onOpenInvitePopover("s2"))
+    await act(async () => hook.current.railProps.onOpenSettings!("s2"))
+    await act(async () => hook.current.railProps.onOpenInvitePopover!("s2"))
     expect(hook.pushed).toEqual([
       "/c/channels/s2?settings=1",
       "/c/channels/s2?invite=1",
@@ -257,8 +257,8 @@ describe("useShellRailController", () => {
 
     hook.pushed.length = 0
     await act(async () => {
-      hook.current.railProps.onOpenSettings(undefined)
-      hook.current.railProps.onOpenInvitePopover(undefined)
+      hook.current.railProps.onOpenSettings!(undefined)
+      hook.current.railProps.onOpenInvitePopover!(undefined)
     })
     expect(hook.pushed).toEqual([])
   })
@@ -389,7 +389,7 @@ describe("useShellRailController", () => {
     mocks.toast.mockImplementation(() => { order.push("toast") })
     const hook = await renderController()
     hook.navigation.push = (href: string) => { order.push(`push:${href}`) }
-    await act(async () => hook.current.railProps.onCreateServer("New"))
+    await act(async () => hook.current.railProps.onCreateServer!("New"))
     expect(order).toEqual(["create", "toast", "push:/c/channels/new"])
 
     order.length = 0
@@ -399,7 +399,7 @@ describe("useShellRailController", () => {
       options.onSuccess()
     })
     hook.navigation.replace = (href: string) => { order.push(`replace:${href}`) }
-    await act(async () => hook.current.railProps.onLeaveServer("s1"))
+    await act(async () => hook.current.railProps.onLeaveServer!("s1"))
     expect(order).toEqual(["mark", "mutate", "toast", "replace:/c/me"])
   })
 
@@ -415,7 +415,7 @@ describe("useShellRailController", () => {
     const hook = await renderController()
     hook.navigation.push = (href: string) => { order.push(`push:${href}`) }
 
-    await act(async () => hook.current.railProps.onCreateServer("New", file))
+    await act(async () => hook.current.railProps.onCreateServer!("New", file))
     expect(order).toEqual(["create", "toast", "upload", "push:/c/channels/new"])
     expect(mocks.uploadIcon).toHaveBeenCalledWith(
       { serverId: "new", file },
@@ -431,10 +431,10 @@ describe("useShellRailController", () => {
 
     const createError = new Error("create")
     mocks.createServer.mockRejectedValueOnce(createError)
-    await act(async () => hook.current.railProps.onCreateServer("Broken"))
+    await act(async () => hook.current.railProps.onCreateServer!("Broken"))
     expect(mocks.toastApiError).toHaveBeenCalledWith(createError, "Failed to create server", expect.any(Function))
 
-    await act(async () => hook.current.railProps.onLeaveServer("s2"))
+    await act(async () => hook.current.railProps.onLeaveServer!("s2"))
     const leaveError = new Error("leave")
     mocks.leaveServer.mock.calls.at(-1)![1].onError(leaveError)
     expect(mocks.consumeVoluntaryLeave).toHaveBeenCalledExactlyOnceWith(hook.queryClient, "s2")

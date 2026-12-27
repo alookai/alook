@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": true,
+    "noEmit": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/web-tests-lib.tsbuildinfo"
+  },
+  "include": [
+    "next-env.d.ts",
+    "src/**/*.d.ts",
+    "src/test/react-dom-setup.ts",
+    "src/lib/**/*.test.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "out/**",
+    "blog/**",
+    "auth/**",
+    ".next/**"
+  ]
+}

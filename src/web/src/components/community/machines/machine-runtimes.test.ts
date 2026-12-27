@@ -19,7 +19,9 @@ function renderChip(chipElement: any): any {
 describe("MachineRuntimes", () => {
   it("shows only the two explicit Codex sources in a mixed machine report", () => {
     const chips = collectChips(MachineRuntimes({ runtimes: [
-      { id: "codex" }, { id: "codex-app" }, { id: "codex-cli" },
+      { id: "codex", status: "healthy" },
+      { id: "codex-app", status: "healthy" },
+      { id: "codex-cli", status: "healthy" },
     ] }));
     expect(chips.map((chip) => chip.key)).toEqual([".$codex-app", ".$codex-cli"]);
     const runtimeIds = chips.map((chip) => {
@@ -40,8 +42,8 @@ describe("MachineRuntimes", () => {
   it("renders one chip per runtime", () => {
     const tree = MachineRuntimes({
       runtimes: [
-        { id: "claude", version: "1.0.0" },
-        { id: "codex-cli" },
+        { id: "claude", status: "healthy", version: "1.0.0" },
+        { id: "codex-cli", status: "healthy" },
       ],
     })
     const chips = collectChips(tree)
@@ -56,7 +58,7 @@ describe("MachineRuntimes", () => {
       machineId: "m1",
       machineOnline: true,
       latestVersions: { claude: "2.0.1" },
-      runtimes: [{ id: "claude", version: "2.0.0-canary-20260101-abcdef" }],
+      runtimes: [{ id: "claude", status: "healthy", version: "2.0.0-canary-20260101-abcdef" }],
     })
     const chips = collectChips(tree)
     const rendered = renderChip(chips[0])
@@ -67,16 +69,17 @@ describe("MachineRuntimes", () => {
     expect(rendered.props.latestVersion).toBe("2.0.1")
     expect(rendered.props.runtime).toEqual({
       id: "claude",
+      status: "healthy",
       version: "2.0.0-canary-20260101-abcdef",
     })
   })
 
   it("passes unknown healthy runtime ids through to HealthyRuntimePopoverChip", () => {
-    const tree = MachineRuntimes({ runtimes: [{ id: "future-cli" }] })
+    const tree = MachineRuntimes({ runtimes: [{ id: "future-cli", status: "healthy" }] })
     const chips = collectChips(tree)
     const rendered = renderChip(chips[0])
     expect(rendered.type).toBe(HealthyRuntimePopoverChip)
-    expect(rendered.props.runtime).toEqual({ id: "future-cli" })
+    expect(rendered.props.runtime).toEqual({ id: "future-cli", status: "healthy" })
   })
 
   it("unhealthy runtimes render dimmed as an interactive Popover chip with fix guidance", () => {
@@ -101,9 +104,9 @@ describe("MachineRuntimes", () => {
     const tree = MachineRuntimes({
       runtimes: [
         { id: "codex-cli", status: "unhealthy" as const },
-        { id: "claude" },
+        { id: "claude", status: "healthy" as const },
         { id: "pi", status: "unhealthy" as const },
-        { id: "cursor" },
+        { id: "cursor", status: "healthy" as const },
       ],
     })
     const children = collectChips(tree)

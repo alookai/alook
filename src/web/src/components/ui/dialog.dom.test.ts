@@ -1,6 +1,4 @@
-import {
-  createElement,
-} from "react"
+import { createElement, type ComponentProps } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 
@@ -50,10 +48,18 @@ describe("DialogContent", () => {
     for (const name of handlerNames) {
       const handler = vi.fn()
       const parentHandler = vi.fn()
+      const popupProps = {
+        [name]: handler,
+        "data-testid": "dialog-popup",
+      } as ComponentProps<typeof DialogContent>
       const rendered = render(createElement(
         "div",
         { [name]: parentHandler },
-        createElement(Dialog, { defaultOpen: true }, createElement(DialogContent, { [name]: handler, "data-testid": "dialog-popup" }, createElement(DialogTitle, null, "Dialog body"))),
+        createElement(
+          Dialog,
+          { defaultOpen: true },
+          createElement(DialogContent, popupProps, createElement(DialogTitle, null, "Dialog body")),
+        ),
       ))
 
       fire[name](rendered.getByTestId("dialog-popup"))

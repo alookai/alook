@@ -39,7 +39,7 @@
     "seed:stress": "tsx scripts/seed-stress.ts",
     "perf:ui": "node ../../scripts/ui-perf-check/run.mjs",
     "perf:ui:ci": "tsx scripts/run-ui-perf-ci.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tests-ui.json && tsc --noEmit -p tsconfig.tests-lib.json && tsc --noEmit -p tsconfig.tests-core.json",
     "test:blog": "vitest run --config blog/vitest.workspace.config.mts",
     "test:auth": "vitest run --config auth/vitest.config.mts",
     "typecheck:blog": "tsc --noEmit -p blog/tsconfig.json",

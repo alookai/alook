@@ -14,10 +14,12 @@ describe("UserBar", () => {
     const running = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "desktop",
       user: { id: "u1", name: "User", avatar: "U", runningBotCount: 2 },
+      hasUnread: false,
     }))
     const idle = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "desktop",
       user: { id: "u1", name: "User", avatar: "U", runningBotCount: 0 },
+      hasUnread: false,
     }))
 
     expect(running).toContain(`data-testid="${tid.userBarRunningBotsRing}"`)
@@ -60,6 +62,7 @@ describe("UserBar", () => {
         name: "A display name that is intentionally much longer than the available sidebar width",
         avatar: "A",
       },
+      hasUnread: false,
     }))
 
     expect(html).toContain(`data-testid="${tid.userBar}"`)
@@ -84,6 +87,7 @@ describe("UserBar", () => {
     const html = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "mobile",
       user: { id: "u1", name: "User", avatar: "U" },
+      hasUnread: false,
     }))
     const settingsClass = html.match(
       /<button(?=[^>]*aria-label="User settings")[^>]*class="([^"]*)"[^>]*>/,
@@ -176,6 +180,7 @@ describe("UserBar", () => {
     const openHtml = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "mobile",
       user: { id: "u1", name: "User", avatar: "U" },
+      hasUnread: false,
       inboxOpen: true,
     }))
     expect(openHtml).toContain(
@@ -185,6 +190,7 @@ describe("UserBar", () => {
     const closedHtml = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "mobile",
       user: { id: "u1", name: "User", avatar: "U" },
+      hasUnread: false,
       inboxOpen: false,
     }))
     expect(closedHtml).toContain(
@@ -194,6 +200,7 @@ describe("UserBar", () => {
     const profileHtml = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "mobile",
       user: { id: "u1", name: "User", avatar: "U" },
+      hasUnread: false,
       extension: {
         active: "profile",
         inbox: null,

@@ -189,7 +189,7 @@ describe("ProfileCard contextual metadata", () => {
     expect(onMessage).toHaveBeenCalledExactlyOnceWith("peer", "hello")
     if (bp === "mobile") expect(onClose).toHaveBeenCalledOnce()
     else expect(onClose).not.toHaveBeenCalled()
-    expect(view.getByRole<HTMLInputElement>("textbox").value).toBe("")
+    expect((view.getByRole("textbox") as HTMLInputElement).value).toBe("")
   })
 
   it.each(["desktop", "mobile"] as const)("opens DM directly with an empty draft and closes the card on %s", (bp) => {

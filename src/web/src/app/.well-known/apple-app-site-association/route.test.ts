@@ -10,7 +10,9 @@ describe("GET /.well-known/apple-app-site-association", () => {
 
   it("returns valid applinks structure", async () => {
     const response = await GET();
-    const body = await response.json();
+    const body = (await response.json()) as {
+      applinks: { apps: unknown[]; details: Array<{ appIDs: string[]; paths: string[] }> };
+    };
     expect(body).toHaveProperty("applinks");
     expect(body.applinks).toHaveProperty("apps", []);
     expect(body.applinks).toHaveProperty("details");

@@ -49,9 +49,14 @@ describe("remote image state adapters", () => {
     await act(async () => { await Promise.resolve() })
   }
 
+  const Activity = React.Activity as React.ComponentType<{
+    mode: "visible" | "hidden"
+    children?: React.ReactNode
+  }>
+
   it.each([false, true])("preserves a ready identity image through Activity (StrictMode: %s)", async (strict) => {
     const tree = (mode: "visible" | "hidden") => {
-      const activity = React.createElement(React.Activity, { mode }, identityElement("/activity-ready.png"))
+      const activity = React.createElement(Activity, { mode }, identityElement("/activity-ready.png"))
       return strict ? React.createElement(React.StrictMode, null, activity) : activity
     }
     const rendered = render(tree("visible"))
@@ -69,7 +74,7 @@ describe("remote image state adapters", () => {
 
   it.each([false, true])("settles an image that finishes loading while Activity is hidden (StrictMode: %s)", async (strict) => {
     const tree = (mode: "visible" | "hidden") => {
-      const activity = React.createElement(React.Activity, { mode }, identityElement("/activity-pending.png"))
+      const activity = React.createElement(Activity, { mode }, identityElement("/activity-pending.png"))
       return strict ? React.createElement(React.StrictMode, null, activity) : activity
     }
     const rendered = render(tree("visible"))
@@ -90,7 +95,8 @@ describe("remote image state adapters", () => {
   })
 
   it("keeps a retired decode from failing the ready image after Activity resumes", async () => {
-    const tree = (mode: "visible" | "hidden") => React.createElement(React.Activity, { mode }, identityElement("/activity-decode.png"))
+    const tree = (mode: "visible" | "hidden") =>
+      React.createElement(Activity, { mode }, identityElement("/activity-decode.png"))
     const rendered = render(tree("visible"))
     const image = sourceImage(rendered.container, "/activity-decode.png")
     let reject!: (reason: Error) => void
@@ -107,7 +113,8 @@ describe("remote image state adapters", () => {
   })
 
   it("updates the source while hidden and retires a changed identity", async () => {
-    const tree = (mode: "visible" | "hidden", src: string, peer = "peer-a") => React.createElement(React.Activity, { mode }, identityElement(src, peer))
+    const tree = (mode: "visible" | "hidden", src: string, peer = "peer-a") =>
+      React.createElement(Activity, { mode }, identityElement(src, peer))
     const rendered = render(tree("visible", "/peer?v=1"))
     const image = sourceImage(rendered.container, "/peer?v=1")
     await makeReady(image)
@@ -129,7 +136,8 @@ describe("remote image state adapters", () => {
   })
 
   it("recovers a failed image after online occurs while Activity is hidden", async () => {
-    const tree = (mode: "visible" | "hidden") => React.createElement(React.Activity, { mode }, identityElement("/activity-error?v=1"))
+    const tree = (mode: "visible" | "hidden") =>
+      React.createElement(Activity, { mode }, identityElement("/activity-error?v=1"))
     const rendered = render(tree("visible"))
     const image = sourceImage(rendered.container, "/activity-error?v=1")
     fireEvent.error(image)

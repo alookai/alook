@@ -19,16 +19,16 @@ describe("Composer send contract", () => {
     } satisfies ComposerProps
     expect(accepted.sendContract).toBe("accepted")
 
-    // @ts-expect-error accepted sends must clear/transfer and therefore cannot use the deferred forum mode
-    const invalid: ComposerProps = {
-      channel: "forum",
-      context: "channel",
-      members: [],
-      sendContract: "accepted",
-      mode: "forumPostBody",
-      onAcceptSend: () => true,
-    }
-    expect(invalid.mode).toBe("forumPostBody")
+    type AcceptedProps = Extract<ComposerProps, { sendContract: "accepted" }>
+    type DeferredProps = Extract<ComposerProps, { sendContract: "deferred" }>
+    type AcceptedAllowsForumMode =
+      "forumThreadBody" extends NonNullable<AcceptedProps["mode"]> ? true : false
+    type DeferredAllowsForumMode =
+      "forumThreadBody" extends NonNullable<DeferredProps["mode"]> ? true : false
+    const acceptedRejectsForumMode: AcceptedAllowsForumMode = false
+    const deferredAllowsForumMode: DeferredAllowsForumMode = true
+    expect(acceptedRejectsForumMode).toBe(false)
+    expect(deferredAllowsForumMode).toBe(true)
   })
 })
 

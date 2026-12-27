@@ -8,7 +8,17 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ingestMessages } from "@/lib/community-db/sync"
 let fixtureOwner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
-const rtlRender: typeof renderDom = (node, options) => renderDom(node, { ...options, wrapper: ({ children }) => React.createElement(CommunityTestProvider, { client: fixtureOwner.client, registry: fixtureOwner.registry, userId: "viewer_1", retainOwner: true }, children) })
+const rtlRender = (
+  node: Parameters<typeof renderDom>[0],
+  options?: Parameters<typeof renderDom>[1],
+) => renderDom(node, {
+  ...options,
+  wrapper: ({ children }) => React.createElement(
+    CommunityTestProvider,
+    { client: fixtureOwner.client, registry: fixtureOwner.registry, userId: "viewer_1", retainOwner: true },
+    children,
+  ),
+})
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useMessageChannelController } from "./message-channel-controller-state"
 import type {
@@ -38,9 +48,9 @@ const mocks = vi.hoisted(() => {
     apiFetch: vi.fn(),
     toastApiError: vi.fn(),
     sendTyping: vi.fn(),
-    createActions: vi.fn((_input?: unknown) => messageActions),
-    accept: vi.fn(() => true),
-    run: vi.fn(async () => {}),
+    createActions: vi.fn((_input?: unknown): Record<string, unknown> => messageActions),
+    accept: vi.fn<(...args: unknown[]) => boolean>(() => true),
+    run: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
     pathname: "/c/channels/server_1/channel_1",
     seq: null as string | null,
     sendMutation: vi.fn(),
@@ -114,12 +124,20 @@ vi.mock("./message-channel-controller-send", () => ({
   runAcceptedMessageIntent: mocks.run,
 }))
 
-const feed = {
+const baseFeed = {
   messages: [{ id: "m1", seq: 1, type: "chat", authorName: "Alice", content: "hi" }],
   pinned: [],
   isError: false,
   navigationBlocked: false,
-} as MessageChannelControllerProps["feed"]
+}
+
+function makeFeed(
+  overrides: Record<string, unknown> = {},
+): MessageChannelControllerProps["feed"] {
+  return { ...baseFeed, ...overrides } as unknown as MessageChannelControllerProps["feed"]
+}
+
+const feed = makeFeed()
 
 function props(overrides: Partial<MessageChannelControllerProps> = {}): Omit<MessageChannelControllerProps, "children"> {
   return {
@@ -457,19 +475,22 @@ describe("useMessageChannelController", () => {
 
   it("waits while the anchored feed for URL seq is still loading instead of prematurely opening MessageContextSheet", () => {
     mocks.seq = "42"
-    const loadingFeed = { ...feed, messages: [], isLoading: true, initialDisplayReady: false } as MessageChannelControllerProps["feed"]
+    const loadingFeed = makeFeed({
+      messages: [],
+      isLoading: true,
+      initialDisplayReady: false,
+    })
     const view = rtlRender(React.createElement(Probe, {
       value: props({ anchorMessageId: null, anchorSeq: 42, feed: loadingFeed }),
     }))
     expect(latest.contextTarget).toBeNull()
     expect(mocks.router.replace).not.toHaveBeenCalled()
 
-    const loadedFeed = {
-      ...feed,
+    const loadedFeed = makeFeed({
       messages: [{ id: "m42", seq: 42, content: "anchored", type: "chat" } as never],
       isLoading: false,
       initialDisplayReady: true,
-    } as MessageChannelControllerProps["feed"]
+    })
     view.rerender(React.createElement(Probe, {
       value: props({ anchorMessageId: null, anchorSeq: 42, feed: loadedFeed }),
     }))
@@ -480,23 +501,21 @@ describe("useMessageChannelController", () => {
 
   it("waits on a warm cached window when targetPositionDataState is pending for anchorSeq === seq", () => {
     mocks.seq = "151"
-    const warmCachedFeed = {
-      ...feed,
+    const warmCachedFeed = makeFeed({
       messages: [{ id: "m1", seq: 1, content: "cached old window", type: "chat" } as never],
       isLoading: false,
       isFetching: false,
       initialDisplayReady: true,
       retryingInitialLoad: true,
       targetPositionDataState: "pending",
-    } as MessageChannelControllerProps["feed"]
+    })
     const view = rtlRender(React.createElement(Probe, {
       value: props({ anchorMessageId: null, anchorSeq: 151, feed: warmCachedFeed }),
     }))
     expect(latest.contextTarget).toBeNull()
     expect(mocks.router.replace).not.toHaveBeenCalled()
 
-    const anchoredFeed = {
-      ...feed,
+    const anchoredFeed = makeFeed({
       messages: [{ id: "m151", seq: 151, content: "middle anchored", type: "chat" } as never],
       isLoading: false,
       isFetching: false,
@@ -504,7 +523,7 @@ describe("useMessageChannelController", () => {
       retryingInitialLoad: false,
       targetPositionDataState: "ready",
       resolvedAnchorMessageId: "m151",
-    } as MessageChannelControllerProps["feed"]
+    })
     view.rerender(React.createElement(Probe, {
       value: props({ anchorMessageId: null, anchorSeq: 151, feed: anchoredFeed }),
     }))
@@ -514,7 +533,8 @@ describe("useMessageChannelController", () => {
   })
 
   it("renews the same consumed anchor only when the feed admits a fresh entry", () => {
-    const entry = {}, nextEntry = {}
+    const entry = { href: "/c/channels/server_1/channel_1" }
+    const nextEntry = { href: "/c/channels/server_1/channel_1?next=1" }
     const value = props({ feed: { ...feed, positionEntry: entry } })
     const view = rtlRender(React.createElement(Probe, { value }))
     act(() => latest.consumeScrollTarget("m1"))
@@ -529,7 +549,7 @@ describe("useMessageChannelController", () => {
     const entry = {}
     const value = props({
       anchorMessageId: null,
-      feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: "m1" } as MessageChannelControllerProps["feed"],
+      feed: makeFeed({ positionEntry: entry, resolvedAnchorMessageId: "m1" }),
     })
     const view = rtlRender(React.createElement(Probe, { value }))
     expect(latest.scrollTargetId).toBe("m1")
@@ -541,13 +561,13 @@ describe("useMessageChannelController", () => {
     view.rerender(React.createElement(Probe, {
       value: props({
         anchorMessageId: null,
-        feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: null } as MessageChannelControllerProps["feed"],
+        feed: makeFeed({ positionEntry: entry, resolvedAnchorMessageId: null }),
       }),
     }))
     view.rerender(React.createElement(Probe, {
       value: props({
         anchorMessageId: null,
-        feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: "m1" } as MessageChannelControllerProps["feed"],
+        feed: makeFeed({ positionEntry: entry, resolvedAnchorMessageId: "m1" }),
       }),
     }))
     expect(latest.scrollTargetId).toBeNull()
@@ -555,7 +575,7 @@ describe("useMessageChannelController", () => {
     view.rerender(React.createElement(Probe, {
       value: props({
         anchorMessageId: null,
-        feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: "m2" } as MessageChannelControllerProps["feed"],
+        feed: makeFeed({ positionEntry: entry, resolvedAnchorMessageId: "m2" }),
       }),
     }))
     expect(latest.scrollTargetId).toBeNull()
@@ -568,13 +588,12 @@ describe("useMessageChannelController", () => {
       value: props({
         anchorMessageId: null,
         anchorSeq: 42,
-        feed: {
-          ...feed,
+        feed: makeFeed({
           positionEntry: entryA,
           resolvedAnchorMessageId: null,
           targetPositionDataState: "pending",
           onUserTakeover: feedTakeoverA,
-        } as MessageChannelControllerProps["feed"],
+        }),
       }),
     }))
     expect(latest.scrollTargetId).toBeNull()
@@ -584,13 +603,12 @@ describe("useMessageChannelController", () => {
       value: props({
         anchorMessageId: null,
         anchorSeq: 42,
-        feed: {
-          ...feed,
+        feed: makeFeed({
           positionEntry: entryA,
           resolvedAnchorMessageId: "m42",
           targetPositionDataState: "ready",
           onUserTakeover: feedTakeoverA,
-        } as MessageChannelControllerProps["feed"],
+        }),
       }),
     }))
     expect(latest.scrollTargetId).toBe("m42")
@@ -603,13 +621,12 @@ describe("useMessageChannelController", () => {
       value: props({
         anchorMessageId: null,
         anchorSeq: 99,
-        feed: {
-          ...feed,
+        feed: makeFeed({
           positionEntry: entryB,
           resolvedAnchorMessageId: null,
           targetPositionDataState: "pending",
           onUserTakeover: feedTakeoverB,
-        } as MessageChannelControllerProps["feed"],
+        }),
       }),
     }))
     expect(latest.scrollTargetId).toBeNull()
@@ -621,14 +638,13 @@ describe("useMessageChannelController", () => {
       value: props({
         anchorMessageId: null,
         anchorSeq: 99,
-        feed: {
-          ...feed,
+        feed: makeFeed({
           messages: [{ id: "m99", seq: 99, content: "late", type: "chat" } as never],
           positionEntry: entryB,
           resolvedAnchorMessageId: "m99",
           targetPositionDataState: "ready",
           onUserTakeover: feedTakeoverB,
-        } as MessageChannelControllerProps["feed"],
+        }),
       }),
     }))
     expect(latest.scrollTargetId).toBeNull()
@@ -790,7 +806,9 @@ describe("useMessageChannelController", () => {
     const seeded = messageSeedFixture("channel_1", [{ id: "m_card", seq: 2, content: "Confirm ship", authorId: "bot_1" }])[0]
     ingestMessages(fixtureOwner.registry, "channel_1", [seeded])
     const jumpToPresent = vi.fn()
-    const value = props({ feed: { ...feed, hasMoreNewer: true, jumpToPresent } as MessageChannelControllerProps["feed"] })
+    const value = props({
+      feed: makeFeed({ hasMoreNewer: true, jumpToPresent }),
+    })
     const view = rtlRender(React.createElement(Probe, { value }))
 
     act(() => latest.setReplyTo({ id: "m1", authorName: "Alice", text: "hi" }))
@@ -820,12 +838,11 @@ describe("useMessageChannelController", () => {
 
   it("suppresses scrollTargetId highlight flash, router.replace, and MessageContextSheet when silentAnchorRestore is true", () => {
     const entrySilent = {}
-    const pendingSilentFeed = {
-      ...feed,
+    const pendingSilentFeed = makeFeed({
       positionEntry: entrySilent,
       resolvedAnchorMessageId: null,
       targetPositionDataState: "pending",
-    } as MessageChannelControllerProps["feed"]
+    })
 
     const view = rtlRender(React.createElement(Probe, {
       value: props({
@@ -839,13 +856,12 @@ describe("useMessageChannelController", () => {
     expect(latest.contextTarget).toBeNull()
     expect(mocks.router.replace).not.toHaveBeenCalled()
 
-    const resolvedSilentFeed = {
-      ...feed,
+    const resolvedSilentFeed = makeFeed({
       messages: [{ id: "m42", seq: 42, content: "restored", type: "chat" } as never],
       positionEntry: entrySilent,
       resolvedAnchorMessageId: "m42",
       targetPositionDataState: "ready",
-    } as MessageChannelControllerProps["feed"]
+    })
 
     view.rerender(React.createElement(Probe, {
       value: props({
@@ -859,7 +875,7 @@ describe("useMessageChannelController", () => {
     expect(latest.contextTarget).toBeNull()
     expect(mocks.router.replace).not.toHaveBeenCalled()
 
-    const entryExplicit = {}
+    const entryExplicit = { href: "/c/channels/server_1/channel_1?explicit=1" }
     view.rerender(React.createElement(Probe, {
       value: props({
         anchorMessageId: null,

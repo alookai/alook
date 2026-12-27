@@ -1,5 +1,5 @@
 import { createElement } from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
 import {
   AuthenticatedContextMenuBoundary,
@@ -14,8 +14,8 @@ vi.mock("next/navigation", () => ({
 }))
 
 describe("AuthenticatedContextMenuBoundary", () => {
-  let addEventListener: ReturnType<typeof vi.spyOn>
-  let removeEventListener: ReturnType<typeof vi.spyOn>
+  let addEventListener: MockInstance<EventTarget["addEventListener"]>
+  let removeEventListener: MockInstance<EventTarget["removeEventListener"]>
 
   beforeEach(() => {
     pathname = "/c/me"

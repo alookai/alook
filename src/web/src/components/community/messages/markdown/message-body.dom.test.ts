@@ -476,11 +476,11 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     const inlineTable = renderer!.container.querySelector('[data-streamdown="table"]')
     expect(inlineTable).not.toBeNull()
     expect(Array.from(inlineTable!.querySelectorAll("thead th")).map((th) => th.textContent)).toEqual(headers)
-    expect(renderer!.getByRole("cell", { name: "FIRST_TABLE", exact: true })).toBeInTheDocument()
-    expect(renderer!.getByRole("cell", { name: "LAST_TABLE", exact: true })).toBeInTheDocument()
+    expect(renderer!.getByRole("cell", { name: /^FIRST_TABLE$/ })).toBeInTheDocument()
+    expect(renderer!.getByRole("cell", { name: /^LAST_TABLE$/ })).toBeInTheDocument()
 
     act(() => {
-      fireEvent.click(renderer!.getByRole("button", { name: "View fullscreen", exact: true }))
+      fireEvent.click(renderer!.getByRole("button", { name: /^View fullscreen$/ }))
     })
     const fullscreen = document.querySelector('[data-message-block-fullscreen="table"]')
     expect(fullscreen).not.toBeNull()
@@ -490,7 +490,7 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     expect(fullscreenTable!.textContent).toContain("LAST_TABLE")
 
     act(() => {
-      fireEvent.click(screen.getByRole("button", { name: "Close table preview", exact: true }))
+      fireEvent.click(screen.getByRole("button", { name: /^Close table preview$/ }))
     })
     expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull()
     expect(renderer!.container.querySelector('[data-streamdown="table"]')).not.toBeNull()

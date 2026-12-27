@@ -17,7 +17,7 @@ function host(name: string) {
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => {
-    if (props.onOpenChange === (controller as { onUserSettingsOpenChange: unknown }).onUserSettingsOpenChange) hostProps.set("dialog-root", props)
+    if (props.onOpenChange === controllerData.onUserSettingsOpenChange) hostProps.set("dialog-root", props)
     return createElement("dialog-root", null, children)
   },
   DialogContent: host("dialog-content"),
@@ -44,7 +44,9 @@ vi.mock("./quick-switcher-dialog", () => ({
   QuickSwitcherDialog: host("quick-switcher-dialog"),
 }))
 
-const controller = {
+type OverlayController = React.ComponentProps<typeof ShellFrameOverlays>["controller"]
+
+const controllerData = {
   currentUser: { id: "self" },
   profile: {
     data: { userId: "remote", name: "Remote" },
@@ -80,12 +82,18 @@ const controller = {
     onCropped: vi.fn(),
     onCancel: vi.fn(),
   },
-} as never
+}
+
+function makeController(overrides: Record<string, unknown> = {}): OverlayController {
+  return { ...controllerData, ...overrides } as unknown as OverlayController
+}
+
+const controller = makeController()
 
 describe("ShellFrameOverlays", () => {
   beforeEach(() => {
     hostProps.clear()
-    for (const value of Object.values(controller as unknown as Record<string, unknown>)) {
+    for (const value of Object.values(controllerData)) {
       if (typeof value === "function" && "mockClear" in value) {
         (value as ReturnType<typeof vi.fn>).mockClear()
       }
@@ -132,33 +140,32 @@ describe("ShellFrameOverlays", () => {
     const profileCard = hostProps.get("profile-card")!
     expect("initialStatusEmoji" in profileCard).toBe(false)
     expect("initialStatusText" in profileCard).toBe(false)
-    expect(profileCard.onOpenOwnerProfile).toBe(controller.openOwnerProfile)
+    expect(profileCard.onOpenOwnerProfile).toBe(controllerData.openOwnerProfile)
     expect(profileCard.canMessage).toBe(true)
     expect(hostProps.get("crop-dialog")?.maskShape).toBe("circle")
     expect(hostProps.get("dialog-content")?.["aria-labelledby"]).toBeTruthy()
     expect(hostProps.get("dialog-content")?.["aria-labelledby"]).toBe(hostProps.get("user-settings")?.titleId)
 
     ;(hostProps.get("attachment-sheet")?.onOpenChange as (open: boolean) => void)(false)
-    expect(controller.onAttachmentPreviewOpenChange).toHaveBeenCalledWith(false)
+    expect(controllerData.onAttachmentPreviewOpenChange).toHaveBeenCalledWith(false)
     ;(hostProps.get("forwarded-messages-sheet")?.onOpenChange as (open: boolean) => void)(false)
-    expect(controller.onForwardedPreviewOpenChange).not.toHaveBeenCalled()
+    expect(controllerData.onForwardedPreviewOpenChange).not.toHaveBeenCalled()
     ;(hostProps.get("dialog-root")?.onOpenChange as (open: boolean) => void)(false)
-    expect(controller.onUserSettingsOpenChange).toHaveBeenCalledWith(false)
+    expect(controllerData.onUserSettingsOpenChange).toHaveBeenCalledWith(false)
     ;(hostProps.get("user-settings")?.onClose as () => void)()
-    expect(controller.userSettingsProps.onClose).toHaveBeenCalledTimes(1)
+    expect(controllerData.userSettingsProps.onClose).toHaveBeenCalledTimes(1)
 
     renderer.rerender(createElement(ShellFrameOverlays, {
-      controller: {
-        ...controller,
+      controller: makeController({
         activePage: null,
         attachmentPreview: null,
         preview: null,
-      } as never,
+      }),
       breakpoint: "desktop",
       extraDialogs: createElement("extra-dialog"),
     }))
     ;(hostProps.get("forwarded-messages-sheet")?.onOpenChange as (open: boolean) => void)(false)
-    expect(controller.onForwardedPreviewOpenChange).toHaveBeenCalledWith(false)
+    expect(controllerData.onForwardedPreviewOpenChange).toHaveBeenCalledWith(false)
   })
 
   it("omits status seed props when the mobile caller omits them", () => {
@@ -176,13 +183,19 @@ describe("ShellFrameOverlays", () => {
   it.each(["desktop", "mobile"] as const)("forwards a withdrawn relationship without changing the target or sender on %s", (breakpoint) => {
     const view = render(createElement(ShellFrameOverlays, { controller, breakpoint }))
     expect(hostProps.get("profile-card")?.canMessage).toBe(true)
-    view.rerender(createElement(ShellFrameOverlays, { controller: { ...controller, canMessage: false } as never, breakpoint }))
-    expect(hostProps.get("profile-card")).toMatchObject({ canMessage: false, data: controller.profile.data, onMessage: controller.profileMessage })
+    view.rerender(createElement(ShellFrameOverlays, {
+      controller: makeController({ canMessage: false }),
+      breakpoint,
+    }))
+    expect(hostProps.get("profile-card")).toMatchObject({
+      canMessage: false,
+      data: controllerData.profile.data,
+      onMessage: controllerData.profileMessage,
+    })
   })
 
   it("omits nullable overlays until first opened and preserves closed sheet/settings wiring after closing", async () => {
-    const emptyController = {
-      ...controller,
+    const emptyController = makeController({
       profile: null,
       preview: null,
       attachmentPreview: null,
@@ -190,7 +203,7 @@ describe("ShellFrameOverlays", () => {
       activePage: null,
       editingProfile: false,
       pendingAvatarCrop: null,
-    } as never
+    })
     const renderer = render(createElement(ShellFrameOverlays, {
       controller: emptyController,
       breakpoint: "desktop",

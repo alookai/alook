@@ -60,6 +60,7 @@ const unreadDm: UnreadDm = {
   otherUserName: "Peer",
   otherUserDiscriminator: "2222",
   otherUserAvatar: "P",
+  otherUserAvatarVersion: 0,
   lastMessageAt: "2026-08-24T00:00:00.000Z",
 }
 
@@ -207,9 +208,13 @@ async function renderController(
   const cancelPendingNavigation = vi.fn(() => { order.push("cancel") })
   let current!: Result
   let view!: ReturnType<typeof rtlRender>
+  const QueryProviderHost = QueryProvider as React.ComponentType<{
+    userId: string
+    children?: React.ReactNode
+  }>
   await act(async () => {
     view = rtlRender(createElement(
-      QueryProvider,
+      QueryProviderHost,
       { userId: "viewer" },
       createElement(Capture, {
         options: {
@@ -219,7 +224,6 @@ async function renderController(
           navigationPending: false,
           pendingHref: null,
           viewerId: "viewer",
-          accessEpoch: 0,
         },
         onResult: (result, client, pending) => { current = result; queryClient = client; restoring = pending },
       }),
@@ -751,7 +755,7 @@ describe("useShellInboxController", () => {
     await act(async () => {
       await hook.current.popoverProps.onReplyChannel?.("c1", "With file", "nonce-reply-file", {
         replyToId: "m1",
-        mentionType: "user",
+        mentionType: "everyone",
         attachments: [{ file }],
       })
     })
@@ -760,7 +764,7 @@ describe("useShellInboxController", () => {
       content: "With file",
       nonce: "nonce-reply-file",
       replyToId: "m1",
-      mentionType: "user",
+      mentionType: "everyone",
       attachments: [{ file }],
     })
 
@@ -1161,9 +1165,13 @@ describe("useShellInboxController", () => {
 
     let view!: ReturnType<typeof rtlRender>
     try {
+      const QueryProviderHost = QueryProvider as React.ComponentType<{
+        userId: string
+        children?: React.ReactNode
+      }>
       await act(async () => {
         view = rtlRender(createElement(
-          QueryProvider,
+          QueryProviderHost,
           { userId: "viewer" },
           createElement(Capture, { options: captureOptions, onResult }),
         ))
@@ -1200,7 +1208,7 @@ describe("useShellInboxController", () => {
       mocks.inboxOpen = true
       await act(async () => {
         view.rerender(createElement(
-          QueryProvider,
+          QueryProviderHost,
           { userId: "viewer" },
           createElement(Capture, { options: captureOptions, onResult }),
         ))

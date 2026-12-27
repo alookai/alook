@@ -80,6 +80,7 @@ function props(overrides: Partial<ResolvedMessageListProps> = {}): ResolvedMessa
     onOpenThread: vi.fn(),
     variant: "channel",
     initialScrollReady: true,
+    hoverCapable: true,
     ...overrides,
   }
 }
@@ -339,7 +340,7 @@ describe("renderMessageListView", () => {
     const state = controller({
       selectMode: true,
       selectedIds: new Set(["m1"]),
-      selectedMessages: props().messages,
+      selectedMessages: props().messages.map((m) => ({ ...m, grouped: false })),
       shareOpen: true,
       exitSelect,
       copySelectedMessages,
@@ -478,7 +479,7 @@ describe("renderMessageListView", () => {
         controller({
           selectMode: true,
           selectedIds: new Set(["m1"]),
-          selectedMessages: props().messages,
+          selectedMessages: props().messages.map((m) => ({ ...m, grouped: false })),
         }),
         () => React.createElement("virtual-rows"),
         footerSlot,
@@ -491,7 +492,7 @@ describe("renderMessageListView", () => {
         controller({
           selectMode: true,
           selectedIds: new Set(["m1"]),
-          selectedMessages: props().messages,
+          selectedMessages: props().messages.map((m) => ({ ...m, grouped: false })),
         }),
         () => React.createElement("virtual-rows"),
         footerSlot,

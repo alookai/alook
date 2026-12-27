@@ -1,4 +1,5 @@
 import React from "react"
+import { USE_SERVER_DEFAULT } from "@alook/shared"
 import { DesktopSlotContext, DesktopTabsActionsContext, desktopSlotId } from "@/contexts/community/desktop-tabs"
 import { useDesktopTabs } from "@/hooks/community/use-desktop-tabs"
 import { desktopTabsStorageKey } from "@/lib/community/navigation/desktop-tabs-store"
@@ -108,34 +109,48 @@ vi.mock("@/components/community/messages/list/message-channel-controller", () =>
     contextTarget: { serverId: "server_1", channelId: "source_1", label: "source", seq: 4 },
     setContextTarget: mocks.setContextTarget,
     openContextSeq: vi.fn(),
+    openContextId: vi.fn(),
     onSheetReply: vi.fn(),
     jumpToSeq: mocks.jumpToSeq,
+    jumpToQuote: vi.fn(),
+    sendDecisionReply: vi.fn(),
     messageActions: {
       onToggleReaction: vi.fn(),
       onReact: vi.fn(),
       onReply: vi.fn(),
+      onQuote: vi.fn(),
+      onQuoteBlock: vi.fn(),
       onPin: vi.fn(),
       onMark: vi.fn(),
       onCreateThread: vi.fn(),
+      onDelete: vi.fn(),
+      onDismiss: vi.fn(),
       onCopy: vi.fn(),
       onRetry: vi.fn(),
       onPreviewImage: vi.fn(),
+      onPreviewAttachment: vi.fn(),
     },
     threadActions: {
       onToggleReaction: vi.fn(),
       onReact: vi.fn(),
       onReply: vi.fn(),
+      onQuote: vi.fn(),
+      onQuoteBlock: vi.fn(),
       onPin: vi.fn(),
       onMark: vi.fn(),
       onCreateThread: undefined,
+      onDelete: vi.fn(),
+      onDismiss: vi.fn(),
       onCopy: vi.fn(),
       onRetry: vi.fn(),
       onPreviewImage: vi.fn(),
+      onPreviewAttachment: vi.fn(),
     },
     acceptMessage: mocks.acceptMessage,
     localSubmitVersion: 0,
     handleTyping: mocks.handleTyping,
     typingUsers: ["Alice"],
+    typingScope: "ch:thread_1",
   }),
 }))
 
@@ -174,10 +189,12 @@ function feed(overrides: Record<string, unknown> = {}) {
     pinned: [{ id: "pinned_1", type: "chat" }],
     pinnedLoading: false,
     ...overrides,
-  } as ReturnType<typeof useChannelMessageFeed>
+  } as unknown as ReturnType<typeof useChannelMessageFeed>
 }
 
-function surfaceProps(overrides: Record<string, unknown> = {}) {
+function surfaceProps(
+  overrides: Partial<Omit<React.ComponentProps<typeof ThreadChannelSurface>, "uiHandlers">> = {},
+) {
   return {
     channelId: "thread_1",
     serverId: "server_1",
@@ -191,7 +208,7 @@ function surfaceProps(overrides: Record<string, unknown> = {}) {
     parentIsForum: false,
     canRenameThread: true,
     onNavigateParent: vi.fn(),
-    notificationLevel: "default" as const,
+    notificationLevel: USE_SERVER_DEFAULT,
     onSetNotificationLevel: vi.fn(),
     composerMembers: [{
       id: "member_1",
@@ -199,12 +216,19 @@ function surfaceProps(overrides: Record<string, unknown> = {}) {
       name: "Alice",
       discriminator: "0042",
       avatar: "A",
-      status: "online",
+      avatarVersion: 0,
+      status: "online" as const,
       sub: "",
-      role: "member",
+      role: "member" as const,
     }],
     composerMentionCandidates: undefined,
-    channelRefCandidates: [{ id: "parent_1", name: "general", serverId: "server_1", serverName: "Server", serverDiscriminator: "0001" }],
+    channelRefCandidates: [{
+      id: "parent_1",
+      name: "general",
+      serverId: "server_1",
+      serverName: "Server",
+      serverDiscriminator: "0001",
+    }],
     memberPanelProps: {
       members: [],
       membersLoading: false,
@@ -220,7 +244,9 @@ function surfaceProps(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function renderSurface(overrides: Record<string, unknown> = {}) {
+function renderSurface(
+  overrides: Partial<Omit<React.ComponentProps<typeof ThreadChannelSurface>, "uiHandlers">> = {},
+) {
   return React.createElement(ThreadChannelSurface, surfaceProps(overrides))
 }
 
@@ -419,8 +445,9 @@ describe("ThreadChannelSurface ownership", () => {
     expect(props.uiHandlers.cancelPendingNavigation.mock.invocationCallOrder[0])
       .toBeLessThan(mocks.router.push.mock.invocationCallOrder[0]!)
     expect(mocks.router.push).toHaveBeenCalledWith("/c/channels/server_1/parent_1?seq=14")
-    act(() => opener.props.onPreviewImage?.("https://example.test/image.png"))
-    expect(props.uiHandlers.previewImage).toHaveBeenCalledWith("https://example.test/image.png")
+    const imagePreview = { originalUrl: "https://example.test/image.png", name: "image.png" }
+    act(() => opener.props.onPreviewImage?.(imagePreview))
+    expect(props.uiHandlers.previewImage).toHaveBeenCalledWith(imagePreview)
     expect(props.uiHandlers.cancelPendingNavigation).toHaveBeenCalledOnce()
     expect(mockedMessageList).toHaveBeenCalledWith(expect.objectContaining({
       channel: "Thread name",
@@ -524,7 +551,7 @@ describe("ThreadChannelSurface ownership", () => {
     let headerProps = mockedChannelHeader.mock.calls.at(-1)![0]
     expect(headerProps).toEqual(expect.objectContaining({ channel: "Thread name", kind: "thread" }))
     expect(headerProps).toEqual(expect.objectContaining({
-      notifLevel: "default",
+      notifLevel: USE_SERVER_DEFAULT,
       onSetNotifLevel: props.onSetNotificationLevel,
       mobileBack: props.onNavigateParent,
     }))
@@ -751,7 +778,7 @@ describe("ThreadChannelSurface DM chat header delete", () => {
     )
 
     const onDelete = mockedChannelHeader.mock.calls.at(-1)![0].onDelete!
-    let pending!: Promise<void>
+    let pending: void | Promise<void>
     act(() => { pending = onDelete() })
     // Simulate WS / DmRoute closing tab_chat before mutateAsync resolves.
     tabOwned = false

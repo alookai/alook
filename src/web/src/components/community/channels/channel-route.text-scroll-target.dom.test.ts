@@ -50,7 +50,7 @@ const {
   mockBreakpoint: { value: "desktop" as "desktop" | "mobile" | "unknown" },
   mockHeaderServerNavigate: { current: undefined as undefined | (() => void) },
   mockHeaderParentNavigate: { current: undefined as undefined | (() => void) },
-  mockOpenerGate: vi.fn(() => null),
+  mockOpenerGate: vi.fn((..._args: unknown[]) => null),
   mockForumOpener: { data: null as null | { content: string }, isLoading: false, isError: false, isSuccess: false, error: null as Error | null, isFetching: false, refetch: vi.fn(() => Promise.resolve()) },
   mockSearchParams: { value: "seq=42&keep=1" },
   mockCommitLastCommunityRoute: vi.fn(),
@@ -84,7 +84,7 @@ const {
       categories: [{ channels: [{ id: "channel_1", name: "general", type: "text" }] }],
     },
     channel: { id: "channel_1", name: "general", type: "text" },
-    parent: null,
+    parent: null as null | { id: string; name: string; type: "text" | "forum" },
     currentChannelMeta: null as null | {
       id: string
       name: string
@@ -100,11 +100,16 @@ const {
     retryingServer: false,
     retryServer: vi.fn(),
     metadataError: false,
+    metadataErrorDetail: null as Error | null,
     retryingMetadata: false,
     retryMetadata: vi.fn(),
+    sharedResource: null,
+    metaSettled: true,
     routeHydrated: true,
     windowReady: true,
     entryCanSend: true as boolean | undefined,
+    entryIsPrivate: undefined as boolean | undefined,
+    archivedPostCanSend: undefined as boolean | undefined,
     routeLifecycle: "ready" as "pending" | "ready" | "terminal-error",
     skeletonSubtype: "unknown" as "unknown" | "text" | "forum" | "thread",
     layoutHint: {
@@ -382,7 +387,7 @@ function feed(overrides: Record<string, unknown> = {}) {
     pinned: [],
     pinnedLoading: false,
     ...overrides,
-  } as ReturnType<typeof useChannelMessageFeed>
+  } as unknown as ReturnType<typeof useChannelMessageFeed>
 }
 
 function configureThreadRoute() {
@@ -457,7 +462,9 @@ function setPendingSkeleton(
 
 describe("ChannelRoute message surface ownership", () => {
   beforeEach(() => {
-    vi.mocked(useChannelRouteModel).mockImplementation(() => mockRouteModel)
+    vi.mocked(useChannelRouteModel).mockImplementation(
+      () => mockRouteModel as unknown as ReturnType<typeof useChannelRouteModel>,
+    )
     mockUiHandlers.cancelPendingNavigation.mockClear()
     mockNavigation.push.mockReset()
     mockNavigation.replace.mockReset()

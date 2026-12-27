@@ -21,7 +21,7 @@ vi.mock("@/components/ui/popover", () => ({
     open: boolean
     onOpenChange: (open: boolean) => void
   }>) => React.createElement(PopoverContext.Provider, { value: { open, onOpenChange } }, children),
-  PopoverTrigger: ({ render }: { render: React.ReactElement }) => {
+  PopoverTrigger: ({ render }: { render: React.ReactElement<{ onClick?: () => void }> }) => {
     const context = useContext(PopoverContext)
     return React.cloneElement(render, { onClick: () => context.onOpenChange(!context.open) })
   },

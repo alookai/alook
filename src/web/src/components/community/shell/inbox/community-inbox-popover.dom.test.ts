@@ -16,8 +16,21 @@ const mocks = vi.hoisted(() => ({
   tabs: vi.fn(),
   profiles: new Map<string, CommunityProfile>(),
   categories: new Map<string, { name: string }>(),
-  channels: new Map<string, { name: string; type: "forum"; categoryId: string }>(),
-  dms: [] as Array<{ id: string; userId: string; name: string; discriminator?: string; avatar: string }>,
+  channels: new Map<string, { id?: string; name: string; type: string; categoryId?: string }>(),
+  dms: [] as Array<{
+    id: string
+    userId: string
+    kind?: string
+    name: string
+    discriminator?: string
+    avatar: string
+    avatarVersion?: number
+    memberCount?: number
+    memberPreviews?: Array<{ id: string; name: string; avatar: string; avatarVersion: number }>
+    status?: string
+    preview?: string
+    unread?: boolean
+  }>,
 }))
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
@@ -260,7 +273,7 @@ describe("Inbox channel cards", () => {
     view.rerender(React.createElement(InboxPopover, {
       ...props,
       unreads: newer,
-      channelReadActions: new Map([["p1", { throughSeq: 23, status: "error" }]]),
+      channelReadActions: new Map([["p1", { throughSeq: 23, status: "error" as const }]]),
     }))
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Retry marking Full authoritative opener content read" })))
     expect(onMarkChannelRead.mock.calls).toEqual([["p1", 23], ["p1", 23]])
@@ -302,7 +315,10 @@ function unreadFixture(): UnreadServer[] {
   }]
 }
 
-function popover(onOpenChannel: ReturnType<typeof vi.fn>, onOpenThread: ReturnType<typeof vi.fn>) {
+function popover(
+  onOpenChannel: InboxPopoverProps["onOpenChannel"],
+  onOpenThread: InboxPopoverProps["onOpenThread"],
+) {
   return popoverEl({ unreads: unreadFixture(), hasProjectedUnreads: true, onOpenChannel, onOpenThread })
 }
 
@@ -766,8 +782,14 @@ describe("InboxPopover DM rows", () => {
   it("renders standard Message rows without avatar, gutter, or author name while keeping timestamps in DM previews", () => {
     mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
     const dm: UnreadDm = {
-      channelId: "dm1", otherUserId: "peer", otherUserName: "Mika", otherUserAvatar: "M", otherUserAvatarVersion: 0,
-      lastMessageAt: "2026-10-24T00:01:00Z", lastUnreadSeq: 8,
+      channelId: "dm1",
+      otherUserId: "peer",
+      otherUserName: "Mika",
+      otherUserDiscriminator: "0042",
+      otherUserAvatar: "M",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-10-24T00:01:00Z",
+      lastUnreadSeq: 8,
     }
     const mention: Mention = {
       id: "mention-dm", channelId: dm.channelId, server: "", channel: "Mika",
@@ -817,8 +839,14 @@ describe("InboxPopover DM rows", () => {
   it("shows a new timestamp header on DM messages after a grouping gap while omitting avatar and author name", () => {
     mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
     const dm: UnreadDm = {
-      channelId: "dm-bursts", otherUserId: "peer", otherUserName: "Mika", otherUserAvatar: "M", otherUserAvatarVersion: 0,
-      lastMessageAt: "2026-10-24T00:15:00Z", lastUnreadSeq: 4,
+      channelId: "dm-bursts",
+      otherUserId: "peer",
+      otherUserName: "Mika",
+      otherUserDiscriminator: "0042",
+      otherUserAvatar: "M",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-10-24T00:15:00Z",
+      lastUnreadSeq: 4,
     }
     const mentions: Mention[] = [
       { id: "b1", channelId: dm.channelId, server: "", channel: "Mika", m: { id: "mb1", seq: 1, type: "chat", authorId: "peer", createdAt: "2026-10-24T00:00:00Z", content: "One" } },
@@ -1120,7 +1148,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
         undefined,
         { multiSelect: false, allowOther: false },
       ),
-      m: { authorId: "u_bot", authorName: "Evan", authorAvatar: null, authorAvatarVersion: 0, seq: 5 },
+      m: { authorId: "u_bot", authorName: "Evan", authorAvatar: undefined, authorAvatarVersion: 0, seq: 5 },
     })
     const renderer = renderPopover({ todos: [todo], todosTruncated: true, activeTab: "unreads" })
 
@@ -1538,6 +1566,7 @@ describe("InboxPopover inline reply in Unreads", () => {
           channelId: "ch_qa",
           m: {
             id: "m_qa_1",
+            type: "chat",
             seq: 2,
             authorId: "u_gus",
             authorName: "Gus",
@@ -1865,7 +1894,7 @@ describe("InboxPopover inline reply in Unreads", () => {
   it("opens image previews from Inbox messages without navigating away and keeps the jump trigger on the top-left source chip", () => {
     const onOpenChannel = vi.fn()
     const onPreviewImage = vi.fn()
-    const owner = createApplicationOwner()
+    const owner = createApplicationOwner("u_viewer")
     const view = renderInboxMessages(
       React.createElement(
         ApplicationOwnerProvider,
@@ -1880,6 +1909,7 @@ describe("InboxPopover inline reply in Unreads", () => {
             channelId: "ch_img",
             m: {
               id: "m_img_1",
+              type: "chat",
               seq: 3,
               authorId: "bot_alli",
               authorName: "Alli",
@@ -1994,6 +2024,7 @@ describe("InboxPopover inline reply in Unreads", () => {
           channelId: "ch_mixed",
           m: {
             id: "m_mixed_chat",
+            type: "chat",
             seq: 12,
             authorId: "bot_alli",
             authorName: "Alli",
@@ -2237,8 +2268,9 @@ describe("InboxPopover inline reply in Unreads", () => {
 
   it("saves and restores per-card scroll offsets across tab switches without resetting on re-render", () => {
     const offsets = new Map<string, number>()
-    const getScrollOffset = (tab: "unreads" | "marked", cardKey?: string) => offsets.get(`${tab}:${cardKey ?? ""}`) ?? 0
-    const onScrollOffsetChange = (tab: "unreads" | "marked", scrollTop: number, cardKey?: string) => {
+    type InboxTab = NonNullable<InboxPopoverProps["activeTab"]>
+    const getScrollOffset = (tab: InboxTab, cardKey?: string) => offsets.get(`${tab}:${cardKey ?? ""}`) ?? 0
+    const onScrollOffsetChange = (tab: InboxTab, scrollTop: number, cardKey?: string) => {
       offsets.set(`${tab}:${cardKey ?? ""}`, scrollTop)
     }
     const unreadServer = makeTextServer(

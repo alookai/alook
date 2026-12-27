@@ -1,7 +1,11 @@
+import { createRequire } from "node:module"
 import { Editor } from "@tiptap/react"
 import { DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model"
-import { JSDOM } from "jsdom"
 import { afterEach, describe, expect, it } from "vitest"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string) => { window: { document: Document } }
+}
 import {
   buildCommunityChannelRefExtension,
   EMPTY_CHANNEL_REF_STATE,
@@ -24,8 +28,10 @@ import {
 
 const editors: Editor[] = []
 
+type EditorContent = NonNullable<ConstructorParameters<typeof Editor>[0]>["content"]
+
 function createComposerEditor(
-  content: Parameters<typeof Editor>[0]["content"] = { type: "doc", content: [{ type: "paragraph" }] },
+  content: EditorContent = { type: "doc", content: [{ type: "paragraph" }] },
 ): Editor {
   const editor = new Editor({
     element: null,
@@ -232,7 +238,7 @@ describe("composer dual doc predicates", () => {
   it("distinguishes visually bare empty docs from blank lines, whitespace, and sendable content", () => {
     const cases: Array<{
       name: string
-      content: Parameters<typeof Editor>[0]["content"]
+      content: EditorContent
       bareEmpty: boolean
       sendable: boolean
     }> = [

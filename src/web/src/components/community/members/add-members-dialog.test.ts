@@ -1,7 +1,13 @@
+import { createRequire } from "node:module"
 import { describe, it, expect, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { JSDOM } from "jsdom"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string, options?: { url?: string }) => {
+    window: { document: Document; close(): void }
+  }
+}
 
 vi.mock("@/lib/api/client", () => ({ toastApiError: vi.fn() }))
 import { AddMemberRow, type AddableCandidate } from "./add-members-dialog"

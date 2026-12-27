@@ -53,8 +53,13 @@ afterEach(async () => {
   })
 })
 
+const QueryProviderHost = QueryProvider as React.ComponentType<{
+  userId: string
+  children?: React.ReactNode
+}>
+
 function mount(userId: string, children: React.ReactNode = "content", strict = false) {
-  const tree = React.createElement(QueryProvider, { userId }, children)
+  const tree = React.createElement(QueryProviderHost, { userId }, children)
   return render(strict ? React.createElement(React.StrictMode, null, tree) : tree)
 }
 
@@ -81,10 +86,18 @@ describe("QueryProvider profile account lifecycle", () => {
       if (blocked) throw pending
       return React.createElement("span", null, "resolved account")
     }
-    const tree = (blocked: boolean) => React.createElement(React.Suspense, {
-      fallback: React.createElement("div", { "data-testid": "session-pending" }, "pending"),
-    }, React.createElement(QueryProvider, { userId: "viewer-suspended" },
-      React.createElement(Child, { blocked })))
+    const tree = (blocked: boolean) =>
+      React.createElement(
+        React.Suspense,
+        {
+          fallback: React.createElement("div", { "data-testid": "session-pending" }, "pending"),
+        },
+        React.createElement(
+          QueryProviderHost,
+          { userId: "viewer-suspended" },
+          React.createElement(Child, { blocked }),
+        ),
+      )
     const renderer = render(tree(false))
     const registry = getCommunityDbRegistry(queryClient)!
     const cleanup = vi.spyOn(registry, "cleanup")
