@@ -1,4 +1,5 @@
 import type { RuntimeReasoningCatalog } from "../../contract.js";
+import { acpProbeInitializeParams } from "../../internal/acp-lane-helpers.js";
 import {
   mapAcpDiscoveryError,
   runAcpProbeProcess,
@@ -140,11 +141,7 @@ export async function probeGrokAcpCatalog(
     onError: (error) => ({ status: "unhealthy", lastError: mapAcpDiscoveryError("grok", error) }),
     onFinally: clearGrace,
     onStart: (session) => {
-      session.request("initialize", {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "alook-agent-driver-probe", version: "0.1.31" },
-      });
+      session.request("initialize", acpProbeInitializeParams({ name: "alook-agent-driver-probe", version: "0.1.31" }));
     },
     onMessage: (message, session) => {
       const finish = (value: GrokAcpProbeResult) => {

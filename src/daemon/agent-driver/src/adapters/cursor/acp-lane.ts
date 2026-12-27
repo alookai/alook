@@ -153,65 +153,22 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
   }
 
   private admitPrompt(text: string, delivery: "prompt" | "steer" = "prompt"): LaneAdmission {
-    if (!this.sessionId) return { ok: false, reason: "not_ready", error: "Cursor ACP session is not ready" };
-    const requestId = ++this.requestSequence;
-    const prompt: AcpBasePromptRequest = {
-      requestId,
-      receipt: `cursor:acp:${requestId}`,
-    };
-    const previousPromptRequestId = this.currentPromptRequestId;
-    const previousTerminalOwner = this.terminalOwner;
-    if (delivery === "prompt") {
-      this.terminalOwner = prompt.receipt;
-      this.toolCalls.clear();
-    }
-    this.currentPromptRequestId = requestId;
-    this.pending.set(requestId, { kind: "prompt", method: "session/prompt", prompt });
-    try {
-      this.write({
-        jsonrpc: "2.0",
-        id: requestId,
-        method: "session/prompt",
-        params: {
-          sessionId: this.sessionId,
-          prompt: [{ type: "text", text }],
-        },
-      });
-    } catch (error) {
-      this.pending.delete(requestId);
-      if (this.currentPromptRequestId === requestId) {
-        this.currentPromptRequestId = previousPromptRequestId;
-        this.terminalOwner = previousTerminalOwner;
-      }
-      throw error;
-    }
-    return { ok: true, acceptedAs: delivery, receipt: prompt.receipt };
+    return this.admitSessionPrompt({
+      text,
+      delivery,
+      onPromptStart: () => this.toolCalls.clear(),
+    });
   }
 
   protected override completePrompt(prompt: AcpBasePromptRequest, value: unknown): void {
-    if (this.currentPromptRequestId !== prompt.requestId) return;
-    const parsed = this.parsePromptStopReason(prompt, value);
-    if (!parsed) return;
-    const terminalOwner = this.terminalOwner ?? prompt.receipt;
-    this.currentPromptRequestId = null;
-    this.terminalOwner = null;
-    this.toolCalls.clear();
-    this.emitPromptTurnEnd(terminalOwner, parsed.stopReason);
+    this.completeStandardPrompt(prompt, value, () => this.toolCalls.clear());
   }
 
   protected override failPrompt(prompt: AcpBasePromptRequest, error: unknown, code = "cursor.prompt_failed"): void {
     this.emitPromptFailure(prompt, error, code, () => this.toolCalls.clear());
   }
 
-  protected override handleNotification(method: string, params: unknown): void {
-    if (method === "session/update") {
-      this.handleSessionUpdate(params);
-      return;
-    }
-    this.diagnostic("warning", `Unsupported Cursor ACP notification: ${this.safeLabel(method)}`);
-  }
-
-  private handleSessionUpdate(params: unknown): void {
+  protected override handleSessionUpdate(params: unknown): void {
     const payload = asRecord(params);
     if (!payload || payload.sessionId !== this.sessionId) {
       this.diagnostic("warning", "Cursor ACP emitted an update for a different session");
@@ -224,23 +181,8 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
       return;
     }
     const update = asRecord(payload.update) ?? {};
-    if (this.emitCommonPromptChunkOrPlan(update)) return;
-    const updateType = update?.sessionUpdate;
-    switch (updateType) {
-      case "usage_update":
-        return;
-      case "tool_call":
-        this.toolCalls.handleToolCall(
-          update,
-          (event) => this.emitRuntimeEvent(event),
-          () => this.diagnostic("warning", "Cursor ACP emitted a malformed tool_call update"),
-        );
-        return;
-      case "tool_call_update":
-        this.toolCalls.handleToolCallUpdate(update, (event) => this.emitRuntimeEvent(event));
-        return;
-      default:
-        this.diagnostic("warning", `Unsupported Cursor ACP session update: ${this.safeLabel(updateType)}`);
-    }
+    if (update.sessionUpdate === "usage_update") return;
+    if (this.dispatchStandardPromptUpdate(this.toolCalls, update, { skipModelObservation: true })) return;
+    this.diagnostic("warning", `Unsupported Cursor ACP session update: ${this.safeLabel(update.sessionUpdate)}`);
   }
 }
