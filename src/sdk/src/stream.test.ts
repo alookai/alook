@@ -594,6 +594,7 @@ describe("createAlookStream", () => {
       transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetch4 }),
       WebSocket: FakeSocket,
       upgradeAuthFallbackMs: 100,
+      reconnectInitMs: 100,
       connectTimeoutMs: 500,
       tokenTimeoutMs: 2_000,
       resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
@@ -611,7 +612,7 @@ describe("createAlookStream", () => {
     expect(fetch4).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(400)
     expect(abortedOnTimeout).toBe(true)
-    await vi.advanceTimersByTimeAsync(1_500)
+    await vi.advanceTimersByTimeAsync(150)
     await flush()
     expect(fetch4).toHaveBeenCalledTimes(2)
     expect(FakeSocket.instances.at(-1)!).not.toBe(ws4)
