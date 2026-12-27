@@ -274,6 +274,7 @@ export class AgentProcessManager {
       const backendId = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
       if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
         configOps.clearInMemoryRolloverSession(this.host, agentId);
+        this.host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });
       }
     }
     if (restarts.length > 0) await Promise.allSettled(restarts);

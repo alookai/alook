@@ -4116,13 +4116,31 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     },
   );
 
-  it("forwards context_usage events to onContextUsage for live sessions and ignores superseded sessions", async () => {
-    const session = b1Session([]);
+  it("forwards context_usage only for non-superseded sessions, flags switchModel, and notifies boundary reset on idle account rollover", () => withFakeTimers(async () => {
+    const clock = makeTestClock(0, 5);
+    const first = b1Session([], "old-ctx", "t1", "old-ctx-inst");
+    const second = b1Session([], "new-ctx", "t2", "new-ctx-inst");
+    const sessions = [first, second];
     const onContextUsage = vi.fn();
-    const { mgr } = managerFor(() => session, { onContextUsage });
+    const boundaryResets: Array<{ agentId: string; sessionForgotten?: boolean; modelSwitched?: boolean }> = [];
+    const { mgr } = managerFor(() => sessions.shift()!, {
+      now: clock.now,
+      tickIntervalMs: 5,
+      resetStuckThresholdMs: 50,
+      stoppingStuckThresholdMs: 50,
+      onContextUsage,
+      onSessionBoundaryReset: (agentId, opts) => {
+        boundaryResets.push({
+          agentId,
+          ...(opts.sessionForgotten !== undefined ? { sessionForgotten: opts.sessionForgotten } : {}),
+          ...(opts.modelSwitched !== undefined ? { modelSwitched: opts.modelSwitched } : {}),
+        });
+      },
+    });
+    mgr.start();
     mgr.deliver("a1", { id: "ctx-1", text: "first" });
-    await session.fire("runtime_event", { kind: "session_init" });
-    await session.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 42_000, limit: 272_000 });
+    await first.fire("runtime_event", { kind: "session_init", sessionId: "sess-1" });
+    await first.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 42_000, limit: 272_000 });
     await drainEventTasks();
     expect(onContextUsage).toHaveBeenCalledExactlyOnceWith({
       agentId: "a1",
@@ -4130,8 +4148,40 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
       used: 42_000,
       limit: 272_000,
     });
+
+    // Supersede first session via switchModel + stoppingStuckThresholdMs so owner.superseded === true
+    await mgr.switchModel("a1", {
+      runtimeConfig: { ...B1_RUNTIME_CONFIG, model: { kind: "named", name: "gpt-5.4-mini" } },
+      launchId: "sw-1",
+      rewakePrompt: "switched",
+    });
+    expect(boundaryResets).toContainEqual({ agentId: "a1", modelSwitched: true });
+    await clock.advance(100);
+    await clock.advance(200);
+
+    // Late context_usage from superseded first session MUST be ignored (non-vacuous !sessionSuperseded proof)
+    await first.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 99_999, limit: 272_000 });
+    await drainEventTasks();
+    expect(onContextUsage).toHaveBeenCalledTimes(1);
+
+    await second.fire("runtime_event", { kind: "session_init", sessionId: "sess-1" });
+    await second.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 12_000, limit: 128_000 });
+    await drainEventTasks();
+    expect(onContextUsage).toHaveBeenLastCalledWith({
+      agentId: "a1",
+      backendId: B1_RUNTIME_CONFIG.runtime,
+      used: 12_000,
+      limit: 128_000,
+    });
+    await first.fire("exit", { reason: "requested", code: 0 });
+
+    // Idle agent with only resumeSessions populated (no live session) still fires sessionForgotten on account rollover
+    mgr.register("a-idle", { sessionId: "sess-idle", runtimeConfig: B1_RUNTIME_CONFIG });
+    boundaryResets.length = 0;
+    await mgr.rolloverBackendSessions([B1_RUNTIME_CONFIG.runtime as never]);
+    expect(boundaryResets).toContainEqual({ agentId: "a-idle", sessionForgotten: true });
     await mgr.stopAll();
-  });
+  }));
 
   it("waits for a late factory and closes its public stream without starting a prompt", async () => {
     const factory = makeDeferred<FakeSession>();

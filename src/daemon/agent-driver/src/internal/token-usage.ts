@@ -54,6 +54,22 @@ export function contextUsageTelemetry(
   };
 }
 
+export function sumContextUsageTokens(
+  source: string,
+  parts: readonly unknown[],
+  limit?: unknown,
+): Extract<AdapterEvent, { kind: "telemetry"; name: "context_usage" }> | null {
+  const present = parts.filter((value) => value !== undefined);
+  if (present.length === 0) return null;
+  let total = 0;
+  for (const value of present) {
+    const count = metric(value);
+    if (count === null || !Number.isSafeInteger(total + count)) return null;
+    total += count;
+  }
+  return contextUsageTelemetry(source, total, limit);
+}
+
 function cacheMetric(read: unknown, write: unknown): number | null {
   const present = [read, write].filter((value) => value !== undefined);
   if (present.length === 0) return null;

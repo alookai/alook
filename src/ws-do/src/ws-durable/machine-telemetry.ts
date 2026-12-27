@@ -145,7 +145,15 @@ function resolveUsageCalendar(
  * audience rather than a bot-specific delivery path.
  */
 const AgentActivityBaseSchema = AgentActivityMessageSchema
-  .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, quota: true, modelObservation: true, clones: true, contextUsage: true })
+  .omit({
+    usageTimeZone: true,
+    usageDay: true,
+    dailyUsage: true,
+    quota: true,
+    modelObservation: true,
+    clones: true,
+    contextUsage: true,
+  })
   .loose()
 
 const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
@@ -404,18 +412,11 @@ export async function handleActivityFrame(
     const mainActivityState = mainState ?? state
     const runtimeState: OwnedBotRuntimeState = !online ? "offline" : mainActivityState === "idle" ? "idle" : "working"
     const effectiveClones = !online ? [] : validClones
-    const parsedContextUsage = Object.hasOwn(raw, "contextUsage")
-      ? (raw.contextUsage === null ? null : BotContextUsageSchema.safeParse(raw.contextUsage))
-      : undefined
-    const validContextUsage: BotContextUsage | null | undefined =
-      parsedContextUsage === undefined
-        ? undefined
-        : parsedContextUsage === null
-          ? null
-          : parsedContextUsage.success
-            ? parsedContextUsage.data
-            : undefined
-    const effectiveContextUsage = online ? validContextUsage : undefined
+    const effectiveContextUsage: BotContextUsage | null | undefined = !online || !Object.hasOwn(raw, "contextUsage")
+      ? undefined
+      : raw.contextUsage === null
+        ? null
+        : BotContextUsageSchema.safeParse(raw.contextUsage).data
     const runtimeInput = {
       online,
       state: runtimeState,

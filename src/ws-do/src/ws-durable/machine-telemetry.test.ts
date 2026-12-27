@@ -1893,7 +1893,7 @@ describe("WebSocketDurableObject", () => {
 
     it("forwards valid contextUsage and null clears through telemetryCache while ignoring malformed values", async () => {
       const { durable, ws } = createConnectedMachineDO()
-      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true } as any)
+      mockGetBotBinding.mockResolvedValue({ ...BOT_BINDING, runtime: "codex" })
       mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
       mockGetFriendUserIds.mockResolvedValue([])
       const sendAct = (extra: Record<string, unknown> = {}) =>

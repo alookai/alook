@@ -8,7 +8,7 @@ import type {
   LaneStartInput,
   LaneStopInput,
 } from "../../internal/adapter.js";
-import { SettledUsageProjector } from "../../internal/token-usage.js";
+import { SettledUsageProjector, sumContextUsageTokens } from "../../internal/token-usage.js";
 import { scrubDriverErrorMessage } from "../../internal/errors.js";
 import { resolveOpenCodeCompatibility } from "./compatibility.js";
 import {
@@ -365,6 +365,8 @@ export class OpenCodeV2ServiceLane extends OpenCodeServiceLane {
       ...(model ? { model: model.observation.model } : {}),
     });
     if (usage) this.events.emit("runtime_event", usage);
+    const ctx = sumContextUsageTokens("opencode.v2", [tokens.input, cache?.read, cache?.write]);
+    if (ctx) this.events.emit("runtime_event", ctx);
     this.usage.release(identity);
   }
 

@@ -19,9 +19,7 @@ import { MAX_OWNED_BOT_RUNTIME_ENTRIES, type ConnectionState, type WsDurableCont
 import { createPrimaryDb } from "./typing-fanout"
 
 export const OWNED_BOT_RUNTIME_KEY = "owned-bot-runtime"
-export const OWNED_BOT_CONTEXT_USAGE_KEY = "owned-bot-context-usage"
 export const BOT_RUNTIME_RESYNC_COOLDOWN_MS = 1_500
-const CONTEXT_USAGE_BATCH_MAX = 64
 const LEGACY_KEYS = ["owned-bot-clones", "owned-bot-activity"] as const
 const VALID_RUNTIME_STATES = new Set<OwnedBotRuntimeState>(["offline", "idle", "working"])
 
@@ -63,14 +61,6 @@ export type OwnedBotRuntimeMutation =
 
 export function createOwnedBotRuntimeState(): OwnedBotRuntimeStoreState {
   return { hydrated: false, hydratePromise: null, byBotId: new Map(), contextUsageByBotId: new Map() }
-}
-
-function normalizeContextUsage(usage: BotContextUsage): BotContextUsage {
-  return usage.limit != null ? { used: usage.used, limit: usage.limit } : { used: usage.used }
-}
-
-function areContextUsagesEqual(left: BotContextUsage | undefined, right: BotContextUsage): boolean {
-  return left !== undefined && left.used === right.used && (left.limit ?? null) === (right.limit ?? null)
 }
 
 function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBotRuntimeEntry): boolean {
@@ -120,22 +110,6 @@ async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntim
         } else if (stored === undefined && storage.delete) {
           await Promise.allSettled(LEGACY_KEYS.map((key) => storage.delete!(key)))
         }
-        const storedContext = await storage.get<Record<string, unknown>>(OWNED_BOT_CONTEXT_USAGE_KEY)
-        if (storedContext && typeof storedContext === "object" && !Array.isArray(storedContext)) {
-          for (const [botId, rawUsage] of Object.entries(storedContext)) {
-            if (!botId || state.contextUsageByBotId.has(botId)) continue
-            if (!state.byBotId.get(botId)?.online) continue
-            const parsed = BotContextUsageSchema.safeParse(rawUsage)
-            if (parsed.success) {
-              setBoundedMapEntry(
-                state.contextUsageByBotId,
-                botId,
-                normalizeContextUsage(parsed.data),
-                MAX_OWNED_BOT_RUNTIME_ENTRIES,
-              )
-            }
-          }
-        }
       }
       state.hydrated = true
     })().finally(() => { state.hydratePromise = null })
@@ -155,20 +129,6 @@ async function persist(context: WsDurableContext, state: OwnedBotRuntimeStoreSta
     await storage.put(OWNED_BOT_RUNTIME_KEY, Object.fromEntries(state.byBotId))
   } catch (err) {
     context.log.warn("owned_bot_runtime_persist_failed", { err: String(err) })
-  }
-}
-
-async function persistContextUsage(context: WsDurableContext, state: OwnedBotRuntimeStoreState): Promise<void> {
-  const storage = context.ctx.storage
-  if (!storage?.put) return
-  try {
-    if (state.contextUsageByBotId.size === 0 && storage.delete) {
-      await storage.delete(OWNED_BOT_CONTEXT_USAGE_KEY)
-      return
-    }
-    await storage.put(OWNED_BOT_CONTEXT_USAGE_KEY, Object.fromEntries(state.contextUsageByBotId))
-  } catch (err) {
-    context.log.warn("owned_bot_context_usage_persist_failed", { err: String(err) })
   }
 }
 
@@ -247,27 +207,13 @@ function broadcastRuntimeUpdate(
 
 type BotContextUsageItem = { botId: string; contextUsage: BotContextUsage | null }
 
-function encodeContextUsageBodies(bots: readonly BotContextUsageItem[], snapshot = false): string[] {
-  const bodies: string[] = []
-  for (let i = 0; i < bots.length; i += CONTEXT_USAGE_BATCH_MAX) {
-    const encoded = encodeCommunityBrowserEvent({
-      type: WS_EVENTS.BOT_CONTEXT_USAGE,
-      bots: bots.slice(i, i + CONTEXT_USAGE_BATCH_MAX),
-      ...(snapshot && i === 0 ? { snapshot: true } : {}),
-    })
-    if (encoded.ok) bodies.push(encoded.body)
-  }
-  return bodies
-}
-
-function broadcastContextUsageUpdate(
-  context: WsDurableContext,
-  targetUserId: string,
-  bots: readonly BotContextUsageItem[],
-  unverifiedSockets?: ReadonlySet<WebSocket>,
-): number {
-  const bodies = encodeContextUsageBodies(bots)
-  return sendBodiesToUserSockets(context, targetUserId, bodies, unverifiedSockets)
+function encodeContextUsageFrame(bots: readonly BotContextUsageItem[], snapshot = false): string | null {
+  const encoded = encodeCommunityBrowserEvent({
+    type: WS_EVENTS.BOT_CONTEXT_USAGE,
+    bots: [...bots],
+    ...(snapshot ? { snapshot: true } : {}),
+  })
+  return encoded.ok ? encoded.body : null
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -336,8 +282,11 @@ async function applyMutation(
     }
   }
   const writeContextIfChanged = (botId: string, usage: BotContextUsage) => {
-    const normalized = normalizeContextUsage(usage)
-    if (areContextUsagesEqual(contextUsageByBotId.get(botId), normalized)) return
+    const normalized: BotContextUsage = usage.limit != null
+      ? { used: usage.used, limit: usage.limit }
+      : { used: usage.used }
+    const prior = contextUsageByBotId.get(botId)
+    if (prior && prior.used === normalized.used && (prior.limit ?? null) === (normalized.limit ?? null)) return
     setBoundedMapEntry(contextUsageByBotId, botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
     changedContextUsage.push({ botId, contextUsage: normalized })
   }
@@ -362,7 +311,13 @@ async function applyMutation(
         : bot.preserveExistingClones && sameOnlineMachine && bot.online
           ? existing.clones
           : []
-      const nextEntry = normalizeEntry({ botId: bot.botId, machineId: mutation.machineId, online: bot.online, state, clones })
+      const nextEntry = normalizeEntry({
+        botId: bot.botId,
+        machineId: mutation.machineId,
+        online: bot.online,
+        state,
+        clones,
+      })
       writeIfChanged(nextEntry)
       if (!nextEntry.online || !(bot.preserveExistingContextUsage && sameOnlineMachine)) {
         clearContextIfPresent(bot.botId)
@@ -400,12 +355,12 @@ async function applyMutation(
   const contextChanged = changedContextUsage.length > 0
   if (!runtimeChanged && !contextChanged) return { ok: true, sent: 0, changed: false }
   if (runtimeChanged) await persist(context, runtimeState)
-  if (contextChanged) await persistContextUsage(context, runtimeState)
   const runtimeSent = runtimeChanged
     ? broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds, unverifiedSockets)
     : 0
-  const contextSent = contextChanged
-    ? broadcastContextUsageUpdate(context, targetUserId, changedContextUsage, unverifiedSockets)
+  const contextBody = contextChanged ? encodeContextUsageFrame(changedContextUsage) : null
+  const contextSent = contextBody
+    ? sendBodiesToUserSockets(context, targetUserId, [contextBody], unverifiedSockets)
     : 0
   return {
     ok: true,
@@ -426,18 +381,15 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
   if (!runtimeState) return { ok: true, changed: events.map(() => false) }
 
   let anyChanged = false
-  let anyContextChanged = false
   const changed = events.map((event) => {
     let eventChanged = false
     for (const botId of event.removedBotIds ?? []) {
       if (runtimeState.byBotId.delete(botId)) eventChanged = true
-      if (runtimeState.contextUsageByBotId.delete(botId)) anyContextChanged = true
+      runtimeState.contextUsageByBotId.delete(botId)
     }
     for (const entry of event.bots) {
       const normalized = normalizeEntry(entry)
-      if (!normalized.online && runtimeState.contextUsageByBotId.delete(normalized.botId)) {
-        anyContextChanged = true
-      }
+      if (!normalized.online) runtimeState.contextUsageByBotId.delete(normalized.botId)
       if (!areEntriesEqual(runtimeState.byBotId.get(normalized.botId), normalized)) {
         setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
         eventChanged = true
@@ -447,7 +399,6 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
     return eventChanged
   })
   if (anyChanged) await persist(context, runtimeState)
-  if (anyContextChanged) await persistContextUsage(context, runtimeState)
   return { ok: true, changed }
 }
 
@@ -553,17 +504,15 @@ export async function sendOwnedBotRuntimeSnapshot(
       ? [...runtimeState.byBotId.values()].map((entry) => ({ ...entry, clones: [...entry.clones] }))
       : []
     const sendContextSnapshot = () => {
-      if (!runtimeState || runtimeState.contextUsageByBotId.size === 0) return true
       const contextBots: BotContextUsageItem[] = []
-      for (const [botId, usage] of runtimeState.contextUsageByBotId) {
-        if (runtimeState.byBotId.get(botId)?.online) {
-          contextBots.push({ botId, contextUsage: usage })
+      if (runtimeState) {
+        for (const [botId, usage] of runtimeState.contextUsageByBotId) {
+          if (runtimeState.byBotId.get(botId)?.online) contextBots.push({ botId, contextUsage: usage })
         }
       }
-      for (const body of encodeContextUsageBodies(contextBots, true)) {
-        try { ws.send(body) } catch { return false }
-      }
-      return true
+      const body = encodeContextUsageFrame(contextBots, true)
+      if (!body) return true
+      try { ws.send(body); return true } catch { return false }
     }
     const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, snapshotAt })
     if (encoded.ok) {

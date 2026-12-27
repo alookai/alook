@@ -1,4 +1,10 @@
-import type { AgentModelReport, BotContextUsage, DailyUsageSnapshot, HostAgentCloneSnapshot, OwnedBotRuntimeState } from "@alook/shared"
+import type {
+  AgentModelReport,
+  BotContextUsage,
+  DailyUsageSnapshot,
+  HostAgentCloneSnapshot,
+  OwnedBotRuntimeState,
+} from "@alook/shared"
 import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
@@ -31,6 +37,13 @@ function buildUsageFingerprint(snapshot: Pick<DailyUsageSnapshot, "metrics" | "b
     snapshot.metrics.activeMs ?? null,
     breakdowns,
   ])
+}
+
+interface BotRuntimeCacheInput {
+  online: boolean
+  state: OwnedBotRuntimeState
+  clones?: readonly HostAgentCloneSnapshot[]
+  contextUsage?: BotContextUsage | null
 }
 
 interface CachedBotRuntimeFingerprint {
@@ -193,12 +206,7 @@ export class MachineTelemetryCache {
   shouldSkipBotRuntime(
     machineId: string,
     agentId: string,
-    input: {
-      online: boolean
-      state: OwnedBotRuntimeState
-      clones?: readonly HostAgentCloneSnapshot[]
-      contextUsage?: BotContextUsage | null
-    },
+    input: BotRuntimeCacheInput,
     nowMs = Date.now(),
   ): boolean {
     const key = `${machineId}\u0000${agentId}`
@@ -212,12 +220,8 @@ export class MachineTelemetryCache {
       }
     }
     if (input.contextUsage !== undefined) {
-      if (
-        prior.contextUsageFingerprint === null
-        || prior.contextUsageFingerprint !== buildContextUsageFingerprint(input.contextUsage)
-      ) {
-        return false
-      }
+      const next = buildContextUsageFingerprint(input.contextUsage)
+      if (prior.contextUsageFingerprint === null || prior.contextUsageFingerprint !== next) return false
     }
     return true
   }
@@ -225,12 +229,7 @@ export class MachineTelemetryCache {
   recordBotRuntime(
     machineId: string,
     agentId: string,
-    input: {
-      online: boolean
-      state: OwnedBotRuntimeState
-      clones?: readonly HostAgentCloneSnapshot[]
-      contextUsage?: BotContextUsage | null
-    },
+    input: BotRuntimeCacheInput,
     nowMs = Date.now(),
   ): void {
     const key = `${machineId}\u0000${agentId}`

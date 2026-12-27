@@ -314,12 +314,13 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onUnreadDropped: (agentId, launchId, retryable) => {
       if (!deps.isStopping() && launchId !== undefined) channel.releaseInFlight(agentId, launchId, retryable === true);
     },
-    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten }) => {
+    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten, modelSwitched }) => {
       deps.memoryTurnTracker?.clearAgent(agentId);
       if (sessionForgotten) {
         telemetry.clearContextUsage(agentId);
         deps.memoryReminder?.clearSession(agentId);
       } else {
+        if (modelSwitched) telemetry.clearContextLimit(agentId);
         deps.memoryReminder?.cancelPending(agentId);
       }
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);

@@ -397,10 +397,12 @@ export class CodexEventNormalizer {
         }];
 
       case "thread/tokenUsage/updated": {
-        if (this.threadId === null || params?.threadId !== this.threadId) return [];
-        const last = params?.tokenUsage?.last;
+        const threadId = params?.threadId ?? params?.thread_id;
+        if (this.threadId === null || threadId !== this.threadId) return [];
+        const tokenUsage = params?.tokenUsage ?? params?.token_usage;
+        const last = tokenUsage?.last;
         const used = last?.inputTokens ?? last?.input_tokens;
-        const limit = params?.tokenUsage?.modelContextWindow ?? params?.tokenUsage?.model_context_window;
+        const limit = tokenUsage?.modelContextWindow ?? tokenUsage?.model_context_window;
         const context = contextUsageTelemetry("codex.thread_token_usage", used, limit);
         return context ? [context] : [];
       }

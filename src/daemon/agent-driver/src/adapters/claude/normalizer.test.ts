@@ -703,7 +703,7 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       limit: 200_000,
     }]);
 
-    // Session switch resets cached contextWindow; result fallback reads first valid contextWindow
+    // Session switch resets cached contextWindow; bracket-suffixed main model beats earlier subagent entry
     n.beginTurn();
     const turn3 = n.normalizeLine(J({
       type: "assistant",
@@ -726,6 +726,14 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       subtype: "success",
       session_id: "sess-2",
       modelUsage: {
+        "claude-haiku-4-5": {
+          inputTokens: 50,
+          outputTokens: 10,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          costUSD: 0.001,
+          contextWindow: 100_000,
+        },
         "claude-sonnet-4-6[1m]": {
           inputTokens: 500,
           outputTokens: 20,
@@ -743,5 +751,40 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       used: 500,
       limit: 1_000_000,
     });
+
+    // Mid-session model switch clears stale limit and never leaks another model's contextWindow
+    n.beginTurn();
+    const turn4 = n.normalizeLine(J({
+      type: "assistant",
+      session_id: "sess-2",
+      message: {
+        id: "msg-4",
+        model: "claude-opus-4-6",
+        usage: { input_tokens: 800 },
+        content: [{ type: "text", text: "switched" }],
+      },
+    }));
+    expect(turn4.filter((e) => e.kind === "telemetry")).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "claude.assistant_usage",
+      used: 800,
+    }]);
+    const res4 = n.normalizeLine(J({
+      type: "result",
+      subtype: "success",
+      session_id: "sess-2",
+      modelUsage: {
+        "claude-haiku-4-5": {
+          inputTokens: 50,
+          outputTokens: 10,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          costUSD: 0.001,
+          contextWindow: 100_000,
+        },
+      },
+    }));
+    expect(res4.filter((e) => e.kind === "telemetry" && e.name === "context_usage")).toEqual([]);
   });
 });

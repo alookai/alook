@@ -731,6 +731,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
   it("wires onContextUsage, onAgentSession, and sessionForgotten reset into telemetry context usage lifecycle", () => {
     const observeMainSession = vi.fn();
     const recordContextUsage = vi.fn();
+    const clearContextLimit = vi.fn();
     const clearContextUsage = vi.fn();
     const clearTokenUsageAvailability = vi.fn();
     const reportAgentSession = vi.fn(async () => {});
@@ -746,6 +747,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         clearTokenUsageAvailability,
         observeMainSession,
         recordContextUsage,
+        clearContextLimit,
         clearContextUsage,
         setTokenUsageAvailability: vi.fn(),
         recordTokenUsage: vi.fn(),
@@ -782,6 +784,11 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     });
 
     managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: true, sessionForgotten: false });
+    expect(clearContextUsage).not.toHaveBeenCalled();
+    expect(clearContextLimit).not.toHaveBeenCalled();
+
+    managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: true, modelSwitched: true });
+    expect(clearContextLimit).toHaveBeenCalledExactlyOnceWith("bot-1");
     expect(clearContextUsage).not.toHaveBeenCalled();
 
     managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: false, sessionForgotten: true });

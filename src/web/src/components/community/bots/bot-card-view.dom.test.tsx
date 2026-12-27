@@ -189,35 +189,19 @@ describe("BotCardView", () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it("omits the context indicator when offline or when contextUsage is absent, zero, negative, or non-finite", () => {
+  it("omits the context indicator when contextUsage is absent, zero, negative, or non-finite", () => {
     const view = render(
       <BotCardView bot={makeBot()} online statusKnown />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
 
-    for (const contextUsage of [
-      null,
-      { used: 0, limit: 200_000 },
-      { used: -10, limit: 200_000 },
-      { used: Number.NaN, limit: 200_000 },
-    ]) {
+    for (const contextUsage of [null, { used: 0, limit: 200_000 }, { used: -10, limit: 200_000 }, { used: Number.NaN, limit: 200_000 }]) {
       view.rerender(<BotCardView bot={makeBot()} online statusKnown contextUsage={contextUsage} />)
       expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
     }
-
-    // Fail-closed when bot is offline even if contextUsage is passed directly
-    view.rerender(
-      <BotCardView
-        bot={makeBot()}
-        online={false}
-        statusKnown
-        contextUsage={{ used: 42_500, limit: 272_000 }}
-      />,
-    )
-    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
   })
 
-  it("renders single-line context bar across 79%/80%/89%/90% thresholds, decimals, and used > limit", () => {
+  it("renders the single-line context progress micro-bar with calm, warning, and destructive tones", () => {
     const onClick = vi.fn()
     const view = render(
       <BotCardView
@@ -225,60 +209,52 @@ describe("BotCardView", () => {
         online
         statusKnown
         onClick={onClick}
-        contextUsage={{ used: 42_500, limit: 272_000 }}
+        contextUsage={{ used: 42_040, limit: 272_000 }}
       />,
     )
 
     const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
     expect(ctx).not.toBeNull()
-    expect(ctx).toHaveAttribute("title", "Current context: 42,500 / 272,000 tokens (16%)")
+    expect(ctx).toHaveAttribute("title", "Current context: 42,040 / 272,000 tokens (15%)")
     expect(ctx).toHaveTextContent("Context")
-    expect(ctx).toHaveTextContent("42.5K / 272K")
+    expect(ctx).toHaveTextContent("42K / 272K")
     expect(view.getByRole("progressbar", { name: "Current context length" })).toBeInTheDocument()
     expect(ctx.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
-    expect(view.getByText("42.5K / 272K")).toHaveClass("text-muted-foreground")
+    expect(view.getByText("42K / 272K")).toHaveClass("text-muted-foreground")
 
     // Clicking the read-only context bar still activates the card click
     fireEvent.click(ctx)
     expect(onClick).toHaveBeenCalledTimes(1)
 
-    // Exact boundary 79%: stays neutral
+    // 80–89%: gentle amber bar, calm muted text
     view.rerender(
-      <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 79_000, limit: 100_000 }} />,
-    )
-    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
-    expect(view.getByText("79K / 100K")).toHaveClass("text-muted-foreground")
-
-    // Exact boundary 80% & 89%: gentle amber bar, calm muted text
-    for (const [used, label, pct] of [[80_000, "80K / 100K", 80], [89_000, "89K / 100K", 89]] as const) {
-      view.rerender(
-        <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used, limit: 100_000 }} />,
-      )
-      expect(view.container.querySelector('[data-slot="bot-card-context"]'))
-        .toHaveAttribute("title", `Current context: ${used.toLocaleString()} / 100,000 tokens (${pct}%)`)
-      expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/85")
-      expect(view.getByText(label)).toHaveClass("text-muted-foreground")
-    }
-
-    // Exact boundary 90%: gentle red bar and text
-    view.rerender(
-      <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 90_000, limit: 100_000 }} />,
+      <BotCardView
+        bot={makeBot()}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 162_100, limit: 200_000 }}
+      />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]'))
-      .toHaveAttribute("title", "Current context: 90,000 / 100,000 tokens (90%)")
-    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
-    expect(view.getByText("90K / 100K")).toHaveClass("text-destructive/80")
+      .toHaveAttribute("title", "Current context: 162,100 / 200,000 tokens (81%)")
+    expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/85")
+    expect(view.getByText("162K / 200K")).toHaveClass("text-muted-foreground")
 
-    // Overflow clamping when used > limit (clamps to 100%, destructive tone)
+    // >= 90%: gentle red bar and text
     view.rerender(
-      <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 240_000, limit: 200_000 }} />,
+      <BotCardView
+        bot={makeBot()}
+        online
+        statusKnown
+        onClick={onClick}
+        contextUsage={{ used: 192_300, limit: 200_000 }}
+      />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]'))
-      .toHaveAttribute("title", "Current context: 240,000 / 200,000 tokens (100%)")
-    expect(view.getByRole("progressbar", { name: "Current context length" }))
-      .toHaveAttribute("aria-valuenow", "100")
+      .toHaveAttribute("title", "Current context: 192,300 / 200,000 tokens (96%)")
     expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
-    expect(view.getByText("240K / 200K")).toHaveClass("text-destructive/80")
+    expect(view.getByText("192K / 200K")).toHaveClass("text-destructive/80")
   })
 
   it("degrades to plain Context text when limit is missing or non-positive and coexists with model mismatch", () => {

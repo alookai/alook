@@ -1,6 +1,7 @@
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
+  SDK_WS_SESSION_PREFIX,
   WS_EVENTS,
   WS_UPGRADE_AUTH_HEADER,
   decodeCommunityBrowserEventBatch,
@@ -1295,6 +1296,12 @@ describe("current socket frame version admission", () => {
         snapshotAt: expect.any(String),
       }),
       {
+        type: "community:bot.context_usage",
+        bots: [],
+        snapshot: true,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      },
+      {
         type: "community:bot_task.update",
         botId: "*",
         channelId: "*",
@@ -2219,12 +2226,22 @@ describe("current socket frame version admission", () => {
       expect(res.headers.get("Retry-After")).toBe("1")
     })
 
-    it("broadcasts standalone BOT_CONTEXT_USAGE, hydrates snapshots on auth/resync, clears on null/offline/cold-replace/remove, and preserves OwnedBotRuntimeEntrySchema", async () => {
-      const { durable, ctx, env, getWebSockets } = setupDOWithSockets([])
+    it("streams in-memory BOT_CONTEXT_USAGE with zero DO storage writes, atomic resync snapshots, SDK isolation, and broadcast-batch clears", async () => {
+      const { durable, ctx, env, getWebSockets, storage, store } = setupDOWithSockets([])
       const ws = await authNewSocket(durable, getWebSockets, OWNER_IDENTITY)
+      const sdkWs = createMockWebSocket()
+      sdkWs.serializeAttachment({
+        type: "user",
+        authenticated: true,
+        userId: OWNER_IDENTITY.userId,
+        sessionId: `${SDK_WS_SESSION_PREFIX}code_1`,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      })
+      getWebSockets.mockImplementation(() => [ws, sdkWs])
       ws.send.mockClear()
+      sdkWs.send.mockClear()
 
-      // Upsert online bot with contextUsage -> emits BOT_RUNTIME_UPDATE (strictly without contextUsage) + BOT_CONTEXT_USAGE
+      // Upsert online bot with contextUsage -> emits BOT_RUNTIME_UPDATE (without contextUsage) + BOT_CONTEXT_USAGE
       await expectResponseJson(
         upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 42_000, limit: 272_000 } }),
         200,
@@ -2238,14 +2255,18 @@ describe("current socket frame version admission", () => {
           schemaVersion: BUSINESS_SCHEMA_VERSION,
         },
       ])
+      expect(sdkWs.send).not.toHaveBeenCalled()
+      expect(store.has("owned-bot-context-usage")).toBe(false)
 
-      // Context-only change -> ONLY BOT_CONTEXT_USAGE (no redundant BOT_RUNTIME_UPDATE); repeat is deduped
+      // Context-only change -> ONLY BOT_CONTEXT_USAGE, 0 DO storage writes; duplicate is deduped
       ws.send.mockClear()
+      storage.put.mockClear()
       await expectResponseJson(
         upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
         200,
         { sent: 1, changed: true },
       )
+      expect(storage.put).not.toHaveBeenCalled()
       expect(readSentFrames(ws)).toEqual([{
         type: "community:bot.context_usage",
         bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
@@ -2259,29 +2280,37 @@ describe("current socket frame version admission", () => {
       )
       expect(ws.send).not.toHaveBeenCalled()
 
-      // Fresh DO restart hydrates separate owned-bot-context-usage storage and sends snapshot on auth + resync
-      const woken = new WebSocketDurableObject(ctx, env)
-      const ws2 = await authNewSocket(woken, getWebSockets, OWNER_IDENTITY)
-      expect(readSentFrames(ws2).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
-        type: "community:bot.context_usage",
-        bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
-        snapshot: true,
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      }])
-      ws2.send.mockClear()
-      await sendRuntimeResync(woken, ws2)
+      // Direct community-broadcast of BOT_CONTEXT_USAGE is also blocked for SDK sockets
+      await expectStatus(durable.fetch(new Request("http://internal/community-broadcast", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: OWNER_IDENTITY.userId,
+        },
+        body: JSON.stringify({
+          type: "community:bot.context_usage",
+          bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      })), 200)
+      expect(sdkWs.send).not.toHaveBeenCalled()
+
+      // Live DO auth + resync send atomic BOT_CONTEXT_USAGE snapshot with in-memory values
+      ws.send.mockClear()
+      await sendRuntimeResync(durable, ws)
       await flushAsyncWork()
-      expect(readSentFrames(ws2).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
+      expect(readSentFrames(ws).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
         type: "community:bot.context_usage",
         bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
         snapshot: true,
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }])
 
-      // Steady-state replace_machine with preserveExistingContextUsage: true keeps contextUsage
-      ws2.send.mockClear()
+      // Steady-state replace_machine preserves contextUsage; cold replace_machine clears it
+      ws.send.mockClear()
       await expectResponseJson(
-        replaceMachine(woken, [{
+        replaceMachine(durable, [{
           botId: "bot_1",
           online: true,
           state: "working",
@@ -2292,35 +2321,60 @@ describe("current socket frame version admission", () => {
         200,
         { sent: 0, changed: false },
       )
-      expect(ws2.send).not.toHaveBeenCalled()
+      expect(ws.send).not.toHaveBeenCalled()
 
-      // Cold replace_machine (preserveExistingContextUsage: false) clears stale contextUsage
-      ws2.send.mockClear()
       await expectResponseJson(
-        replaceMachine(woken, [{ botId: "bot_1", online: true, state: "working" }]),
+        replaceMachine(durable, [{ botId: "bot_1", online: true, state: "working" }]),
         200,
         { sent: 1, changed: true },
       )
-      expect(readSentFrames(ws2)).toEqual([{
+      expect(readSentFrames(ws)).toEqual([{
         type: "community:bot.context_usage",
         bots: [{ botId: "bot_1", contextUsage: null }],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }])
 
-      // Explicit null clear, offline_machine clear, and remove_bot clear
-      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: 12_000 } }), 200)
-      ws2.send.mockClear()
-      await expectResponseJson(upsertBotRuntime(woken, "bot_1", { contextUsage: null }), 200, { sent: 1, changed: true })
-      expect(readSentFrames(ws2)).toEqual([{
+      // Broadcast batch offline/removal clears in-memory contextUsage
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 12_000 } }), 200)
+      const batchRes = await durable.fetch(new Request("http://internal/community-broadcast-batch", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          [INTERNAL_USER_TARGET_HEADER]: OWNER_IDENTITY.userId,
+        },
+        body: JSON.stringify({
+          events: [{
+            type: "community:bot.runtime_update",
+            bots: [runtimeBot("bot_1", "offline")],
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+          }],
+        }),
+      }))
+      expect(batchRes.status).toBe(200)
+      const wsAfterBatch = await authNewSocket(durable, getWebSockets, OWNER_IDENTITY)
+      expect(readSentFrames(wsAfterBatch).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [],
+        snapshot: true,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+      getWebSockets.mockImplementation(() => [ws, sdkWs])
+
+      // Explicit null, offline_machine, remove_bot clears, and DO cold wake starts empty
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 12_000 } }), 200)
+      ws.send.mockClear()
+      await expectResponseJson(upsertBotRuntime(durable, "bot_1", { contextUsage: null }), 200, { sent: 1, changed: true })
+      expect(readSentFrames(ws)).toEqual([{
         type: "community:bot.context_usage",
         bots: [{ botId: "bot_1", contextUsage: null }],
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }])
 
-      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: 9_000 } }), 200)
-      ws2.send.mockClear()
-      await expectResponseJson(offlineMachine(woken), 200, { sent: 1, changed: true })
-      expect(readSentFrames(ws2)).toEqual([
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 9_000 } }), 200)
+      ws.send.mockClear()
+      await expectResponseJson(offlineMachine(durable), 200, { sent: 1, changed: true })
+      expect(readSentFrames(ws)).toEqual([
         runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "offline")] }),
         {
           type: "community:bot.context_usage",
@@ -2329,10 +2383,10 @@ describe("current socket frame version admission", () => {
         },
       ])
 
-      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: 7_000 } }), 200)
-      ws2.send.mockClear()
-      await expectResponseJson(postOwnedBotRuntime(woken, { op: "remove_bot", botId: "bot_1" }), 200, { sent: 1, changed: true })
-      expect(readSentFrames(ws2)).toEqual([
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 7_000 } }), 200)
+      ws.send.mockClear()
+      await expectResponseJson(postOwnedBotRuntime(durable, { op: "remove_bot", botId: "bot_1" }), 200, { sent: 1, changed: true })
+      expect(readSentFrames(ws)).toEqual([
         runtimeFrame("community:bot.runtime_update", { bots: [], removedBotIds: ["bot_1"] }),
         {
           type: "community:bot.context_usage",
@@ -2341,7 +2395,15 @@ describe("current socket frame version admission", () => {
         },
       ])
 
-      // Rejects invalid contextUsage on internal mutation endpoint
+      // Cold wake emits empty atomic snapshot (no persisted stale contextUsage)
+      const woken = new WebSocketDurableObject(ctx, env)
+      const ws2 = await authNewSocket(woken, getWebSockets, OWNER_IDENTITY)
+      expect(readSentFrames(ws2).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [],
+        snapshot: true,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
       await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: -1 } }), 400)
     })
   })

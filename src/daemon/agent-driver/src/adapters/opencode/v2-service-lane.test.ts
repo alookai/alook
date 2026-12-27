@@ -324,7 +324,8 @@ describe("OpenCode CLI v2 persisted message authority", () => {
     native.finish();
     await vi.waitFor(() => expect(native.ends).toHaveLength(1));
     expect(native.events.filter((event) => event.kind === "assistant_message_completed")).toEqual([{ kind: "assistant_message_completed", text: "done" }]);
-    expect(native.events.filter((event) => event.kind === "telemetry")).toHaveLength(1);
+    expect(native.events.filter((event) => event.kind === "telemetry")).toHaveLength(2);
+    expect(native.events).toContainEqual({ kind: "telemetry", name: "context_usage", source: "opencode.v2", used: 14 });
     native.active = true;
     expect(await lane.send({ mode: "idle", text: "second", terminalOwner: "msg_second" })).toMatchObject({ ok: true });
     native.deliver();
@@ -404,5 +405,33 @@ describe("OpenCode CLI v2 persisted message authority", () => {
     };
     await vi.waitFor(() => expect(native.ends).toHaveLength(1));
     expect(native.errors).toHaveLength(0);
+  });
+
+  it("emits context_usage for completed assistant steps and skips partial invalid token counts", async () => {
+    const native = new NativeV2();
+    const lane = native.lane();
+    await lane.start({ text: "one", terminalOwner: "msg_root" });
+    native.deliver();
+    native.messages.push(
+      {
+        id: "msg_ctx_ok",
+        type: "assistant",
+        time: { completed: 1 },
+        content: [{ type: "text", text: "ok" }],
+        tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 400, write: 50 } },
+      },
+      {
+        id: "msg_ctx_bad",
+        type: "assistant",
+        time: { completed: 2 },
+        content: [{ type: "text", text: "bad" }],
+        tokens: { input: 100, output: 10, reasoning: 0, cache: { read: -1, write: 0 } },
+      },
+    );
+    native.finish();
+    await vi.waitFor(() => expect(native.ends).toHaveLength(1));
+    expect(native.events.filter((event) => event.kind === "telemetry" && event.name === "context_usage")).toEqual([
+      { kind: "telemetry", name: "context_usage", source: "opencode.v2", used: 550 },
+    ]);
   });
 });
