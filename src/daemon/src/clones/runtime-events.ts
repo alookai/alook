@@ -334,14 +334,7 @@ export function handleCloneSessionEvent(
       commitPendingDelivery(entry);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
-      if (entry.dirty && !entry.steeringInFlight && !entry.pendingAccountRollover) {
-        void flushCloneEntry(host, entry);
-      }
-      if (!entry.busy && !entry.steeringInFlight) {
-        host.setCloneWorking(entry, false);
-        armEntryIdleTimer(host, entry);
-        host.onCloneIdle(entry);
-      }
+      settleCloneTurnEnd(host, entry);
       return;
     }
     case "turn_failed": {
@@ -404,14 +397,7 @@ export function handleCloneSessionEvent(
           );
         }
       }
-      if (entry.dirty && !entry.steeringInFlight && !entry.pendingAccountRollover) {
-        void flushCloneEntry(host, entry);
-      }
-      if (!entry.busy && !entry.steeringInFlight) {
-        host.setCloneWorking(entry, false);
-        armEntryIdleTimer(host, entry);
-        host.onCloneIdle(entry);
-      }
+      settleCloneTurnEnd(host, entry);
       return;
     }
     case "session_closed": {
@@ -445,6 +431,17 @@ export function handleCloneSessionEvent(
   }
 }
 
+function settleCloneTurnEnd(host: CloneEventHost, entry: ActiveCloneEntry): void {
+  if (entry.dirty && !entry.steeringInFlight && !entry.pendingAccountRollover) {
+    void flushCloneEntry(host, entry);
+  }
+  if (!entry.busy && !entry.steeringInFlight) {
+    host.setCloneWorking(entry, false);
+    armEntryIdleTimer(host, entry);
+    host.onCloneIdle(entry);
+  }
+}
+
 export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEntry): Promise<void> {
   if (entry.stopping) return;
   if (entry.busy) {
@@ -466,13 +463,15 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       ? formatLocalUnreadPrompt(pulled.messages, pulled.hasMore, pulled.ackBeaconId)
       : "";
     const text = withCloneReminder(pendingMilestone, unreadText);
+    const abortIfStale = (): boolean => {
+      if (entry.stopping) return true;
+      if (entry.flushGen === gen) return false;
+      if (pulled.messages.length > 0) entry.dirty = true;
+      return true;
+    };
     try {
       const outcome = await entry.session.send({ text, steer: true });
-      if (entry.stopping) return;
-      if (entry.flushGen !== gen) {
-        if (pulled.messages.length > 0) entry.dirty = true;
-        return;
-      }
+      if (abortIfStale()) return;
       const returnedThisSteer = entry.steerReturnedWhileInFlight
         || Boolean(outcome?.commandId && entry.inFlightReturnedSteerIds.has(outcome.commandId));
       if (returnedThisSteer || (outcome && outcome.delivered === false)) {
@@ -494,11 +493,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       if (entry.committedSteerReverts.length > 64) entry.committedSteerReverts.shift();
       if (entry.busy) armEntryStuckTurnTimer(host, entry);
     } catch (err) {
-      if (entry.stopping) return;
-      if (entry.flushGen !== gen) {
-        if (pulled.messages.length > 0) entry.dirty = true;
-        return;
-      }
+      if (abortIfStale()) return;
       steerRefused = true;
       if (pulled.messages.length > 0) entry.dirty = true;
       host.onError?.(entry.agentId, entry.handle, err);

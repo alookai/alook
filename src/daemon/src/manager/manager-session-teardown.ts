@@ -1,7 +1,7 @@
 import type { AgentMessage, AgentSessionResult, BuiltinBackendId } from "@alook/agent-driver";
 import type { AgentMsg } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
-import { consumePendingAccountRollover } from "./manager-runtime-config.js";
+import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
 import {
   SESSION_STOP_GRACE_MS,
   type ActiveSpawnState,
@@ -137,7 +137,7 @@ export function createSessionLifecycleHandlers(
       host.appliedRuntimeConfigs.delete(agentId);
       host.activeSpawnState.delete(agentId);
       host.nonCleanEndMarker.delete(agentId);
-      consumePendingAccountRollover(host, agentId);
+      host.pendingAccountRollover.delete(agentId);
     }
     const stripInboxUnread = state.terminationSemantics === "owner_request"
       || host.state.agents[agentId]?.resetting === true
@@ -223,7 +223,7 @@ export function createSessionLifecycleHandlers(
       host.appliedRuntimeConfigs.delete(agentId);
       host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
-      consumePendingAccountRollover(host, agentId);
+      host.pendingAccountRollover.delete(agentId);
       host.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
     }
   };
@@ -263,8 +263,8 @@ export function createSessionLifecycleHandlers(
           || host.activeSpawnState.get(agentId) !== state
           || !state.pendingDeliverySpans.has(keptId)
         );
-        const abortForAccountRollover = () => {
-          if (state.activeSpan !== null || !host.pendingAccountRollover.delete(agentId)) return false;
+        const abortBatchForRollover = (prepared?: Awaited<ReturnType<typeof host.runUnreadPreparation>>) => {
+          if (state.activeSpan !== null || !state.session || !host.pendingAccountRollover.delete(agentId)) return false;
           const unreadSet = new Set(unreadIndices);
           const requeue: AgentMsg[] = [];
           for (let i = 0; i < batch.length; i += 1) {
@@ -275,11 +275,14 @@ export function createSessionLifecycleHandlers(
             }
             if (state.pendingDeliverySpans.has(id)) host.skipPendingDelivery(state, id);
           }
-          if (requeue.length > 0) host.dispatch({ type: "queue_delivery", agentId, messages: requeue });
-          host.notifyUnreadDropped(agentId, representativeMsg.unreadLaunchId, true);
-          if (state.session) {
-            void host.restartForRuntimeConfig(agentId, state.session, { forgetSession: true });
-          }
+          abortUnreadForAccountRollover(
+            host,
+            agentId,
+            state.session,
+            representativeMsg.unreadLaunchId,
+            prepared,
+            requeue,
+          );
           return true;
         };
         if (isStaleOrClosed()) {
@@ -288,7 +291,7 @@ export function createSessionLifecycleHandlers(
           }
           return [];
         }
-        if (abortForAccountRollover()) return [];
+        if (abortBatchForRollover()) return [];
         const delivery: "prompt" | "steer" = context?.delivery ?? (state.activeSpan == null ? "prompt" : "steer");
         const prepared = await host.runUnreadPreparation(agentId, representativeMsg, { delivery });
         if (isStaleOrClosed()) {
@@ -297,7 +300,7 @@ export function createSessionLifecycleHandlers(
           }
           return [];
         }
-        if (abortForAccountRollover()) return [];
+        if (abortBatchForRollover(prepared)) return [];
         if (prepared.kind === "skip") {
           host.skipPendingDelivery(state, keptId);
           try { prepared.onSkipped?.(); } catch {}

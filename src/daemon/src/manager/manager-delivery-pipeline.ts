@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@alook/agent-driver";
 import type { AgentMsg } from "./manager-policy.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
+import { hasPendingBoundaryUpdate } from "./manager-runtime-config.js";
 import {
   SESSION_STOP_GRACE_MS,
   isTurnBoundarySteeringCancellation,
@@ -38,6 +39,28 @@ export function prepareDelivery(
   };
 }
 
+export function abortUnreadForAccountRollover(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  session: DaemonAgentSession,
+  unreadLaunchId?: string,
+  prepared?: PreparedUnreadDelivery,
+  requeueMessages?: readonly AgentMsg[],
+): void {
+  if (requeueMessages && requeueMessages.length > 0) {
+    host.dispatch({ type: "queue_delivery", agentId, messages: [...requeueMessages] });
+  }
+  if (prepared?.kind === "skip") {
+    try { prepared.onSkipped?.(); } catch {}
+  } else {
+    if (prepared?.kind === "deliver") {
+      try { prepared.onReturned?.(true); } catch {}
+    }
+    host.notifyUnreadDropped(agentId, unreadLaunchId, true);
+  }
+  void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
+}
+
 export function canSend(host: ManagerRuntimeHost, agentId: string): boolean {
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
@@ -45,8 +68,7 @@ export function canSend(host: ManagerRuntimeHost, agentId: string): boolean {
   if (
     !session || !owner || owner.session !== session || owner.torndown || owner.superseded
     || agent?.status !== "running" || agent.resetting
-    || host.pendingRuntimeConfigUpdates.has(agentId)
-    || host.pendingAccountRollover.has(agentId)
+    || hasPendingBoundaryUpdate(host, agentId)
     || agent.execution.sessionInstanceId !== session.sessionInstanceId
   ) return false;
   const driverState = session.snapshot().state;
@@ -121,11 +143,9 @@ export function settlePendingDelivery(
     outcome,
     ...(outcome === "skipped" || outcome === "rejected" ? { nowMs: host.now() } : {}),
   }, owner);
-  const hasPendingBoundaryUpdate = (id: string) =>
-    host.pendingRuntimeConfigUpdates.has(id) || host.pendingAccountRollover.has(id);
   if (
     (outcome === "skipped" || outcome === "rejected" || outcome === "failed")
-    && hasPendingBoundaryUpdate(owner.agentId)
+    && hasPendingBoundaryUpdate(host, owner.agentId)
   ) {
     queueMicrotask(() => {
       if (
@@ -133,7 +153,7 @@ export function settlePendingDelivery(
         || owner.torndown
         || owner.superseded
         || owner.terminationSemantics === "owner_request"
-        || !hasPendingBoundaryUpdate(owner.agentId)
+        || !hasPendingBoundaryUpdate(host, owner.agentId)
         || host.sessions.get(owner.agentId) !== owner.session
         || !host.canConvergeRuntimeConfigNow(host.state.agents[owner.agentId])
       ) {

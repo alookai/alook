@@ -274,34 +274,53 @@ export const createAccountEnvResolver = (
 ): ResolveAccountEnvFn => (backend, launchOpts) =>
   resolveAccountEnvPatch(store, backend, { ...options, hasCustomEndpoint: launchOpts?.hasCustomEndpoint });
 
-export interface PinnedLaunchAccount {
-  accountId: string | null;
-  pinnedAccountEnv?: AccountEnvPatch;
-  pinnedAccountError?: { code: string; message: string };
+export type ActiveAccountIdForFn = (
+  backendId: BuiltinBackendId,
+  options?: { hasCustomEndpoint?: boolean },
+) => string | null;
+
+export function usesManagedAccountPool(
+  backendId: string | undefined,
+  targets: ReadonlySet<string>,
+  runtimeConfig?: { provider?: unknown } | null,
+  hasCustomEndpoint?: boolean,
+): boolean {
+  if (!backendId || !targets.has(backendId)) return false;
+  return !(backendId === "claude" && (hasCustomEndpoint ?? hasCustomEndpointProvider(runtimeConfig ?? undefined)));
 }
 
-export function resolvePinnedLaunchAccount(params: {
+export function tryActiveAccountId(
+  activeAccountIdFor: ActiveAccountIdForFn | undefined,
+  backendId: BuiltinBackendId,
+  hasCustomEndpoint: boolean,
+): string | null | undefined {
+  if (!activeAccountIdFor) return undefined;
+  try {
+    return activeAccountIdFor(backendId, { hasCustomEndpoint });
+  } catch {
+    return undefined;
+  }
+}
+
+export function pinLaunchAccountEnv(params: {
   backendId: BuiltinBackendId;
   hasCustomEndpoint: boolean;
   resolveAccountEnv?: ResolveAccountEnvFn;
-  activeAccountIdFor?: (
-    backendId: BuiltinBackendId,
-    options?: { hasCustomEndpoint?: boolean },
-  ) => string | null;
-}): PinnedLaunchAccount {
+  activeAccountIdFor?: ActiveAccountIdForFn;
+}): { accountId: string | null; hasError: boolean; resolveAccountEnv?: ResolveAccountEnvFn } {
   const opts = { hasCustomEndpoint: params.hasCustomEndpoint };
   try {
     if (params.resolveAccountEnv) {
-      const pinnedAccountEnv = params.resolveAccountEnv(params.backendId, opts);
-      return { accountId: pinnedAccountEnv.accountId, pinnedAccountEnv };
+      const patch = params.resolveAccountEnv(params.backendId, opts);
+      return { accountId: patch.accountId, hasError: false, resolveAccountEnv: () => patch };
     }
     if (params.activeAccountIdFor) {
-      return { accountId: params.activeAccountIdFor(params.backendId, opts) };
+      return { accountId: params.activeAccountIdFor(params.backendId, opts), hasError: false };
     }
-    return { accountId: null };
+    return { accountId: null, hasError: false };
   } catch (err) {
     if (err instanceof AccountStoreError) {
-      return { accountId: null, pinnedAccountError: { code: err.code, message: err.message } };
+      return { accountId: null, hasError: true, resolveAccountEnv: () => { throw err; } };
     }
     throw err;
   }

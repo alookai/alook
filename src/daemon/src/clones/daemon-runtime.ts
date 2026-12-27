@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-import { hasCustomEndpointProvider, resolvePinnedLaunchAccount } from "../accounts/account-env.js";
+import { hasCustomEndpointProvider, pinLaunchAccountEnv } from "../accounts/account-env.js";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
@@ -10,7 +10,7 @@ import type { DaemonBot } from "../daemon/daemon-types.js";
 import type { Logger } from "../logger.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
-import { isSessionAccountMismatch } from "../manager/manager-runtime-config.js";
+import { isCloneAccountMismatch } from "./jsonl-log.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import { runtimeModelName } from "../runtime-config.js";
 import {
@@ -186,17 +186,16 @@ export function createDaemonLocalCloneRuntime(
       }
       const backendId = activeRuntime.runtime as BuiltinBackendId;
       const hasCustomEndpoint = hasCustomEndpointProvider(activeRuntime);
-      const { accountId: launchAccountId, pinnedAccountEnv, pinnedAccountError } =
-        resolvePinnedLaunchAccount({
-          backendId,
-          hasCustomEndpoint,
-          resolveAccountEnv: deps.resolveAccountEnv,
-          activeAccountIdFor: deps.activeAccountIdFor,
-        });
+      const pinned = pinLaunchAccountEnv({
+        backendId,
+        hasCustomEndpoint,
+        resolveAccountEnv: deps.resolveAccountEnv,
+        activeAccountIdFor: deps.activeAccountIdFor,
+      });
       const effectiveResumeSessionId =
         resumeSessionId
         && clone.backendId === activeRuntime.runtime
-        && !isSessionAccountMismatch(clone.accountId, launchAccountId)
+        && !isCloneAccountMismatch(clone.accountId, pinned.accountId)
           ? resumeSessionId
           : undefined;
       const ctx: HostLaunchContext = {
@@ -206,8 +205,7 @@ export function createDaemonLocalCloneRuntime(
         standingPrompt,
         prompt: "",
         agentCliPath: deps.agentCliPath,
-        ...(pinnedAccountEnv ? { pinnedAccountEnv } : {}),
-        ...(pinnedAccountError ? { pinnedAccountError } : {}),
+        ...(pinned.resolveAccountEnv ? { resolveAccountEnv: pinned.resolveAccountEnv } : {}),
         credentialProxy: {
           broker: deps.broker,
           proxyUrl: proxyUrlRef,
@@ -236,7 +234,7 @@ export function createDaemonLocalCloneRuntime(
       return adaptDaemonSessionForClone(session, {
         backendId,
         configuredModel,
-        ...(pinnedAccountError ? {} : { accountId: launchAccountId }),
+        ...(pinned.hasError ? {} : { accountId: pinned.accountId }),
         hasCustomEndpoint,
       });
     },

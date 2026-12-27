@@ -225,23 +225,23 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
       { now: now() },
     );
     if (control.kind === "missing") return recent;
-    const { attemptedSessionId, fencedSessionId, sessionAccountId } = control.state;
-    const accountTag = sessionAccountId !== undefined ? { sessionAccountId } : {};
+    const { attemptedSessionId, fencedSessionId, sessionOwner } = control.state;
+    const ownerTag = sessionOwner !== undefined ? { sessionOwner } : {};
     if (recent.kind === "session") {
       return {
         kind: "session",
         sessionId: recent.sessionId,
         stalledSessionId: attemptedSessionId === recent.sessionId ? attemptedSessionId : null,
         fencedSessionId,
-        ...accountTag,
+        ...ownerTag,
       };
     }
     if (recent.kind === "barrier") {
       if (recent.type !== "stall_recovery" || recent.forgottenSessionId === fencedSessionId) {
-        return { ...recent, fencedSessionId, ...accountTag };
+        return { ...recent, fencedSessionId, ...ownerTag };
       }
     }
-    return { kind: "none", stalledSessionId: attemptedSessionId, fencedSessionId, ...accountTag };
+    return { kind: "none", stalledSessionId: attemptedSessionId, fencedSessionId, ...ownerTag };
   };
 
   const sessionByEpoch = new Map<string, string>();
@@ -533,7 +533,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         ...state,
         fullBarrier: null,
         attemptedSessionId: state.attemptedSessionId === sessionId ? state.attemptedSessionId : null,
-        sessionAccountId: accountId,
+        sessionOwner: accountId !== undefined ? { sessionId, accountId } : undefined,
       }));
       if (!persisted) return false;
       sessionByAgent.set(agentId, sessionId);
@@ -582,7 +582,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
           attemptedSessionId: null,
           fencedSessionId: null,
           fullBarrier: barrierType,
-          sessionAccountId: undefined,
+          sessionOwner: undefined,
           pendingIdleResetEvents:
             pendingIdleResetEvent
               && !state.pendingIdleResetEvents.some(({ eventId }) => eventId === pendingIdleResetEvent.eventId)

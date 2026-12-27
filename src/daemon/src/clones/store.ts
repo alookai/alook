@@ -7,16 +7,16 @@ import {
   pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry, type LocalClonesErrorOptions,
 } from "./beacons.js";
 import {
-  CLONE_HANDLE_RE, appendJsonlRecord, collectUnreadFromIndex, compactJsonlFile, cursorKey, extractMentionTargets,
-  formatLocalChannelRef, isEntryRelevantToMember, loadJsonlIndex, loadPersistedClones, lowerBoundSeq, normalizeHandle,
-  pushThreadIndexEntry, readEntriesFromFile, recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones,
-  selectHistorySlice, toWireMessage, type MsgIndexEntry, type StoredLocalMessage,
+  CLONE_HANDLE_RE, appendJsonlRecord, applyCloneExternalSession, collectUnreadFromIndex, compactJsonlFile,
+  cursorKey, extractMentionTargets, formatLocalChannelRef, isEntryRelevantToMember, loadJsonlIndex,
+  loadPersistedClones, lowerBoundSeq, normalizeHandle, pushThreadIndexEntry, readEntriesFromFile,
+  recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones, selectHistorySlice, toWireMessage,
+  type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
-  CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, applyCloneExternalSession, buildLocalMembersList,
-  hardDeleteCloneInState, hydratePersistedClones, listSortedSoftDeletedClones, purgeExpiredInAgentState,
-  purgeExpiredPersistedClonesFile, purgeExpiredPersistedClonesOnDisk, recoverCloneInState,
-  serializePersistedClones, softDeleteCloneInState,
+  CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
+  hydratePersistedClones, listSortedSoftDeletedClones, purgeExpiredInAgentState, purgeExpiredPersistedClonesFile,
+  purgeExpiredPersistedClonesOnDisk, recoverCloneInState, serializePersistedClones, softDeleteCloneInState,
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
 

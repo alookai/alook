@@ -281,19 +281,8 @@ export interface ManagerRuntimeOpts {
     backendId: BuiltinBackendId,
     options?: { hasCustomEndpoint?: boolean },
   ) => string | null;
-  onProviderQuota?: (info: {
-    agentId: string;
-    backendId: BuiltinBackendId;
-    quota: ProviderQuotaObservation;
-    accountId?: string | null;
-  }) => void;
-  onRuntimeError?: (info: {
-    agentId: string;
-    backendId: BuiltinBackendId;
-    code: string;
-    message: string;
-    accountId?: string | null;
-  }) => void;
+  onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation; accountId?: string | null }) => void;
+  onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
   onBotAuditEvent?: (
     agentId: string,
     event:

@@ -79,21 +79,8 @@ export function createDaemonAgentDriverHost(
       const baseEnv = sanitizeChildEnv(process.env);
       const hasCustomEndpoint = hasCustomEndpointProvider(ctx.config.runtimeConfig);
       const backend = (input?.backend ?? ctx.config.runtimeConfig?.runtime) as BuiltinBackendId | undefined;
-      if (ctx.pinnedAccountError) {
-        return {
-          ok: false,
-          error: {
-            category: "configuration" as const,
-            code: ctx.pinnedAccountError.code,
-            message: ctx.pinnedAccountError.message,
-            retryable: false,
-          },
-        };
-      }
       let accountPatch: ReturnType<NonNullable<HostLaunchContext["resolveAccountEnv"]>> | null = null;
-      if (ctx.pinnedAccountEnv) {
-        accountPatch = ctx.pinnedAccountEnv;
-      } else if (backend && ctx.resolveAccountEnv) {
+      if (backend && ctx.resolveAccountEnv) {
         try {
           accountPatch = ctx.resolveAccountEnv(backend, { hasCustomEndpoint });
         } catch (err) {

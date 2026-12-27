@@ -259,37 +259,6 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
   return copyCloneRecord(restored);
 }
 
-export function applyCloneExternalSession(
-  clone: LocalCloneRecord,
-  externalSessionId: string | null | undefined,
-  backendId?: string | null,
-  accountId?: string | null,
-): boolean {
-  const normalized = typeof externalSessionId === "string" && externalSessionId.trim().length > 0
-    ? externalSessionId.trim()
-    : undefined;
-  const nextBackendId = backendId !== undefined
-    ? (typeof backendId === "string" && backendId.trim().length > 0 ? backendId.trim() : undefined)
-    : (normalized ? clone.backendId : undefined);
-  const nextAccountId = normalized
-    ? (accountId !== undefined ? accountId : clone.accountId)
-    : undefined;
-  if (
-    clone.externalSessionId === normalized
-    && clone.backendId === nextBackendId
-    && clone.accountId === nextAccountId
-  ) {
-    return false;
-  }
-  if (normalized) clone.externalSessionId = normalized;
-  else delete clone.externalSessionId;
-  if (nextBackendId) clone.backendId = nextBackendId;
-  else delete clone.backendId;
-  if (nextAccountId !== undefined) clone.accountId = nextAccountId;
-  else delete clone.accountId;
-  return true;
-}
-
 export function purgeExpiredInAgentState(state: AgentSoftDeleteState, ttlMs: number, now: number, canReleaseHandle: (lower: string) => boolean): string[] {
   const purged: string[] = [];
   for (const [lower, rec] of [...state.deletedClones.entries()]) {

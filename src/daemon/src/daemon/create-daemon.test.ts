@@ -6740,7 +6740,7 @@ describe("memory token reminder integration", () => {
 });
 
 describe("account switch rollover integration", () => {
-  it("E2E: manual accounts:manage switch blocks stale cloud wake sessionId for sleeping bots via persisted sessionAccountId", async () => {
+  it("E2E: manual accounts:manage switch blocks stale cloud wake sessionId for sleeping bots", async () => {
     const { AccountStore } = await import("../accounts/account-store.js");
     const { createTimelineRecorder } = await import("../timeline/recorder.js");
     const root = makeTempWorkdir("daemon-acct-rollover-", "bot_acct_sleep");
@@ -6776,7 +6776,10 @@ describe("account switch rollover integration", () => {
       runtimeReport: [{ id: "codex-cli" }],
       driverFor: () => ({ ...persistentDirectDriver(), id: "codex-cli" }),
       sessionFactory: ({ ctx }) => {
-        seenSpawns.push({ sessionId: ctx.config.sessionId, pinnedAccountId: ctx.pinnedAccountEnv?.accountId });
+        seenSpawns.push({
+          sessionId: ctx.config.sessionId,
+          pinnedAccountId: ctx.resolveAccountEnv?.("codex-cli")?.accountId,
+        });
         return daemonFakeSession({ establish: true }) as never;
       },
     });
