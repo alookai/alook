@@ -1082,9 +1082,9 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  const s = `outer ${`inner`}`; foo(); bar()", "semicolon-separated"],
       [prodTs, '  const s = `outer ${fn({ a: 1 }) + `inner`}`; foo(); bar()', "semicolon-separated"],
       [prodTs, '  const s = `outer ${"a;b"} ${/x;y/.source}`; foo(); bar()', "semicolon-separated"],
-      ["src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj, ">140ch"],
-      ["src/shared/test/community/dispatch.test.ts", r1LongProps, ">140ch"],
-      [prodTs, longObjWithUrl, ">140ch"],
+      ["src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj, ">120ch"],
+      ["src/shared/test/community/dispatch.test.ts", r1LongProps, ">120ch"],
+      [prodTs, longObjWithUrl, ">120ch"],
     ]
     for (const [file, line, expected] of caughtLines) {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
@@ -1102,7 +1102,119 @@ describe("step-0-reuse gate", () => {
       '  Server default is <span className="font-medium">Only @mentions</span>; ',
       '<span className="font-mono">/announcements</span> overrides it.',
     ].join("")
+    const exact120 = `  const ${"a".repeat(108)} = 1`
+    const over120 = `  const ${"a".repeat(109)} = 1`
+    const shortUrlLongCall = [
+      '  expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Bad", ',
+      "{ fetchImpl: badFetch, retryDelaysMs: [0, 0] })).toBeUndefined()",
+    ].join("")
+    const compactObj125 = [
+      '  { id: "thr_dm_1", serverId: null, name: "Audit sidechat", type: "thread", ',
+      'parentChannelId: "dm_owner_bot", archived: 0 },',
+    ].join("")
+    const compactType126 = [
+      "export type Status = { phase: 'idle' | 'run'; expectedVersion: number; ",
+      "availableBuildId?: string; latestTarget?: string }",
+    ].join("")
+    const psScriptSingleQuote = [
+      "  const ps = '$ErrorActionPreference = \"Stop\"; ",
+      "$procs = Get-CimInstance Win32_Process; foreach ($p in $procs) { Stop-Process $p.Id }; ",
+      "Write-Output $procs.Count'",
+    ].join("")
+    const psScriptDoubleQuote = [
+      '  const ps = "$pat = \'(?:^|[\\\\s=])\' + [regex]::Escape($env:TOKEN); ',
+      "$procs = Get-CimInstance Win32_Process; foreach ($p in $procs) { Stop-Process $p.Id }; ",
+      'Write-Output $procs.Count"',
+    ].join("")
+    const psScriptTemplate = [
+      "  const ps = `$ErrorActionPreference = 'Stop'; ",
+      "$p = Get-CimInstance Win32_Process -Filter \"Name='${name}'\"; ",
+      "if ($p) { Stop-Process -Id $p.ProcessId -Force }; exit 0`",
+    ].join("")
+    const shellScriptString = [
+      '  const cmd = "set -euo pipefail; cd \\"$DIR\\"; pnpm install --frozen-lockfile; ',
+      'pnpm run build --filter @alook/web; cp -r dist/ \\"$OUT_DIR\\""',
+    ].join("")
+    const sqlScriptString = [
+      '  const sql = "DELETE FROM sessions WHERE expired_at < ?; ',
+      "INSERT INTO audit_log (actor_id, action) VALUES (?, 'prune'); ",
+      'UPDATE stats SET pruned = pruned + 1"',
+    ].join("")
+    const jsScriptTemplate = [
+      "  code: `Object.defineProperty(Promise, Symbol.species, { get() { throw 'X'.repeat(5); } }); ",
+      "const y = computeResult(42); return y;`,",
+    ].join("")
+    const longBeforeTemplateOpen = [
+      "  const output = formatDetailedDiagnosticMessage(",
+      "workspaceIdentifier, channelIdentifier, sequenceNumber, activeContext) + `",
+    ].join("")
+    const extraCaught: Array<[string, string, string]> = [
+      [prodTs, longNonObjectCall, "120 characters"],
+      [prodTs, longDestructureRename, "120 characters"],
+      [prodTs, over120, "120 characters"],
+      [testTs, shortUrlLongCall, "120 characters"],
+      [testTs, compactObj125, ">120ch"],
+      [prodTs, compactType126, "type/interface"],
+      [prodTs, psScriptDoubleQuote, "script statements"],
+      [prodTs, psScriptSingleQuote, "script statements"],
+      [prodTs, psScriptTemplate, "script statements"],
+      [prodTs, shellScriptString, "script statements"],
+      [prodTs, sqlScriptString, "script statements"],
+      [testTs, jsScriptTemplate, "script statements"],
+      [prodTs, longBeforeTemplateOpen, "120 characters"],
+    ]
+    for (const [file, line, expected] of extraCaught) {
+      expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
+    }
+
+    const proseWithSemi = [
+      '  "Cursor ACP authenticate timed out; verify sign-in via `cursor-agent login` ',
+      '(or CURSOR_API_KEY) and network access, then retry",',
+    ].join("")
+    const proseWithMultipleSemi = [
+      '  const hint = "Connection dropped; if this persists, try again later; ',
+      'set a new token in settings to recover from the expired session cleanly"',
+    ].join("")
+    const htmlEntityLongString = [
+      '  const msg = "Click &amp; confirm your workspace settings &mdash; see &#x2014; ',
+      'or &#169; copyright notice for more details about your account settings"',
+    ].join("")
+    const cookieHeaderString = [
+      '  const hdr = "Set-Cookie: session=abcdef0123456789; Path=/; HttpOnly; Secure; ',
+      'SameSite=Lax; Max-Age=86400; Domain=example.com; Partitioned"',
+    ].join("")
+    const singleSqlLongString = [
+      '  const sql = "UPDATE community_server_member SET hide_my_bots = 1 ',
+      "WHERE id IN ('sm_owner_main', 'sm_other_main', 'sm_jarvis_main', 'sm_maia_main');\"",
+    ].join("")
+    const tsTypeSchemaString = [
+      '  "type WinInfo = { id: string; index: number; title: string; appPid: number; ',
+      'minimized?: boolean; focused?: boolean };",',
+    ].join("")
+    const exportFromLong = [
+      "export { alphaLongHelperName, betaLongHelperName, gammaLongHelperName, ",
+      'deltaLongHelperName } from "./very-long-module-path/helpers.js"',
+    ].join("")
+    const exportStarAsLong = [
+      "export * as veryLongNamespaceExportAliasForSharedUtilities ",
+      'from "./very-long-module-path/shared-utilities/index.js"',
+    ].join("")
+    const trailingCommentLine = [
+      "  const value = computeNormalizedScore(workspaceId, channelId, seq) ",
+      "// trailing prose comment explaining the invariant past column 120 cleanly",
+    ].join("")
     const safeLines: Array<[string, string]> = [
+      [prodTs, exact120],
+      [prodTs, proseWithSemi],
+      [prodTs, proseWithMultipleSemi],
+      [prodTs, htmlEntityLongString],
+      [prodTs, cookieHeaderString],
+      [testTs, singleSqlLongString],
+      [prodTs, tsTypeSchemaString],
+      [prodTs, exportFromLong],
+      [prodTs, exportStarAsLong],
+      [prodTs, trailingCommentLine],
+      [testTs, '  const res = runCode("const a = 1; return a;")'],
       [prodTs, "  for (const x of xs) { seen.add(x); }"],
       [prodTs, '  for (const x of xs) { parts.push("a;b") }'],
       [prodTs, "  try { fs.rmSync(veryLongTemporaryDirectoryPath, { recursive: true, force: true }); } catch { /* ignore */ }"],
@@ -1143,10 +1255,9 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  make<T = string>(): T; onEvent(cb: (x: number) => void): void; clear(): void"],
       [testTs, '  setParentActivity: (v: "idle" | "running") => { parentActivity = v; },'],
       [testTs, "  await assertSteerRejected(async () => { throw physicalFailure; }, physicalFailure, true);"],
-      [prodTs, longNonObjectCall],
-      [prodTs, longDestructureRename],
       [prodTs, `import type { ${Array.from({ length: 8 }, (_, i) => `LongTypeName${i}`).join(", ")} } from "@alook/shared"`],
       [testTs, `  const url = "https://example.com/api/v1/${"segment/".repeat(16)}items?a=1&b=2"`],
+      [testTs, `  const req = fetch("GET", "https://example.com/api/v1/${"segment/".repeat(14)}items")`],
       [prodTs, `  const pat = /^(${Array.from({ length: 12 }, (_, i) => `token_${i}_val`).join("|")})$/i`],
       [prodTsx, `    <path d="M12 2L15 8L22 9L17 14L18 21L12 18L6 21Z${" L10 10".repeat(15)}" />`],
       [prodTsx, `    <div role="alert" className="${"flex items-center justify-between gap-2 ".repeat(4)}" />`],
@@ -1179,23 +1290,35 @@ describe("step-0-reuse gate", () => {
       validateDiff(promptHunk, { readFileLine: (_file, ln) => promptLines[ln - 1] ?? "" }),
     ).toEqual([])
 
+    const longTemplateProse = [
+      "+Keep all troubleshooting guidance concise and readable even when a prompt paragraph ",
+      "wraps past one hundred and twenty characters cleanly.",
+    ].join("")
+    const longTemplateScript = [
+      "+$pat = '(?:^|[\\s=])' + [regex]::Escape($env:TOKEN); ",
+      "$procs = Get-CimInstance Win32_Process; ",
+      "foreach ($p in $procs) { Stop-Process $p.Id }; Write-Output $procs.Count",
+    ].join("")
     const syntheticMultilineDiff = [
       fileDiff(
         "src/api/src/db/migrate.ts",
         [
           " const sql = `",
           "+DELETE FROM items WHERE expired = 1; INSERT INTO audit VALUES (1);",
+          longTemplateProse,
+          longTemplateScript,
           " `",
           " /*",
           "+  foo(); bar()",
           " */",
           "+baz(); qux()",
         ],
-        { hunk: "@@ -1,4 +1,7 @@" },
+        { hunk: "@@ -1,4 +1,9 @@" },
       ),
     ].join("\n")
     expect(validateDiff(syntheticMultilineDiff).map((v) => [v.line, v.rule])).toEqual([
-      [7, "diff-horizontal-compression"],
+      [4, "diff-horizontal-compression"],
+      [9, "diff-horizontal-compression"],
     ])
 
     const diff = [
