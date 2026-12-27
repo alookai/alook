@@ -58,9 +58,10 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
   }),
   useUpdateServerMyPreferences: () => ({ mutate: vi.fn(), isPending: false }),
   useServerPrivacyMutation: () => ({
-    updateServerPrivacy: vi.fn(),
+    updatePrivacy: vi.fn(),
     isServerPending: () => false,
     pendingServerIds: new Set<string>(),
+    getPendingBotIds: () => new Set<string>(),
   }),
 }))
 

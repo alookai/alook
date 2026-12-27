@@ -84,7 +84,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     await seedServerMembers(db, [
       { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner", hideMyBots: false },
       { id: "sm-2", serverId: "srv-1", userId: "member", role: "member" },
-      { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member" },
+      { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member", hideMyBots: false },
       { id: "sm-4", serverId: "srv-empty", userId: "owner", role: "owner" },
     ]);
     await seedCategories(db, [
@@ -704,7 +704,7 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     await seedServerMembers(db, [
       { id: "sm-1", serverId: "srv-1", userId: "owner", role: "owner", hideMyBots: false, joinedAt: t1 },
       { id: "sm-2", serverId: "srv-1", userId: "member", role: "member", joinedAt: t1 },
-      { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member", joinedAt: t1 },
+      { id: "sm-3", serverId: "srv-1", userId: "bot-u", role: "member", hideMyBots: false, joinedAt: t1 },
       { id: "sm-4", serverId: "srv-2", userId: "member", role: "member", joinedAt: t2 },
     ]);
     await seedCategories(db, [

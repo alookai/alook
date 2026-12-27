@@ -38,6 +38,10 @@ describe("community message lookup queries", () => {
         .run("sm_hid", "srv_1", "u_hidden_owner", 1, t0);
       sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
         .run("sm_vis", "srv_1", "u_vis_owner", 0, t0);
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_b_hid", "srv_1", "b_srv_hidden", 1, t0);
+      sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES (?, ?, ?, 'member', ?, ?)")
+        .run("sm_b_vis", "srv_1", "b_srv_vis", 0, t0);
       await db.insert(communityFriendship).values([
         { id: "fr_fwd", requesterId: "u_owner", addresseeId: "b_friend_fwd", status: "accepted" },
         { id: "fr_rev", requesterId: "b_friend_rev", addresseeId: "u_owner", status: "accepted" },
@@ -99,7 +103,7 @@ describe("community message lookup queries", () => {
       });
 
       // Live-captured EQP: 0 full-table SCANs and 0 TEMP B-TREE on visibility-aware message identity lookup
-      const visQuery = captured.find((q) => q.sql.includes("msg_id_avb_owner_sm"));
+      const visQuery = captured.find((q) => q.sql.includes("msg_id_avb_bot_sm"));
       expect(visQuery).toBeDefined();
       const eqp = sqlite.prepare(`EXPLAIN QUERY PLAN ${visQuery!.sql}`).all(...visQuery!.params) as Array<{ detail: string }>;
       expect(eqp.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false);

@@ -9,7 +9,7 @@ import {
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
 import {
   findRestrictedBotsForPrivateChannelAdd,
-  listOwnedBotIdsInServer,
+  listOwnedBotPreferencesInServer,
   listOwnerBotsInPrivateChannel,
   listServerPreferencesForUser,
 } from "../../src/db/queries/community/member";
@@ -214,7 +214,7 @@ describe("migrated schema query plans for server permissions queries", () => {
         INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
           ('m1', 's1', 'u1', 'owner', 0, '2026-10-01T00:00:00Z'),
           ('m2', 's1', 'u2', 'member', 1, '2026-10-01T00:00:00Z'),
-          ('m3', 's1', 'b1', 'member', 1, '2026-10-01T00:00:00Z'),
+          ('m3', 's1', 'b1', 'member', 0, '2026-10-01T00:00:00Z'),
           ('m4', 's1', 'b_deleted', 'member', 1, '2026-10-01T00:00:00Z'),
           ('m5', 's1', 'b_other', 'member', 1, '2026-10-01T00:00:00Z'),
           ('m6', 's2', 'b_outside', 'member', 1, '2026-10-01T00:00:00Z');
@@ -257,11 +257,11 @@ describe("migrated schema query plans for server permissions queries", () => {
         },
       }) as unknown as Database;
 
-      currentLabel = "listOwnedBotIdsInServer";
-      const memberBots = await listOwnedBotIdsInServer(db, "s1", "u1");
-      expect(memberBots).toEqual(["b1"]);
-      expect(await listOwnedBotIdsInServer(db, "s2", "u1")).toEqual(["b_outside"]);
-      expect(await listOwnedBotIdsInServer(db, "s1", "u2")).toEqual(["b_other"]);
+      currentLabel = "listOwnedBotPreferencesInServer";
+      const memberBots = await listOwnedBotPreferencesInServer(db, "s1", "u1");
+      expect(memberBots.map((b) => b.botId)).toEqual(["b1"]);
+      expect((await listOwnedBotPreferencesInServer(db, "s2", "u1")).map((b) => b.botId)).toEqual(["b_outside"]);
+      expect((await listOwnedBotPreferencesInServer(db, "s1", "u2")).map((b) => b.botId)).toEqual(["b_other"]);
 
       currentLabel = "listServerPreferencesForUser";
       const u1Prefs = await listServerPreferencesForUser(db, "u1");
@@ -271,6 +271,9 @@ describe("migrated schema query plans for server permissions queries", () => {
           allowBotInPrivateWithoutOwner: false,
           hideMyBots: false,
           memberOwnedBotIds: ["b1"],
+          botPreferences: [
+            { botId: "b1", hideMyBots: false, allowBotInPrivateWithoutOwner: false },
+          ],
         },
       ]);
       const u2Prefs = await listServerPreferencesForUser(db, "u2");
@@ -280,6 +283,9 @@ describe("migrated schema query plans for server permissions queries", () => {
           allowBotInPrivateWithoutOwner: false,
           hideMyBots: true,
           memberOwnedBotIds: ["b_other"],
+          botPreferences: [
+            { botId: "b_other", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+          ],
         },
       ]);
 
@@ -294,7 +300,14 @@ describe("migrated schema query plans for server permissions queries", () => {
 
       currentLabel = "listOwnerBotsInPrivateChannel";
       const ownerBots = await listOwnerBotsInPrivateChannel(db, "s1", "c1", "u1");
-      expect(ownerBots).toEqual([{ userId: "b1", name: "Bot1" }]);
+      expect(ownerBots).toEqual([
+        {
+          userId: "b1",
+          name: "Bot1",
+          hideMyBots: false,
+          allowBotInPrivateWithoutOwner: false,
+        },
+      ]);
 
       currentLabel = "advanceReadStateRevisionsForServerDefaultNotificationChange";
       const revisions = await advanceReadStateRevisionsForServerDefaultNotificationChange(db, "s1");

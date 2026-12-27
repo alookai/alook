@@ -163,6 +163,19 @@ export async function useInvite(
         )
       : undefined;
 
+  const ownerPrefSql = (
+    col: "allow_bot_in_private_without_owner" | "hide_my_bots",
+    fallback: 0 | 1,
+  ) =>
+    ownerUserId && ownerUserId !== userId
+      ? sql<number>`COALESCE((
+          SELECT ${sql.raw(col)}
+          FROM community_server_member
+          WHERE server_id = ${communityServerInvite.serverId}
+            AND user_id = ${ownerUserId}
+        ), ${fallback})`.as(col)
+      : sql<number>`${fallback}`.as(col);
+
   const insertMember = db
     .insert(communityServerMember)
     .select(
@@ -173,8 +186,8 @@ export async function useInvite(
           userId: sql<string>`${userId}`.as("user_id"),
           role: sql<string>`${"member"}`.as("role"),
           joinedAt: sql<string>`${joinedAt}`.as("joined_at"),
-          allowBotInPrivateWithoutOwner: sql<number>`0`.as("allow_bot_in_private_without_owner"),
-          hideMyBots: sql<number>`1`.as("hide_my_bots"),
+          allowBotInPrivateWithoutOwner: ownerPrefSql("allow_bot_in_private_without_owner", 0),
+          hideMyBots: ownerPrefSql("hide_my_bots", 1),
         })
         .from(communityServerInvite)
         .where(

@@ -267,7 +267,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
         ('unattended_bot', 'UnattBot', 'ub@t', '1008', '${now}', '${now}', 1, 'outsider');
       INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
         ('sm_ho', 'server', 'hide_owner', 'member', 1, '${now}'),
-        ('sm_hb', 'server', 'hidden_bot', 'member', 0, '${now}'),
+        ('sm_hb', 'server', 'hidden_bot', 'member', 1, '${now}'),
         ('sm_ub', 'server', 'unattended_bot', 'member', 0, '${now}');
       INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, creator_id, created_at) VALUES
         ('gdm_thread', NULL, 'Side', 'thread', 'gdm_batch', 'author', '${now}');

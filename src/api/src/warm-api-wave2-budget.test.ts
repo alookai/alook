@@ -491,8 +491,8 @@ describe("Issue #364 Wave 2 hard D1-wave / RPC / burst budget gates (alook-api)"
         `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'carol'`,
       ).run()
       sqlite.prepare(
-        `INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
-         VALUES ('sm-bv', 'srv-1', 'bot-vis', 'member', ?), ('sm-bh', 'srv-1', 'bot-hid', 'member', ?)`,
+        `INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+         VALUES ('sm-bv', 'srv-1', 'bot-vis', 'member', 0, ?), ('sm-bh', 'srv-1', 'bot-hid', 'member', 1, ?)`,
       ).run(oldIso, oldIso)
       sqlite.prepare(
         `INSERT INTO community_message (id, author_id, content, channel_id, type, mention_type, reply_to_id, embeds, seq, created_at)

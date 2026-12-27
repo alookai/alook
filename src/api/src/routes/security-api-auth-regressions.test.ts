@@ -260,7 +260,7 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       ["sm_so", "srv_sec", "srv_owner", "owner", 1], ["sm_al", "srv_sec", "alice", "member", 0],
       ["sm_ab", "srv_sec", "alice_bot", "member", 1], ["sm_ob", "srv_sec", "orphan_bot", "member", 1],
       ["sm_lab", "srv_sec", "legacy_bot", "admin", 1], ["sm_al_o", "srv_other", "alice", "owner", 0],
-      ["sm_bob", "srv_sec", "bob", "member", 0], ["sm_bb", "srv_sec", "bob_bot", "member", 1],
+      ["sm_bob", "srv_sec", "bob", "member", 0], ["sm_bb", "srv_sec", "bob_bot", "member", 0],
       ["sm_carol", "srv_sec", "carol", "member", 1], ["sm_cb", "srv_sec", "carol_bot", "member", 1],
     ])
     fx.invites([

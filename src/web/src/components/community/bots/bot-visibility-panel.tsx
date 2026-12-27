@@ -1,15 +1,19 @@
 "use client"
 
 import { useMemo } from "react"
-import { EyeOff, MessageSquareLock } from "@/components/icons/lucide"
-import { AgentAvatar } from "@/components/avatar"
+import type { AlookServerBotPreference } from "@alook/sdk"
+import { EyeOff } from "@/components/icons/lucide"
 import { ServerIcon } from "@/components/community/server-icon"
-import { ServerBotPrivacyView } from "@/components/community/settings/server-bot-privacy-panel"
+import {
+  buildServerBotPrivacyItems,
+  ServerBotPrivacyView,
+  trackBotVisibilityToggle,
+  type BotServerPreferenceToggle,
+} from "@/components/community/settings/server-bot-privacy-panel"
 import {
   EmbeddedServerRailShell,
   type EmbeddedRailServerItem,
 } from "@/components/community/shell/rail/embedded-server-rail-shell"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useBots } from "@/hooks/community/use-bots"
 import {
@@ -29,7 +33,7 @@ export interface BotVisibilityServerItem {
   readonly official?: boolean
   readonly hideMyBots: boolean
   readonly allowBotInPrivateWithoutOwner: boolean
-  readonly memberOwnedBotIds: readonly string[]
+  readonly botPreferences: readonly AlookServerBotPreference[]
 }
 
 interface BotVisibilityBotInfo {
@@ -39,9 +43,23 @@ interface BotVisibilityBotInfo {
 }
 
 function formatServerTooltip(server: BotVisibilityServerItem): string {
-  const visibility = server.hideMyBots ? "Bots hidden" : "Bots visible"
-  return server.allowBotInPrivateWithoutOwner
-    ? `${server.name} · ${visibility} · Private invites on`
+  const n = server.botPreferences.length
+  const hidden = server.botPreferences.filter((item) => item.hideMyBots).length
+  const priv = server.botPreferences.filter((item) => item.allowBotInPrivateWithoutOwner).length
+  const visibility =
+    n > 0 && hidden > 0 && hidden < n
+      ? `${hidden} of ${n} bots hidden`
+      : (n > 0 ? hidden === n : server.hideMyBots)
+        ? "Bots hidden"
+        : "Bots visible"
+  const privateText =
+    n > 0 && priv > 0 && priv < n
+      ? `Private invites (${priv} of ${n})`
+      : (n > 0 ? priv > 0 : server.allowBotInPrivateWithoutOwner)
+        ? "Private invites on"
+        : null
+  return privateText
+    ? `${server.name} · ${visibility} · ${privateText}`
     : `${server.name} · ${visibility}`
 }
 
@@ -54,8 +72,8 @@ export function BotVisibilityPanel({
   selectedServerId,
   onSelectServer,
   disabledServerIds,
-  onToggleHideMyBots,
-  onToggleAllowWithoutOwner,
+  pendingBotIds,
+  onToggle,
 }: {
   servers: readonly BotVisibilityServerItem[]
   bots: readonly BotVisibilityBotInfo[]
@@ -65,12 +83,11 @@ export function BotVisibilityPanel({
   selectedServerId?: string | null
   onSelectServer: (serverId: string) => void
   disabledServerIds?: ReadonlySet<string>
-  onToggleHideMyBots: (serverId: string, checked: boolean) => void
-  onToggleAllowWithoutOwner: (serverId: string, checked: boolean) => void
+  pendingBotIds?: ReadonlySet<string>
+  onToggle: (serverId: string, toggle: BotServerPreferenceToggle) => void
 }) {
   const activeServer =
     (selectedServerId ? servers.find((s) => s.id === selectedServerId) : undefined) ?? servers[0]
-  const botById = useMemo(() => new Map(bots.map((bot) => [bot.id, bot])), [bots])
   const railServers = useMemo<EmbeddedRailServerItem[]>(
     () =>
       servers.map((server) => ({
@@ -84,12 +101,9 @@ export function BotVisibilityPanel({
     [servers],
   )
 
-  const hiddenCount = servers.filter((server) => server.hideMyBots).length
-  const privateAllowedCount = servers.filter((server) => server.allowBotInPrivateWithoutOwner).length
-
   if (!activeServer) {
     return (
-      <div className="flex w-full flex-1 flex-col gap-6">
+      <div className="flex w-full flex-1 flex-col gap-6 pb-6 sm:pb-8">
         <p className="text-sm leading-relaxed text-muted-foreground">
           Choose how your bots appear and join private channels in each server.
         </p>
@@ -114,36 +128,13 @@ export function BotVisibilityPanel({
     )
   }
 
-  const ownedBotIds = activeServer.memberOwnedBotIds
-  const activeOwnedBots = ownedBotIds
-    .map((id) => botById.get(id))
-    .filter((bot): bot is BotVisibilityBotInfo => Boolean(bot))
+  const activeBotRows = buildServerBotPrivacyItems(activeServer.botPreferences, bots)
 
   return (
     <div className="flex w-full flex-1 flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          Choose how your bots appear and join private channels in each server. Changes stay synced with Server Settings.
-        </p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <EyeOff className="size-3.5 shrink-0 text-foreground/75" aria-hidden />
-            <span>
-              Hidden in <strong className="font-medium text-foreground">{hiddenCount}</strong> of{" "}
-              <strong className="font-medium text-foreground">{servers.length}</strong>{" "}
-              {servers.length === 1 ? "server" : "servers"}
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <MessageSquareLock className="size-3.5 shrink-0 text-foreground/75" aria-hidden />
-            <span>
-              {privateAllowedCount === 0
-                ? "Private invites off everywhere"
-                : `Private invites allowed in ${privateAllowedCount} of ${servers.length}`}
-            </span>
-          </span>
-        </div>
-      </div>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        Choose how your bots appear and join private channels in each server. Changes stay synced with Server Settings.
+      </p>
 
       <EmbeddedServerRailShell
         servers={railServers}
@@ -152,8 +143,7 @@ export function BotVisibilityPanel({
         railSlot="privacy-visibility-rail"
         serverSlot="privacy-visibility-rail-server"
         serverTestId={tid.privacyVisibilityRailServer}
-        className="min-h-104"
-        railViewportClassName="max-h-140"
+        className="min-h-104 flex-1 rounded-b-none border-b-0"
       >
         <div className="flex min-h-12 shrink-0 items-center gap-2.5 border-b border-border/50 px-4 py-2.5">
           <ServerIcon
@@ -169,66 +159,19 @@ export function BotVisibilityPanel({
           </h2>
         </div>
 
-        <div className="flex flex-1 flex-col gap-5 p-4 sm:p-5">
+        <div className="flex flex-1 flex-col p-4 pb-6 sm:p-5 sm:pb-8">
           <ServerBotPrivacyView
             hideMyBots={activeServer.hideMyBots}
             allowWithoutOwner={activeServer.allowBotInPrivateWithoutOwner}
+            bots={activeBotRows}
+            ownedBotCount={activeServer.botPreferences.length}
+            botsLoading={botsLoading}
+            botsError={botsError}
+            onRetryBots={onRetryBots}
             disabled={disabledServerIds?.has(activeServer.id)}
-            onToggleHideMyBots={(checked) => onToggleHideMyBots(activeServer.id, checked)}
-            onToggleAllowWithoutOwner={(checked) => onToggleAllowWithoutOwner(activeServer.id, checked)}
+            pendingBotIds={pendingBotIds}
+            onToggle={(toggle) => onToggle(activeServer.id, toggle)}
           />
-
-          <div className="flex flex-col gap-2 pt-1">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              Your bots in this server
-            </h3>
-            {ownedBotIds.length === 0 ? (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                None of your bots are in this server yet. These settings apply automatically once one joins.
-              </p>
-            ) : botsLoading && activeOwnedBots.length === 0 ? (
-              <div role="status" aria-label="Loading bots" className="flex flex-wrap items-center gap-2">
-                {ownedBotIds.map((id) => (
-                  <Skeleton key={id} className="h-6.5 w-20 rounded-full" />
-                ))}
-              </div>
-            ) : activeOwnedBots.length === 0 ? (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="tabular-nums">
-                  {ownedBotIds.length === 1
-                    ? "1 of your bots is in this server — couldn’t load its name."
-                    : `${ownedBotIds.length} of your bots are in this server — couldn’t load their names.`}
-                </span>
-                {botsError && onRetryBots ? (
-                  <Button type="button" variant="outline" size="xs" onClick={onRetryBots}>
-                    Retry
-                  </Button>
-                ) : null}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                {activeOwnedBots.map((bot) => (
-                  <span
-                    key={bot.id}
-                    className={[
-                      "inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted/65",
-                      "py-1 pr-2.5 pl-1.5 text-xs font-medium text-foreground",
-                    ].join(" ")}
-                  >
-                    <AgentAvatar
-                      name={bot.name}
-                      avatarUrl={bot.image}
-                      seed={bot.id}
-                      size={18}
-                      className="size-4.5 shrink-0 [&_svg]:size-full!"
-                      alt=""
-                    />
-                    <span className="truncate leading-snug">{bot.name}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
       </EmbeddedServerRailShell>
     </div>
@@ -245,7 +188,7 @@ export function BotVisibilityView({
   const serversQuery = useServers()
   const prefsQuery = useAllServerMyPreferences(true)
   const botsQuery = useBots()
-  const { updateServerPrivacy, pendingServerIds } = useServerPrivacyMutation()
+  const { updatePrivacy, pendingServerIds, getPendingBotIds } = useServerPrivacyMutation()
 
   const prefsByServer = useMemo(
     () => new Map((prefsQuery.data?.preferences ?? []).map((item) => [item.serverId, item])),
@@ -264,7 +207,7 @@ export function BotVisibilityView({
           official: server.official,
           hideMyBots: pref?.hideMyBots ?? true,
           allowBotInPrivateWithoutOwner: pref?.allowBotInPrivateWithoutOwner ?? false,
-          memberOwnedBotIds: pref?.memberOwnedBotIds ?? [],
+          botPreferences: pref?.botPreferences ?? [],
         }
       }),
     [prefsByServer, serversQuery.servers],
@@ -276,54 +219,52 @@ export function BotVisibilityView({
 
   if (isLoading) {
     return (
-      <div role="status" aria-busy="true" aria-label="Loading bot visibility" className="flex flex-col gap-5">
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Loading bot visibility"
+        className="flex flex-1 flex-col gap-5 pb-6 sm:pb-8"
+      >
         <Skeleton className="h-5 w-88 max-w-full rounded" />
-        <Skeleton className="h-104 w-full rounded-2xl" />
+        <Skeleton className="min-h-104 w-full flex-1 rounded-2xl" />
       </div>
     )
   }
 
   if (serversQuery.isError && serversQuery.servers.length === 0) {
     return (
-      <ConversationResolutionErrorFrame
-        as="div"
-        title="Could not load your servers."
-        source="bot_visibility"
-        error={serversQuery.error}
-        retrying={serversQuery.isFetching}
-        onRetry={() => { void serversQuery.refetch() }}
-      />
+      <div className="pb-6 sm:pb-8">
+        <ConversationResolutionErrorFrame
+          as="div"
+          title="Could not load your servers."
+          source="bot_visibility"
+          error={serversQuery.error}
+          retrying={serversQuery.isFetching}
+          onRetry={() => { void serversQuery.refetch() }}
+        />
+      </div>
     )
   }
 
   if (prefsQuery.isError && !prefsQuery.data) {
     return (
-      <ConversationResolutionErrorFrame
-        as="div"
-        title="Could not load bot visibility settings."
-        source="bot_visibility"
-        error={prefsQuery.error}
-        retrying={prefsQuery.isFetching}
-        onRetry={() => { void prefsQuery.refetch() }}
-      />
+      <div className="pb-6 sm:pb-8">
+        <ConversationResolutionErrorFrame
+          as="div"
+          title="Could not load bot visibility settings."
+          source="bot_visibility"
+          error={prefsQuery.error}
+          retrying={prefsQuery.isFetching}
+          onRetry={() => { void prefsQuery.refetch() }}
+        />
+      </div>
     )
   }
 
-  const runServerMutation = (
-    serverId: string,
-    payload: { hideMyBots?: boolean; allowBotInPrivateWithoutOwner?: boolean },
-    target: "hide_my_bots" | "allow_private_without_owner",
-    checked: boolean,
-  ) => {
-    trackAnalyticsEvent({
-      kind: "interaction",
-      name: "privacy.visibility_toggle",
-      surface: "privacy_visibility",
-      target,
-      value: checked ? 1 : 0,
-    })
-    void updateServerPrivacy({ serverId, ...payload })
-  }
+  const activeServerId =
+    (requestedServerId && items.some((s) => s.id === requestedServerId)
+      ? requestedServerId
+      : items[0]?.id) ?? ""
 
   return (
     <BotVisibilityPanel
@@ -343,16 +284,14 @@ export function BotVisibilityView({
         onSelectServer?.(serverId)
       }}
       disabledServerIds={pendingServerIds}
-      onToggleHideMyBots={(serverId, checked) => {
-        runServerMutation(serverId, { hideMyBots: checked }, "hide_my_bots", checked)
-      }}
-      onToggleAllowWithoutOwner={(serverId, checked) => {
-        runServerMutation(
+      pendingBotIds={activeServerId ? getPendingBotIds(activeServerId) : undefined}
+      onToggle={(serverId, toggle) => {
+        trackBotVisibilityToggle("privacy_visibility", toggle)
+        void updatePrivacy({
           serverId,
-          { allowBotInPrivateWithoutOwner: checked },
-          "allow_private_without_owner",
-          checked,
-        )
+          ...(toggle.botId ? { botId: toggle.botId } : {}),
+          [toggle.key]: toggle.checked,
+        })
       }}
     />
   )

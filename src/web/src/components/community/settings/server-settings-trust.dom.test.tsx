@@ -8,7 +8,15 @@ import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 
 vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
-vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: () => ({
+    bots: [{ id: "bot_1", name: "HelperBot", image: null }],
+    isPending: false,
+    profilesPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
+}))
 vi.mock("@/hooks/community/use-server-panels", () => ({
   useInvites: () => ({ invites: [], loading: false, isFetching: false, refetch: vi.fn(), data: [], failed: false, refreshFailed: false, observed: true, isCurrentRead: () => true }),
   useServerBans: () => ({ bans: [], loading: false, isFetching: false, refetch: vi.fn(), failed: false, refreshFailed: false, observed: true, isCurrentRead: () => true }),
@@ -25,8 +33,11 @@ vi.mock("@/hooks/community/use-notification-settings", async (importOriginal) =>
 const mockPrefsState = {
   data: {
     serverId: "srv_1",
+    hideMyBots: true,
     allowBotInPrivateWithoutOwner: true,
     unattendedPrivateChannels: [],
+    memberOwnedBotIds: ["bot_1"],
+    botPreferences: [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: true }],
   },
   isLoading: false,
   isError: false,
@@ -42,9 +53,10 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
     isPending: false,
   }),
   useServerPrivacyMutation: () => ({
-    updateServerPrivacy: mockUpdatePrefsMutate,
+    updatePrivacy: mockUpdatePrefsMutate,
     isServerPending: () => false,
     pendingServerIds: new Set<string>(),
+    getPendingBotIds: () => new Set<string>(),
   }),
 }))
 
@@ -90,8 +102,11 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     vi.clearAllMocks()
     mockPrefsState.data = {
       serverId: "srv_1",
+      hideMyBots: true,
       allowBotInPrivateWithoutOwner: true,
       unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_1"],
+      botPreferences: [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: true }],
     }
   })
 
@@ -246,11 +261,28 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     expect(onSetLevel).toHaveBeenCalledWith(USE_SERVER_DEFAULT)
 
     await user.click(view.getByTestId(tid.settingsTab("bot-privacy")))
+    const hideSwitch = view.getByTestId(tid.serverHideMyBotsSwitch)
+    await user.click(hideSwitch)
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({ serverId: "srv_1", hideMyBots: false })
+
     const privacySwitch = view.getByTestId(tid.serverBotPrivacySwitch)
     await user.click(privacySwitch)
 
     expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({
       serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+    })
+
+    await user.click(view.getByTestId(tid.serverBotHideSwitch("bot_1")))
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({
+      serverId: "srv_1",
+      botId: "bot_1",
+      hideMyBots: false,
+    })
+    await user.click(view.getByTestId(tid.serverBotPrivateSwitch("bot_1")))
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith({
+      serverId: "srv_1",
+      botId: "bot_1",
       allowBotInPrivateWithoutOwner: false,
     })
   })

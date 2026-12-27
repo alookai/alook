@@ -114,7 +114,6 @@ export async function listChannelRelationMembers(
   },
 ) {
   const safeLimit = Math.max(1, Math.min(input.limit ?? MAX_CHANNEL_POSTERS_LIMIT, MAX_CHANNEL_POSTERS_LIMIT));
-  const ownerMember = alias(communityServerMember, input.aliasName);
   const relationFilter =
     input.relations.length === 1
       ? eq(communityChannelMember.relation, input.relations[0]!)
@@ -131,19 +130,12 @@ export async function listChannelRelationMembers(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
-      ownerHideMyBots: ownerMember.hideMyBots,
+      ownerHideMyBots: communityServerMember.hideMyBots,
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
     .crossJoin(communityServerMember)
     .crossJoin(user)
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
     .where(
       and(
         eq(communityChannelMember.channelId, input.channelId),
@@ -176,9 +168,9 @@ export async function listChannelPosters(
 
 /**
  * Lists server members who can read a public server channel anchor.
- * Hidden bots (`owner_member.hide_my_bots !== 0`) are treated identically to human
+ * Hidden bots (with an owner member and `bot_member.hide_my_bots = 1`) are treated identically to human
  * members for `bot_default_permission` so setting `botDefaultPermission: "none"`
- * never unmasks hidden bots via presence/roster diffing.
+ * never unmasks hidden bots via presence/roster diffing; orphan bots fail closed.
  */
 export function buildListReadableServerChannelMemberUserIdsQuery(
   db: Database,
@@ -244,7 +236,12 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
               isNull(permNoneRow.id),
               or(
                 sql`COALESCE(${user.isBot}, 0) = 0`,
-                sql`COALESCE(${ownerMember.hideMyBots}, 0) = 1`,
+                sql`
+                  CASE
+                    WHEN ${ownerMember.id} IS NULL THEN 0
+                    ELSE COALESCE(${communityServerMember.hideMyBots}, 0)
+                  END = 1
+                `,
                 isNotNull(posterRow.id),
                 isNotNull(permReadRow.id),
               ),

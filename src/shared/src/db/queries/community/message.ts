@@ -743,7 +743,7 @@ export async function listReplierUserIdsByReplyTargets(
   return result;
 }
 
-const replyBotOwnerMember = alias(communityServerMember, "reply_msg_bot_owner");
+const replyBotMember = alias(communityServerMember, "reply_msg_bot_member");
 
 export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
   db: Database,
@@ -756,13 +756,20 @@ export function buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
       ...listedMessageProjection,
       discriminator: user.discriminator,
       ...JOINED_PROFILE_EXTRA_COLUMNS,
-      ...(serverId ? { ownerHideMyBots: replyBotOwnerMember.hideMyBots } : {}),
+      ...(serverId ? { ownerHideMyBots: replyBotMember.hideMyBots } : {}),
     })
     .from(communityMessage)
     .innerJoin(user, eq(communityMessage.authorId, user.id))
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id));
   const joined = serverId
-    ? base.leftJoin(replyBotOwnerMember, and(eq(replyBotOwnerMember.serverId, serverId), eq(replyBotOwnerMember.userId, user.ownerUserId)))
+    ? base.leftJoin(
+        replyBotMember,
+        and(
+          sql`+${user.isBot} = 1`,
+          eq(replyBotMember.serverId, serverId),
+          eq(replyBotMember.userId, user.id),
+        ),
+      )
     : base;
   return joined.where(and(
     inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),

@@ -3,7 +3,10 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import { pickMaskedBotStatus } from "@alook/shared"
 import { Bell, Bot, Eye, Hash, Link2, Settings, Shield, Users } from "@/components/icons/lucide"
-import { ServerBotPrivacyView } from "@/components/community/settings/server-bot-privacy-panel"
+import {
+  ServerBotPrivacyView,
+  type ServerBotPrivacyItem,
+} from "@/components/community/settings/server-bot-privacy-panel"
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "@/components/community/settings/settings-shell"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { MemberList } from "@/components/community/members/member-list"
@@ -24,6 +27,12 @@ const TABS: SettingsShellTab<SettingsSection>[] = [
   { value: "appearance", label: "Appearance", icon: Eye },
 ]
 
+const INITIAL_BOTS: ServerBotPrivacyItem[] = [
+  { id: "bot-alli", name: "Alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+  { id: "bot-evan", name: "Evan You", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+  { id: "bot-claudette", name: "Claudette", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+]
+
 function ServerBotPrivacyShowcase({
   mode = "light",
   mobile = false,
@@ -38,6 +47,7 @@ function ServerBotPrivacyShowcase({
   const [section, setSection] = useState<SettingsSection>("bot-privacy")
   const [hideMyBots, setHideMyBots] = useState(initialHideMyBots)
   const [allowWithoutOwner, setAllowWithoutOwner] = useState(initialAllowWithoutOwner)
+  const [bots, setBots] = useState<ServerBotPrivacyItem[]>(INITIAL_BOTS)
 
   return (
     <div
@@ -65,8 +75,16 @@ function ServerBotPrivacyShowcase({
             <ServerBotPrivacyView
               hideMyBots={hideMyBots}
               allowWithoutOwner={allowWithoutOwner}
-              onToggleHideMyBots={setHideMyBots}
-              onToggleAllowWithoutOwner={setAllowWithoutOwner}
+              bots={bots}
+              onToggle={({ botId, key, checked }) => {
+                if (!botId) {
+                  if (key === "hideMyBots") setHideMyBots(checked)
+                  else setAllowWithoutOwner(checked)
+                }
+                setBots((prev) =>
+                  prev.map((bot) => (!botId || bot.id === botId ? { ...bot, [key]: checked } : bot)),
+                )
+              }}
             />
           </SettingsShellPanel>
         </SettingsShell>

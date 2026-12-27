@@ -42,8 +42,12 @@ function selectSubjectFields(a: ReturnType<typeof makeSubjectAliases>, p: string
     posterId: sql<string | null>`${a.poster.id}`.as(`${p}_poster_id`),
     isBot: sql<number | boolean | null>`${a.user.isBot}`.as(`${p}_is_bot`),
     ownerUserId: sql<string | null>`${a.user.ownerUserId}`.as(`${p}_owner_uid`),
-    botOwnerHideMyBots: sql<number | boolean | null>`${a.botOwnerMember.hideMyBots}`.as(`${p}_bo_hide`),
-    botOwnerAllowInPrivate: sql<number | boolean | null>`${a.botOwnerMember.allowBotInPrivateWithoutOwner}`.as(`${p}_bo_priv`),
+    botOwnerHideMyBots: sql<number | boolean | null>`
+      CASE WHEN ${a.botOwnerMember.id} IS NULL THEN NULL ELSE ${a.serverMember.hideMyBots} END
+    `.as(`${p}_bo_hide`),
+    botOwnerAllowInPrivate: sql<number | boolean | null>`
+      CASE WHEN ${a.botOwnerMember.id} IS NULL THEN NULL ELSE ${a.serverMember.allowBotInPrivateWithoutOwner} END
+    `.as(`${p}_bo_priv`),
     botOwnerAccessId: sql<string | null>`${a.botOwnerAccess.id}`.as(`${p}_bo_access_id`),
   };
 }

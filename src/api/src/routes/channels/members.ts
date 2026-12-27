@@ -374,21 +374,22 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     if (!isSelf && !access.value.isCreator) return c.json({ error: "forbidden" }, 403)
 
     let cascadedBots: Array<{ userId: string; name: string }> = []
-    let targetHideMyBots = true
     if (!isGroup && access.value.isPrivate && channel.serverId) {
       const targetServerMember = await queries.communityMember.getMember(
         db,
         channel.serverId,
         targetUserId,
       )
-      targetHideMyBots = targetServerMember ? Boolean(targetServerMember.hideMyBots) : true
-      if (targetServerMember && !targetHideMyBots && !targetServerMember.allowBotInPrivateWithoutOwner) {
-        cascadedBots = await queries.communityMember.listOwnerBotsInPrivateChannel(
+      if (targetServerMember) {
+        const ownerBots = await queries.communityMember.listOwnerBotsInPrivateChannel(
           db,
           channel.serverId,
           channelId,
           targetUserId,
         )
+        cascadedBots = ownerBots
+          .filter((bot) => !bot.hideMyBots && !bot.allowBotInPrivateWithoutOwner)
+          .map(({ userId, name }) => ({ userId, name }))
       }
     }
     const result = await queries.communityChannel.deleteChannelMemberAndChildParticipants(
@@ -454,7 +455,6 @@ export const channelMembersRoutes = new Hono<AppEnv>()
       !isGroup
       && channel.serverId
       && channel.type === "text"
-      && !targetHideMyBots
       && removedBotNames.length > 0
       && recipients.length > 0
     ) {

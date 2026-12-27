@@ -275,7 +275,7 @@ describe("Wave 2 batched queries & deterministic SQL-wave parity", () => {
     ]);
     await seedServerMembers(db, [
       { id: "m-owner", serverId: "srv-1", userId: "owner", role: "owner", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
-      { id: "m-1", serverId: "srv-1", userId: "bot-1", role: "member" },
+      { id: "m-1", serverId: "srv-1", userId: "bot-1", role: "member", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
       { id: "m-2", serverId: "srv-2", userId: "bot-1", role: "member" },
       { id: "m-3", serverId: "srv-2", userId: "bot-2", role: "member" },
     ]);

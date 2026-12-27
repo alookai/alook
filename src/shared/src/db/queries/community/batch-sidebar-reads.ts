@@ -14,6 +14,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
+import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import { CHANNEL_PERMISSION_OVERRIDE_RELATIONS } from "../../../lib/community-capabilities";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
@@ -61,6 +62,7 @@ export type BatchedPinnedSidebarThreadRow = BatchedSidebarThreadRow & {
 };
 
 const sidebarParentChannel = aliasedTable(communityChannel, "sidebar_parent_channel");
+const sidebarBotMember = alias(communityServerMember, "sidebar_bot_member");
 const sidebarBotOwnerMember = alias(communityServerMember, "sidebar_bot_owner_member");
 const sidebarBotOwnerAccess = alias(communityChannelMember, "sidebar_bot_owner_access");
 
@@ -84,8 +86,14 @@ export async function listServerChannelsForServerMember(
         memberRole: communityServerMember.role,
         viewerIsBot: user.isBot,
         viewerOwnerUserId: user.ownerUserId,
-        botOwnerHideMyBots: sidebarBotOwnerMember.hideMyBots,
-        botOwnerAllowInPrivate: sidebarBotOwnerMember.allowBotInPrivateWithoutOwner,
+        botOwnerHideMyBots: effectiveBotFlagSql(
+          sidebarBotOwnerMember.id,
+          communityServerMember.hideMyBots,
+        ).as("sidebar_bot_hide_my_bots"),
+        botOwnerAllowInPrivate: effectiveBotFlagSql(
+          sidebarBotOwnerMember.id,
+          communityServerMember.allowBotInPrivateWithoutOwner,
+        ).as("sidebar_bot_allow_private"),
         botOwnerAccessId: sql<string | null>`${sidebarBotOwnerAccess.id}`.as("sidebar_bot_owner_access_id"),
         categoryPrivate: communityCategory.private,
       })
@@ -341,16 +349,17 @@ export async function batchReadSidebarHydration(
       db
         .selectDistinct({
           ...RESOURCE_PROFILE_COLUMNS,
-          ownerHideMyBots: sidebarBotOwnerMember.hideMyBots,
+          ownerHideMyBots: sidebarBotMember.hideMyBots,
         })
         .from(communityMessage)
         .innerJoin(user, eq(user.id, communityMessage.authorId))
         .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
         .leftJoin(
-          sidebarBotOwnerMember,
+          sidebarBotMember,
           and(
-            eq(sidebarBotOwnerMember.serverId, input.serverId),
-            eq(sidebarBotOwnerMember.userId, user.ownerUserId),
+            sql`+${user.isBot} = 1`,
+            eq(sidebarBotMember.serverId, input.serverId),
+            eq(sidebarBotMember.userId, user.id),
           ),
         )
         .where(

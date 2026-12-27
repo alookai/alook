@@ -705,7 +705,7 @@ describe("Page ownership, bindings, and public share", () => {
     expect(pushed).toHaveLength(1);
 
     // Make bot visible in server so reader is authorized to notify bot while machine is offline
-    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id IN ('owner', 'bot')").run();
     const enqOffline = await enqueuePrivateInboxEvent(store.db, {
       ownerUserId: "owner",
       botUserId: "bot",
@@ -738,7 +738,7 @@ describe("Page ownership, bindings, and public share", () => {
     await pageBindingStatement(store.db, binding("acl-page-1", "public-message", "bot"));
 
     // 1. Server with hide_my_bots=1 hides creator bot from non-owner, while owner still sees it
-    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id IN ('owner', 'bot')").run();
     const readerSrvAccess = await resolvePageInteractiveAccess(store.db, page.id, { kind: "human", userId: "reader" }, "public-message");
     expect(readerSrvAccess).toMatchObject({ canWrite: true });
     expect(await resolvePageCreatorBot(store.db, readerSrvAccess!, "reader")).toBeNull();
@@ -746,7 +746,7 @@ describe("Page ownership, bindings, and public share", () => {
     expect(await resolvePageCreatorBot(store.db, ownerAccess!, "owner")).toMatchObject({ id: "bot" });
 
     // Flipping hide_my_bots=0 reveals bot in server to non-owner
-    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id IN ('owner', 'bot')").run();
     expect(await resolvePageCreatorBot(store.db, readerSrvAccess!, "reader")).toMatchObject({ id: "bot" });
 
     // 2. Blocked user cannot notify creator bot even when visible
@@ -804,7 +804,7 @@ describe("Page ownership, bindings, and public share", () => {
   });
 
   it("isolates non-member, kicked, banned, private-excluded, perm_none, offline-revoked bots and rejects docs/slides on interactive access", async () => {
-    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'server' AND user_id IN ('owner', 'bot')").run();
     const docArchive = await createAttachment(store.db, { uploaderId: "bot", r2Key: "attachments/d.md", filename: "d.md", contentType: "text/markdown", size: 32 });
     await createPage(store.db, { id: "doc-int", artifactId: "doc_int", archiveAttachmentId: docArchive.id, ownerUserId: "owner", botId: "bot", type: "docs", title: "Doc", createdAt: "now" });
     const slidesArchive = await createAttachment(store.db, { uploaderId: "bot", r2Key: "attachments/s.md", filename: "s.md", contentType: "text/markdown", size: 32 });
@@ -964,7 +964,7 @@ describe("Page ownership, bindings, and public share", () => {
     }
 
     // Server 1: hide_my_bots=1; Server 2: bot banned; Server 3: owner banned (propagates to bot); GDM: non-friend hidden
-    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id = 'owner'").run();
+    store.sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'server' AND user_id IN ('owner', 'bot')").run();
     store.sqlite.exec(`
       INSERT INTO community_server_ban (server_id, user_id, banned_by, reason, created_at) VALUES
         ('srv_2', 'bot', 'owner', 'bot-ban', '${now}'),

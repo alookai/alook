@@ -501,7 +501,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
         ('srv_2', 'BugReport', '', 'u_owner', '${t0}', '0734');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at, hide_my_bots) VALUES
         ('sm_owner_s2', 'srv_2', 'u_owner', 'owner', '${t0}', 0);
-      UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id = 'u_owner';
+      UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id IN ('u_owner', 'b_alli', 'b_sam');
       INSERT INTO community_category (id, server_id, name, position, private) VALUES
         ('cat_priv_s1', 'srv_1', 'Private', 1, 1);
       INSERT INTO community_channel (id, server_id, category_id, name, type, bot_default_permission, created_at) VALUES
@@ -745,7 +745,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(list1.recentDoneEvents.some((r) => r.botId === "b_deleted")).toBe(false)
 
     // Flip allow_bot_in_private_without_owner = 1 -> unattended private mark now readable
-    sqlite.prepare("UPDATE community_server_member SET allow_bot_in_private_without_owner = 1 WHERE server_id = 'srv_1' AND user_id = 'u_owner'").run()
+    sqlite.prepare("UPDATE community_server_member SET allow_bot_in_private_without_owner = 1 WHERE server_id = 'srv_1' AND user_id IN ('u_owner', 'b_alli', 'b_sam')").run()
     const listUnattAllowed = await listOwnerBotTaskData(db, {
       ownerUserId: "u_owner",
       botIds: ["b_alli"],
@@ -755,7 +755,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(listUnattAllowed.activeMarks.map((r) => r.messageId)).toEqual(["m_unatt"])
 
     // Flip allow_bot_in_private_without_owner back to 0 and add owner to ch_priv_unatt -> readable because owner present
-    sqlite.prepare("UPDATE community_server_member SET allow_bot_in_private_without_owner = 0 WHERE server_id = 'srv_1' AND user_id = 'u_owner'").run()
+    sqlite.prepare("UPDATE community_server_member SET allow_bot_in_private_without_owner = 0 WHERE server_id = 'srv_1' AND user_id IN ('u_owner', 'b_alli', 'b_sam')").run()
     sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('cm_unatt_o', 'ch_priv_unatt', 'u_owner', 'access', ?)").run(t0)
     const listOwnerPresent = await listOwnerBotTaskData(db, {
       ownerUserId: "u_owner",
@@ -766,7 +766,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect(listOwnerPresent.activeMarks.map((r) => r.messageId)).toEqual(["m_unatt"])
 
     // Flip hide_my_bots = 0 on srv_1 -> both bots excluded on ch_nobot_hide until perm_read (b_alli) / poster (b_sam) granted
-    sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id = 'u_owner'").run()
+    sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1' AND user_id IN ('u_owner', 'b_alli', 'b_sam')").run()
     const listVisibleNoBot = await listOwnerBotTaskData(db, {
       ownerUserId: "u_owner",
       botIds: ["b_alli", "b_sam"],
@@ -882,7 +882,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     const preflightBotsPlan = explainFor("community_bot_binding")
     expect(preflightBotsPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(preflightBotsPlan.some((r) => r.detail.includes("community_machine"))).toBe(false)
-    const preflightMsgPlan = explainFor("dbt_pre_avb_owner_sm")
+    const preflightMsgPlan = explainFor("dbt_pre_avb_bot_sm")
     expect(preflightMsgPlan.some((r) => /\bSCAN\b/.test(r.detail))).toBe(false)
     expect(preflightMsgPlan.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false)
 
@@ -928,7 +928,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
         ('sm_owner_2', 'srv_1', 'u_owner_2', 'member', 1, '${t0}'),
         ('sm_other', 'srv_1', 'u_other', 'member', 0, '${t0}'),
-        ('sm_foreign', 'srv_1', 'b_foreign', 'member', 1, '${t0}');
+        ('sm_foreign', 'srv_1', 'b_foreign', 'member', 0, '${t0}');
       INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
         ('m_human_other_run', 'u_other', 'Other human request', 'default', '${t0}', 'ch_pub', 10),
         ('m_human_other_done', 'u_other', 'Other human completed', 'default', '${t0}', 'ch_pub', 11),
@@ -1010,7 +1010,7 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
         ('sm_u_hid', 'srv_1', 'u_hid', 'member', 1, '${t0}'),
         ('sm_u_vis', 'srv_1', 'u_vis', 'member', 0, '${t0}'),
         ('sm_b_hid', 'srv_1', 'b_hid', 'member', 1, '${t0}'),
-        ('sm_b_vis', 'srv_1', 'b_vis', 'member', 1, '${t0}');
+        ('sm_b_vis', 'srv_1', 'b_vis', 'member', 0, '${t0}');
       INSERT INTO community_channel (id, server_id, name, type, creator_id, created_at) VALUES
         ('ch_gdm', NULL, 'Group Chat', 'group_dm', 'u_owner', '${t0}'),
         ('ch_dm', NULL, NULL, 'dm', 'u_owner', '${t0}');

@@ -55,6 +55,7 @@ describe("@alook/sdk community domains", () => {
       [servers.listMyPreferences(), "GET /servers/my-preferences"],
       [servers.getMyPreferences("s1"), "GET /servers/s1/my-preferences"],
       [servers.updateMyPreferences("s1", { hideMyBots: true }), "PATCH /servers/s1/my-preferences"],
+      [servers.updateMyPreferences("s1", { botId: "b1", hideMyBots: false }), "PATCH /servers/s1/my-preferences"],
       [servers.decideSetupRequest("r1", "approve"), "PATCH /servers/setup-requests/r1"],
     ], calls)
     const inviteCalls = calls.filter((c) => c.sig === "POST /servers/s1/invites")

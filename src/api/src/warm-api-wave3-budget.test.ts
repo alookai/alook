@@ -1640,7 +1640,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     // Seed a hidden bot (owner u-bob has hide_my_bots=1 in srv-1) who authored an older reply target,
     // plus a newer message linking a thread ref (/studio#0042/general/#1) and replying to that hidden bot.
     sqlite.prepare(
-      `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
+      `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id IN ('u-bob', 'b-scale-1')`,
     ).run()
     const replyTargetSeq = getLatestSeq("ch-gen") + 1
     const baseMs = Date.now() + 60_000
@@ -1706,7 +1706,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
       // 1b) Visible server bot (hide_my_bots = 0) appearing ONLY as a reply target MUST remain kind === "bot" (P1-1)
       sqlite.prepare(
-        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id IN ('u-bob', 'b-scale-1')`,
       ).run()
       const visibleBotRes = await callApi("/api/community/channels/ch-gen/messages?limit=1", {
         headers: humanHeaders("tok-alice"),
@@ -1721,7 +1721,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
         ownerUserId: "u-bob",
       })
       sqlite.prepare(
-        `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`,
+        `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id IN ('u-bob', 'b-scale-1')`,
       ).run()
 
       // 1c) Non-server channel (serverId == null, group_dm) reply target folds reply author profile cleanly
@@ -1776,7 +1776,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
     } finally {
       threadRefSpy.mockRestore()
       sqlite.prepare(`DELETE FROM community_message WHERE id IN ('msg-w2-hidden-bot', 'msg-w2-reply-ref')`).run()
-      sqlite.prepare(`UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-bob'`).run()
+      sqlite.prepare(`UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id IN ('u-bob', 'b-scale-1')`).run()
     }
   })
 
@@ -2089,7 +2089,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
 
       // Read-only bot channel target returns 403 "This channel is read-only"
       sqlite.prepare(
-        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id = 'u-alice'`,
+        `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-1' AND user_id IN ('u-alice', 'b-main')`,
       ).run()
       sqlite.prepare(
         `INSERT INTO community_channel (id, server_id, category_id, name, type, topic, position, parent_channel_id, creator_id, message_count, archived, parent_message_id, last_message_at, created_at, posting_policy, bot_default_permission)
@@ -2108,7 +2108,7 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       } finally {
         sqlite.prepare(`DELETE FROM community_channel WHERE id = 'ch-readonly-bot'`).run()
         sqlite.prepare(
-          `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id = 'u-alice'`,
+          `UPDATE community_server_member SET hide_my_bots = 1 WHERE server_id = 'srv-1' AND user_id IN ('u-alice', 'b-main')`,
         ).run()
       }
     } finally {

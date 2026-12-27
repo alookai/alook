@@ -84,7 +84,7 @@ describe("single-SQL community ref target resolution", () => {
       VALUES
         ('sm_owner', 'srv_1', 'owner_1', 'owner', 0, '2026-01-01T00:00:00.000Z'),
         ('sm_human', 'srv_1', 'human_1', 'member', 1, '2026-01-01T00:00:00.000Z'),
-        ('sm_bot', 'srv_1', 'bot_1', 'member', 1, '2026-01-01T00:00:00.000Z');
+        ('sm_bot', 'srv_1', 'bot_1', 'member', 0, '2026-01-01T00:00:00.000Z');
 
       INSERT INTO community_channel (id, server_id, name, type, creator_id, bot_default_permission, created_at)
       VALUES

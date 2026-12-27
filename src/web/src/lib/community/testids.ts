@@ -196,6 +196,8 @@ export const tid = {
   serverTrustTabOwnership: "community-server-trust-tab-ownership",
   serverBotPrivacySwitch: "community-server-bot-privacy-switch",
   serverHideMyBotsSwitch: "community-server-hide-my-bots-switch",
+  serverBotHideSwitch: (botId: string) => `community-server-bot-hide-switch-${botId}`,
+  serverBotPrivateSwitch: (botId: string) => `community-server-bot-private-switch-${botId}`,
   privacyTab: (tab: "filters" | "visibility") => `privacy-tab-${tab}`,
   privacyVisibilityRailServer: (id: string) => `privacy-visibility-rail-server-${id}`,
   serverThemeDarkOptIn: "community-server-theme-dark-opt-in",

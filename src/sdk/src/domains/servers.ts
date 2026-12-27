@@ -60,8 +60,15 @@ export type ServerUpdateInput = {
 }
 
 export type ServerMyPreferencesInput = {
+  botId?: string
   allowBotInPrivateWithoutOwner?: boolean
   hideMyBots?: boolean
+}
+
+export type AlookServerBotPreference = {
+  botId: string
+  hideMyBots: boolean
+  allowBotInPrivateWithoutOwner: boolean
 }
 
 export type AlookServerMyPreferencesRecord = {
@@ -74,6 +81,7 @@ export type AlookServerMyPreferencesRecord = {
     bots: Array<{ id: string; name: string }>
   }>
   memberOwnedBotIds?: string[]
+  botPreferences?: AlookServerBotPreference[]
 }
 
 export type ServerChannelsListQuery = {

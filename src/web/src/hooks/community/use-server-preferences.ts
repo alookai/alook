@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import type { AlookServerBotPreference } from "@alook/sdk"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
@@ -21,17 +22,67 @@ export type ServerMyPreferences = {
   hideMyBots: boolean
   unattendedPrivateChannels: UnattendedPrivateChannel[]
   memberOwnedBotIds?: string[]
+  botPreferences?: AlookServerBotPreference[]
 }
 
-export type UpdateServerMyPreferencesResponse = {
+export type UpdateServerMyPreferencesInput = {
   serverId: string
-  allowBotInPrivateWithoutOwner: boolean
-  hideMyBots: boolean
+  botId?: string
+  allowBotInPrivateWithoutOwner?: boolean
+  hideMyBots?: boolean
+}
+
+export type UpdateServerMyPreferencesResponse = ServerMyPreferences & {
   joinedChannels: UnattendedPrivateChannel[]
 }
 
 export type AllServerMyPreferencesResponse = {
   preferences: ServerMyPreferences[]
+}
+
+function invalidateServerPrivacyQueries(queryClient: QueryClient, serverId: string) {
+  void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(serverId) })
+  void queryClient.invalidateQueries({ queryKey: communityKeys.allServerMyPreferences() })
+  void queryClient.invalidateQueries({ queryKey: communityKeys.server(serverId), exact: true })
+  void queryClient.invalidateQueries({ queryKey: communityKeys.members(serverId) })
+  invalidateChannelAddableMembersForServer(queryClient, serverId)
+}
+
+function applyServerPreferencesToCache(
+  queryClient: QueryClient,
+  data: UpdateServerMyPreferencesResponse,
+) {
+  const merge = (current?: ServerMyPreferences): ServerMyPreferences => {
+    const botPreferences = data.botPreferences ?? current?.botPreferences
+    return {
+      serverId: data.serverId,
+      allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
+      hideMyBots: data.hideMyBots,
+      unattendedPrivateChannels: current?.unattendedPrivateChannels ?? [],
+      memberOwnedBotIds:
+        data.memberOwnedBotIds
+        ?? botPreferences?.map((bot) => bot.botId)
+        ?? current?.memberOwnedBotIds
+        ?? [],
+      ...(botPreferences ? { botPreferences } : {}),
+    }
+  }
+  queryClient.setQueryData<ServerMyPreferences>(
+    communityKeys.serverMyPreferences(data.serverId),
+    (current) => merge(current),
+  )
+  queryClient.setQueryData<AllServerMyPreferencesResponse>(
+    communityKeys.allServerMyPreferences(),
+    (current) => {
+      if (!current) return current
+      const exists = current.preferences.some((item) => item.serverId === data.serverId)
+      return {
+        preferences: exists
+          ? current.preferences.map((item) => (item.serverId === data.serverId ? merge(item) : item))
+          : [...current.preferences, merge()],
+      }
+    },
+  )
 }
 
 export function useAllServerMyPreferences(
@@ -59,7 +110,8 @@ export function useServerMyPreferences(
   return useQuery(
     {
       queryKey: communityKeys.serverMyPreferences(serverId ?? ""),
-      queryFn: ({ signal }) => webSdk.servers.getMyPreferences<ServerMyPreferences>(serverId!, { signal }),
+      queryFn: ({ signal }) =>
+        webSdk.servers.getMyPreferences<ServerMyPreferences>(serverId!, { signal }),
       enabled: active,
       staleTime: options?.staleTime ?? 0,
     },
@@ -70,86 +122,47 @@ export function useServerMyPreferences(
 export function useUpdateServerMyPreferences() {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
-  return useMutation<
-    UpdateServerMyPreferencesResponse,
-    Error,
-    { serverId: string; allowBotInPrivateWithoutOwner?: boolean; hideMyBots?: boolean }
-  >({
-    mutationFn: async ({ serverId, allowBotInPrivateWithoutOwner, hideMyBots }) => {
+  return useMutation<UpdateServerMyPreferencesResponse, Error, UpdateServerMyPreferencesInput>({
+    mutationFn: async ({ serverId, botId, allowBotInPrivateWithoutOwner, hideMyBots }) => {
       const { token } = origin.begin()
-      const payload: { allowBotInPrivateWithoutOwner?: boolean; hideMyBots?: boolean } = {}
-      if (allowBotInPrivateWithoutOwner !== undefined) {
-        payload.allowBotInPrivateWithoutOwner = allowBotInPrivateWithoutOwner
+      const payload = {
+        ...(botId !== undefined ? { botId } : {}),
+        ...(allowBotInPrivateWithoutOwner !== undefined ? { allowBotInPrivateWithoutOwner } : {}),
+        ...(hideMyBots !== undefined ? { hideMyBots } : {}),
       }
-      if (hideMyBots !== undefined) {
-        payload.hideMyBots = hideMyBots
-      }
-      return origin.runWith(
-        token,
-        (options) => webSdk.servers.updateMyPreferences<UpdateServerMyPreferencesResponse>(serverId, payload, options),
+      return origin.runWith(token, (options) =>
+        webSdk.servers.updateMyPreferences<UpdateServerMyPreferencesResponse>(
+          serverId,
+          payload,
+          options,
+        ),
       )
     },
     onSuccess: (data) => {
-      queryClient.setQueryData<ServerMyPreferences>(
-        communityKeys.serverMyPreferences(data.serverId),
-        (current) => ({
-          serverId: data.serverId,
-          allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-          hideMyBots: data.hideMyBots,
-          unattendedPrivateChannels: current?.unattendedPrivateChannels ?? [],
-          memberOwnedBotIds: current?.memberOwnedBotIds ?? [],
-        }),
-      )
-      queryClient.setQueryData<AllServerMyPreferencesResponse>(
-        communityKeys.allServerMyPreferences(),
-        (current) => {
-          if (!current) return current
-          const exists = current.preferences.some((item) => item.serverId === data.serverId)
-          const preferences = exists
-            ? current.preferences.map((item) =>
-                item.serverId === data.serverId
-                  ? {
-                      ...item,
-                      allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-                      hideMyBots: data.hideMyBots,
-                    }
-                  : item,
-              )
-            : [
-                ...current.preferences,
-                {
-                  serverId: data.serverId,
-                  allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-                  hideMyBots: data.hideMyBots,
-                  unattendedPrivateChannels: [],
-                  memberOwnedBotIds: [],
-                },
-              ]
-          return { preferences }
-        },
-      )
-      void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
-      void queryClient.invalidateQueries({ queryKey: communityKeys.allServerMyPreferences() })
-      void queryClient.invalidateQueries({ queryKey: communityKeys.server(data.serverId), exact: true })
-      void queryClient.invalidateQueries({ queryKey: communityKeys.members(data.serverId) })
-      invalidateChannelAddableMembersForServer(queryClient, data.serverId)
+      void queryClient.cancelQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
+      void queryClient.cancelQueries({ queryKey: communityKeys.allServerMyPreferences() })
+      applyServerPreferencesToCache(queryClient, data)
+      invalidateServerPrivacyQueries(queryClient, data.serverId)
     },
   })
 }
 
+function stepCount(prev: ReadonlyMap<string, number>, key: string, delta: 1 | -1) {
+  const nextCount = (prev.get(key) ?? 0) + delta
+  if (nextCount < 0) return prev
+  const next = new Map(prev)
+  if (nextCount === 0) next.delete(key)
+  else next.set(key, nextCount)
+  return next
+}
+
 export function useServerPrivacyMutation() {
   const updatePrefs = useUpdateServerMyPreferences()
-  const [pendingCounts, setPendingCounts] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [pendingKeys, setPendingKeys] = useState<ReadonlyMap<string, number>>(() => new Map())
 
-  const updateServerPrivacy = (
-    input: { serverId: string; allowBotInPrivateWithoutOwner?: boolean; hideMyBots?: boolean },
-  ) => {
-    const { serverId } = input
-    setPendingCounts((prev) => {
-      const next = new Map(prev)
-      next.set(serverId, (next.get(serverId) ?? 0) + 1)
-      return next
-    })
+  const updatePrivacy = (input: UpdateServerMyPreferencesInput) => {
+    const key = input.botId ? `${input.serverId}\u0000${input.botId}` : input.serverId
+    setPendingKeys((prev) => stepCount(prev, key, 1))
     return updatePrefs
       .mutateAsync(input)
       .then((res) => {
@@ -161,20 +174,28 @@ export function useServerPrivacyMutation() {
         return undefined
       })
       .finally(() => {
-        setPendingCounts((prev) => {
-          const current = prev.get(serverId) ?? 0
-          if (current <= 0) return prev
-          const next = new Map(prev)
-          if (current === 1) next.delete(serverId)
-          else next.set(serverId, current - 1)
-          return next
-        })
+        setPendingKeys((prev) => stepCount(prev, key, -1))
       })
   }
 
+  const pendingServerIds = new Set<string>()
+  for (const key of pendingKeys.keys()) {
+    if (!key.includes("\u0000")) pendingServerIds.add(key)
+  }
+
+  const getPendingBotIds = (serverId: string): ReadonlySet<string> => {
+    const prefix = `${serverId}\u0000`
+    const ids = new Set<string>()
+    for (const key of pendingKeys.keys()) {
+      if (key.startsWith(prefix)) ids.add(key.slice(prefix.length))
+    }
+    return ids
+  }
+
   return {
-    updateServerPrivacy,
-    isServerPending: (serverId: string) => (pendingCounts.get(serverId) ?? 0) > 0,
-    pendingServerIds: new Set(pendingCounts.keys()) as ReadonlySet<string>,
+    updatePrivacy,
+    isServerPending: (serverId: string) => pendingServerIds.has(serverId),
+    pendingServerIds: pendingServerIds as ReadonlySet<string>,
+    getPendingBotIds,
   }
 }

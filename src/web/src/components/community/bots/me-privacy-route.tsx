@@ -34,8 +34,12 @@ export function PrivacyPageShell({
       {showMobileHeader ? <HomeMobileHeader title="Privacy" onBack={onBack} /> : null}
       <ScrollArea
         className="@container flex min-h-0 flex-1 flex-col"
-        viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4"
-        contentClassName="flex min-h-full flex-col p-4 sm:p-8"
+        viewportClassName="scroll-fade-y scroll-fade-4"
+        contentClassName={
+          activeTab === "visibility"
+            ? "flex min-h-full flex-col px-4 pt-4 pb-0 sm:px-8 sm:pt-8 sm:pb-0"
+            : "flex min-h-full flex-col p-4 sm:p-8"
+        }
       >
         <section
           aria-labelledby="privacy-heading"

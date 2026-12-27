@@ -40,11 +40,19 @@ export function useHiddenOwnBotIds(
     queryClient: effectiveClient,
   })
   const hideMyBots = prefsQuery?.data?.hideMyBots === true
+  const botPreferences = prefsQuery?.data?.botPreferences
 
   return useMemo(() => {
-    if (!active || !hideMyBots || !resolvedBotIds || resolvedBotIds.length === 0) {
+    if (!active || !resolvedBotIds || resolvedBotIds.length === 0) {
       return EMPTY_HIDDEN_BOT_IDS
     }
-    return new Set(resolvedBotIds)
-  }, [active, hideMyBots, resolvedBotIds])
+    if (botPreferences) {
+      const ownedSet = new Set(resolvedBotIds)
+      const hiddenIds = botPreferences
+        .filter((item) => item.hideMyBots && ownedSet.has(item.botId))
+        .map((item) => item.botId)
+      return hiddenIds.length > 0 ? new Set(hiddenIds) : EMPTY_HIDDEN_BOT_IDS
+    }
+    return hideMyBots ? new Set(resolvedBotIds) : EMPTY_HIDDEN_BOT_IDS
+  }, [active, botPreferences, hideMyBots, resolvedBotIds])
 }
