@@ -36,6 +36,7 @@ function setup() {
   const pinMessageMutate = vi.fn()
   const toggleMark = vi.fn()
   const createThreadAsync = vi.fn(async () => ({ id: "thread_1" }))
+  const deleteMessageAsync = vi.fn(async () => {})
   const runAcceptedIntent = vi.fn(async () => {})
   const onOpenThread = vi.fn()
   const onOpenPinned = vi.fn()
@@ -75,6 +76,7 @@ function setup() {
     pinMessageMutate,
     toggleMark,
     createThreadAsync,
+    deleteMessageAsync,
     messageScope: { kind: "channel", id: "channel_1", serverId: "server_1" },
     runAcceptedIntent,
   })
@@ -120,9 +122,9 @@ describe("createMessageActions", () => {
     expect(harness.toggleReactionApi).toHaveBeenCalledOnce()
     harness.actions.onMark("m1")
     expect(harness.toggleMark).toHaveBeenCalledWith("channel_1", "m1", expect.any(Function))
-    harness.actions.onPreviewImage({ url: "image" })
+    harness.actions.onPreviewImage({ originalUrl: "image", name: "image.png" })
     harness.actions.onPreviewAttachment({ id: "a1" } as never)
-    expect(harness.previewImage).toHaveBeenCalledWith({ url: "image" })
+    expect(harness.previewImage).toHaveBeenCalledWith({ originalUrl: "image", name: "image.png" })
     expect(harness.previewAttachment).toHaveBeenCalledWith({ id: "a1" })
     harness.actions.onRetry("m1")
     expect(mocks.dispatch).toHaveBeenCalledWith(

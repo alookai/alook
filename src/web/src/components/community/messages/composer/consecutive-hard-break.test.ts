@@ -6,7 +6,9 @@ import { normalizeConsecutiveTerminalHardBreak } from "./consecutive-hard-break"
 
 const editors: Editor[] = []
 
-function createEditor(content: Parameters<typeof Editor>[0]["content"]): Editor {
+function createEditor(
+  content: NonNullable<ConstructorParameters<typeof Editor>[0]>["content"],
+): Editor {
   const editor = new Editor({
     element: null,
     extensions: [

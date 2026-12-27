@@ -186,7 +186,12 @@ describe("ForumChannelSurface ownership", () => {
     )
     const view = render(node(undefined))
     const pending = mockedForumSurface.mock.calls.at(-1)![0]
-    const ownPost = { id: "own", authorId: "viewer_1", openerMessageId: "own-opener", tags: [] } as Parameters<NonNullable<typeof pending.canEditPostTags>>[0]
+    const ownPost = {
+      id: "own",
+      authorId: "viewer_1",
+      openerMessageId: "own-opener",
+      tags: [],
+    } as unknown as Parameters<NonNullable<typeof pending.canEditPostTags>>[0]
     const otherPost = { ...ownPost, id: "other", authorId: "other_1" }
     expect(pending.canEditPostTags?.(ownPost)).toBe(true)
     expect(pending.canDeletePost?.(ownPost)).toBe(true)
@@ -242,7 +247,12 @@ describe("ForumChannelSurface ownership", () => {
     )
     const view = render(node(true, "admin"))
     const activeProps = mockedForumSurface.mock.calls.at(-1)![0]
-    const post = { id: "other-post", authorId: "other", openerMessageId: "opener", tags: [] } as Parameters<NonNullable<typeof activeProps.canEditPostTags>>[0]
+    const post = {
+      id: "other-post",
+      authorId: "other",
+      openerMessageId: "opener",
+      tags: [],
+    } as unknown as Parameters<NonNullable<typeof activeProps.canEditPostTags>>[0]
     view.rerender(node(false, "admin"))
     const inactiveProps = mockedForumSurface.mock.calls.at(-1)![0]
     expect(inactiveProps.canEditPostTags?.(post)).toBe(true)

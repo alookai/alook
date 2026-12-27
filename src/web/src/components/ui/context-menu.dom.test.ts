@@ -261,7 +261,7 @@ describe("ContextMenu native gesture bypass", () => {
   })
 
   it("matches source and pointer identity with a MouseEvent fallback", () => {
-    const source = {}
+    const source = new EventTarget()
     const gesture = {
       token: 1,
       source,
@@ -275,7 +275,7 @@ describe("ContextMenu native gesture bypass", () => {
     }
     expect(nativeContextGestureMatches(gesture, pointerEvent({ pointerId: 7 }), source)).toBe(true)
     expect(nativeContextGestureMatches(gesture, pointerEvent({ pointerId: 8 }), source)).toBe(false)
-    expect(nativeContextGestureMatches(gesture, pointerEvent({ pointerId: 7 }), {})).toBe(false)
+    expect(nativeContextGestureMatches(gesture, pointerEvent({ pointerId: 7 }), new EventTarget())).toBe(false)
     expect(nativeContextGestureMatches(
       { ...gesture, pointerId: null },
       { button: 2, ctrlKey: false } as MouseEvent,
@@ -286,7 +286,7 @@ describe("ContextMenu native gesture bypass", () => {
   it("disables for one matching native gesture and restores the next custom gesture", async () => {
     policy.disposition.mockReturnValue("native")
     const renderer = render(triggerTree())
-    const source = {}
+    const source = new EventTarget()
     const nativeEvent = pointerEvent()
     await act(async () => {
       handlers(renderer).trigger.props.onPointerDownCapture(syntheticPointer(nativeEvent, source))
@@ -314,7 +314,7 @@ describe("ContextMenu native gesture bypass", () => {
   it("clears a stale arm on mismatched contextmenu without consuming it", async () => {
     policy.disposition.mockReturnValue("native")
     const renderer = render(triggerTree())
-    const source = {}
+    const source = new EventTarget()
     await act(async () => {
       handlers(renderer).trigger.props.onPointerDownCapture(
         syntheticPointer(pointerEvent({ pointerId: 1 }), source),
@@ -337,7 +337,7 @@ describe("ContextMenu native gesture bypass", () => {
     ))
     const roots = [capturedNode(captures.root, "first"), capturedNode(captures.root, "second")]
     const triggers = [capturedNode(captures.trigger, "first"), capturedNode(captures.trigger, "second")]
-    const firstSource = {}
+    const firstSource = new EventTarget()
     await act(async () => {
       triggers[0]!.props.onPointerDownCapture(syntheticPointer(pointerEvent(), firstSource))
     })
@@ -345,7 +345,7 @@ describe("ContextMenu native gesture bypass", () => {
     expect(roots[1]!.props.disabled).toBe(false)
 
     policy.disposition.mockReturnValue("product")
-    const secondContext = syntheticContext(pointerEvent(), {})
+    const secondContext = syntheticContext(pointerEvent(), new EventTarget())
     await act(async () => triggers[1]!.props.onContextMenu(secondContext))
     expect(secondContext.preventBaseUIHandler).not.toHaveBeenCalled()
     expect(roots[1]!.props.disabled).toBe(false)
@@ -360,7 +360,7 @@ describe("ContextMenu native gesture bypass", () => {
     const renderer = render(triggerTree())
     await act(async () => {
       handlers(renderer).trigger.props.onPointerDownCapture(
-        syntheticPointer(pointerEvent({ pointerId: 4 }), {}),
+        syntheticPointer(pointerEvent({ pointerId: 4 }), new EventTarget()),
       )
     })
     expect(handlers(renderer).root.props.disabled).toBe(true)
@@ -373,7 +373,7 @@ describe("ContextMenu native gesture bypass", () => {
   it("clears on pointer leave and blur", async () => {
     policy.disposition.mockReturnValue("native")
     const renderer = render(triggerTree())
-    const source = {}
+    const source = new EventTarget()
     await act(async () => {
       handlers(renderer).trigger.props.onPointerDownCapture(syntheticPointer(pointerEvent(), source))
       handlers(renderer).trigger.props.onPointerLeave({ currentTarget: source })
@@ -392,7 +392,7 @@ describe("ContextMenu native gesture bypass", () => {
   it("fences a late cleanup from an older replaced gesture", async () => {
     policy.disposition.mockReturnValue("native")
     const renderer = render(triggerTree())
-    const source = {}
+    const source = new EventTarget()
     await act(async () => {
       handlers(renderer).trigger.props.onPointerDownCapture(
         syntheticPointer(pointerEvent({ pointerId: 1 }), source),
@@ -416,7 +416,7 @@ describe("ContextMenu native gesture bypass", () => {
   it("never overrides caller disabled ownership", async () => {
     policy.disposition.mockReturnValue("native")
     const renderer = render(triggerTree(true))
-    const source = {}
+    const source = new EventTarget()
     await act(async () => {
       handlers(renderer).trigger.props.onPointerDownCapture(syntheticPointer(pointerEvent(), source))
     })
@@ -432,7 +432,9 @@ describe("ContextMenu native gesture bypass", () => {
     policy.disposition.mockReturnValue("native")
     const renderer = render(triggerTree())
     await act(async () => {
-      handlers(renderer).trigger.props.onPointerDownCapture(syntheticPointer(pointerEvent(), {}))
+      handlers(renderer).trigger.props.onPointerDownCapture(
+        syntheticPointer(pointerEvent(), new EventTarget()),
+      )
     })
     expect(listeners.get("pointerup")?.size).toBe(1)
     expect(listeners.get("pointercancel")?.size).toBe(1)

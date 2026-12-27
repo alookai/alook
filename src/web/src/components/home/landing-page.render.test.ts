@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
-import { JSDOM } from "jsdom"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
@@ -10,6 +10,12 @@ import { useCases } from "@/lib/usecases"
 import { LandingPage } from "./landing-page"
 import { DiscordAlternativePage } from "./discord-alternative-page"
 import LandingProfileContent from "./landing-profile-content"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string, options?: { url?: string }) => {
+    window: { document: Document; Node: typeof Node; close(): void }
+  }
+}
 
 vi.mock("./landing-page.module.css", () => ({
   default: new Proxy({}, { get: (_target, key) => String(key) }),

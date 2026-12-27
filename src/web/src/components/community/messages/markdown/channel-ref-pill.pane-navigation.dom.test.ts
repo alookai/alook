@@ -301,7 +301,6 @@ describe("channel ref rendered navigation and query ownership", () => {
     await act(async () => {
       projectCommunityWsEventToDb(client, {
         type: "community:channel.child_update",
-        serverId: "s",
         parentChannelId: "forum",
         channelId: "post",
         changes: { name: "Renamed via WS" },

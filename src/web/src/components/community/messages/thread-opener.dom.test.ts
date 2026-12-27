@@ -382,7 +382,7 @@ describe("ThreadOpener image attachment layout", () => {
     act(() => {
       renderer = render(renderOpener("@Alice#0042"))
     })
-    const avatar = renderer.getByRole("button", { name: "Open Alice profile; long press to mention", exact: true })
+    const avatar = renderer.getByRole("button", { name: /^Open Alice profile; long press to mention$/ })
 
     fireEvent.pointerDown(avatar, { pointerType: "touch", pointerId: 7, clientX: 20, clientY: 20 })
     act(() => vi.advanceTimersByTime(250))
@@ -412,7 +412,7 @@ describe("ThreadOpener image attachment layout", () => {
       resolveAuthorMentionText: (authorId) => (authorId === "viewer_1" ? null : "@Other#0001"),
       onInsertMentionText,
     })
-    const avatar = renderer.getByRole("button", { name: "Open Viewer profile", exact: true })
+    const avatar = renderer.getByRole("button", { name: /^Open Viewer profile$/ })
     expect(avatar).toHaveClass("rounded-full", "outline-none", "focus-visible:ring-2", "focus-visible:ring-ring")
     const photoImg = avatar.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
     expect(photoImg).toHaveAttribute("draggable", "false")

@@ -14,7 +14,7 @@ import { registerOwnerServerDeleteRoute,  } from "@/lib/community/channels/eject
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   search: { current: "" },
-  captureIntent: vi.fn(() => () => true),
+  captureIntent: vi.fn<() => () => boolean>(() => () => true),
   serverSnapshot: { current: null as null | {
     categories: Array<{ channels: Array<{ id: string; pending?: boolean }> }>
   } },
@@ -346,14 +346,14 @@ describe("ServerLayout deletion routing", () => {
     mocks.serverListFetching.current = false
     mocks.serverListLiveAuthoritative.current = true
     mocks.serverAccessRevoked.current = false
-    vi.mocked(mocks.queryClient.getQueryData).mockImplementation((key: unknown[]) => {
+    vi.mocked(mocks.queryClient.getQueryData).mockImplementation((key: readonly unknown[]) => {
       if (key.length === 2 && key[1] === "servers") {
         return { servers: mocks.servers.current }
       }
       return mocks.serverDetails.get(String(key.at(-1)))
     })
     vi.mocked(mocks.queryClient.query).mockReset()
-    vi.mocked(mocks.queryClient.query).mockImplementation(({ queryKey }: { queryKey: unknown[] }) => (
+    vi.mocked(mocks.queryClient.query).mockImplementation(({ queryKey }: { queryKey: readonly unknown[] }) => (
       Promise.resolve(mocks.serverDetails.get(String(queryKey.at(-1))))
     ))
     mocks.runEject.mockReturnValue(false)

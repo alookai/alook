@@ -17,7 +17,9 @@ import {
   textNodeForCaretInsertion,
 } from "./caret-text-insertion"
 
-function makeEditor(content: Parameters<typeof Editor>[0]["content"]): Editor {
+function makeEditor(
+  content: NonNullable<ConstructorParameters<typeof Editor>[0]>["content"],
+): Editor {
   return new Editor({
     element: null,
     extensions: [

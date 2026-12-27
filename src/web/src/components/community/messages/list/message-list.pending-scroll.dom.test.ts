@@ -337,20 +337,28 @@ describe("MessageList continuous input through an accepted page", () => {
     })
 
     const baseMessages = Array.from({ length: 30 }, (_, index) => message(index + 1))
+    const FooterSlotProvider = ConversationFooterSlotProvider as React.ComponentType<{
+      reserveAccessorySlot?: boolean
+      children?: React.ReactNode
+    }>
     const view = (messages = baseMessages, localSubmitVersion = 0) => React.createElement(
-      ConversationFooterSlotProvider,
+      FooterSlotProvider,
       { reserveAccessorySlot: true },
-      React.createElement(MessageList, {
-        channel: "general",
-        messages,
-        initialScrollReady: true,
-        positionDataState: "ready",
-        hasMore: false,
-        hasMoreNewer: false,
-        localSubmitVersion,
-        onOpenThread: vi.fn(),
-      }),
-      React.createElement(ConversationFooterShell, null, React.createElement("div")),
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MessageList, {
+          channel: "general",
+          messages,
+          initialScrollReady: true,
+          positionDataState: "ready",
+          hasMore: false,
+          hasMoreNewer: false,
+          localSubmitVersion,
+          onOpenThread: vi.fn(),
+        }),
+        React.createElement(ConversationFooterShell, null, React.createElement("div")),
+      ),
     )
 
     const renderer = render(view())

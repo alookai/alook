@@ -340,7 +340,22 @@ it.each([false,true])("presents current peerless denial before directory loading
 it("reaches the actual peerless denial through real HTTP metadata and DmRoute without read PUT or notification readiness",async()=>{
   mockHistory.real=true;mockDms.dms=[];mockDms.isLoading=false;mockBlocked.length=0;mockDmMessages.navigationBlocked=true
   mockDismissConversation.mockClear();mockCommitRoute.mockClear()
-  const fetch=vi.fn(async()=>new Response(JSON.stringify({contractVersion:BUSINESS_SCHEMA_VERSION,error:{code:"blocked",message:"blocked",retryable:false}}),{status:403,headers:{"content-type":"application/json",[COMMUNITY_CONTRACT_HEADER]:String(BUSINESS_SCHEMA_VERSION)}}))
+  const fetch = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(
+        JSON.stringify({
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          error: { code: "blocked", message: "blocked", retryable: false },
+        }),
+        {
+          status: 403,
+          headers: {
+            "content-type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+  )
   vi.stubGlobal("fetch",fetch)
   const view=render(React.createElement(DmRoute,{dmId:"dm_1"}))
   try {

@@ -1,12 +1,18 @@
 import rawContractInput0 from "./homepage-faq.tsx?raw"
 import rawContractInput1 from "./landing-page.module.css?raw"
+import { createRequire } from "node:module"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { JSDOM } from "jsdom"
 import { describe, expect, it } from "vitest"
 import { HomepageFaq, LandingFaqSection } from "./homepage-faq"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS, LANDING_PROVIDERS, LANDING_VALUES } from "./landing-content"
 import { LandingValueSections } from "./landing-value-sections"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string, options?: { url?: string }) => {
+    window: { document: Document; close(): void }
+  }
+}
 
 function componentSource() {
   return rawContractInput0

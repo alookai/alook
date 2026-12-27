@@ -26,10 +26,6 @@ const TSC_PROJECT_FLAG_PATTERN = /(?:^|\s)(?:-p|--project)(?:\s+|=)(?:"([^"]+)"|
 const TEST_EXCLUSION_PATTERN =
   /(?:^|[/*])(?:\*\.test\.tsx?|test-harness(?:\.ts)?|__mocks__|test-runtime)(?:$|[/*])/
 const TEST_FILE_PATTERN = /\.test\.tsx?$/
-// Shrinking ratchet: cleared once follow-up PR enables tsc on @alook/web main tests.
-const PENDING_TEST_EXCLUSION_TSCONFIGS = new Set([
-  "src/web/tsconfig.json",
-])
 
 type TurboConfig = {
   tasks?: Record<string, { inputs?: string[] }>
@@ -397,70 +393,98 @@ function validateTypecheckTestCoverage(
 ): { checkedConfigs: string[]; violations: string[] } {
   const pkgRoots = workspacePackageRoots(root).map((rel) => resolve(root, rel))
   const pkgRootSet = new Set(pkgRoots)
-  const targets = new Map<string, { configPath: string; pkgDir: string }>()
+  type ScriptConfig = { relConfig: string; configPath: string; configDir: string }
+  const scriptGroups: Array<{ pkgDir: string; configs: ScriptConfig[] }> = []
+  const allTargets = new Set<string>()
+  const violations: string[] = []
 
   for (const pkgDir of pkgRoots) {
     const pkgJson = JSON.parse(readFileSync(resolve(pkgDir, "package.json"), "utf8")) as PackageJson
     for (const [scriptName, scriptBody] of Object.entries(pkgJson.scripts ?? {})) {
       if (scriptName !== "typecheck" && !scriptName.startsWith("typecheck:")) continue
-      for (const segment of scriptBody.split(/&&|\|\||[;|\n]/).map((s) => s.trim())) {
+      const seenInScript = new Set<string>()
+      const configs: ScriptConfig[] = []
+      for (const rawSeg of scriptBody.split("&&")) {
+        const segment = rawSeg.trim()
+        if (!segment) continue
+        if (/(\|\||[;|\n])/.test(segment)) {
+          if (TSC_COMMAND_PATTERN.test(segment)) {
+            violations.push(
+              `${toPosix(relative(root, pkgDir))}/package.json (${scriptName}): non-fail-fast shell operator around tsc`,
+            )
+          }
+          continue
+        }
         if (!TSC_COMMAND_PATTERN.test(segment)) continue
         const match = segment.match(TSC_PROJECT_FLAG_PATTERN)
         const configArg = match ? (match[1] ?? match[2] ?? match[3] ?? "tsconfig.json") : "tsconfig.json"
         const configPath = resolve(pkgDir, configArg)
         const relConfig = toPosix(relative(root, configPath))
-        if (!targets.has(relConfig)) targets.set(relConfig, { configPath, pkgDir })
+        if (seenInScript.has(relConfig)) continue
+        seenInScript.add(relConfig)
+        allTargets.add(relConfig)
+        configs.push({ relConfig, configPath, configDir: dirname(configPath) })
       }
+      if (configs.length > 0) scriptGroups.push({ pkgDir, configs })
     }
   }
 
-  const checkedConfigs = [...targets.keys()].sort()
-  const violations: string[] = []
+  scriptGroups.sort((a, b) => a.configs[0]!.relConfig.localeCompare(b.configs[0]!.relConfig))
+  const checkedConfigs = [...allTargets].sort()
 
-  for (const relConfig of checkedConfigs) {
-    const { configPath, pkgDir } = targets.get(relConfig)!
-    const configDir = dirname(configPath)
-    const configViolations: string[] = []
-    for (const pattern of readEffectiveExclude(configPath)) {
-      if (TEST_EXCLUSION_PATTERN.test(pattern)) {
-        configViolations.push(`${relConfig}: excludes test files via "${pattern}"`)
+  for (const { pkgDir, configs } of scriptGroups) {
+    const primary = configs[0]!
+    const scriptViolations: string[] = []
+    const covered = new Set<string>()
+
+    for (const { relConfig, configPath, configDir } of configs) {
+      if (configs.length === 1) {
+        for (const pattern of readEffectiveExclude(configPath)) {
+          if (TEST_EXCLUSION_PATTERN.test(pattern)) {
+            scriptViolations.push(`${relConfig}: excludes test files via "${pattern}"`)
+          }
+        }
       }
+      const readResult = ts.readConfigFile(configPath, ts.sys.readFile)
+      if (readResult.error) {
+        scriptViolations.push(`${relConfig}: failed to read tsconfig`)
+        continue
+      }
+      const parsed = ts.parseJsonConfigFileContent(
+        readResult.config,
+        ts.sys,
+        configDir,
+        undefined,
+        configPath,
+      )
+      for (const file of parsed.fileNames) covered.add(resolve(file))
     }
 
-    const readResult = ts.readConfigFile(configPath, ts.sys.readFile)
-    const parsed = ts.parseJsonConfigFileContent(
-      readResult.config,
-      ts.sys,
-      configDir,
-      undefined,
-      configPath,
-    )
-    const covered = new Set(parsed.fileNames.map((file) => resolve(file)))
-    const nestedRoots = new Set([...pkgRootSet].filter((dir) => dir !== configDir))
-    const scanDirs = configDir !== pkgDir
-      ? [configDir]
-      : [resolve(configDir, "src"), resolve(configDir, "test-runtime")]
+    const nestedRoots = new Set([...pkgRootSet].filter((dir) => dir !== primary.configDir))
+    const scanDirs = primary.configDir !== pkgDir
+      ? [primary.configDir]
+      : [resolve(primary.configDir, "src"), resolve(primary.configDir, "test-runtime")]
     for (const scanDir of scanDirs) {
       for (const testFile of collectTestFiles(scanDir, nestedRoots)) {
         if (!covered.has(testFile)) {
-          configViolations.push(
-            `${relConfig}: omits test file ${toPosix(relative(root, testFile))} from typecheck`,
+          scriptViolations.push(
+            `${primary.relConfig}: omits test file ${toPosix(relative(root, testFile))} from typecheck`,
           )
         }
       }
     }
 
-    if (allowlist.has(relConfig)) {
-      if (configViolations.length === 0) {
-        violations.push(`${relConfig}: stale entry in pending test-exclusion allowlist`)
+    if (configs.some((c) => allowlist.has(c.relConfig))) {
+      if (scriptViolations.length === 0) {
+        violations.push(`${primary.relConfig}: stale entry in pending test-exclusion allowlist`)
       }
     } else {
-      violations.push(...configViolations)
+      violations.push(...scriptViolations)
     }
   }
 
   for (const relConfig of [...allowlist].sort()) {
-    if (!targets.has(relConfig)) {
+    if (!allTargets.has(relConfig)) {
       violations.push(`${relConfig}: unknown entry in pending test-exclusion allowlist`)
     }
   }
@@ -676,18 +700,69 @@ describe("turbo.json #lint inputs vs .oxlintrc.json extends contract", () => {
 })
 
 describe("typecheck tsconfig test-file coverage contract", () => {
-  it("forbids excluding or omitting test files in workspace typecheck tsconfigs outside the shrinking ratchet", () => {
-    const result = validateTypecheckTestCoverage(repositoryRoot, PENDING_TEST_EXCLUSION_TSCONFIGS)
+  it("forbids excluding or omitting test files in any workspace typecheck tsconfig", () => {
+    const result = validateTypecheckTestCoverage(repositoryRoot)
     expect(result.checkedConfigs).toEqual(
       expect.arrayContaining([
         "src/ws-do/tsconfig.typecheck.json",
         "src/daemon/tsconfig.typecheck.json",
+        "src/web/tsconfig.tests-ui.json",
+        "src/web/tsconfig.tests-lib.json",
+        "src/web/tsconfig.tests-core.json",
         "src/web/blog/tsconfig.json",
         "src/web/auth/tsconfig.json",
       ]),
     )
-    expect(result.checkedConfigs.length).toBeGreaterThanOrEqual(14)
+    expect(result.checkedConfigs.length).toBeGreaterThanOrEqual(17)
     expect(result.violations).toEqual([])
+  })
+
+  it("accepts split multi-tsconfig typecheck union and rejects dead, incomplete, or non-fail-fast splits", () => {
+    const splitCfg = JSON.stringify({ include: ["src/**/*.ts"], exclude: ["**/*.test.ts"] })
+    const fixture = createFixtureRoot({
+      "pnpm-workspace.yaml": 'packages:\n  - "packages/valid-split"\n'
+        + '  - "packages/dead-split"\n  - "packages/incomplete-split"\n'
+        + '  - "packages/fallback-split"\n',
+      "packages/valid-split/package.json": JSON.stringify({
+        name: "@fixture/valid-split",
+        scripts: { typecheck: "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json" },
+      }),
+      "packages/valid-split/tsconfig.json": splitCfg,
+      "packages/valid-split/tsconfig.tests.json": JSON.stringify({ include: ["src/**/*.test.ts"] }),
+      "packages/valid-split/src/a.ts": "export {}\n",
+      "packages/valid-split/src/a.test.ts": "export {}\n",
+      "packages/dead-split/package.json": JSON.stringify({
+        name: "@fixture/dead-split",
+        scripts: { typecheck: "tsc --noEmit" },
+      }),
+      "packages/dead-split/tsconfig.json": splitCfg,
+      "packages/dead-split/tsconfig.tests.json": JSON.stringify({ include: ["src/**/*.test.ts"] }),
+      "packages/dead-split/src/a.test.ts": "export {}\n",
+      "packages/incomplete-split/package.json": JSON.stringify({
+        name: "@fixture/incomplete-split",
+        scripts: { typecheck: "tsc --noEmit && tsc --noEmit -p tsconfig.tests-a.json" },
+      }),
+      "packages/incomplete-split/tsconfig.json": splitCfg,
+      "packages/incomplete-split/tsconfig.tests-a.json": JSON.stringify({ include: ["src/a.test.ts"] }),
+      "packages/incomplete-split/src/a.test.ts": "export {}\n",
+      "packages/incomplete-split/src/b.test.ts": "export {}\n",
+      "packages/fallback-split/package.json": JSON.stringify({
+        name: "@fixture/fallback-split",
+        scripts: { typecheck: "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json || true" },
+      }),
+      "packages/fallback-split/tsconfig.json": splitCfg,
+      "packages/fallback-split/tsconfig.tests.json": JSON.stringify({ include: ["src/**/*.test.ts"] }),
+      "packages/fallback-split/src/a.test.ts": "export {}\n",
+    })
+    const result = validateTypecheckTestCoverage(fixture)
+    expect(result.violations).toEqual([
+      "packages/fallback-split/package.json (typecheck): non-fail-fast shell operator around tsc",
+      'packages/dead-split/tsconfig.json: excludes test files via "**/*.test.ts"',
+      "packages/dead-split/tsconfig.json: omits test file packages/dead-split/src/a.test.ts from typecheck",
+      'packages/fallback-split/tsconfig.json: excludes test files via "**/*.test.ts"',
+      "packages/fallback-split/tsconfig.json: omits test file packages/fallback-split/src/a.test.ts from typecheck",
+      "packages/incomplete-split/tsconfig.json: omits test file packages/incomplete-split/src/b.test.ts from typecheck",
+    ])
   })
 
   it("rejects direct/inherited test exclusions, omitted tests via narrow include, and stale allowlist entries", () => {

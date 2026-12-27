@@ -32,6 +32,10 @@ const mocks = vi.hoisted(() => ({
     machines: [] as MachineSummary[],
     isSuccess: true,
     data: undefined as { complete?: boolean; observed?: boolean } | undefined,
+  } as {
+    machines: MachineSummary[]
+    isSuccess: boolean
+    data?: { complete?: boolean; observed?: boolean }
   },
   warn: vi.fn(),
 }))
@@ -70,7 +74,10 @@ function jsonResponse(body: unknown): Response {
 }
 
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
-const render: typeof rtlRender = (node, options) => rtlRender(node, {
+const render = (
+  node: Parameters<typeof rtlRender>[0],
+  options?: Parameters<typeof rtlRender>[1],
+) => rtlRender(node, {
   ...options,
   wrapper: ({ children }) => createElement(
     CommunityTestProvider,

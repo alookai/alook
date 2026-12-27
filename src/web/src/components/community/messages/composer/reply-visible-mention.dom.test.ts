@@ -181,7 +181,7 @@ describe("real common composer reply lifecycle", () => {
   it.each([false, true])("preserves the exact manual DM body through rejected send and retry, atom=%s", async (atom) => {
     const saved = makeEditor(doc(paragraph(text("before "), atom ? mentionNode() : text("@Same#1234"), text(" after")))).getJSON()
     writeComposerDraft("viewer:dm-reply", saved)
-    const accept = vi.fn(() => false)
+    const accept = vi.fn<(...args: unknown[]) => boolean>(() => false)
     const base = { ...props(accept), channelType: "dm" as const, context: "dm" as const }
     const handle = createRef<ComposerHandle>()
     await act(async () => { render(createElement(Harness, { ...base, replyingTo: reply, ref: handle })) })
@@ -294,7 +294,7 @@ describe("real common composer reply lifecycle", () => {
   })
 
   it("keeps the visible body and attachment on rejection and sends the same body again", async () => {
-    const accept = vi.fn(() => false)
+    const accept = vi.fn<(...args: unknown[]) => boolean>(() => false)
     const base = props(accept)
     const handle = createRef<ComposerHandle>()
     await act(async () => { render(createElement(Harness, { ...base, replyingTo: reply, ref: handle })) })

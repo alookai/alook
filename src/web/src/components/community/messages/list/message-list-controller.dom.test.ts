@@ -4,6 +4,8 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { act, fireEvent, render as rtlRender } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Msg } from "@/lib/community/models/message"
+import type { BotTask } from "@/lib/community/models/bot-task"
 import { useMessageListController, type MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/conversation-layout"
@@ -97,6 +99,7 @@ function props(overrides: Partial<ResolvedMessageListProps> = {}): ResolvedMessa
     onOpenThread: vi.fn(),
     variant: "channel",
     initialScrollReady: true,
+    hoverCapable: true,
     ...overrides,
   }
 }
@@ -132,7 +135,7 @@ describe("useMessageListController", () => {
   it("keeps the rendered present action available while the request owner is pending", () => {
     vi.stubGlobal("window", document.defaultView!)
     const target = document.createElement("div")
-    document.body.append(target)
+    document.body.appendChild(target)
     const onJumpToPresent = vi.fn(() => ({ accepted: false as const }))
     const value = props({ hasMoreNewer: true, presentPending: true, onJumpToPresent })
     function Scene() {
@@ -285,7 +288,13 @@ describe("useMessageListController", () => {
   const boundary = (seq: number | null, afterSeq = 0) => ({ afterSeq,
     target: seq === null ? null : { id: `m${seq}`, seq, channelId: "c1", authorId: "peer" } })
   const peer = (seq: number) => ({ ...baseMessage, id: `m${seq}`, seq, authorId: "peer" })
-  const mine = (seq: number, extra: Partial<typeof baseMessage> = {}) => ({ ...baseMessage, id: `m${seq}`, seq, authorId: "viewer", ...extra })
+  const mine = (seq: number, extra: Partial<Msg> = {}): Msg => ({
+    ...baseMessage,
+    id: `m${seq}`,
+    seq,
+    authorId: "viewer",
+    ...extra,
+  })
 
   it("preserves the inline New unread divider and retires it when retiredNewTargetId matches", () => {
     const value = props({ messages: [peer(1), peer(2)], newBoundary: boundary(1), viewerUserId: "viewer" })
@@ -314,6 +323,7 @@ describe("useMessageListController", () => {
           scope: "runtime",
           code: "err",
           message: "err",
+          model: null,
           occurredAt: "2026-01-01T00:07:00.000Z",
         },
       }),
@@ -935,7 +945,7 @@ describe("useMessageListController", () => {
     act(() => mocks.finishPosition("success"))
     expect(latest.initialPosition.phase).toBe("revealed")
     expect(latest.initialPosition.phase).toBe("revealed")
-    act(() => latest.jumpTo("m1", "auto"))
+    act(() => latest.jumpTo("m1", undefined, "auto"))
     for (let index = 0; index < 120; index += 1) runNextFrame()
     expect(requestFrame).toHaveBeenCalledTimes(120)
     expect(frameCallbacks.size).toBe(0)
@@ -944,9 +954,9 @@ describe("useMessageListController", () => {
     expect(latest.jumped).toBeNull()
 
     visibleMessageIds = []
-    act(() => latest.jumpTo("m1", "smooth"))
+    act(() => latest.jumpTo("m1", undefined, "smooth"))
     const replacedFrame = [...frameCallbacks.keys()][0]
-    act(() => latest.jumpTo("m2", "smooth"))
+    act(() => latest.jumpTo("m2", undefined, "smooth"))
     expect(cancelFrame).toHaveBeenCalledWith(replacedFrame)
     expect(frameCallbacks.has(replacedFrame)).toBe(false)
     expect(latest.jumped).toBe("m2")
@@ -955,7 +965,7 @@ describe("useMessageListController", () => {
 
     act(() => vi.advanceTimersByTime(400))
     visibleMessageIds = ["m1"]
-    act(() => latest.jumpTo("m1", "smooth"))
+    act(() => latest.jumpTo("m1", undefined, "smooth"))
     runNextFrame()
     expect(vi.getTimerCount()).toBe(1)
     act(() => vi.advanceTimersByTime(1200))
@@ -1049,7 +1059,8 @@ describe("useMessageListController", () => {
     // Toggling hide with memberIds cleanly collapses even after prepend + jump expansion.
     const expandedFold = latest.items.find((item) => item.kind === "bot_error_fold")
     expect(expandedFold?.kind).toBe("bot_error_fold")
-    act(() => latest.toggleBotErrorGroup(expandedFold!.groupId, expandedFold!.kind === "bot_error_fold" ? expandedFold.memberIds : undefined))
+    if (expandedFold?.kind !== "bot_error_fold") throw new Error("expected bot_error_fold")
+    act(() => latest.toggleBotErrorGroup(expandedFold.groupId, expandedFold.memberIds))
     expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
     view.unmount()
 
@@ -1122,10 +1133,8 @@ describe("useMessageListController", () => {
     expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-1", "bm-2", "bm-3", "bm-4"])
     const expandedFold = latest.items.find((item) => item.kind === "private_event_fold")
     expect(expandedFold?.kind).toBe("private_event_fold")
-    act(() => latest.togglePrivateEventGroup(
-      expandedFold!.groupId,
-      expandedFold!.kind === "private_event_fold" ? expandedFold.memberGroupIds : undefined,
-    ))
+    if (expandedFold?.kind !== "private_event_fold") throw new Error("expected private_event_fold")
+    act(() => latest.togglePrivateEventGroup(expandedFold.groupId, expandedFold.memberGroupIds))
     expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["bm-3", "bm-4"])
     view.unmount()
 
@@ -1236,8 +1245,8 @@ describe("useMessageListController", () => {
       { ...baseMessage, id: "m1", authorId: "u1", authorName: "Alice", content: "Ship it", createdAt: "2026-06-01T12:00:00Z" },
       { ...baseMessage, id: "m2", authorId: "u2", authorName: "Bob", content: "Looks good", createdAt: "2026-06-01T12:01:00Z" },
     ]
-    const taskV1 = {
-      id: "m1", messageId: "m1", channelId: "general", title: "Ship it", status: "running" as const,
+    const taskV1: BotTask = {
+      id: "m1", messageId: "m1", channelId: "general", title: "Ship it", status: "running",
       latestNote: "Step 1", createdAt: "2026-06-01T12:00:00Z", updatedAt: "2026-06-01T12:02:00Z", participants: [],
     }
     const view = rtlRender(React.createElement(Probe, {

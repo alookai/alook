@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { ConversationResolutionPendingFrame } from "./conversation-resolution-pending-frame"
 
+type PendingFrameProps = NonNullable<Parameters<typeof ConversationResolutionPendingFrame>[0]>
+
 describe("ConversationResolutionPendingFrame", () => {
   it("uses the shared unresolved main visual", () => {
     const markup = renderToStaticMarkup(createElement(ConversationResolutionPendingFrame))
@@ -30,7 +32,7 @@ describe("ConversationResolutionPendingFrame", () => {
     ["forum", "Loading forum"],
     ["thread", "Loading thread"],
   ] as const)("keeps a known %s transition on its typed skeleton", (subtype, label) => {
-    const markup = renderToStaticMarkup(createElement(
+    const markup = renderToStaticMarkup(createElement<PendingFrameProps>(
       ConversationResolutionPendingFrame,
       { subtype },
     ))
@@ -41,7 +43,7 @@ describe("ConversationResolutionPendingFrame", () => {
   })
 
   it.each(["text", "thread"] as const)("aligns %s pending frame geometry with ConversationSurface 40px tail clearance", (subtype) => {
-    const markup = renderToStaticMarkup(createElement(
+    const markup = renderToStaticMarkup(createElement<PendingFrameProps>(
       ConversationResolutionPendingFrame,
       { subtype },
     ))
@@ -53,7 +55,7 @@ describe("ConversationResolutionPendingFrame", () => {
   })
 
   it("unifies ForumListSkeleton post cards under one SkeletonGroup", () => {
-    const markup = renderToStaticMarkup(createElement(
+    const markup = renderToStaticMarkup(createElement<PendingFrameProps>(
       ConversationResolutionPendingFrame,
       { subtype: "forum" },
     ))

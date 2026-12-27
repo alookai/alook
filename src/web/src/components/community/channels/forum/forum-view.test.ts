@@ -34,10 +34,11 @@ function makePost(over: Partial<ForumThread> = {}): ForumThread {
     parent: { authorName: "Alice", text: "root" },
     authorId: "usr_alice",
     authorAvatar: "A",
+    authorAvatarVersion: 0,
     openerMessageId: "msg_1",
     tags: [],
     preview: "preview text",
-    participants: [{ id: "usr_alice", name: "Alice", avatar: "A" }],
+    participants: [{ id: "usr_alice", name: "Alice", avatar: "A", avatarVersion: 0 }],
     participantCount: 1,
     ...over,
   }
@@ -130,8 +131,8 @@ function renderWithActions(
 
 describe("ForumView post card header", () => {
   it("only lets the row itself handle Enter or Space, not nested controls", () => {
-    const row = {}
-    const child = {}
+    const row = new EventTarget()
+    const child = new EventTarget()
     expect(shouldActivateForumRow({ key: "Enter", target: row, currentTarget: row })).toBe(true)
     expect(shouldActivateForumRow({ key: " ", target: row, currentTarget: row })).toBe(true)
     expect(shouldActivateForumRow({ key: "Enter", target: child, currentTarget: row })).toBe(false)
@@ -189,7 +190,10 @@ describe("ForumView post card header", () => {
   })
 
   it.each(["Alice", "VeryLongAuthorName".repeat(8), "界".repeat(12)])("preserves the full author name behind its single-line width limit: %s", authorName => {
-    const html = render([makePost({ parent: { authorName, text: "root" }, participants: [{ id: "usr_alice", name: authorName, avatar: "A" }] })])
+    const html = render([makePost({
+      parent: { authorName, text: "root" },
+      participants: [{ id: "usr_alice", name: authorName, avatar: "A", avatarVersion: 0 }],
+    })])
     const label = html.match(/<span data-slot="community-forum-post-author"[^>]*>([^<]*)<\/span>/)
     expect(label?.[1]).toBe(authorName)
     expect(label?.[0]).toContain('title="' + authorName + '"')
@@ -207,9 +211,9 @@ describe("ForumView post card header", () => {
     const html = render([
       makePost({
         participants: [
-          { id: "usr_alice", name: "Alice", avatar: "A" },
-          { id: "usr_bob", name: "Bob", avatar: "B" },
-          { id: "usr_cara", name: "Cara", avatar: "C" },
+          { id: "usr_alice", name: "Alice", avatar: "A", avatarVersion: 0 },
+          { id: "usr_bob", name: "Bob", avatar: "B", avatarVersion: 0 },
+          { id: "usr_cara", name: "Cara", avatar: "C", avatarVersion: 0 },
         ],
       }),
     ])
@@ -232,8 +236,8 @@ describe("ForumView post card header", () => {
     const withOthers = render([
       makePost({
         participants: [
-          { id: "usr_alice", name: "Alice", avatar: "A" },
-          { id: "usr_bob", name: "Bob", avatar: "B" },
+          { id: "usr_alice", name: "Alice", avatar: "A", avatarVersion: 0 },
+          { id: "usr_bob", name: "Bob", avatar: "B", avatarVersion: 0 },
         ],
       }),
     ])
@@ -246,6 +250,7 @@ describe("ForumView post card header", () => {
       id: `usr_${index}`,
       name: `Person ${index}`,
       avatar: `P${index}`,
+      avatarVersion: 0,
     }))
     const html = render([makePost({ participants, participantCount: 6 })])
     expect(html).toContain(tid.forumThreadAvatars("p1"))

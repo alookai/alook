@@ -288,7 +288,9 @@ describe("renderBotListView", () => {
 
   it("keeps the same outer/back-bar contract in loading, error, empty, and populated branches", () => {
     const onBack = vi.fn()
-    const loadingRenderer = render(React.createElement(BotListSkeleton, { onBack }))
+    const loadingRenderer = render(
+      React.createElement<NonNullable<Parameters<typeof BotListSkeleton>[0]>>(BotListSkeleton, { onBack }),
+    )
     expect(loadingRenderer.container.querySelectorAll('[data-slot="loading-back-placeholder"]'))
       .toHaveLength(1)
     expect(loadingRenderer.queryAllByRole("button", { name: "Back" })).toHaveLength(0)
@@ -329,7 +331,7 @@ describe("SSR mobile Back footprint", () => {
     const container = document.createElement("div")
     container.innerHTML = renderToString(node)
     document.body.appendChild(container)
-    let view: ReturnType<typeof render> | undefined
+    let view: { unmount(): void } | undefined
     try {
       const header = container.querySelector("header")
       expect(header).not.toBeNull()

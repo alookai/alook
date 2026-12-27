@@ -240,7 +240,7 @@ describe("MessageShareDialog session lifecycle", () => {
       replyTo: { id: "original", authorName: "Bob", text: "Original body" },
       attachments: [
         { kind: "image", name: "photo.png", url: "/photo.png", width: 800, height: 400 },
-        { kind: "file", name: "notes.txt", url: "/notes.txt" },
+        { kind: "file", name: "notes.txt", url: "/notes.txt", size: "1 KB" },
       ],
       reactions: [{ emoji: "👍", count: 2, me: true, userIds: ["u1"] }],
     }))
@@ -469,7 +469,7 @@ describe("MessageShareDialog message projection", () => {
         { kind: "file", name: "clip.mp3", url: "/clip.mp3", contentType: "audio/mpeg", size: "2 MB" },
       ],
       pages: [
-        { id: "p1", title: "Release Dashboard", url: "/p/p1" },
+        { kind: "alook_page", id: "p1", type: "page", title: "Release Dashboard" },
       ],
       embeds: [
         { title: "Design Spec", provider: "Alook Docs", desc: "Fixed-width card contract", color: "#ff9915" },
@@ -780,7 +780,7 @@ describe("MessageShareDialog exports", () => {
 
   it("shows mobile copy success only after the terminal native receipt", async () => {
     const native = deferred<Record<string, unknown>>()
-    const invoke = vi.fn(() => native.promise)
+    const invoke = vi.fn<(...args: unknown[]) => Promise<Record<string, unknown>>>(() => native.promise)
     installMobileNative(invoke)
     const renderer = await renderReady()
     const copy = buttonWithText(renderer.container, "Copy image")
@@ -873,7 +873,7 @@ describe("MessageShareDialog exports", () => {
 
   it("keeps the first mobile action as sole owner during overlap", async () => {
     const native = deferred<Record<string, unknown>>()
-    const invoke = vi.fn(() => native.promise)
+    const invoke = vi.fn<(...args: unknown[]) => Promise<Record<string, unknown>>>(() => native.promise)
     installMobileNative(invoke)
     const renderer = await renderReady()
     const copy = buttonWithText(renderer.container, "Copy image")
@@ -896,7 +896,7 @@ describe("MessageShareDialog exports", () => {
 
   it("suppresses late mobile feedback after close", async () => {
     const native = deferred<Record<string, unknown>>()
-    const invoke = vi.fn(() => native.promise)
+    const invoke = vi.fn<(...args: unknown[]) => Promise<Record<string, unknown>>>(() => native.promise)
     installMobileNative(invoke)
     const renderer = await renderReady()
 

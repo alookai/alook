@@ -10,6 +10,7 @@ const dm = {
   name: "Bob",
   discriminator: "0042",
   avatar: "B",
+  avatarVersion: 0,
   status: "online" as const,
   preview: "hello",
 }

@@ -228,7 +228,7 @@ describe("CreateForumThread — copy + structure", () => {
           post.onCreated?.()
           events.push("opened")
           // Simulate route navigation retiring the view source while #parent stays mounted.
-          owner.registry.retireAccount("viewer")
+          owner.registry.cleanup()
         },
       }),
     ))

@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": true,
+    "noEmit": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/web-tests-core.tsbuildinfo"
+  },
+  "include": [
+    "next-env.d.ts",
+    "src/**/*.d.ts",
+    "src/test/react-dom-setup.ts",
+    "src/hooks/**/*.test.ts",
+    "src/stores/**/*.test.ts",
+    "src/test/**/*.test.ts",
+    "src/*.test.ts",
+    "scripts/**/*.test.ts",
+    "test-runtime/**/*.test.ts",
+    "src/test-runtime/**/*.test.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "out/**",
+    "blog/**",
+    "auth/**",
+    ".next/**"
+  ]
+}

@@ -142,14 +142,26 @@ function renderShell(breakpoint: "mobile" | "desktop" = "mobile", queryClient = 
       onUserBarOpenUpdate: vi.fn(),
       dismissUserBarExtension: vi.fn(),
     }
-    return createElement(CommunityRouteContext, { value: {
-      breakpoint: props.breakpoint,
-      frame: committedFrame, navigation, ownerDeleteRouteScope: undefined,
-    } }, createElement(ShellFrameView, props,
-      committedFrame.scope.kind === "server"
-        ? createElement(ServerLayout, null, createElement("span", null, "Committed content"))
-        : createElement("span", null, "Committed content"),
-    ))
+    return createElement(
+      CommunityRouteContext.Provider,
+      {
+        value: {
+          breakpoint: props.breakpoint,
+          frame: committedFrame,
+          navigation,
+          ownerDeleteRouteScope: undefined,
+        },
+      },
+      createElement(
+        ShellFrameView as React.ComponentType<
+          Omit<React.ComponentProps<typeof ShellFrameView>, "children"> & { children?: React.ReactNode }
+        >,
+        props,
+        committedFrame.scope.kind === "server"
+          ? createElement(ServerLayout, null, createElement("span", null, "Committed content"))
+          : createElement("span", null, "Committed content"),
+      ),
+    )
   }
   const renderer = render(createElement(QueryClientProvider, { client: queryClient }, createElement(Capture)))
   return {

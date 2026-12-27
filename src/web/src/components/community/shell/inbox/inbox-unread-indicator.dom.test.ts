@@ -43,10 +43,20 @@ describe("Inbox unread indicator", () => {
   })
 
   it("applies scroll-fade-y scroll-fade-4 and bottom padding to the active deck preview viewport", () => {
+    const ScrollPreviewHost = InboxDeckCardScrollPreview as React.ComponentType<{
+      isActive: boolean
+      isPreviewOnly: boolean
+      contentClassName?: string
+      children?: React.ReactNode
+    }>
     const view = render(
       createElement(
-        InboxDeckCardScrollPreview,
-        { isActive: true, isPreviewOnly: false, contentClassName: "px-3.5" },
+        ScrollPreviewHost,
+        {
+          isActive: true,
+          isPreviewOnly: false,
+          contentClassName: "px-3.5",
+        },
         createElement("div", null, "Preview body"),
       ),
     )

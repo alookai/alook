@@ -51,7 +51,13 @@ describe("public worker activation", () => {
     const { worker, client, listeners } = await workerWithLegacyWindow(async () => ({ id: "unexpected" }))
     expect(worker.skipWaiting).toHaveBeenCalledOnce()
     const pending: Promise<unknown>[] = []
-    for (const listener of listeners.get("activate") ?? []) listener({ waitUntil: promise => { pending.push(promise) } } as never)
+    for (const listener of listeners.get("activate") ?? []) {
+      listener({
+        waitUntil: (promise: Promise<unknown>) => {
+          pending.push(promise)
+        },
+      } as never)
+    }
     await Promise.all(pending)
     expect(worker.clients.claim).toHaveBeenCalledOnce()
     expect(client.postMessage).not.toHaveBeenCalled()
@@ -219,7 +225,14 @@ it.each(["probe", "probe-no-port", "unrelated"] as const)("handles worker versio
   const reply = vi.fn()
   const pending: Promise<unknown>[] = []
   const data = { type: scenario.startsWith("probe") ? WORKER_VERSION_PROBE : "unrelated" }
-  handlers.at(-1)!({ data, source: { id: "document" }, ports: scenario === "probe-no-port" ? [] : [{ postMessage: reply }], waitUntil: promise => { pending.push(promise) } } as never)
+  handlers.at(-1)!({
+    data,
+    source: { id: "document" },
+    ports: scenario === "probe-no-port" ? [] : [{ postMessage: reply }],
+    waitUntil: (promise: Promise<unknown>) => {
+      pending.push(promise)
+    },
+  } as never)
   await Promise.all(pending)
   expect(pending).toHaveLength(0)
   expect(match).not.toHaveBeenCalled()
@@ -250,7 +263,7 @@ it.each(["completed", "refused"] as const)("holds legacy alook:current-document 
       },
       source: { id: client.id },
       ports: [{ postMessage: reply }],
-      waitUntil: promise => { pending.push(promise) },
+      waitUntil: (promise: Promise<unknown>) => { pending.push(promise) },
     } as never)
   }
   const processing = Promise.all(pending)
@@ -352,7 +365,7 @@ it.each([
     data,
     source,
     ports: [{ postMessage: reply }],
-    waitUntil: promise => { pending.push(promise) },
+    waitUntil: (promise: Promise<unknown>) => { pending.push(promise) },
   } as never)
   await Promise.all(pending)
 
@@ -773,7 +786,7 @@ describe("community shell navigation strategy", () => {
     handlers.at(-1)!({
       data: { type: "SKIP_WAITING" },
       ports: [],
-      waitUntil: promise => { pending.push(promise) },
+      waitUntil: (promise: Promise<unknown>) => { pending.push(promise) },
     } as never)
     expect(skipWaiting).toHaveBeenCalledTimes(1)
     expect(pending).toHaveLength(1)

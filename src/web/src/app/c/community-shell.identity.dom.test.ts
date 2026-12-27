@@ -95,7 +95,11 @@ function Probe() {
   seen.push({ viewer, presence: [...presence.keys()] })
   return React.createElement("span", null, "content")
 }
-const tree = () => React.createElement(CommunityShell, { currentUser: fixtures.user }, React.createElement(Probe))
+const ShellHost = CommunityShell as React.ComponentType<
+  Omit<React.ComponentProps<typeof CommunityShell>, "children"> & { children?: React.ReactNode }
+>
+const tree = () =>
+  React.createElement(ShellHost, { currentUser: fixtures.user }, React.createElement(Probe))
 beforeEach(async () => {
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -227,7 +231,9 @@ it("mounts the first full-user consumer only after native full self publication"
     names.push(user.name)
     return React.createElement("span", { "data-testid": "full-user-child" }, user.name)
   }
-  const view = render(React.createElement(CommunityShell, { currentUser: fixtures.user }, React.createElement(FullUserChild)))
+  const view = render(
+    React.createElement(ShellHost, { currentUser: fixtures.user }, React.createElement(FullUserChild)),
+  )
   await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
   expect(fixtures.notifications).toHaveBeenCalled()
   expect(fixtures.attention).toHaveBeenCalled()
@@ -248,7 +254,9 @@ it("admits required legitimate null self fields without inventing identity value
   const normal = fixtures.fetch.getMockImplementation()!
   fixtures.fetch.mockImplementation((path: string, options: unknown) => path === "/api/community/users/me/profile" ? Promise.resolve(profile) : normal(path, options))
   function Name() { return React.createElement("span", null, useCurrentUser().name) }
-  const view = render(React.createElement(CommunityShell, { currentUser: fixtures.user }, React.createElement(Name)))
+  const view = render(
+    React.createElement(ShellHost, { currentUser: fixtures.user }, React.createElement(Name)),
+  )
   await waitFor(() => expect(view.getByText("Jane Roe")).toBeDefined())
   expect(registries.get("user-a")!.collections.profiles.get("user-a")).toMatchObject(profile)
 })
@@ -339,7 +347,9 @@ it.each([true, false])("uses restored full self immediately but waits for absent
     names.push(user.name)
     return React.createElement("span", { "data-testid": "restored-user" }, user.name)
   }
-  const view = render(React.createElement(CommunityShell, { currentUser: fixtures.user }, React.createElement(Name)))
+  const view = render(
+    React.createElement(ShellHost, { currentUser: fixtures.user }, React.createElement(Name)),
+  )
   await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
   if (complete) await waitFor(() => expect(view.getByTestId("restored-user").textContent).toBe("Jane Roe"))
   else expect(view.queryByTestId("restored-user")).toBeNull()

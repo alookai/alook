@@ -247,17 +247,28 @@ describe("ProfileCard surface contracts", () => {
   it("requires a fresh measurement for each target and remount", async () => {
     const readinessWrites: string[] = []
     const setAttribute = Element.prototype.setAttribute
-    vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (name, value) {
+    vi.spyOn(Element.prototype, "setAttribute").mockImplementation(function (
+      this: Element,
+      name: string,
+      value: string,
+    ) {
       if (name === "data-measurement-ready") readinessWrites.push(value)
       setAttribute.call(this, name, value)
+      return this
     })
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function () {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
       return this.getAttribute("data-testid") === "community-profile-card" ? 300 : 260
     })
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function () {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
       return this.getAttribute("data-testid") === "community-profile-card" ? 280 : 220
     })
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
       const left = this.getAttribute("data-testid") === "community-profile-card" ? 24 : 0
       const top = this.getAttribute("data-testid") === "community-profile-card" ? 48 : 0
       const width = 300

@@ -4,7 +4,7 @@ import { render, screen } from "@/test/react-dom-harness"
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
-  resolve: vi.fn(() => "/c/me/machines"),
+  resolve: vi.fn<(args?: unknown) => string>(() => "/c/me/machines"),
   userId: "user-a",
 }))
 

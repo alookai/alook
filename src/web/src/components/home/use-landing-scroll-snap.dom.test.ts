@@ -28,8 +28,8 @@ function addAnchor(top: number, bottom: number) {
   heading.dataset.landingScrollAnchor = ""
   heading.getBoundingClientRect = () => ({ top: top - y, bottom: bottom - y } as DOMRect)
   heading.getClientRects = () => [{}] as unknown as DOMRectList
-  section.append(heading)
-  root.append(section)
+  section.appendChild(heading)
+  root.appendChild(section)
   return heading
 }
 
@@ -70,7 +70,7 @@ beforeEach(() => {
     removeEventListener: removeMediaListener,
   })))
   root = document.createElement("main")
-  document.body.append(root)
+  document.body.appendChild(root)
 })
 
 afterEach(() => {

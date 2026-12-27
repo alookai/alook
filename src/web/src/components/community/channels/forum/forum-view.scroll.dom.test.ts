@@ -32,6 +32,7 @@ const post = (id: string): ForumThread => ({
   parent: { authorName: "Alice", text: "root" },
   authorId: "alice",
   authorAvatar: "A",
+  authorAvatarVersion: 0,
   openerMessageId: `m_${id}`,
   tags: [],
   preview: "preview",

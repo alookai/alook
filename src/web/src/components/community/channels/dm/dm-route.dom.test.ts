@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => ({
   dmLoading: false,
   push: vi.fn(),
   replace: vi.fn(),
-  goBackMobile: null as null | ReturnType<typeof vi.fn>,
+  goBackMobile: null as null | ((parentPath?: string) => void),
   clear: vi.fn(), purge: vi.fn(), cancel: vi.fn(), consume: vi.fn(),
 }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push, replace: mocks.replace }) }))
@@ -285,7 +285,7 @@ it("keeps a single live skeleton subtree across cold DM verification into messag
 it("forwards ?seq=N from targetHref into real DM metadata verification as anchorSeq=N", async () => {
   mocks.realMetadata = true
   const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
-  const fetch = vi.fn(() => new Promise<Response>(() => {}))
+  const fetch = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => new Promise<Response>(() => {}))
   vi.stubGlobal("fetch", fetch)
   const view = render(React.createElement(DmRoute, { dmId: "dm-seq", targetHref: "/c/me/dm-seq?seq=42" }))
   try {
@@ -339,7 +339,7 @@ describe("DM sidechat & group DM thread mobile swipe-back and backdrop alignment
   async function renderSidechat(opts: {
     breakpoint: "mobile" | "desktop"
     returnHref: string | null
-    goBackMobile?: ReturnType<typeof vi.fn> | null
+    goBackMobile?: ((parentPath?: string) => void) | null
   }) {
     threadSurfaceProps.last = null
     mocks.breakpoint = opts.breakpoint

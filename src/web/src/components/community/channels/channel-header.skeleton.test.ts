@@ -4,9 +4,13 @@ import { describe, expect, it } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { ChannelHeaderSkeleton } from "./channel-header"
 
+type ChannelHeaderSkeletonProps = NonNullable<Parameters<typeof ChannelHeaderSkeleton>[0]>
+
 describe("ChannelHeaderSkeleton", () => {
   it("matches the thread Back footprint on desktop without interactive controls", () => {
-    const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, { kind: "thread" }))
+    const html = renderToStaticMarkup(
+      createElement<ChannelHeaderSkeletonProps>(ChannelHeaderSkeleton, { kind: "thread" }),
+    )
     const leadingClasses = html.match(/data-slot="loading-mobile-leading"[^>]*class="([^"]*)"/)?.[1]
 
     expect(leadingClasses).toContain("size-11")
@@ -35,7 +39,7 @@ describe("ChannelHeaderSkeleton", () => {
     [{ kind: "forum" as const }, 5],
     [{ kind: "thread" as const }, 6],
   ])("reserves the authoritative action footprint for %o", (props, skeletonCount) => {
-    const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, props))
+    const html = renderToStaticMarkup(createElement<ChannelHeaderSkeletonProps>(ChannelHeaderSkeleton, props))
     expect(html.match(/data-slot="skeleton"/g)).toHaveLength(skeletonCount)
     expect(html.includes('data-slot="separator"')).toBe(false)
     expect(html.includes("data-channel-header-icon")).toBe(false)

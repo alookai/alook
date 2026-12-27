@@ -59,7 +59,7 @@ const mocks = vi.hoisted(() => {
     push: vi.fn(),
     registerUiHandlers: vi.fn(),
     observeOwnerDelete: vi.fn(),
-    registerOwnerDelete: vi.fn(() => "ordinary"),
+    registerOwnerDelete: vi.fn<(...args: unknown[]) => string>(() => "ordinary"),
     flushOwnerDelete: vi.fn(),
     handlers,
     rail: {
@@ -215,8 +215,9 @@ vi.mock("./shell-frame-view", () => ({
       main: view.children,
       userBar: createElement("div", { "data-testid": tid.userBar },
         view.userBarExtension.active === "inbox" ? createElement(UserBarExtensionSlot, {
-          active: "inbox", inbox: "Inbox contents", update: null, eligibleMachines: [],
-          onDismiss: view.dismissUserBarExtension, onRequestUpdate: vi.fn(),
+          active: "inbox",
+          inbox: "Inbox contents",
+          onDismiss: view.dismissUserBarExtension,
         }) : null,
         createElement("button", {
           "data-testid": tid.inboxTrigger,
@@ -236,9 +237,23 @@ const returnPost = `${returnRoot}/post`
 vi.mock("@/components/community/channels/channel-route", () => ({
   ChannelRoute: ({ channelId, routeCommitted }: { channelId: string; routeCommitted: boolean }) => {
     const parentPath = channelId === "post" ? returnForum : channelId === "thread" ? `${returnRoot}/text` : returnRoot
-    return createElement(MobilePage, { parentPath },
-      createElement("div", { "data-testid": `return-leaf-${channelId}`, "data-route-committed": String(routeCommitted) },
-        createElement("button", { onClick: () => mocks.registerUiHandlers.mock.calls.at(-1)![0].goBackMobile(parentPath) }, `Back ${channelId}`)))
+    const MobilePageHost = MobilePage as React.ComponentType<{
+      parentPath: string
+      children?: React.ReactNode
+    }>
+    return createElement(
+      MobilePageHost,
+      { parentPath },
+      createElement(
+        "div",
+        { "data-testid": `return-leaf-${channelId}`, "data-route-committed": String(routeCommitted) },
+        createElement(
+          "button",
+          { onClick: () => mocks.registerUiHandlers.mock.calls.at(-1)![0].goBackMobile(parentPath) },
+          `Back ${channelId}`,
+        ),
+      ),
+    )
   },
 }))
 
@@ -251,6 +266,7 @@ const baseProps = {
   activeServerId: "s1",
   frameHref: "/c/channels/s1",
   sidebar: () => createElement("sidebar"),
+  children: null as ReactNode,
 }
 
 function checkpoint() {
@@ -435,7 +451,10 @@ describe("ShellFrame orchestration", () => {
   })
 
   it("registers the route token at the same committed-frame boundary", () => {
-    const token = {}
+    type DeleteRouteToken = NonNullable<
+      React.ComponentProps<typeof ShellFrame>["ownerDeleteRouteScope"]
+    >["token"]
+    const token = {} as unknown as DeleteRouteToken
     mocks.registerOwnerDelete.mockReturnValueOnce("participant")
 
     render(createElement(ShellFrame, {
@@ -806,7 +825,7 @@ describe("ShellFrame orchestration", () => {
       fireEvent.click(screen.getByTestId(tid.inboxTrigger))
       act(() => {
         const view = mocks.viewProps.current as Parameters<typeof ShellFrameView>[0]
-        if (action === "profile") view.onUserBarOpenProfile("Viewer")
+        if (action === "profile") view.onUserBarOpenProfile("Viewer", {} as React.MouseEvent)
         if (action === "update") view.onUserBarOpenUpdate()
         if (action === "dismiss") view.dismissUserBarExtension()
       })
@@ -823,7 +842,7 @@ describe("ShellFrame orchestration", () => {
 
       act(() => {
         const view = mocks.viewProps.current as Parameters<typeof ShellFrameView>[0]
-        view.onUserBarOpenProfile("Viewer")
+        view.onUserBarOpenProfile("Viewer", {} as React.MouseEvent)
       })
       expect(screen.queryByTestId(tid.userBarExtension)).toBeNull()
       expect(mocks.openChanges).toHaveBeenLastCalledWith(false)
@@ -833,7 +852,7 @@ describe("ShellFrame orchestration", () => {
       try {
         act(() => {
           const view = mocks.viewProps.current as Parameters<typeof ShellFrameView>[0]
-          view.onUserBarOpenProfile("Viewer")
+          view.onUserBarOpenProfile("Viewer", {} as React.MouseEvent)
         })
         expect(mocks.handlers.openProfile).toHaveBeenCalledOnce()
         expect((mocks.viewProps.current as Parameters<typeof ShellFrameView>[0]).userBarExtension.active).toBe("profile")

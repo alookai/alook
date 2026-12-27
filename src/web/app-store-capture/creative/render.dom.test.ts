@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest"
 import { creativeCaptures, creativeDocument } from "./capture.mjs"
 
+type CreativeCapture = {
+  asset: string
+  width: number
+  height: number
+  logicalWidth: number
+}
+
+const captures: readonly CreativeCapture[] = creativeCaptures
+
 describe("approved creative documents", () => {
-  it.each(creativeCaptures)("composes the $asset artwork without preview controls or retired imagery", capture => {
+  it.each(captures)("composes the $asset artwork without preview controls or retired imagery", (capture) => {
     const document = new DOMParser().parseFromString(creativeDocument(capture.asset), "text/html")
     const root = document.querySelector<HTMLElement>("#capture-creative")!
     expect([root.style.width, root.style.height]).toEqual([`${capture.width}px`, `${capture.height}px`])

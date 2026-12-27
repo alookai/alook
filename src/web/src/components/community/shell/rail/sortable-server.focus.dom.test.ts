@@ -6,8 +6,8 @@ import { act, fireEvent, render, setupUser } from "@/test/react-dom-harness"
 
 const feedback = vi.hoisted(() => ({ tooltip: vi.fn() }))
 
-vi.mock(import("@/components/ui/context-menu"), async importOriginal => ({
-  ...await importOriginal(),
+vi.mock("@/components/ui/context-menu", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/ui/context-menu")>()),
   ContextMenu: ({ children }: { children: ReactNode }) => createElement(Fragment, null, children),
   ContextMenuTrigger: ({ render }: { render: ReactNode }) =>
     createElement("context-menu-trigger", null, render),
@@ -31,6 +31,7 @@ const server = {
   name: "A",
   initial: "A",
   active: false,
+  unread: false,
   mentions: 0,
 }
 

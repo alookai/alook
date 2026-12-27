@@ -2,6 +2,7 @@ import contractText0 from "./bot-list-overlays.tsx?raw"
 import React from "react"
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { BotSummary } from "@/hooks/community/use-bots"
 import type { BotListController } from "./bot-list-types"
 import { fireEvent, render } from "@/test/react-dom-harness"
 const contractSources: Record<string, string> = {
@@ -61,12 +62,42 @@ import { makeBotListController } from "@/test/bot-list-fixtures"
 const controller = (overrides: Partial<BotListController> = {}): BotListController =>
   makeBotListController({ machineName: () => "My Mac", ...overrides })
 
+const makeBot = (id: string, name: string): BotSummary => ({
+  id,
+  name,
+  description: "",
+  image: null,
+  avatarVersion: 0,
+  machineId: "mac1",
+  runtime: "claude",
+  modelName: null,
+  reasoningEffort: null,
+  runtimeConfigRevision: 0,
+  lastRefreshContextAt: null,
+})
+
+type OverlaySlotProps = {
+  onAskBotToCreate?: unknown
+  loadControl: { active: boolean; dismiss: () => void }
+  onOpenChange: (open: boolean) => void
+  onOpenChangeComplete: (open: boolean) => void
+}
+
+const slotProps = (slot: React.ReactElement | null) => slot!.props as OverlaySlotProps
+
 describe("renderBotListOverlaySlots", () => {
   beforeEach(() => vi.clearAllMocks())
 
   it("keeps independent overlay identities distinct when their counters and bot ID match", () => {
-    const bot = { id: "2", name: "Blake" }
-    const state = controller({ membershipBot: bot, membershipsGeneration: 2, webhooksBot: bot, webhooksGeneration: 2, activityGeneration: 2, bugReportBot: bot })
+    const bot = makeBot("2", "Blake")
+    const state = controller({
+      membershipBot: bot,
+      membershipsGeneration: 2,
+      webhooksBot: bot,
+      webhooksGeneration: 2,
+      activityGeneration: 2,
+      bugReportBot: bot,
+    })
     const slots = renderBotListOverlaySlots(state)
     const keys = [slots.memberships!.key, slots.webhooks!.key, slots.activity.key, slots.bug!.key]
     expect(new Set(keys).size).toBe(4)
@@ -80,7 +111,7 @@ describe("renderBotListOverlaySlots", () => {
   it("passes chat creation to the sheet only when bots exist", () => {
     const state = controller({ bots: [{ id: "b1" }] as BotListController["bots"], startingBotChat: true })
     expect(renderBotListOverlaySlots(state).create.props).toMatchObject({ onAskBotToCreate: state.askBotToCreate, askingBotToCreate: true })
-    expect(renderBotListOverlaySlots(controller()).create.props.onAskBotToCreate).toBeUndefined()
+    expect(slotProps(renderBotListOverlaySlots(controller()).create).onAskBotToCreate).toBeUndefined()
   })
 
   it("returns all named elements without an aggregate reconciliation boundary", () => {
@@ -152,7 +183,7 @@ describe("renderBotListOverlaySlots", () => {
     const loadControl = expect.objectContaining({ active: true, dismiss: expect.any(Function) })
     for (const name of ["create", "help", "edit"] as const) {
       expect(slots[name].type).toBe(closed[name].type)
-      expect(closed[name].props.loadControl.active).toBe(false)
+      expect(slotProps(closed[name]).loadControl.active).toBe(false)
     }
     expect(slots.create.props).toEqual({
       loadControl,
@@ -168,7 +199,7 @@ describe("renderBotListOverlaySlots", () => {
       open: true,
       onOpenChange: onActivityOpenChange,
     })
-    expect(slots.activity.props.onOpenChangeComplete).toEqual(expect.any(Function))
+    expect(slotProps(slots.activity).onOpenChangeComplete).toEqual(expect.any(Function))
     expect(slots.help.props).toEqual({
       loadControl,
       open: true,
@@ -177,21 +208,21 @@ describe("renderBotListOverlaySlots", () => {
     expect(slots.bug?.key).toBe("bug:b1")
     expect(slots.bug?.props).toEqual({ bot, open: true, onOpenChange: setBugReportOpen })
 
-    slots.create.props.loadControl.dismiss()
+    slotProps(slots.create).loadControl.dismiss()
     expect(setCreateOpen).toHaveBeenCalledExactlyOnceWith(false)
     expect(setHelpOpen).not.toHaveBeenCalled()
     expect(setEditOpen).not.toHaveBeenCalled()
-    slots.help.props.loadControl.dismiss()
+    slotProps(slots.help).loadControl.dismiss()
     expect(setHelpOpen).toHaveBeenCalledExactlyOnceWith(false)
     expect(setEditOpen).not.toHaveBeenCalled()
-    slots.edit.props.loadControl.dismiss()
+    slotProps(slots.edit).loadControl.dismiss()
     expect(setEditOpen).toHaveBeenCalledExactlyOnceWith(false)
     setEditOpen.mockClear()
-    slots.edit.props.onOpenChange(false)
-    slots.activity.props.onOpenChange(false)
-    slots.activity.props.onOpenChangeComplete(false)
-    slots.activity.props.onOpenChangeComplete(true)
-    slots.bug?.props.onOpenChange(false)
+    slotProps(slots.edit).onOpenChange(false)
+    slotProps(slots.activity).onOpenChange(false)
+    slotProps(slots.activity).onOpenChangeComplete(false)
+    slotProps(slots.activity).onOpenChangeComplete(true)
+    slotProps(slots.bug).onOpenChange(false)
     expect(setEditOpen).toHaveBeenCalledWith(false)
     expect(onActivityOpenChange).toHaveBeenCalledWith(false)
     expect(onActivityOpenChangeComplete).toHaveBeenNthCalledWith(1, false, 7)

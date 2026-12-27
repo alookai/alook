@@ -292,7 +292,7 @@ describe("Composer committed send lifecycle", () => {
       pendingFiles = prepared
       return prepared
     })
-    const accept = vi.fn(() => true)
+    const accept = vi.fn<Extract<ComposerProps, { sendContract: "accepted" }>["onAcceptSend"]>(() => true)
     render(React.createElement(Composer, {
       channel: "general",
       context: "channel",
@@ -380,7 +380,7 @@ describe("Composer committed send lifecycle", () => {
       pendingFiles = [{ file: oldFile, thumbnailUrl: null, thumbnailBlob: null }]
       return pendingFiles
     })
-    const accept = vi.fn(() => true)
+    const accept = vi.fn<Extract<ComposerProps, { sendContract: "accepted" }>["onAcceptSend"]>(() => true)
     const props = (draftKey: string) => ({
       channel: draftKey,
       context: "channel" as const,

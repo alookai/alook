@@ -219,7 +219,20 @@ function sameScopePendingCheckpoint(
   }
 }
 
-const rail = { railProps: { activeServerId: "s1" } } as never
+type ShellFrameViewProps = React.ComponentProps<typeof ShellFrameView>
+type ShellExtensionProps = Pick<
+  ShellFrameViewProps,
+  | "children"
+  | "inboxOpening"
+  | "userBarExtension"
+  | "daemonUpdate"
+  | "onUserBarInboxOpenChange"
+  | "onUserBarOpenProfile"
+  | "onUserBarOpenUpdate"
+  | "dismissUserBarExtension"
+>
+
+const rail = { railProps: { activeServerId: "s1" } } as unknown as ShellFrameViewProps["rail"]
 const profile = {
   currentUser: { id: "u1", name: "User", avatar: "U" },
   openProfile: vi.fn(),
@@ -228,14 +241,15 @@ const profile = {
     initialStatusEmoji: "🌱",
     initialStatusText: "Growing",
   },
-} as never
+} as unknown as ShellFrameViewProps["profile"]
 const inbox = {
   popoverProps: { unreads: [], unreadDms: [], mentions: [], marked: [], onOpenForumThread: vi.fn() },
   hasUnread: false,
   open: false,
   onOpenChange: vi.fn(),
-} as never
+} as unknown as ShellFrameViewProps["inbox"]
 const extensionProps = {
+  children: null,
   inboxOpening: false,
   userBarExtension: { active: "none", updateTargetMachineIds: [] },
   daemonUpdate: { update: null, eligibleMachines: [], request: vi.fn() },
@@ -243,7 +257,7 @@ const extensionProps = {
   onUserBarOpenProfile: vi.fn(),
   onUserBarOpenUpdate: vi.fn(),
   dismissUserBarExtension: vi.fn(),
-} as never
+} as unknown as ShellExtensionProps
 
 let animateDescriptor: PropertyDescriptor | undefined
 
@@ -267,7 +281,11 @@ function renderShell(overrides: Record<string, unknown> = {}, child: ReactNode =
 }
 
 function stubElementAnimate() {
-  const animate = vi.fn(() => ({
+  const animate = vi.fn<(...args: unknown[]) => {
+    cancel: ReturnType<typeof vi.fn>
+    addEventListener: ReturnType<typeof vi.fn>
+    removeEventListener: ReturnType<typeof vi.fn>
+  }>(() => ({
     cancel: vi.fn(),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -742,7 +760,7 @@ describe("ShellFrameView", () => {
   })
 
   it.each([false, true])("animates one mobile list-to-detail handoff without replaying resolved content (reduced=%s)", async (reducedMotion) => {
-    const animate = vi.fn(() => ({ cancel: vi.fn() }))
+    const animate = vi.fn<(...args: unknown[]) => { cancel: ReturnType<typeof vi.fn> }>(() => ({ cancel: vi.fn() }))
     Object.defineProperty(HTMLElement.prototype, "animate", {
       configurable: true,
       value: animate,
@@ -974,7 +992,7 @@ describe("ShellFrameView", () => {
         : { sidebar: 70.54, main: 29.46 }
       return appliedLayout
     })
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const isGroup = this.hasAttribute("data-panel-group")
       const isSidebar = this.closest('[data-testid="sidebar"]') !== null
       const width = isGroup
@@ -1240,7 +1258,7 @@ describe("ShellFrameView", () => {
         ...rail,
         railProps: {
           ...rail.railProps,
-          servers: [{ id: "s1", name: "Alpha", active: true }],
+          servers: [{ id: "s1", name: "Alpha", initial: "A", active: true, unread: false, mentions: 0 }],
         },
       },
       profile,
@@ -1295,8 +1313,8 @@ describe("ShellFrameView", () => {
       railProps: {
         ...rail.railProps,
         servers: [
-          { id: "s1", name: "Alpha", active: false, theme: null },
-          { id: "s2", name: "Beta", active: false, theme: "technostalgia" },
+          { id: "s1", name: "Alpha", initial: "A", active: false, unread: false, mentions: 0, theme: null },
+          { id: "s2", name: "Beta", initial: "B", active: false, unread: false, mentions: 0, theme: "technostalgia" },
         ],
       },
     }
@@ -1312,8 +1330,16 @@ describe("ShellFrameView", () => {
       railProps: {
         ...rail.railProps,
         servers: [
-          { id: "s1", name: "Alpha", active: false, theme: null },
-          { id: "s2", name: "Shipmas HQ", active: false, theme: JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }) },
+          { id: "s1", name: "Alpha", initial: "A", active: false, unread: false, mentions: 0, theme: null },
+          {
+            id: "s2",
+            name: "Shipmas HQ",
+            initial: "S",
+            active: false,
+            unread: false,
+            mentions: 0,
+            theme: JSON.stringify({ v: 1, pack: "shipmas", mode: "dark" }),
+          },
         ],
       },
     }
@@ -1431,7 +1457,7 @@ describe("ShellFrameView", () => {
     const updateActiveExtension = { ...extensionProps.userBarExtension, active: "update" as const }
     const renderForSurface = (
       surface: CommunitySurface,
-      options: { daemonUpdate?: typeof activeUpdate } = {},
+      options: { daemonUpdate?: ShellFrameViewProps["daemonUpdate"] } = {},
     ) => {
       mocks.railProps.mockClear()
       const view = renderShell({
@@ -1469,7 +1495,7 @@ describe("ShellFrameView", () => {
       return createElement("button", {
         type: "button",
         onClick: () => openPane?.({
-          key: "doc:account-a",
+          key: "page:account-a",
           title: "Account A Doc",
           icon: "doc",
           body: createElement("div", null, "Account A Private Content"),

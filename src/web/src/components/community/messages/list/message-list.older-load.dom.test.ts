@@ -50,7 +50,14 @@ describe("MessageList native range pagination", () => {
     expect(onLoadOlder).toHaveBeenCalledOnce()
   })
   it("loads and settles ordinary older pages after explicit positioning failure while read remains closed", () => {
-    const messages = Array.from({ length: 50 }, (_, i) => ({ id: `m${i}`, authorId: "alice", authorName: "Alice", content: "hi", createdAt: new Date(0).toISOString() }))
+    const messages = Array.from({ length: 50 }, (_, i) => ({
+      id: `m${i}`,
+      type: "chat" as const,
+      authorId: "alice",
+      authorName: "Alice",
+      content: "hi",
+      createdAt: new Date(0).toISOString(),
+    }))
     const onLoadOlder = vi.fn()
     const view = (isFetchingOlder: boolean, positionDataState: "pending" | "ready" | "error" = "ready") => React.createElement(MessageList, { channel: "general", messages, initialScrollReady: true, positionDataState, scrollToMessageId: "not-loaded", hasMore: true, messageNeighborhood: { page: readingPage, older: true, newer: false }, onLoadOlder, isFetchingOlder, onOpenThread: vi.fn() })
     const renderer = render(view(false, "pending"))
@@ -131,7 +138,13 @@ describe("MessageList native range pagination", () => {
   afterEach(restoreMessageScrollFixture)
   it.each([["mobile", 40], ["desktop", 40]] as const)("keeps %s body-to-viewport clearance at %ipx with symmetric row padding", (stage, gap) => {
     breakpoint.value = stage
-    const messages = Array.from({ length: 14 }, (_, i) => ({ id: `m${i}`, authorName: "Alice", content: "hi", createdAt: new Date(0).toISOString() }))
+    const messages = Array.from({ length: 14 }, (_, i) => ({
+      id: `m${i}`,
+      type: "chat" as const,
+      authorName: "Alice",
+      content: "hi",
+      createdAt: new Date(0).toISOString(),
+    }))
     const renderer = render(React.createElement(ConversationFooterSlotProvider, null,
       React.createElement(MessageList, { channel: "general", messages, loading: false, hasMore: false, onOpenThread: vi.fn() }),
       React.createElement(ConversationFooterShell, null, React.createElement("textarea")),
@@ -148,7 +161,13 @@ describe("MessageList native range pagination", () => {
     expect(scroller.getBoundingClientRect().bottom - tail.getBoundingClientRect().bottom).toBe(gap)
   })
   it("stops automatic pagination on the existing Query error surface", () => {
-    const messages = Array.from({ length: 50 }, (_, i) => ({ id: `m${i}`, authorName: "Alice", content: "hi", createdAt: new Date(0).toISOString() }))
+    const messages = Array.from({ length: 50 }, (_, i) => ({
+      id: `m${i}`,
+      type: "chat" as const,
+      authorName: "Alice",
+      content: "hi",
+      createdAt: new Date(0).toISOString(),
+    }))
     const onLoadOlder = vi.fn()
     const makeView = (error: Error | null) => React.createElement(MessageList, { channel: "general", messages, loading: false, hasMore: true, messageNeighborhood: { page: readingPage, older: true, newer: false }, onLoadOlder, initialLoadError: error, onOpenThread: vi.fn() })
     const renderer = render(makeView(new Error("page failed after retries")))
@@ -166,7 +185,13 @@ describe("MessageList native range pagination", () => {
   })
 
   it("does not chain settled neighbors until the reading page changes", () => {
-    const messages = Array.from({ length: 50 }, (_, i) => ({ id: `m${i}`, authorName: "Alice", content: "hi", createdAt: new Date(0).toISOString() }))
+    const messages = Array.from({ length: 50 }, (_, i) => ({
+      id: `m${i}`,
+      type: "chat" as const,
+      authorName: "Alice",
+      content: "hi",
+      createdAt: new Date(0).toISOString(),
+    }))
     const onLoadOlder = vi.fn()
     let page = readingPage
     let missingOlder = true

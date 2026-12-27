@@ -8,12 +8,25 @@ import { ForumSurface } from "./forum-surface"
 
 const mocks = vi.hoisted(() => ({ readPage: vi.fn(), initialPage: null as { posts: ForumThread[]; hasMore: boolean; nextCursor: string | null } | null }))
 const post: ForumThread = {
-  id: "existing-post", name: "Existing post", messageCount: 1,
+  id: "existing-post",
+  name: "Existing post",
+  messageCount: 1,
   lastMessageAt: "2026-10-09T00:00:00.000Z",
-  parent: { authorName: "Alice", text: "Body" }, authorId: "alice", authorAvatar: "A",
-  openerMessageId: "opener", tags: [], preview: "Body", participants: [], participantCount: 1,
+  parent: { authorName: "Alice", text: "Body" },
+  authorId: "alice",
+  authorAvatar: "A",
+  authorAvatarVersion: 0,
+  openerMessageId: "opener",
+  tags: [],
+  preview: "Body",
+  participants: [],
+  participantCount: 1,
 }
-const defaultPage = { posts: [post], hasMore: true, nextCursor: "older" }
+const defaultPage: { posts: ForumThread[]; hasMore: boolean; nextCursor: string | null } = {
+  posts: [post],
+  hasMore: true,
+  nextCursor: "older",
+}
 const queryKey = ["forum-pagination-error"]
 
 vi.mock("@/hooks/community/use-forum-feed", async () => {

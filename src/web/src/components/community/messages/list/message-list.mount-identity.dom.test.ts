@@ -53,14 +53,20 @@ describe("MessageList loading-to-loaded mount identity", () => {
 
   it.each([false, true])("finishes a foreground tail beyond one-screen paging through the existing present request, already pending=%s", async pending => {
     const entry = {}, before = {}, received = {}
-    const rows = Array.from({ length: 14 }, (_, index) => ({ id: `m${index}`, authorId: "peer", authorName: "Alice",
-      content: "Message", createdAt: new Date(index * 1000).toISOString() }))
+    const rows = Array.from({ length: 14 }, (_, index) => ({
+      id: `m${index}`,
+      type: "chat" as const,
+      authorId: "peer",
+      authorName: "Alice",
+      content: "Message",
+      createdAt: new Date(index * 1000).toISOString(),
+    }))
     let finish!: (result: MessageRequestResult) => void
     const completed = new Promise<MessageRequestResult>(resolve => { finish = resolve })
-    const request = { accepted: true, completed }
+    const request = { accepted: true as const, completed }
     let sourceCommitted = false
-    const present = vi.fn(() => sourceCommitted ? request : { accepted: false })
-    const page = vi.fn(() => ({ accepted: false }))
+    const present = vi.fn(() => sourceCommitted ? request : { accepted: false as const })
+    const page = vi.fn(() => ({ accepted: false as const }))
     function Source({ active, hasMoreNewer, messages, messageWindow, presentPending }: {
       active: boolean; hasMoreNewer: boolean; messages: typeof rows; messageWindow: object; presentPending: boolean
     }) {
@@ -108,11 +114,17 @@ describe("MessageList loading-to-loaded mount identity", () => {
 
   it("keeps the existing newer paginator live while a pinned foreground resume waits for its tail", async () => {
     const entry = {}, before = {}, received = {}
-    const rows = Array.from({ length: 14 }, (_, index) => ({ id: `m${index}`, authorId: "peer", authorName: "Alice",
-      content: "Message", createdAt: new Date(index * 1000).toISOString() }))
+    const rows = Array.from({ length: 14 }, (_, index) => ({
+      id: `m${index}`,
+      type: "chat" as const,
+      authorId: "peer",
+      authorName: "Alice",
+      content: "Message",
+      createdAt: new Date(index * 1000).toISOString(),
+    }))
     let finish!: (result: MessageRequestResult) => void
     const completed = new Promise<MessageRequestResult>(resolve => { finish = resolve })
-    const load = vi.fn(() => ({ accepted: true, completed }))
+    const load = vi.fn(() => ({ accepted: true as const, completed }))
     const scene = (active: boolean, hasMoreNewer: boolean, messages = rows, messageWindow = before) => React.createElement(MessageList, {
       channel: "general", messages, onOpenThread: vi.fn(), positionEntry: entry, messageWindow,
       messageNeighborhood: { page: entry, older: false, newer: hasMoreNewer }, active, hasMore: false, hasMoreNewer, onLoadNewer: load, positionDataState: "ready",
@@ -145,7 +157,13 @@ describe("MessageList loading-to-loaded mount identity", () => {
   })
 
   it("keeps the scroller and settles the first real row once across the prop transition", () => {
-    const messages = [{ id: "m1", authorName: "Alice", content: "hi", createdAt: new Date(0).toISOString() }]
+    const messages = [{
+      id: "m1",
+      type: "chat" as const,
+      authorName: "Alice",
+      content: "hi",
+      createdAt: new Date(0).toISOString(),
+    }]
     const view = (loading: boolean) => React.createElement(MessageList, { channel: "general", messages: loading ? [] : messages, loading, newDividerBefore: "m1", onOpenThread: vi.fn() })
     const renderer = render(view(true))
     resize()
@@ -163,7 +181,13 @@ describe("MessageList loading-to-loaded mount identity", () => {
     expect(scrollFixture.scrollCalls).toHaveLength(calls)
   })
   it("keeps true-empty typing clearance and removes that spacer when the first native row arrives", () => {
-    const messages = [{ id: "m1", authorName: "Alice", content: "hi", createdAt: new Date(0).toISOString() }]
+    const messages = [{
+      id: "m1",
+      type: "chat" as const,
+      authorName: "Alice",
+      content: "hi",
+      createdAt: new Date(0).toISOString(),
+    }]
     const view = (empty: boolean) => React.createElement(ConversationFooterSlotProvider, null,
       React.createElement(MessageList, { channel: "general", messages: empty ? [] : messages, loading: false, typingUsers: ["Alice"], onOpenThread: vi.fn() }),
       React.createElement(ConversationFooterShell, null, React.createElement("div", { "data-testid": "composer" })),
@@ -282,8 +306,15 @@ describe("peer arrival after upward takeover", () => {
     scrollFixture.width = 883
     scrollFixture.bodyHeights.set("m165", 2872)
     const entry = {}, window = {}, page = {}
-    const rows = Array.from({ length: 166 }, (_, index) => ({ id: `m${index}`, seq: index + 1,
-      authorId: "peer", authorName: "Bob", content: "Message", createdAt: new Date(index * 1000).toISOString() }))
+    const rows = Array.from({ length: 166 }, (_, index) => ({
+      id: `m${index}`,
+      seq: index + 1,
+      type: "chat" as const,
+      authorId: "peer",
+      authorName: "Bob",
+      content: "Message",
+      createdAt: new Date(index * 1000).toISOString(),
+    }))
     const reading = vi.fn()
     const newBoundary = { afterSeq: 166, target: null }
     function Scene({ messages, messageWindow }: { messages: typeof rows; messageWindow: object }) {
@@ -323,6 +354,7 @@ describe("peer arrival after upward takeover", () => {
     Array.from({ length: count }, (_, i) => ({
       id: `${prefix}${i}`,
       seq: i + 1,
+      type: "chat" as const,
       authorId,
       authorName,
       content: `Channel ${prefix.toUpperCase()} msg ${i}`,

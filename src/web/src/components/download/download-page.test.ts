@@ -3,13 +3,19 @@ import purpleCharacter from "../../../public/download/character-purple.svg?raw"
 import tealCharacter from "../../../public/download/character-teal.svg?raw"
 import blueCharacter from "../../../public/download/character-blue.svg?raw"
 import { readFileSync } from "node:fs"
-import { JSDOM } from "jsdom"
+import { createRequire } from "node:module"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { DownloadPageView } from "./download-page"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, LINUX_ARM64_TARGET_IDS } from "@/lib/download-platforms"
 import { PublicSiteHeader } from "../home/public-site-header"
+
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (html?: string, options?: { url?: string }) => {
+    window: { document: Document; close(): void }
+  }
+}
 
 function expectStoreDestinations(document: Document) {
   const group = document.querySelector('[role="group"][aria-label="Store availability"]')

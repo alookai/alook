@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 
 const { resizeHandle, resizeHook, sheetProps } = vi.hoisted(() => ({
-  resizeHandle: vi.fn(() => null),
+  resizeHandle: vi.fn((_props?: Record<string, unknown>) => null),
   resizeHook: vi.fn(() => ({
     width: 480,
     onPointerDown: vi.fn(),
@@ -47,9 +47,17 @@ function renderSheet(
 ) {
   const onOpenChange = props.onOpenChange ?? vi.fn()
   sheetProps.clear()
+  const SheetHost = CommunitySheet as React.ComponentType<
+    Omit<React.ComponentProps<typeof CommunitySheet>, "children"> & { children?: React.ReactNode }
+  >
   const renderer = render(React.createElement(
-    CommunitySheet,
-    { open: true, onOpenChange, title: "Sheet title", ...props },
+    SheetHost,
+    {
+      open: true,
+      onOpenChange,
+      title: "Sheet title",
+      ...props,
+    },
     React.createElement("div", null, "content"),
   ))
   return { renderer, onOpenChange }

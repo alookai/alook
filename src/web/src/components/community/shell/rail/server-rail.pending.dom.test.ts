@@ -245,8 +245,7 @@ describe("ServerRail one-in-flight structural guard", () => {
       const activationFolders = placement === "folder" ? [{
         id: "activation-folder",
         name: "Activation folder",
-        position: 0,
-        servers: [{ id: "a" }],
+        servers: [{ id: "a", name: "A", initial: "A" }],
       }] : []
       const element = (
         activeServerId: string,
@@ -684,7 +683,6 @@ describe("ServerRail one-in-flight structural guard", () => {
       folders: [{
         id: "one",
         name: "One",
-        position: 0,
         servers: [
           { id: "b", name: "B", initial: "B" },
           { id: "c", name: "C", initial: "C" },

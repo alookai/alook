@@ -161,7 +161,7 @@ function reactionGroup(view: RenderResult) {
   return view.getByTestId(tid.reactionGroup("m1"))
 }
 function addReaction(view: RenderResult) {
-  return within(reactionGroup(view)).getByRole("button", { name: "Add reaction", exact: true })
+  return within(reactionGroup(view)).getByRole("button", { name: /^Add reaction$/ })
 }
 function holdReaction(view: RenderResult, emoji: string) {
   fireEvent.pointerDown(view.getByTestId(tid.reactionChip("m1", emoji)), { pointerType: "touch", clientX: 20, clientY: 20 })
@@ -236,13 +236,13 @@ describe("Message memo comparator", () => {
     const message = baseMsg({ content: "", approval })
     const props = { m: message, onOpenThread: vi.fn() }
     const view = rtlRender(makeTree(props))
-    expect(view.getByRole("button", { name: "Approve", exact: true })).toBeVisible()
-    expect(view.getByRole("button", { name: "Deny", exact: true })).toBeVisible()
+    expect(view.getByRole("button", { name: /^Approve$/ })).toBeVisible()
+    expect(view.getByRole("button", { name: /^Deny$/ })).toBeVisible()
     const nextApproval = state === "denied" ? { ...approval, status: "denied" as const, waitingOn: null }
       : { ...approval, waitingOn: "other-owner" as const, waitingOnProfile: approval.otherProfile }
     view.rerender(makeTree({ ...props, m: { ...message, approval: nextApproval } }))
-    expect(view.queryByRole("button", { name: "Approve", exact: true })).toBeNull()
-    expect(view.queryByRole("button", { name: "Deny", exact: true })).toBeNull()
+    expect(view.queryByRole("button", { name: /^Approve$/ })).toBeNull()
+    expect(view.queryByRole("button", { name: /^Deny$/ })).toBeNull()
     if (state === "denied") expect(view.getByText("Denied", { exact: true })).toBeVisible()
     else expect(view.getByText(/waiting for/i)).toBeVisible()
   })
@@ -295,7 +295,7 @@ describe("Message memo comparator", () => {
     expect(screen.queryByRole("menu")).toBeNull()
     view.rerender(makeTree(props))
     await contextMenu(view)
-    expect(screen.getByRole("menuitem", { name: "Share Messages", exact: true })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: /^Share Messages$/ })).toBeVisible()
     expect(row(view)).toBe(originalRow)
     expect(view.container.querySelector("[data-avatar-kind]")).toBe(avatar)
   })
@@ -303,7 +303,7 @@ describe("Message memo comparator", () => {
 
   it("keeps the precise deleted-user fallback for unresolved live authors", () => {
     const view = mount({ m: baseMsg({ authorId: "unresolved", authorName: "Static fixture name" }) })
-    expect(view.getByRole("button", { name: "Deleted user", exact: true })).toBeVisible()
+    expect(view.getByRole("button", { name: /^Deleted user$/ })).toBeVisible()
     expect(view.queryByText("Static fixture name")).toBeNull()
   })
 
@@ -352,14 +352,14 @@ describe("Message visible reply body", () => {
     const onJumpReply = vi.fn()
     const props = { onOpenThread: vi.fn(), onJumpReply, m: baseMsg({ replyTo: { id: "prior", authorName: "Bob", text: "", loading: true } }) }
     const view = mount(props)
-    const button = view.getByRole("button", { name: "Show original message", exact: true })
+    const button = view.getByRole("button", { name: /^Show original message$/ })
     const reserved = getComputedStyle(button).height
     expect(view.getByRole("status", { name: "Loading quoted message" })).toBeVisible()
     expect(button.querySelector("[data-msg-id]")).toBeNull()
     fireEvent.click(button)
     expect(onJumpReply).toHaveBeenCalledTimes(1)
     view.rerender(makeTree({ ...props, m: baseMsg({ replyTo: { id: "prior", authorName: "Bob", text: "Loading message…", loading: false } }) }))
-    expect(view.getByRole("button", { name: "Show original message: @Bob Loading message…", exact: true })).toBe(button)
+    expect(view.getByRole("button", { name: /^Show original message: @Bob Loading message…$/ })).toBe(button)
     expect(getComputedStyle(button).height).toBe(reserved)
     expect(view.getByText("Loading message…")).toBeVisible()
     expect(view.queryByRole("status", { name: "Loading quoted message" })).toBeNull()
@@ -374,7 +374,7 @@ describe("Message visible reply body", () => {
     expect(within(body(view)).getByText("visible", { exact: true })).toBeVisible()
     expect(body(view)).toHaveTextContent("body")
     expect(body(view)).not.toHaveTextContent("**visible**")
-    const replyPreview = view.getByRole("button", { name: "Show original message: @Bob Smith original", exact: true })
+    const replyPreview = view.getByRole("button", { name: /^Show original message: @Bob Smith original$/ })
     expect(replyPreview).toHaveTextContent("@Bob Smith original")
     fireEvent.click(replyPreview)
     expect(onJumpReply).toHaveBeenCalledTimes(1)
@@ -406,8 +406,9 @@ describe("Message embed links", () => {
     const view = mount({ m: baseMsg({ embeds: [{ title: "Example story", url: "https://example.com/story?from=embed", author: { name: "Example author", url: "https://example.com/author" } }] }) })
     const links = within(view.getByRole("article")).getAllByRole("link")
     expect(links).toHaveLength(2)
-    expect(view.getByRole("link", { name: "Example author", exact: true })).toHaveAttribute("href", "https://example.com/author")
-    expect(view.getByRole("link", { name: "Example story", exact: true })).toHaveAttribute("href", "https://example.com/story?from=embed")
+    expect(view.getByRole("link", { name: /^Example author$/ })).toHaveAttribute("href", "https://example.com/author")
+    expect(view.getByRole("link", { name: /^Example story$/ }))
+      .toHaveAttribute("href", "https://example.com/story?from=embed")
     for (const link of links) {
       expect(link).toHaveAttribute("target", "_blank")
       expect(link).toHaveAttribute("rel", "noopener noreferrer")
@@ -516,12 +517,12 @@ describe("Message ordinary-link gesture ownership", () => {
     await tapLink()
     expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share Messages", "Copy Link", "Open Link"])
     expect(screen.getAllByRole("separator")).toHaveLength(1)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Link", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Link$/ }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(secondHref))
     expect(openWindow).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     await tapLink()
-    fireEvent.click(screen.getByRole("menuitem", { name: "Open Link", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Open Link$/ }))
     expect(openWindow).toHaveBeenCalledOnce()
     expect(openWindow).toHaveBeenCalledWith(secondHref, "_blank", "noopener,noreferrer")
   })
@@ -537,8 +538,8 @@ describe("Message ordinary-link gesture ownership", () => {
     expect(openWindow).not.toHaveBeenCalled()
     await closeMenu()
     await contextMenu(view)
-    expect(screen.queryByRole("menuitem", { name: "Copy Link", exact: true })).toBeNull()
-    expect(screen.queryByRole("menuitem", { name: "Open Link", exact: true })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: /^Copy Link$/ })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: /^Open Link$/ })).toBeNull()
     expect(screen.queryByRole("separator")).toBeNull()
   })
 
@@ -556,19 +557,19 @@ describe("Message Pin menu capability", () => {
     const view = rtlRender(makeTree(props))
     const open = () => hoverCapable ? contextMenu(view) : touchMenu(view)
     await open()
-    expect(screen.queryByRole("menuitem", { name: "Pin Message", exact: true })).toBeNull()
-    expect(screen.queryByRole("menuitem", { name: "Unpin Message", exact: true })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: /^Pin Message$/ })).toBeNull()
+    expect(screen.queryByRole("menuitem", { name: /^Unpin Message$/ })).toBeNull()
     await closeMenu()
     view.rerender(makeTree({ ...props, onPin, pinned: false }))
     await open()
-    expect(screen.queryByRole("menuitem", { name: "Unpin Message", exact: true })).toBeNull()
-    fireEvent.click(screen.getByRole("menuitem", { name: "Pin Message", exact: true }))
+    expect(screen.queryByRole("menuitem", { name: /^Unpin Message$/ })).toBeNull()
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Pin Message$/ }))
     expect(onPin).toHaveBeenCalledOnce()
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     view.rerender(makeTree({ ...props, onPin, pinned: true }))
     await open()
-    expect(screen.queryByRole("menuitem", { name: "Pin Message", exact: true })).toBeNull()
-    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin Message", exact: true }))
+    expect(screen.queryByRole("menuitem", { name: /^Pin Message$/ })).toBeNull()
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Unpin Message$/ }))
     expect(onPin).toHaveBeenCalledTimes(2)
   })
 
@@ -615,7 +616,7 @@ describe("Message reaction picker", () => {
     expect(screen.getByRole("dialog")).toBe(dialog)
     expect(within(dialog).getByText("No reactions yet", { exact: true })).toBeVisible()
     expect(group.isConnected).toBe(true)
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close", exact: true }))
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Close$/ }))
     act(() => vi.runOnlyPendingTimers())
     expect(group).toHaveFocus()
     view.rerender(makeTree(props))
@@ -636,7 +637,7 @@ describe("Message reaction picker", () => {
     expect(view.queryByTestId(tid.reactionChip("m1", "👍"))).toBeNull()
     expect(reactionGroup(view)).toBe(group)
     await touchMenu(view)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Add Reaction", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Add Reaction$/ }))
     expect(onReact).toHaveBeenCalledOnce()
     expect(onReact).toHaveBeenCalledWith("👍")
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
@@ -650,12 +651,12 @@ describe("Message reaction picker", () => {
   it("opens the non-hover picker and suppresses its Shadow DOM selection click at the row", async () => {
     const onReact = vi.fn()
     const view = mount({ m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }), hoverCapable: false, onReact })
-    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull()
     fireEvent.click(addReaction(view))
-    fireEvent.click(await screen.findByRole("button", { name: "Pick celebration", exact: true }))
+    fireEvent.click(await screen.findByRole("button", { name: /^Pick celebration$/ }))
     expect(onReact).toHaveBeenCalledOnce()
     expect(onReact).toHaveBeenCalledWith("🎉")
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull())
     const host = document.createElement("span")
     const shadow = host.attachShadow({ mode: "open" })
     const control = document.createElement("button")
@@ -663,7 +664,7 @@ describe("Message reaction picker", () => {
     const selected = vi.fn()
     control.addEventListener("click", selected)
     shadow.append(control)
-    body(view).append(host)
+    body(view).appendChild(host)
     act(() => { control.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true })) })
     expect(selected).toHaveBeenCalledOnce()
     expect(screen.queryByRole("menu")).toBeNull()
@@ -674,12 +675,12 @@ describe("Message reaction picker", () => {
   it("keeps desktop hover activation separate from click-to-open", async () => {
     const view = mount({ m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }), hoverCapable: true, onReact: vi.fn() })
     expect(addReaction(view)).toBeVisible()
-    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull()
     activate(view)
     expect(addReaction(view)).toBeVisible()
-    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull()
     fireEvent.click(addReaction(view))
-    expect(await screen.findByRole("button", { name: "Pick celebration", exact: true })).toBeVisible()
+    expect(await screen.findByRole("button", { name: /^Pick celebration$/ })).toBeVisible()
   })
 
   it.each(["hosted", "standalone"] as const)("opens the desktop inline reaction picker on the first click without hovering the row first (%s)", async (mode) => {
@@ -694,13 +695,13 @@ describe("Message reaction picker", () => {
       ? React.createElement(MessageOverlayHostProvider, null, tree)
       : tree)
     expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
-    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull()
     fireEvent.click(addReaction(view))
-    const option = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    const option = await screen.findByRole("button", { name: /^Pick celebration$/ })
     expect(option).toBeVisible()
     fireEvent.click(option)
     expect(onReact).toHaveBeenCalledExactlyOnceWith("🎉")
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull())
   })
 
   it("activates reaction-strip overlays when entering directly onto a chip or the inline add button", async () => {
@@ -732,9 +733,9 @@ describe("Message reaction picker", () => {
     expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
 
     fireEvent.pointerEnter(addReaction(view), { pointerType: "mouse" })
-    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull()
     fireEvent.click(addReaction(view))
-    const option = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    const option = await screen.findByRole("button", { name: /^Pick celebration$/ })
     expect(option).toBeVisible()
     fireEvent.click(option)
     expect(onReact).toHaveBeenCalledExactlyOnceWith("🎉")
@@ -755,28 +756,28 @@ describe("Message reaction picker", () => {
 
     activate(view)
     fireEvent.click(addReaction(view))
-    const option = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    const option = await screen.findByRole("button", { name: /^Pick celebration$/ })
     expect(option).toBeVisible()
 
     fireEvent.pointerLeave(row(view), { pointerType: "mouse" })
-    expect(screen.getByRole("button", { name: "Pick celebration", exact: true })).toBeVisible()
+    expect(screen.getByRole("button", { name: /^Pick celebration$/ })).toBeVisible()
 
     fireEvent.click(option)
     expect(onReact).toHaveBeenCalledExactlyOnceWith("🎉")
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull())
     if (mode === "hosted") {
       fireEvent.blur(addReaction(view))
       expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
-      expect(view.queryByRole("button", { name: "Reply", exact: true })).toBeNull()
+      expect(view.queryByRole("button", { name: /^Reply$/ })).toBeNull()
     }
 
     fireEvent.click(addReaction(view))
-    const reopened = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    const reopened = await screen.findByRole("button", { name: /^Pick celebration$/ })
     expect(reopened).toBeVisible()
     fireEvent.pointerLeave(row(view), { pointerType: "mouse" })
-    expect(screen.getByRole("button", { name: "Pick celebration", exact: true })).toBeVisible()
+    expect(screen.getByRole("button", { name: /^Pick celebration$/ })).toBeVisible()
     fireEvent.keyDown(reopened, { key: "Escape" })
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Pick celebration$/ })).toBeNull())
     expect(onReact).toHaveBeenCalledOnce()
     if (mode === "hosted") {
       fireEvent.blur(addReaction(view))
@@ -797,7 +798,7 @@ describe("Message reaction picker", () => {
       ...props,
     })
     expect(view.getByTestId(tid.reactionChip("m1", "👍"))).toBeVisible()
-    expect(within(reactionGroup(view)).queryByRole("button", { name: "Add reaction", exact: true })).toBeNull()
+    expect(within(reactionGroup(view)).queryByRole("button", { name: /^Add reaction$/ })).toBeNull()
   })
 
   it("keeps resting unhovered desktop rows free of closed popover/tooltip subscriptions", () => {
@@ -826,10 +827,10 @@ describe("Message reaction picker", () => {
     expect(addReaction(view)).toBeVisible()
     expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
     expect(view.container.querySelectorAll('[data-slot="tooltip-trigger"]')).toHaveLength(0)
-    expect(view.queryByRole("button", { name: "Reply", exact: true })).toBeNull()
+    expect(view.queryByRole("button", { name: /^Reply$/ })).toBeNull()
     expect(resolveUserName).not.toHaveBeenCalled()
     expect(resizeObserverInstances).toBe(0)
-    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0)
+    expect(addWindowListener.mock.calls.filter(([type]) => String(type) === "resize")).toHaveLength(0)
   })
 
 
@@ -846,7 +847,7 @@ describe("Message reaction picker", () => {
     const onReact = vi.fn()
     const view = mount({ m: baseMsg({ reactions: [] }), hoverCapable: false, onReact })
     await touchMenu(view)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Add Reaction", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Add Reaction$/ }))
     expect(onReact).toHaveBeenCalledOnce()
     expect(onReact).toHaveBeenCalledWith("👍")
   })
@@ -868,12 +869,12 @@ describe("Message touch action menu", () => {
     await touchMenu(view)
     expect(row(view)).toBe(originalRow)
     expect(body(view)).toBe(originalBody)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenCalledOnce()
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     fireEvent.pointerDown(body(view), { pointerType: "mouse", button: 2 })
     await contextMenu(view)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenCalledTimes(2)
     expect(row(view)).toBe(originalRow)
     expect(body(view)).toBe(originalBody)
@@ -883,7 +884,7 @@ describe("Message touch action menu", () => {
   it("uses the touch menu for a concrete body tap on a hover-capable hybrid", async () => {
     const view = mount({ hoverCapable: true, onCopy: vi.fn() })
     await touchMenu(view)
-    expect(screen.getByRole("menuitem", { name: "Copy Text", exact: true })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: /^Copy Text$/ })).toBeVisible()
   })
 
 
@@ -1047,7 +1048,7 @@ describe("Message touch action menu", () => {
     const onMentionAuthor = vi.fn()
     const onOpenProfile = vi.fn()
     const view = mount({ hoverCapable: false, onReply: vi.fn(), onMentionAuthor, onOpenProfile })
-    const avatar = view.getByRole("button", { name: "Open Alice profile; long press to mention", exact: true })
+    const avatar = view.getByRole("button", { name: /^Open Alice profile; long press to mention$/ })
     expect(avatar).toHaveStyle({ userSelect: "none" })
     fireEvent.pointerDown(avatar, { pointerType: "mouse", clientX: 30, clientY: 40 })
     fireEvent.pointerMove(avatar, { pointerType: "mouse", clientX: 50, clientY: 40 })
@@ -1095,7 +1096,7 @@ describe("Message touch action menu", () => {
       onMentionAuthor,
       onOpenProfile,
     })
-    const avatarButton = photoView.getByRole("button", { name: "Open Bob profile; long press to mention", exact: true })
+    const avatarButton = photoView.getByRole("button", { name: /^Open Bob profile; long press to mention$/ })
     expect(avatarButton).toHaveAttribute("draggable", "false")
     const photoImg = avatarButton.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
     expect(photoImg).toHaveAttribute("draggable", "false")
@@ -1130,7 +1131,7 @@ describe("Message touch action menu", () => {
       onMentionAuthor: undefined,
       onOpenProfile: ownOnOpenProfile,
     })
-    const ownAvatar = ownView.getByRole("button", { name: "Open Bob profile", exact: true })
+    const ownAvatar = ownView.getByRole("button", { name: /^Open Bob profile$/ })
     expect(ownAvatar).toHaveClass(
       "rounded-full",
       "outline-none",
@@ -1165,14 +1166,14 @@ describe("Message touch action menu", () => {
 
   it("uses row taps with an invisible dropdown anchor and no persistent ellipsis", async () => {
     const view = mount({ hoverCapable: false, onReply: vi.fn(), onCopy: vi.fn() })
-    expect(view.queryByRole("button", { name: "More actions", exact: true })).toBeNull()
+    expect(view.queryByRole("button", { name: /^More actions$/ })).toBeNull()
     const hiddenAnchor = view.container.querySelector('button[data-slot="dropdown-menu-trigger"][aria-hidden="true"]')
     expect(hiddenAnchor).not.toBeNull()
     expect(hiddenAnchor).toHaveAttribute("tabindex", "-1")
     expect(row(view)).not.toHaveAttribute("role", "button")
     expect(row(view)).not.toHaveAttribute("tabindex")
     await touchMenu(view)
-    expect(screen.getByRole("menuitem", { name: "Reply", exact: true })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: /^Reply$/ })).toBeVisible()
   })
 
 
@@ -1180,7 +1181,7 @@ describe("Message touch action menu", () => {
     const onCopy = vi.fn()
     const view = mount({ m: baseMsg({ content: "long message\n".repeat(200) }), hoverCapable: false, onReply: vi.fn(), onCopy })
     await touchMenu(view, body(view), { clientX: 271, clientY: 603 })
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenCalledOnce()
   })
 
@@ -1239,7 +1240,9 @@ describe("Message desktop text selection", () => {
     const before = document.createTextNode("first")
     const after = document.createTextNode("last")
     const container = document.createElement("div")
-    container.append(before, row, after)
+    container.appendChild(before)
+    container.appendChild(row)
+    container.appendChild(after)
     row.textContent = "middle"
     const range = document.createRange()
     range.setStart(before, 1)
@@ -1266,22 +1269,22 @@ describe("Message desktop text selection", () => {
     expect(down.defaultPrevented).toBe(true)
     await contextMenu(view)
     window.getSelection()?.removeAllRanges()
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenLastCalledWith(" chosen text ")
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     await contextMenu(view)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenLastCalledWith(undefined)
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     const other = document.createElement("p")
     other.textContent = "other row"
-    view.container.append(other)
+    view.container.appendChild(other)
     selectText(other)
     const foreignDown = new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 2, pointerType: "mouse" })
     act(() => { body(view).dispatchEvent(foreignDown) })
     expect(foreignDown.defaultPrevented).toBe(false)
     await contextMenu(view)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenLastCalledWith(undefined)
   })
 
@@ -1304,7 +1307,7 @@ describe("Message image attachment layout", () => {
 
   it.each([
     { name: "attachment", fields: { attachments: [{ kind: "image" as const, name: "same.png", url: "/same.png" }] } },
-    { name: "embed", fields: { embeds: [{ image: { url: "/same.png", width: 320, height: 200 } }] } },
+    { name: "embed", fields: { embeds: [{ title: "", image: { url: "/same.png", width: 320, height: 200 } }] } },
     { name: "Markdown", fields: { content: "![Image](/same.png)" } },
   ])("retains a loaded $name image through activation, input menus and selection", async ({ fields }) => {
     const onImageLoad = vi.fn()
@@ -1352,7 +1355,7 @@ describe("Message image attachment layout", () => {
 
   it.each([
     { name: "attachment", fields: { attachments: [{ kind: "image" as const, name: "same.png", url: "/same.png" }] } },
-    { name: "embed", fields: { embeds: [{ image: { url: "/same.png", width: 320, height: 200 } }] } },
+    { name: "embed", fields: { embeds: [{ title: "", image: { url: "/same.png", width: 320, height: 200 } }] } },
     { name: "Markdown", fields: { content: "![Image](/same.png)" } },
   ])("retains a same-message $name image but retires readiness and late decode for a different message", async ({ fields }) => {
     const onOpenThread = vi.fn()
@@ -1392,7 +1395,7 @@ describe("Message image attachment layout", () => {
 
   it("keeps a known portrait image intrinsic and constrains it by message width + max height", () => {
     const view = mount({ m: baseMsg({ attachments: [{ kind: "image", name: "portrait.png", url: "/portrait.png", width: 396, height: 702 }] }) })
-    const image = view.getByRole("img", { name: "portrait.png", exact: true })
+    const image = view.getByRole("img", { name: /^portrait\.png$/ })
     expect(image).toHaveAttribute("src", "/portrait.png")
     expect(image).toHaveAttribute("width", "396")
     expect(image).toHaveAttribute("height", "702")
@@ -1402,7 +1405,7 @@ describe("Message image attachment layout", () => {
   it("loads the canonical thumbnail in-list and opens the original identity on click", () => {
     const onPreviewImage = vi.fn()
     const view = mount({ m: baseMsg({ attachments: [{ kind: "image", name: "photo.png", url: "/original", thumbnailUrl: "/thumbnail", width: 640, height: 480 }] }), onPreviewImage })
-    const image = view.getByRole("img", { name: "photo.png", exact: true })
+    const image = view.getByRole("img", { name: /^photo\.png$/ })
     expect(image).toHaveAttribute("src", "/thumbnail")
     expect(image).toHaveAttribute("loading", "lazy")
     fireEvent.click(view.getByRole("button", { name: "Open photo.png" }))
@@ -1436,7 +1439,7 @@ describe("Message file attachment", () => {
     const attachmentMenu = await contextMenu(view, card)
     expect(attachmentMenu).toHaveAccessibleName("Attachment actions for notes.md")
     expect(within(attachmentMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open", "Download"])
-    fireEvent.click(within(attachmentMenu).getByRole("menuitem", { name: "Open", exact: true }))
+    fireEvent.click(within(attachmentMenu).getByRole("menuitem", { name: /^Open$/ }))
     expect(onPreviewAttachment).toHaveBeenCalledExactlyOnceWith(file)
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
 
@@ -1487,17 +1490,17 @@ describe("Message file attachment", () => {
     }))
 
     expect(view.container.querySelectorAll("audio, video")).toHaveLength(0)
-    fireEvent.click(view.getByRole("button", { name: "Play voice.ogg", exact: true }))
+    fireEvent.click(view.getByRole("button", { name: /^Play voice\.ogg$/ }))
     await act(async () => { await Promise.resolve() })
     const player = view.container.querySelector("audio")
     expect(player).not.toBeNull()
     expect(player).toHaveAttribute("src", "/voice")
     expect(play).toHaveBeenCalledOnce()
     expect(play.mock.contexts[0]).toBe(player)
-    fireEvent.click(view.getByRole("button", { name: "Pause voice.ogg", exact: true }))
+    fireEvent.click(view.getByRole("button", { name: /^Pause voice\.ogg$/ }))
     expect(pause).toHaveBeenCalledOnce()
     expect(pause.mock.contexts[0]).toBe(player)
-    expect(view.getByRole("button", { name: "Play voice.ogg", exact: true })).toBeEnabled()
+    expect(view.getByRole("button", { name: /^Play voice\.ogg$/ })).toBeEnabled()
   })
 
 
@@ -1527,10 +1530,10 @@ describe("Message lazy overlays", () => {
   it("does not remount the row when the pointer enters an author button", () => {
     const onOpenProfile = vi.fn()
     const view = mount({ onOpenProfile, onReply: vi.fn() })
-    const author = view.getByRole("button", { name: "Alice", exact: true })
+    const author = view.getByRole("button", { name: /^Alice$/ })
     const originalRow = row(view)
     fireEvent.pointerEnter(author, { pointerType: "mouse" })
-    expect(view.getByRole("button", { name: "Alice", exact: true })).toBe(author)
+    expect(view.getByRole("button", { name: /^Alice$/ })).toBe(author)
     expect(row(view)).toBe(originalRow)
     fireEvent.click(author)
     expect(onOpenProfile).toHaveBeenCalledOnce()
@@ -1542,10 +1545,10 @@ describe("Message lazy overlays", () => {
   it("keeps the first author click live while lazy overlays are inactive", () => {
     const onOpenProfile = vi.fn()
     const view = mount({ onOpenProfile, onReply: vi.fn() })
-    const author = view.getByRole("button", { name: "Alice", exact: true })
+    const author = view.getByRole("button", { name: /^Alice$/ })
     fireEvent.pointerEnter(author, { pointerType: "mouse" })
     expect(screen.queryByRole("menu")).toBeNull()
-    expect(view.queryByRole("button", { name: "Reply", exact: true })).toBeNull()
+    expect(view.queryByRole("button", { name: /^Reply$/ })).toBeNull()
     const click = new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 20 })
     act(() => { author.dispatchEvent(click) })
     expect(onOpenProfile).toHaveBeenCalledOnce()
@@ -1560,14 +1563,14 @@ describe("Message lazy overlays", () => {
     const view = mount({ onReply, onReact: vi.fn() })
     const originalRow = row(view)
     expect(screen.queryByRole("menu")).toBeNull()
-    expect(view.queryByRole("button", { name: "Reply", exact: true })).toBeNull()
+    expect(view.queryByRole("button", { name: /^Reply$/ })).toBeNull()
     expect(view.queryByTestId(tid.reactionAdd("m1"))).toBeNull()
     activate(view)
     expect(row(view)).toBe(originalRow)
-    fireEvent.click(view.getByRole("button", { name: "Reply", exact: true }))
+    fireEvent.click(view.getByRole("button", { name: /^Reply$/ }))
     expect(onReply).toHaveBeenCalledOnce()
     await contextMenu(view)
-    expect(screen.getByRole("menuitem", { name: "Reply", exact: true })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: /^Reply$/ })).toBeVisible()
     expect(row(view)).toBe(originalRow)
   })
 
@@ -1583,8 +1586,11 @@ describe("Message lazy overlays", () => {
     fireEvent.pointerEnter(row(view), { pointerType: "mouse" })
     expect(row(view)).toBe(originalRow)
     expect(screen.queryByRole("menu")).toBeNull()
-    expect(view.queryByRole("button", { name: "More actions", exact: true })).toBeNull()
-    fireEvent.click(view.getByRole("button", { name: label === "Dismiss" ? "Dismiss" : "Message failed to send. Click to retry.", exact: true }))
+    expect(view.queryByRole("button", { name: /^More actions$/ })).toBeNull()
+    const failedActionName = label === "Dismiss"
+      ? /^Dismiss$/
+      : /^Message failed to send\. Click to retry\.$/
+    fireEvent.click(view.getByRole("button", { name: failedActionName }))
     expect(expectedCallback(onRetry, onDismiss)).toHaveBeenCalledOnce()
     expect(label === "Dismiss" ? onRetry : onDismiss).not.toHaveBeenCalled()
   })
@@ -1603,7 +1609,7 @@ describe("Message selected-text menu focus", () => {
     expect(row(view)).toHaveFocus()
     const outsideButton = document.createElement("button")
     outsideButton.textContent = "Outside target"
-    document.body.append(outsideButton)
+    document.body.appendChild(outsideButton)
     try {
       selectText(body(view))
       await contextMenu(view)
@@ -1630,7 +1636,7 @@ describe("Message selected-text menu focus", () => {
     trigger.focus()
     fireEvent.keyDown(trigger, { key: "F10", shiftKey: true })
     await waitFor(() => expect(screen.getByRole("menu")).toBeVisible())
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenCalledExactlyOnceWith(undefined)
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     expect(trigger.contains(document.activeElement)).toBe(true)
@@ -1649,13 +1655,13 @@ describe("Message selected-text menu focus", () => {
       onCopy,
     })
     expect(view.container.querySelectorAll("[data-message-author-line]")).toHaveLength(0)
-    expect(view.queryByRole("button", { name: "Alice", exact: true })).toBeNull()
+    expect(view.queryByRole("button", { name: /^Alice$/ })).toBeNull()
     activate(view)
-    const more = view.getByRole("button", { name: "More actions", exact: true })
+    const more = view.getByRole("button", { name: /^More actions$/ })
     expect(more).toBeVisible()
     fireEvent.click(more)
-    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Copy Text", exact: true })).toBeVisible())
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text", exact: true }))
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: /^Copy Text$/ })).toBeVisible())
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Text$/ }))
     expect(onCopy).toHaveBeenCalledOnce()
   })
 
@@ -1664,7 +1670,7 @@ describe("Message selected-text menu focus", () => {
     const view = mount({
       m: baseMsg({
         content: "Thread opener",
-        thread: { id: "th1", messageCount: 3, lastReplyAt: "2026-06-01T12:05:00Z" },
+        thread: { id: "th1", name: null, messageCount: 3, lastReplyAt: "2026-06-01T12:05:00Z" },
       }),
       onOpenThread,
     })
@@ -1697,7 +1703,7 @@ describe("Message selected-text menu focus", () => {
     const view = mount({
       m: baseMsg({
         content: "Thread opener without timestamp",
-        thread: { id: "th2", messageCount: 1, lastReplyAt: null },
+        thread: { id: "th2", name: null, messageCount: 1, lastReplyAt: null },
       }),
     })
     const pill = view.getByTestId(tid.threadIndicator("m1"))
@@ -1777,7 +1783,7 @@ describe("Message selected-text menu focus", () => {
     }
 
     const view = mount({
-      m: baseMsg({ type: "bot_trigger_request", content: "", botTrigger }),
+      m: baseMsg({ content: "", botTrigger }),
       viewerUserId: "u1",
     })
     expect(view.getByTestId(tid.botTriggerRequestCard)).toBeInTheDocument()
@@ -1785,7 +1791,7 @@ describe("Message selected-text menu focus", () => {
 
     view.rerender(
       makeTree({
-        m: baseMsg({ type: "bot_trigger_request", content: "", botTrigger }),
+        m: baseMsg({ content: "", botTrigger }),
         viewerUserId: "u1",
         readOnly: true,
         onOpenThread: vi.fn(),
@@ -1866,7 +1872,7 @@ describe("Message selected-text menu focus", () => {
     const view = mount({
       m: baseMsg({
         content: "Thread spacing check",
-        thread: { id: "th3", messageCount: 2, lastReplyAt: "2026-06-01T12:05:00Z" },
+        thread: { id: "th3", name: null, messageCount: 2, lastReplyAt: "2026-06-01T12:05:00Z" },
       }),
     })
     const pill = view.getByTestId(tid.threadIndicator("m1"))
@@ -1897,7 +1903,7 @@ describe("Message selected-text menu focus", () => {
         id: "m_tomb",
         content: "",
         deletedAt: "2026-08-24T01:05:00.000Z",
-        thread: { id: "th_surviving", messageCount: 3, lastReplyAt: "2026-08-24T01:04:00.000Z" },
+        thread: { id: "th_surviving", name: null, messageCount: 3, lastReplyAt: "2026-08-24T01:04:00.000Z" },
       }),
       onOpenThread,
       onDelete: vi.fn(),

@@ -108,6 +108,7 @@ import type { PendingFile } from "@/hooks/use-file-attachments"
 let controllerView: ReturnType<typeof useComposerController>
 
 type EditorOptions = {
+  editable?: boolean
   extensions: unknown[]
   editorProps: {
     attributes: () => Record<string, string>
@@ -130,13 +131,15 @@ type TestEditor = {
   isFocused: boolean
   isDestroyed: boolean
   isEmpty: boolean
-  getText: ReturnType<typeof vi.fn>
+  getText: ReturnType<typeof vi.fn<(options?: { blockSeparator?: string }) => string>>
   getJSON: ReturnType<typeof vi.fn>
+  options?: { editable?: boolean }
   state: {
     tr: object
     selection: { from: number; to: number }
     doc: {
       content: { size: number }
+      isEmpty?: () => boolean
       textBetween: ReturnType<typeof vi.fn>
     }
   }
@@ -670,7 +673,10 @@ describe("useComposerController", () => {
             name: "Ada",
             discriminator: "0001",
             avatar: "A",
+            avatarVersion: 1,
             status: "online",
+            sub: "Ada#0001",
+            role: "member",
           },
         ],
       }),
@@ -1039,8 +1045,8 @@ describe("useComposerController", () => {
     const rail = document.createElement("div")
     rail.setAttribute("data-testid", "community-server-rail-scroll")
     const button = document.createElement("button")
-    rail.append(button)
-    document.body.append(rail)
+    rail.appendChild(button)
+    document.body.appendChild(rail)
     button.focus()
     let renderer!: ReturnType<typeof render>
     try {

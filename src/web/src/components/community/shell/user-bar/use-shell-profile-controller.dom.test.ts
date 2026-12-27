@@ -380,7 +380,11 @@ describe("useShellProfileController", () => {
       contextLabel: "Server member",
     })
     expect(mocks.query).toHaveBeenCalledWith("/api/community/users/remote/profile?serverId=s1", expect.objectContaining({ authenticationAccount: "self" }))
-    expect(hook.queryClient.getQueryCache().find({ queryKey: ["community", "profile", "remote", "s1"], exact: true })?.options.staleTime).toBe(300_000)
+    const profileQuery = hook.queryClient.getQueryCache().find({
+      queryKey: ["community", "profile", "remote", "s1"],
+      exact: true,
+    })
+    expect((profileQuery?.options as { staleTime?: number } | undefined)?.staleTime).toBe(300_000)
 
     await act(async () => response.resolve({
       id: "remote",
@@ -687,7 +691,7 @@ describe("useShellProfileController", () => {
     mocks.clearCache.mockImplementation(async () => { order.push("cache"); throw new Error("cache") })
     const retirementError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     mocks.signOut.mockImplementation(async ({ fetchOptions }) => { order.push("signOut"); await fetchOptions.onSuccess(); order.push("session-notify") })
-    await act(async () => hook.current.userSettingsProps.onLogout())
+    await act(async () => hook.current.userSettingsProps.onLogout!())
     expect(retirementError).toHaveBeenCalledWith("Account disk cache retirement failed", expect.objectContaining({ message: "cache" }))
     retirementError.mockRestore()
     expect(order).toEqual(["signOut", "session-notify", "query", "cache", "replace:/sign-in?logout=1"])
@@ -700,7 +704,7 @@ describe("useShellProfileController", () => {
     mocks.signOut.mockRejectedValue(new Error("auth"))
     hook.renderer.unmount()
     const rejected = await renderController()
-    await act(async () => rejected.current.userSettingsProps.onLogout())
+    await act(async () => rejected.current.userSettingsProps.onLogout!())
     expect(mocks.toastApiError).toHaveBeenCalledWith(expect.any(Error), "Failed to log out", expect.any(Function))
     expect(mocks.clearCache).not.toHaveBeenCalled()
     expect(order.some((entry) => entry.startsWith("replace:"))).toBe(false)
@@ -711,7 +715,7 @@ describe("useShellProfileController", () => {
     vi.stubGlobal("location", { replace })
     const hook = await renderController()
     hook.registry.bindAuthentication(() => undefined, async () => { await mocks.clearCache() })
-    await act(async () => hook.current.userSettingsProps.onLogout())
+    await act(async () => hook.current.userSettingsProps.onLogout!())
     expect(hook.registry.runtime.lifecycle.get().active).toBe(false)
     expect(mocks.clearCache).toHaveBeenCalledOnce()
     expect(mocks.signOut).not.toHaveBeenCalled()
@@ -726,7 +730,7 @@ describe("useShellProfileController", () => {
     const error = { message: "Sign out failed", status: 503 }
     mocks.signOut.mockResolvedValue({ error })
     const hook = await renderController()
-    await act(async () => hook.current.userSettingsProps.onLogout())
+    await act(async () => hook.current.userSettingsProps.onLogout!())
     expect(mocks.toastApiError).toHaveBeenCalledWith(expect.objectContaining({ message: error.message }), "Failed to log out", expect.any(Function))
     expect(mocks.communityReset).not.toHaveBeenCalled()
     expect(hook.queryClient.clear).not.toHaveBeenCalled()
@@ -751,7 +755,7 @@ describe("useShellProfileController", () => {
     vi.mocked(hook.queryClient.clear).mockImplementation(() => { order.push("query"); hook.originalClear() })
     mocks.clearCache.mockImplementation(async () => { order.push("cache") })
 
-    await act(async () => hook.current.userSettingsProps.onAccountDeleted())
+    await act(async () => hook.current.userSettingsProps.onAccountDeleted!())
 
     expect(order).toEqual(["cancel", "coordinator", "reconcile", "query"])
     expect(hook.registry.runtime.ui.get().currentChannelId).toBeNull()
@@ -777,7 +781,7 @@ describe("useShellProfileController", () => {
     })
     mocks.uploadAvatar.mockImplementation(() => { order.push("upload") })
     const hook = await renderController()
-    await act(async () => hook.current.userSettingsProps.onUploadAvatar())
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
     input!.files = [new File(["image"], "avatar.png", { type: "image/png" })]
     await act(async () => input!.onchange?.())
     expect(hook.current.pendingAvatarCrop?.imageSrc).toBe("blob:avatar")
@@ -812,7 +816,7 @@ describe("useShellProfileController", () => {
     const options = { activeServerId: "s1" }
     const hook = await renderController(options)
     const select = async () => {
-      await act(async () => hook.current.userSettingsProps.onUploadAvatar())
+      await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
       input.files = [new File(["image"], "avatar.png", { type: "image/png" })]
       await act(async () => input.onchange?.())
     }
@@ -844,7 +848,7 @@ describe("useShellProfileController", () => {
     vi.stubGlobal("URL", { createObjectURL: () => `blob:avatar-${++id}`, revokeObjectURL: revoke })
     const hook = await renderController()
     const select = async () => {
-      await act(async () => hook.current.userSettingsProps.onUploadAvatar())
+      await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
       input.files = [new File(["image"], "avatar.png", { type: "image/png" })]
       await act(async () => input.onchange?.())
     }
@@ -872,7 +876,7 @@ describe("useShellProfileController", () => {
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() })
     const hook = await renderController()
 
-    await act(async () => hook.current.userSettingsProps.onUploadAvatar())
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
     input!.files = [new File(["invalid"], "invalid.txt", { type: "text/plain" })]
     await act(async () => input!.onchange?.())
     expect(mocks.toast).toHaveBeenLastCalledWith("Image must be PNG, JPEG, or WebP")
@@ -895,7 +899,7 @@ describe("useShellProfileController", () => {
     })
     const hook = await renderController()
 
-    await act(async () => hook.current.userSettingsProps.onUploadAvatar())
+    await act(async () => hook.current.userSettingsProps.onUploadAvatar!())
     input!.files = [new File(["image"], "avatar.png", { type: "image/png" })]
     await act(async () => input!.onchange?.())
     await act(async () => hook.current.pendingAvatarCrop?.onCancel())

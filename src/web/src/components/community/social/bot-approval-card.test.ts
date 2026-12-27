@@ -69,7 +69,13 @@ describe("BotApprovalCard states", () => {
   })
 
   it("pending + waitingOn=other-owner → chip with the other owner's name", () => {
-    const carol = { id: "u_carol", name: "Carol", discriminator: "0003", image: null }
+    const carol = {
+      id: "u_carol",
+      name: "Carol",
+      discriminator: "0003",
+      avatarVersion: 0,
+      image: null,
+    }
     const html = render(base({ status: "pending", waitingOn: "other-owner", waitingOnProfile: carol }))
     expect(html).toContain("You approved — waiting for Carol to accept")
   })

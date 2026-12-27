@@ -15,6 +15,14 @@ import { RemoteMarkdownImage } from "@/components/remote-image/remote-markdown-i
 // without a jsdom/testing-library render pass (this repo runs vitest under
 // node, see the other describe blocks in this file).
 type MentionElement = { props: { onClick?: (e: unknown) => void; canonicalText?: string } }
+type MentionRenderer = (props: Record<string, unknown> & { children?: React.ReactNode }) => MentionElement
+
+function renderMention(
+  component: (typeof MD_COMPONENTS)[string],
+  props: Record<string, unknown> & { children?: React.ReactNode },
+): MentionElement {
+  return (component as unknown as MentionRenderer)(props)
+}
 
 describe("mentionNameFromText", () => {
   it("strips the leading @", () => {
@@ -45,7 +53,7 @@ describe("buildMdComponents — mention pill onClick wiring", () => {
   it("wires onClick to call onOpenProfile with the name (no @, no #dddd) and no discriminator when the tag wasn't stashed", () => {
     const onOpenProfile = vi.fn()
     const components = buildMdComponents(onOpenProfile)
-    const el = components.mention({ children: "@Gus#0042" }) as unknown as MentionElement
+    const el = renderMention(components.mention, { children: "@Gus#0042" })
     const fakeEvent = {} as never
     el.props.onClick?.(fakeEvent)
     expect(onOpenProfile).toHaveBeenCalledWith("Gus", fakeEvent, undefined)
@@ -54,7 +62,7 @@ describe("buildMdComponents — mention pill onClick wiring", () => {
   it("forwards the stashed data-tag discriminator so same-named members can be disambiguated", () => {
     const onOpenProfile = vi.fn()
     const components = buildMdComponents(onOpenProfile)
-    const el = components.mention({ children: "@Gus", "data-tag": "0042" }) as unknown as MentionElement
+    const el = renderMention(components.mention, { children: "@Gus", "data-tag": "0042" })
     const fakeEvent = {} as never
     el.props.onClick?.(fakeEvent)
     expect(onOpenProfile).toHaveBeenCalledWith("Gus", fakeEvent, "0042")
@@ -64,20 +72,20 @@ describe("buildMdComponents — mention pill onClick wiring", () => {
   it("does not wire onClick for @everyone", () => {
     const onOpenProfile = vi.fn()
     const components = buildMdComponents(onOpenProfile)
-    const el = components.mention({ children: "@everyone", "data-everyone": "1" }) as unknown as MentionElement
+    const el = renderMention(components.mention, { children: "@everyone", "data-everyone": "1" })
     expect(el.props.onClick).toBeUndefined()
     expect(el.props.canonicalText).toBe("@everyone")
   })
 
   it("has no onClick when no onOpenProfile callback is given", () => {
     const components = buildMdComponents(undefined)
-    const el = components.mention({ children: "@Gus" }) as unknown as MentionElement
+    const el = renderMention(components.mention, { children: "@Gus" })
     expect(el.props.onClick).toBeUndefined()
     expect(el.props.canonicalText).toBe("@Gus")
   })
 
   it("MD_COMPONENTS.mention (the static, no-callback default) has no onClick", () => {
-    const el = MD_COMPONENTS.mention({ children: "@Gus", "data-tag": "0042" }) as unknown as MentionElement
+    const el = renderMention(MD_COMPONENTS.mention, { children: "@Gus", "data-tag": "0042" })
     expect(el.props.onClick).toBeUndefined()
     expect(el.props.canonicalText).toBe("@Gus#0042")
   })
