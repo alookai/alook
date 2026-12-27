@@ -123,7 +123,8 @@ function ScheduleOverflowRail({
             } as CSSProperties}
             className={cn(
               styles.overflowRail,
-              "pointer-events-auto absolute flex cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-md border px-1 text-center focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "pointer-events-auto absolute flex cursor-pointer flex-col items-center justify-center gap-1",
+              "overflow-hidden rounded-md border px-1 text-center focus-visible:outline-none",
               hasSelectedHidden && "ring-2 ring-ring ring-offset-1 ring-offset-background",
             )}
           />
@@ -865,7 +866,8 @@ export function ScheduleWeekView({
                             } as CSSProperties}
                             className={cn(
                               styles.eventBlock,
-                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md border text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md",
+                              "border text-left focus-visible:outline-none",
                               singleLine
                                 ? "flex-row items-center gap-1 px-1.5 py-0.5"
                                 : isNarrow

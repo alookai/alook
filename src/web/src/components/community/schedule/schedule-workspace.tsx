@@ -302,7 +302,7 @@ export function ScheduleWorkspace({
       aria-labelledby="schedule-heading"
       data-testid={tid.schedulePage}
       data-schedule-refreshing={refreshing ? "true" : "false"}
-      className="@container flex min-h-0 flex-1 flex-col bg-background"
+      className="flex min-h-0 flex-1 flex-col bg-background"
     >
       <h1 id="schedule-heading" className="sr-only">
         Schedule
