@@ -478,14 +478,32 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(onOpenSidechat).toHaveBeenCalledWith("ch-live-1")
   })
 
-  it("prefetches minimal DM threads on hover/focus/touch and reuses the 30s warm cache on expand without extra fetches", async () => {
-    const dm = makeDm({ hasSidechats: true })
+  it("prefetches minimal DM threads on hover, focus, and touch without retries and reuses the 30s cache", async () => {
+    const dmHover = makeDm({ hasSidechats: true })
+    const dmFocus = makeDm({ id: "dm-focus", userId: "bot-focus", name: "Focus Bot", hasSidechats: true })
+    const dmTouch = makeDm({ id: "dm-touch", userId: "bot-touch", name: "Touch Bot", hasSidechats: true })
     const humanDm = makeDm({ id: "dm-human", userId: "u-human", peerKind: "human", name: "Alice" })
-    apiFetchMock.mockResolvedValue(makeThreadsRead("dm-alli", [{ id: "ch-warm-1", name: "Warm topic" }]))
+    apiFetchMock.mockImplementation((url: unknown) => {
+      const path = String(url)
+      if (path.includes("/dm-touch/")) return Promise.reject(new Error("transient network error"))
+      if (path.includes("/dm-focus/")) return Promise.resolve(makeThreadsRead("dm-focus", [{ id: "ch-focus-1", name: "Focus topic" }]))
+      return Promise.resolve(makeThreadsRead("dm-alli", [{ id: "ch-warm-1", name: "Warm topic" }]))
+    })
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
-    renderCommunity(<DmSidebar dms={[dm, humanDm]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    renderCommunity(
+      <DmSidebar
+        dms={[dmHover, dmFocus, dmTouch, humanDm]}
+        activeDm={null}
+        onPickDm={vi.fn()}
+        onShowFriends={vi.fn()}
+      />,
+    )
     await act(async () => {
-      await seedProfiles(registry, [{ id: "u-human", name: "Alice", kind: "human" }])
+      await seedProfiles(registry, [
+        { id: "bot-focus", name: "Focus Bot", kind: "bot", ownerUserId: "viewer" },
+        { id: "bot-touch", name: "Touch Bot", kind: "bot", ownerUserId: "viewer" },
+        { id: "u-human", name: "Alice", kind: "human" },
+      ])
     })
 
     // Non-expandable human DM row never prefetches threads.
@@ -494,34 +512,63 @@ describe("DM sidebar pure-reuse sidechats", () => {
 
     // Hovering owned bot DM row prefetches minimal threads (no Forum include params).
     fireEvent.pointerEnter(screen.getByTestId(tid.dmRow("dm-alli")))
-    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
-    expect(apiFetchMock).toHaveBeenCalledWith(
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/community/channels/dm-alli/threads?archived=false",
       expect.objectContaining({ authenticationAccount: "viewer" }),
-    )
+    ))
     await waitFor(() => expect(registry.collections.channels.get("ch-warm-1")?.name).toBe("Warm topic"))
 
-    // Expanding immediately renders the prefetched row with zero additional network requests.
+    // Expanding immediately renders the prefetched row with zero additional network requests
+    // and suppresses further hover prefetches while already expanded.
     fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
     expect(screen.getByTestId(tid.dmBotTasksRow("ch-warm-1"))).toHaveTextContent("Warm topic")
-    expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.pointerEnter(screen.getByTestId(tid.dmRow("dm-alli")))
+    expect(apiFetchMock.mock.calls.filter(([url]) => String(url).includes("/dm-alli/"))).toHaveLength(1)
+
+    // Focus warms a second bot DM row.
+    fireEvent.focus(screen.getByTestId(tid.dmRow("dm-focus")))
+    await waitFor(() => expect(registry.collections.channels.get("ch-focus-1")?.name).toBe("Focus topic"))
+
+    // Touch warms a third row; rejected prefetch does not retry (retry: false).
+    fireEvent.touchStart(screen.getByTestId(tid.dmRow("dm-touch")))
+    await waitFor(() => expect(
+      apiFetchMock.mock.calls.filter(([url]) => String(url).includes("/dm-touch/")),
+    ).toHaveLength(1))
+    await act(async () => { await Promise.resolve() })
+    expect(apiFetchMock.mock.calls.filter(([url]) => String(url).includes("/dm-touch/"))).toHaveLength(1)
+
+    // Cache entry past 30s staleTime triggers a fresh fetch on expand.
+    registry.queryClient.setQueryData(
+      communityKeys.threads("dm-focus"),
+      registry.queryClient.getQueryData(communityKeys.threads("dm-focus")),
+      { updatedAt: Date.now() - 31_000 },
+    )
+    fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-focus")))
+    await waitFor(() => expect(
+      apiFetchMock.mock.calls.filter(([url]) => String(url).includes("/dm-focus/")),
+    ).toHaveLength(2))
   })
 
-  it("shows cold-expand loading skeleton while fetching, clears stale hasSidechats on empty response, and resets expanded state", async () => {
+  it("shows accessible cold-expand skeleton, clears stale hasSidechats on empty response, and resets expand", async () => {
     let resolveThreads!: (value: ReturnType<typeof makeThreadsRead>) => void
     apiFetchMock.mockImplementation(() => new Promise((res) => { resolveThreads = res }))
     const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
     const client = registry.queryClient
     client.setQueryData(communityKeys.dms(), { ids: ["dm-alli"], hasSidechatsIds: ["dm-alli"] })
-    const view = renderCommunity(
-      <DmSidebar dms={[makeDm({ hasSidechats: true })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />,
+    const renderSidebar = (hasSidechats: boolean) => (
+      <DmSidebar dms={[makeDm({ hasSidechats })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />
     )
+    const view = renderCommunity(renderSidebar(true))
     await act(async () => { await seedProfiles(registry) })
 
-    // Cold click with empty cache shows accessible 2-row skeleton inside recessed folder.
+    // Cold click with empty cache shows valid ARIA status sibling + aria-hidden skeleton rows inside <ul>.
     fireEvent.click(screen.getByTestId(tid.dmBotTasksToggle("bot-alli")))
-    await waitFor(() => expect(screen.getByRole("status", { name: "Loading chats" })).toBeInTheDocument())
-    expect(screen.getByTestId(tid.dmBotTasksFolder("bot-alli")).querySelector('[aria-busy="true"]')).not.toBeNull()
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Loading chats"))
+    const folder = screen.getByTestId(tid.dmBotTasksFolder("bot-alli"))
+    const list = folder.querySelector("ul")!
+    expect(list).toHaveAttribute("aria-busy", "true")
+    expect(list.querySelector('[role="status"]')).toBeNull()
+    expect(list.querySelectorAll('li[aria-hidden="true"]')).toHaveLength(2)
     expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/community/channels/dm-alli/threads?archived=false",
       expect.objectContaining({ authenticationAccount: "viewer" }),
@@ -529,15 +576,15 @@ describe("DM sidebar pure-reuse sidechats", () => {
 
     // Authoritative empty threads response clears hasSidechatsIds and hides skeleton cleanly.
     await act(async () => { resolveThreads(makeThreadsRead("dm-alli", [])) })
-    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading chats" })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
     expect(client.getQueryData(communityKeys.dms())).toEqual({ ids: ["dm-alli"] })
 
     // Parent drops hasSidechats -> toggle disappears and internal expanded state resets to collapsed.
-    view.rerender(<DmSidebar dms={[makeDm({ hasSidechats: false })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    view.rerender(renderSidebar(false))
     expect(screen.queryByTestId(tid.dmBotTasksToggle("bot-alli"))).toBeNull()
 
     // When a new chat arrives later, row stays collapsed rather than unexpectedly popping open.
-    view.rerender(<DmSidebar dms={[makeDm({ hasSidechats: true })]} activeDm={null} onPickDm={vi.fn()} onShowFriends={vi.fn()} />)
+    view.rerender(renderSidebar(true))
     expect(screen.getByTestId(tid.dmBotTasksToggle("bot-alli"))).toHaveAttribute("aria-expanded", "false")
     expect(screen.queryByTestId(tid.dmBotTasksFolder("bot-alli"))).toBeNull()
   })

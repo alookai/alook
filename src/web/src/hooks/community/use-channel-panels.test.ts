@@ -79,7 +79,7 @@ describe("useThreads / threadsQueryFn", () => {
   it("omits unused forum include params when threadsQueryFn runs in minimal mode", async () => {
     apiFetchMock.mockResolvedValueOnce(page("dm_1", "text", "t_dm_1", "m_dm_1", "Sidechat"))
     const { threadsQueryFn } = await import("./use-channel-panels")
-    const data = await threadsQueryFn("dm_1", qc, { minimal: true })()
+    const data = await threadsQueryFn("dm_1", qc, true)()
     expect(apiFetchMock).toHaveBeenCalledWith(
       "/api/community/channels/dm_1/threads?archived=false",
       expect.objectContaining({ authenticationAccount: "viewer", signal: undefined }),

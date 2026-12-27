@@ -96,7 +96,7 @@ function DmBotSidechatFolderWithActions({
   onPickDm: (id: string) => void
   onDeleteDialogOpenChange: (open: boolean) => void
 }) {
-  const { isFetching } = useChannelThreadsSync(dmChannelId, expanded, { minimal: true })
+  const { isFetching } = useChannelThreadsSync(dmChannelId, expanded)
   const deleteChannel = useDeleteChannel()
   const routeFrame = useContext(CommunityRouteContext)
   const detectedBreakpoint = useBreakpoint()
@@ -217,11 +217,15 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   if (!canExpandTasks && !deleteDialogOpen && tasksExpanded) setTasksExpanded(false)
   const isTasksExpanded = canExpandTasks && (tasksExpanded || (activeIsChildOfThisDm && collapsedForActiveId !== activeDm))
+  const canPrefetchSidechats = Boolean(
+    queryClient
+    && canExpandTasks
+    && !isTasksExpanded
+    && (dm.hasSidechats || botBadgeState.tasks.length > 0 || Boolean(unreadChildIds?.size)),
+  )
   const warmSidechats = useCallback(() => {
-    if (queryClient && canExpandTasks && (dm.hasSidechats || botBadgeState.tasks.length > 0)) {
-      prefetchDmSidechatThreads(queryClient, dm.id)
-    }
-  }, [botBadgeState.tasks.length, canExpandTasks, dm.hasSidechats, dm.id, queryClient])
+    if (canPrefetchSidechats) prefetchDmSidechatThreads(queryClient!, dm.id)
+  }, [canPrefetchSidechats, dm.id, queryClient])
   const collapsedChildUnread = isOwnedBot && !isTasksExpanded
     && Boolean(unreadChildIds && [...unreadChildIds].some((id) => id !== activeDm))
   const unread = selectUnreadPresentation({
@@ -233,9 +237,9 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const rowHeader = (
     <div
       className={cn(styles.row, "group/dm-row relative flex w-full items-center")}
-      onPointerEnter={warmSidechats}
-      onFocus={warmSidechats}
-      onTouchStart={warmSidechats}
+      onPointerEnter={canPrefetchSidechats ? warmSidechats : undefined}
+      onFocus={canPrefetchSidechats ? warmSidechats : undefined}
+      onTouchStart={canPrefetchSidechats ? warmSidechats : undefined}
     >
       <CommunityNavigationLink
         data-testid={tid.dmRow(dm.id)}

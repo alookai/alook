@@ -42,12 +42,12 @@ async function loadThreadResources(
   queryClient: QueryClient,
   channelId: string,
   proof: CommunityFreshQueryProof,
-  options?: { minimal?: boolean },
+  minimal = false,
 ) {
   const requestOptions = communityRequestOptions(queryClient, proof.token, proof.signal)
   const response = await webSdk.channels.listThreads<CommunityThreadsRead>(
     channelId,
-    options?.minimal
+    minimal
       ? { archived: false }
       : { include: "parentMessage,firstMessage,tags,participants", archived: false },
     requestOptions,
@@ -59,14 +59,14 @@ async function loadThreadResources(
 export const threadsQueryFn = (
   channelId: string,
   queryClient: QueryClient,
-  options?: { minimal?: boolean },
+  minimal = false,
 ) => async ({ signal }: { signal?: AbortSignal } = {}) => {
   const token = captureCommunityLiveSnapshotToken(queryClient, channelId), registry = getCommunityDbRegistry(queryClient)
   await registry?.ready
   assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
   await Promise.all([registry!.collections.channels.preload(), registry!.collections.messages.preload(), registry!.collections.channelMemberships.preload()])
   assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
-  const data = await loadThreadResources(queryClient, channelId, { token, signal }, options)
+  const data = await loadThreadResources(queryClient, channelId, { token, signal }, minimal)
   await publishCommunityForumFeed(queryClient, channelId, data, { token, signal })
   return { threads: data.threads.map((thread) => ({ id: thread.id, ...(thread.parentMessageId ? { openerMessageId: thread.parentMessageId } : {}) })), parentType: data.channel.type, serverId: data.channel.serverId ?? null, parentChannelId: channelId }
 }
@@ -95,7 +95,7 @@ export function materializeThreadsResponse(data: ThreadsResponse | undefined, me
 function dmSidechatThreadsQueryOptions(channelId: string, queryClient: QueryClient) {
   return {
     queryKey: communityKeys.threads(channelId),
-    queryFn: threadsQueryFn(channelId, queryClient, { minimal: true }),
+    queryFn: threadsQueryFn(channelId, queryClient, true),
     staleTime: DM_SIDECHAT_THREADS_STALE_TIME_MS,
   }
 }
@@ -103,20 +103,16 @@ function dmSidechatThreadsQueryOptions(channelId: string, queryClient: QueryClie
 export function prefetchDmSidechatThreads(queryClient: QueryClient, channelId: string): void {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry?.runtime.lifecycle.get().active || !registry.isOnlineAccount()) return
-  void queryClient.query(dmSidechatThreadsQueryOptions(channelId, queryClient)).catch(() => undefined)
+  void queryClient
+    .query({ ...dmSidechatThreadsQueryOptions(channelId, queryClient), retry: false })
+    .catch(() => undefined)
 }
 
-export function useChannelThreadsSync(
-  channelId: string,
-  enabled = true,
-  options?: { minimal?: boolean },
-): { isFetching: boolean } {
+export function useChannelThreadsSync(channelId: string, enabled = true): { isFetching: boolean } {
   const queryClient = useQueryClient()
   const online = useCommunityOnlineAccount()
   const query = useQuery({
-    ...(options?.minimal
-      ? dmSidechatThreadsQueryOptions(channelId, queryClient)
-      : { queryKey: communityKeys.threads(channelId), queryFn: threadsQueryFn(channelId, queryClient) }),
+    ...dmSidechatThreadsQueryOptions(channelId, queryClient),
     enabled: enabled && online,
     subscribed: enabled,
     refetchOnReconnect: shouldRefetchCommunityQueryOnReconnect,

@@ -172,30 +172,24 @@ export function DmSidebarBotTasksFolder({
           aria-label="Chats"
           className={cn(styles.folder, className)}
         >
+      {showLoading && <span role="status" className="sr-only">Loading chats</span>}
       <ul
         data-slot="dm-bot-tasks-list"
         aria-busy={showLoading || undefined}
         className={styles.list}
       >
         {showLoading ? (
-          <>
-            <li data-slot="dm-bot-tasks-loading-row" role="status" aria-label="Loading chats" className={cn(styles.row, styles.rowLoading)}>
-              <span aria-hidden="true" className={styles.indicator}>
-                <Skeleton className="size-1.5 rounded-full" />
-              </span>
-              <span className={styles.body}>
-                <Skeleton className="h-3 w-3/5 rounded" />
-              </span>
+          (["w-3/5", "w-2/5"] as const).map((width) => (
+            <li
+              key={width}
+              aria-hidden="true"
+              data-slot="dm-bot-tasks-loading-row"
+              className={cn(styles.row, styles.rowLoading)}
+            >
+              <span className={styles.indicator}><Skeleton className="size-1.5 rounded-full" /></span>
+              <span className={styles.body}><Skeleton className={cn("h-3 rounded", width)} /></span>
             </li>
-            <li aria-hidden="true" className={cn(styles.row, styles.rowLoading)}>
-              <span className={styles.indicator}>
-                <Skeleton className="size-1.5 rounded-full" />
-              </span>
-              <span className={styles.body}>
-                <Skeleton className="h-3 w-2/5 rounded" />
-              </span>
-            </li>
-          </>
+          ))
         ) : visibleTasks.map((task) => {
           const working = task.status === "working"
           const isActive = Boolean(activeSidechatId && task.id === activeSidechatId)

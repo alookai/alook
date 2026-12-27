@@ -178,8 +178,14 @@ export function ingestDms(
         registry,
         "channels",
         channels,
-        (row) => row.type === "dm" || row.type === "group_dm"
-          || (row.serverId === null && row.type === "thread" && row.parentChannelId !== null && dmsWithoutSidechats.has(row.parentChannelId)),
+        (row) => row.type === "dm"
+          || row.type === "group_dm"
+          || (
+            row.serverId === null
+            && row.type === "thread"
+            && row.parentChannelId !== null
+            && dmsWithoutSidechats.has(row.parentChannelId)
+          ),
       )
       replaceRows(
         registry,
@@ -647,14 +653,15 @@ export function publishCommunityForumFeed(queryClient: QueryClient, forumChannel
       }, registry.collections.channels.get(thread.id))
     })
     if (input.channel.type === "dm" && !input.page.hasMore) {
-      replaceRows(
-        registry, "channels", rows,
-        (row) => row.serverId === null && row.type === "thread" && row.parentChannelId === forumChannelId,
-      )
-      const hasRemainingChild = rows.length > 0 || [...registry.collections.channels.values()].some(
-        (row) => row.serverId === null && row.type === "thread" && row.parentChannelId === forumChannelId,
-      )
-      if (!hasRemainingChild) clearDmHasSidechatsFlag(queryClient, forumChannelId)
+      const isDmChild = (row: ChannelRow) =>
+        row.serverId === null && row.type === "thread" && row.parentChannelId === forumChannelId
+      replaceRows(registry, "channels", rows, isDmChild)
+      if (
+        rows.length === 0
+        && !collectionRows(registry, "channels").some((row) => isDmChild(row) && !row.archived)
+      ) {
+        clearDmHasSidechatsFlag(queryClient, forumChannelId)
+      }
     } else {
       upsertRows(registry, "channels", rows)
     }
