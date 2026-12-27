@@ -187,66 +187,6 @@ export function withUnprovenCommitment(
   return new ComputerError(err.code, err.message, err.hint, { ...err.details, committed: "unproven" });
 }
 
-interface NdjsonChunkBuffer {
-  chunks: Buffer[];
-  totalBytes: number;
-}
-
-function resetChunkBuffer(state: NdjsonChunkBuffer): void {
-  state.chunks.length = 0;
-  state.totalBytes = 0;
-}
-
-function drainNdjsonChunk(
-  state: NdjsonChunkBuffer,
-  chunk: Uint8Array,
-  maxBytes: number,
-): { values: unknown[]; error?: ComputerError } {
-  if (state.totalBytes + chunk.length > maxBytes) {
-    resetChunkBuffer(state);
-    return {
-      values: [],
-      error: new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`),
-    };
-  }
-  const chunkBuf = Buffer.isBuffer(chunk)
-    ? chunk
-    : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-  const values: unknown[] = [];
-  let offset = 0;
-  for (let nl = chunkBuf.indexOf(0x0a, offset); nl !== -1; nl = chunkBuf.indexOf(0x0a, offset)) {
-    let lineBuf: Buffer;
-    if (state.chunks.length > 0) {
-      if (nl > offset) state.chunks.push(chunkBuf.subarray(offset, nl));
-      lineBuf = Buffer.concat(state.chunks, state.totalBytes + (nl - offset));
-      resetChunkBuffer(state);
-    } else {
-      lineBuf = chunkBuf.subarray(offset, nl);
-    }
-    const line = lineBuf.toString("utf8").trim();
-    offset = nl + 1;
-    if (line.length > 0) {
-      try {
-        values.push(JSON.parse(line));
-      } catch (err) {
-        return {
-          values,
-          error: new ComputerError(
-            "helper_unavailable",
-            `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
-          ),
-        };
-      }
-    }
-  }
-  if (offset < chunkBuf.length) {
-    const tail = Buffer.from(chunkBuf.subarray(offset));
-    state.chunks.push(tail);
-    state.totalBytes += tail.length;
-  }
-  return { values };
-}
-
 export function isTrustedNoSymlinkPath(
   baseDir: string,
   segments: readonly string[],
@@ -280,7 +220,8 @@ export function isTrustedNoSymlinkPath(
 export abstract class NdjsonSerializedHostBase {
   protected active: ActiveNdjsonRequest | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
-  private readonly ndjsonBuffer: NdjsonChunkBuffer = { chunks: [], totalBytes: 0 };
+  private readonly ndjsonChunks: Buffer[] = [];
+  private ndjsonBytes = 0;
   protected queue: Promise<void> = Promise.resolve();
   protected pendingCount = 0;
   protected disposed = false;
@@ -364,22 +305,52 @@ export abstract class NdjsonSerializedHostBase {
   }
 
   protected resetNdjsonBuffer(): void {
-    resetChunkBuffer(this.ndjsonBuffer);
+    this.ndjsonChunks.length = 0;
+    this.ndjsonBytes = 0;
   }
 
   protected processNdjsonChunk(
     chunk: Uint8Array,
     onError: (error: ComputerError) => void,
   ): void {
-    const drained = drainNdjsonChunk(
-      this.ndjsonBuffer,
-      chunk,
-      this.baseOptions.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES,
-    );
-    for (const value of drained.values) {
-      if (this.active) this.settleActive("resolve", value);
+    const maxBytes = this.baseOptions.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
+    if (this.ndjsonBytes + chunk.length > maxBytes) {
+      this.resetNdjsonBuffer();
+      onError(new ComputerError("helper_unavailable", `Helper response exceeded ${maxBytes} byte limit.`));
+      return;
     }
-    if (drained.error) onError(drained.error);
+    const isBuf = Buffer.isBuffer(chunk);
+    const chunkBuf = isBuf ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    let offset = 0;
+    for (let nl = chunkBuf.indexOf(0x0a, offset); nl !== -1; nl = chunkBuf.indexOf(0x0a, offset)) {
+      let lineBuf: Buffer;
+      if (this.ndjsonChunks.length > 0) {
+        if (nl > offset) this.ndjsonChunks.push(chunkBuf.subarray(offset, nl));
+        lineBuf = Buffer.concat(this.ndjsonChunks, this.ndjsonBytes + (nl - offset));
+        this.resetNdjsonBuffer();
+      } else {
+        lineBuf = chunkBuf.subarray(offset, nl);
+      }
+      const line = lineBuf.toString("utf8").trim();
+      offset = nl + 1;
+      if (line.length === 0) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch (err) {
+        onError(new ComputerError(
+          "helper_unavailable",
+          `Helper emitted invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        ));
+        return;
+      }
+      if (this.active) this.settleActive("resolve", parsed);
+    }
+    if (offset < chunkBuf.length) {
+      const tail = isBuf && offset === 0 ? chunkBuf : Buffer.from(chunkBuf.subarray(offset));
+      this.ndjsonChunks.push(tail);
+      this.ndjsonBytes += tail.length;
+    }
   }
 
   protected settleActive(kind: "resolve" | "reject", value: unknown): void {

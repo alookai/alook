@@ -242,35 +242,31 @@ export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
     throw new ComputerError("helper_unavailable", `Timed out waiting for macOS helper socket at "${socketPath}".`);
   }
 
+  private failConnection(error: ComputerError): void {
+    const active = this.active;
+    this.cleanupConnection();
+    this.settleActive("reject", withUnprovenCommitment(error, active));
+  }
+
   private sendLine(sock: Socket, payload: string, timeoutMs: number, replayable: boolean): Promise<unknown> {
     return this.writeActiveRequest(
       sock,
       payload,
       timeoutMs,
       replayable,
-      () => {
-        const active = this.active;
-        this.cleanupConnection();
-        this.settleActive("reject", withUnprovenCommitment(new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`), active));
-      },
+      () => this.failConnection(new ComputerError("action_timeout", `Helper request timed out after ${timeoutMs}ms.`)),
       (message) => this.handleSocketDrop(sock, `Failed writing request to helper socket: ${message}`),
     );
   }
 
   private handleChunk(sock: Socket, chunk: Buffer): void {
     if (this.socket !== sock) return;
-    this.processNdjsonChunk(chunk, (error) => {
-      const active = this.active;
-      this.cleanupConnection();
-      this.settleActive("reject", withUnprovenCommitment(error, active));
-    });
+    this.processNdjsonChunk(chunk, (error) => this.failConnection(error));
   }
 
   private handleSocketDrop(sock: Socket, message: string): void {
     if (this.socket !== sock) return;
-    const active = this.active;
-    this.cleanupConnection();
-    this.settleActive("reject", withUnprovenCommitment(new ComputerError("helper_unavailable", message), active));
+    this.failConnection(new ComputerError("helper_unavailable", message));
   }
 
   private cleanupConnection(): void {

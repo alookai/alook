@@ -92,7 +92,6 @@ export async function handleUserBroadcastBatch(
 
   let deniedCount = 0
   const authorizedEntries: Array<{ event: CommunityWsEvent; body: string }> = []
-  const runtimeIndices: number[] = []
   const runtimeEvents: Array<Extract<CommunityWsEvent, { type: typeof WS_EVENTS.BOT_RUNTIME_UPDATE }>> = []
   for (let i = 0; i < normalized.length; i += 1) {
     if (!auth[i]) {
@@ -100,14 +99,11 @@ export async function handleUserBroadcastBatch(
       continue
     }
     const entry = normalized[i]!
-    if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
-      runtimeIndices.push(authorizedEntries.length)
-      runtimeEvents.push(entry.event)
-    }
+    if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) runtimeEvents.push(entry.event)
     authorizedEntries.push(entry)
   }
 
-  let skipRuntimeMask: Set<number> | null = null
+  let runtimeChanged: boolean[] | null = null
   if (runtimeEvents.length > 0) {
     const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, runtimeEvents)
     if (!updated.ok) {
@@ -120,19 +116,17 @@ export async function handleUserBroadcastBatch(
         error: updated.error,
         count: runtimeEvents.length,
       })
-      skipRuntimeMask = new Set(runtimeIndices)
+      runtimeChanged = runtimeEvents.map(() => false)
     } else {
-      for (let idx = 0; idx < updated.changed.length; idx += 1) {
-        if (!updated.changed[idx]) {
-          skipRuntimeMask ??= new Set()
-          skipRuntimeMask.add(runtimeIndices[idx]!)
-        }
-      }
+      runtimeChanged = updated.changed
     }
   }
 
-  const deliverable = skipRuntimeMask
-    ? authorizedEntries.filter((_, idx) => !skipRuntimeMask.has(idx))
+  let runtimeCursor = 0
+  const deliverable = runtimeChanged
+    ? authorizedEntries.filter(
+        (entry) => entry.event.type !== WS_EVENTS.BOT_RUNTIME_UPDATE || runtimeChanged[runtimeCursor++] === true,
+      )
     : authorizedEntries
   const sent = deliverable.length > 0
     ? deps.broadcastCommunityBatch(context, deliverable, targetUserId)

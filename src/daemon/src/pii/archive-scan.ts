@@ -220,28 +220,25 @@ function findEocdOffset(buf: Buffer): number {
     return maxOffset;
   }
   const minOffset = Math.max(0, maxOffset - 65535);
-  let hits: number[] | null = null;
+  let canonical = -1;
+  let fallback = -1;
   for (
     let pos = buf.indexOf(EOCD_SIG_BYTES, minOffset);
     pos !== -1 && pos <= maxOffset;
     pos = buf.indexOf(EOCD_SIG_BYTES, pos + 1)
   ) {
-    if (!hits) hits = [pos];
-    else hits.push(pos);
+    const end = pos + 22 + buf.readUInt16LE(pos + 20);
+    if (end === buf.length) {
+      canonical = pos;
+    } else if (
+      canonical === -1
+      && end < buf.length
+      && ((pos >= 20 && buf.readUInt32LE(pos - 20) === ZIP64_EOCD_LOCATOR_SIG) || isPlausibleZipEocdAt(buf, pos))
+    ) {
+      fallback = pos;
+    }
   }
-  if (!hits) return -1;
-  for (let idx = hits.length - 1; idx >= 0; idx -= 1) {
-    const i = hits[idx]!;
-    if (i + 22 + buf.readUInt16LE(i + 20) === buf.length) return i;
-  }
-  for (let idx = hits.length - 1; idx >= 0; idx -= 1) {
-    const i = hits[idx]!;
-    const commentLen = buf.readUInt16LE(i + 20);
-    if (i + 22 + commentLen > buf.length) continue;
-    if (i >= 20 && buf.readUInt32LE(i - 20) === ZIP64_EOCD_LOCATOR_SIG) return i;
-    if (isPlausibleZipEocdAt(buf, i)) return i;
-  }
-  return -1;
+  return canonical !== -1 ? canonical : fallback;
 }
 
 async function scanZipArchive(

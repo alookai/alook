@@ -139,19 +139,11 @@ function hasSecretAssignment(text: string): boolean {
       runEnd += 1;
     }
     SECRET_KEYWORD_G_RE.lastIndex = runEnd;
+    const field = text.slice(kwStart, runEnd);
+    if (IGNORED_FIELD_CI_RE.test(field) || IGNORED_FIELD_CS_RE.test(field)) continue;
     SECRET_ASSIGN_SUFFIX_RE.lastIndex = runEnd;
     const suffixMatch = SECRET_ASSIGN_SUFFIX_RE.exec(text);
     if (!suffixMatch) continue;
-    let runStart = kwStart;
-    while (runStart > 0 && isSecretFieldChar(text.charCodeAt(runStart - 1))) {
-      runStart -= 1;
-    }
-    let fieldStart = runStart;
-    while (text.charCodeAt(fieldStart) === 0x2e || text.charCodeAt(fieldStart) === 0x2d) {
-      fieldStart += 1;
-    }
-    const field = text.slice(fieldStart, runEnd);
-    if (IGNORED_FIELD_CI_RE.test(field) || IGNORED_FIELD_CS_RE.test(field)) continue;
     const value = suffixMatch[2]!;
     SECRET_KEYWORD_G_RE.lastIndex = runEnd + suffixMatch[0].length;
     if (

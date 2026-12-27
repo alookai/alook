@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { crc32, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { createPageZip } from "@alook/shared/page-zip";
-import { scanArchiveBytes } from "./archive-scan.js";
+import { detectArchiveKinds, scanArchiveBytes } from "./archive-scan.js";
 import { PiiError } from "./evaluator.js";
 import { PiiStore } from "./store.js";
 import { filterPiiAttachmentUploadRequest } from "./attachment-filter.js";
@@ -2152,5 +2152,63 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
       filterPiiAttachmentUploadRequest(rfc5987Req, botId, store),
       "PII_ARCHIVE_UNSCANNABLE",
     );
+  });
+
+  it("scans commented ZIP, trailing-garbage ZIP, ZIP64 locator fail-closed, and preserves TAR short-circuit parity", async () => {
+    const store = createStore();
+    const botId = "bot-eocd-tar";
+    const secretZip = Buffer.from(
+      createPageZip([{ path: "note.txt", data: new TextEncoder().encode("leak: alice@example.com") }], "pkg"),
+    );
+
+    // 1. Commented ZIP (exercises non-zero commentLen fallback in findEocdOffset)
+    const comment = Buffer.from("archive-comment-payload", "utf8");
+    const commentedZip = Buffer.concat([secretZip, comment]);
+    commentedZip.writeUInt16LE(comment.length, secretZip.length - 2);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("commented.zip", commentedZip), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // 2. Trailing garbage after EOCD (exercises plausible fallback EOCD scan)
+    const trailingZip = Buffer.concat([secretZip, Buffer.from("TRAILING_BYTES_AFTER_EOCD")]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("trailing.bin", trailingZip), botId, store),
+      "PII_BLOCKED",
+    );
+
+    // 3. ZIP64 EOCD locator before EOCD fails closed as unscannable (exercises ZIP64 locator branch)
+    const eocdOff = secretZip.length - 22;
+    const locator = Buffer.alloc(20);
+    locator.writeUInt32LE(0x07064b50, 0);
+    const zip64Buf = Buffer.concat([secretZip.subarray(0, eocdOff), locator, secretZip.subarray(eocdOff)]);
+    await expectPiiErrorCode(
+      filterPiiAttachmentUploadRequest(makeMultipartRequest("zip64.bin", zip64Buf), botId, store),
+      "PII_ARCHIVE_UNSCANNABLE",
+    );
+
+    // 4. detectArchiveKinds TAR short-circuit parity: plain text -> [], pure TAR -> ["tar"], ZIP+TAR polyglot -> both
+    expect(detectArchiveKinds(Buffer.from("plain text file without magic bytes", "utf8"), "notes.txt")).toEqual([]);
+    const pureTar = Buffer.alloc(1024);
+    pureTar.write("hello.txt", 0, "ascii");
+    pureTar.write("0000644\0", 100, "ascii");
+    pureTar.write("0000000\0", 124, "ascii");
+    pureTar.write("ustar\0", 257, "ascii");
+    pureTar.fill(0x20, 148, 156);
+    let tarSum = 0;
+    for (let i = 0; i < 512; i += 1) tarSum += pureTar[i]!;
+    pureTar.write(`${tarSum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    expect(detectArchiveKinds(pureTar, "plain.bin")).toEqual(["tar"]);
+
+    const zipTarPolyglot = Buffer.from(pureTar);
+    zipTarPolyglot[0] = 0x50;
+    zipTarPolyglot[1] = 0x4b;
+    zipTarPolyglot[2] = 0x03;
+    zipTarPolyglot[3] = 0x04;
+    zipTarPolyglot.fill(0x20, 148, 156);
+    let polySum = 0;
+    for (let i = 0; i < 512; i += 1) polySum += zipTarPolyglot[i]!;
+    zipTarPolyglot.write(`${polySum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    expect(detectArchiveKinds(zipTarPolyglot, "poly.bin")).toEqual(["zip", "tar"]);
   });
 });

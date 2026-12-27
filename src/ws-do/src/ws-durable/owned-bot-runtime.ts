@@ -283,34 +283,6 @@ async function applyMutation(
   }
 }
 
-function applyBotRuntimeEventInMemory(
-  byBotId: Map<string, OwnedBotRuntimeEntry>,
-  event: CommunityBotRuntimeUpdate,
-): boolean {
-  let changed = false
-  for (const botId of event.removedBotIds ?? []) {
-    if (byBotId.delete(botId)) changed = true
-  }
-  for (const entry of event.bots) {
-    const normalized = normalizeEntry(entry)
-    if (!areEntriesEqual(byBotId.get(normalized.botId), normalized)) {
-      setBoundedMapEntry(byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
-      changed = true
-    }
-  }
-  return changed
-}
-
-export async function applyOwnedBotRuntimeBroadcastUpdate(
-  context: WsDurableContext,
-  targetUserId: string,
-  event: CommunityBotRuntimeUpdate,
-): Promise<{ ok: true; changed: boolean } | { ok: false; status: number; error: string }> {
-  const result = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, [event])
-  if (!result.ok) return result
-  return { ok: true, changed: result.changed[0] === true }
-}
-
 export async function applyOwnedBotRuntimeBroadcastBatch(
   context: WsDurableContext,
   targetUserId: string,
@@ -324,7 +296,17 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
 
   let anyChanged = false
   const changed = events.map((event) => {
-    const eventChanged = applyBotRuntimeEventInMemory(runtimeState.byBotId, event)
+    let eventChanged = false
+    for (const botId of event.removedBotIds ?? []) {
+      if (runtimeState.byBotId.delete(botId)) eventChanged = true
+    }
+    for (const entry of event.bots) {
+      const normalized = normalizeEntry(entry)
+      if (!areEntriesEqual(runtimeState.byBotId.get(normalized.botId), normalized)) {
+        setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+        eventChanged = true
+      }
+    }
     if (eventChanged) anyChanged = true
     return eventChanged
   })

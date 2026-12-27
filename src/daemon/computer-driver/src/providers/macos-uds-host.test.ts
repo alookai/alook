@@ -57,8 +57,14 @@ if (process.platform !== "win32") {
       try {
         await expect(host.call({ op: "echo", v: 1 })).resolves.toEqual({ ok: true, v: 1 });
         await expect(host.call({ op: "hang" }, { replayable: false })).rejects.toMatchObject({ code: "action_timeout", details: { committed: "unproven" } });
-        await expect(host.call({ op: "badjson" })).rejects.toMatchObject({ code: "helper_unavailable" });
-        await expect(host.call({ op: "drop" }, { replayable: false })).rejects.toMatchObject({ code: "helper_unavailable" });
+        await expect(host.call({ op: "badjson" }, { replayable: false })).rejects.toMatchObject({
+          code: "helper_unavailable",
+          details: { committed: "unproven" },
+        });
+        await expect(host.call({ op: "drop" }, { replayable: false })).rejects.toMatchObject({
+          code: "helper_unavailable",
+          details: { committed: "unproven" },
+        });
         await expect(host.call({ op: "echo", v: 2 })).resolves.toEqual({ ok: true, v: 2 });
         expect(host.isRunning).toBe(true);
         await new Promise((r) => setTimeout(r, 220));

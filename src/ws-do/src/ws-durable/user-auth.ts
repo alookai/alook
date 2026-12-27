@@ -45,7 +45,7 @@ import {
 import { canDeliverCommunityContent, filterDeliverableCommunityContent } from "../community-content-access"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
 import {
-  applyOwnedBotRuntimeBroadcastUpdate,
+  applyOwnedBotRuntimeBroadcastBatch,
   handleOwnedBotRuntimeRequest,
   sendOwnedBotRuntimeSnapshot,
 } from "./owned-bot-runtime"
@@ -217,9 +217,9 @@ export async function handleUserFetch(
       return jsonResponse({ sent: 0 }, 200)
     }
     if (event.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
-      const updated = await applyOwnedBotRuntimeBroadcastUpdate(context, targetUserId, event.event)
+      const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, [event.event])
       if (!updated.ok) return jsonResponse({ error: updated.error }, updated.status)
-      if (!updated.changed) return jsonResponse({ sent: 0 }, 200)
+      if (!updated.changed[0]) return jsonResponse({ sent: 0 }, 200)
     }
     return Response.json({ sent: broadcastCommunityBatch(context, [event], targetUserId) })
   }
@@ -714,7 +714,12 @@ function broadcastCommunityBatch(
   for (const entry of entries) {
     const sockets = SDK_BLOCKED_WS_EVENTS.has(entry.event.type) ? nonSdkTargets : allTargets
     for (const ws of sockets) {
-      try { ws.send(entry.body); sent++ } catch { }
+      try {
+        ws.send(entry.body)
+        sent += 1
+      } catch {
+        // Ignore closed socket send failures while delivering to remaining sockets.
+      }
     }
   }
   return sent

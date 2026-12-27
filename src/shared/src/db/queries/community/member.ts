@@ -682,12 +682,7 @@ export async function findServerMembersByHandles(
   const batches = (await runChunkedBatchDynamic(db, statements)) as Array<
     Array<{ userId: string; userName: string; discriminator: string }>
   >;
-  const out: Array<{ userId: string; userName: string; discriminator: string }> = [];
-  for (const rows of batches) {
-    const row = rows[0];
-    if (row?.userName) out.push(row);
-  }
-  return out;
+  return batches.flatMap((rows) => (rows[0]?.userName ? [rows[0]] : []));
 }
 
 export interface ServerOwnedBotPreference {

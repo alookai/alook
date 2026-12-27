@@ -393,11 +393,18 @@ describe("Zero-downgrade sandbox security", () => {
       ["password=12345678:token=aB12345678", true],
       ['password=abcdefgh"secret=aB12345678', true],
       ["token_id=aB12345678", false],
+      ["token_id=12345678&api_key=realSecretKey99", true],
       ["plain text without auth scheme or assignment", false],
     ];
     for (const [sample, expected] of cases) {
       expect(await runner.evaluate([native], sample)).toBe(expected);
       expect(await runner.evaluate([qjs], sample)).toBe(expected);
     }
+    // Linear-time guard: repeated ignored metadata keys must not regress into O(N^2).
+    const ignoredBurst = "token_id=12345678&".repeat(6_000);
+    const t0 = performance.now();
+    expect(await runner.evaluate([native], ignoredBurst)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(await runner.evaluate([native], `${ignoredBurst}secret=realSecretKey99`)).toBe(true);
   });
 });
