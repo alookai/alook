@@ -1068,8 +1068,16 @@ describe("step-0-reuse gate", () => {
     const caughtLines: Array<[string, string, string]> = [
       [testTs, loopPacked, "single-line loop"],
       [prodTs, "  if (ok) { a(); b() }", "single-line block"],
+      [prodTs, "  if (ok) { a(); b() } else { c() }", "single-line block"],
       [prodTs, "  else if (ok) { a(); b() }", "single-line block"],
       [prodTs, "  else { a(); b() }", "single-line block"],
+      [prodTs, "  (function() { a(); b() })()", "single-line block"],
+      [prodTs, "  const fn = function() { a(); b() }", "single-line block"],
+      [prodTs, "  const f = () => { if (ok) { a(); b() } }", "single-line block"],
+      [prodTs, "  const f = () => { for (const x of xs) { a(x); b(x) } }", "single-line loop"],
+      [prodTs, "  try { a(); b() } catch { c() }", "single-line block"],
+      [prodTs, "  try { a() } catch { b(); c() }", "single-line block"],
+      [prodTs, "  do { a(); b() } while (ok)", "single-line block"],
       [prodTs, "  export async function run(x: number): Promise<void> { a(x); b() }", "single-line block"],
       [testTs, r1Callback, "semicolon-separated"],
       [testTs, r1TopLevel, "semicolon-separated"],
@@ -1232,6 +1240,11 @@ describe("step-0-reuse gate", () => {
       "  const s = `static prefix long enough to exceed forty characters cleanly ",
       "${fmt({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 })}`",
     ].join("")
+    const templateInterpScriptSingle = [
+      "  const x = `this is a static prefix that is well over forty characters long: ",
+      '${run("const a = 1; const b = 2; return a + b")}`',
+    ].join("")
+    const deepNestedTemplate = `  const s = ${"`${".repeat(10)}x${"}`".repeat(10)}`
     const unmatchedBraceBeforeBlock = [
       '  const ps = "note { unmatched; foreach ($p in $procs) { $a = 1; $b = 2; ',
       '$c = 3; $d = 4; Write-Output $p.Name } and trailing context"',
@@ -1278,6 +1291,8 @@ describe("step-0-reuse gate", () => {
       [prodTs, templateNestedIf, "single-line block"],
       [prodTs, templateNestedFor, "single-line loop"],
       [prodTs, templateLongPackedObj, ">120ch"],
+      [prodTs, templateInterpScriptSingle, "script statements"],
+      [prodTs, deepNestedTemplate, "deeply nested"],
       [prodTs, unmatchedBraceBeforeBlock, "script statements"],
       [prodTs, templateHugeExpr, "120 characters"],
       [prodTs, templateCallbackMulti, "callback block"],
@@ -1286,11 +1301,24 @@ describe("step-0-reuse gate", () => {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
     }
 
-    // ReDoS regression: nested bracket payload must finish in linear time (<< 50ms)
+    // ReDoS & O(N) scaling regression: adversarial 5KB payloads must finish in linear time (<< 50ms)
     const redosLine = `  const ps = "$A[${"[[]][".repeat(200)}; $B[${"[[]][".repeat(200)}"`
-    const redosStart = performance.now()
-    expect(findHorizontalCompressionIssue(prodTs, redosLine)).toBeNull()
-    expect(performance.now() - redosStart).toBeLessThan(50)
+    const cubicPerfLine = `  const s = "${"if (".repeat(833)}${"{".repeat(833)}${"}".repeat(833)}"`
+    const nestedSemiPerfLine = `  const s = "${"foo({ x; ".repeat(400)}${"})".repeat(400)}"`
+    const slashPerfLine = `  const s = ${"a / ".repeat(1200)}b`
+    for (const perfLine of [redosLine, cubicPerfLine, nestedSemiPerfLine]) {
+      const start = performance.now()
+      expect(findHorizontalCompressionIssue(prodTs, perfLine)).toBeNull()
+      expect(performance.now() - start).toBeLessThan(50)
+    }
+    const slashStart = performance.now()
+    expect(findHorizontalCompressionIssue(prodTs, slashPerfLine)).toContain("120 characters")
+    expect(performance.now() - slashStart).toBeLessThan(50)
+
+    const nonNestedCfProse = [
+      '  const msg = "If you run try { ok } then later { if (ready) { done } } ',
+      'it prints a summary of both code snippets cleanly"',
+    ].join("")
 
     const proseWithSemi = [
       '  "Cursor ACP authenticate timed out; verify sign-in via `cursor-agent login` ',
@@ -1375,6 +1403,7 @@ describe("step-0-reuse gate", () => {
     ].join("")
     const safeLines: Array<[string, string]> = [
       [prodTs, exact120],
+      [prodTs, nonNestedCfProse],
       [prodTs, longUrlSmallObj],
       [prodTs, proseWithSemi],
       [prodTs, proseWithMultipleSemi],
@@ -1421,6 +1450,7 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  do /foo;bar/.test(s)"],
       [prodTs, "  const ratio = total / count / scale"],
       [prodTs, "  const avg = (a + b) / (c + d) / 2"],
+      [prodTs, "  bar) / 2"],
       [prodTs, "  const q = fn(1) / fn(2) / 3"],
       [prodTs, "  const r = arr[0] / arr[1] / 2"],
       [prodTs, "  const inc = a++ / b / c"],
@@ -1483,6 +1513,14 @@ describe("step-0-reuse gate", () => {
       "  AND (${t.handoffCodeHash} IS NULL OR (length(${t.handoffCodeHash}) = 64 ",
       "AND ${t.handoffCodeHash} NOT GLOB '*[^0-9a-f]*'))`,",
     ].join("")
+    const closingWithSecondTpl = [
+      "`) + computeVeryLongIntermediateExpression(alphaValue, betaValue, gammaValue, deltaValue, ",
+      "epsilonValue, zetaValue) + `tail`",
+    ].join("")
+    const multilineInterpScript = [
+      "  prefix ${run(\"const a = 1; const b = 2; const c = 3; const d = 4; ",
+      'const e = 5; const f = 6; const g = 7; return a + b")}',
+    ].join("")
     const closingDiff = [
       fileDiff(
         "src/shared/src/db/schema.ts",
@@ -1494,9 +1532,21 @@ describe("step-0-reuse gate", () => {
         [" expect(parse(`body", `+${closingPackedCode}`],
         { hunk: "@@ -1,1 +1,2 @@" },
       ),
+      fileDiff(
+        "src/web/src/test/second-tpl.test.ts",
+        [" const out = (`body", `+${closingWithSecondTpl}`],
+        { hunk: "@@ -1,1 +1,2 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/interp-script.test.ts",
+        [" const out = `", `+${multilineInterpScript}`, " `"],
+        { hunk: "@@ -1,2 +1,3 @@" },
+      ),
     ].join("\n")
     expect(validateDiff(closingDiff).map((v) => [v.file, v.line, v.rule])).toEqual([
       ["src/web/src/test/sample.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/second-tpl.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/interp-script.test.ts", 2, "diff-horizontal-compression"],
     ])
 
     const longTemplateProse = [
