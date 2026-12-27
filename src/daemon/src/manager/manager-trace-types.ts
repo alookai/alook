@@ -277,9 +277,23 @@ export interface ManagerRuntimeOpts {
     byModel?: readonly TokenUsageModelDelta[];
     identity?: TokenUsageIdentity;
   }) => void;
-  activeAccountIdFor?: (backendId: BuiltinBackendId) => string | null;
-  onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation; accountId?: string | null }) => void;
-  onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
+  activeAccountIdFor?: (
+    backendId: BuiltinBackendId,
+    options?: { hasCustomEndpoint?: boolean },
+  ) => string | null;
+  onProviderQuota?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    quota: ProviderQuotaObservation;
+    accountId?: string | null;
+  }) => void;
+  onRuntimeError?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    accountId?: string | null;
+  }) => void;
   onBotAuditEvent?: (
     agentId: string,
     event:
@@ -380,7 +394,12 @@ export interface TimelineRecorder {
   recordAssistantMessage(agentId: string, owner: TimelineTurnOwner, text: string, truncated?: boolean): void;
   finalizeTurn(agentId: string, owner: TimelineTurnOwner): void;
   fenceSession(agentId: string): void;
-  setSession(agentId: string, sessionId: string, sessionInstanceId?: string): boolean;
+  setSession(
+    agentId: string,
+    sessionId: string,
+    sessionInstanceId?: string,
+    accountId?: string | null,
+  ): boolean;
   resumeSessionId(agentId: string, provider: string | null): string | null;
   resolveResumeSession?(agentId: string, provider: string | null): ResumeSessionResolution;
   recordSessionStall?(agentId: string, sessionId: string): boolean;

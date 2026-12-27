@@ -42,9 +42,13 @@ export function canSend(host: ManagerRuntimeHost, agentId: string): boolean {
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
   const agent = host.state.agents[agentId];
-  if (!session || !owner || owner.session !== session || owner.torndown || owner.superseded
+  if (
+    !session || !owner || owner.session !== session || owner.torndown || owner.superseded
     || agent?.status !== "running" || agent.resetting
-    || agent.execution.sessionInstanceId !== session.sessionInstanceId) return false;
+    || host.pendingRuntimeConfigUpdates.has(agentId)
+    || host.pendingAccountRollover.has(agentId)
+    || agent.execution.sessionInstanceId !== session.sessionInstanceId
+  ) return false;
   const driverState = session.snapshot().state;
   return driverState !== "stopping" && driverState !== "closed";
 }
@@ -117,9 +121,11 @@ export function settlePendingDelivery(
     outcome,
     ...(outcome === "skipped" || outcome === "rejected" ? { nowMs: host.now() } : {}),
   }, owner);
+  const hasPendingBoundaryUpdate = (id: string) =>
+    host.pendingRuntimeConfigUpdates.has(id) || host.pendingAccountRollover.has(id);
   if (
     (outcome === "skipped" || outcome === "rejected" || outcome === "failed")
-    && host.pendingRuntimeConfigUpdates.has(owner.agentId)
+    && hasPendingBoundaryUpdate(owner.agentId)
   ) {
     queueMicrotask(() => {
       if (
@@ -127,7 +133,7 @@ export function settlePendingDelivery(
         || owner.torndown
         || owner.superseded
         || owner.terminationSemantics === "owner_request"
-        || !host.pendingRuntimeConfigUpdates.has(owner.agentId)
+        || !hasPendingBoundaryUpdate(owner.agentId)
         || host.sessions.get(owner.agentId) !== owner.session
         || !host.canConvergeRuntimeConfigNow(host.state.agents[owner.agentId])
       ) {

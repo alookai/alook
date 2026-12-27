@@ -561,6 +561,7 @@ export interface PersistedCloneRecord {
   deletedAt?: number;
   externalSessionId?: string;
   backendId?: string;
+  accountId?: string | null;
   override?: PersistedCloneOverride;
   threads?: number[];
   ownerDmChannelId?: string;
@@ -601,6 +602,11 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
       const backendId = typeof rec.backendId === "string" && rec.backendId.trim().length > 0
         ? rec.backendId.trim()
         : undefined;
+      const accountId = rec.accountId === null
+        ? null
+        : typeof rec.accountId === "string" && rec.accountId.trim().length > 0
+          ? rec.accountId.trim()
+          : undefined;
       const trimStr = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
       const ownerDmChannelId = trimStr(rec.ownerDmChannelId);
       const ownerDmRef = trimStr(rec.ownerDmRef);
@@ -637,6 +643,7 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         ...(deletedAt !== undefined ? { deletedAt } : {}),
         ...(externalSessionId ? { externalSessionId } : {}),
         ...(backendId ? { backendId } : {}),
+        ...(externalSessionId && accountId !== undefined ? { accountId } : {}),
         ...(override ? { override } : {}),
         ...(threads !== undefined ? { threads } : {}),
         ...(ownerDmChannelId ? { ownerDmChannelId } : {}),

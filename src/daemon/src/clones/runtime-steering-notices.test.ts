@@ -905,4 +905,337 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await rt3.closeAll();
     }
   });
+
+  it("drops stale clone sessionIds across unloaded, soft-deleted, in-flight spawning, dirty-busy, and failedBeforeStart account rollovers", async () => {
+    const stateDir = makeTmpDir("alook-acct-clone-state-");
+    const mainDir = makeTmpDir("alook-acct-clone-main-");
+    const voucherDir = makeTmpDir("alook-acct-clone-vch-");
+    let activeAccount: string | null = "acc_a";
+    let holdOpen = false;
+    let releaseOpen!: () => void;
+    const openGate = new Promise<void>((r) => { releaseOpen = r; });
+
+    type MiniSession = CloneManagedSession & {
+      closed: boolean;
+      sent: string[];
+      emit(ev: CloneSessionEvent): void;
+    };
+    const makeRuntime = () => {
+      const seenOpens: Array<{ handle: string; resumeSessionId?: string }> = [];
+      const sessions = new Map<string, MiniSession[]>();
+      const rt = new LocalCloneRuntime({
+        stateDir,
+        broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir }),
+        activeAccountIdFor: () => activeAccount,
+        resolveMainAgent: () => ({
+          handle: "Elwira#8700", name: "Elwira", workingDirectory: mainDir,
+          runnerKey: "rk", online: true, capabilities: ["read"], backendId: "codex-cli",
+        }),
+        openSession: async ({ clone, resumeSessionId }) => {
+          seenOpens.push({ handle: clone.handle, resumeSessionId });
+          if (holdOpen) {
+            holdOpen = false;
+            await openGate;
+          }
+          const listeners = new Set<(ev: CloneSessionEvent) => void>();
+          const s: MiniSession = {
+            backendId: "codex-cli",
+            closed: false,
+            sent: [],
+            emit(ev) { for (const l of listeners) l(ev); },
+            onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
+            async send({ text }) { s.sent.push(text); },
+            async close() { s.closed = true; },
+          };
+          const list = sessions.get(clone.handle) ?? [];
+          list.push(s);
+          sessions.set(clone.handle, list);
+          return s;
+        },
+        deliverToMain: () => {},
+      });
+      return { rt, seenOpens, sessions };
+    };
+
+    // 1. Seed 2 clones under acc_a (one stays unloaded on disk; one is soft-deleted).
+    const r1 = makeRuntime();
+    let unloadedHandle = "";
+    let softDeletedHandle = "";
+    try {
+      const c1 = await r1.rt.createClone("bot-1", "Unloaded clone");
+      const c2 = await r1.rt.createClone("bot-1", "Soft-deleted clone");
+      unloadedHandle = c1.handle;
+      softDeletedHandle = c2.handle;
+      r1.sessions.get(c1.handle)![0]!.emit({ type: "session_started", externalSessionId: "ext-unloaded-a" });
+      r1.sessions.get(c2.handle)![0]!.emit({ type: "session_started", externalSessionId: "ext-deleted-a" });
+      await r1.rt.deleteClone("bot-1", c2.handle);
+    } finally {
+      await r1.rt.closeAll();
+    }
+
+    // 2. Restart runtime (0 loaded agents), switch acc_a -> acc_b WITHOUT calling rolloverIdleSessions.
+    activeAccount = "acc_b";
+    const r2 = makeRuntime();
+    try {
+      // Unloaded clone wakes under acc_b -> must drop ext-unloaded-a (resumeSessionId: undefined).
+      r2.rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${unloadedHandle} after switch` });
+      await vi.waitFor(() => expect(r2.seenOpens).toHaveLength(1));
+      expect(r2.seenOpens[0]).toEqual({ handle: unloadedHandle, resumeSessionId: undefined });
+      const uSess = r2.sessions.get(unloadedHandle)![0]!;
+      uSess.emit({ type: "session_started", externalSessionId: "ext-unloaded-b" });
+      uSess.emit({ type: "turn_started" });
+
+      // Soft-deleted clone recovered under acc_b -> wakes lazily and must drop ext-deleted-a.
+      await r2.rt.recoverClone("bot-1", softDeletedHandle);
+      r2.rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${softDeletedHandle} wake recovered` });
+      await vi.waitFor(() => expect(r2.seenOpens).toHaveLength(2));
+      expect(r2.seenOpens[1]).toEqual({ handle: softDeletedHandle, resumeSessionId: undefined });
+
+      // 3. Busy clone with queued work (entry.dirty) + pendingAccountRollover: finishes acc_b turn,
+      // hibernates without flushing queued message onto acc_b, then wakes fresh on acc_c!
+      r2.rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${unloadedHandle} queued for acc_c` });
+      activeAccount = "acc_c";
+      r2.rt.rolloverIdleSessions(["codex-cli"]);
+      uSess.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(uSess.closed).toBe(true));
+      await vi.waitFor(() => expect(r2.sessions.get(unloadedHandle)).toHaveLength(2));
+      expect(r2.seenOpens[2]).toEqual({ handle: unloadedHandle, resumeSessionId: undefined });
+      const uSess2 = r2.sessions.get(unloadedHandle)![1]!;
+      await vi.waitFor(() => expect(uSess2.sent.some((t) => t.includes("queued for acc_c"))).toBe(true));
+
+      // 4. Busy clone with failedBeforeStart + pendingAccountRollover -> rolls over to acc_d instead of retrying acc_c.
+      activeAccount = "acc_d";
+      r2.rt.rolloverIdleSessions(["codex-cli"]);
+      uSess2.emit({ type: "turn_failed", reason: "429 rate limited", code: "rate_limited" });
+      await vi.waitFor(() => expect(uSess2.closed).toBe(true));
+      await vi.waitFor(() => expect(r2.sessions.get(unloadedHandle)).toHaveLength(3));
+
+      // 5. In-flight openSession during account switch -> rolls over immediately on open without running on acc_d!
+      await r2.rt.hibernateAgentClones("bot-1");
+      holdOpen = true;
+      r2.rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${unloadedHandle} during spawn` });
+      await vi.waitFor(() => expect(r2.seenOpens).toHaveLength(5));
+      activeAccount = "acc_e";
+      releaseOpen();
+      await vi.waitFor(() => expect(r2.sessions.get(unloadedHandle)).toHaveLength(5));
+      expect(r2.sessions.get(unloadedHandle)![3]!.closed).toBe(true);
+      expect(r2.sessions.get(unloadedHandle)![3]!.sent).toEqual([]);
+
+      // 6. flushCloneEntry send() rejection under pendingAccountRollover (fatal: true) rolls over instead of deleting!
+      const uSess5 = r2.sessions.get(unloadedHandle)![4]!;
+      let rejectSend!: (err: Error) => void;
+      uSess5.send = () => new Promise<void>((_res, rej) => { rejectSend = rej; });
+      uSess5.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(r2.rt.store.getClone("bot-1", unloadedHandle)).not.toBeNull());
+      r2.rt.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${unloadedHandle} send reject` });
+      await vi.waitFor(() => expect(rejectSend).toBeTypeOf("function"));
+      activeAccount = "acc_f";
+      r2.rt.rolloverIdleSessions(["codex-cli"]);
+      rejectSend(Object.assign(new Error("429 fatal"), { fatal: true }));
+      await vi.waitFor(() => expect(uSess5.closed).toBe(true));
+      expect(r2.rt.store.getClone("bot-1", unloadedHandle)).not.toBeNull();
+      await vi.waitFor(() => expect(r2.sessions.get(unloadedHandle)).toHaveLength(6));
+    } finally {
+      await r2.rt.closeAll();
+    }
+
+    // 7. Claude custom-endpoint clone must NEVER enter infinite respawn loop or roll over when Claude pool switches!
+    const customStateDir = makeTmpDir("alook-custom-clone-state-");
+    const customVoucherDir = makeTmpDir("alook-custom-clone-vch-");
+    const customOpens: Array<{ resumeSessionId?: string }> = [];
+    const customSessions: MiniSession[] = [];
+    const customRt = new LocalCloneRuntime({
+      stateDir: customStateDir,
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: customVoucherDir }),
+      activeAccountIdFor: (_b, opts) => (opts?.hasCustomEndpoint ? null : "acc_managed_claude"),
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700", name: "Elwira", workingDirectory: mainDir,
+        runnerKey: "rk", online: true, capabilities: ["read"], backendId: "claude", hasCustomEndpoint: true,
+      }),
+      openSession: async ({ resumeSessionId }) => {
+        customOpens.push({ resumeSessionId });
+        const listeners = new Set<(ev: CloneSessionEvent) => void>();
+        const s: MiniSession = {
+          backendId: "claude",
+          accountId: null,
+          hasCustomEndpoint: true,
+          closed: false,
+          sent: [],
+          emit(ev) { for (const l of listeners) l(ev); },
+          onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
+          async send({ text }) { s.sent.push(text); },
+          async close() { s.closed = true; },
+        };
+        customSessions.push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+    try {
+      const cCustom = await customRt.createClone("bot-custom", "Custom Claude endpoint clone");
+      customSessions[0]!.emit({ type: "session_started", externalSessionId: "ext-custom-1" });
+      customRt.sendMessage("bot-custom", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} hello` });
+      await vi.waitFor(() => expect(customSessions[0]!.sent).toHaveLength(1));
+      customSessions[0]!.emit({ type: "turn_started" });
+      customSessions[0]!.emit({ type: "turn_completed" });
+      customRt.rolloverIdleSessions(["claude"]);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(customSessions).toHaveLength(1);
+      expect(customSessions[0]!.closed).toBe(false);
+      await customRt.hibernateAgentClones("bot-custom");
+      customRt.sendMessage("bot-custom", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} resume` });
+      await vi.waitFor(() => expect(customOpens).toHaveLength(2));
+      expect(customOpens[1]).toEqual({ resumeSessionId: "ext-custom-1" });
+    } finally {
+      await customRt.closeAll();
+    }
+
+    // 8. Reactive auto-switch on rate-limited clone (dirty retryTimer pending), in-flight steer racing
+    // turn_completed + rollover, and session_closed error forwarding to onRuntimeError.
+    const r3StateDir = makeTmpDir("alook-r3-clone-state-");
+    const r3VoucherDir = makeTmpDir("alook-r3-clone-vch-");
+    let r3Account: string | null = "acc_1";
+    const r3Errors: Array<{ code: string; accountId?: string | null }> = [];
+    const r3Sessions: Array<MiniSession & {
+      midTurnDelivery?: "steer" | "queue";
+      onSteer?: () => Promise<{ delivered: boolean }>;
+    }> = [];
+    const r3Rt = new LocalCloneRuntime({
+      stateDir: r3StateDir,
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: r3VoucherDir }),
+      activeAccountIdFor: () => r3Account,
+      sendRetryBaseMs: 5_000,
+      onRuntimeError: (info) => {
+        r3Errors.push({ code: info.code, accountId: info.accountId });
+        if (info.code === "devin.rate_limited" && r3Account === "acc_1") {
+          r3Account = "acc_2";
+          r3Rt.rolloverIdleSessions(["devin"]);
+        }
+      },
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700", name: "Elwira", workingDirectory: mainDir,
+        runnerKey: "rk", online: true, capabilities: ["read"], backendId: "devin",
+      }),
+      openSession: async () => {
+        const listeners = new Set<(ev: CloneSessionEvent) => void>();
+        const s: MiniSession & {
+          midTurnDelivery?: "steer" | "queue";
+          onSteer?: () => Promise<{ delivered: boolean }>;
+        } = {
+          backendId: "devin",
+          accountId: r3Account,
+          midTurnDelivery: "steer",
+          closed: false,
+          sent: [],
+          emit(ev) { for (const l of listeners) l(ev); },
+          onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
+          async send({ text, steer }) {
+            if (steer && s.onSteer) return s.onSteer();
+            s.sent.push(text);
+            return undefined;
+          },
+          async close() { s.closed = true; },
+        };
+        r3Sessions.push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+    try {
+      const c = await r3Rt.createClone("bot-r3", "Reactive clone");
+      // 8a. Pre-start 429 schedules retryTimer (dirty=true), then reactive rolloverIdleSessions fires before retry:
+      // must hibernate AND immediately re-wake on acc_2 to deliver the failed message.
+      r3Rt.sendMessage("bot-r3", { isMain: true }, { threadSeq: null, text: `@${c.handle} rate limited msg` });
+      await vi.waitFor(() => expect(r3Sessions[0]!.sent).toHaveLength(1));
+      r3Sessions[0]!.emit({ type: "turn_failed", code: "devin.rate_limited", reason: "429" });
+      await vi.waitFor(() => expect(r3Sessions[0]!.closed).toBe(true));
+      await vi.waitFor(() => expect(r3Sessions).toHaveLength(2));
+      await vi.waitFor(() => expect(r3Sessions[1]!.sent.some((t) => t.includes("rate limited msg"))).toBe(true));
+
+      // 8b. In-flight steer racing turn_completed + rolloverIdleSessions must NOT strand the steered message.
+      r3Sessions[1]!.emit({ type: "turn_started" });
+      let resolveSteer!: (res: { delivered: boolean }) => void;
+      r3Sessions[1]!.onSteer = () => new Promise((res) => { resolveSteer = res; });
+      r3Rt.sendMessage("bot-r3", { isMain: true }, { threadSeq: null, text: `@${c.handle} steered msg` });
+      await vi.waitFor(() => expect(resolveSteer).toBeTypeOf("function"));
+      r3Account = "acc_3";
+      r3Rt.rolloverIdleSessions(["devin"]);
+      r3Sessions[1]!.emit({ type: "turn_completed" });
+      expect(r3Sessions[1]!.closed).toBe(false);
+      resolveSteer({ delivered: false });
+      await vi.waitFor(() => expect(r3Sessions[1]!.closed).toBe(true));
+      await vi.waitFor(() => expect(r3Sessions).toHaveLength(3));
+      await vi.waitFor(() => expect(r3Sessions[2]!.sent.some((t) => t.includes("steered msg"))).toBe(true));
+
+      // 8c. Mid-turn turn_failed racing with steeringInFlight + pendingAccountRollover must NOT strand steered msg.
+      const c2 = await r3Rt.createClone("bot-r3", "Mid-turn fail steer clone");
+      const sMid = r3Sessions[r3Sessions.length - 1]!;
+      r3Rt.sendMessage("bot-r3", { isMain: true }, { threadSeq: null, text: `@${c2.handle} initial mid` });
+      await vi.waitFor(() => expect(sMid.sent).toHaveLength(1));
+      sMid.emit({ type: "turn_started" });
+      let resolveMidSteer!: (res: { delivered: boolean }) => void;
+      sMid.onSteer = () => new Promise((res) => { resolveMidSteer = res; });
+      r3Rt.sendMessage("bot-r3", { isMain: true }, { threadSeq: null, text: `@${c2.handle} steered during fail` });
+      await vi.waitFor(() => expect(resolveMidSteer).toBeTypeOf("function"));
+      r3Account = "acc_4";
+      r3Rt.rolloverIdleSessions(["devin"]);
+      sMid.emit({ type: "turn_failed", code: "mid_turn_err", reason: "transient" });
+      expect(sMid.closed).toBe(false);
+      resolveMidSteer({ delivered: true });
+      await vi.waitFor(() => expect(sMid.closed).toBe(true));
+      await vi.waitFor(() => expect(r3Sessions[r3Sessions.length - 1]!.sent.some(
+        (t) => t.includes("steered during fail"),
+      )).toBe(true));
+
+      // 8d. session_closed with error code forwards to onRuntimeError.
+      r3Sessions[r3Sessions.length - 1]!.emit({
+        type: "session_closed",
+        code: "session_rate_limited",
+        reason: "quota exceeded",
+      });
+      await vi.waitFor(() => expect(r3Errors.some((e) => e.code === "session_rate_limited")).toBe(true));
+    } finally {
+      await r3Rt.closeAll();
+    }
+
+    // 9. Omitted activeAccountIdFor with session.accountId="acc_a" must NOT loop, and throwing activeAccountIdFor
+    // must not leak opened sessions.
+    const omitStateDir = makeTmpDir("alook-omit-clone-state-");
+    const omitVchDir = makeTmpDir("alook-omit-clone-vch-");
+    const omitCloneSessions: MiniSession[] = [];
+    const omitRt = new LocalCloneRuntime({
+      stateDir: omitStateDir,
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: omitVchDir }),
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700", name: "Elwira", workingDirectory: mainDir,
+        runnerKey: "rk", online: true, capabilities: ["read"], backendId: "codex-cli",
+      }),
+      openSession: async () => {
+        const listeners = new Set<(ev: CloneSessionEvent) => void>();
+        const s: MiniSession = {
+          backendId: "codex-cli",
+          accountId: "acc_a",
+          closed: false,
+          sent: [],
+          emit(ev) { for (const l of listeners) l(ev); },
+          onEvent(l) { listeners.add(l); return () => listeners.delete(l); },
+          async send({ text }) { s.sent.push(text); },
+          async close() { s.closed = true; },
+        };
+        omitCloneSessions.push(s);
+        return s;
+      },
+      deliverToMain: () => {},
+    });
+    try {
+      const cOmit = await omitRt.createClone("bot-omit", "No activeAccountIdFor");
+      omitRt.sendMessage("bot-omit", { isMain: true }, { threadSeq: null, text: `@${cOmit.handle} hi` });
+      await vi.waitFor(() => expect(omitCloneSessions[0]!.sent).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(omitCloneSessions).toHaveLength(1);
+      expect(omitCloneSessions[0]!.closed).toBe(false);
+    } finally {
+      await omitRt.closeAll();
+    }
+  });
 });

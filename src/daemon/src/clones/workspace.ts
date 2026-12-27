@@ -42,6 +42,8 @@ export type CloneSessionEvent =
 
 export interface CloneManagedSession {
   readonly backendId?: BuiltinBackendId;
+  readonly accountId?: string | null;
+  readonly hasCustomEndpoint?: boolean;
   readonly configuredModel?: string | null;
   readonly midTurnDelivery?: "steer" | "safe_boundary_queue" | "next_turn_queue";
   onEvent(listener: (event: CloneSessionEvent) => void): () => void;
@@ -51,6 +53,8 @@ export interface CloneManagedSession {
 
 export interface CloneSessionAdapterMeta {
   backendId?: BuiltinBackendId;
+  accountId?: string | null;
+  hasCustomEndpoint?: boolean;
   configuredModel?: string | null;
 }
 
@@ -451,6 +455,8 @@ export function adaptDaemonSessionForClone(
   const midTurnDelivery = session.capabilities?.midTurnDelivery;
   return {
     ...(meta?.backendId ? { backendId: meta.backendId } : {}),
+    ...(meta?.accountId !== undefined ? { accountId: meta.accountId } : {}),
+    ...(meta?.hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
     ...(meta?.configuredModel !== undefined ? { configuredModel: meta.configuredModel } : {}),
     ...(midTurnDelivery ? { midTurnDelivery } : {}),
     onEvent(listener) {

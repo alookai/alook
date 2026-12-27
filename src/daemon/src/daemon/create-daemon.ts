@@ -176,9 +176,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
   const isPoolInstalled = (pool: AccountPool): boolean =>
     poolToBackends(pool).some((b) => getLiveRuntime(b)?.status === "healthy");
-  const activeAccountIdFor = (backendId: string): string | null => {
+  const activeAccountIdFor = (
+    backendId: string,
+    options?: { hasCustomEndpoint?: boolean },
+  ): string | null => {
     const pool = backendToAccountPool(backendId);
-    return pool ? accountStore.getActiveAccount(pool).accountId : null;
+    if (!pool || (pool === "claude" && options?.hasCustomEndpoint)) return null;
+    return accountStore.getState(pool).activeAccountId;
   };
   const resolveAccountEnv = createAccountEnvResolver(accountStore, { getAgyVersion });
   let telemetryRef: ReturnType<typeof createDaemonTelemetry> | null = null;
@@ -488,6 +492,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       ...event,
     }),
     activeAccountIdFor,
+    resolveAccountEnv,
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       router?.recordRuntimeSpawnFailure(runtimeId, reason);
     },

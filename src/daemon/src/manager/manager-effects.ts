@@ -6,6 +6,7 @@ import {
   type ManagerEvent,
 } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
+import { consumePendingAccountRollover } from "./manager-runtime-config.js";
 import {
   SESSION_STOP_GRACE_MS,
   normalizeTerminationCause,
@@ -423,6 +424,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       host.liveSessions.delete(effect.agentId);
       if (host.activeSpawnState.get(effect.agentId) === state) host.activeSpawnState.delete(effect.agentId);
       host.nonCleanEndMarker.delete(effect.agentId);
+      consumePendingAccountRollover(host, effect.agentId);
       host.opts.onAgentLocallyStopped?.({ agentId: effect.agentId, reason: "terminate_stalled" });
       host.dispatch({ type: "exit", agentId: effect.agentId, terminationSemantics: "force_exit", stripInboxUnread: true });
       break;

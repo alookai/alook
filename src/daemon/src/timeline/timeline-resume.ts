@@ -14,6 +14,8 @@ export interface ResumeControlState {
   attemptedSessionId: string | null;
   fencedSessionId: string | null;
   fullBarrier: "reset_session" | "nap" | null;
+  /** Account pool entry that owns the active persisted session (`null` = Default, `undefined` = legacy). */
+  sessionAccountId?: string | null;
   /** Stable completions committed atomically with their idle-reset barrier. */
   pendingIdleResetEvents: Array<{ eventId: string; occurredAt: string }>;
 }
@@ -75,6 +77,9 @@ export function readResumeControlState(timelineDir: string): ResumeControlReadRe
     const value = JSON.parse(raw) as Partial<ResumeControlState>;
     const validSessionId = (candidate: unknown): candidate is string | null =>
       candidate === null || (typeof candidate === "string" && candidate.length > 0 && candidate.length <= 512);
+    const validAccountId = (candidate: unknown): candidate is string | null | undefined =>
+      candidate === undefined || candidate === null
+      || (typeof candidate === "string" && candidate.length > 0 && candidate.length <= 128);
     const pendingIdleResetEvents = value.pendingIdleResetEvents === undefined
       ? []
       : value.pendingIdleResetEvents;
@@ -82,6 +87,7 @@ export function readResumeControlState(timelineDir: string): ResumeControlReadRe
       value.version !== 1
       || !validSessionId(value.attemptedSessionId)
       || !validSessionId(value.fencedSessionId)
+      || !validAccountId(value.sessionAccountId)
       || !validPendingIdleResetEvents(pendingIdleResetEvents)
       || (
         value.fullBarrier !== null
@@ -96,6 +102,7 @@ export function readResumeControlState(timelineDir: string): ResumeControlReadRe
         attemptedSessionId: value.attemptedSessionId,
         fencedSessionId: value.fencedSessionId,
         fullBarrier: value.fullBarrier,
+        ...(value.sessionAccountId !== undefined ? { sessionAccountId: value.sessionAccountId } : {}),
         pendingIdleResetEvents,
       },
     };
@@ -128,6 +135,7 @@ export function updateResumeControlState(
       attemptedSessionId: next.attemptedSessionId,
       fencedSessionId: next.fencedSessionId,
       fullBarrier: next.fullBarrier,
+      ...(next.sessionAccountId !== undefined ? { sessionAccountId: next.sessionAccountId } : {}),
       pendingIdleResetEvents: next.pendingIdleResetEvents,
     };
     const body = JSON.stringify(canonical) + "\n";
@@ -178,14 +186,21 @@ export type ResumeSessionResolution =
       sessionId: string;
       stalledSessionId: string | null;
       fencedSessionId: string | null;
+      sessionAccountId?: string | null;
     }
   | {
       kind: "barrier";
       type: SystemEntryType;
       forgottenSessionId: string | null;
       fencedSessionId: string | null;
+      sessionAccountId?: string | null;
     }
-  | { kind: "none"; stalledSessionId: string | null; fencedSessionId: string | null };
+  | {
+      kind: "none";
+      stalledSessionId: string | null;
+      fencedSessionId: string | null;
+      sessionAccountId?: string | null;
+    };
 
 export interface ResumableSessionScanner {
   /** Feed one entry in reverse chronological order. Returns true when resolution is final. */

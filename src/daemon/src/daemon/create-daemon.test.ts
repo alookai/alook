@@ -6738,3 +6738,81 @@ describe("memory token reminder integration", () => {
     }
   });
 });
+
+describe("account switch rollover integration", () => {
+  it("E2E: manual accounts:manage switch blocks stale cloud wake sessionId for sleeping bots via persisted sessionAccountId", async () => {
+    const { AccountStore } = await import("../accounts/account-store.js");
+    const { createTimelineRecorder } = await import("../timeline/recorder.js");
+    const root = makeTempWorkdir("daemon-acct-rollover-", "bot_acct_sleep");
+    const accountsDir = join(root, "accounts");
+    const seedStore = new AccountStore({ accountsDir });
+    seedStore.addOrUpdateAccount("codex", { id: "acc_b", label: "Backup" });
+    const seedTimeline = createTimelineRecorder({
+      timelineDirFor: (id) => join(root, id, ".context_timeline"),
+      providerFor: () => "codex-cli",
+    });
+    seedTimeline.setSession("bot_acct_sleep", "sess-old-acc-a", undefined, null);
+    seedTimeline.recordInboxPull("bot_acct_sleep", null, [{
+      seq: "#1",
+      channel: "/s#1/c",
+      sender: "@u#1",
+      content: { text: "before switch" },
+      time: "2026-12-27T00:00:00+00:00",
+    }]);
+
+    const sockets: FakeSocket[] = [];
+    const seenSpawns: Array<{ sessionId: string | undefined; pinnedAccountId: string | null | undefined }> = [];
+    stubDaemonFetch({
+      runnerKey: "runner_bot_acct_sleep",
+      bots: [{ id: "bot_acct_sleep", name: "SleepBot", discriminator: "6010", runtime: "codex-cli" }],
+      follows: {},
+    });
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_acct_rollover",
+      serverUrl: "http://server.invalid",
+      workingDirectoryBase: root,
+      daemonDir: root,
+      accountsDir,
+      runtimeReport: [{ id: "codex-cli" }],
+      driverFor: () => ({ ...persistentDirectDriver(), id: "codex-cli" }),
+      sessionFactory: ({ ctx }) => {
+        seenSpawns.push({ sessionId: ctx.config.sessionId, pinnedAccountId: ctx.pinnedAccountEnv?.accountId });
+        return daemonFakeSession({ establish: true }) as never;
+      },
+    });
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      await vi.waitFor(() => {
+        expect(ws.sent.some((raw) => JSON.parse(raw).type === "ready")).toBe(true);
+      });
+      await drainEventTasks();
+
+      ws.emit("message", JSON.stringify({
+        type: "accounts:manage",
+        requestId: "req-sw",
+        operation: {
+          type: "switch",
+          poolId: "codex",
+          accountId: "acc_b",
+          expectedRevision: seedStore.list("codex").revision,
+        },
+      }));
+      await vi.waitFor(() => {
+        expect(ws.sent.some((raw) => {
+          const f = JSON.parse(raw) as { type?: string; requestId?: string };
+          return f.type === "accounts_result" && f.requestId === "req-sw";
+        })).toBe(true);
+      });
+
+      ws.emit("message", makeEventFrame("bot_acct_sleep", "wake after switch", {
+        launchId: "launch_acct_b",
+        sessionId: "sess-old-acc-a",
+      }, "codex-cli"));
+      await vi.waitFor(() => expect(seenSpawns).toHaveLength(1));
+      expect(seenSpawns).toEqual([{ sessionId: undefined, pinnedAccountId: "acc_b" }]);
+    } finally {
+      await daemon.stop();
+    }
+  });
+});

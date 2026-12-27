@@ -12,6 +12,8 @@ import {
   type SessionFactory,
 } from "./manager-trace-types.js";
 import { createSessionLifecycleHandlers } from "./manager-session-teardown.js";
+import { isSessionAccountMismatch } from "./manager-runtime-config.js";
+import { hasCustomEndpointProvider, resolvePinnedLaunchAccount } from "../accounts/account-env.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import { buildCliSystemPrompt } from "../drivers/system-prompt.js";
 
@@ -25,6 +27,7 @@ export function spawnAgentSession(
   const [initial, ...pending] = messages;
   if (!initial) throw new Error(`AgentProcessManager: spawn for ${agentId} has no command`);
   const abortSyncSpawn = (err: unknown): never => {
+    host.liveBackendIds.delete(agentId);
     for (const msg of messages) {
       if (msg.includeWakeFooter) host.notifyUnreadDropped(agentId, msg.unreadLaunchId);
     }
@@ -78,7 +81,27 @@ export function spawnAgentSession(
     );
   const blockedByExactFence = candidateSessionId !== undefined
     && timelineResolution?.fencedSessionId === candidateSessionId;
-  const sessionId = blockedByBarrier || blockedByExactFence ? undefined : candidateSessionId;
+  const hasCustomEndpoint = hasCustomEndpointProvider(runtimeConfig);
+  let launchAccount: ReturnType<typeof resolvePinnedLaunchAccount>;
+  try {
+    launchAccount = resolvePinnedLaunchAccount({
+      backendId: driver.id,
+      hasCustomEndpoint,
+      resolveAccountEnv: base.resolveAccountEnv,
+      activeAccountIdFor: host.opts.activeAccountIdFor,
+    });
+  } catch (err) {
+    throw abortSyncSpawn(err);
+  }
+  const { accountId: launchAccountId, pinnedAccountEnv, pinnedAccountError } = launchAccount;
+  const blockedByAccountMismatch = isSessionAccountMismatch(
+    timelineResolution?.sessionAccountId,
+    launchAccountId,
+  );
+  if (blockedByAccountMismatch) host.resumeSessions.delete(agentId);
+  const sessionId = blockedByBarrier || blockedByExactFence || blockedByAccountMismatch
+    ? undefined
+    : candidateSessionId;
   const stalledSessionIdAtLaunch = timelineResolution !== undefined
     && (timelineResolution.kind === "session" || timelineResolution.kind === "none")
     && timelineResolution.stalledSessionId === sessionId
@@ -100,6 +123,8 @@ export function spawnAgentSession(
     ...base,
     prompt,
     standingPrompt,
+    ...(pinnedAccountEnv ? { pinnedAccountEnv } : {}),
+    ...(pinnedAccountError ? { pinnedAccountError } : {}),
     credentialProxy: base.credentialProxy ?? host.opts.credentialProxy,
     launchId: host.launchIds.get(agentId) ?? base.launchId,
     config,
@@ -116,7 +141,7 @@ export function spawnAgentSession(
     superseded: false,
     discardEvents: false,
     stalledSessionIdAtLaunch,
-    accountId: host.opts.activeAccountIdFor?.(driver.id) ?? null,
+    accountId: launchAccountId,
     spawnFailureReason: null,
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
@@ -203,7 +228,21 @@ export function spawnAgentSession(
       return;
     }
     host.sessions.set(agentId, session);
-    host.pendingAccountRollover.delete(agentId);
+    if (!pinnedAccountError && host.opts.activeAccountIdFor) {
+      let currentAccountId: string | null | undefined;
+      try {
+        currentAccountId = host.opts.activeAccountIdFor(driver.id, { hasCustomEndpoint });
+      } catch {
+        currentAccountId = undefined;
+      }
+      if (currentAccountId !== undefined) {
+        if (currentAccountId === state.accountId) {
+          host.pendingAccountRollover.delete(agentId);
+        } else {
+          host.pendingAccountRollover.add(agentId);
+        }
+      }
+    }
     host.appliedRuntimeConfigs.set(agentId, runtimeConfig);
     const latestRuntimeConfig = host.runtimeConfigs.get(agentId);
     if (
@@ -225,6 +264,15 @@ export function spawnAgentSession(
       turnSilence: session.snapshot().diagnostics?.turnSilence,
     }, state);
     previousOwner?.pendingDeliverySpans.clear();
+    if (!pinnedAccountError && host.pendingAccountRollover.delete(agentId)) {
+      if (first.includeWakeFooter) {
+        host.notifyUnreadDropped(agentId, first.unreadLaunchId, true);
+      } else if (!first.ephemeral) {
+        host.dispatch({ type: "queue_delivery", agentId, messages: [first] });
+      }
+      void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
+      return;
+    }
     const startAttachedSession = (
       launchMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> },
       deferOpenTurn = false,
@@ -312,17 +360,25 @@ export function spawnAgentSession(
           || host.sessions.get(agentId) !== session
           || host.shuttingDown
         );
+        const abortForAccountRollover = () => {
+          if (pinnedAccountError || !host.pendingAccountRollover.delete(agentId)) return false;
+          host.notifyUnreadDropped(agentId, first.unreadLaunchId, true);
+          void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
+          return true;
+        };
         if (isStaleOrClosed()) {
           host.notifyUnreadDropped(agentId, first.unreadLaunchId);
           void host.stopManagedSession(lifecycle);
           return;
         }
+        if (abortForAccountRollover()) return;
         const prepared = await host.runUnreadPreparation(agentId, first, { delivery: "prompt" });
         if (isStaleOrClosed()) {
           host.notifyUnreadDropped(agentId, first.unreadLaunchId);
           void host.stopManagedSession(lifecycle);
           return;
         }
+        if (abortForAccountRollover()) return;
         if (prepared.kind === "skip") {
           state.terminationSemantics = "idle_stop";
           state.suppressExitLog = true;

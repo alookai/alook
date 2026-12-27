@@ -9,6 +9,11 @@ import {
 } from "./account-store.js";
 
 export const MIN_AGY_ACCOUNT_VERSION = [1, 5, 16] as const;
+
+export function hasCustomEndpointProvider(runtimeConfig?: { provider?: unknown }): boolean {
+  const kind = (runtimeConfig?.provider as { kind?: string } | undefined)?.kind;
+  return kind === "custom" || kind === "custom_endpoint";
+}
 const SECRET_SETTING_KEY_RE = /(?:token|secret|api[_-]?key|auth|credential|password|cookie|session|gateway|modelProvider|selectedAuthType)/i;
 function isRegularFile(p: string): boolean {
   const st = lstatIfExists(p);
@@ -240,8 +245,11 @@ export function resolveAccountEnvPatch(
 ): AccountEnvPatch {
   const pool = backendToAccountPool(backend);
   if (!pool) return { pool: null, accountId: null, env: {}, stripKeys: [] };
+  if (pool === "claude" && options.hasCustomEndpoint) {
+    return { pool, accountId: null, env: {}, stripKeys: [] };
+  }
   const active = store.getActiveAccount(pool);
-  if (!active.accountId || !active.homeDir || (pool === "claude" && options.hasCustomEndpoint)) {
+  if (!active.accountId || !active.homeDir) {
     return { pool, accountId: null, env: {}, stripKeys: [] };
   }
   const hostHome = options.hostHomeDir ?? store.hostHomeDir;
@@ -265,3 +273,36 @@ export const createAccountEnvResolver = (
   options: { hostHomeDir?: string; platform?: NodeJS.Platform; getAgyVersion?: () => string | null } = {},
 ): ResolveAccountEnvFn => (backend, launchOpts) =>
   resolveAccountEnvPatch(store, backend, { ...options, hasCustomEndpoint: launchOpts?.hasCustomEndpoint });
+
+export interface PinnedLaunchAccount {
+  accountId: string | null;
+  pinnedAccountEnv?: AccountEnvPatch;
+  pinnedAccountError?: { code: string; message: string };
+}
+
+export function resolvePinnedLaunchAccount(params: {
+  backendId: BuiltinBackendId;
+  hasCustomEndpoint: boolean;
+  resolveAccountEnv?: ResolveAccountEnvFn;
+  activeAccountIdFor?: (
+    backendId: BuiltinBackendId,
+    options?: { hasCustomEndpoint?: boolean },
+  ) => string | null;
+}): PinnedLaunchAccount {
+  const opts = { hasCustomEndpoint: params.hasCustomEndpoint };
+  try {
+    if (params.resolveAccountEnv) {
+      const pinnedAccountEnv = params.resolveAccountEnv(params.backendId, opts);
+      return { accountId: pinnedAccountEnv.accountId, pinnedAccountEnv };
+    }
+    if (params.activeAccountIdFor) {
+      return { accountId: params.activeAccountIdFor(params.backendId, opts) };
+    }
+    return { accountId: null };
+  } catch (err) {
+    if (err instanceof AccountStoreError) {
+      return { accountId: null, pinnedAccountError: { code: err.code, message: err.message } };
+    }
+    throw err;
+  }
+}

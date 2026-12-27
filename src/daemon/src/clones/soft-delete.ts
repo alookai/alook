@@ -59,6 +59,7 @@ function toPersistedRecord(c: LocalCloneRecord, sideThreads: number[]): Persiste
     ...(c.deletedAt !== undefined ? { deletedAt: c.deletedAt } : {}),
     ...(c.externalSessionId ? { externalSessionId: c.externalSessionId } : {}),
     ...(c.backendId ? { backendId: c.backendId } : {}),
+    ...(c.externalSessionId && c.accountId !== undefined ? { accountId: c.accountId } : {}),
     ...(c.override ? { override: { ...c.override } } : {}),
     ...(sideThreads.length > 0 ? { threads: sideThreads } : {}),
     ...(c.ownerDmChannelId ? { ownerDmChannelId: c.ownerDmChannelId } : {}),
@@ -111,6 +112,7 @@ export function hydratePersistedClones(
       ...(p.deletedAt !== undefined ? { deletedAt: p.deletedAt } : {}),
       ...(p.externalSessionId ? { externalSessionId: p.externalSessionId } : {}),
       ...(p.backendId ? { backendId: p.backendId } : {}),
+      ...(p.externalSessionId && p.accountId !== undefined ? { accountId: p.accountId } : {}),
       ...(p.override ? { override: { ...p.override } } : {}),
       ...(p.ownerDmChannelId ? { ownerDmChannelId: p.ownerDmChannelId } : {}),
       ...(p.ownerDmRef ? { ownerDmRef: p.ownerDmRef } : {}),
@@ -245,6 +247,7 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
     lastSpokeAt: now, recoveredAt: now,
     ...(deleted.externalSessionId ? { externalSessionId: deleted.externalSessionId } : {}),
     ...(deleted.backendId ? { backendId: deleted.backendId } : {}),
+    ...(deleted.externalSessionId && deleted.accountId !== undefined ? { accountId: deleted.accountId } : {}),
     ...(deleted.override ? { override: { ...deleted.override } } : {}),
     ...(deleted.ownerDmChannelId ? { ownerDmChannelId: deleted.ownerDmChannelId } : {}),
     ...(deleted.ownerDmRef ? { ownerDmRef: deleted.ownerDmRef } : {}),
@@ -254,6 +257,37 @@ export function recoverCloneInState(state: AgentSoftDeleteState, cleanHandle: st
   state.cloneThreads.set(lower, new Set<number | null>([null, ...(savedThreads ?? [])]));
   state.cloneBornAtSeq.set(lower, state.nextSeq - 1);
   return copyCloneRecord(restored);
+}
+
+export function applyCloneExternalSession(
+  clone: LocalCloneRecord,
+  externalSessionId: string | null | undefined,
+  backendId?: string | null,
+  accountId?: string | null,
+): boolean {
+  const normalized = typeof externalSessionId === "string" && externalSessionId.trim().length > 0
+    ? externalSessionId.trim()
+    : undefined;
+  const nextBackendId = backendId !== undefined
+    ? (typeof backendId === "string" && backendId.trim().length > 0 ? backendId.trim() : undefined)
+    : (normalized ? clone.backendId : undefined);
+  const nextAccountId = normalized
+    ? (accountId !== undefined ? accountId : clone.accountId)
+    : undefined;
+  if (
+    clone.externalSessionId === normalized
+    && clone.backendId === nextBackendId
+    && clone.accountId === nextAccountId
+  ) {
+    return false;
+  }
+  if (normalized) clone.externalSessionId = normalized;
+  else delete clone.externalSessionId;
+  if (nextBackendId) clone.backendId = nextBackendId;
+  else delete clone.backendId;
+  if (nextAccountId !== undefined) clone.accountId = nextAccountId;
+  else delete clone.accountId;
+  return true;
 }
 
 export function purgeExpiredInAgentState(state: AgentSoftDeleteState, ttlMs: number, now: number, canReleaseHandle: (lower: string) => boolean): string[] {

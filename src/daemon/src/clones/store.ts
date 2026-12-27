@@ -13,9 +13,10 @@ import {
   selectHistorySlice, toWireMessage, type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
-  CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
-  hydratePersistedClones, listSortedSoftDeletedClones, purgeExpiredInAgentState, purgeExpiredPersistedClonesFile,
-  purgeExpiredPersistedClonesOnDisk, recoverCloneInState, serializePersistedClones, softDeleteCloneInState,
+  CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, applyCloneExternalSession, buildLocalMembersList,
+  hardDeleteCloneInState, hydratePersistedClones, listSortedSoftDeletedClones, purgeExpiredInAgentState,
+  purgeExpiredPersistedClonesFile, purgeExpiredPersistedClonesOnDisk, recoverCloneInState,
+  serializePersistedClones, softDeleteCloneInState,
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
 
@@ -35,6 +36,7 @@ export interface LocalCloneRecord {
   deletedAt?: number;
   externalSessionId?: string;
   backendId?: string;
+  accountId?: string | null;
   override?: LocalCloneOverride;
   ownerDmChannelId?: string;
   ownerDmRef?: string;
@@ -460,22 +462,14 @@ export class LocalClonesStore {
     handle: string,
     externalSessionId: string | null | undefined,
     backendId?: string | null,
+    accountId?: string | null,
   ): void {
     const state = this.getLoadedOrPersistedAgent(agentId);
     const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
     if (!state || !clone) return;
-    const normalized = typeof externalSessionId === "string" && externalSessionId.trim().length > 0
-      ? externalSessionId.trim()
-      : undefined;
-    const nextBackendId = backendId !== undefined
-      ? (typeof backendId === "string" && backendId.trim().length > 0 ? backendId.trim() : undefined)
-      : (normalized ? clone.backendId : undefined);
-    if (clone.externalSessionId === normalized && clone.backendId === nextBackendId) return;
-    if (normalized) clone.externalSessionId = normalized;
-    else delete clone.externalSessionId;
-    if (nextBackendId) clone.backendId = nextBackendId;
-    else delete clone.backendId;
-    this.persistClones(agentId, state);
+    if (applyCloneExternalSession(clone, externalSessionId, backendId, accountId)) {
+      this.persistClones(agentId, state);
+    }
   }
 
   private canReleaseHandle(agentId: string, state: AgentLocalState, lower: string): boolean {
