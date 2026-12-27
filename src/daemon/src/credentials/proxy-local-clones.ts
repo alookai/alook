@@ -22,7 +22,7 @@ const STRICT_POS_INT_RE = /^[1-9]\d*$/;
 const LOCAL_SERVER_QUERY_RE = /^\/*\.local(?:\/|#|$)/i;
 const LOCAL_CLONES_CHAT_HTTP_MAX_BYTES = 320 * 1024;
 const REMOTE_CLONES_RETIRED_HINT =
-  "Cross-machine clones were retired; use `alook computer exec --machine <cm_id>` to run shell/file/GUI commands on another online machine.";
+  "Cross-machine clones were retired; use `alook computer run --machine <cm_id>` to run shell/file/GUI commands on another online machine.";
 
 export { isLocalBeaconSyntax };
 

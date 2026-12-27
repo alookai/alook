@@ -853,8 +853,23 @@ def capture_display(rt, params):
     if shot.get("error"):
         return rt.fail("screenshot_failed", shot["error"])
     shot["captureId"] = f"linux-disp-{uuid.uuid4().hex[:8]}"
+    fallback_scale = float(shot.get("scale") or 1.0) or 1.0
     out_displays = [
-        {"index": i, "id": d["id"], "width": d["width"], "height": d["height"], "scale": d["scale"], "isPrimary": d["isPrimary"]}
+        {
+            "index": i,
+            "id": d["id"],
+            "x": d["x"],
+            "y": d["y"],
+            "width": d["width"],
+            "height": d["height"],
+            "scale": d["scale"],
+            "isPrimary": d["isPrimary"],
+        }
         for i, d in enumerate(displays)
-    ] or [{"index": 0, "id": "display-0", "width": shot.get("width", 0), "height": shot.get("height", 0), "scale": shot.get("scale", 1.0), "isPrimary": True}]
+    ] or [{
+        "index": 0, "id": "display-0", "x": 0, "y": 0,
+        "width": int(round(shot.get("width", 0) / fallback_scale)),
+        "height": int(round(shot.get("height", 0) / fallback_scale)),
+        "scale": fallback_scale, "isPrimary": True,
+    }]
     return rt.ok({"ok": True, "displays": out_displays, "displayIndex": req_idx, "screenshot": shot})

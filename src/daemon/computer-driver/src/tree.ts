@@ -8,6 +8,15 @@ const DISABLED_TOKEN_RE = /\[disabled\]|\bdisabled=true\b/i;
 const VOLATILE_COORD_RE =
   /(?:\s+@\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?x\d+(?:\.\d+)?\s*\)|\s+\[\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*\])+\s*$/;
 
+export interface CaptureGeometry {
+  readonly originX: number;
+  readonly originY: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface ParsedTreeLine {
   readonly lineIndex: number;
   readonly depth: number;
@@ -110,6 +119,173 @@ function indexTree(lines: readonly ParsedTreeLine[]) {
   return byIndex;
 }
 
+function nodeBodySignature(line: ParsedTreeLine): string {
+  const withoutVolatile = line.raw.replace(VOLATILE_COORD_RE, "");
+  const body = withoutVolatile.slice(line.depth);
+  const match = TREE_LINE_RE.exec(body);
+  return match ? `${match[2]!}${match[3]!}` : body;
+}
+
+function lineSignature(line: ParsedTreeLine, lines: readonly ParsedTreeLine[]): string {
+  const parentSig = line.parentLineIndex !== null ? nodeBodySignature(lines[line.parentLineIndex]!) : "";
+  return `${line.depth}\0${parentSig}\0${nodeBodySignature(line)}`;
+}
+
+function computeLcsMatches(prevSigs: readonly string[], nextSigs: readonly string[]): Array<[number, number]> {
+  const positionsBySig = new Map<string, number[]>();
+  for (let j = nextSigs.length - 1; j >= 0; j -= 1) {
+    const sig = nextSigs[j]!;
+    let list = positionsBySig.get(sig);
+    if (!list) {
+      list = [];
+      positionsBySig.set(sig, list);
+    }
+    list.push(j);
+  }
+  const tails: number[] = [];
+  const tailNode: number[] = [];
+  const nodePrevIdx: number[] = [];
+  const nodeNextIdx: number[] = [];
+  const nodeBack: number[] = [];
+  let hasHighFreq = false;
+
+  for (let i = 0; i < prevSigs.length; i += 1) {
+    const positions = positionsBySig.get(prevSigs[i]!);
+    if (!positions) continue;
+    if (positions.length > 64) {
+      hasHighFreq = true;
+      continue;
+    }
+    for (const j of positions) {
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (tails[mid]! < j) lo = mid + 1;
+        else hi = mid;
+      }
+      const id = nodePrevIdx.length;
+      nodePrevIdx.push(i);
+      nodeNextIdx.push(j);
+      nodeBack.push(lo > 0 ? tailNode[lo - 1]! : -1);
+      tails[lo] = j;
+      tailNode[lo] = id;
+    }
+  }
+
+  const anchors: Array<[number, number]> = [];
+  let cur = tailNode.length > 0 ? tailNode[tailNode.length - 1]! : -1;
+  while (cur !== -1) {
+    anchors.push([nodePrevIdx[cur]!, nodeNextIdx[cur]!]);
+    cur = nodeBack[cur]!;
+  }
+  anchors.reverse();
+  if (!hasHighFreq) return anchors;
+
+  // Monotonically match skipped >64-frequency signatures inside each anchor gap in O(N)
+  const out: Array<[number, number]> = [];
+  const sentinels: Array<[number, number]> = [...anchors, [prevSigs.length, nextSigs.length]];
+  let prevCursor = 0;
+  let nextCursor = 0;
+  for (const [endP, endN] of sentinels) {
+    const gapNext = new Map<string, number[]>();
+    for (let j = nextCursor; j < endN; j += 1) {
+      const sig = nextSigs[j]!;
+      let positions = gapNext.get(sig);
+      if (!positions) {
+        positions = [];
+        gapNext.set(sig, positions);
+      }
+      positions.push(j);
+    }
+    const gapHead = new Map<string, number>();
+    let minNext = nextCursor;
+    for (let i = prevCursor; i < endP; i += 1) {
+      const sig = prevSigs[i]!;
+      const positions = gapNext.get(sig);
+      if (!positions) continue;
+      let idx = gapHead.get(sig) ?? 0;
+      while (idx < positions.length && positions[idx]! < minNext) idx += 1;
+      if (idx < positions.length) {
+        const matchedJ = positions[idx]!;
+        gapHead.set(sig, idx + 1);
+        minNext = matchedJ + 1;
+        out.push([i, matchedJ]);
+      }
+    }
+    if (endP < prevSigs.length && endN < nextSigs.length) out.push([endP, endN]);
+    prevCursor = endP + 1;
+    nextCursor = endN + 1;
+  }
+  return out;
+}
+
+function computeShiftResilientDiff(
+  prevLines: readonly ParsedTreeLine[],
+  nextLines: readonly ParsedTreeLine[],
+  nextTreeLength: number,
+): string | undefined {
+  if (prevLines.length < 4 || nextLines.length < 4) return undefined;
+  const prevSigs = prevLines.map((line) => lineSignature(line, prevLines));
+  const nextSigs = nextLines.map((line) => lineSignature(line, nextLines));
+  const matches = computeLcsMatches(prevSigs, nextSigs);
+  if (matches.length < Math.ceil(nextLines.length * 0.5)) return undefined;
+
+  const matchedPrev = new Set<number>();
+  const matchedNext = new Set<number>();
+  for (const [pi, ni] of matches) {
+    matchedPrev.add(pi);
+    matchedNext.add(ni);
+  }
+
+  const added: string[] = [];
+  for (let j = 0; j < nextLines.length; j += 1) {
+    if (!matchedNext.has(j)) added.push(`+ ${nextLines[j]!.raw}`);
+  }
+  const removedIndices: number[] = [];
+  for (let i = 0; i < prevLines.length; i += 1) {
+    if (!matchedPrev.has(i) && prevLines[i]!.index !== null) removedIndices.push(prevLines[i]!.index!);
+  }
+
+  const shiftLines: string[] = [];
+  for (let matchIdx = 0; matchIdx < matches.length; ) {
+    const [pi, ni] = matches[matchIdx]!;
+    const pIdx = prevLines[pi]!.index;
+    const nIdx = nextLines[ni]!.index;
+    if (pIdx === null || nIdx === null || pIdx === nIdx) {
+      matchIdx += 1;
+      continue;
+    }
+    const delta = nIdx - pIdx;
+    let endP = pIdx;
+    let endN = nIdx;
+    matchIdx += 1;
+    while (matchIdx < matches.length) {
+      const [pi2, ni2] = matches[matchIdx]!;
+      const pIdx2 = prevLines[pi2]!.index;
+      const nIdx2 = nextLines[ni2]!.index;
+      if (pIdx2 === endP + 1 && nIdx2 === endN + 1 && nIdx2 - pIdx2 === delta) {
+        endP = pIdx2;
+        endN = nIdx2;
+        matchIdx += 1;
+      } else {
+        break;
+      }
+    }
+    const sign = delta > 0 ? `+${delta}` : String(delta);
+    shiftLines.push(
+      pIdx === endP
+        ? `= shift ${sign} (${pIdx} -> ${nIdx})`
+        : `= shift ${sign} (${pIdx}..${endP} -> ${nIdx}..${endN})`,
+    );
+  }
+
+  const diffLines = [...added, ...formatRemovedRanges(removedIndices), ...shiftLines];
+  if (diffLines.length === 0) return NO_TREE_CHANGE_MESSAGE;
+  const diffText = diffLines.join("\n");
+  return diffText.length > nextTreeLength * MAX_DIFF_TO_FULL_RATIO ? undefined : diffText;
+}
+
 function computeTreeDiff(previousTree: string, nextTree: string): string | undefined {
   if (previousTree === nextTree) return NO_TREE_CHANGE_MESSAGE;
   const prevLines = parseTreeLines(previousTree);
@@ -119,17 +295,28 @@ function computeTreeDiff(previousTree: string, nextTree: string): string | undef
   if (!prevByIndex || !nextByIndex) return undefined;
 
   let lastPrevOrder = -1;
+  let sameIndexOk = true;
   const changedLines: string[] = [];
   for (const nextLine of nextLines) {
     const prevNode = prevByIndex.get(nextLine.index!);
-    if (!prevNode || prevNode.order <= lastPrevOrder) return undefined;
+    if (!prevNode || prevNode.order <= lastPrevOrder) {
+      sameIndexOk = false;
+      break;
+    }
     lastPrevOrder = prevNode.order;
 
     const nextNode = nextByIndex.get(nextLine.index!)!;
-    if (prevNode.parentIndex !== nextNode.parentIndex || prevNode.line.depth !== nextLine.depth) return undefined;
+    if (prevNode.parentIndex !== nextNode.parentIndex || prevNode.line.depth !== nextLine.depth) {
+      sameIndexOk = false;
+      break;
+    }
     if (prevNode.line.raw.replace(VOLATILE_COORD_RE, "") !== nextLine.raw.replace(VOLATILE_COORD_RE, "")) {
       changedLines.push(`~ ${nextLine.raw}`);
     }
+  }
+
+  if (!sameIndexOk) {
+    return computeShiftResilientDiff(prevLines, nextLines, nextTree.length);
   }
 
   const removed = prevLines.map((line) => line.index!).filter((idx) => !nextByIndex.has(idx));
@@ -145,6 +332,7 @@ interface BaselineEntry {
   updatedAt: number;
   snapshotId?: string;
   captureId?: string;
+  captureGeometry?: CaptureGeometry;
 }
 
 export class ComputerTreeBaselines {
@@ -166,10 +354,21 @@ export class ComputerTreeBaselines {
     return this.entries.get(windowKey)?.captureId;
   }
 
+  getLatestCaptureGeometry(windowKey: string): CaptureGeometry | undefined {
+    this.pruneExpired();
+    return this.entries.get(windowKey)?.captureGeometry;
+  }
+
   update(
     windowKey: string,
     fullTreeText: string,
-    options: { fullTree?: boolean; snapshotId?: string; captureId?: string } = {},
+    options: {
+      fullTree?: boolean;
+      snapshotId?: string;
+      captureId?: string;
+      captureGeometry?: CaptureGeometry;
+      clearCapture?: boolean;
+    } = {},
   ): string | undefined {
     const nowMs = (this.options.now ?? Date.now)();
     const ttlMs = this.options.ttlMs ?? DEFAULT_BASELINE_TTL_MS;
@@ -180,12 +379,17 @@ export class ComputerTreeBaselines {
 
     this.entries.delete(windowKey);
     const isFreshExisting = Boolean(existing && nowMs - existing.updatedAt <= ttlMs);
-    const preservedCaptureId = options.captureId ?? (isFreshExisting ? existing?.captureId : undefined);
+    const keepOldCapture = isFreshExisting && options.clearCapture !== true;
+    const preservedCaptureId = options.captureId ?? (keepOldCapture ? existing?.captureId : undefined);
+    const preservedGeometry = options.captureId !== undefined
+      ? options.captureGeometry
+      : (keepOldCapture ? existing?.captureGeometry : undefined);
     this.entries.set(windowKey, {
       treeText: fullTreeText,
       updatedAt: nowMs,
       ...(options.snapshotId !== undefined ? { snapshotId: options.snapshotId } : {}),
       ...(preservedCaptureId !== undefined ? { captureId: preservedCaptureId } : {}),
+      ...(preservedGeometry !== undefined ? { captureGeometry: preservedGeometry } : {}),
     });
     while (this.entries.size > maxWindows) {
       const oldestKey = this.entries.keys().next().value;

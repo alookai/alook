@@ -296,7 +296,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
   "- **Text-only local group chat**: `/.local/clones` uses `409` alignment (with `[ack:lxxx]` beacons when unacked) and has no 1 KiB body cap (only cloud channels are capped at 1 KiB). On root (`/.local/clones`), messages wake only `@handle`-mentioned clones (or `@everyone`) plus you; side threads (`/.local/clones/#N`) notify participants and newly mentioned clones. Tell clones to skip pure \"Ack / starting\" replies and write long reports/logs to local files returning concise summaries with paths.",
   "- **Full local execution; scoped Owner DM & cloud reads**: clones have full local read/write/command "
     + "access on this machine (coding, building, `page preview`, tests, local files/worktrees) "
-    + "and `computer schema|exec`. Bound clones reply directly to your owner, upload attachments, run `channel "
+    + "and `computer schema|run`. Bound clones reply directly to your owner, upload attachments, run `channel "
     + "rename`, submit Bot/Server approval cards, and create scoped schedules inside `ownerDmRef`, plus write "
     + "bot-owned Pages (`upload|write|state|asset`) and read cloud channels/history/marks/members/pages/attachments. "
     + "Main-bot self-resources (`memory.md`/`experiences/`/`commit`, `page delete`, triggers, clones, PII, "

@@ -26,6 +26,7 @@ export type RemoteComputerTunnelRequest =
   | {
       kind: "computer";
       payload: unknown;
+      allowMutations?: boolean;
       screenshotTransfer?: RemoteBlobUploadSpec;
     }
   | {
@@ -35,6 +36,7 @@ export type RemoteComputerTunnelRequest =
     }
   | {
       kind: "file_push";
+      allowMutations?: boolean;
       path: string;
       sourceFilename?: string;
       mkdirp?: boolean;
@@ -48,6 +50,7 @@ export interface RemoteTunnelClient {
     targetMachineId: string,
     reg: InternalRegistration,
     inner: RemoteComputerTunnelRequest,
+    signal?: AbortSignal,
   ): Promise<{ status: number; body: unknown }>;
   requestTransferTicket(
     targetMachineId: string,
@@ -105,6 +108,7 @@ export function createRemoteTunnelClient(deps: {
   const resolvePeerInfo = async (
     targetMachineId: string,
     reg: InternalRegistration,
+    signal?: AbortSignal,
   ): Promise<{ ok: true; peer: CachedPeerInfo } | { ok: false; status: number; body: unknown }> => {
     const pinAgentId = reg.agentId;
     const cacheKey = `${pinAgentId}\0${targetMachineId}`;
@@ -131,7 +135,11 @@ export function createRemoteTunnelClient(deps: {
     }
     const r = await deps.fetchUpstream(
       `/api/community/machines/${encodeURIComponent(targetMachineId)}`,
-      { method: "GET", headers: botHeaders(reg), signal: AbortSignal.timeout(timeoutMs) },
+      {
+        method: "GET",
+        headers: botHeaders(reg),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs),
+      },
     );
     const json = (await r.json().catch(() => null)) as {
       e2eePubKey?: unknown;
@@ -222,13 +230,13 @@ export function createRemoteTunnelClient(deps: {
       }
     },
 
-    async sendTunnelRpc(targetMachineId, reg, inner) {
+    async sendTunnelRpc(targetMachineId, reg, inner, signal) {
       if (!deps.selfMachineId || !deps.e2eeKey) {
         return tunnelErr(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
       }
       const startedAt = Date.now();
       try {
-        const resolved = await resolvePeerInfo(targetMachineId, reg);
+        const resolved = await resolvePeerInfo(targetMachineId, reg, signal);
         if (!resolved.ok) return reportClientTunnelError({ status: resolved.status, body: resolved.body }, startedAt);
         if (
           isSamePhysicalHost(
@@ -248,13 +256,14 @@ export function createRemoteTunnelClient(deps: {
         };
         const { envelope, resKey } = sealTunnelReq(deps.e2eeKey, resolved.peer.pubKey, aadCtx, inner);
         const tunnelPath = `/api/community/machines/${encodeURIComponent(targetMachineId)}/local-clones/tunnel`;
+        const rpcSignal = signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs);
         const up = await deps.fetchUpstream(
           tunnelPath,
           {
             method: "POST",
             headers: botHeaders(reg, { "content-type": "application/json" }),
             body: JSON.stringify({ requestId, envelope }),
-            signal: AbortSignal.timeout(timeoutMs),
+            signal: rpcSignal,
           },
         );
         const wire = (await up.json().catch(() => null)) as Partial<MachineTunnelResFrame> | null;

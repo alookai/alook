@@ -316,22 +316,24 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
       },
     });
 
+    const runHostInfo = { kind: "computer" as const, payload: { op: "run", params: { code: "return await c.hostInfo();" } } };
+
     // 409 E2EE_KEY_MISMATCH makes ONLY 1 tunnel POST (no silent retry/re-encrypt)
-    expect(await clientA.sendTunnelRpc("cm_B", c1.reg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+    expect(await clientA.sendTunnelRpc("cm_B", c1.reg, runHostInfo)).toMatchObject({
       status: 409, body: { code: "E2EE_KEY_MISMATCH", error: E2EE_KEY_MISMATCH_ACTIONABLE_ERROR },
     });
     expect(tunnelPosts).toBe(1);
 
     // Normal RPC pins both A and B; bot_2 uses independent peerCache entry
     force409 = false;
-    expect((await clientA.sendTunnelRpc("cm_B", c1.reg, { kind: "computer", payload: { op: "hostInfo" } })).status).toBe(200);
-    expect((await clientA.sendTunnelRpc("cm_B", c2.reg, { kind: "computer", payload: { op: "hostInfo" } })).status).toBe(200);
+    expect((await clientA.sendTunnelRpc("cm_B", c1.reg, runHostInfo)).status).toBe(200);
+    expect((await clientA.sendTunnelRpc("cm_B", c2.reg, runHostInfo)).status).toBe(200);
 
     // Corrupt pin store on Machine B returns distinct 503 E2EE_PIN_STORE_CORRUPT
     const savedB = fs.readFileSync(bPinPath, "utf8");
     fs.writeFileSync(bPinPath, "corrupt!");
     pinStoreB = new PeerKeyPinStore(bPinPath);
-    expect(await clientA.sendTunnelRpc("cm_B", c1.reg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+    expect(await clientA.sendTunnelRpc("cm_B", c1.reg, runHostInfo)).toMatchObject({
       status: 503, body: { code: E2EE_PIN_STORE_CORRUPT_CODE },
     });
     fs.writeFileSync(bPinPath, savedB);
@@ -341,17 +343,17 @@ describe("E2EE v2 mixed-version compatibility, pinning, replay protection, and r
     fs.rmSync(bPinPath, { force: true });
     activeKeyB = kB2;
     pinStoreB = new PeerKeyPinStore(bPinPath);
-    expect(await clientA.sendTunnelRpc("cm_B", c1.reg, { kind: "computer", payload: { op: "hostInfo" } })).toMatchObject({
+    expect(await clientA.sendTunnelRpc("cm_B", c1.reg, runHostInfo)).toMatchObject({
       status: 409, body: { code: "E2EE_KEY_MISMATCH", error: E2EE_KEY_MISMATCH_ACTIONABLE_ERROR },
     });
     pinStoreA.clear("bot_1");
     pinStoreB.clear("bot_1");
-    expect((await clientA.sendTunnelRpc("cm_B", c1.reg, { kind: "computer", payload: { op: "hostInfo" } })).status).toBe(200);
+    expect((await clientA.sendTunnelRpc("cm_B", c1.reg, runHostInfo)).status).toBe(200);
     expect(pinStoreA.get("bot_1", "cm_B")).toBe(kB2.pubKeyB64Url);
 
     // Spoofed sourceMachineId rejected 403 via PeerKeyPinStore single source of truth
     const evilAad: TunnelAadContext = { src: "cm_EVIL", dst: "cm_B", agentId: "bot_1", requestId: "evil_1", kind: "rpc" };
-    const { envelope: evilEnv } = sealTunnelReq(kEvil, kB2.pubKeyB64Url, evilAad, { kind: "computer", payload: { op: "hostInfo" } });
+    const { envelope: evilEnv } = sealTunnelReq(kEvil, kB2.pubKeyB64Url, evilAad, runHostInfo);
     expect(
       await handleRemoteComputerTunnelReq(
         { type: "machine:tunnel_req", requestId: "evil_1", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_EVIL", sourcePubKey: kEvil.pubKeyB64Url, envelope: evilEnv },

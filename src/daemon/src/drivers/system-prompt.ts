@@ -187,7 +187,7 @@ function cliCommandsSection(): string {
     "- **Messaging & Inbox**: `inbox pull` | `message send` | `message attachment upload|download` | `message property list|set|remove` | `message mark list` | `mail accounts|list|read|draft|send`",
     "- **Spaces & People**: `server list|member|join|leave` | `channel list|history|member|leave|rename` | `friend request|list|remove`",
     "- **Rich Content & Schedule**: `page preview|upload|asset|read|write|state|list|delete` | `schedule list|create|update|delete`",
-    "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete|recover` | `computer schema|exec`",
+    "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete|recover` | `computer schema|run`",
   ].join("\n");
 }
 
@@ -254,8 +254,8 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
       ? `- **Owner DM (\`${input.ownerDmRef}\`)**: reply directly to ${config.ownerHandle ?? "owner"} in `
         + `\`${input.ownerDmRef}\`; cloud reads, \`channel rename\`, Bot/Server approval cards (only after `
         + "owner asks/agrees), scoped schedules, bot-owned Pages (`upload|write|state|asset`), and "
-        + "`computer schema|exec` work; other cloud channels and main-bot self-resources return `403`."
-      : `- **Scoped access**: full local exec, \`computer schema|exec\`, local \`${channelBase}\` chat, and cloud `
+        + "`computer schema|run` work; other cloud channels and main-bot self-resources return `403`."
+      : `- **Scoped access**: full local exec, \`computer schema|run\`, local \`${channelBase}\` chat, and cloud `
         + `reads; cloud writes and main-bot self-resources return \`403\` — report via @${parentHandle}.`,
     `- **Memory & rules**: never edit main memory or \`commit\`; send durable updates to @${parentHandle} in \`${channelBase}\`.`,
     "- **Brain in a vat**: others cannot see your thoughts, stdout, tool calls, or local work. Observe Alook "
@@ -323,7 +323,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
         + `\`${channelBase}\` (text-only locally)`
       : `- **Local chat (\`${channelBase}\` only)**: \`inbox pull\` (\`--ack <id>\`) | \`message send\` `
         + `(text-only to \`${channelBase}\` or \`${channelBase}/#N\`)`,
-    `- **Machine control (local & remote)**: \`computer schema|exec\` (local or \`--machine <cm_id>\`)`,
+    `- **Machine control (local & remote)**: \`computer schema|run\` (local or \`--machine <cm_id>\`)`,
     input.ownerDmRef
       ? "- **Cloud reads & Pages**: `channel list|history|member|rename` | `message attachment download|upload` | "
         + "`message property list|set|remove` | `message mark list` | "

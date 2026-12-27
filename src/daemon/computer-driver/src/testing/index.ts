@@ -108,11 +108,22 @@ export function createFakeComputerProvider(config: FakeComputerProviderConfig = 
     },
     getAppState(params: ObserveParams) {
       calls.push({ method: "getAppState", params });
-      return Promise.resolve(resolveSnapshot(params));
+      const snap = resolveSnapshot(params);
+      if (params.noScreenshot) {
+        const { screenshot: _ignored, ...rest } = snap;
+        return Promise.resolve(rest);
+      }
+      return Promise.resolve(snap);
     },
     async action<K extends ComputerActionKind>(kind: K, params: ComputerProviderActionMap[K]) {
       calls.push({ method: `action:${kind}`, params });
-      const current = resolveSnapshot({ app: params.app, windowId: params.windowId, windowIndex: params.windowIndex });
+      const rawCurrent = resolveSnapshot({ app: params.app, windowId: params.windowId, windowIndex: params.windowIndex });
+      const current = params.noScreenshot
+        ? (() => {
+            const { screenshot: _ignored, ...rest } = rawCurrent;
+            return rest;
+          })()
+        : rawCurrent;
       if (config.onAction) return config.onAction(kind, params, current);
       const isWrite = kind === "setValue" || kind === "typeText";
       return {

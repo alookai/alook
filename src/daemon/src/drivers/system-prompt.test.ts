@@ -137,7 +137,7 @@ describe("buildCliSystemPrompt", () => {
         purpose: "Verify AGENTS.md progressive-disclosure slimming",
       },
     });
-    expect(cloneRendered).toContain("computer schema|exec");
+    expect(cloneRendered).toContain("computer schema|run");
     expect(cloneRendered).toContain("--machine <cm_id>");
     const cloneBytes = Buffer.byteLength(cloneRendered, "utf8");
     expect(cloneBytes).toBeGreaterThan(0);
@@ -323,7 +323,7 @@ describe("buildCliSystemPrompt", () => {
       "upload|write|state|asset",
       "`page delete`",
       "schedule list|create",
-      "computer schema|exec",
+      "computer schema|run",
     ];
     for (const token of cloneCliTokens) expect(cloneCliSec).toContain(token);
     expect(lineStarting(boundClone, "- **Owner DM")).toContain("main-bot self-resources return `403`");
@@ -331,7 +331,7 @@ describe("buildCliSystemPrompt", () => {
 
     const guideBoundary = lineStarting(ALOOK_LOCAL_CLONES_GUIDE_CONTENT, "- **Full local execution;");
     const [guideAllow = "", guideDeny = ""] = guideBoundary.split("Main-bot self-resources");
-    for (const token of ["upload|write|state|asset", "channel rename", "create scoped schedules", "computer schema|exec"]) {
+    for (const token of ["upload|write|state|asset", "channel rename", "create scoped schedules", "computer schema|run"]) {
       expect(guideAllow).toContain(token);
     }
     const guideDenyTokens = [

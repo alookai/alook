@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
-import { COMPUTER_BATCH_MAX_STEPS, ComputerError } from "@alook/computer-driver";
+import { ComputerError } from "@alook/computer-driver";
 import { collectComputerPiiTexts } from "./computer-host-ops.js";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credential-proxy.js";
 import { LOCAL_COMPUTER_PATH } from "./local-paths.js";
@@ -83,17 +83,19 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect((await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}`, { method: "GET", headers: { authorization: `Bearer ${botA.voucher}` } })).status).toBe(405);
     expect((await fetch(`${proxy.url}${LOCAL_COMPUTER_PATH}?foo=1`, { method: "POST", headers: { authorization: `Bearer ${botA.voucher}` } })).status).toBe(405);
 
-    const obsA1 = await postComputer(proxy.url, botA.voucher, { op: "observe", params: { app: "Notes" } });
+    const runCode = (code: string) => ({ op: "run", params: { code } });
+
+    const obsA1 = await postComputer(proxy.url, botA.voucher, runCode('return await c.observe({ app: "Notes" });'));
     expect(obsA1.status).toBe(200);
     expect(factoryCalls).toBe(1);
 
-    const obsA2 = await postComputer(proxy.url, botA.voucher, { op: "observe", params: { app: "Notes" } });
-    expect(((await obsA2.json()) as { success: { treeDiff?: string } }).success.treeDiff).toContain("No change");
+    const obsA2 = await postComputer(proxy.url, botA.voucher, runCode('return await c.observe({ app: "Notes" });'));
+    expect(((await obsA2.json()) as { success: { result: { treeDiff?: string } } }).success.result.treeDiff).toContain("No change");
     expect(factoryCalls).toBe(1);
 
-    const obsB1 = await postComputer(proxy.url, botB.voucher, { op: "observe", params: { app: "Notes" } });
+    const obsB1 = await postComputer(proxy.url, botB.voucher, runCode('return await c.observe({ app: "Notes" });'));
     expect(obsB1.status).toBe(200);
-    expect(((await obsB1.json()) as { success: { treeDiff?: string } }).success.treeDiff).toBeUndefined();
+    expect(((await obsB1.json()) as { success: { result: { treeDiff?: string } } }).success.result.treeDiff).toBeUndefined();
     expect(factoryCalls).toBe(2);
     expect(upstream.hits).toBe(0);
 
@@ -101,7 +103,7 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("enforces read-vs-write capabilities on single and batch payloads, allows local clones, and sanitizes internal error codes", async () => {
+  it("enforces read-vs-write capabilities inside QuickJS Code-Act scripts, allows local clones, and sanitizes internal error codes", async () => {
     const upstream = await startDummyUpstream();
     const voucherRoot = mkdtempSync(join(tmpdir(), "alook-comp-proxy-vouchers-"));
     cleanups.push(() => rmSync(voucherRoot, { recursive: true, force: true }));
@@ -129,138 +131,104 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
             }
             return driver.execute(cmd);
           },
-          executeBatch: async (commands, opts) => {
-            providerCalls.push(`batch:${commands.map((c) => c.op).join(",")}`);
-            return driver.executeBatch(commands, opts);
-          },
         };
       },
     });
     cleanups.push(() => proxy.close());
 
-    // Read-only voucher allowed on single and batch read ops (including readClipboard & captureDisplay).
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "status" })).status).toBe(200);
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "readClipboard" })).status).toBe(200);
-    expect((await postComputer(proxy.url, readOnlyReg.voucher, { op: "captureDisplay" })).status).toBe(200);
-    const batchRead = await postComputer(proxy.url, readOnlyReg.voucher, [
-      { op: "status" },
-      { op: "readClipboard" },
-      { op: "captureDisplay" },
-      { op: "observe", params: { app: "Notes", noScreenshot: true } },
-    ]);
-    expect(batchRead.status).toBe(200);
-    expect(await batchRead.json()).toMatchObject({
-      success: { ok: true, completed: 4, total: 4 },
+    const runCode = (code: string) => ({ op: "run", params: { code } });
+
+    // Read-only voucher allowed on multi-step read script (including readClipboard & captureDisplay).
+    const roMulti = await postComputer(
+      proxy.url,
+      readOnlyReg.voucher,
+      runCode(`
+        const s = await c.status();
+        const cb = await c.readClipboard();
+        const disp = await c.captureDisplay();
+        const obs = await c.observe({ app: "Notes", noScreenshot: true });
+        return { avail: s.available, cbOk: cb.ok, dispOk: disp.ok, count: obs.elementCount };
+      `),
+    );
+    expect(roMulti.status).toBe(200);
+    expect(await roMulti.json()).toMatchObject({
+      success: { result: { avail: true, cbOk: true, dispOk: true }, stepsExecuted: 4 },
     });
 
-    // Wrapper `{ steps: [...] }` also works.
-    const batchWrapped = await postComputer(proxy.url, readOnlyReg.voucher, {
-      steps: [{ op: "listApps" }],
-    });
-    expect(batchWrapped.status).toBe(200);
-    expect(await batchWrapped.json()).toMatchObject({
-      success: { ok: true, completed: 1, total: 1 },
-    });
-
-    // Read-only voucher DENIED (403) on single mutations AND read+mutation batch (step 0 NEVER runs!).
+    // Read-only voucher DENIED (403) on every mutation op inside Code-Act scripts.
     const callsBeforeDenied = providerCalls.length;
-    for (const mut of [
-      { op: "click", params: { app: "Notes", elementIndex: 2 } },
-      { op: "launchApp", params: { app: "Notes" } },
-      { op: "hotkey", params: { app: "Notes", key: "cmd+s" } },
-      { op: "writeClipboard", params: { text: "secret" } },
-      { op: "hover", params: { app: "Notes", elementIndex: 2 } },
-      { op: "drag", params: { app: "Notes", fromElementIndex: 1, toElementIndex: 2 } },
-      { op: "windowAction", params: { app: "Notes", action: "minimize" } },
-    ]) {
-      const res = await postComputer(proxy.url, readOnlyReg.voucher, mut);
-      expect(res.status, mut.op).toBe(403);
+    for (const [label, code] of [
+      ["click", 'return await c.click({ app: "Notes", elementIndex: 2 });'],
+      ["launchApp", 'return await c.launchApp("Notes");'],
+      ["key", 'return await c.key({ app: "Notes", key: "cmd+s" });'],
+      ["writeClipboard", 'return await c.writeClipboard("secret");'],
+      ["hover", 'return await c.hover({ app: "Notes", elementIndex: 2 });'],
+      ["drag", 'return await c.drag({ app: "Notes", fromElementIndex: 1, toElementIndex: 2 });'],
+      ["windowAction", 'return await c.windowAction({ app: "Notes", action: "minimize" });'],
+    ] as const) {
+      const res = await postComputer(proxy.url, readOnlyReg.voucher, runCode(code));
+      expect(res.status, label).toBe(403);
       expect(await res.json()).toMatchObject({ code: "permission_denied" });
-    }
-    for (const smuggled of [
-      [{ op: "observe", params: { app: "Notes" } }, { op: "click", params: { app: "Notes", elementIndex: 2 } }],
-      [{ op: "readClipboard" }, { op: "writeClipboard", params: { text: "x" } }],
-      [{ op: "captureDisplay" }, { op: "windowAction", params: { app: "Notes", action: "minimize" } }],
-    ]) {
-      const smuggledBatch = await postComputer(proxy.url, readOnlyReg.voucher, smuggled);
-      expect(smuggledBatch.status).toBe(403);
-      expect(await smuggledBatch.json()).toMatchObject({ code: "permission_denied" });
     }
     expect(providerCalls).toHaveLength(callsBeforeDenied);
 
-    // Unknown op in single or batch rejected UP FRONT (400 unsupported_operation) before running step 0.
+    // Unsupported root op & legacy array payload rejected UP FRONT (400).
     const badSingle = await postComputer(proxy.url, rwReg.voucher, { op: "unknownOp" });
     expect(badSingle.status).toBe(400);
     expect(await badSingle.json()).toMatchObject({ code: "unsupported_operation" });
-    const badBatch = await postComputer(proxy.url, rwReg.voucher, [
-      { op: "status" },
-      { op: "unknownOp" },
-    ]);
-    expect(badBatch.status).toBe(400);
-    expect(await badBatch.json()).toMatchObject({ code: "unsupported_operation" });
-    expect(providerCalls).toHaveLength(callsBeforeDenied);
-
-    // Empty and > maxSteps batches rejected with 400 invalid_argument.
     expect((await postComputer(proxy.url, rwReg.voucher, [])).status).toBe(400);
-    expect(
-      (await postComputer(proxy.url, rwReg.voucher, Array.from({ length: COMPUTER_BATCH_MAX_STEPS + 1 }, () => ({ op: "status" })))).status,
-    ).toBe(400);
 
-    // Batch stop-on-first-error returns structured non-2xx error with details.steps.
-    const partialRes = await postComputer(proxy.url, rwReg.voucher, [
-      { op: "observe", params: { app: "Notes", noScreenshot: true } },
-      { op: "hotkey", params: { app: "Notes", key: "Cmd+Q" } },
-      { op: "click", params: { app: "Notes", elementIndex: 2 } },
-    ]);
+    // Script stop-on-first-error returns structured non-2xx error with details.trace.
+    const partialRes = await postComputer(
+      proxy.url,
+      rwReg.voucher,
+      runCode(`
+        await c.observe({ app: "Notes", noScreenshot: true });
+        await c.key({ app: "Notes", key: "Cmd+Q" });
+        await c.click({ app: "Notes", elementIndex: 2 });
+      `),
+    );
     expect(partialRes.status).toBe(403);
     expect(await partialRes.json()).toMatchObject({
       code: "system_shortcut_blocked",
       details: {
-        stoppedAt: 1,
-        completed: 1,
-        total: 3,
-        steps: [
-          { index: 0, op: "observe", ok: true },
-          { index: 1, op: "hotkey", ok: false, error: { code: "system_shortcut_blocked" } },
+        stepsExecuted: 2,
+        trace: [
+          { step: 1, op: "observe", ok: true },
+          { step: 2, op: "hotkey", ok: false, errorCode: "system_shortcut_blocked" },
         ],
       },
     });
 
-    // Read-only local clone is allowed on reads, denied 403 on mutations (single and batch)
-    expect((await postComputer(proxy.url, readOnlyCloneReg.voucher, { op: "status" })).status).toBe(200);
+    // Read-only local clone is allowed on reads, denied 403 on mutations
+    expect((await postComputer(proxy.url, readOnlyCloneReg.voucher, runCode("return await c.status();"))).status).toBe(200);
     const roCloneBefore = providerCalls.length;
-    const roCloneMut = await postComputer(proxy.url, readOnlyCloneReg.voucher, {
-      op: "writeClipboard",
-      params: { text: "secret" },
-    });
+    const roCloneMut = await postComputer(proxy.url, readOnlyCloneReg.voucher, runCode('return await c.writeClipboard("secret");'));
     expect(roCloneMut.status).toBe(403);
     expect(await roCloneMut.json()).toMatchObject({ code: "permission_denied" });
-    const roCloneBatch = await postComputer(proxy.url, readOnlyCloneReg.voucher, [
-      { op: "observe", params: { app: "Notes" } },
-      { op: "click", params: { app: "Notes", elementIndex: 2 } },
-    ]);
-    expect(roCloneBatch.status).toBe(403);
-    expect(await roCloneBatch.json()).toMatchObject({ code: "permission_denied" });
     expect(providerCalls).toHaveLength(roCloneBefore);
 
     // Local clone with "send" cap is allowed on read & mutation ops, and maps unknown ENOENT -> accessibility_error.
-    const cloneMut = await postComputer(proxy.url, cloneReg.voucher, {
-      op: "writeClipboard",
-      params: { text: "ok" },
-    });
+    const cloneMut = await postComputer(proxy.url, cloneReg.voucher, runCode('return await c.writeClipboard("ok");'));
     expect(cloneMut.status).toBe(200);
-    const staleRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "StaleTest" } });
+    const staleRes = await postComputer(proxy.url, cloneReg.voucher, runCode('return await c.observe({ app: "StaleTest" });'));
     expect(staleRes.status).toBe(409);
-    expect(await staleRes.json()).toEqual({
+    expect(await staleRes.json()).toMatchObject({
       error: "Capture stale.",
       code: "window_stale",
       hint: "Re-observe.",
       details: { latestCaptureId: "snap-9" },
     });
 
-    const enoentRes = await postComputer(proxy.url, cloneReg.voucher, { op: "observe", params: { app: "FsBoom" } });
+    const enoentRes = await postComputer(proxy.url, cloneReg.voucher, runCode('return await c.observe({ app: "FsBoom" });'));
     expect(enoentRes.status).toBe(500);
-    expect(await enoentRes.json()).toEqual({ error: "no such file", code: "accessibility_error" });
+    expect(await enoentRes.json()).toMatchObject({ error: "no such file", code: "accessibility_error" });
+
+    // Validation edges on run payload (empty code, oversize code, invalid timeout)
+    expect((await postComputer(proxy.url, rwReg.voucher, { op: "run", params: { code: "" } })).status).toBe(400);
+    expect((await postComputer(proxy.url, rwReg.voucher, { op: "run", params: { code: "a".repeat(130 * 1024) } })).status).toBe(400);
+    expect((await postComputer(proxy.url, rwReg.voucher, { op: "run", params: { code: "return 1;", timeoutMs: 999_999 } })).status).toBe(400);
+    expect((await postComputer(proxy.url, rwReg.voucher, "not-obj")).status).toBe(400);
   });
 
   it("disposes cleanly when proxy closes without ever initializing ComputerDriver", async () => {
@@ -272,11 +240,29 @@ describe("daemon local computer proxy route (/__alook/local/computer)", () => {
     expect(factory).not.toHaveBeenCalled();
   });
 
-  it("collects finite numeric values in collectComputerPiiTexts while excluding non-finite numbers and dataBase64", () => {
-    expect(collectComputerPiiTexts({
-      phone: 13812345678,
+  it("collects object keys, finite numbers, top-level dataBase64, and deep nesting while skipping only inlined screenshot dataBase64 when opted in", () => {
+    const deep: unknown = Array.from({ length: 30 }).reduce<unknown>((acc) => [acc], "DEEP_SECRET");
+    const payload = {
+      SECRET_KEY_NAME: 13812345678,
       nested: [42, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "ok", ""],
-      dataBase64: "ignored",
-    })).toEqual(["13812345678", "42", "ok"]);
+      dataBase64: "TOP_LEVEL_SECRET",
+      screenshot: { format: "png", dataBase64: "iVBORw0KGgo=" },
+      deep,
+    };
+    const fullScan = collectComputerPiiTexts(payload);
+    expect(fullScan).toEqual(
+      expect.arrayContaining(["SECRET_KEY_NAME", "13812345678", "42", "ok", "TOP_LEVEL_SECRET", "iVBORw0KGgo=", "DEEP_SECRET"]),
+    );
+    const sourceScan = collectComputerPiiTexts(payload, { skipInlinedScreenshotData: true });
+    expect(sourceScan).toEqual(
+      expect.arrayContaining(["SECRET_KEY_NAME", "13812345678", "42", "ok", "TOP_LEVEL_SECRET", "DEEP_SECRET"]),
+    );
+    expect(sourceScan).not.toContain("iVBORw0KGgo=");
+    // Non-string screenshot.dataBase64 is NEVER skipped even when skipInlinedScreenshotData is true
+    const nonStrScan = collectComputerPiiTexts(
+      { screenshot: { dataBase64: { smuggled: "NON_STRING_SECRET" } } },
+      { skipInlinedScreenshotData: true },
+    );
+    expect(nonStrScan).toContain("NON_STRING_SECRET");
   });
 });

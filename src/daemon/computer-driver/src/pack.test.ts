@@ -66,12 +66,10 @@ describe("packed @alook/computer-driver", () => {
       `
 import {
   createComputerDriver,
-  describeComputerSchema,
   formatElementToken,
   isBlockedApp,
   isComputerMutationOp,
   isKnownComputerOp,
-  type ComputerBatchResult,
   type ComputerCommand,
   type ComputerDriver,
   type ComputerDriverOptions,
@@ -93,10 +91,8 @@ const provider: ComputerProvider = createFakeComputerProvider({ platform: "macos
 const driver: ComputerDriver = createComputerDriverWithProvider(provider);
 const cmd: ComputerCommand = { op: "status" };
 const token: string = formatElementToken("snap-1", 2);
-const schema = describeComputerSchema();
-const batchPromise: Promise<ComputerBatchResult> = driver.executeBatch([cmd]);
 void {
-  builtin, driver, cmd, token, schema, batchPromise,
+  builtin, driver, cmd, token,
   blocked: isBlockedApp("1Password"),
   mut: isComputerMutationOp("click"),
   known: isKnownComputerOp("status"),
@@ -127,16 +123,16 @@ void {
       join(root, "runtime.mjs"),
       `
 import {
-  describeComputerSchema,
   formatElementToken,
   isBlockedApp,
   isComputerMutationOp,
+  isKnownComputerOp,
 } from "@alook/computer-driver";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 
-const schema = describeComputerSchema();
 if (
-  schema.version !== 1
+  !isKnownComputerOp("click")
+  || isKnownComputerOp("nonexistent")
   || !isComputerMutationOp("click")
   || !isComputerMutationOp("writeClipboard")
   || !isComputerMutationOp("hover")
@@ -152,8 +148,6 @@ const provider = createFakeComputerProvider({ platform: "macos" });
 const driver = createComputerDriverWithProvider(provider);
 const status = await driver.execute({ op: "status" });
 if (!status.available) throw new Error("expected available fake driver");
-const batch = await driver.executeBatch([{ op: "status" }, { op: "listApps" }, { op: "readClipboard" }, { op: "captureDisplay" }]);
-if (!batch.ok || batch.completed !== 4) throw new Error("expected batch success");
 const snap = await driver.observe({ app: "Notes", annotate: true });
 const click = await driver.click({ app: "Notes", elementToken: formatElementToken(snap.id, 2) });
 if (click.effect !== "confirmed") throw new Error("expected confirmed click");

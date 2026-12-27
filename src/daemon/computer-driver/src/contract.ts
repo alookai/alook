@@ -138,7 +138,17 @@ export interface ComputerActionResult {
 
 export interface ComputerWaitResult { matched: true; elapsedMs: number; snapshot: ComputerSnapshot }
 export interface AppSelector { app: string; windowId?: string; windowIndex?: number }
-export interface ActionCommonParams extends AppSelector { restoreWindow?: boolean; fullTree?: boolean; noScreenshot?: boolean }
+export type ComputerAxActionKind =
+  | "press" | "showMenu" | "confirm" | "increment" | "decrement" | "pick" | "cancel" | "scrollToVisible";
+
+export type ComputerCoordSpace = "screenshot" | "screen";
+
+export interface ActionCommonParams extends AppSelector {
+  restoreWindow?: boolean;
+  fullTree?: boolean;
+  noScreenshot?: boolean;
+  settleMs?: number;
+}
 export interface ElementTargetParams { elementIndex?: number; elementToken?: string; snapshotId?: string }
 export interface LaunchAppParams { app: string; activate?: boolean }
 export interface ListWindowsParams { app: string }
@@ -159,8 +169,10 @@ export interface ClickParams extends ActionCommonParams, ElementTargetParams {
   captureId?: string;
   x?: number;
   y?: number;
+  coordSpace?: ComputerCoordSpace;
   button?: "left" | "right" | "middle";
   clicks?: number;
+  axAction?: ComputerAxActionKind;
 }
 
 export interface SetValueParams extends ActionCommonParams, ElementTargetParams { value: string }
@@ -174,12 +186,14 @@ export interface ScrollParams extends ActionCommonParams, ElementTargetParams {
   captureId?: string;
   x?: number;
   y?: number;
+  coordSpace?: ComputerCoordSpace;
 }
 
 export interface HoverParams extends ActionCommonParams, ElementTargetParams {
   captureId?: string;
   x?: number;
   y?: number;
+  coordSpace?: ComputerCoordSpace;
   waitMs?: number;
   textOnly?: boolean;
 }
@@ -197,6 +211,7 @@ export interface DragParams extends ActionCommonParams {
   toY?: number;
   snapshotId?: string;
   captureId?: string;
+  coordSpace?: ComputerCoordSpace;
   button?: "left" | "right";
   steps?: number;
   durationMs?: number;
@@ -234,6 +249,8 @@ export interface CaptureDisplayParams {
 export interface ComputerDisplayInfo {
   index: number;
   id: string;
+  x?: number;
+  y?: number;
   width: number;
   height: number;
   scale: number;
@@ -264,6 +281,7 @@ export interface WaitParams extends AppSelector {
   timeoutMs?: number;
   pollIntervalMs?: number;
   stableSamples?: number;
+  signal?: AbortSignal;
 }
 
 export interface ComputerHelperPaths { macos?: string; windows?: string; linux?: string }
@@ -325,8 +343,23 @@ export const COMPUTER_COMMAND_OPS = [
 ] as const;
 export type ComputerCommandOp = (typeof COMPUTER_COMMAND_OPS)[number];
 const COMPUTER_COMMAND_OP_SET = new Set<string>(COMPUTER_COMMAND_OPS);
+const COMPUTER_MUTATION_OP_SET = new Set<ComputerCommandOp>([
+  "launchApp", "click", "setValue", "typeText", "pressKey", "hotkey",
+  "scroll", "hover", "drag", "writeClipboard", "windowAction",
+]);
+
+export type ComputerOp = ComputerCommandOp;
+
 export function isComputerCommandOp(value: unknown): value is ComputerCommandOp {
   return typeof value === "string" && COMPUTER_COMMAND_OP_SET.has(value);
+}
+
+export function isKnownComputerOp(op: string): op is ComputerOp {
+  return isComputerCommandOp(op);
+}
+
+export function isComputerMutationOp(op: string): boolean {
+  return isComputerCommandOp(op) && COMPUTER_MUTATION_OP_SET.has(op);
 }
 
 export interface ComputerCommandParamsMap {
@@ -356,30 +389,8 @@ export type ComputerCommandResultMap = {
   [K in ComputerCommandOp]: Awaited<ReturnType<ComputerDriver[K]>>;
 };
 
-export interface ComputerBatchStepError {
-  code: ComputerErrorCode;
-  message: string;
-  hint?: string;
-  details?: Readonly<Record<string, unknown>>;
-}
-
-export type ComputerBatchStepResult =
-  | { index: number; op: ComputerCommandOp; ok: true; result: unknown }
-  | { index: number; op: ComputerCommandOp; ok: false; error: ComputerBatchStepError };
-
-export type ComputerBatchResult =
-  | { ok: true; completed: number; total: number; steps: ComputerBatchStepResult[] }
-  | {
-      ok: false;
-      completed: number;
-      total: number;
-      stoppedAt: number;
-      error: ComputerBatchStepError;
-      steps: ComputerBatchStepResult[];
-    };
-
-export interface ExecuteBatchOptions {
-  maxSteps?: number;
+export interface ComputerExecuteOptions {
+  signal?: AbortSignal;
 }
 
 export interface ComputerDriver {
@@ -405,10 +416,6 @@ export interface ComputerDriver {
   writeClipboard(params: WriteClipboardParams): Promise<ComputerClipboardWriteResult>;
   windowAction(params: WindowActionParams): Promise<ComputerActionResult>;
   captureDisplay(params?: CaptureDisplayParams): Promise<ComputerDisplayCaptureResult>;
-  execute<C extends ComputerCommand>(command: C): Promise<ComputerCommandResultMap[C["op"]]>;
-  execute(command: { op: string; params?: unknown }): Promise<unknown>;
-  executeBatch(
-    commands: readonly (ComputerCommand | { op: string; params?: unknown })[],
-    options?: ExecuteBatchOptions,
-  ): Promise<ComputerBatchResult>;
+  execute<C extends ComputerCommand>(command: C, options?: ComputerExecuteOptions): Promise<ComputerCommandResultMap[C["op"]]>;
+  execute(command: { op: string; params?: unknown }, options?: ComputerExecuteOptions): Promise<unknown>;
 }

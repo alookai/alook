@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ComputerOperationSchema, ComputerSchemaDocument } from "@alook/computer-driver";
 import { sanitizeChildEnv } from "@alook/shared";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
@@ -28,16 +27,6 @@ export const HOST_COMPUTER_OPS = [
 
 export type HostComputerOp = (typeof HOST_COMPUTER_OPS)[number];
 
-export interface HostComputerOperationSchema {
-  op: HostComputerOp;
-  kind: "read" | "mutation";
-  summary: string;
-  returns: string;
-  params: Readonly<Record<string, string>>;
-  example?: Readonly<Record<string, unknown>>;
-  binaryExample?: Readonly<Record<string, unknown>>;
-}
-
 const HOST_OP_SET = new Set<string>(HOST_COMPUTER_OPS);
 const HOST_MUTATION_OPS = new Set<string>(["shell", "writeFile"]);
 
@@ -57,126 +46,12 @@ const INLINE_SCREENSHOT_TOTAL_BUDGET = 350 * 1024;
 const REMOTE_SCREENSHOT_MAX_AGE_MS = 60 * 60_000;
 const REMOTE_SCREENSHOT_MAX_FILES = 64;
 
-export const HOST_COMPUTER_OP_SCHEMAS: readonly HostComputerOperationSchema[] = [
-  {
-    op: "hostInfo",
-    kind: "read",
-    summary: "Return target machine OS, architecture, hostname, homeDir, cwd, tmpdir, and Node version.",
-    returns: "{ platform, arch, hostname, homeDir, cwd, tmpdir, nodeVersion }",
-    params: {},
-  },
-  {
-    op: "shell",
-    kind: "mutation",
-    summary: "Run a bounded shell command on the target machine and return stdout, stderr, and exit status.",
-    returns: "{ exitCode, signal, timedOut, stdout, stderr, stdoutTruncated, stderrTruncated, cwd }",
-    params: {
-      command: "string (required, max 64 KiB)",
-      cwd: "string? (supports leading ~; defaults to target home directory)",
-      timeoutMs: "int 100..25000? (default 15000)",
-      maxOutputBytes: "int 1..131072? (default 65536 per stream)",
-    },
-    example: { command: "uname -a && ls -la", cwd: "~", timeoutMs: 10000 },
-  },
-  {
-    op: "readFile",
-    kind: "read",
-    summary: "Read a UTF-8 text slice from a file, or transfer raw binary/large bytes (up to 25 MiB, E2EE) directly to local disk via `saveTo`.",
-    returns: "{ path, content, bytesRead, offsetBytes, totalBytes, truncated } (or { path, savedTo, bytes, sha256 } when `saveTo` is set)",
-    params: {
-      path: "string (required, supports leading ~)",
-      offsetBytes: "int >= 0? (default 0; text mode only)",
-      maxBytes: "int 1..262144? (default 65536; text mode only)",
-      saveTo: "string? (local destination file or directory path; transfers raw binary bytes up to 25 MiB over E2EE without returning base64 in stdout)",
-      mkdirp: "boolean? (default false — create local parent directories when `saveTo` is set)",
-    },
-    example: { path: "~/project/README.md", maxBytes: 16384 },
-    binaryExample: { path: "~/shot.png", saveTo: "./shot.png" },
-  },
-  {
-    op: "writeFile",
-    kind: "mutation",
-    summary: "Atomically write UTF-8 text (`content`, max 256 KiB) or transfer a local binary/large file (`fromPath`, max 25 MiB, E2EE) to the target machine (refuses symlinks).",
-    returns: "{ path, bytesWritten } (or { path, fromPath, bytesWritten, sha256 } when `fromPath` is set)",
-    params: {
-      path: "string (required, supports leading ~; may be an existing directory when `fromPath` is set)",
-      content: "string? (required unless `fromPath` is set; max 256 KiB UTF-8, mutually exclusive with `fromPath`)",
-      fromPath: "string? (local source file path; transfers raw binary bytes up to 25 MiB over E2EE, mutually exclusive with `content`)",
-      mkdirp: "boolean? (default false — create parent directories if missing)",
-    },
-    example: { path: "~/notes/status.txt", content: "ready\n", mkdirp: true },
-    binaryExample: { path: "~/app.zip", fromPath: "./app.zip", mkdirp: true },
-  },
-  {
-    op: "listDir",
-    kind: "read",
-    summary: "List entries in a directory on the target machine.",
-    returns: "{ path, entries: Array<{ name, kind }>, truncated }",
-    params: {
-      path: "string? (supports leading ~; defaults to target home directory)",
-      maxEntries: "int 1..500? (default 200)",
-    },
-    example: { path: "~", maxEntries: 100 },
-  },
-  {
-    op: "stat",
-    kind: "read",
-    summary: "Return file/directory metadata (lstat) on the target machine.",
-    returns: "{ path, exists, kind?, size?, mtimeMs? }",
-    params: {
-      path: "string (required, supports leading ~)",
-    },
-    example: { path: "~/project" },
-  },
-];
-
-const HOST_SCHEMA_BY_OP = new Map<string, HostComputerOperationSchema>(
-  HOST_COMPUTER_OP_SCHEMAS.map((s) => [s.op, s]),
-);
-
 export function isHostComputerOp(op: string): op is HostComputerOp {
   return HOST_OP_SET.has(op);
 }
 
 export function isHostComputerMutationOp(op: string): boolean {
   return HOST_MUTATION_OPS.has(op);
-}
-
-export interface CompactComputerOperationSummary {
-  op: string;
-  kind: "read" | "mutation";
-  summary: string;
-}
-
-export async function describeAllComputerSchemas(
-  op?: string,
-  options?: { full?: boolean },
-): Promise<
-  | (Omit<ComputerSchemaDocument, "operations"> & {
-      operations: readonly (ComputerOperationSchema | HostComputerOperationSchema | CompactComputerOperationSummary)[];
-    })
-  | ComputerOperationSchema
-  | HostComputerOperationSchema
-> {
-  const { describeComputerSchema } = await import("@alook/computer-driver");
-  if (op !== undefined) {
-    const hostSchema = HOST_SCHEMA_BY_OP.get(op.trim());
-    if (hostSchema) return hostSchema;
-    return describeComputerSchema(op);
-  }
-  const base = describeComputerSchema();
-  const allOps = [...base.operations, ...HOST_COMPUTER_OP_SCHEMAS];
-  return {
-    ...base,
-    notes: [
-      ...base.notes,
-      "Pass `--machine <cm_id>` to `computer exec` (list IDs via `platform machine --list`) to execute host or GUI ops on another online machine over E2EE (zero cloud storage).",
-      "Run `alook computer schema <op>` to inspect full params, returns, and examples for one operation (or pass `--full` for all).",
-    ],
-    operations: options?.full
-      ? allOps
-      : allOps.map(({ op: name, kind, summary }) => ({ op: name, kind, summary })),
-  };
 }
 
 const hostOpError = transferError;
@@ -237,13 +112,16 @@ function killShellTree(child: ChildProcess, signal: NodeJS.Signals): void {
   try { child.kill(signal); } catch {}
 }
 
-async function execShell(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function execShell(params: Record<string, unknown>, abortSignal?: AbortSignal): Promise<Record<string, unknown>> {
   const command = params.command;
   if (typeof command !== "string" || !command.trim() || command.includes("\0")) {
     throw hostOpError("invalid_argument", "shell: command must be a non-empty string.");
   }
   if (Buffer.byteLength(command, "utf8") > SHELL_MAX_COMMAND_BYTES) {
     throw hostOpError("invalid_argument", `shell: command exceeds ${SHELL_MAX_COMMAND_BYTES} byte limit.`);
+  }
+  if (abortSignal?.aborted) {
+    throw hostOpError("action_timeout", "shell: aborted before execution.");
   }
   const cwd = expandPath(params.cwd, "cwd", os.homedir());
   let cwdStat: fs.Stats;
@@ -264,6 +142,10 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
   );
 
   return new Promise((resolve, reject) => {
+    if (abortSignal?.aborted) {
+      reject(hostOpError("action_timeout", "shell: aborted before execution."));
+      return;
+    }
     const child = spawn(command, {
       shell: true,
       cwd,
@@ -279,6 +161,7 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
     let stdoutTruncated = false;
     let stderrTruncated = false;
     let timedOut = false;
+    let aborted = false;
     let settled = false;
     let killEscalationTimer: ReturnType<typeof setTimeout> | undefined;
     let postKillSettleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -311,8 +194,13 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
       clearTimeout(timeoutTimer);
       if (killEscalationTimer) clearTimeout(killEscalationTimer);
       if (postKillSettleTimer) clearTimeout(postKillSettleTimer);
+      abortSignal?.removeEventListener("abort", onAbort);
       if (err) {
         reject(hostOpError("invalid_argument", `shell: failed to execute command (${err.message}).`));
+        return;
+      }
+      if (aborted) {
+        reject(hostOpError("action_timeout", "shell: aborted because parent computer script ended."));
         return;
       }
       resolve({
@@ -327,8 +215,8 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
       });
     };
 
-    const timeoutTimer = setTimeout(() => {
-      timedOut = true;
+    const terminateChild = () => {
+      if (killEscalationTimer) return;
       killShellTree(child, "SIGTERM");
       killEscalationTimer = setTimeout(() => {
         if (settled) return;
@@ -342,6 +230,17 @@ async function execShell(params: Record<string, unknown>): Promise<Record<string
         postKillSettleTimer.unref?.();
       }, SHELL_KILL_GRACE_MS);
       killEscalationTimer.unref?.();
+    };
+
+    const onAbort = () => {
+      aborted = true;
+      terminateChild();
+    };
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      terminateChild();
     }, timeoutMs);
     timeoutTimer.unref?.();
 
@@ -468,13 +367,14 @@ async function execStat(params: Record<string, unknown>): Promise<Record<string,
   }
 }
 
-function hostSchemaUsageHint(op: HostComputerOp): string {
-  const schema = HOST_SCHEMA_BY_OP.get(op);
-  const prefix = schema?.example ? `Pass --json '${JSON.stringify(schema.example)}' or run ` : "Run ";
-  return `${prefix}\`alook computer schema ${op}\` to inspect required params.`;
-}
-
-export async function executeHostComputerOp(op: HostComputerOp, rawParams?: unknown): Promise<unknown> {
+export async function executeHostComputerOp(
+  op: HostComputerOp,
+  rawParams?: unknown,
+  opts?: { signal?: AbortSignal },
+): Promise<unknown> {
+  if (opts?.signal?.aborted) {
+    throw hostOpError("action_timeout", `${op}: aborted before execution.`);
+  }
   try {
     const params = requireParamsObject(op, rawParams);
     switch (op) {
@@ -489,7 +389,7 @@ export async function executeHostComputerOp(op: HostComputerOp, rawParams?: unkn
           nodeVersion: process.version,
         };
       case "shell":
-        return await execShell(params);
+        return await execShell(params, opts?.signal);
       case "readFile":
         return await execReadFile(params);
       case "writeFile":
@@ -502,45 +402,98 @@ export async function executeHostComputerOp(op: HostComputerOp, rawParams?: unkn
   } catch (err) {
     const typed = err as { code?: unknown; hint?: unknown };
     if (typed && typed.code === "invalid_argument" && !typed.hint) {
-      typed.hint = hostSchemaUsageHint(op);
+      typed.hint = "Run `alook computer schema` to inspect the TypeScript API.";
     }
     throw err;
   }
 }
 
-export function collectComputerPiiTexts(value: unknown, out: string[] = [], depth = 0): string[] {
-  if (depth > 24 || value === null || value === undefined) return out;
-  if (typeof value === "string") {
-    if (value.length > 0) out.push(value);
-    return out;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    out.push(String(value));
-    return out;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectComputerPiiTexts(item, out, depth + 1);
-    return out;
-  }
-  if (typeof value === "object") {
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (key === "dataBase64") continue;
-      collectComputerPiiTexts(entry, out, depth + 1);
+const MAX_SCREENSHOT_WALK_DEPTH = 28;
+
+export function collectComputerPiiTexts(
+  value: unknown,
+  opts?: { skipInlinedScreenshotData?: boolean },
+): string[] {
+  const out: string[] = [];
+  const skipShotData = opts?.skipInlinedScreenshotData === true;
+  const seen = new Set<object>();
+  const stack: Array<{ node: unknown; insideScreenshot: boolean; depth: number }> = [
+    { node: value, insideScreenshot: false, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    const node = current.node;
+    if (node === null || node === undefined) continue;
+    if (typeof node === "string") {
+      if (node.length > 0) out.push(node);
+      continue;
+    }
+    if (typeof node === "number" && Number.isFinite(node)) {
+      out.push(String(node));
+      continue;
+    }
+    if (typeof node !== "object") continue;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        stack.push({ node: node[i], insideScreenshot: false, depth: current.depth + 1 });
+      }
+      continue;
+    }
+    const entries = Object.entries(node as Record<string, unknown>);
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const [key, entry] = entries[i]!;
+      if (key.length > 0) out.push(key);
+      if (
+        skipShotData
+        && current.insideScreenshot
+        && current.depth <= MAX_SCREENSHOT_WALK_DEPTH
+        && key === "dataBase64"
+        && typeof entry === "string"
+      ) {
+        continue;
+      }
+      stack.push({
+        node: entry,
+        insideScreenshot: key === "screenshot" && isPlainObject(entry),
+        depth: current.depth + 1,
+      });
     }
   }
   return out;
 }
 
-function visitScreenshotObjects(value: unknown, visit: (shot: Record<string, unknown>) => void, depth = 0): void {
-  if (depth > 16 || !value || typeof value !== "object") return;
-  if (Array.isArray(value)) {
-    for (const item of value) visitScreenshotObjects(item, visit, depth + 1);
-    return;
-  }
-  const obj = value as Record<string, unknown>;
-  if (isPlainObject(obj.screenshot)) visit(obj.screenshot);
-  for (const [key, entry] of Object.entries(obj)) {
-    if (key !== "screenshot") visitScreenshotObjects(entry, visit, depth + 1);
+export function visitScreenshotObjects(
+  value: unknown,
+  visit: (shot: Record<string, unknown>) => void,
+  opts?: { maxDepth?: number; onDepthExceeded?: () => void },
+): void {
+  const maxDepth = opts?.maxDepth ?? MAX_SCREENSHOT_WALK_DEPTH;
+  const seen = new Set<object>();
+  const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    if (depth > maxDepth) {
+      opts?.onDepthExceeded?.();
+      continue;
+    }
+    if (!node || typeof node !== "object") continue;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) {
+        stack.push({ node: node[i], depth: depth + 1 });
+      }
+      continue;
+    }
+    const obj = node as Record<string, unknown>;
+    if (isPlainObject(obj.screenshot)) visit(obj.screenshot);
+    for (const entry of Object.values(obj)) {
+      if (entry && typeof entry === "object") {
+        stack.push({ node: entry, depth: depth + 1 });
+      }
+    }
   }
 }
 
@@ -552,44 +505,105 @@ export type RemoteScreenshotOverflowDownloader = (
   meta: { transferId: string; bytes: number; sha256: string },
 ) => Promise<Buffer>;
 
+export interface VerifiedScreenshotDigest {
+  readonly sha256: string;
+  readonly size: number;
+}
+
+export type VerifiedScreenshotReadResult =
+  | { ok: true; bytes: Buffer; sha256: string; size: number }
+  | { ok: false; reason: "unreadable" | "too_large" | "modified" };
+
+export async function readVerifiedScreenshotFile(
+  filePath: string,
+  opts: { maxBytes: number; expected?: VerifiedScreenshotDigest },
+): Promise<VerifiedScreenshotReadResult> {
+  let fh: fs.promises.FileHandle | undefined;
+  try {
+    const lstat = await fs.promises.lstat(filePath);
+    if (!lstat.isFile() || lstat.isSymbolicLink()) return { ok: false, reason: "unreadable" };
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    fh = await fs.promises.open(filePath, openFlags);
+    const st = await fh.stat();
+    if (!st.isFile()) return { ok: false, reason: "unreadable" };
+    if (opts.expected && st.size !== opts.expected.size) return { ok: false, reason: "modified" };
+    if (st.size > opts.maxBytes) return { ok: false, reason: "too_large" };
+    const bytes = await fh.readFile();
+    if (bytes.byteLength > opts.maxBytes) return { ok: false, reason: "too_large" };
+    const digest = sha256Hex(bytes);
+    if (opts.expected && (bytes.byteLength !== opts.expected.size || digest !== opts.expected.sha256)) {
+      return { ok: false, reason: "modified" };
+    }
+    return { ok: true, bytes, sha256: digest, size: bytes.byteLength };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
+export type ScreenshotBytesPiiScanner = (bytes: Buffer, filename: string) => Promise<void>;
+
 export async function inlineRemoteScreenshots(
   value: unknown,
   allowInline = true,
   overflow?: { maxBytes: number; upload: RemoteScreenshotOverflowUploader },
+  expectedHashes?: ReadonlyMap<string, VerifiedScreenshotDigest>,
+  scanBytes?: ScreenshotBytesPiiScanner,
 ): Promise<void> {
   const shots: Record<string, unknown>[] = [];
-  visitScreenshotObjects(value, (shot) => shots.push(shot));
+  visitScreenshotObjects(value, (shot) => shots.push(shot), {
+    onDepthExceeded: () => {
+      throw hostOpError("invalid_argument", "Remote computer response exceeded maximum screenshot nesting depth.");
+    },
+  });
   let usedBytes = 0;
   let overflowUsed = false;
   for (const shot of shots) {
+    delete shot.dataBase64;
+    delete shot.transferBlob;
     if (typeof shot.path !== "string" || !shot.path) continue;
     const targetPath = shot.path;
     delete shot.path;
     if (!allowInline) continue;
-    try {
-      const st = await fs.promises.lstat(targetPath);
-      if (!st.isFile() || st.isSymbolicLink()) continue;
-      const maxReadable = overflow && !overflowUsed ? Math.max(INLINE_SCREENSHOT_MAX_BYTES, overflow.maxBytes) : INLINE_SCREENSHOT_MAX_BYTES;
-      if (st.size > maxReadable || (st.size > INLINE_SCREENSHOT_MAX_BYTES && (!overflow || overflowUsed))) {
-        shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
-        continue;
-      }
-      const bytes = await fs.promises.readFile(targetPath);
-      if (bytes.byteLength <= INLINE_SCREENSHOT_MAX_BYTES && usedBytes + bytes.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
-        usedBytes += bytes.byteLength;
-        shot.dataBase64 = bytes.toString("base64");
-      } else if (overflow && !overflowUsed && bytes.byteLength > 0 && bytes.byteLength <= overflow.maxBytes) {
-        overflowUsed = true;
-        try {
-          shot.transferBlob = await overflow.upload(bytes);
-        } catch {
-          shot.hint = 'Screenshot exceeded 320 KiB inline limit and ephemeral upload failed; retry with format: "jpeg" or a smaller maxEdge.';
-        }
-      } else {
+    const expected = expectedHashes ? expectedHashes.get(targetPath) : undefined;
+    if (expectedHashes && !expected) {
+      shot.hint = "Screenshot file was not produced by the computer driver and was omitted.";
+      continue;
+    }
+    const maxReadable = overflow && !overflowUsed
+      ? Math.max(INLINE_SCREENSHOT_MAX_BYTES, overflow.maxBytes)
+      : INLINE_SCREENSHOT_MAX_BYTES;
+    const readRes = await readVerifiedScreenshotFile(targetPath, { maxBytes: maxReadable, expected });
+    if (!readRes.ok) {
+      if (readRes.reason === "modified") {
+        shot.hint = "Screenshot file was modified after capture and was omitted.";
+      } else if (readRes.reason === "too_large") {
         shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
       }
-    } catch {
-      // Unreadable screenshot file — path already stripped.
+      continue;
+    }
+    const bytes = readRes.bytes;
+    if (bytes.byteLength > INLINE_SCREENSHOT_MAX_BYTES && (!overflow || overflowUsed)) {
+      shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
+      continue;
+    }
+    if (scanBytes) {
+      const ext = shot.format === "jpeg" ? "jpg" : "png";
+      await scanBytes(bytes, `screenshot.${ext}`);
+    }
+    if (bytes.byteLength <= INLINE_SCREENSHOT_MAX_BYTES && usedBytes + bytes.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
+      usedBytes += bytes.byteLength;
+      shot.dataBase64 = bytes.toString("base64");
+    } else if (overflow && !overflowUsed && bytes.byteLength > 0 && bytes.byteLength <= overflow.maxBytes) {
+      overflowUsed = true;
+      try {
+        shot.transferBlob = await overflow.upload(bytes);
+      } catch {
+        shot.hint = 'Screenshot exceeded 320 KiB inline limit and ephemeral upload failed; retry with format: "jpeg" or a smaller maxEdge.';
+      }
+    } else {
+      shot.hint = 'Screenshot exceeded 320 KiB inline tunnel limit; retry with format: "jpeg" or a smaller maxEdge.';
     }
   }
 }
@@ -635,77 +649,57 @@ function writeScreenshotTempFile(
   return dest;
 }
 
-export async function finalizeLocalScreenshot(
-  value: unknown,
-  saveTo?: { path: unknown; mkdirp?: boolean },
-): Promise<void> {
-  const shots: Record<string, unknown>[] = [];
-  visitScreenshotObjects(value, (shot) => shots.push(shot));
-  for (const shot of shots) {
-    if (typeof shot.path !== "string" || !shot.path) continue;
-    let bytes: Buffer;
-    try {
-      bytes = await fs.promises.readFile(shot.path);
-    } catch (err) {
-      if (saveTo) throw err;
-      continue;
-    }
-    shot.bytes = bytes.byteLength;
-    shot.sha256 = sha256Hex(bytes);
-    if (saveTo) {
-      const ext = shot.format === "jpeg" ? "jpg" : "png";
-      const written = await atomicWriteBinaryFile(saveTo.path, bytes, "saveTo", "captureDisplay", {
-        sourceFilename: `screenshot.${ext}`,
-        mkdirp: saveTo.mkdirp === true,
-      });
-      shot.path = written.path;
-    }
-  }
-}
-
 export async function materializeRemoteScreenshotsAsync(
   value: unknown,
   opts?: {
     tempDir?: string;
-    saveTo?: { path: unknown; mkdirp?: boolean };
     downloadOverflow?: RemoteScreenshotOverflowDownloader;
+    scanBytes?: ScreenshotBytesPiiScanner;
   },
 ): Promise<void> {
   const tempDir = opts?.tempDir ?? path.join(os.homedir(), ".alook", "cache", "remote-computer");
   const dirState = { ready: false };
   const shots: Record<string, unknown>[] = [];
-  visitScreenshotObjects(value, (shot) => shots.push(shot));
+  visitScreenshotObjects(value, (shot) => shots.push(shot), {
+    onDepthExceeded: () => {
+      throw hostOpError("invalid_argument", "Remote computer response exceeded maximum screenshot nesting depth.");
+    },
+  });
   let usedInlineBytes = 0;
   for (const shot of shots) {
     let buf: Buffer | null = null;
-    if (typeof shot.dataBase64 === "string" && shot.dataBase64) {
-      const rawBase64 = shot.dataBase64;
-      delete shot.dataBase64;
+    const rawBase64 = shot.dataBase64;
+    const rawBlob = shot.transferBlob;
+    delete shot.dataBase64;
+    delete shot.transferBlob;
+    if (typeof rawBase64 === "string" && rawBase64) {
       const decoded = Buffer.from(rawBase64, "base64");
       if (decoded.byteLength > 0 && usedInlineBytes + decoded.byteLength <= INLINE_SCREENSHOT_TOTAL_BUDGET) {
         usedInlineBytes += decoded.byteLength;
         buf = decoded;
       }
-    } else if (isPlainObject(shot.transferBlob)) {
-      const raw = shot.transferBlob;
-      delete shot.transferBlob;
-      if (opts?.downloadOverflow && typeof raw.transferId === "string" && typeof raw.bytes === "number" && typeof raw.sha256 === "string") {
-        const downloaded = await opts.downloadOverflow({ transferId: raw.transferId, bytes: raw.bytes, sha256: raw.sha256 });
+    } else if (isPlainObject(rawBlob)) {
+      if (
+        opts?.downloadOverflow
+        && typeof rawBlob.transferId === "string"
+        && typeof rawBlob.bytes === "number"
+        && typeof rawBlob.sha256 === "string"
+      ) {
+        const downloaded = await opts.downloadOverflow({
+          transferId: rawBlob.transferId,
+          bytes: rawBlob.bytes,
+          sha256: rawBlob.sha256,
+        });
         if (downloaded.byteLength > 0) buf = downloaded;
       }
     }
     if (!buf) continue;
+    if (opts?.scanBytes) {
+      const ext = shot.format === "jpeg" ? "jpg" : "png";
+      await opts.scanBytes(buf, `screenshot.${ext}`);
+    }
     shot.bytes = buf.byteLength;
     shot.sha256 = sha256Hex(buf);
-    if (opts?.saveTo) {
-      const ext = shot.format === "jpeg" ? "jpg" : "png";
-      const written = await atomicWriteBinaryFile(opts.saveTo.path, buf, "saveTo", "captureDisplay", {
-        sourceFilename: `screenshot.${ext}`,
-        mkdirp: opts.saveTo.mkdirp === true,
-      });
-      shot.path = written.path;
-    } else {
-      shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
-    }
+    shot.path = writeScreenshotTempFile(tempDir, dirState, shot.format, buf);
   }
 }

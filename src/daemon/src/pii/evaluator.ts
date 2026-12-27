@@ -5,6 +5,29 @@ import { Worker } from "node:worker_threads";
 import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
 import { resolveNativeBuiltin, transpilePiiSource, type NativeBuiltinFn } from "./native-builtins.js";
 
+export function resolveQuickJsAssetPaths(): { corePath: string; variantPath: string } {
+  const stagedCoreCandidates = [
+    new URL("../assets/quickjs/core/index.js", import.meta.url),
+    new URL("./assets/quickjs/core/index.js", import.meta.url),
+  ];
+  const stagedVariantCandidates = [
+    new URL("../assets/quickjs/variant/index.js", import.meta.url),
+    new URL("./assets/quickjs/variant/index.js", import.meta.url),
+  ];
+  for (let i = 0; i < stagedCoreCandidates.length; i += 1) {
+    const corePath = fileURLToPath(stagedCoreCandidates[i]!);
+    const variantPath = fileURLToPath(stagedVariantCandidates[i]!);
+    if (existsSync(corePath) && existsSync(variantPath)) {
+      return { corePath, variantPath };
+    }
+  }
+  const req = createRequire(import.meta.url);
+  return {
+    corePath: req.resolve("quickjs-emscripten-core"),
+    variantPath: req.resolve("@jitl/quickjs-wasmfile-release-sync"),
+  };
+}
+
 export class PiiError extends Error {
   readonly hint?: string;
   readonly pluginName?: string;
@@ -565,30 +588,7 @@ export class PiiRunner {
       let worker = this.worker;
       if (!worker) {
         try {
-          const stagedCoreCandidates = [
-            new URL("../assets/quickjs/core/index.js", import.meta.url),
-            new URL("./assets/quickjs/core/index.js", import.meta.url),
-          ];
-          const stagedVariantCandidates = [
-            new URL("../assets/quickjs/variant/index.js", import.meta.url),
-            new URL("./assets/quickjs/variant/index.js", import.meta.url),
-          ];
-          let corePath: string | undefined;
-          let variantPath: string | undefined;
-          for (let i = 0; i < stagedCoreCandidates.length; i += 1) {
-            const candidateCore = fileURLToPath(stagedCoreCandidates[i]!);
-            const candidateVariant = fileURLToPath(stagedVariantCandidates[i]!);
-            if (existsSync(candidateCore) && existsSync(candidateVariant)) {
-              corePath = candidateCore;
-              variantPath = candidateVariant;
-              break;
-            }
-          }
-          if (!corePath || !variantPath) {
-            const req = createRequire(import.meta.url);
-            corePath = req.resolve("quickjs-emscripten-core");
-            variantPath = req.resolve("@jitl/quickjs-wasmfile-release-sync");
-          }
+          const { corePath, variantPath } = resolveQuickJsAssetPaths();
           worker = new Worker(workerSource, {
             eval: true,
             workerData: {

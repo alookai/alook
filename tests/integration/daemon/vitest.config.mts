@@ -33,6 +33,7 @@ export default mergeConfig(shared, defineConfig({
   resolve: {
     alias: [
       ...buildSharedAliases(),
+      { find: /^@alook\/computer-driver$/, replacement: resolve(root, "src/daemon/computer-driver/src/index.ts") },
       { find: /^@alook\/test-utils$/, replacement: resolve(root, "tests/utils/src/index.ts") },
     ],
   },
