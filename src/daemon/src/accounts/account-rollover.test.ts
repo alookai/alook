@@ -105,7 +105,7 @@ function createHarness(opts: {
 describe("Account session rollover & declarative sessionOwner SSOT", () => {
   it("blocks stale sessionId across idle, busy, stopped, sleeping, and preserves a->b->a bounce", async () => {
     const workRoot = makeTmp();
-    const ids = ["bot_idle", "bot_busy", "bot_stopped", "bot_sleep", "bot_bounce", "bot_other"] as const;
+    const ids = ["bot_idle", "bot_busy", "bot_stopped", "bot_sleep", "bot_bounce"] as const;
     for (const id of ids) mkdirSync(join(workRoot, id), { recursive: true });
     const runtimes: Record<string, BuiltinBackendId> = {
       bot_idle: "agy",
@@ -113,14 +113,12 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       bot_stopped: "agy",
       bot_sleep: "agy",
       bot_bounce: "agy",
-      bot_other: "claude",
     };
-    const h = createHarness({ workRoot, runtimes, active: { agy: "acc_a", claude: "acc_c1" } });
+    const h = createHarness({ workRoot, runtimes, active: { agy: "acc_a" } });
     for (const id of ["bot_stopped", "bot_sleep", "bot_bounce"] as const) {
       h.timeline!.setSession(id, `sess-${id}-a`, undefined, "acc_a");
       h.timeline!.recordInboxPull(id, null, [SEED_MSG]);
     }
-    h.timeline!.setSession("bot_other", "sess-other-c1", undefined, "acc_c1");
 
     try {
       for (const id of ["bot_idle", "bot_busy", "bot_stopped"] as const) {

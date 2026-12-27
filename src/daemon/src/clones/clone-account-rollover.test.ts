@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { makeRuntimeConfig } from "@alook/shared";
 import { CredentialBroker } from "../credentials/credential-broker.js";
+import { fakeSession, type FakeSession } from "../test-utils/daemon-test-harness.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import { LocalCloneRuntime } from "./runtime.js";
 import type { CloneManagedSession, CloneSessionEvent } from "./workspace.js";
@@ -25,21 +26,18 @@ type MiniSession = CloneManagedSession & {
   sent: string[];
   midTurnDelivery?: "steer" | "safe_boundary_queue";
   onSteer?: () => Promise<{ delivered: boolean }>;
-  onSend?: () => Promise<void>;
   emit(ev: CloneSessionEvent): void;
 };
 
 function makeMiniSession(opts: {
   backendId?: BuiltinBackendId;
   accountId?: string | null;
-  hasCustomEndpoint?: boolean;
   midTurnDelivery?: "steer" | "safe_boundary_queue";
 } = {}): MiniSession {
   const listeners = new Set<(ev: CloneSessionEvent) => void>();
   const s: MiniSession = {
     backendId: opts.backendId ?? "codex-cli",
     ...(opts.accountId !== undefined ? { accountId: opts.accountId } : {}),
-    ...(opts.hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
     ...(opts.midTurnDelivery ? { midTurnDelivery: opts.midTurnDelivery } : {}),
     closed: false,
     sent: [],
@@ -52,7 +50,6 @@ function makeMiniSession(opts: {
     },
     async send({ text, steer }) {
       if (steer && s.onSteer) return s.onSteer();
-      if (s.onSend) return s.onSend();
       s.sent.push(text);
       return undefined;
     },
@@ -340,8 +337,13 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       await rtLeg2.closeAll();
     }
 
-    // 5. createDaemonLocalCloneRuntime wires custom Claude endpoint + skips rollover cleanly, and omitted
-    // activeAccountIdFor never loops.
+    // 6. createDaemonLocalCloneRuntime propagates hasCustomEndpoint: true for custom Claude clones and skips
+    // managed claude pool rollover without stopping or respawning the live idle session.
+    let spawnCount = 0;
+    let stopCount = 0;
+    let sentCount = 0;
+    const seenActiveCustom: boolean[] = [];
+    const seenEnvCustom: boolean[] = [];
     const daemonClones = createDaemonLocalCloneRuntime({
       stateRootDir: makeTmp("dcl-state-"),
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("dcl-vch-") }),
@@ -362,39 +364,76 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         snapshot: () => ({ agents: {} }),
         deliver: () => true,
       }) as never,
-      activeAccountIdFor: (_b, opts) => (opts?.hasCustomEndpoint ? null : "acc_managed"),
-      resolveAccountEnv: (_b, opts) => ({
-        pool: "claude",
-        accountId: opts?.hasCustomEndpoint ? null : "acc_managed",
-        env: {},
-        stripKeys: [],
-      }),
-      daemonSessionFactory: () => {
-        let endStream!: () => void;
-        let resolveClosed!: () => void;
-        const closed = new Promise<void>((r) => { resolveClosed = r; });
+      activeAccountIdFor: (_b, opts) => {
+        seenActiveCustom.push(Boolean(opts?.hasCustomEndpoint));
+        return opts?.hasCustomEndpoint ? null : "acc_managed";
+      },
+      resolveAccountEnv: (_b, opts) => {
+        seenEnvCustom.push(Boolean(opts?.hasCustomEndpoint));
         return {
-          sessionInstanceId: "si-1",
-          events: (async function* () {
-            await new Promise<void>((r) => { endStream = r; });
-          })(),
-          closed,
-          snapshot: () => ({ state: "running" }),
-          start: async () => ({ status: "accepted", commandId: "c1", delivery: "prompt", turnId: "t1" }),
-          send: async () => ({ status: "accepted", commandId: "c2", delivery: "prompt", turnId: "t2" }),
-          stop: async () => {
-            endStream?.();
-            resolveClosed();
-            return { outcome: "stopped", requested: true, exitCode: 0, signal: null, cleanup: { status: "ok" } };
-          },
-        } as never;
+          pool: "claude",
+          accountId: opts?.hasCustomEndpoint ? null : "acc_managed",
+          env: {},
+          stripKeys: [],
+        };
+      },
+      daemonSessionFactory: () => {
+        spawnCount += 1;
+        const s: FakeSession = fakeSession({ closeOnStop: true });
+        const origStart = s.start.bind(s);
+        const origSend = s.send.bind(s);
+        const origStop = s.stop.bind(s);
+        const complete = (commandId: string, turnId: string) => {
+          sentCount += 1;
+          queueMicrotask(() => {
+            void s.pushAgentEvent({
+              type: "turn_completed",
+              turnId,
+              commandIds: [commandId],
+              result: { outcome: "success", backendSessionId: "cu-sid-1" },
+            });
+          });
+        };
+        s.start = async (input) => {
+          const p = origStart(input);
+          s.startResolver?.();
+          const res = await p;
+          complete(input.id, "t1");
+          return res;
+        };
+        s.send = async (input) => {
+          const res = await origSend(input);
+          complete(input.id, "t2");
+          return res;
+        };
+        s.stop = async (...args) => {
+          stopCount += 1;
+          return origStop(...args);
+        };
+        return s as never;
       },
     });
     daemonClones.setProxyUrl("http://127.0.0.1:1");
     try {
       const cCustom = await daemonClones.runtime.createClone("bot-cu", "Custom Claude");
+      daemonClones.runtime.sendMessage("bot-cu", { isMain: true }, { threadSeq: null, text: `@${cCustom.handle} hi` });
+      await vi.waitFor(() => expect(sentCount).toBe(1));
+      expect(spawnCount).toBe(1);
+      expect(seenActiveCustom).toContain(true);
+      expect(seenEnvCustom).toContain(true);
+
       daemonClones.runtime.rolloverIdleSessions(["claude"]);
-      expect(daemonClones.runtime.listActiveClones("bot-cu")[0]?.handle).toBe(cCustom.handle);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(stopCount).toBe(0);
+
+      daemonClones.runtime.sendMessage(
+        "bot-cu",
+        { isMain: true },
+        { threadSeq: null, text: `@${cCustom.handle} follow-up` },
+      );
+      await vi.waitFor(() => expect(sentCount).toBe(2));
+      expect(spawnCount).toBe(1);
+      expect(stopCount).toBe(0);
     } finally {
       await daemonClones.runtime.closeAll();
     }
