@@ -969,6 +969,21 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(errors.length).toBeGreaterThan(0);
     expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmChannelId).toBeUndefined();
     expect(clones.store.listPendingOwnerDmDeletes("bot-1")).toContain("ch_dm_43");
+
+    // sidechat:deleted uses preserveOwnerDm + clearOwnerDm: skips upstream DELETE, drops pending delete, clears dead link, and recoverClone creates fresh thread
+    const recoveredAgain = await clones.recoverClone("bot-1", created.handle);
+    expect(recoveredAgain.ownerDmRef).toBe("/.dm/gus#1813/#44");
+    clones.store.addPendingOwnerDmDelete("bot-1", "ch_dm_44");
+    seen.length = 0;
+    await clones.deleteClone("bot-1", created.handle, { preserveOwnerDm: true, clearOwnerDm: true });
+    expect(seen.some((req) => req.method === "DELETE")).toBe(false);
+    expect(clones.store.listPendingOwnerDmDeletes("bot-1")).not.toContain("ch_dm_44");
+    expect(clones.listActiveOwnerDmChannelIds("bot-1")).not.toContain("ch_dm_44");
+    expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmChannelId).toBeUndefined();
+    expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmRef).toBeUndefined();
+    const afterSidechatRecover = await clones.recoverClone("bot-1", created.handle);
+    expect(afterSidechatRecover.ownerDmRef).toBe("/.dm/gus#1813/#45");
+    expect(clones.store.getClone("bot-1", created.handle)?.ownerDmChannelId).toBe("ch_dm_45");
   });
 
   it("retries createOwnerDmThread with identical Idempotency-Key, persists failed deletes until drained, and syncs bound clone purpose on proxy PATCH rename", async () => {

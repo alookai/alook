@@ -2258,7 +2258,7 @@ describe("current socket frame version admission", () => {
       expect(sdkWs.send).not.toHaveBeenCalled()
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 42_000, limit: 272_000 } })
 
-      // Context-only change -> ONLY BOT_CONTEXT_USAGE + persists context key (without rewriting owned-bot-runtime); duplicate is deduped
+      // Hot mid-turn working context-only tick broadcasts live BOT_CONTEXT_USAGE with 0 DO storage writes (< 30s throttle); duplicate is deduped
       ws.send.mockClear()
       storage.put.mockClear()
       await expectResponseJson(
@@ -2266,8 +2266,7 @@ describe("current socket frame version admission", () => {
         200,
         { sent: 1, changed: true },
       )
-      expect(storage.put).toHaveBeenCalledTimes(1)
-      expect(storage.put).toHaveBeenCalledWith("owned-bot-context-usage", { bot_1: { used: 84_000, limit: 272_000 } })
+      expect(storage.put).not.toHaveBeenCalled()
       expect(readSentFrames(ws)).toEqual([{
         type: "community:bot.context_usage",
         bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
@@ -2283,9 +2282,47 @@ describe("current socket frame version admission", () => {
       expect(storage.put).not.toHaveBeenCalled()
       expect(ws.send).not.toHaveBeenCalled()
 
-      // Cold wake after DO hibernation re-hydrates persisted contextUsage for online bots (pruning offline/corrupt entries)
+      // Working -> idle transition without new contextUsage flushes the dirty in-memory contextUsage to storage before hibernation
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { state: "idle" }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 84_000, limit: 272_000 } })
+
+      // After >= 30s during a working turn, a hot working context tick persists once; restore working state for downstream assertions
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000)
+      try {
+        await expectResponseJson(upsertBotRuntime(durable, "bot_1", { state: "working" }), 200, { sent: 1, changed: true })
+        storage.put.mockClear()
+        await expectResponseJson(
+          upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
+          200,
+          { sent: 0, changed: false },
+        )
+        await expectResponseJson(
+          upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 85_000, limit: 272_000 } }),
+          200,
+          { sent: 1, changed: true },
+        )
+        expect(storage.put).toHaveBeenCalledWith("owned-bot-context-usage", { bot_1: { used: 85_000, limit: 272_000 } })
+        await expectResponseJson(
+          upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
+          200,
+          { sent: 1, changed: true },
+        )
+      } finally {
+        nowSpy.mockRestore()
+      }
+
+      // Cold wake after DO hibernation re-hydrates persisted contextUsage (both with and without limit) while pruning offline/corrupt entries
+      store.set("owned-bot-runtime", {
+        ...(store.get("owned-bot-runtime") as Record<string, unknown>),
+        bot_nolimit: runtimeBot("bot_nolimit", "idle"),
+      })
       store.set("owned-bot-context-usage", {
         bot_1: { used: 84_000, limit: 272_000 },
+        bot_nolimit: { used: 5_000 },
         bot_offline: { used: 9_999, limit: 200_000 },
         bot_corrupt: { used: -5 },
       })
@@ -2293,10 +2330,18 @@ describe("current socket frame version admission", () => {
       const wsAfterWake = await authNewSocket(hibernatedWake, getWebSockets, OWNER_IDENTITY)
       expect(readSentFrames(wsAfterWake).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
         type: "community:bot.context_usage",
-        bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
+        bots: [
+          { botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } },
+          { botId: "bot_nolimit", contextUsage: { used: 5_000 } },
+        ],
         snapshot: true,
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }])
+      // Clean up bot_nolimit from shared store so subsequent assertions only observe bot_1
+      const runtimeMap = { ...(store.get("owned-bot-runtime") as Record<string, unknown>) }
+      delete runtimeMap.bot_nolimit
+      store.set("owned-bot-runtime", runtimeMap)
+      store.set("owned-bot-context-usage", { bot_1: { used: 84_000, limit: 272_000 } })
       getWebSockets.mockImplementation(() => [ws, sdkWs])
 
       // Direct community-broadcast of BOT_CONTEXT_USAGE is also blocked for SDK sockets
@@ -2354,7 +2399,7 @@ describe("current socket frame version admission", () => {
       }])
 
       // Broadcast batch offline/removal clears persisted contextUsage
-      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 12_000 } }), 200)
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: { used: 12_000 } }), 200)
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 12_000 } })
       const batchRes = await durable.fetch(new Request("http://internal/community-broadcast-batch", {
         method: "POST",
@@ -2383,10 +2428,10 @@ describe("current socket frame version admission", () => {
       getWebSockets.mockImplementation(() => [ws, sdkWs])
 
       // Explicit null, offline_machine, remove_bot clears remove persisted key, and cold wake reflects empty state
-      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 12_000 } }), 200)
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: { used: 12_000 } }), 200)
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 12_000 } })
       ws.send.mockClear()
-      await expectResponseJson(upsertBotRuntime(durable, "bot_1", { contextUsage: null }), 200, { sent: 1, changed: true })
+      await expectResponseJson(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: null }), 200, { sent: 1, changed: true })
       expect(store.has("owned-bot-context-usage")).toBe(false)
       expect(readSentFrames(ws)).toEqual([{
         type: "community:bot.context_usage",
@@ -2394,7 +2439,7 @@ describe("current socket frame version admission", () => {
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }])
 
-      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 9_000 } }), 200)
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: { used: 9_000 } }), 200)
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 9_000 } })
       ws.send.mockClear()
       await expectResponseJson(offlineMachine(durable), 200, { sent: 1, changed: true })
@@ -2408,7 +2453,7 @@ describe("current socket frame version admission", () => {
         },
       ])
 
-      await expectStatus(upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 7_000 } }), 200)
+      await expectStatus(upsertBotRuntime(durable, "bot_1", { state: "idle", contextUsage: { used: 7_000 } }), 200)
       expect(store.get("owned-bot-context-usage")).toEqual({ bot_1: { used: 7_000 } })
       ws.send.mockClear()
       await expectResponseJson(postOwnedBotRuntime(durable, { op: "remove_bot", botId: "bot_1" }), 200, { sent: 1, changed: true })

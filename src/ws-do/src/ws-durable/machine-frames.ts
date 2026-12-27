@@ -7,7 +7,7 @@ import { setBoundedMapEntry } from "./bounded-map"
 import {
   IDENTITY_KEY,
   MAX_OWNED_BOT_RUNTIME_ENTRIES,
-  enqueueMachineRuntimeFrame,
+  enqueueMachineRuntimeTask,
   type CommunityMachineIdentity,
   type WsDurableContext,
 } from "./internal"
@@ -63,7 +63,7 @@ export async function handleCommunityMachineMessage(
         setBoundedMapEntry(sync.latestActivitySeqByBotId, rawAgentId, ingressSeq, MAX_OWNED_BOT_RUNTIME_ENTRIES)
       }
     }
-    await enqueueMachineRuntimeFrame(sync, async () => {
+    await enqueueMachineRuntimeTask(sync, "frameQueue", async () => {
       const identity = await getMachineIdentity(context)
       if (!identity) {
         context.log.warn("community machine message with no cached identity")

@@ -498,7 +498,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
         type: "sidechat:deleted",
         botId: sidechatDeleteTarget.botId,
         channelId,
-      }).catch(() => {})
+      })
     }
 
     return new Response(null, { status: 204 })

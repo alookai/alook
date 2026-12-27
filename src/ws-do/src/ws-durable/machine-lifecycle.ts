@@ -198,7 +198,10 @@ export async function markIdentityOffline(
   cause: "close" | "expire",
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
 ): Promise<boolean> {
-  if (context.machineRuntimeSync) {
+  if (
+    context.machineRuntimeSync
+    && !hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)
+  ) {
     context.machineRuntimeSync.latestOfflineSeq = ++context.machineRuntimeSync.ingressSeq
   }
   const db = createDb(context.env.DB)
@@ -303,9 +306,6 @@ export async function handleCommunityMachineClose(
     return
   }
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
-  if (context.machineRuntimeSync) {
-    context.machineRuntimeSync.latestOfflineSeq = ++context.machineRuntimeSync.ingressSeq
-  }
   clearPendingTunnels(context)
   try {
     const flipped = await markIdentityOffline(context, identity, "close", closingSocket)

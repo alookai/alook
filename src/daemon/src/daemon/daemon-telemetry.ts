@@ -677,6 +677,15 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     activityReassertTimers.clear();
   };
 
+  const activeMainAgentIds = (): string[] => {
+    const active = new Set<string>();
+    for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
+      if (info.state === "starting" || info.state === "running") {
+        active.add(info.agentId);
+      }
+    }
+    return [...active];
+  };
   return {
     dailyTokenUsage,
     activeRuntimeTracker,
@@ -785,22 +794,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     startActivityReassert,
     stopActivityReassert,
     stopAllActivityReasserts,
-    activeMainAgentIds: () => {
-      const active = new Set<string>();
-      for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
-        if (info.state === "starting" || info.state === "running") {
-          active.add(info.agentId);
-        }
-      }
-      return [...active];
-    },
+    activeMainAgentIds,
     activeAgentIds: () => {
-      const active = new Set<string>();
-      for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
-        if (info.state === "starting" || info.state === "running") {
-          active.add(info.agentId);
-        }
-      }
+      const active = new Set<string>(activeMainAgentIds());
       for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
         active.add(agentId);
       }

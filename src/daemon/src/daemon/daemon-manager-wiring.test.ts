@@ -798,6 +798,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
   it("handles sidechat:deleted by soft-deleting bound active clones with preserveOwnerDm and ignores deleted/unknown channels", async () => {
     const commandHandlers: Array<(cmd: unknown) => unknown> = [];
     const deleteClone = vi.fn(async () => ({ deleted: true }));
+    const removePendingOwnerDmDelete = vi.fn();
     const findByOwnerDmChannelId = vi.fn((botId: string, channelId: string) => {
       if (botId === "bot-1" && channelId === "ch_active") {
         return { record: { handle: "Bot#0001#1111" }, deleted: false };
@@ -843,7 +844,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       getFollowWatchdog: () => null,
       getLocalClones: () => ({
         runtime: {
-          store: { findByOwnerDmChannelId },
+          store: { findByOwnerDmChannelId, removePendingOwnerDmDelete },
           deleteClone,
         },
       }) as never,
@@ -860,12 +861,20 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     };
 
     expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_active" })).toBeDefined();
-    expect(deleteClone).toHaveBeenCalledExactlyOnceWith("bot-1", "Bot#0001#1111", { preserveOwnerDm: true });
+    expect(removePendingOwnerDmDelete).toHaveBeenCalledWith("bot-1", "ch_active");
+    expect(deleteClone).toHaveBeenCalledExactlyOnceWith(
+      "bot-1",
+      "Bot#0001#1111",
+      { preserveOwnerDm: true, clearOwnerDm: true },
+    );
 
-    // Already soft-deleted and unknown channels are clean no-ops
+    // Already soft-deleted and unknown channels still clear pending DM delete without re-deleting clone
     deleteClone.mockClear();
+    removePendingOwnerDmDelete.mockClear();
     expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_deleted" })).toBeDefined();
     expect(dispatch({ type: "sidechat:deleted", botId: "bot-1", channelId: "ch_missing" })).toBeDefined();
+    expect(removePendingOwnerDmDelete).toHaveBeenCalledWith("bot-1", "ch_deleted");
+    expect(removePendingOwnerDmDelete).toHaveBeenCalledWith("bot-1", "ch_missing");
     expect(deleteClone).not.toHaveBeenCalled();
 
     // Teardown errors are logged and swallowed

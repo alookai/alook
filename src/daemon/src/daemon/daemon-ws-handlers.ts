@@ -390,9 +390,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   channel.onCommand((command) => {
     if (command.type !== "sidechat:deleted") return;
     const localClones = deps.getLocalClones?.();
+    localClones?.runtime.store.removePendingOwnerDmDelete?.(command.botId, command.channelId);
     const found = localClones?.runtime.store.findByOwnerDmChannelId(command.botId, command.channelId);
     if (found && !found.deleted) {
-      void localClones!.runtime.deleteClone(command.botId, found.record.handle, { preserveOwnerDm: true }).catch((err) => {
+      const delOpts = { preserveOwnerDm: true, clearOwnerDm: true };
+      void localClones!.runtime.deleteClone(command.botId, found.record.handle, delOpts).catch((err) => {
         log.warn("failed to soft-delete clone on sidechat deletion", {
           botId: command.botId,
           channelId: command.channelId,

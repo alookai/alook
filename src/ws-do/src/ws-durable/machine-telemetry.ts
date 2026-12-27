@@ -27,7 +27,6 @@ import { flushDaemonAnalyticsEvents, readMachineSocketAnalyticsDefaults } from "
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
-import { hasLiveMachineSocket } from "./machine-lifecycle"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
@@ -189,12 +188,7 @@ export async function handleActivityFrame(
   if (!activityParse.success) return false
   const isStaleAfterOffline = (): boolean => {
     const sync = context.machineRuntimeSync
-    return Boolean(
-      sync
-      && activitySeq > 0
-      && sync.latestOfflineSeq > activitySeq
-      && !hasLiveMachineSocket(context, identity.userId, identity.machineId),
-    )
+    return Boolean(sync && activitySeq > 0 && sync.latestOfflineSeq > activitySeq)
   }
   if (isStaleAfterOffline()) return true
 
@@ -441,6 +435,7 @@ export async function handleActivityFrame(
         const sanitizedClones = effectiveClones !== undefined
           ? (effectiveClones.length > 0 ? await sanitizeCloneSnapshots(agentId, effectiveClones) : [])
           : undefined
+        if (isStaleAfterOffline()) return true
         const delivered = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "upsert_bot",
           botId: agentId,

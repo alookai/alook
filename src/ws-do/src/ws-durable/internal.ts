@@ -86,23 +86,14 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
   }
 }
 
-export function enqueueMachineRuntimeFrame<T>(
+export function enqueueMachineRuntimeTask<T>(
   sync: MachineRuntimeSyncState | undefined,
+  lane: "frameQueue" | "rpcQueue",
   task: () => Promise<T>,
 ): Promise<T> {
   if (!sync) return task()
-  const run = sync.frameQueue.catch(() => {}).then(task)
-  sync.frameQueue = run.then(() => {}, () => {})
-  return run
-}
-
-export function enqueueMachineRuntimeRpc<T>(
-  sync: MachineRuntimeSyncState | undefined,
-  task: () => Promise<T>,
-): Promise<T> {
-  if (!sync) return task()
-  const run = sync.rpcQueue.catch(() => {}).then(task)
-  sync.rpcQueue = run.then(() => {}, () => {})
+  const run = sync[lane].catch(() => {}).then(task)
+  sync[lane] = run.then(() => {}, () => {})
   return run
 }
 

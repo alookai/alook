@@ -293,6 +293,16 @@ export async function handleReadyFrame(
     }
 
     const sync = context.machineRuntimeSync
+    const abortIfOfflineSuperseded = async (): Promise<boolean> => {
+      if (!sync || readySeq <= 0 || sync.latestOfflineSeq <= readySeq) return false
+      if (!(await isReadyEpochStillLive(context, identity))) {
+        await recoverClosedReady(context, identity)
+      } else {
+        await scheduleHeartbeatAlarm(context)
+      }
+      return true
+    }
+    if (await abortIfOfflineSuperseded()) return true
     const supersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
     const supersededActivityBotIds = new Set<string>()
     if (sync && readySeq > 0) {
@@ -345,11 +355,13 @@ export async function handleReadyFrame(
       await recoverClosedReady(context, identity)
       return true
     }
+    if (await abortIfOfflineSuperseded()) return true
 
     await context.ctx.storage.put<CommunityMachineHandle>(HANDLE_KEY, {
       userId: identity.userId,
       machineId: machine.id,
     })
+    if (await abortIfOfflineSuperseded()) return true
 
     const stillSupersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
     if (!stillSupersededByNewerReady) {
@@ -382,6 +394,8 @@ export async function handleReadyFrame(
         })
       }
     }
+
+    if (await abortIfOfflineSuperseded()) return true
 
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])
     const nextCanonical = canonicalRuntimes(availableRuntimes)

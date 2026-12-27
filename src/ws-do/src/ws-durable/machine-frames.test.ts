@@ -1331,11 +1331,80 @@ describe("WebSocketDurableObject", () => {
       mockStubFetch.mockClear()
       mockUpdateProfile.mockClear()
 
+      // Even if a replacement socket ws2 reconnects before old ws1's D1 call resolves, old ws1 stays fenced!
+      const ws2 = createMachineSocket()
+      getWebSockets.mockReturnValue([ws2])
       resolveBinding({ machineId: "cm_1", runtime: "claude", isActive: true })
       await activityP
 
       expect(mockUpdateProfile).not.toHaveBeenCalled()
       expect(await readStubFetchBodies("/owned-bot-runtime")).toEqual([])
+    })
+
+    it("fences stale ready across storage.put(HANDLE_KEY) close and does not let expired alarm fence a newly connected ws2", async () => {
+      // 1. ws1 ready closes during storage.put(HANDLE_KEY) -> recovers cleanly without replace_machine or online publish
+      {
+        const { durable, ws, store, storage, getWebSockets } = createConnectedMachineDO()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.1.95" },
+          priorStatus: "offline",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValueOnce([
+          { id: "bot-1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+        mockMarkMachineOffline.mockResolvedValueOnce({
+          id: "cm_1",
+          userId: "u_1",
+          status: "offline",
+          lastSeenAt: "2026-12-27T00:00:00.000Z",
+        })
+        let resolveHandlePut!: () => void
+        const origPut = storage.put.getMockImplementation()!
+        storage.put.mockImplementation(async (keyOrEntries: string | Record<string, unknown>, val?: unknown) => {
+          if (keyOrEntries === "community-machine-handle") {
+            await new Promise<void>((r) => { resolveHandlePut = r })
+          }
+          return origPut(keyOrEntries, val)
+        })
+
+        const readyP = sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-1"], runningMainAgents: ["bot-1"] }))
+        await vi.waitFor(() => expect(resolveHandlePut).toBeTypeOf("function"))
+
+        getWebSockets.mockReturnValue([])
+        await durable.webSocketClose(ws as unknown as WebSocket, 1006, "dropped", false)
+        mockStubFetch.mockClear()
+        resolveHandlePut()
+        await readyP
+
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(await readStubFetchBodies("/owned-bot-runtime")).toEqual([])
+        expect((await readStubFetchBodies<{ type?: string }>()).some((b) => b.type === "community:machine.updated")).toBe(false)
+      }
+
+      // 2. Expired ws1 alarm when ws2 is ALREADY live does NOT advance latestOfflineSeq past live ws2's activity
+      {
+        vi.spyOn(Date, "now").mockReturnValue(20_000_000)
+        const { durable, ws: ws1, getWebSockets } = createConnectedMachineDO(
+          { credentialHash: "hash" },
+          { controlHeartbeat: true, lastHeartbeatAckAt: 19_800_000 },
+        )
+        const ws2 = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: 20_000_000 })
+        getWebSockets.mockReturnValue([ws1, ws2])
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+        mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "claude", isActive: true })
+        mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+
+        await durable.alarm()
+        mockStubFetch.mockClear()
+        await sendWsJson(durable, ws2, { type: "agent_activity", agentId: "bot-1", state: "running" })
+        expect(await readStubFetchBodies("/owned-bot-runtime")).toEqual([expect.objectContaining({
+          op: "upsert_bot",
+          botId: "bot-1",
+          online: true,
+          state: "working",
+        })])
+      }
     })
   })
 })

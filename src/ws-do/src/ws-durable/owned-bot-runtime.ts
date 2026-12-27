@@ -17,14 +17,15 @@ import { INTERNAL_USER_TARGET_HEADER, getInternalCommunityUserTarget } from "../
 import { setBoundedMapEntry } from "./bounded-map"
 import {
   MAX_OWNED_BOT_RUNTIME_ENTRIES,
-  enqueueMachineRuntimeRpc,
+  enqueueMachineRuntimeTask,
   type ConnectionState,
   type WsDurableContext,
 } from "./internal"
 import { createPrimaryDb } from "./typing-fanout"
 
 export const OWNED_BOT_RUNTIME_KEY = "owned-bot-runtime"
-export const OWNED_BOT_CONTEXT_USAGE_KEY = "owned-bot-context-usage"
+const OWNED_BOT_CONTEXT_USAGE_KEY = "owned-bot-context-usage"
+const WORKING_CONTEXT_PERSIST_INTERVAL_MS = 30_000
 export const BOT_RUNTIME_RESYNC_COOLDOWN_MS = 1_500
 const LEGACY_KEYS = ["owned-bot-clones", "owned-bot-activity"] as const
 const VALID_RUNTIME_STATES = new Set<OwnedBotRuntimeState>(["offline", "idle", "working"])
@@ -37,6 +38,8 @@ export type OwnedBotRuntimeStoreState = {
   hydratePromise: Promise<void> | null
   byBotId: Map<string, OwnedBotRuntimeEntry>
   contextUsageByBotId: Map<string, BotContextUsage>
+  contextUsagePersistedAt: number
+  contextUsageDirty: boolean
 }
 
 export type OwnedBotRuntimeMutation =
@@ -66,7 +69,14 @@ export type OwnedBotRuntimeMutation =
   | { op: "remove_bot"; botId: string }
 
 export function createOwnedBotRuntimeState(): OwnedBotRuntimeStoreState {
-  return { hydrated: false, hydratePromise: null, byBotId: new Map(), contextUsageByBotId: new Map() }
+  return {
+    hydrated: false,
+    hydratePromise: null,
+    byBotId: new Map(),
+    contextUsageByBotId: new Map(),
+    contextUsagePersistedAt: 0,
+    contextUsageDirty: false,
+  }
 }
 
 function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBotRuntimeEntry): boolean {
@@ -104,7 +114,10 @@ async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntim
     state.hydratePromise = (async () => {
       const storage = context.ctx.storage
       if (storage?.get) {
-        const stored = await storage.get<Record<string, unknown>>(OWNED_BOT_RUNTIME_KEY)
+        const [stored, storedContext] = await Promise.all([
+          storage.get<Record<string, unknown>>(OWNED_BOT_RUNTIME_KEY),
+          storage.get<Record<string, unknown>>(OWNED_BOT_CONTEXT_USAGE_KEY),
+        ])
         if (stored && typeof stored === "object" && !Array.isArray(stored)) {
           for (const [botId, rawEntry] of Object.entries(stored)) {
             if (!botId || state.byBotId.has(botId)) continue
@@ -116,7 +129,6 @@ async function ensureHydrated(context: WsDurableContext): Promise<OwnedBotRuntim
         } else if (stored === undefined && storage.delete) {
           await Promise.allSettled(LEGACY_KEYS.map((key) => storage.delete!(key)))
         }
-        const storedContext = await storage.get<Record<string, unknown>>(OWNED_BOT_CONTEXT_USAGE_KEY)
         if (storedContext && typeof storedContext === "object" && !Array.isArray(storedContext)) {
           for (const [botId, rawUsage] of Object.entries(storedContext)) {
             if (!botId || state.contextUsageByBotId.has(botId)) continue
@@ -158,9 +170,11 @@ async function persistContextUsage(context: WsDurableContext, state: OwnedBotRun
   try {
     if (state.contextUsageByBotId.size === 0 && storage.delete) {
       await storage.delete(OWNED_BOT_CONTEXT_USAGE_KEY)
-      return
+    } else {
+      await storage.put(OWNED_BOT_CONTEXT_USAGE_KEY, Object.fromEntries(state.contextUsageByBotId))
     }
-    await storage.put(OWNED_BOT_CONTEXT_USAGE_KEY, Object.fromEntries(state.contextUsageByBotId))
+    state.contextUsagePersistedAt = Date.now()
+    state.contextUsageDirty = false
   } catch (err) {
     context.log.warn("owned_bot_context_usage_persist_failed", { err: String(err) })
   }
@@ -389,7 +403,19 @@ async function applyMutation(
   const contextChanged = changedContextUsage.length > 0
   if (!runtimeChanged && !contextChanged) return { ok: true, sent: 0, changed: false }
   if (runtimeChanged) await persist(context, runtimeState)
-  if (contextChanged) await persistContextUsage(context, runtimeState)
+  const isHotWorkingContextTick = !runtimeChanged
+    && mutation.op === "upsert_bot"
+    && mutation.contextUsage != null
+    && byBotId.get(mutation.botId)?.state === "working"
+  if (contextChanged && isHotWorkingContextTick) {
+    if (Date.now() - runtimeState.contextUsagePersistedAt >= WORKING_CONTEXT_PERSIST_INTERVAL_MS) {
+      await persistContextUsage(context, runtimeState)
+    } else {
+      runtimeState.contextUsageDirty = true
+    }
+  } else if (contextChanged || (runtimeChanged && runtimeState.contextUsageDirty)) {
+    await persistContextUsage(context, runtimeState)
+  }
   const runtimeSent = runtimeChanged
     ? broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds, unverifiedSockets)
     : 0
@@ -586,7 +612,7 @@ export function notifyUserOwnedBotRuntime(
   mutation: OwnedBotRuntimeMutation,
 ): Promise<boolean> {
   if (!isValidCommunityUserTarget(ownerUserId)) return Promise.resolve(false)
-  return enqueueMachineRuntimeRpc(context.machineRuntimeSync, async () => {
+  return enqueueMachineRuntimeTask(context.machineRuntimeSync, "rpcQueue", async () => {
     try {
       const userStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(`user:${ownerUserId}`))
       const response = await userStub.fetch(new Request("http://internal/owned-bot-runtime", {
