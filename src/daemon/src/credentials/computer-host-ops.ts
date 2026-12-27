@@ -408,6 +408,8 @@ export async function executeHostComputerOp(
   }
 }
 
+const MAX_SCREENSHOT_WALK_DEPTH = 28;
+
 export function collectComputerPiiTexts(
   value: unknown,
   opts?: { skipInlinedScreenshotData?: boolean },
@@ -415,7 +417,9 @@ export function collectComputerPiiTexts(
   const out: string[] = [];
   const skipShotData = opts?.skipInlinedScreenshotData === true;
   const seen = new Set<object>();
-  const stack: Array<{ node: unknown; insideScreenshot: boolean }> = [{ node: value, insideScreenshot: false }];
+  const stack: Array<{ node: unknown; insideScreenshot: boolean; depth: number }> = [
+    { node: value, insideScreenshot: false, depth: 0 },
+  ];
   while (stack.length > 0) {
     const current = stack.pop()!;
     const node = current.node;
@@ -433,7 +437,7 @@ export function collectComputerPiiTexts(
     seen.add(node);
     if (Array.isArray(node)) {
       for (let i = node.length - 1; i >= 0; i -= 1) {
-        stack.push({ node: node[i], insideScreenshot: false });
+        stack.push({ node: node[i], insideScreenshot: false, depth: current.depth + 1 });
       }
       continue;
     }
@@ -441,8 +445,20 @@ export function collectComputerPiiTexts(
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const [key, entry] = entries[i]!;
       if (key.length > 0) out.push(key);
-      if (skipShotData && current.insideScreenshot && key === "dataBase64" && typeof entry === "string") continue;
-      stack.push({ node: entry, insideScreenshot: key === "screenshot" && isPlainObject(entry) });
+      if (
+        skipShotData
+        && current.insideScreenshot
+        && current.depth <= MAX_SCREENSHOT_WALK_DEPTH
+        && key === "dataBase64"
+        && typeof entry === "string"
+      ) {
+        continue;
+      }
+      stack.push({
+        node: entry,
+        insideScreenshot: key === "screenshot" && isPlainObject(entry),
+        depth: current.depth + 1,
+      });
     }
   }
   return out;
@@ -453,7 +469,7 @@ export function visitScreenshotObjects(
   visit: (shot: Record<string, unknown>) => void,
   opts?: { maxDepth?: number; onDepthExceeded?: () => void },
 ): void {
-  const maxDepth = opts?.maxDepth ?? 28;
+  const maxDepth = opts?.maxDepth ?? MAX_SCREENSHOT_WALK_DEPTH;
   const seen = new Set<object>();
   const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
   while (stack.length > 0) {
@@ -536,7 +552,11 @@ export async function inlineRemoteScreenshots(
   scanBytes?: ScreenshotBytesPiiScanner,
 ): Promise<void> {
   const shots: Record<string, unknown>[] = [];
-  visitScreenshotObjects(value, (shot) => shots.push(shot));
+  visitScreenshotObjects(value, (shot) => shots.push(shot), {
+    onDepthExceeded: () => {
+      throw hostOpError("invalid_argument", "Remote computer response exceeded maximum screenshot nesting depth.");
+    },
+  });
   let usedBytes = 0;
   let overflowUsed = false;
   for (const shot of shots) {
@@ -640,7 +660,11 @@ export async function materializeRemoteScreenshotsAsync(
   const tempDir = opts?.tempDir ?? path.join(os.homedir(), ".alook", "cache", "remote-computer");
   const dirState = { ready: false };
   const shots: Record<string, unknown>[] = [];
-  visitScreenshotObjects(value, (shot) => shots.push(shot));
+  visitScreenshotObjects(value, (shot) => shots.push(shot), {
+    onDepthExceeded: () => {
+      throw hostOpError("invalid_argument", "Remote computer response exceeded maximum screenshot nesting depth.");
+    },
+  });
   let usedInlineBytes = 0;
   for (const shot of shots) {
     let buf: Buffer | null = null;

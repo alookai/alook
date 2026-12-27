@@ -343,8 +343,23 @@ export const COMPUTER_COMMAND_OPS = [
 ] as const;
 export type ComputerCommandOp = (typeof COMPUTER_COMMAND_OPS)[number];
 const COMPUTER_COMMAND_OP_SET = new Set<string>(COMPUTER_COMMAND_OPS);
+const COMPUTER_MUTATION_OP_SET = new Set<ComputerCommandOp>([
+  "launchApp", "click", "setValue", "typeText", "pressKey", "hotkey",
+  "scroll", "hover", "drag", "writeClipboard", "windowAction",
+]);
+
+export type ComputerOp = ComputerCommandOp;
+
 export function isComputerCommandOp(value: unknown): value is ComputerCommandOp {
   return typeof value === "string" && COMPUTER_COMMAND_OP_SET.has(value);
+}
+
+export function isKnownComputerOp(op: string): op is ComputerOp {
+  return isComputerCommandOp(op);
+}
+
+export function isComputerMutationOp(op: string): boolean {
+  return isComputerCommandOp(op) && COMPUTER_MUTATION_OP_SET.has(op);
 }
 
 export interface ComputerCommandParamsMap {

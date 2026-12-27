@@ -219,7 +219,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
     expect(schema.dts).toContain("declare const c:");
     expect(schema.dts).toContain("findAll(");
     expect(schema.dts).toContain("screenshot?: boolean");
-    expect(schema.dts).not.toContain("Promise<any>");
+    expect(schema.dts).not.toMatch(/\b(?:Promise|P)<\s*any\s*>/);
     expect(Buffer.byteLength(schema.dts, "utf8")).toBeLessThanOrEqual(6_144);
   });
 
@@ -515,7 +515,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
     expect((sharedNode.screenshot as { hint?: string }).hint).toContain("320 KiB");
     expect((sharedNode.screenshot as { dataBase64?: string }).dataBase64).toBeUndefined();
 
-    // Window actions default to noScreenshot inside computer run unless screenshot: true is passed
+    // All 8 window actions default to noScreenshot inside computer run unless screenshot: true or noScreenshot: false
     const seenParams: Array<{ op: string; params: Record<string, unknown> | undefined }> = [];
     const trackingCtrl = makeFakeController({
       execute: async (actor, cmd, opts) => {
@@ -531,30 +531,130 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         const s = await c.observe({ app: "Notes", fullTree: true });
         const b = c.find(s, { role: "Button" });
         await c.click({ app: "Notes", elementToken: b.token });
+        await c.setValue({ app: "Notes", elementIndex: 2, value: "hi" });
+        await c.typeText({ app: "Notes", elementIndex: 2, text: "!" });
+        await c.key({ app: "Notes", key: "Enter" });
+        await c.key({ app: "Notes", key: "cmd+s" });
+        await c.scroll({ app: "Notes", elementIndex: 1, direction: "down" });
+        await c.hover({ app: "Notes", elementIndex: 1 });
+        await c.drag({ app: "Notes", fromElementIndex: 1, toElementIndex: 2 });
+        await c.windowAction({ app: "Notes", action: "restore" });
         await c.click({ app: "Notes", elementToken: b.token, screenshot: true });
+        await c.hover({ app: "Notes", elementIndex: 1, noScreenshot: false });
         return { obsShot: Boolean(s.screenshot?.path) };
       `,
     });
     expect(shotRes.result).toEqual({ obsShot: true });
     expect(seenParams.find((p) => p.op === "observe")?.params?.noScreenshot).toBeUndefined();
+    const defaultActionOps = [
+      "click", "setValue", "typeText", "pressKey", "hotkey", "scroll", "hover", "drag", "windowAction",
+    ];
+    for (const op of defaultActionOps) {
+      expect(seenParams.find((p) => p.op === op)?.params?.noScreenshot).toBe(true);
+    }
     const clickParams = seenParams.filter((p) => p.op === "click");
-    expect(clickParams[0]?.params?.noScreenshot).toBe(true);
     expect(clickParams[1]?.params?.noScreenshot).toBe(false);
     expect(clickParams[1]?.params?.screenshot).toBeUndefined();
+    expect(seenParams.filter((p) => p.op === "hover")[1]?.params?.noScreenshot).toBe(false);
+
+    for (const badCode of [
+      `await c.click({ app: "Notes", elementIndex: 1, screenshot: "yes" });`,
+      `await c.click({ app: "Notes", elementIndex: 1, screenshot: true, noScreenshot: true });`,
+      `await c.click({ app: "Notes", elementIndex: 1, screenshot: false, noScreenshot: false });`,
+      `await c.hover({ app: "Notes", elementIndex: 1, screenshot: true, textOnly: true });`,
+      `await c.sleep({ bad: 1 });`,
+    ]) {
+      await expect(
+        executeComputerScript({ actorKey: "act-shot-bad", allowMutations: true, controller, code: badCode }),
+      ).rejects.toMatchObject({ code: "invalid_argument" });
+    }
+  });
+
+  it("blocks unawaited fire-and-forget calls before host dispatch and hardens worker error/result serialization", async () => {
+    const provider = createFakeComputerProvider({ platform: "macos" });
+    const driver = createComputerDriverWithProvider(provider);
+    const controller: ComputerScriptExecutor = {
+      execute: (_actor, cmd, opts) => driver.execute(cmd, opts),
+    };
+
+    // Unawaited c.click() must NEVER dispatch to OS provider before rejecting
+    const actionsBefore = provider.calls.filter((c) => c.method.startsWith("action:")).length;
     await expect(
       executeComputerScript({
-        actorKey: "act-shot-bad",
+        actorKey: "unawaited-click",
         allowMutations: true,
         controller,
-        code: `await c.click({ app: "Notes", elementIndex: 1, screenshot: "yes" });`,
+        code: `c.click({ app: "Notes", elementIndex: 1 }); return "done";`,
       }),
     ).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(provider.calls.filter((c) => c.method.startsWith("action:")).length).toBe(actionsBefore);
+
+    // Fast unawaited hostInfo() must also reject invalid_argument (never 200 OK)
     await expect(
       executeComputerScript({
-        actorKey: "act-shot-conflict",
+        actorKey: "unawaited-host",
         allowMutations: true,
         controller,
-        code: `await c.click({ app: "Notes", elementIndex: 1, screenshot: true, noScreenshot: true });`,
+        code: `c.hostInfo(); return "done";`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // Malicious getter/toJSON in thrown error is interrupted within ~80ms grace (never waits full timeoutMs)
+    const tThrowGetter = Date.now();
+    await expect(
+      executeComputerScript({
+        actorKey: "throw-getter",
+        allowMutations: false,
+        controller,
+        timeoutMs: 5_000,
+        code: `throw { get message() { while (true) {} } };`,
+      }),
+    ).rejects.toMatchObject({ code: "accessibility_error" });
+    expect(Date.now() - tThrowGetter).toBeLessThan(1_500);
+
+    const tThrowToJson = Date.now();
+    await expect(
+      executeComputerScript({
+        actorKey: "throw-tojson",
+        allowMutations: false,
+        controller,
+        timeoutMs: 5_000,
+        code: `throw { toJSON() { while (true) {} } };`,
+      }),
+    ).rejects.toMatchObject({ code: "accessibility_error" });
+    expect(Date.now() - tThrowToJson).toBeLessThan(1_500);
+
+    // Huge thrown primitive/Error strings are truncated inside Worker before IPC
+    for (const hugeCode of [
+      `throw "S".repeat(5 * 1024 * 1024);`,
+      `throw new Error("E".repeat(5 * 1024 * 1024));`,
+    ]) {
+      await expect(
+        executeComputerScript({ actorKey: "throw-huge", allowMutations: false, controller, code: hugeCode }),
+      ).rejects.toSatisfy((err: unknown) => {
+        const msg = (err as { message?: string })?.message ?? "";
+        return msg.length > 0 && msg.length <= 4_120;
+      });
+    }
+
+    // Interrupted toJSON() and DAG-bomb returns MUST fail (never silently return 200 OK "[object Object]" / "")
+    await expect(
+      executeComputerScript({
+        actorKey: "ret-tojson",
+        allowMutations: false,
+        controller,
+        timeoutMs: 600,
+        code: `return { toJSON() { while (true) {} } };`,
+      }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    await expect(
+      executeComputerScript({
+        actorKey: "ret-dag",
+        allowMutations: false,
+        controller,
+        timeoutMs: 2_000,
+        code: `let x = "a".repeat(1024); for (let i = 0; i < 20; i++) x = [x, x]; return x;`,
       }),
     ).rejects.toMatchObject({ code: "invalid_argument" });
   });

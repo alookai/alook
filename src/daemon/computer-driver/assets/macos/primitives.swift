@@ -641,3 +641,77 @@ func launchApp(_ params: [String: Any]) throws -> [String: Any] {
   try assertAppAllowed(name: resultApp.localizedName, bundleId: resultApp.bundleIdentifier)
   return appInfoDict(resultApp)
 }
+
+let axActionNameMap: [String: String] = [
+  "press": kAXPressAction,
+  "showMenu": kAXShowMenuAction,
+  "confirm": kAXConfirmAction,
+  "increment": kAXIncrementAction,
+  "decrement": kAXDecrementAction,
+  "pick": kAXPickAction,
+  "cancel": kAXCancelAction,
+  "scrollToVisible": "AXScrollToVisible",
+]
+
+func supportedAxActions(_ el: AXUIElement) -> Set<String> {
+  var names: CFArray?
+  guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String] else { return [] }
+  return Set(list)
+}
+
+func tryScrollToVisible(_ el: AXUIElement) {
+  let actions = supportedAxActions(el)
+  if actions.contains("AXScrollToVisible") {
+    _ = AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
+  }
+}
+
+func axBriefState(_ el: AXUIElement) -> String {
+  let attrs = axCopyBatch(el)
+  let role = asString(attrs[0]) ?? ""
+  let lbl = asString(attrs[2]) ?? asString(attrs[3]) ?? ""
+  let val = asString(attrs[5]) ?? ""
+  let subCount = (attrs[8] as? [AXUIElement])?.count ?? 0
+  return "\(role):\(lbl):\(val):\(asBool(attrs[6]) == false ? 0 : 1):\(subCount)"
+}
+
+func windowQuickFingerprint(appEl: AXUIElement, win: AXUIElement, actedEl: AXUIElement? = nil) -> String {
+  var parts = [axString(win, kAXTitleAttribute) ?? ""]
+  let focusedRaw = axAttr(appEl, kAXFocusedUIElementAttribute) ?? axAttr(win, kAXFocusedUIElementAttribute)
+  if let raw = focusedRaw, CFGetTypeID(raw) == AXUIElementGetTypeID() {
+    parts.append("F:" + axBriefState(raw as! AXUIElement))
+  }
+  if let el = actedEl { parts.append("E:" + axBriefState(el)) }
+  if let children = axAttr(win, kAXChildrenAttribute) as? [AXUIElement] {
+    parts.append(String(children.count))
+    for child in children.prefix(12) { parts.append(axBriefState(child)) }
+  }
+  return parts.joined(separator: "|")
+}
+
+func waitForUiSettle(
+  appEl: AXUIElement,
+  win: AXUIElement,
+  actedEl: AXUIElement?,
+  before: String,
+  maxMs: Int,
+  explicitMs: Bool
+) {
+  guard maxMs > 0 else { return }
+  let start = ProcessInfo.processInfo.systemUptime
+  let deadline = start + Double(maxMs) / 1000.0
+  let initialWindow = explicitMs ? deadline : min(deadline, start + 0.075)
+  var lastFp = before
+  var sawChange = false
+  while ProcessInfo.processInfo.systemUptime < deadline {
+    usleep(25_000)
+    let cur = windowQuickFingerprint(appEl: appEl, win: win, actedEl: actedEl)
+    if cur != before {
+      if sawChange && cur == lastFp { return }
+      sawChange = true
+      lastFp = cur
+    } else if !sawChange && ProcessInfo.processInfo.systemUptime >= initialWindow {
+      return
+    }
+  }
+}

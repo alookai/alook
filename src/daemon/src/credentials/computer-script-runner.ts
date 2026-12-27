@@ -169,6 +169,18 @@ function normalizeScriptCall(method: string, rawArg: unknown): { op: string; par
         `c.${method}(): "screenshot: true" conflicts with "noScreenshot: true".`,
       );
     }
+    if (screenshot === false && rest.noScreenshot === false) {
+      throw new ComputerError(
+        "invalid_argument",
+        `c.${method}(): "screenshot: false" conflicts with "noScreenshot: false".`,
+      );
+    }
+    if (screenshot === true && rest.textOnly === true) {
+      throw new ComputerError(
+        "invalid_argument",
+        `c.${method}(): "screenshot: true" conflicts with "textOnly: true".`,
+      );
+    }
     const wantShot = screenshot === true || (screenshot === undefined && rest.noScreenshot === false);
     params = { ...rest, noScreenshot: !wantShot };
   }
@@ -242,21 +254,29 @@ async function fetchRecoverySnapshot(
   actorKey: string,
   target: { app: string; windowId?: string; windowIndex?: number },
 ): Promise<Record<string, unknown> | undefined> {
+  const snapAc = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const snap = await Promise.race([
-      controller.execute(actorKey, {
-        op: "observe",
-        params: {
-          app: target.app,
-          ...(target.windowId !== undefined ? { windowId: target.windowId } : {}),
-          ...(target.windowIndex !== undefined ? { windowIndex: target.windowIndex } : {}),
-          noScreenshot: true,
-          fullTree: true,
+      controller.execute(
+        actorKey,
+        {
+          op: "observe",
+          params: {
+            app: target.app,
+            ...(target.windowId !== undefined ? { windowId: target.windowId } : {}),
+            ...(target.windowIndex !== undefined ? { windowIndex: target.windowIndex } : {}),
+            noScreenshot: true,
+            fullTree: true,
+          },
         },
-      }),
+        { signal: snapAc.signal },
+      ),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("recovery_timeout")), RECOVERY_SNAPSHOT_TIMEOUT_MS);
+        timer = setTimeout(() => {
+          snapAc.abort();
+          reject(new Error("recovery_timeout"));
+        }, RECOVERY_SNAPSHOT_TIMEOUT_MS);
         timer.unref?.();
       }),
     ]);
@@ -378,6 +398,8 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
       maxArgBytes: L.SCRIPT_MAX_ARG_BYTES,
       maxResultBytes: L.SCRIPT_MAX_RESULT_BYTES,
       maxErrorDetailsBytes: L.SCRIPT_MAX_ERROR_DETAILS_BYTES,
+      maxErrorMessageChars: L.SCRIPT_MAX_ERROR_MESSAGE_CHARS,
+      maxErrorHintChars: L.SCRIPT_MAX_ERROR_HINT_CHARS,
       maxLogs: L.SCRIPT_MAX_LOGS,
       maxLogBytes: L.SCRIPT_MAX_LOG_BYTES,
       methods: [...SCRIPT_API_METHODS],

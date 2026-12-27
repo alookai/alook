@@ -329,7 +329,7 @@ export async function executeComputerPayload(
   }
 }
 
-const SCRIPT_SCREENSHOT_HINT_RE = /\b(?:observe|captureDisplay|click|hover|drag|scroll|key|typeText|setValue|windowAction)\b/;
+const SCRIPT_SCREENSHOT_HINT_RE = /\b(?:observe|captureDisplay|screenshot|noScreenshot)\b/;
 
 function mightCaptureScreenshotInCode(code: string): boolean {
   return SCRIPT_SCREENSHOT_HINT_RE.test(code);

@@ -83,15 +83,15 @@ func axAttr(_ el: AXUIElement, _ attr: String) -> AnyObject? {
   var value: AnyObject?
   return AXUIElementCopyAttributeValue(el, attr as CFString, &value) == .success ? value : nil
 }
-private func asString(_ raw: AnyObject?) -> String? {
+func asString(_ raw: AnyObject?) -> String? {
   guard let raw, CFGetTypeID(raw) != AXValueGetTypeID() else { return nil }
   return (raw as? String) ?? (raw as? NSNumber)?.stringValue
 }
-private func asBool(_ raw: AnyObject?) -> Bool? {
+func asBool(_ raw: AnyObject?) -> Bool? {
   guard let raw, CFGetTypeID(raw) != AXValueGetTypeID() else { return nil }
   return (raw as? Bool) ?? (raw as? NSNumber)?.boolValue
 }
-private func axString(_ el: AXUIElement, _ attr: String) -> String? { asString(axAttr(el, attr)) }
+func axString(_ el: AXUIElement, _ attr: String) -> String? { asString(axAttr(el, attr)) }
 func axBool(_ el: AXUIElement, _ attr: String) -> Bool? { asBool(axAttr(el, attr)) }
 
 private let nodeBatchAttrNames: [String] = [
@@ -112,7 +112,7 @@ private func hasInteractiveAction(_ el: AXUIElement) -> Bool {
   !supportedAxActions(el).isDisjoint(with: interactiveAxActions)
 }
 
-private func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
+func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
   var values: CFArray?
   guard AXUIElementCopyMultipleAttributeValues(el, nodeBatchAttrNames as CFArray, [], &values) == .success,
         let arr = values as? [AnyObject] else { return Array(repeating: nil, count: 10) }
@@ -602,72 +602,6 @@ private func postKeyCombo(_ combo: String) throws {
   down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
 }
 
-private let axActionNameMap: [String: String] = [
-  "press": kAXPressAction,
-  "showMenu": kAXShowMenuAction,
-  "confirm": kAXConfirmAction,
-  "increment": kAXIncrementAction,
-  "decrement": kAXDecrementAction,
-  "pick": kAXPickAction,
-  "cancel": kAXCancelAction,
-  "scrollToVisible": "AXScrollToVisible",
-]
-
-private func supportedAxActions(_ el: AXUIElement) -> Set<String> {
-  var names: CFArray?
-  guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String] else { return [] }
-  return Set(list)
-}
-
-private func tryScrollToVisible(_ el: AXUIElement) {
-  let actions = supportedAxActions(el)
-  if actions.contains("AXScrollToVisible") {
-    _ = AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
-  }
-}
-
-private func axBriefState(_ el: AXUIElement) -> String {
-  let attrs = axCopyBatch(el)
-  let role = asString(attrs[0]) ?? ""
-  let lbl = asString(attrs[2]) ?? asString(attrs[3]) ?? ""
-  let val = asString(attrs[5]) ?? ""
-  let subCount = (attrs[8] as? [AXUIElement])?.count ?? 0
-  return "\(role):\(lbl):\(val):\(asBool(attrs[6]) == false ? 0 : 1):\(subCount)"
-}
-
-private func windowQuickFingerprint(_ win: AXUIElement, actedEl: AXUIElement? = nil) -> String {
-  var parts = [axString(win, kAXTitleAttribute) ?? ""]
-  if let focusedRaw = axAttr(win, kAXFocusedUIElementAttribute), CFGetTypeID(focusedRaw) == AXUIElementGetTypeID() {
-    parts.append("F:" + axBriefState(focusedRaw as! AXUIElement))
-  }
-  if let el = actedEl { parts.append("E:" + axBriefState(el)) }
-  if let children = axAttr(win, kAXChildrenAttribute) as? [AXUIElement] {
-    parts.append(String(children.count))
-    for child in children.prefix(12) { parts.append(axBriefState(child)) }
-  }
-  return parts.joined(separator: "|")
-}
-
-private func waitForUiSettle(_ win: AXUIElement, actedEl: AXUIElement?, before: String, maxMs: Int, explicitMs: Bool) {
-  guard maxMs > 0 else { return }
-  let start = ProcessInfo.processInfo.systemUptime
-  let deadline = start + Double(maxMs) / 1000.0
-  let initialWindow = explicitMs ? deadline : min(deadline, start + 0.075)
-  var lastFp = before
-  var sawChange = false
-  while ProcessInfo.processInfo.systemUptime < deadline {
-    usleep(25_000)
-    let cur = windowQuickFingerprint(win, actedEl: actedEl)
-    if cur != before {
-      if sawChange && cur == lastFp { return }
-      sawChange = true
-      lastFp = cur
-    } else if !sawChange && ProcessInfo.processInfo.systemUptime >= initialWindow {
-      return
-    }
-  }
-}
-
 private func performAction(kind: String, params: [String: Any], state: HelperState) throws -> [String: Any] {
   if isScreenLocked() {
     throw HelperError("window_not_focused", "macOS screen is currently locked; windows cannot be controlled while locked.",
@@ -675,15 +609,22 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   }
   guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
   let app = try resolveRunningApp(appName)
+  let appEl = AXUIElementCreateApplication(app.processIdentifier)
   let win = try selectWindow(app, params: params)
   let windowKey = "\(app.processIdentifier):\(win.id)"
   let restoreWindow = (params["restoreWindow"] as? Bool) == true
   let requestedSettleMs = (params["settleMs"] as? NSNumber)?.intValue
   let actedEl = (params["elementIndex"] as? NSNumber).flatMap { state.element(windowKey: windowKey, index: $0.intValue) }
-  let needsSettle = kind != "hover" && kind != "drag" && kind != "windowAction" && requestedSettleMs != 0
-  let beforeFingerprint = needsSettle ? windowQuickFingerprint(win.axWindow, actedEl: actedEl) : ""
-  var delivery = "background"; var route = "accessibility"; var effect = "confirmed"
-  var evidence: String?; var committed: String?; var verified: Bool?
+  let skipSetValueFingerprint = kind == "setValue" && requestedSettleMs == nil
+  let needsSettle =
+    kind != "hover" && kind != "drag" && kind != "windowAction" && !skipSetValueFingerprint && requestedSettleMs != 0
+  let beforeFingerprint = needsSettle ? windowQuickFingerprint(appEl: appEl, win: win.axWindow, actedEl: actedEl) : ""
+  var delivery = "background"
+  var route = "accessibility"
+  var effect = "confirmed"
+  var evidence: String?
+  var committed: String?
+  var verified: Bool?
 
   func lookupElement(_ idx: Int, requireEnabled: Bool = true) throws -> AXUIElement {
     guard let el = state.element(windowKey: windowKey, index: idx) else {
@@ -882,10 +823,19 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     && delivery == "background" && verified == true && (kind == "setValue" || kind == "typeText")
   let defaultSettleMs = delivery == "foreground" ? 320 : 240
   let settleMs = skipConfirmedAxWrite ? 0 : min(max(0, requestedSettleMs ?? defaultSettleMs), 1000)
-  waitForUiSettle(win.axWindow, actedEl: actedEl, before: beforeFingerprint, maxMs: settleMs, explicitMs: requestedSettleMs != nil)
+  waitForUiSettle(
+    appEl: appEl,
+    win: win.axWindow,
+    actedEl: actedEl,
+    before: beforeFingerprint,
+    maxMs: settleMs,
+    explicitMs: requestedSettleMs != nil
+  )
   let snapshot = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
   var res: [String: Any] = ["action": kind, "effect": effect, "delivery": delivery, "route": route, "snapshot": snapshot]
-  if let evidence { res["evidence"] = evidence }; if let committed { res["committed"] = committed }; if let verified { res["verified"] = verified }
+  if let evidence { res["evidence"] = evidence }
+  if let committed { res["committed"] = committed }
+  if let verified { res["verified"] = verified }
   return res
 }
 

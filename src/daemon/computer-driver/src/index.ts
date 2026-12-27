@@ -1,6 +1,7 @@
 export {
   COMPUTER_COMMAND_OPS, COMPUTER_ERROR_CODES, COMPUTER_PLATFORMS, ComputerError,
-  formatElementToken, isComputerCommandOp, isComputerError, isComputerErrorCode, parseElementToken,
+  formatElementToken, isComputerCommandOp, isComputerError, isComputerErrorCode,
+  isComputerMutationOp, isKnownComputerOp, parseElementToken,
 } from "./contract.js";
 export type {
   ActionCommonParams, AppSelector, CaptureDisplayParams, ClickParams, ComputerActionCommitment,
@@ -10,7 +11,7 @@ export type {
   ComputerClipboardWriteResult, ComputerCommand, ComputerCommandOp, ComputerCommandParamsMap,
   ComputerCommandResultMap, ComputerCoordSpace, ComputerDeliveryMode, ComputerDisplayCaptureResult,
   ComputerDisplayInfo, ComputerDriver, ComputerDriverOptions, ComputerEnv, ComputerErrorCode,
-  ComputerExecuteOptions, ComputerHelperPaths, ComputerPermissionId, ComputerPermissionState,
+  ComputerExecuteOptions, ComputerHelperPaths, ComputerOp, ComputerPermissionId, ComputerPermissionState,
   ComputerPermissionStatus, ComputerPlatform, ComputerScreenshotInfo, ComputerSnapshot, ComputerStatusResult,
   ComputerWaitResult, ComputerWindowActionKind, ComputerWindowInfo, DragParams, ElementTargetParams,
   HotkeyParams, HoverParams, LaunchAppParams, ListWindowsParams, ObserveParams, ParsedElementToken,
@@ -23,11 +24,6 @@ export {
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
 } from "./driver.js";
-export {
-  isComputerMutationOp,
-  isKnownComputerOp,
-} from "./schema.js";
-export type { ComputerOp } from "./schema.js";
 export {
   isBlockedApp,
   isBlockedSystemShortcut,

@@ -191,23 +191,23 @@ function computeLcsMatches(prevSigs: readonly string[], nextSigs: readonly strin
     const gapNext = new Map<string, number[]>();
     for (let j = nextCursor; j < endN; j += 1) {
       const sig = nextSigs[j]!;
-      let q = gapNext.get(sig);
-      if (!q) {
-        q = [];
-        gapNext.set(sig, q);
+      let positions = gapNext.get(sig);
+      if (!positions) {
+        positions = [];
+        gapNext.set(sig, positions);
       }
-      q.push(j);
+      positions.push(j);
     }
     const gapHead = new Map<string, number>();
     let minNext = nextCursor;
     for (let i = prevCursor; i < endP; i += 1) {
       const sig = prevSigs[i]!;
-      const q = gapNext.get(sig);
-      if (!q) continue;
+      const positions = gapNext.get(sig);
+      if (!positions) continue;
       let idx = gapHead.get(sig) ?? 0;
-      while (idx < q.length && q[idx]! < minNext) idx += 1;
-      if (idx < q.length) {
-        const matchedJ = q[idx]!;
+      while (idx < positions.length && positions[idx]! < minNext) idx += 1;
+      if (idx < positions.length) {
+        const matchedJ = positions[idx]!;
         gapHead.set(sig, idx + 1);
         minNext = matchedJ + 1;
         out.push([i, matchedJ]);

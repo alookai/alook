@@ -13,7 +13,7 @@ import { resolveNativeAssetPath } from "./host-process.js";
 import {
   isComputerMutationOp,
   isKnownComputerOp,
-} from "./schema.js";
+} from "./contract.js";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "./testing/index.js";
 import { NO_TREE_CHANGE_MESSAGE } from "./tree.js";
 
@@ -660,7 +660,7 @@ describe("ComputerDriver conformance", () => {
     });
   });
 
-  it("rejects macOS-only axAction on Windows/Linux, invalidates capture geometry on windowAction, evicts >16 displayCaptures, and cancels queued ops on AbortSignal", async () => {
+  it("rejects non-macOS axAction, invalidates capture on windowAction, evicts displayCaptures, and aborts queued ops", async () => {
     for (const platform of ["windows", "linux"] as const) {
       const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform }));
       await expect(
@@ -668,11 +668,33 @@ describe("ComputerDriver conformance", () => {
       ).rejects.toMatchObject({ code: "unsupported_capability" });
     }
 
-    const macProvider = createFakeComputerProvider({ platform: "macos" });
+    const macProvider = createFakeComputerProvider({
+      platform: "macos",
+      snapshots: {
+        notes: {
+          id: "snap-mac-1",
+          app: { id: "app-notes", name: "Notes", pid: 4201, active: true },
+          window: {
+            id: "win-1",
+            index: 0,
+            title: "Notes",
+            appPid: 4201,
+            bounds: { x: 100, y: 50, width: 800, height: 600 },
+            focused: true,
+          },
+          treeText: '0 Window "Notes"\n\t1 Button "Item A"',
+          elementCount: 2,
+          screenshot: { captureId: "cap-1", path: "/tmp/m.png", format: "png", width: 800, height: 600 },
+        },
+      },
+    });
     const macDriver = createComputerDriverWithProvider(macProvider);
 
-    // windowAction with noScreenshot invalidates stale captureId so post-move clicks cannot hit old geometry
+    // Prove cap-1 works BEFORE windowAction, then fails window_stale AFTER move/resize with noScreenshot
     await macDriver.observe({ app: "Notes" });
+    await expect(
+      macDriver.click({ app: "Notes", x: 10, y: 10, captureId: "cap-1" }),
+    ).resolves.toMatchObject({ action: "click" });
     await macDriver.windowAction({ app: "Notes", action: "move", x: 300, y: 300, noScreenshot: true });
     await expect(
       macDriver.click({ app: "Notes", x: 10, y: 10, captureId: "cap-1" }),
@@ -688,7 +710,14 @@ describe("ComputerDriver conformance", () => {
           ok: true,
           displays: [{ index: 0, id: "main", x: 0, y: 0, width: 1000, height: 800, scale: 2, isPrimary: true }],
           displayIndex: 0,
-          screenshot: { captureId: `disp-${capSeq}`, path: "/tmp/d.png", format: "png", width: 500, height: 400, scale: 0.5 },
+          screenshot: {
+            captureId: `disp-${capSeq}`,
+            path: "/tmp/d.png",
+            format: "png",
+            width: 500,
+            height: 400,
+            scale: 0.5,
+          },
         };
       },
     });
@@ -709,7 +738,8 @@ describe("ComputerDriver conformance", () => {
     ).rejects.toMatchObject({ code: "action_timeout" });
 
     // Queued mutation behind slow wait is skipped without firing when signal aborts
-    const callsBefore = macProvider.calls.filter((c) => c.method === "action").length;
+    const callsBefore = macProvider.calls.filter((c) => c.method.startsWith("action:")).length;
+    expect(callsBefore).toBeGreaterThan(0);
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 50);
     const waitP = macDriver.execute(
@@ -722,7 +752,7 @@ describe("ComputerDriver conformance", () => {
     );
     await expect(waitP).rejects.toMatchObject({ code: "action_timeout" });
     await expect(queuedClickP).rejects.toMatchObject({ code: "action_timeout" });
-    expect(macProvider.calls.filter((c) => c.method === "action").length).toBe(callsBefore);
+    expect(macProvider.calls.filter((c) => c.method.startsWith("action:")).length).toBe(callsBefore);
 
     // wait() with AbortSignal resolves normally when condition matches on second poll (exercises sleep cleanup)
     let polls = 0;

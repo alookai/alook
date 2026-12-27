@@ -15,11 +15,17 @@ import {
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
 import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
-import { REQUIRED_PARAMS_BY_OP } from "./schema.js";
 import {
   ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, DEFAULT_BASELINE_TTL_MS,
   filterTreeText, parseTreeLines, type CaptureGeometry,
 } from "./tree.js";
+
+const REQUIRED_PARAMS_BY_OP: Readonly<Partial<Record<ComputerCommandOp, readonly string[]>>> = {
+  launchApp: ["app"], listWindows: ["app"], observe: ["app"], wait: ["app"],
+  click: ["app"], setValue: ["app", "value"], typeText: ["app", "text"],
+  pressKey: ["app", "key"], hotkey: ["app", "key"], scroll: ["app", "direction"],
+  hover: ["app"], drag: ["app"], writeClipboard: ["text"], windowAction: ["app", "action"],
+};
 
 export const DEFAULT_WAIT_TIMEOUT_MS = 10_000;
 export const MAX_WAIT_TIMEOUT_MS = 120_000;
@@ -369,12 +375,17 @@ export function createComputerDriverWithProvider(
     let diff: string | undefined;
     if (!opts.displayOnly && opts.subtreeIndex === undefined) {
       const prevGeo = baselines.getLatestCaptureGeometry(windowKey);
-      const b = normalized.window.bounds;
+      const bounds = normalized.window.bounds;
       const boundsChanged = Boolean(
         !hasValidShot
         && prevGeo
-        && b
-        && (b.x !== prevGeo.originX || b.y !== prevGeo.originY),
+        && bounds
+        && (
+          bounds.x !== prevGeo.originX
+          || bounds.y !== prevGeo.originY
+          || Math.abs(bounds.width - prevGeo.width / prevGeo.scaleX) > 1
+          || Math.abs(bounds.height - prevGeo.height / prevGeo.scaleY) > 1
+        ),
       );
       diff = baselines.update(windowKey, rawTreeText, {
         fullTree: opts.fullTree === true || hasFilter,
@@ -425,6 +436,10 @@ export function createComputerDriverWithProvider(
     params: ComputerProviderActionMap[K],
     target: ResolvedElementTarget = {},
     signal?: AbortSignal,
+    extra?: {
+      extraSnapshotId?: string;
+      mapParams?: (geo: CaptureGeometry | undefined) => Partial<ComputerProviderActionMap[K]>;
+    },
   ): Promise<ComputerActionResult> => {
     const meta = params as AppSelector & {
       fullTree?: boolean;
@@ -442,21 +457,32 @@ export function createComputerDriverWithProvider(
       await assertPidSelectorAllowed(meta.app);
       assertNotAborted(signal, kind);
       assertFreshness(meta, target.snapshotId, meta.captureId);
+      if (extra?.extraSnapshotId !== undefined) assertFreshness(meta, extra.extraSnapshotId, undefined);
       await authorize({
         operation: kind,
         app: meta.app,
         ...omitUndefined({
           windowId: meta.windowId, windowIndex: meta.windowIndex, elementIndex: target.elementIndex,
-          snapshotId: target.snapshotId, captureId: meta.captureId, key: meta.key, allowSystemShortcut: meta.allowSystemShortcut,
+          snapshotId: target.snapshotId ?? extra?.extraSnapshotId, captureId: meta.captureId,
+          key: meta.key, allowSystemShortcut: meta.allowSystemShortcut,
         }),
       });
       assertNotAborted(signal, kind);
-      let mappedCoords: { x?: number; y?: number } = {};
-      if (meta.x !== undefined && meta.y !== undefined && meta.captureId !== undefined) {
-        const geo = resolveFreshCaptureGeometry(meta, meta.captureId);
-        mappedCoords = mapScreenshotPoint(meta.x, meta.y, geo, meta.coordSpace);
+      let mapped: Partial<ComputerProviderActionMap[K]> = {};
+      if (meta.captureId !== undefined) {
+        if (extra?.mapParams) {
+          mapped = extra.mapParams(resolveFreshCaptureGeometry(meta, meta.captureId));
+        } else if (meta.x !== undefined && meta.y !== undefined) {
+          mapped = mapScreenshotPoint(
+            meta.x,
+            meta.y,
+            resolveFreshCaptureGeometry(meta, meta.captureId),
+            meta.coordSpace,
+          ) as unknown as Partial<ComputerProviderActionMap[K]>;
+        }
       }
-      const result = await provider.action(kind, { ...params, ...target, ...mappedCoords } as ComputerProviderActionMap[K]);
+      const baseParams = extra?.mapParams ? params : { ...params, ...target };
+      const result = await provider.action(kind, { ...baseParams, ...mapped } as ComputerProviderActionMap[K]);
       return { ...result, snapshot: finalizeSnapshot(meta, result.snapshot, { fullTree: meta.fullTree }) };
     }, signal, kind);
   };
@@ -630,40 +656,23 @@ export function createComputerDriverWithProvider(
       durationMs,
       ...(params.textOnly ? { noScreenshot: true } : {}),
     };
-    return enqueue(async () => {
-      await assertPidSelectorAllowed(params.app);
-      if (fromTarget.snapshotId !== undefined) assertFreshness(params, fromTarget.snapshotId, undefined);
-      if (toTarget.snapshotId !== undefined) assertFreshness(params, toTarget.snapshotId, undefined);
-      if (params.captureId !== undefined) {
-        assertFreshness(params, undefined, params.captureId);
-      }
-      await authorize({
-        operation: "drag",
-        app: params.app,
-        ...omitUndefined({
-          windowId: params.windowId, windowIndex: params.windowIndex,
-          elementIndex: fromTarget.elementIndex, snapshotId: fromTarget.snapshotId ?? toTarget.snapshotId,
-          captureId: params.captureId,
-        }),
-      });
-      assertNotAborted(signal, "drag");
-      const finalParams: DragParams = { ...providerParams };
-      if (params.captureId !== undefined) {
-        const geo = resolveFreshCaptureGeometry(params, params.captureId);
+    return runAction("drag", providerParams, fromTarget, signal, {
+      extraSnapshotId: toTarget.snapshotId,
+      mapParams: (geo) => {
+        const out: Partial<DragParams> = {};
         if (hasFromCoords && params.fromX !== undefined && params.fromY !== undefined) {
           const pt = mapScreenshotPoint(params.fromX, params.fromY, geo, params.coordSpace);
-          finalParams.fromX = pt.x;
-          finalParams.fromY = pt.y;
+          out.fromX = pt.x;
+          out.fromY = pt.y;
         }
         if (hasToCoords && params.toX !== undefined && params.toY !== undefined) {
           const pt = mapScreenshotPoint(params.toX, params.toY, geo, params.coordSpace);
-          finalParams.toX = pt.x;
-          finalParams.toY = pt.y;
+          out.toX = pt.x;
+          out.toY = pt.y;
         }
-      }
-      const result = await provider.action("drag", finalParams);
-      return { ...result, snapshot: finalizeSnapshot(params, result.snapshot, { fullTree: params.fullTree }) };
-    }, signal, "drag");
+        return out;
+      },
+    });
   };
 
   const readClipboard = async (params: ReadClipboardParams = {}, signal?: AbortSignal): Promise<ComputerClipboardReadResult> => {

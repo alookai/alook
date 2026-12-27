@@ -46,7 +46,10 @@ export function makeBlockingPiiProxy(secret: string): PiiProxy {
   };
 }
 
-export const HOST_INFO_RPC = { kind: "computer", payload: { op: "hostInfo" } } as const;
+export const HOST_INFO_RPC = {
+  kind: "computer",
+  payload: { op: "run", params: { code: "return await c.hostInfo();" } },
+} as const;
 export type MachineKey = ReturnType<typeof loadOrCreateMachineE2eeKey>;
 
 export function makeMacDriver(

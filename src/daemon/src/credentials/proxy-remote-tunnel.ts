@@ -108,6 +108,7 @@ export function createRemoteTunnelClient(deps: {
   const resolvePeerInfo = async (
     targetMachineId: string,
     reg: InternalRegistration,
+    signal?: AbortSignal,
   ): Promise<{ ok: true; peer: CachedPeerInfo } | { ok: false; status: number; body: unknown }> => {
     const pinAgentId = reg.agentId;
     const cacheKey = `${pinAgentId}\0${targetMachineId}`;
@@ -134,7 +135,11 @@ export function createRemoteTunnelClient(deps: {
     }
     const r = await deps.fetchUpstream(
       `/api/community/machines/${encodeURIComponent(targetMachineId)}`,
-      { method: "GET", headers: botHeaders(reg), signal: AbortSignal.timeout(timeoutMs) },
+      {
+        method: "GET",
+        headers: botHeaders(reg),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs),
+      },
     );
     const json = (await r.json().catch(() => null)) as {
       e2eePubKey?: unknown;
@@ -231,7 +236,7 @@ export function createRemoteTunnelClient(deps: {
       }
       const startedAt = Date.now();
       try {
-        const resolved = await resolvePeerInfo(targetMachineId, reg);
+        const resolved = await resolvePeerInfo(targetMachineId, reg, signal);
         if (!resolved.ok) return reportClientTunnelError({ status: resolved.status, body: resolved.body }, startedAt);
         if (
           isSamePhysicalHost(
