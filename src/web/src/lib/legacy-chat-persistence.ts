@@ -83,6 +83,9 @@ export async function clearLegacyChatCaches(): Promise<void> {
       recordClientErrorBreadcrumb("idb:err")
       reject(request.error ?? new DOMException("IndexedDB legacy cache delete failed", "UnknownError"))
     }
-    request.onblocked = () => { clearTimeout(timeout); reject(new Error("Close other tabs using Alook and try again. Temporary files were not fully cleared.")) }
+    request.onblocked = () => {
+      clearTimeout(timeout)
+      reject(new Error("Close other tabs using Alook and try again. Temporary files were not fully cleared."))
+    }
   })
 }
