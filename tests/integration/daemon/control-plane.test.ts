@@ -110,24 +110,50 @@ async function waitForMachineOnline(
   activeChannel: WsControlChannel,
   timeoutMs = 15_000,
 ): Promise<void> {
-  const outcome = await waitForAsync<"online" | "closed">(async () => {
-    if (activeChannel.status === "closed") return "closed"
-    const res = await sessionRequest("/api/community/machines?view=list", ownerCookie)
-    const raw = await res.text()
-    if (!res.ok) {
-      throw new Error(`machine list read failed status=${res.status} body=${raw.slice(0, 200)}`)
-    }
-    if (!raw.trim()) {
-      throw new Error("machine list read returned empty body")
-    }
-    const body = JSON.parse(raw) as {
-      machines: Array<{ id: string; status: string; daemonVersion: string }>
-    }
-    const machine = body.machines.find((m) => m.id === machineId)
-    return machine?.status === "online" && machine.daemonVersion === expectedDaemonVersion
-      ? "online"
-      : undefined
-  }, timeoutMs, 50)
+  let lastHttpStatus: number | null = null
+  let lastStatus: string | undefined
+  let lastDaemonVersion: string | undefined
+  let lastBodySnippet: string | null = null
+  const outcome = await waitForAsync<"online" | "closed">(
+    async () => {
+      if (activeChannel.status === "closed") return "closed"
+      const res = await sessionRequest("/api/community/machines?view=list", ownerCookie)
+      lastHttpStatus = res.status
+      const raw = await res.text()
+      if (!res.ok) {
+        lastBodySnippet = raw.slice(0, 200)
+        throw new Error(`machine list read failed status=${res.status} body=${lastBodySnippet}`)
+      }
+      if (!raw.trim()) {
+        lastBodySnippet = "<empty body>"
+        throw new Error("machine list read returned empty body")
+      }
+      lastBodySnippet = raw.slice(0, 200)
+      const body = JSON.parse(raw) as {
+        machines: Array<{ id: string; status: string; daemonVersion: string }>
+      }
+      const machine = body.machines.find((m) => m.id === machineId)
+      lastStatus = machine?.status
+      lastDaemonVersion = machine?.daemonVersion
+      lastBodySnippet = null
+      return machine?.status === "online" && machine.daemonVersion === expectedDaemonVersion
+        ? "online"
+        : undefined
+    },
+    timeoutMs,
+    200,
+    () => {
+      const statusPart = `status=${lastStatus === undefined ? "missing" : JSON.stringify(lastStatus)}`
+      const verPart = `daemonVersion=${lastDaemonVersion === undefined ? "missing" : JSON.stringify(lastDaemonVersion)}`
+      const bodyPart = lastBodySnippet !== null ? ` body=${JSON.stringify(lastBodySnippet)}` : ""
+      return [
+        `httpStatus=${lastHttpStatus ?? "none"}`,
+        statusPart,
+        verPart,
+        `channelStatus=${activeChannel.status}${bodyPart}`,
+      ].join(" ")
+    },
+  )
   if (outcome === "closed") {
     throw new Error("control channel closed before machine reached online status")
   }
