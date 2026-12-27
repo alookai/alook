@@ -222,6 +222,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     tickIntervalMs: opts.tickIntervalMs ?? 2000,
     onAgentSession: (info) => {
       telemetry.clearTokenUsageAvailability(info.agentId);
+      telemetry.observeMainSession(info.agentId, info.sessionId);
       deps.memoryReminder?.observeMainSession(info.agentId, info.sessionId);
       void channel.reportAgentSession(info);
     },
@@ -280,6 +281,11 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         deps.memoryReminder?.observeTokenUsage(info.agentId, info.usage, info.identity);
       }
     },
+    onContextUsage: (info) => {
+      if (!deps.isStopping() && deps.botSync.hasBot(info.agentId)) {
+        telemetry.recordContextUsage(info);
+      }
+    },
     onProviderQuota: telemetry.handleProviderQuota,
     onOpTelemetry: telemetry.recordOpTelemetry,
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
@@ -308,10 +314,15 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onUnreadDropped: (agentId, launchId, retryable) => {
       if (!deps.isStopping() && launchId !== undefined) channel.releaseInFlight(agentId, launchId, retryable === true);
     },
-    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten }) => {
+    onSessionBoundaryReset: (agentId, { preservePending, dropLaunchId, sessionForgotten, modelSwitched }) => {
       deps.memoryTurnTracker?.clearAgent(agentId);
-      if (sessionForgotten) deps.memoryReminder?.clearSession(agentId);
-      else deps.memoryReminder?.cancelPending(agentId);
+      if (sessionForgotten) {
+        telemetry.clearContextUsage(agentId);
+        deps.memoryReminder?.clearSession(agentId);
+      } else {
+        if (modelSwitched) telemetry.clearContextLimit(agentId);
+        deps.memoryReminder?.cancelPending(agentId);
+      }
       if (!deps.isStopping()) deps.invalidateAgentUnreadBoundary(agentId, preservePending, dropLaunchId);
     },
     prepareUnreadDelivery: deps.prepareUnreadDelivery,

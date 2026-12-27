@@ -1,7 +1,7 @@
 import type { EventEmitter } from "node:events";
 import { messageModelObservation } from "../../internal/model-observation.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
-import { SettledUsageProjector } from "../../internal/token-usage.js";
+import { SettledUsageProjector, sumContextUsageTokens } from "../../internal/token-usage.js";
 import {
   codeFromError,
   HISTORY_PAGE_LIMIT,
@@ -220,6 +220,8 @@ export async function processDurableEvent(
           outputIncludesReasoning: false,
         });
         if (usage) host.events.emit("runtime_event", usage);
+        const ctx = sumContextUsageTokens("opencode.step_ended", [tokens.input, cache?.read, cache?.write]);
+        if (ctx) host.events.emit("runtime_event", ctx);
         state.usageProjector.release(identity);
       }
       break;

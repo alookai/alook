@@ -16,6 +16,7 @@ import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync
 import {
   type RuntimeModelDiscoveryResult,
   type CommunityBotAuditEvent,
+  type CommunityBotContextUsage,
   type CommunityBotRuntimeSnapshot,
   type CommunityBotRuntimeUpdate,
   type CommunityBotTaskUpdate,
@@ -140,6 +141,10 @@ export function handleBotRuntimeUpdate(event: CommunityBotRuntimeUpdate, { query
   if (event.removedBotIds?.length) {
     void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   }
+}
+
+export function handleBotContextUsage(event: CommunityBotContextUsage, { queryClient }: PresenceMachineEventContext) {
+  getCommunityRuntime(queryClient).ws.actions.applyBotContextUsage(event.bots, event.snapshot)
 }
 
 export function handleBotTaskUpdate(event: CommunityBotTaskUpdate, { queryClient }: PresenceMachineEventContext) {

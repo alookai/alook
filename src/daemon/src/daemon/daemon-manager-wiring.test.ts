@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
-import { createEffectiveActivitySync } from "./daemon-manager-wiring.js";
+import { createDaemonManagerOptions, createEffectiveActivitySync } from "./daemon-manager-wiring.js";
 import { deliverToRegisteredAgent } from "./daemon-recovery.js";
 import { createDaemonCredentialProxyOptions, createDaemonLocalServices } from "./daemon-unread-wiring.js";
 import { registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
@@ -727,4 +727,71 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       }
     },
   );
+
+  it("wires onContextUsage, onAgentSession, and sessionForgotten reset into telemetry context usage lifecycle", () => {
+    const observeMainSession = vi.fn();
+    const recordContextUsage = vi.fn();
+    const clearContextLimit = vi.fn();
+    const clearContextUsage = vi.fn();
+    const clearTokenUsageAvailability = vi.fn();
+    const reportAgentSession = vi.fn(async () => {});
+    const invalidateAgentUnreadBoundary = vi.fn();
+    const managerOpts = createDaemonManagerOptions({
+      opts: { driverFor: vi.fn() } as never,
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:0",
+      channel: { reportAgentSession } as never,
+      inboxAckBeacons: {} as never,
+      timeline: {} as never,
+      telemetry: {
+        clearTokenUsageAvailability,
+        observeMainSession,
+        recordContextUsage,
+        clearContextLimit,
+        clearContextUsage,
+        setTokenUsageAvailability: vi.fn(),
+        recordTokenUsage: vi.fn(),
+        handleProviderQuota: vi.fn(),
+        recordOpTelemetry: vi.fn(),
+      } as never,
+      botSync: { hasBot: (id: string) => id === "bot-1" } as never,
+      diagnosticTrace: {} as never,
+      log: { child: () => ({}) } as never,
+      isStopping: () => false,
+      getManager: () => null,
+      getRouter: () => null,
+      getFollowWatchdog: () => null,
+      workdirFor: () => "/tmp",
+      syncEffectiveActivity: vi.fn(),
+      emitBotAuditEvent: vi.fn(),
+      invalidateAgentUnreadBoundary,
+      prepareUnreadDelivery: vi.fn(),
+      resolvedCliPath: undefined,
+      selfSleepScheduler: null,
+      sessionFactory: vi.fn() as never,
+    });
+
+    managerOpts.onAgentSession?.({ agentId: "bot-1", sessionId: "sess-1", launchId: "l-1" });
+    expect(observeMainSession).toHaveBeenCalledExactlyOnceWith("bot-1", "sess-1");
+
+    managerOpts.onContextUsage?.({ agentId: "bot-1", backendId: "codex-cli", used: 42_000, limit: 272_000 });
+    managerOpts.onContextUsage?.({ agentId: "bot-unknown", backendId: "codex-cli", used: 10_000 });
+    expect(recordContextUsage).toHaveBeenCalledExactlyOnceWith({
+      agentId: "bot-1",
+      backendId: "codex-cli",
+      used: 42_000,
+      limit: 272_000,
+    });
+
+    managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: true, sessionForgotten: false });
+    expect(clearContextUsage).not.toHaveBeenCalled();
+    expect(clearContextLimit).not.toHaveBeenCalled();
+
+    managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: true, modelSwitched: true });
+    expect(clearContextLimit).toHaveBeenCalledExactlyOnceWith("bot-1");
+    expect(clearContextUsage).not.toHaveBeenCalled();
+
+    managerOpts.onSessionBoundaryReset?.("bot-1", { preservePending: false, sessionForgotten: true });
+    expect(clearContextUsage).toHaveBeenCalledExactlyOnceWith("bot-1");
+  });
 });

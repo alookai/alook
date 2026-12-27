@@ -16,7 +16,7 @@ import { messageModelObservation } from "../../internal/model-observation.js";
  */
 import type { TokenUsageModelDelta } from "../../contract.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
-import { SettledUsageProjector } from "../../internal/token-usage.js";
+import { contextUsageTelemetry, SettledUsageProjector, sumContextUsageTokens } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
 import type { ClaudeTurnProtocol } from "./turn-protocol.js";
 
@@ -100,6 +100,13 @@ export class ClaudeEventNormalizer {
   private syntheticAssistantErrorText: string | null = null;
   private syntheticStreamMessage = false;
   private emittedAssistantBlocks = new Map<string, string>();
+  private contextState = {
+    model: null as string | null,
+    used: null as number | null,
+    window: null as number | null,
+    emittedLimit: null as number | null,
+    msgId: null as string | null,
+  };
 
   constructor(private readonly turnProtocol?: ClaudeTurnProtocol) {}
 
@@ -109,6 +116,7 @@ export class ClaudeEventNormalizer {
     this.syntheticAssistantErrorText = null;
     this.syntheticStreamMessage = false;
     this.emittedAssistantBlocks.clear();
+    this.contextState.msgId = null;
   }
 
   get currentSessionId(): string | null {
@@ -133,7 +141,12 @@ export class ClaudeEventNormalizer {
       if (event.type === "result") activity.push({ kind: "turn_end", outcome: event.is_error ? "failed" : "success", attribution });
       return activity;
     }
-    if (event?.session_id) this.currentSession = event.session_id;
+    if (typeof event?.session_id === "string" && event.session_id) {
+      if (this.currentSession !== null && this.currentSession !== event.session_id) {
+        this.contextState = { model: null, used: null, window: null, emittedLimit: null, msgId: null };
+      }
+      this.currentSession = event.session_id;
+    }
 
     const out: AdapterEvent[] = [];
     switch (event?.type) {
@@ -188,9 +201,18 @@ export class ClaudeEventNormalizer {
     }
     const model = messageModelObservation(event.message);
     if (model) out.push(model);
+    if (typeof event?.message?.model === "string" && event.message.model.trim()) {
+      const nextModel = event.message.model.trim();
+      if (this.contextState.model !== null && this.contextState.model !== nextModel) {
+        this.contextState.window = null;
+        this.contextState.emittedLimit = null;
+      }
+      this.contextState.model = nextModel;
+    }
+    const msgId = typeof event?.message?.id === "string" && event.message.id ? event.message.id : null;
+    this.emitAssistantContextUsage(event?.message?.usage, msgId, out);
     const content = event?.message?.content;
     if (!Array.isArray(content)) return;
-    const msgId = typeof event?.message?.id === "string" && event.message.id ? event.message.id : null;
     const completedText: string[] = [];
     for (let i = 0; i < content.length; i += 1) {
       const block = content[i];
@@ -277,6 +299,7 @@ export class ClaudeEventNormalizer {
     this.syntheticStreamMessage = false;
     const usage = this.buildUsageTelemetry(event, rawOwner);
     if (usage) out.push(usage);
+    this.emitResultContextWindow(event, out);
     if (!interruptedTerminal && (event.is_error || event.subtype === "error_during_execution")) {
       const rawResult = typeof event.result === "string"
         ? event.result
@@ -475,6 +498,43 @@ export class ClaudeEventNormalizer {
     this.claudeUsageSession ??= backendSessionId;
     this.claudeModelUsageHighWater = projection.highWater;
     this.claudeUsageMode = "model_usage";
+  }
+
+  private emitAssistantContextUsage(rawUsage: unknown, msgId: string | null, out: AdapterEvent[]): void {
+    if (!rawUsage || typeof rawUsage !== "object" || Array.isArray(rawUsage)) return;
+    const u = rawUsage as Record<string, unknown>;
+    const context = sumContextUsageTokens(
+      "claude.assistant_usage",
+      [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens],
+      this.contextState.window ?? undefined,
+    );
+    if (!context) return;
+    if (msgId && this.contextState.msgId === msgId && this.contextState.used === context.used) return;
+    this.contextState.msgId = msgId;
+    this.contextState.used = context.used;
+    this.contextState.emittedLimit = this.contextState.window;
+    out.push(context);
+  }
+
+  private emitResultContextWindow(event: any, out: AdapterEvent[]): void {
+    const modelUsage = event?.modelUsage;
+    if (!modelUsage || typeof modelUsage !== "object" || Array.isArray(modelUsage)) return;
+    const entries = Object.entries(modelUsage as Record<string, any>);
+    const target = this.contextState.model;
+    const matched = target
+      ? entries.find(([key]) => key === target || key.startsWith(`${target}[`))
+      : (entries.length === 1 ? entries[0] : undefined);
+    const rawWindow = matched?.[1]?.contextWindow;
+    const contextWindow = typeof rawWindow === "number" && Number.isSafeInteger(rawWindow) && rawWindow > 0
+      ? rawWindow
+      : null;
+    if (contextWindow === null) return;
+    this.contextState.window = contextWindow;
+    if (this.contextState.used !== null && this.contextState.emittedLimit !== contextWindow) {
+      this.contextState.emittedLimit = contextWindow;
+      const context = contextUsageTelemetry("claude.result_context_window", this.contextState.used, contextWindow);
+      if (context) out.push(context);
+    }
   }
 
   private lockClaudeUsageMode(): null {

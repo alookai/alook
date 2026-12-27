@@ -1,4 +1,10 @@
-import type { AgentModelReport, DailyUsageSnapshot, HostAgentCloneSnapshot, OwnedBotRuntimeState } from "@alook/shared"
+import type {
+  AgentModelReport,
+  BotContextUsage,
+  DailyUsageSnapshot,
+  HostAgentCloneSnapshot,
+  OwnedBotRuntimeState,
+} from "@alook/shared"
 import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
@@ -33,10 +39,21 @@ function buildUsageFingerprint(snapshot: Pick<DailyUsageSnapshot, "metrics" | "b
   ])
 }
 
+interface BotRuntimeCacheInput {
+  online: boolean
+  state: OwnedBotRuntimeState
+  clones?: readonly HostAgentCloneSnapshot[]
+  contextUsage?: BotContextUsage | null
+}
+
 interface CachedBotRuntimeFingerprint {
   online: boolean
   state: OwnedBotRuntimeState
   clonesFingerprint: string | null
+  contextUsageFingerprint: string | null
+}
+function buildContextUsageFingerprint(usage: BotContextUsage | null): string {
+  return usage === null ? "null" : `${usage.used}:${usage.limit ?? ""}`
 }
 function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): string {
   if (clones.length === 0) return "[]"
@@ -189,7 +206,7 @@ export class MachineTelemetryCache {
   shouldSkipBotRuntime(
     machineId: string,
     agentId: string,
-    input: { online: boolean; state: OwnedBotRuntimeState; clones?: readonly HostAgentCloneSnapshot[] },
+    input: BotRuntimeCacheInput,
     nowMs = Date.now(),
   ): boolean {
     const key = `${machineId}\u0000${agentId}`
@@ -198,8 +215,13 @@ export class MachineTelemetryCache {
     const prior = cached.value
     if (prior.online !== input.online || prior.state !== input.state) return false
     if (input.clones !== undefined) {
-      if (prior.clonesFingerprint === null) return false
-      return prior.clonesFingerprint === buildCloneFingerprint(input.clones)
+      if (prior.clonesFingerprint === null || prior.clonesFingerprint !== buildCloneFingerprint(input.clones)) {
+        return false
+      }
+    }
+    if (input.contextUsage !== undefined) {
+      const next = buildContextUsageFingerprint(input.contextUsage)
+      if (prior.contextUsageFingerprint === null || prior.contextUsageFingerprint !== next) return false
     }
     return true
   }
@@ -207,7 +229,7 @@ export class MachineTelemetryCache {
   recordBotRuntime(
     machineId: string,
     agentId: string,
-    input: { online: boolean; state: OwnedBotRuntimeState; clones?: readonly HostAgentCloneSnapshot[] },
+    input: BotRuntimeCacheInput,
     nowMs = Date.now(),
   ): void {
     const key = `${machineId}\u0000${agentId}`
@@ -217,12 +239,17 @@ export class MachineTelemetryCache {
       : input.clones !== undefined
         ? buildCloneFingerprint(input.clones)
         : (prior?.clonesFingerprint ?? null)
+    const contextUsageFingerprint = !input.online || input.state === "offline"
+      ? "null"
+      : input.contextUsage !== undefined
+        ? buildContextUsageFingerprint(input.contextUsage)
+        : (prior?.contextUsageFingerprint ?? null)
     const isActive = input.online && (input.state === "working" || (clonesFingerprint !== null && clonesFingerprint !== "[]"))
     const expiresAt = isActive ? nowMs + this.cloneTtlMs : Number.POSITIVE_INFINITY
     setBoundedMapEntry(
       this.botRuntimeFingerprints,
       key,
-      { value: { online: input.online, state: input.state, clonesFingerprint }, expiresAt },
+      { value: { online: input.online, state: input.state, clonesFingerprint, contextUsageFingerprint }, expiresAt },
       this.maxEntries,
     )
   }

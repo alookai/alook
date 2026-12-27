@@ -789,6 +789,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       prepareUnreadDelivery.clearAgent(agentId);
       memoryTurnTracker.clearAgent(agentId);
       memoryReminder.clearAgent(agentId);
+      telemetry.clearContextUsage(agentId, { notify: false });
       syncEffectiveActivity.clearAgent(agentId);
     },
     invalidateAgentUnreadBoundary,

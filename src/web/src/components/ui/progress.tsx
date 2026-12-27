@@ -4,14 +4,18 @@ import { Progress as ProgressPrimitive } from "@base-ui/react/progress"
 import { cn } from "@/lib/utils"
 
 function Progress({
-  className, indicatorClassName, children, value, ...props
-}: ProgressPrimitive.Root.Props & { indicatorClassName?: string }) {
+  className, trackClassName, indicatorClassName, children, value, ...props
+}: ProgressPrimitive.Root.Props & { trackClassName?: string; indicatorClassName?: string }) {
   return (
     <ProgressPrimitive.Root value={value} data-slot="progress" className={cn("flex flex-wrap gap-2", className)} {...props}>
       {children}
       <ProgressPrimitive.Track
         data-slot="progress-track"
-        className="relative flex h-2.5 w-full items-center overflow-x-hidden rounded-full bg-muted shadow-(--tn-recessed-shadow)"
+        className={cn(
+          "relative flex h-2.5 w-full items-center overflow-x-hidden rounded-full",
+          "bg-muted shadow-(--tn-recessed-shadow)",
+          trackClassName,
+        )}
       >
         <ProgressPrimitive.Indicator
           data-slot="progress-indicator"

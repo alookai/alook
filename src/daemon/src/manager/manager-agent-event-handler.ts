@@ -139,6 +139,14 @@ export function handleAgentEvent(
       ...(event.identity ? { identity: event.identity } : {}),
     });
   }
+  if (event.type === "context_usage" && !sessionSuperseded) {
+    host.opts.onContextUsage?.({
+      agentId,
+      backendId: runtimeId,
+      used: event.used,
+      ...(event.limit !== undefined ? { limit: event.limit } : {}),
+    });
+  }
   if (event.type === "rate_limits") {
     host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota, accountId: owner.accountId });
   }

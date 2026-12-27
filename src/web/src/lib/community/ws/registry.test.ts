@@ -73,6 +73,7 @@ vi.mock("./social-events", () => ({
 vi.mock("./presence-machine-events", () => ({
   handleBotModelChanged: handlers.handleBotModelChanged,
   handleBotAuditEvent: handlers.handleBotAuditEvent,
+  handleBotContextUsage: handlers.handleBotContextUsage,
   handleBotRuntimeSnapshot: handlers.handleBotRuntimeSnapshot,
   handleBotRuntimeUpdate: handlers.handleBotRuntimeUpdate,
   handleBotTaskUpdate: handlers.handleBotTaskUpdate,
@@ -103,7 +104,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(62)
+    expect(eventTypes).toHaveLength(63)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -158,6 +159,7 @@ describe("community WebSocket registry", () => {
     ["community:machine.update_status", "handleMachineUpdateStatus"],
     ["community:machine_accounts", "handleMachineAccounts"],
     ["community:runtime.models", "handleRuntimeModels"],
+    ["community:bot.context_usage", "handleBotContextUsage"],
     ["community:bot.im_status", "handleBotImStatus"],
     ["community:bot.pii", "handleBotPii"],
     ["community:bot.model_changed", "handleBotModelChanged"],
@@ -325,6 +327,44 @@ describe("community WebSocket registry", () => {
         activityState: "running",
         workingClones: 1,
       })
+
+      actualPresence.handleBotContextUsage(
+        {
+          type: "community:bot.context_usage",
+          snapshot: true,
+          bots: [{ botId: "bot-1", contextUsage: { used: 128_420, limit: 272_000 } }],
+        },
+        { queryClient },
+      )
+      expect(db.runtime.ws.get().botContextUsageById.get("bot-1")).toEqual({
+        used: 128_420,
+        limit: 272_000,
+      })
+
+      actualPresence.handleBotContextUsage(
+        {
+          type: "community:bot.context_usage",
+          bots: [{ botId: "bot-1", contextUsage: null }],
+        },
+        { queryClient },
+      )
+      expect(db.runtime.ws.get().botContextUsageById.has("bot-1")).toBe(false)
+
+      actualPresence.handleBotContextUsage(
+        {
+          type: "community:bot.context_usage",
+          bots: [{ botId: "bot-1", contextUsage: { used: 42_000, limit: 272_000 } }],
+        },
+        { queryClient },
+      )
+      actualPresence.handleBotRuntimeSnapshot(
+        {
+          ...communityWsEventFixtures["community:bot.runtime_snapshot"],
+          bots: [],
+        },
+        { queryClient },
+      )
+      expect(db.runtime.ws.get().botContextUsageById.size).toBe(0)
     } finally {
       discover.mockRestore()
       unregister()

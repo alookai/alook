@@ -253,9 +253,20 @@ describe("Antigravity CLI native ACP", () => {
     const f = fixture({ version: "2.0.0" });
     try {
       await f.lane.start({ text: "first" });
+      sendJsonRpc(f.child, {
+        method: "session/update",
+        params: { sessionId: "native", update: { sessionUpdate: "usage_update", used: 42_500, size: 1_000_000 } },
+      });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, thoughtTokens: 3 } });
       expect(f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage")).toHaveLength(0);
       expect(f.events).toContainEqual({ kind: "telemetry", name: "token_usage_status", source: "agy.acp", status: "unavailable" });
+      expect(f.events).toContainEqual({
+        kind: "telemetry",
+        name: "context_usage",
+        source: "agy.acp",
+        used: 42_500,
+        limit: 1_000_000,
+      });
       expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
   });

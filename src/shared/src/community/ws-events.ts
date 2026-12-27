@@ -9,7 +9,7 @@ import {
   isCommunityEventCandidate,
   type CommunityBrowserEventFailureReason,
 } from "./contract"
-import { CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
+import { BotContextUsageSchema, CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from "../schemas"
 import { ProviderQuotaSnapshotSchema } from "../models/provider-telemetry"
 import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
@@ -545,6 +545,17 @@ const communityBotRuntimeUpdateSchema = z.strictObject({
   removedBotIds: z.array(string).max(64).optional(),
 })
 
+const communityBotContextUsageItemSchema = z.strictObject({
+  botId: z.string().min(1),
+  contextUsage: BotContextUsageSchema.nullable(),
+})
+
+const communityBotContextUsageSchema = z.strictObject({
+  type: z.literal("community:bot.context_usage"),
+  bots: z.array(communityBotContextUsageItemSchema).max(64),
+  snapshot: z.boolean().optional(),
+})
+
 const communityScheduleChangedSchema = z.strictObject({
   type: z.literal("community:schedule.changed"),
   eventId: string,
@@ -612,6 +623,7 @@ const commonCommunityEventSchemas = [
   communityBotAuditEventSchema,
   communityBotRuntimeSnapshotSchema,
   communityBotRuntimeUpdateSchema,
+  communityBotContextUsageSchema,
   communityScheduleChangedSchema,
   communityPageStateUpdatedSchema,
 ] as const
@@ -701,6 +713,7 @@ export type CommunityMachineAccounts = Extract<CommunityWsEvent, { type: "commun
 export type CommunityBotAuditEvent = Extract<CommunityWsEvent, { type: "community:bot.audit_event" }>
 export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "community:bot.runtime_snapshot" }>
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
+export type CommunityBotContextUsage = Extract<CommunityWsEvent, { type: "community:bot.context_usage" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
 export type CommunityScheduleChanged = Extract<CommunityWsEvent, { type: "community:schedule.changed" }>
 
@@ -788,6 +801,7 @@ export const WS_EVENTS = {
   BOT_AUDIT_EVENT: "community:bot.audit_event",
   BOT_RUNTIME_SNAPSHOT: "community:bot.runtime_snapshot",
   BOT_RUNTIME_UPDATE: "community:bot.runtime_update",
+  BOT_CONTEXT_USAGE: "community:bot.context_usage",
   SCHEDULE_CHANGED: "community:schedule.changed",
   PAGE_STATE_UPDATED: "community:page.state_updated",
 } as const satisfies Record<string, CommunityWsEvent["type"]>

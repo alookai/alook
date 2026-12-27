@@ -37,6 +37,39 @@ function metric(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+export function contextUsageTelemetry(
+  source: string,
+  used: unknown,
+  limit?: unknown,
+): Extract<AdapterEvent, { kind: "telemetry"; name: "context_usage" }> | null {
+  const validUsed = metric(used);
+  if (validUsed === null) return null;
+  const validLimit = typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+  return {
+    kind: "telemetry",
+    name: "context_usage",
+    source,
+    used: validUsed,
+    ...(validLimit !== undefined ? { limit: validLimit } : {}),
+  };
+}
+
+export function sumContextUsageTokens(
+  source: string,
+  parts: readonly unknown[],
+  limit?: unknown,
+): Extract<AdapterEvent, { kind: "telemetry"; name: "context_usage" }> | null {
+  const present = parts.filter((value) => value !== undefined);
+  if (present.length === 0) return null;
+  let total = 0;
+  for (const value of present) {
+    const count = metric(value);
+    if (count === null || !Number.isSafeInteger(total + count)) return null;
+    total += count;
+  }
+  return contextUsageTelemetry(source, total, limit);
+}
+
 function cacheMetric(read: unknown, write: unknown): number | null {
   const present = [read, write].filter((value) => value !== undefined);
   if (present.length === 0) return null;

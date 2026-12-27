@@ -227,6 +227,8 @@ export class CursorAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProc
     if (this.emitCommonPromptChunkOrPlan(update)) return;
     const updateType = update?.sessionUpdate;
     switch (updateType) {
+      case "usage_update":
+        return;
       case "tool_call":
         this.toolCalls.handleToolCall(
           update,

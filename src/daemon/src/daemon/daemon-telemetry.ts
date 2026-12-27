@@ -15,6 +15,7 @@ import type {
 import {
   isProviderQuotaBackend,
   tokenUsageCapability,
+  type BotContextUsage,
   type HostAgentActivity,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
@@ -61,6 +62,10 @@ export interface DaemonTelemetryController {
   startQuotaRefreshTimer: () => void;
   stopQuotaRefreshTimer: () => void;
   clearTokenUsageAvailability: (agentId: string) => void;
+  observeMainSession: (agentId: string, sessionId: string) => void;
+  recordContextUsage: (info: { agentId: string; used: number; limit?: number | null }) => void;
+  clearContextLimit: (agentId: string) => void;
+  clearContextUsage: (agentId: string, options?: { notify?: boolean }) => void;
   setTokenUsageAvailability: (info: {
     agentId: string;
     backendId: BuiltinBackendId;
@@ -106,6 +111,7 @@ export interface DaemonTelemetryController {
 }
 
 const SAFE_BOT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const CONTEXT_USAGE_COALESCE_MS = 1_500;
 
 function hasLocalBotState(dir: string, botId: string): boolean {
   return SAFE_BOT_ID_RE.test(botId)
@@ -329,6 +335,22 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     { backendId: BuiltinBackendId; status: "available" | "unavailable" }
   >();
   const reportedClonesAgents = new Set<string>();
+  const contextUsageByAgent = new Map<string, BotContextUsage>();
+  const reportedContextUsageAgents = new Set<string>();
+  const mainSessionIdByAgent = new Map<string, string>();
+  const contextThrottle = new Map<string, { lastSentAt: number; timer: ReturnType<typeof setTimeout> | null }>();
+  const cancelContextTimer = (agentId: string): void => {
+    const entry = contextThrottle.get(agentId);
+    if (entry?.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
+  };
+  const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> =>
+    Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then(() => {
+      if (payload.contextUsage === null) reportedContextUsageAgents.delete(payload.agentId);
+      else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
+    });
   const resolveClonesField = (
     agentId: string,
     forceEmpty = false,
@@ -348,10 +370,14 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
   const syncActivityPayload = (
     info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
-    options?: { forceClones?: boolean },
+    options?: { forceClones?: boolean; forceContextUsage?: boolean },
   ): HostAgentActivity => {
     const modelObservation = deps.getManager()?.modelReportFor(info.agentId);
     const clones = resolveClonesField(info.agentId, options?.forceClones === true);
+    const currentCtx = contextUsageByAgent.get(info.agentId);
+    const contextUsage = currentCtx !== undefined
+      ? { ...currentCtx }
+      : (options?.forceContextUsage || reportedContextUsageAgents.has(info.agentId) ? null : undefined);
     const mainState = info.mainState ?? mainActivity(info.agentId);
     return {
       agentId: info.agentId,
@@ -359,14 +385,14 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       mainState,
       ...(modelObservation ? { modelObservation } : {}),
       ...(clones !== undefined ? { clones } : {}),
+      ...(contextUsage !== undefined ? { contextUsage } : {}),
     };
   };
   const activityPayload = async (
     info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
-    options?: { includeUsage?: boolean; forceClones?: boolean },
+    options?: { includeUsage?: boolean; forceClones?: boolean; forceContextUsage?: boolean },
   ): Promise<HostAgentActivity> => {
-    const syncOptions = options?.forceClones ? { forceClones: true } : undefined;
-    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, syncOptions);
+    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, options);
     const mainBackendId = deps.getManager()?.agentBackendId(info.agentId) ?? null;
     const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(info.agentId) ?? undefined;
     const quota = isProviderQuotaBackend(backendId)
@@ -423,7 +449,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       });
     }
     return {
-      ...syncActivityPayload(info, syncOptions),
+      ...syncActivityPayload(info, options),
       ...(usageWindow?.usageTimeZone && usageWindow?.usageDay ? {
         usageTimeZone: usageWindow.usageTimeZone,
         usageDay: usageWindow.usageDay,
@@ -475,7 +501,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         if (deps.isStopping()) return;
         const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
         if (stillCurrentIdle) {
-          await channel.reportAgentActivity(payload, { syncWakeCoordinator: false });
+          await sendActivityPayload(channel, payload);
           return;
         }
         const hasUsageOrQuota = payload.dailyUsage !== undefined
@@ -483,10 +509,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           || payload.quota !== undefined;
         if (!hasUsageOrQuota) return;
         const liveState = effectiveActivity(agentId) ?? "idle";
-        await channel.reportAgentActivity(
-          { ...payload, state: liveState, mainState: mainActivity(agentId) },
-          { syncWakeCoordinator: false },
-        );
+        await sendActivityPayload(channel, { ...payload, state: liveState, mainState: mainActivity(agentId) });
       })
       .catch(() => {
         log.warn("agent activity telemetry report failed", {
@@ -510,9 +533,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     const gen = (activityReportGenerations.get(info.agentId) ?? 0) + 1;
     activityReportGenerations.set(info.agentId, gen);
     if (info.state !== "idle") {
-      void channel.reportAgentActivity(syncActivityPayload(info), { syncWakeCoordinator: false });
+      void sendActivityPayload(channel, syncActivityPayload(info)).catch(() => {});
       return;
     }
+    cancelContextTimer(info.agentId);
     enqueueUsageReport(info.agentId, { kind: "idle", gen });
   };
 
@@ -520,10 +544,80 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     const channel = deps.getChannel();
     if (!channel || deps.isStopping()) return;
     const state = effectiveActivity(agentId) ?? "idle";
-    void channel.reportAgentActivity(
-      syncActivityPayload({ agentId, state }, { forceClones: true }),
-      { syncWakeCoordinator: false },
-    );
+    void sendActivityPayload(channel, syncActivityPayload({ agentId, state }, { forceClones: true })).catch(() => {});
+  };
+
+  const flushContextUsage = (agentId: string, forceNull = false): void => {
+    cancelContextTimer(agentId);
+    const channel = deps.getChannel();
+    if (!channel || deps.isStopping()) return;
+    const throttle = contextThrottle.get(agentId) ?? { lastSentAt: 0, timer: null };
+    throttle.lastSentAt = Date.now();
+    contextThrottle.set(agentId, throttle);
+    const state = effectiveActivity(agentId) ?? "idle";
+    void sendActivityPayload(
+      channel,
+      syncActivityPayload({ agentId, state }, forceNull ? { forceContextUsage: true } : undefined),
+    ).catch(() => {});
+  };
+
+  const clearContextUsage = (agentId: string, options?: { notify?: boolean }): void => {
+    cancelContextTimer(agentId);
+    contextThrottle.delete(agentId);
+    const hadValue = contextUsageByAgent.delete(agentId);
+    const wasReported = reportedContextUsageAgents.has(agentId);
+    mainSessionIdByAgent.delete(agentId);
+    if (options?.notify === false) {
+      reportedContextUsageAgents.delete(agentId);
+      return;
+    }
+    if (!hadValue && !wasReported) return;
+    flushContextUsage(agentId, true);
+  };
+
+  const clearContextLimit = (agentId: string): void => {
+    const current = contextUsageByAgent.get(agentId);
+    if (!current || current.limit == null) return;
+    contextUsageByAgent.set(agentId, { used: current.used });
+    flushContextUsage(agentId);
+  };
+
+  const observeMainSession = (agentId: string, sessionId: string): void => {
+    if (!sessionId) return;
+    const prev = mainSessionIdByAgent.get(agentId);
+    if (prev !== undefined && prev !== sessionId) clearContextUsage(agentId);
+    mainSessionIdByAgent.set(agentId, sessionId);
+  };
+
+  const recordContextUsage = ({
+    agentId,
+    used,
+    limit,
+  }: {
+    agentId: string;
+    used: number;
+    limit?: number | null;
+  }): void => {
+    if (deps.isStopping() || !Number.isSafeInteger(used) || used < 0) return;
+    const validLimit = typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+    const next: BotContextUsage = validLimit !== undefined ? { used, limit: validLimit } : { used };
+    const prev = contextUsageByAgent.get(agentId);
+    if (prev && prev.used === next.used && (prev.limit ?? null) === (next.limit ?? null)) return;
+    contextUsageByAgent.set(agentId, next);
+    const throttle = contextThrottle.get(agentId) ?? { lastSentAt: -Infinity, timer: null };
+    const elapsed = Date.now() - throttle.lastSentAt;
+    if (elapsed >= CONTEXT_USAGE_COALESCE_MS) {
+      flushContextUsage(agentId);
+      return;
+    }
+    if (!throttle.timer) {
+      throttle.timer = setTimeout(() => {
+        throttle.timer = null;
+        flushContextUsage(agentId);
+      }, CONTEXT_USAGE_COALESCE_MS - elapsed);
+      throttle.timer.unref?.();
+      contextThrottle.set(agentId, throttle);
+    }
   };
 
   const syncDailyUsage = (agentId: string): void => {
@@ -604,6 +698,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     clearTokenUsageAvailability: (agentId) => {
       tokenUsageAvailability.delete(agentId);
     },
+    observeMainSession,
+    recordContextUsage,
+    clearContextLimit,
+    clearContextUsage,
     setTokenUsageAvailability: ({ agentId, backendId, status }) => {
       tokenUsageAvailability.set(agentId, { backendId, status });
       reportTelemetryForIdleAgent(agentId);
@@ -715,6 +813,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
             byAgent.set(agentId, "idle");
           }
         }
+        for (const agentId of contextUsageByAgent.keys()) {
+          if (!byAgent.has(agentId)) {
+            byAgent.set(agentId, "idle");
+          }
+        }
         for (const botId of await dailyTokenUsage.trackedBotIds()) {
           if (!byAgent.has(botId)) {
             byAgent.set(botId, "idle");
@@ -722,7 +825,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         }
         const entries = [...byAgent.entries()].map(([agentId, state]) => ({ agentId, state }));
         const results = await Promise.allSettled(
-          entries.map((info) => activityPayload(info, { includeUsage: true, forceClones: true })),
+          entries.map((info) =>
+            activityPayload(info, { includeUsage: true, forceClones: true, forceContextUsage: true }),
+          ),
         );
         const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
         if (failed) throw failed.reason;
@@ -739,6 +844,8 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     },
     sealAndDrain: async () => {
       usageSealed = true;
+      for (const agentId of contextThrottle.keys()) cancelContextTimer(agentId);
+      contextThrottle.clear();
       await Promise.allSettled([...telemetryTasks, ...activityReportTails.values()]);
     },
   };

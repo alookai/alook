@@ -277,6 +277,12 @@ export interface ManagerRuntimeOpts {
     byModel?: readonly TokenUsageModelDelta[];
     identity?: TokenUsageIdentity;
   }) => void;
+  onContextUsage?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    used: number;
+    limit?: number | null;
+  }) => void;
   activeAccountIdFor?: (
     backendId: BuiltinBackendId,
     options?: { hasCustomEndpoint?: boolean },
@@ -328,7 +334,7 @@ export interface ManagerRuntimeOpts {
   onUnreadDropped?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   onSessionBoundaryReset?: (
     agentId: string,
-    options: { preservePending: boolean; dropLaunchId?: string; sessionForgotten?: boolean },
+    options: { preservePending: boolean; dropLaunchId?: string; sessionForgotten?: boolean; modelSwitched?: boolean },
   ) => void;
   onAgentTeardown?: (agentId: string, reason: "stop" | "reset" | "nap" | "model_switch" | "runtime_config" | "idle_stop" | "stalled" | "force_exit" | "crash") => void | Promise<void>;
   onAgentIdleSettled?: (agentId: string) => void;
@@ -352,6 +358,7 @@ type OptionalRuntimeOptKeys =
   | "onTurnCompleted"
   | "onTokenUsageStatus"
   | "onTokenUsage"
+  | "onContextUsage"
   | "activeAccountIdFor"
   | "onProviderQuota"
   | "onRuntimeError"

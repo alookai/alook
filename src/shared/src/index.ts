@@ -192,6 +192,7 @@ export {
   MAX_AGENT_CLONE_SNAPSHOTS,
   MAX_AGENT_CLONE_PURPOSE_CHARS,
   HostAgentCloneSnapshotSchema,
+  BotContextUsageSchema,
   AgentActivityMessageSchema,
   MachineTelemetryMessageSchema,
   AgentSessionMessageSchema,
@@ -377,6 +378,7 @@ export type {
   CommunityMachineSummary,
   CommunityMachineRuntime,
   HostAgentCloneSnapshot,
+  BotContextUsage,
 } from "./schemas";
 export type {
   BotAddedFrame,
@@ -438,6 +440,7 @@ export type {
   CommunityBotAuditEvent,
   CommunityBotRuntimeSnapshot,
   CommunityBotRuntimeUpdate,
+  CommunityBotContextUsage,
   CommunityBotRuntimeResyncFrame,
   BotCloneSummary,
   OwnedBotRuntimeState,

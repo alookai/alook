@@ -544,8 +544,35 @@ describe("CodexEventNormalizer — complete owned event family", () => {
       tokenUsage: {
         last: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 12 },
         total: { inputTokens: 9_999, cachedInputTokens: 8_888, outputTokens: 7_777 },
+        modelContextWindow: 272_000,
       },
+    }))).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "codex.thread_token_usage",
+      used: 100,
+      limit: 272_000,
+    }]);
+    // Subagent thread token updates must not overwrite root bot context usage
+    expect(n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "subagent-1",
+      tokenUsage: { last: { inputTokens: 50_000 }, modelContextWindow: 272_000 },
+    })).filter((e) => e.kind === "telemetry")).toEqual([]);
+    // Malformed / negative counts are ignored; snake_case payload is supported
+    expect(n.normalizeLine(notify("thread/tokenUsage/updated", {
+      threadId: "root",
+      tokenUsage: { last: { inputTokens: -5 }, modelContextWindow: 0 },
     }))).toEqual([]);
+    expect(n.normalizeLine(notify("thread/tokenUsage/updated", {
+      thread_id: "root",
+      token_usage: { last: { input_tokens: 240 }, model_context_window: 128_000 },
+    }))).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "codex.thread_token_usage",
+      used: 240,
+      limit: 128_000,
+    }]);
     const first = notify("rawResponse/completed", {
       threadId: "root",
       turnId: "turn",

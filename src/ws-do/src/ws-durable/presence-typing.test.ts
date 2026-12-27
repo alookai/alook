@@ -481,7 +481,13 @@ describe("WebSocketDurableObject", () => {
         snapshotAt: expect.any(String),
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       })
-      expect(ws.send).toHaveBeenCalledTimes(3)
+      expect(readSentFrames(ws)).toContainEqual({
+        type: "community:bot.context_usage",
+        bots: [],
+        snapshot: true,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(ws.send).toHaveBeenCalledTimes(4)
     })
   })
 

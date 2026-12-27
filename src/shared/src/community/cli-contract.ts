@@ -50,11 +50,7 @@ import { parseNameAndTag } from "../lib/discriminator";
 import { DiagnosticCollectCommandSchema, type DiagnosticCollectCommand } from "../contracts/diagnostics-contract";
 import { RuntimeModelDiscoveryCommandSchema, type RuntimeModelDiscoveryCommand, type RuntimeModelDiscoveryError } from "../models/runtime-models-contract";
 export { RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../models/runtime-models-contract";
-import type {
-  DailyUsageSnapshot,
-  HostMachineTelemetry,
-  ProviderQuotaSnapshot,
-} from "../models/provider-telemetry";
+import type { DailyUsageSnapshot, HostMachineTelemetry, ProviderQuotaSnapshot } from "../models/provider-telemetry";
 
 /* ------------------------------------------------------------------ */
 /* Identifiers                                                         */
@@ -1006,7 +1002,9 @@ export interface HostAgentActivity {
   usageDay?: string;
   dailyUsage?: DailyUsageSnapshot[];
   quota?: ProviderQuotaSnapshot;
-  modelObservation?: import("../models/model-observation").AgentModelReport; clones?: import("../schemas").HostAgentCloneSnapshot[];
+  modelObservation?: import("../models/model-observation").AgentModelReport;
+  clones?: import("../schemas").HostAgentCloneSnapshot[];
+  contextUsage?: import("../schemas").BotContextUsage | null;
 }
 
 /**

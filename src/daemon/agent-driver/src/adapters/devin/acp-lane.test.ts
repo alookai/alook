@@ -340,6 +340,13 @@ describe("DevinAcpLane lifecycle, permissions, settings, and updates", () => {
 
     respond(server.process, server.prompts[0]!, { stopReason: "end_turn" });
 
+    expect(events).toContainEqual({
+      kind: "telemetry",
+      name: "context_usage",
+      source: "devin.acp",
+      used: 100,
+      limit: 200_000,
+    });
     expect(events).toContainEqual({ kind: "assistant_reasoning_delta", text: "thinking" });
     expect(events).toContainEqual({ kind: "internal_progress", source: "devin.acp", itemType: "plan" });
     expect(events).toContainEqual({ kind: "tool_call", callId: "t1", name: "Read", input: { path: "a.ts" } });

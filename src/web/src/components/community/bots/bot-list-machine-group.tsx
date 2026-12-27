@@ -119,6 +119,7 @@ export function renderBotMachineGroup(
               bot={bot}
               online={online === true}
               statusKnown={statusKnown}
+              contextUsage={online ? controller.botContextUsageById?.get(bot.id) ?? null : null}
               onClick={() => { void controller.chatWithBot(bot) }}
               statusAction={statusKnown && (!bot.isActive || (!online && machine?.status !== undefined)) && (
                 <Button

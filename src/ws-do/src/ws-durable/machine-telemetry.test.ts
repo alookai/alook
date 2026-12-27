@@ -1890,5 +1890,51 @@ describe("WebSocketDurableObject", () => {
         expect((await readLast())?.clones).toBeUndefined()
       }
     })
+
+    it("forwards valid contextUsage and null clears through telemetryCache while ignoring malformed values", async () => {
+      const { durable, ws } = createConnectedMachineDO()
+      mockGetBotBinding.mockResolvedValue({ ...BOT_BINDING, runtime: "codex" })
+      mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+      mockGetFriendUserIds.mockResolvedValue([])
+      const sendAct = (extra: Record<string, unknown> = {}) =>
+        sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-ctx", state: "running", ...extra })
+      const readAll = () =>
+        readStubFetchBodies<{ op?: string; botId?: string; contextUsage?: unknown }>("/owned-bot-runtime")
+
+      await sendAct({ contextUsage: { used: 42_000, limit: 272_000 } })
+      expect(await readAll()).toEqual([expect.objectContaining({
+        op: "upsert_bot",
+        botId: "bot-ctx",
+        contextUsage: { used: 42_000, limit: 272_000 },
+      })])
+
+      // Identical heartbeat is deduped
+      mockStubFetch.mockClear()
+      await sendAct({ contextUsage: { used: 42_000, limit: 272_000 } })
+      expect(await readAll()).toEqual([])
+
+      // Changed contextUsage passes cache
+      mockStubFetch.mockClear()
+      await sendAct({ contextUsage: { used: 84_000, limit: 272_000 } })
+      expect(await readAll()).toEqual([expect.objectContaining({
+        op: "upsert_bot",
+        contextUsage: { used: 84_000, limit: 272_000 },
+      })])
+
+      // Explicit null clear passes cache, then duplicate null is deduped
+      mockStubFetch.mockClear()
+      await sendAct({ contextUsage: null })
+      expect(await readAll()).toEqual([expect.objectContaining({ op: "upsert_bot", contextUsage: null })])
+      mockStubFetch.mockClear()
+      await sendAct({ contextUsage: null })
+      expect(await readAll()).toEqual([])
+
+      // Malformed contextUsage is ignored without breaking agent_activity
+      mockStubFetch.mockClear()
+      await sendAct({ state: "idle", contextUsage: { used: -5 } })
+      const malformed = await readAll()
+      expect(malformed).toHaveLength(1)
+      expect(malformed[0]).not.toHaveProperty("contextUsage")
+    })
   })
 })

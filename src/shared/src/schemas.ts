@@ -253,6 +253,12 @@ export const HostAgentCloneSnapshotSchema = z.object({
 });
 export type HostAgentCloneSnapshot = z.infer<typeof HostAgentCloneSnapshotSchema>;
 
+export const BotContextUsageSchema = z.strictObject({
+  used: z.number().int().nonnegative(),
+  limit: z.number().int().positive().nullable().optional(),
+});
+export type BotContextUsage = z.infer<typeof BotContextUsageSchema>;
+
 /**
  * `agent_activity` frame — daemon → server. Reports a bot's derived activity
  * state (see `AgentActivityState`/`deriveActivity` in
@@ -269,6 +275,7 @@ export const AgentActivityMessageSchema = z.object({
   quota: ProviderQuotaSnapshotSchema.optional(),
   modelObservation: AgentModelReportSchema.optional(),
   clones: z.array(HostAgentCloneSnapshotSchema).max(MAX_AGENT_CLONE_SNAPSHOTS).optional(),
+  contextUsage: BotContextUsageSchema.nullable().optional(),
 });
 export type AgentActivityMessage = z.infer<typeof AgentActivityMessageSchema>;
 

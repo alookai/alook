@@ -94,6 +94,7 @@ type AdapterEventPayload =
   | { kind: "error"; code?: string; message: string; scope?: "input" | "operation" | "turn" | "session" | "diagnostic"; inputs?: readonly InputReference[] }
   | { kind: "telemetry"; name: "token_usage"; source: string; usage: TokenUsageDelta; model?: string | null; byModel?: readonly TokenUsageModelDelta[]; identity?: TokenUsageIdentity }
   | { kind: "telemetry"; name: "token_usage_status"; source: string; status: "available" | "unavailable" }
+  | { kind: "telemetry"; name: "context_usage"; source: string; used: number; limit?: number | null }
   | { kind: "telemetry"; name: "rate_limits"; source: string; quota: ProviderQuotaObservation };
 
 export interface LaneStartInput {

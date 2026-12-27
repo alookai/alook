@@ -279,6 +279,7 @@ async function restartAgent(
   host.opts.onSessionBoundaryReset?.(agentId, {
     preservePending: !opts.forgetSession || opts.rewakePrompt === undefined,
     ...(opts.forgetSession ? { sessionForgotten: true } : {}),
+    ...(opts.abortCause === "model_switch" ? { modelSwitched: true } : {}),
   });
   host.register(agentId, {
     runtimeConfig: opts.runtimeConfig,

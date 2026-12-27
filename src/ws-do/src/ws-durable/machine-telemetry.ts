@@ -1,4 +1,27 @@
-import { AgentActivityMessageSchema, AgentModelReportSchema, DAILY_TOKEN_USAGE_WINDOW_DAYS, DailyUsageSnapshotSchema, HostAgentCloneSnapshotSchema, MAX_AGENT_CLONE_SNAPSHOTS, MachineTelemetryMessageSchema, HostBotAuditEventFrameSchema, isBotActivityStatus, pickBotActivityPreset, ProviderQuotaSnapshotSchema, RUNNING_PRESETS, WS_EVENTS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKeyDaysAgo, type BotCloneSummary, type HostAgentCloneSnapshot, type OwnedBotRuntimeState, type ProviderQuotaSnapshot } from "@alook/shared"
+import {
+  AgentActivityMessageSchema,
+  AgentModelReportSchema,
+  BotContextUsageSchema,
+  DAILY_TOKEN_USAGE_WINDOW_DAYS,
+  DailyUsageSnapshotSchema,
+  HostAgentCloneSnapshotSchema,
+  HostBotAuditEventFrameSchema,
+  MAX_AGENT_CLONE_SNAPSHOTS,
+  MachineTelemetryMessageSchema,
+  ProviderQuotaSnapshotSchema,
+  RUNNING_PRESETS,
+  WS_EVENTS,
+  calendarDayKeyDaysAgo,
+  dayKeyInTimeZone,
+  isBotActivityStatus,
+  pickBotActivityPreset,
+  utcDayKeyDaysAgo,
+  type BotCloneSummary,
+  type BotContextUsage,
+  type HostAgentCloneSnapshot,
+  type OwnedBotRuntimeState,
+  type ProviderQuotaSnapshot,
+} from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { flushDaemonAnalyticsEvents, readMachineSocketAnalyticsDefaults } from "./analytics"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
@@ -122,7 +145,15 @@ function resolveUsageCalendar(
  * audience rather than a bot-specific delivery path.
  */
 const AgentActivityBaseSchema = AgentActivityMessageSchema
-  .omit({ usageTimeZone: true, usageDay: true, dailyUsage: true, quota: true, modelObservation: true, clones: true })
+  .omit({
+    usageTimeZone: true,
+    usageDay: true,
+    dailyUsage: true,
+    quota: true,
+    modelObservation: true,
+    clones: true,
+    contextUsage: true,
+  })
   .loose()
 
 const MachineTelemetryBaseSchema = MachineTelemetryMessageSchema
@@ -381,10 +412,16 @@ export async function handleActivityFrame(
     const mainActivityState = mainState ?? state
     const runtimeState: OwnedBotRuntimeState = !online ? "offline" : mainActivityState === "idle" ? "idle" : "working"
     const effectiveClones = !online ? [] : validClones
+    const effectiveContextUsage: BotContextUsage | null | undefined = !online || !Object.hasOwn(raw, "contextUsage")
+      ? undefined
+      : raw.contextUsage === null
+        ? null
+        : BotContextUsageSchema.safeParse(raw.contextUsage).data
     const runtimeInput = {
       online,
       state: runtimeState,
       ...(effectiveClones !== undefined ? { clones: effectiveClones } : {}),
+      ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
     }
     if (!context.telemetryCache?.shouldSkipBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)) {
       try {
@@ -398,6 +435,7 @@ export async function handleActivityFrame(
           online,
           state: runtimeState,
           ...(sanitizedClones !== undefined ? { clones: sanitizedClones } : {}),
+          ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
         })
         if (delivered) {
           context.telemetryCache?.recordBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)

@@ -420,6 +420,11 @@ export const communityWsEventFixtures = {
       },
     ],
   },
+  "community:bot.context_usage": {
+    type: "community:bot.context_usage",
+    bots: [{ botId: "bot-1", contextUsage: { used: 42_000, limit: 200_000 } }],
+    snapshot: true,
+  },
   "community:schedule.changed": {
     type: "community:schedule.changed",
     eventId: "sch_1",
@@ -495,6 +500,7 @@ export const requiredFixturePaths = {
   "community:bot.audit_event": ["payload"],
   "community:bot.runtime_snapshot": ["bots"],
   "community:bot.runtime_update": ["bots"],
+  "community:bot.context_usage": ["bots"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>

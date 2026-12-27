@@ -1220,4 +1220,69 @@ describe("useBotListController", () => {
     }
   })
 
+  it("propagates live context_usage WS events to My Bots cards and clears on null or snapshot", () => {
+    mocks.target = null
+    mocks.bots = [bot("b1", "mac1"), bot("b2", "mac1")]
+    mocks.machines = [{ id: "mac1", displayName: "My Mac", hostname: "mac", status: "online" }]
+    mocks.online = new Set(["b1"])
+    let registry!: CommunityDbRegistry
+    function Harness() {
+      const qc = useQueryClient()
+      React.useLayoutEffect(() => {
+        registry = getCommunityDbRegistry(qc)!
+      }, [qc])
+      const state = useBotListController()
+      return renderBotListView({}, state)
+    }
+    const view = rtlRender(React.createElement(Harness))
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage(
+        [
+          { botId: "b1", contextUsage: { used: 128_420, limit: 272_000 } },
+          { botId: "b2", contextUsage: { used: 64_200, limit: 200_000 } },
+        ],
+        true,
+      )
+    })
+    const indicators = view.container.querySelectorAll('[data-slot="bot-card-context"]')
+    expect(indicators).toHaveLength(1)
+    expect(indicators[0]).toHaveTextContent("128K / 272K")
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage([
+        { botId: "b1", contextUsage: { used: 192_300, limit: 200_000 } },
+      ])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("192K / 200K")
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage([{ botId: "b1", contextUsage: null }])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+
+    act(() => {
+      registry.runtime.ws.actions.applyBotContextUsage([
+        { botId: "b1", contextUsage: { used: 42_500, limit: 272_000 } },
+      ])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("42.5K / 272K")
+
+    // Foreground resync snapshot keeps online bot context intact (zero flicker)
+    act(() => {
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([
+        { botId: "b1", machineId: "mac1", online: true, state: "idle", clones: [] },
+      ])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("42.5K / 272K")
+
+    // Runtime snapshot dropping b1 prunes its stale context
+    act(() => {
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([])
+    })
+    expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+    view.unmount()
+  })
+
 })
