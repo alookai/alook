@@ -130,26 +130,56 @@ describe("community query contracts", () => {
     }
   })
 
-  it("findServerMembersByHandles matches case-insensitively within the target server only", async () => {
-    const { db, sqlite } = createMigratedDb()
+  it("findServerMembersByHandles matches case-insensitively within the target server via index seek", async () => {
+    const captured: Array<{ sql: string; params: unknown[] }> = []
+    const { db, sqlite } = createMigratedDb({
+      logQuery(sqlText, params) {
+        captured.push({ sql: sqlText, params: [...params] })
+      },
+    })
     try {
       await seedUsers(db, [
         { id: "u-alice", name: "Alice", discriminator: "1234" },
+        { id: "u-eva-upper", name: "Éva", discriminator: "2345" },
+        { id: "u-eva-lower", name: "éva", discriminator: "2345" },
         { id: "u-deleted", name: "Ghost", discriminator: "1234", deletedAt: "2026-01-02T00:00:00Z" },
         { id: "u-outsider", name: "Bob", discriminator: "5678" },
       ])
       await seedServers(db, [{ id: "srv-1", ownerId: "u-alice" }])
       await seedServerMembers(db, [
         { id: "sm-1", serverId: "srv-1", userId: "u-alice" },
+        { id: "sm-eva-u", serverId: "srv-1", userId: "u-eva-upper" },
+        { id: "sm-eva-l", serverId: "srv-1", userId: "u-eva-lower" },
         { id: "sm-2", serverId: "srv-1", userId: "u-deleted" },
       ])
 
+      captured.length = 0
+      const single = await findServerMembersByHandles(db, "srv-1", [{ name: "ALICE", discriminator: "1234" }])
+      expect(single).toEqual([{ userId: "u-alice", userName: "Alice", discriminator: "1234" }])
+      expect(captured).toHaveLength(1)
+      const plan = (
+        sqlite.prepare(`EXPLAIN QUERY PLAN ${captured[0]!.sql}`).all(...captured[0]!.params) as Array<{
+          detail: string
+        }>
+      )
+        .map((r) => r.detail)
+        .join(" | ")
+      expect(plan).toContain("idx_user_name_discriminator (name=? AND discriminator=?)")
+      expect(plan).toContain("uq_server_member_server_user (server_id=? AND user_id=?)")
+
       const found = await findServerMembersByHandles(db, "srv-1", [
         { name: "alice", discriminator: "1234" },
+        { name: "ALICE", discriminator: "1234" },
+        { name: "Éva", discriminator: "2345" },
+        { name: "éva", discriminator: "2345" },
         { name: "ghost", discriminator: "1234" },
         { name: "bob", discriminator: "5678" },
       ])
-      expect(found).toEqual([{ userId: "u-alice", userName: "Alice", discriminator: "1234" }])
+      expect(found).toEqual([
+        { userId: "u-alice", userName: "Alice", discriminator: "1234" },
+        { userId: "u-eva-upper", userName: "Éva", discriminator: "2345" },
+        { userId: "u-eva-lower", userName: "éva", discriminator: "2345" },
+      ])
     } finally {
       sqlite.close()
     }

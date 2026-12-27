@@ -283,17 +283,10 @@ async function applyMutation(
   }
 }
 
-export async function applyOwnedBotRuntimeBroadcastUpdate(
-  context: WsDurableContext,
-  targetUserId: string,
+function applyBotRuntimeEventInMemory(
+  byBotId: Map<string, OwnedBotRuntimeEntry>,
   event: CommunityBotRuntimeUpdate,
-): Promise<{ ok: true; changed: boolean } | { ok: false; status: number; error: string }> {
-  const hydrated = await hydrateForWrite(context, targetUserId)
-  if (!hydrated.ok) return hydrated
-  const runtimeState = hydrated.state
-  if (!runtimeState) return { ok: true, changed: false }
-
-  const byBotId = runtimeState.byBotId
+): boolean {
   let changed = false
   for (const botId of event.removedBotIds ?? []) {
     if (byBotId.delete(botId)) changed = true
@@ -305,7 +298,37 @@ export async function applyOwnedBotRuntimeBroadcastUpdate(
       changed = true
     }
   }
-  if (changed) await persist(context, runtimeState)
+  return changed
+}
+
+export async function applyOwnedBotRuntimeBroadcastUpdate(
+  context: WsDurableContext,
+  targetUserId: string,
+  event: CommunityBotRuntimeUpdate,
+): Promise<{ ok: true; changed: boolean } | { ok: false; status: number; error: string }> {
+  const result = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, [event])
+  if (!result.ok) return result
+  return { ok: true, changed: result.changed[0] === true }
+}
+
+export async function applyOwnedBotRuntimeBroadcastBatch(
+  context: WsDurableContext,
+  targetUserId: string,
+  events: readonly CommunityBotRuntimeUpdate[],
+): Promise<{ ok: true; changed: boolean[] } | { ok: false; status: number; error: string }> {
+  if (events.length === 0) return { ok: true, changed: [] }
+  const hydrated = await hydrateForWrite(context, targetUserId)
+  if (!hydrated.ok) return hydrated
+  const runtimeState = hydrated.state
+  if (!runtimeState) return { ok: true, changed: events.map(() => false) }
+
+  let anyChanged = false
+  const changed = events.map((event) => {
+    const eventChanged = applyBotRuntimeEventInMemory(runtimeState.byBotId, event)
+    if (eventChanged) anyChanged = true
+    return eventChanged
+  })
+  if (anyChanged) await persist(context, runtimeState)
   return { ok: true, changed }
 }
 

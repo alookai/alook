@@ -142,11 +142,23 @@ export interface InspectedZipEntry {
 
 export function findCanonicalZipEocd(buf: Buffer): number {
   if (buf.length < 22) return -1;
-  const minOffset = Math.max(0, buf.length - 22 - 65535);
-  for (let i = buf.length - 22; i >= minOffset; i -= 1) {
-    if (buf.readUInt32LE(i) === END_OF_CENTRAL_DIR_SIG && i + 22 + buf.readUInt16LE(i + 20) === buf.length) return i;
+  const maxOffset = buf.length - 22;
+  if (
+    buf.readUInt32LE(maxOffset) === END_OF_CENTRAL_DIR_SIG
+    && buf.readUInt16LE(maxOffset + 20) === 0
+  ) {
+    return maxOffset;
   }
-  return -1;
+  const minOffset = Math.max(0, maxOffset - 65535);
+  let lastValid = -1;
+  for (
+    let pos = buf.indexOf(EOCD_SIG_BYTES, minOffset);
+    pos !== -1 && pos <= maxOffset;
+    pos = buf.indexOf(EOCD_SIG_BYTES, pos + 1)
+  ) {
+    if (pos + 22 + buf.readUInt16LE(pos + 20) === buf.length) lastValid = pos;
+  }
+  return lastValid;
 }
 
 export function matchZipDataDescriptor(

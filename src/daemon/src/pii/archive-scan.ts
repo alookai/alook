@@ -1,5 +1,5 @@
 import { crc32, gunzipSync, inflateRawSync } from "node:zlib";
-import { findCanonicalZipEocd, matchZipDataDescriptor, validateZipLocalRanges } from "@alook/shared/page-zip";
+import { matchZipDataDescriptor, validateZipLocalRanges } from "@alook/shared/page-zip";
 import {
   ARCHIVE_MAX_ENTRIES,
   ARCHIVE_MAX_ENTRY_BYTES,
@@ -171,7 +171,7 @@ export function detectArchiveKinds(
 
   const leadingKind = detectLeadingMagicKind(bytes);
   add(leadingKind);
-  if (isTarHeaderBlock(bytes, 0)) add("tar");
+  if (leadingKind !== null && leadingKind !== "tar" && isTarHeaderBlock(bytes, 0)) add("tar");
   add(archiveKindFromFilename(filename));
   add(archiveKindFromFilename(altFilename));
 
@@ -211,33 +211,35 @@ export type ArchiveScanState = PdfScanState;
 type ArchiveScanCallbacks = PdfScanCallbacks;
 
 function findEocdOffset(buf: Buffer): number {
-  const canonical = findCanonicalZipEocd(buf);
-  if (canonical >= 0) return canonical;
   if (buf.length < 22) return -1;
-  const minOffset = Math.max(0, buf.length - 22 - 65535);
-  for (let i = buf.length - 22; i >= minOffset; i -= 1) {
-    if (buf.readUInt32LE(i) !== END_OF_CENTRAL_DIR_SIG) continue;
+  const maxOffset = buf.length - 22;
+  if (
+    buf.readUInt32LE(maxOffset) === END_OF_CENTRAL_DIR_SIG
+    && buf.readUInt16LE(maxOffset + 20) === 0
+  ) {
+    return maxOffset;
+  }
+  const minOffset = Math.max(0, maxOffset - 65535);
+  let hits: number[] | null = null;
+  for (
+    let pos = buf.indexOf(EOCD_SIG_BYTES, minOffset);
+    pos !== -1 && pos <= maxOffset;
+    pos = buf.indexOf(EOCD_SIG_BYTES, pos + 1)
+  ) {
+    if (!hits) hits = [pos];
+    else hits.push(pos);
+  }
+  if (!hits) return -1;
+  for (let idx = hits.length - 1; idx >= 0; idx -= 1) {
+    const i = hits[idx]!;
+    if (i + 22 + buf.readUInt16LE(i + 20) === buf.length) return i;
+  }
+  for (let idx = hits.length - 1; idx >= 0; idx -= 1) {
+    const i = hits[idx]!;
     const commentLen = buf.readUInt16LE(i + 20);
     if (i + 22 + commentLen > buf.length) continue;
     if (i >= 20 && buf.readUInt32LE(i - 20) === ZIP64_EOCD_LOCATOR_SIG) return i;
-    const diskNum = buf.readUInt16LE(i + 4);
-    const cdStartDisk = buf.readUInt16LE(i + 6);
-    const diskEntries = buf.readUInt16LE(i + 8);
-    const totalEntries = buf.readUInt16LE(i + 10);
-    const cdSize = buf.readUInt32LE(i + 12);
-    const cdOffset = buf.readUInt32LE(i + 16);
-    if (diskNum !== 0 || cdStartDisk !== 0 || diskEntries !== totalEntries) continue;
-    if (cdOffset + cdSize > i) continue;
-    if (totalEntries === 0) {
-      if (cdSize === 0) return i;
-      continue;
-    }
-    const directValid = cdOffset + 46 <= i && buf.readUInt32LE(cdOffset) === CENTRAL_DIR_HEADER_SIG;
-    const shiftedCdOffset = i - cdSize;
-    const shiftedValid = shiftedCdOffset >= cdOffset
-      && shiftedCdOffset + 46 <= i
-      && buf.readUInt32LE(shiftedCdOffset) === CENTRAL_DIR_HEADER_SIG;
-    if (directValid || shiftedValid) return i;
+    if (isPlausibleZipEocdAt(buf, i)) return i;
   }
   return -1;
 }

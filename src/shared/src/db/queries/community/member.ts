@@ -26,6 +26,7 @@ import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin"
 import { buildPruneServerRailStatement } from "./server-rail";
 import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { chunk, maxInParams } from "../chunk";
+import { runChunkedBatchDynamic } from "../../batch";
 import { effectiveBotFlagSql } from "./channel-readable-sql";
 
 export async function addMember(
@@ -646,32 +647,47 @@ export async function findServerMembersByHandles(
   handles: readonly { name: string; discriminator: string }[],
 ): Promise<Array<{ userId: string; userName: string; discriminator: string }>> {
   if (handles.length === 0) return [];
-  const discriminators = [...new Set(handles.map((h) => h.discriminator))];
-  const wanted = new Set(handles.map((h) => `${h.name.toLowerCase()}#${h.discriminator}`));
-  const rows = (
-    await Promise.all(
-      chunk(discriminators, maxInParams(1)).map((batch) =>
-        db
-          .select({
-            userId: communityServerMember.userId,
-            userName: user.name,
-            discriminator: user.discriminator,
-          })
-          .from(communityServerMember)
-          .innerJoin(user, eq(communityServerMember.userId, user.id))
-          .where(
-            and(
-              eq(communityServerMember.serverId, serverId),
-              isNull(user.deletedAt),
-              inArray(user.discriminator, batch),
-            ),
-          ),
-      ),
-    )
-  ).flat();
-  return rows.filter(
-    (row) => Boolean(row.userName) && wanted.has(`${row.userName.toLowerCase()}#${row.discriminator}`),
+  const uniqueHandles: Array<{ name: string; discriminator: string }> = [];
+  const seen = new Set<string>();
+  for (const h of handles) {
+    const key = `${h.name.replace(/[A-Z]/g, (ch) => ch.toLowerCase())}\0${h.discriminator}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueHandles.push(h);
+  }
+  const statements = uniqueHandles.map((h) =>
+    db
+      .select({
+        userId: communityServerMember.userId,
+        userName: user.name,
+        discriminator: user.discriminator,
+      })
+      .from(user)
+      .innerJoin(
+        communityServerMember,
+        and(
+          eq(communityServerMember.serverId, serverId),
+          eq(communityServerMember.userId, user.id),
+        ),
+      )
+      .where(
+        and(
+          sql`${user.name} COLLATE NOCASE = ${h.name}`,
+          eq(user.discriminator, h.discriminator),
+          isNull(user.deletedAt),
+        ),
+      )
+      .limit(1),
   );
+  const batches = (await runChunkedBatchDynamic(db, statements)) as Array<
+    Array<{ userId: string; userName: string; discriminator: string }>
+  >;
+  const out: Array<{ userId: string; userName: string; discriminator: string }> = [];
+  for (const rows of batches) {
+    const row = rows[0];
+    if (row?.userName) out.push(row);
+  }
+  return out;
 }
 
 export interface ServerOwnedBotPreference {

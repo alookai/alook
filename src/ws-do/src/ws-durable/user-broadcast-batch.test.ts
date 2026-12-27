@@ -69,15 +69,15 @@ describe("user-broadcast-batch", () => {
     const authorizeCommunityDeliveryEvents = vi.fn(
       async (_ctx, _uid, events: readonly CommunityWsEvent[]) => events.map(() => true),
     )
-    const broadcastCommunity = vi.fn((_ctx, _event, _uid, _contract, preEncodedBody?: string) => {
-      ws.send(preEncodedBody ?? "")
-      return 1
+    const broadcastCommunityBatch = vi.fn((_ctx, entries: ReadonlyArray<{ body: string }>) => {
+      for (const entry of entries) ws.send(entry.body)
+      return entries.length
     })
 
     const stubFetch = vi.fn(async (req: Request) =>
       handleUserBroadcastBatch(context, req, new Set(), {
         authorizeCommunityDeliveryEvents,
-        broadcastCommunity,
+        broadcastCommunityBatch,
       }),
     )
 
@@ -219,9 +219,9 @@ describe("user-broadcast-batch", () => {
       authorizeCommunityDeliveryEvents: vi.fn(
         async (_ctx, _uid, evs: readonly CommunityWsEvent[]) => evs.map(() => true),
       ),
-      broadcastCommunity: vi.fn((_ctx, _event, _uid, _contract, preEncodedBody?: string) => {
-        ws.send(preEncodedBody ?? "")
-        return 1
+      broadcastCommunityBatch: vi.fn((_ctx, entries: ReadonlyArray<{ body: string }>) => {
+        for (const entry of entries) ws.send(entry.body)
+        return entries.length
       }),
     }
 
@@ -249,6 +249,13 @@ describe("user-broadcast-batch", () => {
     ])
     const singleRes = await handleUserBroadcastBatch(context, singleReq, new Set(), deps)
     expect(singleRes.status).toBe(503)
+
+    const pureMultiReq = createInternalCommunityUserBatchRequest("u_owner", [
+      JSON.stringify(makeRuntimeEvent("bot_1")),
+      JSON.stringify(makeRuntimeEvent("bot_2")),
+    ])
+    const pureMultiRes = await handleUserBroadcastBatch(context, pureMultiReq, new Set(), deps)
+    expect(pureMultiRes.status).toBe(503)
   })
 
   it("validates batch envelope strictly (extra keys with non-empty valid events, empty, >400, bad target/header/event)", async () => {
@@ -263,7 +270,7 @@ describe("user-broadcast-batch", () => {
       authorizeCommunityDeliveryEvents: vi.fn(
         async (_ctx, _uid, evs: readonly CommunityWsEvent[]) => evs.map(() => true),
       ),
-      broadcastCommunity: vi.fn(() => 1),
+      broadcastCommunityBatch: vi.fn(() => 1),
     }
 
     const makeReq = (body: unknown, overrides?: { target?: string; contract?: string }) =>
@@ -288,7 +295,7 @@ describe("user-broadcast-batch", () => {
     expect((await handleUserBroadcastBatch(context, makeReq({ events: [validEvent] }, { target: "" }), new Set(), deps)).status).toBe(400)
     expect((await handleUserBroadcastBatch(context, makeReq({ events: [validEvent] }, { contract: "999" }), new Set(), deps)).status).toBe(400)
     expect((await handleUserBroadcastBatch(context, makeReq({ events: [{ type: "not:real" }] }), new Set(), deps)).status).toBe(400)
-    expect(deps.broadcastCommunity).not.toHaveBeenCalled()
+    expect(deps.broadcastCommunityBatch).not.toHaveBeenCalled()
   })
 
   it("handles notifyUserDOBatch invalid payloads, mid-batch shouldContinue, non-200/throw, and byte chunking", async () => {
@@ -482,5 +489,84 @@ describe("user-broadcast-batch", () => {
       { target: "user:u_owner", pathname: "/community-broadcast-batch", count: 128, firstChannel: "ch_0" },
       { target: "user:u_owner", pathname: "/community-broadcast-batch", count: 77, firstChannel: "ch_128" },
     ])
+  })
+
+  it("batches BOT_RUNTIME_UPDATE into 1 DO write, skips duplicates, deletes on empty, and scans sockets once", async () => {
+    const storagePut = vi.fn(async () => {})
+    const storageDelete = vi.fn(async () => true)
+    const humanFrames: string[] = []
+    const sdkFrames: string[] = []
+    const deserializeSpy = vi.fn()
+    vi.spyOn(queries.communityChannel, "listReadableChannelsForUser").mockResolvedValueOnce(
+      Array.from({ length: 4 }, (_, i) => ({ id: `ch_${i}`, serverId: "srv_1", parentChannelId: null })),
+    )
+    const makeTrackedSocket = (sessionId: string, out: string[]) => ({
+      close: vi.fn(),
+      serializeAttachment: vi.fn(),
+      deserializeAttachment: () => {
+        deserializeSpy(sessionId)
+        return {
+          type: "user",
+          authenticated: true,
+          userId: "u_owner",
+          sessionId,
+          sessionValidUntil: Date.now() + 60_000,
+          communityContract: BUSINESS_SCHEMA_VERSION,
+        }
+      },
+      send: (body: string) => {
+        out.push(body)
+      },
+    })
+    const humanWs = makeTrackedSocket("sess_human", humanFrames)
+    const sdkWs = makeTrackedSocket("aac:code_1", sdkFrames)
+
+    const ownedBotRuntime = createOwnedBotRuntimeState()
+    ownedBotRuntime.hydrated = true
+
+    const context = {
+      ctx: {
+        getWebSockets: () => [humanWs, sdkWs],
+        storage: { get: vi.fn(async () => undefined), put: storagePut, delete: storageDelete },
+      },
+      env: { DB: {} as D1Database },
+      log: makeLog(),
+      channelAccessCache: new ChannelAccessCache(),
+      ownedBotRuntime,
+    } as unknown as WsDurableContext
+
+    // Include duplicate bot_0 runtime update (unchanged -> masked) alongside changed updates & UNREAD_BUMP.
+    const events = [
+      ...Array.from({ length: 8 }, (_, i) => JSON.stringify(makeRuntimeEvent(`bot_${i}`))),
+      JSON.stringify(makeRuntimeEvent("bot_0")),
+      ...Array.from({ length: 4 }, (_, i) =>
+        JSON.stringify({
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId: "u_owner",
+          channelId: `ch_${i}`,
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      ),
+    ]
+    const req = createInternalCommunityUserBatchRequest("u_owner", events)
+    const res = await handleUserFetch(context, req, new URL(req.url))
+
+    expect(res?.status).toBe(200)
+    await expect(res!.json()).resolves.toEqual({ sent: 16 })
+    expect(storagePut).toHaveBeenCalledTimes(1)
+    // refreshSockets (2) + active-socket check (1) + 1 broadcastCommunityBatch scan (2) = 5, vs 27 per-event.
+    expect(deserializeSpy).toHaveBeenCalledTimes(5)
+    expect(humanFrames).toHaveLength(12)
+    expect(sdkFrames).toHaveLength(4)
+    expect(sdkFrames.every((raw) => JSON.parse(raw).type === WS_EVENTS.UNREAD_BUMP)).toBe(true)
+
+    // Removing all remaining bots in one batch calls storage.delete once (no extra storage.put).
+    const removeReq = createInternalCommunityUserBatchRequest("u_owner", [
+      JSON.stringify(makeRuntimeEvent("bot_0", Array.from({ length: 8 }, (_, i) => `bot_${i}`))),
+    ])
+    const removeRes = await handleUserFetch(context, removeReq, new URL(removeReq.url))
+    expect(removeRes?.status).toBe(200)
+    expect(storageDelete).toHaveBeenCalledTimes(1)
+    expect(storagePut).toHaveBeenCalledTimes(1)
   })
 })

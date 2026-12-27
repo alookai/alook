@@ -1,12 +1,10 @@
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
-  type CommunityContract,
   DESKTOP_ACTIVE_TTL_MS,
   SDK_WS_SESSION_PREFIX,
   SDK_WS_TICKET_PREFIX,
   WS_EVENTS,
-  encodeCommunityBrowserEvent,
   encodeCommunityBrowserEventBatchForContract,
   isUserWsClientActivityFrame,
   isUserWsClientKind,
@@ -159,7 +157,7 @@ export async function handleUserFetch(
   if (url.pathname === "/community-broadcast-batch" && request.method === "POST") {
     return handleUserBroadcastBatch(context, request, unverifiedSockets, {
       authorizeCommunityDeliveryEvents,
-      broadcastCommunity,
+      broadcastCommunityBatch,
     })
   }
   if (url.pathname === "/community-broadcast-bundle" && request.method === "POST") {
@@ -223,7 +221,7 @@ export async function handleUserFetch(
       if (!updated.ok) return jsonResponse({ error: updated.error }, updated.status)
       if (!updated.changed) return jsonResponse({ sent: 0 }, 200)
     }
-    return Response.json({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })
+    return Response.json({ sent: broadcastCommunityBatch(context, [event], targetUserId) })
   }
 
   if (url.pathname === "/broadcast" && request.method === "POST") {
@@ -693,34 +691,31 @@ function broadcast(
   return sent
 }
 
-function broadcastCommunity(
+function broadcastCommunityBatch(
   context: WsDurableContext,
-  event: import("@alook/shared").CommunityWsEvent,
+  entries: ReadonlyArray<{
+    event: import("@alook/shared").CommunityWsEvent
+    body: string
+  }>,
   targetUserId: string,
-  sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION,
-  preEncodedBody?: string,
-) {
-  const blockSdk = SDK_BLOCKED_WS_EVENTS.has(event.type)
-  const targetSockets: WebSocket[] = []
+): number {
+  if (entries.length === 0) return 0
+  const allTargets: WebSocket[] = []
+  const nonSdkTargets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
-    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
     if (!isCurrentBusinessSocket(context, ws, state)) continue
-    targetSockets.push(ws)
+    allTargets.push(ws)
+    if (!state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) nonSdkTargets.push(ws)
   }
-  if (targetSockets.length === 0) return 0
-  let body: string
-  if (preEncodedBody !== undefined && sourceContract === BUSINESS_SCHEMA_VERSION) {
-    body = preEncodedBody
-  } else {
-    const encoded = encodeCommunityBrowserEvent(event, sourceContract)
-    if (!encoded.ok) return 0
-    body = encoded.body
-  }
+  if (allTargets.length === 0) return 0
   let sent = 0
-  for (const ws of targetSockets) {
-    try { ws.send(body); sent++ } catch { }
+  for (const entry of entries) {
+    const sockets = SDK_BLOCKED_WS_EVENTS.has(entry.event.type) ? nonSdkTargets : allTargets
+    for (const ws of sockets) {
+      try { ws.send(entry.body); sent++ } catch { }
+    }
   }
   return sent
 }

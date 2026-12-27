@@ -94,7 +94,6 @@ async function sendShutdownAndClose(sock: Socket | null): Promise<void> {
 
 export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
   private socket: Socket | null = null;
-  private buffer: Uint8Array = Buffer.alloc(0);
   private helperPid: number | undefined;
   private runDir: string | null = null;
 
@@ -119,7 +118,7 @@ export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
     this.socket = null;
     this.helperPid = undefined;
     this.runDir = null;
-    this.buffer = Buffer.alloc(0);
+    this.resetNdjsonBuffer();
     this.settleActive("reject", new ComputerError("helper_unavailable", "Helper host was disposed while a request was in flight."));
     await sendShutdownAndClose(sock);
     await terminatePidWithEscalation(pid, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
@@ -139,7 +138,7 @@ export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
     this.socket = null;
     this.helperPid = undefined;
     this.runDir = null;
-    this.buffer = Buffer.alloc(0);
+    this.resetNdjsonBuffer();
     void (async () => {
       await sendShutdownAndClose(sock);
       await terminatePidWithEscalation(pid, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
@@ -189,7 +188,7 @@ export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
       }
 
       this.socket = sock;
-      this.buffer = Buffer.alloc(0);
+      this.resetNdjsonBuffer();
       sock.on("data", (chunk: Buffer) => this.handleChunk(sock!, chunk));
       sock.on("error", (err) => this.handleSocketDrop(sock!, `Helper socket error: ${err.message}`));
       sock.on("close", () => this.handleSocketDrop(sock!, "Helper socket closed unexpectedly."));
@@ -260,9 +259,10 @@ export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
 
   private handleChunk(sock: Socket, chunk: Buffer): void {
     if (this.socket !== sock) return;
-    this.buffer = this.processNdjsonChunk(this.buffer, chunk, (error) => {
+    this.processNdjsonChunk(chunk, (error) => {
+      const active = this.active;
       this.cleanupConnection();
-      this.settleActive("reject", error);
+      this.settleActive("reject", withUnprovenCommitment(error, active));
     });
   }
 
@@ -277,7 +277,7 @@ export class MacosUdsProcessHost extends NdjsonSerializedHostBase {
     this.clearIdleTimer();
     const sock = this.socket;
     this.socket = null;
-    this.buffer = Buffer.alloc(0);
+    this.resetNdjsonBuffer();
     if (sock && !sock.destroyed) sock.destroy();
     const pid = this.helperPid;
     this.helperPid = undefined;

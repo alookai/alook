@@ -265,7 +265,10 @@ export default {
     const runtimeEnv = withAuthEnv(env)
     const botWakeTasks = botWakeEntries.map((e) => e.task)
     const botWakeBatchContext = botWakeTasks.length > 1
-      ? createUnreadWakeBatchContext(db, runtimeEnv, botWakeTasks, waitUntil ? { waitUntil } : undefined)
+      ? createUnreadWakeBatchContext(db, runtimeEnv, botWakeTasks, {
+          ...(waitUntil ? { waitUntil } : {}),
+          coalesceByMachine: true,
+        })
       : undefined
     const mobilePushTasks = otherEntries
       .map((e) => e.task)
