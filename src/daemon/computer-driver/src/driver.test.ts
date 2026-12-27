@@ -743,5 +743,30 @@ describe("ComputerDriver conformance", () => {
       { signal: liveAc.signal },
     );
     expect(waited.matched).toBe(true);
+
+    // Pre-aborted wait rejects immediately before polling
+    await expect(
+      macDriver.execute({ op: "wait", params: { app: "Notes", text: "X" } }, { signal: preAborted.signal }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    // Exercise execute() routing across remaining ops + screen coordSpace without captureId + displayCapture TTL eviction
+    const ttlDriver = createComputerDriverWithProvider(lruProvider, { baselineTtlMs: 1 });
+    await ttlDriver.captureDisplay();
+    await new Promise((r) => setTimeout(r, 10));
+    await expect(
+      ttlDriver.execute({ op: "click", params: { app: "Notes", x: 5, y: 5, captureId: `disp-${capSeq}` } }),
+    ).rejects.toMatchObject({ code: "window_stale" });
+    await expect(
+      macDriver.execute({ op: "click", params: { app: "Notes", x: 12, y: 14, coordSpace: "screen" } }),
+    ).resolves.toMatchObject({ action: "click" });
+    expect(Array.isArray(await macDriver.execute({ op: "permissions" }))).toBe(true);
+    await macDriver.execute({ op: "launchApp", params: { app: "Notes" } });
+    await macDriver.execute({ op: "setValue", params: { app: "Notes", elementIndex: 1, value: "v" } });
+    await macDriver.execute({ op: "typeText", params: { app: "Notes", elementIndex: 1, text: "t" } });
+    await macDriver.execute({ op: "hotkey", params: { app: "Notes", key: "cmd+k" } });
+    await macDriver.execute({ op: "scroll", params: { app: "Notes", elementIndex: 1, direction: "down" } });
+    await macDriver.execute({ op: "hover", params: { app: "Notes", elementIndex: 1 } });
+    await macDriver.execute({ op: "drag", params: { app: "Notes", fromElementIndex: 1, toElementIndex: 1 } });
+    await macDriver.execute({ op: "windowAction", params: { app: "Notes", action: "restore" } });
   });
 });

@@ -10,6 +10,11 @@ import {
   SCRIPT_MAX_SCREENSHOTS,
   type ComputerScriptExecutor,
 } from "./computer-script-runner.js";
+import {
+  executeHostComputerOp,
+  inlineRemoteScreenshots,
+  readVerifiedScreenshotFile,
+} from "./computer-host-ops.js";
 
 const tmpShotDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-csr-shot-"));
 const tmpShotFile = path.join(tmpShotDir, "shot-1.png");
@@ -213,7 +218,9 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
     expect(schema.limits.remoteMaxTimeoutMs).toBe(REMOTE_SCRIPT_MAX_TIMEOUT_MS);
     expect(schema.dts).toContain("declare const c:");
     expect(schema.dts).toContain("findAll(");
-    expect(Buffer.byteLength(schema.dts, "utf8")).toBeLessThan(4_200);
+    expect(schema.dts).toContain("screenshot?: boolean");
+    expect(schema.dts).not.toContain("Promise<any>");
+    expect(Buffer.byteLength(schema.dts, "utf8")).toBeLessThanOrEqual(6_144);
   });
 
   it("preserves U+2028/U+2029 strings via JSON.parse bridge and records in-flight unproven mutations on mid-call timeout", async () => {
@@ -464,6 +471,90 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         allowMutations: true,
         controller,
         code: `return await c.writeClipboard("x".repeat(350 * 1024));`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // Schema header explicitly encodes Code-Act & safety boundary rules
+    const schemaDts = describeComputerCodeActSchema().dts;
+    expect(schemaDts).toContain("Background-first");
+    expect(schemaDts).toContain("details.trace");
+
+    // Enforces daemon-wide concurrent script worker limit (max 6)
+    const burst = await Promise.allSettled(
+      Array.from({ length: 7 }, (_, i) =>
+        executeComputerScript({
+          actorKey: `burst-${i}`,
+          allowMutations: false,
+          controller,
+          code: "await c.sleep(250); return 1;",
+        }),
+      ),
+    );
+    expect(
+      burst.some((r) => r.status === "rejected" && (r.reason as { code?: string })?.code === "helper_unavailable"),
+    ).toBe(true);
+
+    // Pre-aborted host ops fail closed before spawning/reading
+    await expect(
+      executeHostComputerOp("shell", { command: "echo hi" }, { signal: preAborted.signal }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+    await expect(
+      executeHostComputerOp("readFile", { path: tmpShotFile }, { signal: preAborted.signal }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    // Symlink screenshots are rejected (O_NOFOLLOW) and >320KiB shots without uploadTransfer receive inline hint
+    const symShot = path.join(tmpShotDir, "sym-shot.png");
+    fs.symlinkSync(tmpShotFile, symShot);
+    expect(await readVerifiedScreenshotFile(symShot, { maxBytes: 1024 })).toEqual({ ok: false, reason: "unreadable" });
+
+    const bigShot = path.join(tmpShotDir, "big-shot.png");
+    fs.writeFileSync(bigShot, Buffer.alloc(340 * 1024, 0x41));
+    const sharedNode = { screenshot: { path: bigShot, format: "png" } };
+    const payload = { a: sharedNode, b: sharedNode };
+    await inlineRemoteScreenshots(payload);
+    expect((sharedNode.screenshot as { hint?: string }).hint).toContain("320 KiB");
+    expect((sharedNode.screenshot as { dataBase64?: string }).dataBase64).toBeUndefined();
+
+    // Window actions default to noScreenshot inside computer run unless screenshot: true is passed
+    const seenParams: Array<{ op: string; params: Record<string, unknown> | undefined }> = [];
+    const trackingCtrl = makeFakeController({
+      execute: async (actor, cmd, opts) => {
+        seenParams.push({ op: cmd.op, params: cmd.params as Record<string, unknown> | undefined });
+        return controller.execute(actor, cmd, opts);
+      },
+    });
+    const shotRes = await executeComputerScript({
+      actorKey: "act-shot-default",
+      allowMutations: true,
+      controller: trackingCtrl,
+      code: `
+        const s = await c.observe({ app: "Notes", fullTree: true });
+        const b = c.find(s, { role: "Button" });
+        await c.click({ app: "Notes", elementToken: b.token });
+        await c.click({ app: "Notes", elementToken: b.token, screenshot: true });
+        return { obsShot: Boolean(s.screenshot?.path) };
+      `,
+    });
+    expect(shotRes.result).toEqual({ obsShot: true });
+    expect(seenParams.find((p) => p.op === "observe")?.params?.noScreenshot).toBeUndefined();
+    const clickParams = seenParams.filter((p) => p.op === "click");
+    expect(clickParams[0]?.params?.noScreenshot).toBe(true);
+    expect(clickParams[1]?.params?.noScreenshot).toBe(false);
+    expect(clickParams[1]?.params?.screenshot).toBeUndefined();
+    await expect(
+      executeComputerScript({
+        actorKey: "act-shot-bad",
+        allowMutations: true,
+        controller,
+        code: `await c.click({ app: "Notes", elementIndex: 1, screenshot: "yes" });`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      executeComputerScript({
+        actorKey: "act-shot-conflict",
+        allowMutations: true,
+        controller,
+        code: `await c.click({ app: "Notes", elementIndex: 1, screenshot: true, noScreenshot: true });`,
       }),
     ).rejects.toMatchObject({ code: "invalid_argument" });
   });

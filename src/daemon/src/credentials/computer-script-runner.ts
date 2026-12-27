@@ -98,6 +98,9 @@ const STRING_ARG_FIELD: Readonly<Record<string, string>> = {
 const GUI_TARGET_OPS = new Set([
   "observe", "wait", "click", "setValue", "typeText", "key", "scroll", "hover", "drag", "windowAction",
 ]);
+const WINDOW_ACTION_METHODS = new Set([
+  "click", "setValue", "typeText", "key", "scroll", "hover", "drag", "windowAction",
+]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -154,6 +157,20 @@ function normalizeScriptCall(method: string, rawArg: unknown): { op: string; par
       'Binary local file transfer ("saveTo"/"fromPath") is not allowed inside `computer run`.',
       "Use `alook computer pull <remote> <local>` or `alook computer push <local> <remote>`.",
     );
+  }
+  if (WINDOW_ACTION_METHODS.has(method) && params) {
+    const { screenshot, ...rest } = params;
+    if (screenshot !== undefined && typeof screenshot !== "boolean") {
+      throw new ComputerError("invalid_argument", `c.${method}(): "screenshot" must be a boolean.`);
+    }
+    if (screenshot === true && rest.noScreenshot === true) {
+      throw new ComputerError(
+        "invalid_argument",
+        `c.${method}(): "screenshot: true" conflicts with "noScreenshot: true".`,
+      );
+    }
+    const wantShot = screenshot === true || (screenshot === undefined && rest.noScreenshot === false);
+    params = { ...rest, noScreenshot: !wantShot };
   }
   return params !== undefined ? { op, params } : { op };
 }
