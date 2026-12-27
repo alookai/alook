@@ -78,8 +78,28 @@ function ModelCards({ states }: { states: Example[] }) {
               online={!offline}
               statusKnown
               onClick={chat}
-              statusAction={offline && <Button size="sm" className="h-6 shrink-0 px-2 text-xs" onClick={bringOnline}>Bring online</Button>}
-              actions={<Button variant="ghost" size="icon" aria-label="Bot actions" className="size-8 text-muted-foreground" onClick={actions}><MoreVertical className="size-4" /></Button>}
+              statusAction={
+                offline && (
+                  <Button
+                    size="sm"
+                    className="h-6 shrink-0 px-2 text-xs"
+                    onClick={bringOnline}
+                  >
+                    Bring online
+                  </Button>
+                )
+              }
+              actions={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Bot actions"
+                  className="size-8 text-muted-foreground"
+                  onClick={actions}
+                >
+                  <MoreVertical className="size-4" />
+                </Button>
+              }
             />
           </section>
         ))}
@@ -366,7 +386,7 @@ const contextLengthExamples: ContextBotExample[] = [
     selected: "gpt-5.4",
     actual: "gpt-5.4",
     awakeHours: 3,
-    contextUsage: { used: 42_040, limit: 272_000 },
+    contextUsage: { used: 42_500, limit: 272_000 },
   },
   {
     id: "ctx-evan",
@@ -432,7 +452,10 @@ function ContextLengthPreview() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="flex min-w-0 items-center gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className={cn(
+                "flex min-w-0 items-center gap-2 rounded-md text-left",
+                "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              )}
               aria-expanded
             >
               <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
@@ -484,8 +507,28 @@ function ContextLengthPreview() {
               statusKnown
               contextUsage={contextUsage}
               onClick={chat}
-              statusAction={offline && <Button size="sm" className="h-6 shrink-0 px-2 text-xs" onClick={bringOnline}>Bring online</Button>}
-              actions={<Button variant="ghost" size="icon" aria-label="Bot actions" className="size-8 text-muted-foreground" onClick={actions}><MoreVertical className="size-4" /></Button>}
+              statusAction={
+                offline && (
+                  <Button
+                    size="sm"
+                    className="h-6 shrink-0 px-2 text-xs"
+                    onClick={bringOnline}
+                  >
+                    Bring online
+                  </Button>
+                )
+              }
+              actions={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Bot actions"
+                  className="size-8 text-muted-foreground"
+                  onClick={actions}
+                >
+                  <MoreVertical className="size-4" />
+                </Button>
+              }
             />
           ))}
         </div>

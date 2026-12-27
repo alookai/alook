@@ -1,5 +1,10 @@
 import type { MouseEvent, ReactNode } from "react"
-import { currentModelObservation, formatModelLabel, isObservedModelMatchingSelection, type BotContextUsage } from "@alook/shared"
+import {
+  currentModelObservation,
+  formatModelLabel,
+  isObservedModelMatchingSelection,
+  type BotContextUsage,
+} from "@alook/shared"
 import { AgentAvatar } from "@/components/avatar"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Card } from "@/components/ui/card"
@@ -47,12 +52,9 @@ function contextBarIndicatorClass(pct: number): string {
   return "bg-foreground/35"
 }
 
-function contextBarValueClass(pct: number): string {
-  if (pct >= 90) return "text-destructive/80"
-  return "text-muted-foreground"
-}
-
-export function BotCardView({ bot, online, statusKnown, statusLabel, statusAction, contextUsage, actions, onClick }: {
+export function BotCardView({
+  bot, online, statusKnown, statusLabel, statusAction, contextUsage, actions, onClick,
+}: {
   bot: BotCardData
   online: boolean
   statusKnown: boolean
@@ -62,14 +64,18 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
   actions?: ReactNode
   onClick?: () => void
 }) {
-  const hasContext = contextUsage != null && Number.isFinite(contextUsage.used) && contextUsage.used > 0
-  const hasContextLimit = hasContext
-    && typeof contextUsage.limit === "number"
-    && Number.isFinite(contextUsage.limit)
-    && contextUsage.limit > 0
+  const hasContext = online && contextUsage != null && Number.isFinite(contextUsage.used) && contextUsage.used > 0
+  const hasContextLimit = hasContext && typeof contextUsage.limit === "number"
+    && Number.isFinite(contextUsage.limit) && contextUsage.limit > 0
   const rawContextPct = hasContextLimit ? (contextUsage.used / contextUsage.limit!) * 100 : 0
   const clampedContextPct = Math.max(0, Math.min(100, rawContextPct))
   const displayContextPct = Math.min(100, Math.round(rawContextPct))
+  const contextTitle = hasContext
+    ? hasContextLimit
+      ? `Current context: ${formatExactTokens(contextUsage.used)} / `
+        + `${formatExactTokens(contextUsage.limit!)} tokens (${displayContextPct}%)`
+      : `Current context: ${formatExactTokens(contextUsage.used)} tokens`
+    : undefined
   const observed = bot.machineId && bot.runtimeConfigRevision !== undefined
     ? currentModelObservation({ ...bot, machineId: bot.machineId, runtimeConfigRevision: bot.runtimeConfigRevision }, bot.modelObservation)
     : undefined
@@ -108,9 +114,21 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
         onClick && "cursor-pointer transition-colors hover:bg-accent/40 hover:ring-foreground/20 has-[[data-slot=bot-card-primary-action]:focus-visible]:ring-2 has-[[data-slot=bot-card-primary-action]:focus-visible]:ring-ring",
       )}
     >
-      <div className={cn("flex items-start justify-between gap-3", (different || hasContext) && "@max-md:grid @max-md:grid-cols-[auto_minmax(0,1fr)_auto] @max-md:gap-y-2")}>
+      <div
+        className={cn(
+          "flex items-start justify-between gap-3",
+          (different || hasContext)
+            && "@max-md:grid @max-md:grid-cols-[auto_minmax(0,1fr)_auto] @max-md:gap-y-2",
+        )}
+      >
         <AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={40} />
-        <div className={cn("flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-2.5", different && "@max-md:contents")}>
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 flex-wrap gap-x-3",
+            hasContext ? "items-center gap-y-2" : "items-start gap-y-2.5",
+            (different || hasContext) && "@max-md:contents",
+          )}
+        >
           <div className={cn("flex min-w-0 basis-55 grow flex-col gap-1", different && "@max-md:contents")}>
             <div className={cn("flex min-w-0 flex-wrap items-center gap-2", different && "@max-md:self-center")}>
               {onClick ? (
@@ -176,40 +194,44 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
               )}
             </span>
           </div>
-        </div>
-        {hasContext ? (
-          <div
-            data-slot="bot-card-context"
-            title={hasContextLimit
-              ? `Current context: ${formatExactTokens(contextUsage.used)} / ${formatExactTokens(contextUsage.limit!)} tokens (${displayContextPct}%)`
-              : `Current context: ${formatExactTokens(contextUsage.used)} tokens`}
-            className={cn(
-              "inline-flex shrink-0 items-center self-center whitespace-nowrap text-xs leading-normal tabular-nums text-muted-foreground",
-              hasContextLimit ? "gap-2" : "gap-1.5",
-              different ? "col-span-full row-start-3" : "col-start-2 col-span-2 row-start-2",
-            )}
-          >
-            <span className="text-muted-foreground/75">Context</span>
-            {hasContextLimit ? (
-              <>
-                <Progress
-                  value={clampedContextPct}
-                  aria-label="Current context length"
-                  className="w-12 shrink-0 flex-nowrap gap-0"
-                  trackClassName="h-1 bg-foreground/10 shadow-none"
-                  indicatorClassName={contextBarIndicatorClass(displayContextPct)}
-                />
-                <span className={cn("w-20 text-right font-mono", contextBarValueClass(displayContextPct))}>
-                  {formatCompactTokens(contextUsage.used)} / {formatCompactTokens(contextUsage.limit!)}
+          {hasContext ? (
+            <div
+              data-slot="bot-card-context"
+              title={contextTitle}
+              className={cn(
+                "inline-flex max-w-full shrink-0 items-center whitespace-nowrap",
+                "text-xs leading-normal tabular-nums text-muted-foreground",
+                hasContextLimit ? "gap-2" : "gap-1.5",
+                different ? "col-span-full row-start-3" : "col-span-full row-start-2",
+              )}
+            >
+              <span className="text-muted-foreground/75">Context</span>
+              {hasContextLimit ? (
+                <>
+                  <Progress
+                    value={clampedContextPct}
+                    aria-label="Current context length"
+                    className="w-12 shrink-0 flex-nowrap gap-0"
+                    trackClassName="h-1 bg-foreground/10 shadow-none"
+                    indicatorClassName={contextBarIndicatorClass(displayContextPct)}
+                  />
+                  <span
+                    className={cn(
+                      "min-w-24 shrink-0 text-right font-mono",
+                      displayContextPct >= 90 ? "text-destructive/80" : "text-muted-foreground",
+                    )}
+                  >
+                    {formatCompactTokens(contextUsage.used)} / {formatCompactTokens(contextUsage.limit!)}
+                  </span>
+                </>
+              ) : (
+                <span className="font-mono text-muted-foreground">
+                  {formatCompactTokens(contextUsage.used)}
                 </span>
-              </>
-            ) : (
-              <span className="font-mono text-muted-foreground">
-                {formatCompactTokens(contextUsage.used)}
-              </span>
-            )}
-          </div>
-        ) : null}
+              )}
+            </div>
+          ) : null}
+        </div>
         {actions ? (
           <div data-bot-card-stop="" className="shrink-0 cursor-default">
             {actions}
