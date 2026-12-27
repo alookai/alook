@@ -1,7 +1,8 @@
-import { SELF_HOSTED_SERVICES } from "./service-topology.js";
+import { SELF_HOSTED_SERVICES, type ServiceKey } from "./service-topology.js";
 import type { DevPortProfile } from "@alook/shared";
 import { spawn, execFileSync, type ChildProcess } from "child_process";
-import { join } from "path";
+import { createConnection } from "net";
+import { dirname, join } from "path";
 import { openSync, closeSync } from "fs";
 import { resolveMode, sanitizeChildEnv } from "@alook/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
@@ -11,7 +12,20 @@ import { wranglerProcess } from "./wrangler.js";
 
 interface StartOptions {
   foreground?: boolean;
+  waitForPort?: (port: number, child: ChildProcess) => Promise<void>;
 }
+
+const START_SERVICE_ORDER: readonly ServiceKey[] = [
+  "emailWorker",
+  "api",
+  "wsDo",
+  "queueWorker",
+  "web",
+];
+const STAGGER_WAIT_SERVICES = new Set<ServiceKey>(["api", "wsDo", "queueWorker"]);
+const WORKER_PORT_WAIT_TIMEOUT_MS = 15_000;
+const WORKER_PORT_POLL_INTERVAL_MS = 100;
+const TCP_PROBE_TIMEOUT_MS = 300;
 
 const isDevMode =
   resolveMode({ nodeEnv: process.env.NODE_ENV }) === "dev" &&
@@ -112,6 +126,39 @@ function collectSpawnError(child: ChildProcess): Promise<Error | undefined> {
   });
 }
 
+function probeTcpPort(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = createConnection({ host, port });
+    const finish = (open: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(TCP_PROBE_TIMEOUT_MS);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+async function waitForLocalPort(
+  port: number,
+  child: ChildProcess,
+  timeoutMs = WORKER_PORT_WAIT_TIMEOUT_MS,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!child.pid || child.exitCode !== null || child.killed || !isAlive(child.pid)) {
+      return;
+    }
+    if (await probeTcpPort("127.0.0.1", port)) return;
+    if (await probeTcpPort("::1", port)) return;
+    await new Promise((resolve) => setTimeout(resolve, WORKER_PORT_POLL_INTERVAL_MS));
+  }
+}
+
 export async function startServices(ports: DevPortProfile, opts: StartOptions = {}): Promise<void> {
   const existing = readPids();
   const anyAlive = SELF_HOSTED_SERVICES.map((service) => existing[service.key]).some(
@@ -123,14 +170,21 @@ export async function startServices(ports: DevPortProfile, opts: StartOptions = 
   }
 
   const foreground = opts.foreground ?? false;
+  const waitForPort = opts.waitForPort ?? waitForLocalPort;
   console.log(`Starting services${foreground ? " (foreground)" : ""}...`);
 
   ensurePrivateDir(SELF_HOSTED_DIR);
   const sharedStateDir = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
   const emailStateDir = join(SELF_HOSTED_DIR, "email-worker", ".wrangler", "state");
+  ensurePrivateDir(dirname(sharedStateDir));
   ensurePrivateDir(sharedStateDir);
+  ensurePrivateDir(dirname(emailStateDir));
   ensurePrivateDir(emailStateDir);
-  const processes = SELF_HOSTED_SERVICES.map((service) => {
+
+  const orderedServices = START_SERVICE_ORDER.map((key) =>
+    SELF_HOSTED_SERVICES.find((service) => service.key === key)!,
+  );
+  const processes = orderedServices.map((service) => {
     const extraApiFlags = service.key === "api" ? ["--infer-origin-from-routes=false"] : [];
     const persistTo = ["--persist-to", service.key === "emailWorker" ? emailStateDir : sharedStateDir];
     if (isDevMode) {
@@ -145,9 +199,15 @@ export async function startServices(ports: DevPortProfile, opts: StartOptions = 
       cwd: join(SELF_HOSTED_DIR, service.directory),
     };
   });
-  const started = processes.map((record) => ({ ...record,
-    child: spawnService(record.service.directory, record.command, record.args, record.cwd, foreground),
-  }));
+
+  const started: Array<(typeof processes)[number] & { child: ChildProcess }> = [];
+  for (const record of processes) {
+    const child = spawnService(record.service.directory, record.command, record.args, record.cwd, foreground);
+    started.push({ ...record, child });
+    if (child.pid && STAGGER_WAIT_SERVICES.has(record.service.key)) {
+      await waitForPort(ports[record.service.key], child);
+    }
+  }
 
   const failed = started.filter(({ child }) => !child.pid);
   if (failed.length > 0) {

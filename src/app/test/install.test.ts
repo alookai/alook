@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, existsSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, existsSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
 
@@ -116,6 +116,97 @@ describe("install", () => {
       expect(() => assertInstallationComplete(bundleDir, testDir)).toThrow(
         /, and 7 more\. Reinstall @alook\/app and try again\.$/,
       );
+    });
+  });
+
+  describe("installBundled stale asset purge and state preservation", () => {
+    it("purges stale web/out, api/migrations, and legacy web TS files while preserving all runtime state", async () => {
+      createFiles(bundleDir, [
+        "web/index.js",
+        "web/out/c.html",
+        "api/migrations/0002_new.sql",
+      ]);
+      const preservedFiles = [
+        "web/.wrangler/state/v3/d1/alook.sqlite",
+        "email-worker/.wrangler/state/v3/kv/store.sqlite",
+        "web/.dev.vars",
+        "api/.dev.vars",
+        "email-worker/.dev.vars",
+        "queue-worker/.dev.vars",
+        "daemon/daemons/cm_1/credentials.json",
+        "logs/web.log",
+        ".wrangler-registry/registry.json",
+        ".ports.json",
+        ".pids.json",
+        ".owner-password",
+      ];
+      const staleFiles = [
+        "web/out/compare/old.html",
+        "web/out/_next/static/chunks/old-chunk.js",
+        "web/custom-worker.ts",
+        "web/src/lib/worker-runtime.ts",
+        "web/shared-runtime/src/constants/community.ts",
+        "web/tsconfig.json",
+        "api/migrations/0001_removed.sql",
+      ];
+      createFiles(testDir, [...preservedFiles, ...staleFiles]);
+
+      const { installBundled } = await import("../src/lib/install.js");
+      installBundled(bundleDir, testDir);
+
+      for (const stale of staleFiles) {
+        expect(existsSync(join(testDir, stale)), `stale file removed: ${stale}`).toBe(false);
+      }
+      for (const kept of preservedFiles) {
+        expect(existsSync(join(testDir, kept)), `state preserved: ${kept}`).toBe(true);
+      }
+      expect(existsSync(join(testDir, "web/index.js"))).toBe(true);
+      expect(existsSync(join(testDir, "web/out/c.html"))).toBe(true);
+      expect(existsSync(join(testDir, "api/migrations/0002_new.sql"))).toBe(true);
+    });
+
+    it("tightens copied directories to 0700 under umask 0002 so ensurePrivateDir accepts them", async () => {
+      if (process.platform === "win32") return;
+      createFiles(bundleDir, [
+        "web/index.js",
+        "web/out/c.html",
+        "api/migrations/0001_init.sql",
+      ]);
+      chmodSync(join(bundleDir, "web"), 0o775);
+      chmodSync(join(bundleDir, "web", "out"), 0o775);
+      chmodSync(join(bundleDir, "api"), 0o775);
+
+      const previousUmask = process.umask(0o002);
+      try {
+        const { installBundled } = await import("../src/lib/install.js");
+        const { ensurePrivateDir } = await import("../src/lib/secrets.js");
+        installBundled(bundleDir, testDir);
+
+        for (const rel of ["web", "web/out", "api", "api/migrations"]) {
+          const dirPath = join(testDir, rel);
+          expect(statSync(dirPath).mode & 0o777, `dir mode 0700: ${rel}`).toBe(0o700);
+          expect(() => ensurePrivateDir(dirPath)).not.toThrow();
+        }
+      } finally {
+        process.umask(previousUmask);
+      }
+    });
+
+    it("refuses a symlinked stale asset target without deleting the symlink target", async () => {
+      if (process.platform === "win32") return;
+      const outsideDir = join(tmpdir(), `alook-test-outside-${process.pid}`);
+      createFiles(outsideDir, ["keep.txt"]);
+      mkdirSync(join(testDir, "web"), { recursive: true });
+      symlinkSync(outsideDir, join(testDir, "web", "out"));
+      try {
+        const { installBundled } = await import("../src/lib/install.js");
+        expect(() => installBundled(bundleDir, testDir)).toThrow(
+          /Refusing symlinked self-hosted asset path/,
+        );
+        expect(existsSync(join(outsideDir, "keep.txt"))).toBe(true);
+      } finally {
+        rmSync(outsideDir, { recursive: true, force: true });
+      }
     });
   });
 

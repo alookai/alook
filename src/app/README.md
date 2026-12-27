@@ -26,7 +26,7 @@ This will:
 | `npx @alook/app onboard` | Full setup: install, migrate, start, and pair |
 | `npx @alook/app start` | Start services from an existing installation |
 | `npx @alook/app stop` | Stop all services |
-| `npx @alook/app update` | Update services and re-run migrations |
+| `npx @alook/app@latest update` | Update services, restart daemons, and re-run migrations |
 
 ### Embedded daemon
 
@@ -80,7 +80,8 @@ All services share a single SQLite database (Cloudflare D1 local mode) with stat
 ├── logs/                 # Service logs (web, api, email, ws-do, queue-worker)
 ├── .wrangler-registry/   # Isolated local Wrangler service-binding registry
 ├── .ports.json           # Persisted service ports
-└── .pids.json            # PID tracking for running services
+├── .pids.json            # PID tracking for running services
+└── .owner-password       # Generated local owner password (0600)
 ```
 
 ### Database Migrations
@@ -88,7 +89,7 @@ All services share a single SQLite database (Cloudflare D1 local mode) with stat
 Migrations are SQL files applied via `wrangler d1 migrations apply --local`. They run automatically during:
 
 - **`onboard`** — applies all migrations on fresh install
-- **`update`** — applies any new migrations after installing the latest version
+- **`update`** — replaces bundled assets (preserving local state), applies new migrations, and restarts running services and saved daemons
 
 Wrangler tracks which migrations have been applied; only pending ones are executed.
 
@@ -96,10 +97,12 @@ Wrangler tracks which migrations have been applied; only pending ones are execut
 
 On first `onboard`, secrets are auto-generated and written to `.dev.vars` files:
 
-- **Web**: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `ENCRYPTION_KEY`, OAuth client ID/secret placeholders
-- **Email Worker**: `ENCRYPTION_KEY` (synced from web)
+- **Web (`web/.dev.vars`)**: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `ENCRYPTION_KEY`, OAuth client ID/secret placeholders
+- **API (`api/.dev.vars`)**: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `ENCRYPTION_KEY` (synced from web)
+- **Email Worker (`email-worker/.dev.vars`)**: `ENCRYPTION_KEY` (synced from web)
+- **Queue Worker (`queue-worker/.dev.vars`)**: `ENCRYPTION_KEY` (synced from web) and optional push notification credential placeholders
 
-Secrets are never overwritten on subsequent runs — only missing files are created.
+Existing secrets are preserved across updates — only missing keys or files are filled in, and `BETTER_AUTH_URL` stays in sync when local ports change.
 
 ## Dev Mode
 
@@ -119,10 +122,12 @@ ALOOK_PROJECT_ROOT=/path/to/alook npx @alook/app onboard
 
 - Node.js >= 22.12
 - A supported agent runtime such as Claude Code, Codex, OpenCode, Pi, or Cursor
+- On Windows, the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) is required by local Cloudflare Workers (`workerd`)
 
 ## Limitations
 
 - Email send/receive is not available in local mode
+- Alook Pages (hosted pages, public share links, and isolated HTML preview origin) are not available in local mode
 - OAuth login (GitHub, Google) is disabled; use email/password
 
 ## License

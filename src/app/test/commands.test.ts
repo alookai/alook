@@ -140,16 +140,52 @@ describe("start command", () => {
 });
 
 describe("update command", () => {
-  it("preserves saved custom ports across update and restart", async () => {
+  it("stops daemons before services, preserves saved custom ports, waits for server, and restarts saved daemons", async () => {
     const saved = { web: 16210, api: 16214, emailWorker: 16211, wsDo: 16212, queueWorker: 16213 };
     mocks.readSavedPorts.mockReturnValue(saved);
     mocks.isRunning.mockReturnValue(true);
+    mocks.stopSavedDaemons.mockReturnValue({ stopped: ["cm_ok"], failed: ["cm_stop_fail"] });
+    mocks.startSavedDaemons.mockReturnValue({ started: ["cm_ok"], failed: ["cm_start_fail"] });
 
     await updateCommand().parseAsync([], { from: "user" });
 
+    expect(mocks.stopSavedDaemons).toHaveBeenCalledOnce();
     expect(mocks.stopServices).toHaveBeenCalledOnce();
     expect(mocks.prepareSelfHosted).toHaveBeenCalledWith(saved, true);
     expect(mocks.startServices).toHaveBeenCalledWith(saved);
+    expect(mocks.waitForServer).toHaveBeenCalledWith("http://localhost:16210");
+    expect(mocks.startSavedDaemons).toHaveBeenCalledOnce();
+
+    expect(mocks.stopSavedDaemons.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.stopServices.mock.invocationCallOrder[0],
+    );
+    expect(mocks.stopServices.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.prepareSelfHosted.mock.invocationCallOrder[0],
+    );
+    expect(mocks.prepareSelfHosted.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.startServices.mock.invocationCallOrder[0],
+    );
+    expect(mocks.startServices.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.waitForServer.mock.invocationCallOrder[0],
+    );
+    expect(mocks.waitForServer.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.startSavedDaemons.mock.invocationCallOrder[0],
+    );
+    expect(console.warn).toHaveBeenCalledWith("Could not stop daemon(s): cm_stop_fail");
+    expect(console.warn).toHaveBeenCalledWith("Could not start daemon(s): cm_start_fail");
+  });
+
+  it("still stops running daemons and skips service restart when services were stopped", async () => {
+    mocks.isRunning.mockReturnValue(false);
+
+    await updateCommand().parseAsync([], { from: "user" });
+
+    expect(mocks.stopSavedDaemons).toHaveBeenCalledOnce();
+    expect(mocks.stopServices).not.toHaveBeenCalled();
+    expect(mocks.prepareSelfHosted).toHaveBeenCalledOnce();
+    expect(mocks.startServices).not.toHaveBeenCalled();
+    expect(mocks.waitForServer).not.toHaveBeenCalled();
+    expect(mocks.startSavedDaemons).not.toHaveBeenCalled();
   });
 });
 

@@ -1,101 +1,170 @@
 #!/usr/bin/env bun
 /**
  * Bundle script — run in CI before `npm publish` of @alook/app.
- * Builds web (Next.js static export + thin edge Worker), api, email-worker,
+ * Builds web (Next.js static export + pre-bundled edge Worker), api, email-worker,
  * ws-do, and queue-worker into pre-compiled bundles that can run with
  * `wrangler dev --local` without needing source code or node_modules.
  */
 import { SELF_HOSTED_SERVICES } from "../src/lib/service-topology.js";
-import { execSync } from "child_process";
-import { cpSync, rmSync, mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync } from "fs";
-import { join, dirname } from "path";
+import { execFileSync, execSync } from "child_process";
+import { cpSync, rmSync, mkdirSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { createRequire } from "module";
+import { tmpdir } from "os";
+import { join, dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const scriptPath = fileURLToPath(import.meta.url);
 const appRoot = join(__dirname, "..");
 const monoRoot = join(appRoot, "..", "..");
 const bundledDir = join(appRoot, "bundled");
+const require = createRequire(import.meta.url);
 
-const WEB_WORKER_RUNTIME_FILES = [
-  "src/lib/worker-runtime.ts",
-  "src/lib/media-edge.ts",
-  "src/lib/blog-worker-client.ts",
-  "src/lib/blog-discovery-manifest.ts",
-  "src/lib/root-sitemap.ts",
-  "src/lib/root-llms.ts",
-  "src/lib/agents.ts",
-  "src/lib/changelog.ts",
-  "src/lib/changelog.json",
-  "src/lib/compare.ts",
-  "src/lib/compare-workspace-pages.ts",
-  "src/lib/step-guides.ts",
-  "src/lib/usecases.ts",
-  "src/lib/brand-copy.ts",
-  "src/lib/discord-invite.ts",
-  "src/lib/community/navigation/application-route.ts",
-  "src/lib/community/navigation/community-route.ts",
+export const TRIMMED_MARKETING_ROUTES = [
+  "agents",
+  "brand-visual",
+  "changelog",
+  "chatgpt-group-chat",
+  "claude-group-chat",
+  "compare",
+  "contact",
+  "discord-alternative",
+  "multiplayer-ai",
+  "pricing",
+  "privacy",
+  "security",
+  "terms",
+  "tools",
 ] as const;
 
-const WEB_SHARED_RUNTIME = [
-  ["@alook/shared/constants/community", "src/constants/community.ts"],
-  ["@alook/shared/media-edge", "src/community/media-edge.ts"],
+export const TRIMMED_MARKETING_PATHS = [
+  "social",
+  "index.md",
+  "robots.txt",
+  "analytics-events.html",
+  "9e13112945a2377d2cc34382b88296d3.txt",
 ] as const;
 
-function run(cmd: string, cwd: string) {
+function wranglerBin(): string {
+  return join(dirname(require.resolve("wrangler/package.json")), "bin", "wrangler.js");
+}
+
+function run(cmd: string, cwd: string): void {
   console.log(`[bundle] ${cmd}`);
   execSync(cmd, { cwd, stdio: "inherit" });
 }
 
-if (existsSync(bundledDir)) rmSync(bundledDir, { recursive: true });
-
-const webSrc = join(monoRoot, "src", "web");
-const reuseWebBuild = process.env.ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT === "1";
-if (reuseWebBuild) {
-  const prebuiltEntry = join(webSrc, "out", "index.html");
-  if (!existsSync(prebuiltEntry)) {
-    throw new Error(`ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT=1 requires prebuilt ${prebuiltEntry}`);
+export function trimMarketingAssets(webOutDir: string): void {
+  for (const route of TRIMMED_MARKETING_ROUTES) {
+    for (const candidate of [route, `${route}.html`, `${route}.txt`, `${route}.md`]) {
+      rmSync(join(webOutDir, candidate), { recursive: true, force: true });
+    }
   }
-  console.log("\n=== Reusing prebuilt Web (out) + building auxiliary workers ===\n");
-  run("node ../../scripts/ci/runners/run-turbo.mjs run @alook/api#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
-} else {
-  console.log("\n=== Building Web (static export) + auxiliary workers ===\n");
-  run("node ../../scripts/ci/runners/run-turbo.mjs run @alook/web#build @alook/api#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
-}
-
-const webDest = join(bundledDir, "web");
-mkdirSync(webDest, { recursive: true });
-cpSync(join(webSrc, "out"), join(webDest, "out"), { recursive: true });
-cpSync(join(webSrc, "wrangler.toml"), join(webDest, "wrangler.toml"));
-writeFileSync(join(webDest, "package.json"), JSON.stringify({ type: "module" }, null, 2) + "\n");
-cpSync(join(webSrc, "custom-worker.ts"), join(webDest, "custom-worker.ts"));
-for (const runtimeFile of WEB_WORKER_RUNTIME_FILES) {
-  const target = join(webDest, runtimeFile);
-  mkdirSync(dirname(target), { recursive: true });
-  cpSync(join(webSrc, runtimeFile), target);
-}
-const sharedPaths: Record<string, string[]> = {};
-for (const [specifier, rel] of WEB_SHARED_RUNTIME) {
-  const target = join(webDest, "shared-runtime", rel);
-  mkdirSync(dirname(target), { recursive: true });
-  cpSync(join(monoRoot, "src", "shared", rel), target);
-  sharedPaths[specifier] = [`./shared-runtime/${rel}`];
-}
-writeFileSync(join(webDest, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: sharedPaths } }, null, 2) + "\n");
-
-for (const service of SELF_HOSTED_SERVICES) {
-  if (service.key === "web") continue;
-  console.log(`\n=== Building ${service.label} ===\n`);
-  const source = join(monoRoot, "src", service.directory);
-  const destination = join(bundledDir, service.directory);
-  mkdirSync(destination, { recursive: true });
-  cpSync(join(source, "dist", "index.js"), join(destination, "index.js"));
-  let wranglerToml = readFileSync(join(source, "wrangler.toml"), "utf8").replace('main = "src/index.ts"', 'main = "index.js"');
-  if (service.key === "api") {
-    wranglerToml = wranglerToml.replaceAll('migrations_dir = "../web/migrations"', 'migrations_dir = "migrations"');
-    cpSync(join(webSrc, "migrations"), join(destination, "migrations"), { recursive: true });
+  for (const rel of TRIMMED_MARKETING_PATHS) {
+    rmSync(join(webOutDir, rel), { recursive: true, force: true });
   }
-  writeFileSync(join(destination, "wrangler.toml"), wranglerToml);
 }
 
-console.log("\n✓ Bundle complete at:", bundledDir);
-console.log("  Contents:", readdirSync(bundledDir).join(", "));
+function bundleWebWorker(webSrc: string, webDest: string): void {
+  const scratchDir = mkdtempSync(join(tmpdir(), "alook-web-worker-bundle-"));
+  try {
+    console.log("[bundle] Pre-bundling web custom-worker.ts via Wrangler dry-run");
+    execFileSync(
+      process.execPath,
+      [
+        wranglerBin(),
+        "deploy",
+        "--dry-run",
+        "--outdir",
+        scratchDir,
+        "--config",
+        join(webSrc, "wrangler.toml"),
+      ],
+      {
+        cwd: webSrc,
+        stdio: "inherit",
+        env: { ...process.env, CI: "true", BROWSER: "false" },
+      },
+    );
+    const compiledEntry = join(scratchDir, "custom-worker.js");
+    if (!existsSync(compiledEntry)) {
+      throw new Error(`Web worker dry-run did not produce ${compiledEntry}`);
+    }
+    cpSync(compiledEntry, join(webDest, "index.js"));
+    for (const entry of readdirSync(scratchDir)) {
+      if (entry === "custom-worker.js" || entry === "README.md") continue;
+      cpSync(join(scratchDir, entry), join(webDest, entry), { recursive: true });
+    }
+  } finally {
+    rmSync(scratchDir, { recursive: true, force: true });
+  }
+}
+
+export function runBundle(): void {
+  if (existsSync(bundledDir)) {
+    rmSync(bundledDir, { recursive: true });
+  }
+
+  const webSrc = join(monoRoot, "src", "web");
+  const reuseWebBuild = process.env.ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT === "1";
+  if (reuseWebBuild) {
+    const prebuiltEntry = join(webSrc, "out", "index.html");
+    if (!existsSync(prebuiltEntry)) {
+      throw new Error(`ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT=1 requires prebuilt ${prebuiltEntry}`);
+    }
+    console.log("\n=== Reusing prebuilt Web (out) + building auxiliary workers ===\n");
+    run(
+      "node ../../scripts/ci/runners/run-turbo.mjs run @alook/api#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build",
+      appRoot,
+    );
+  } else {
+    console.log("\n=== Building Web (static export) + auxiliary workers ===\n");
+    run(
+      "node ../../scripts/ci/runners/run-turbo.mjs run @alook/web#build @alook/api#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build",
+      appRoot,
+    );
+  }
+
+  const webDest = join(bundledDir, "web");
+  mkdirSync(webDest, { recursive: true });
+  const webOutDest = join(webDest, "out");
+  cpSync(join(webSrc, "out"), webOutDest, { recursive: true });
+  trimMarketingAssets(webOutDest);
+
+  const rawWebWranglerToml = readFileSync(join(webSrc, "wrangler.toml"), "utf8");
+  if (!rawWebWranglerToml.includes('main = "custom-worker.ts"')) {
+    throw new Error('Expected src/web/wrangler.toml to declare main = "custom-worker.ts"');
+  }
+  const webWranglerToml = rawWebWranglerToml.replace('main = "custom-worker.ts"', 'main = "index.js"');
+  writeFileSync(join(webDest, "wrangler.toml"), webWranglerToml);
+  writeFileSync(join(webDest, "package.json"), JSON.stringify({ type: "module" }, null, 2) + "\n");
+  bundleWebWorker(webSrc, webDest);
+
+  for (const service of SELF_HOSTED_SERVICES) {
+    if (service.key === "web") continue;
+    console.log(`\n=== Building ${service.label} ===\n`);
+    const source = join(monoRoot, "src", service.directory);
+    const destination = join(bundledDir, service.directory);
+    mkdirSync(destination, { recursive: true });
+    cpSync(join(source, "dist", "index.js"), join(destination, "index.js"));
+    let wranglerToml = readFileSync(join(source, "wrangler.toml"), "utf8").replace(
+      'main = "src/index.ts"',
+      'main = "index.js"',
+    );
+    if (service.key === "api") {
+      wranglerToml = wranglerToml.replaceAll(
+        'migrations_dir = "../web/migrations"',
+        'migrations_dir = "migrations"',
+      );
+      cpSync(join(webSrc, "migrations"), join(destination, "migrations"), { recursive: true });
+    }
+    writeFileSync(join(destination, "wrangler.toml"), wranglerToml);
+  }
+
+  console.log("\n✓ Bundle complete at:", bundledDir);
+  console.log("  Contents:", readdirSync(bundledDir).join(", "));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
+  runBundle();
+}
