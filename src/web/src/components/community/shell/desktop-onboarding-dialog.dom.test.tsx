@@ -388,7 +388,7 @@ describe("DesktopOnboardingPrompt", () => {
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
   })
 
-  it("shows no-agents fallback when connected machine has 0 healthy runtimes, supports Refresh and Skip for now", async () => {
+  it("shows 2-step pick-then-install no-agents fallback with radio cards matching Pick an agent, Back reset, Refresh, and Skip for now", async () => {
     mocks.pair.connect.mockResolvedValue(null)
     const { rerender } = renderPrompt()
     await act(async () => { await Promise.resolve() })
@@ -397,12 +397,20 @@ describe("DesktopOnboardingPrompt", () => {
     rerender()
 
     expectDialogKind("no-agents")
-    expect(screen.getByText("Install an AI agent")).toBeVisible()
+    expect(screen.getByText("Pick an agent")).toBeVisible()
+    expect(screen.getByText("Choose one to install.")).toBeVisible()
     expect(screen.queryByText(/Gemini/i)).toBeNull()
+    expect(screen.getByRole("radiogroup", { name: "Pick an agent" })).toBeVisible()
+    expect(screen.getAllByRole("radio")).toHaveLength(4)
     expect(screen.getByTestId(tid.desktopOnboardingInstallCard("claude"))).toBeVisible()
     expect(screen.getByTestId(tid.desktopOnboardingInstallCard("codex"))).toBeVisible()
     expect(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode"))).toBeVisible()
     expect(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor"))).toBeVisible()
+
+    // Step 1 -> Step 2 (Install Claude Code)
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("claude")))
+    expect(screen.getByText("Install Claude Code")).toBeVisible()
+    expect(screen.queryByTestId(tid.desktopOnboardingInstallCard("codex"))).toBeNull()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingTroubleshoot))
     expect(screen.getByText(/restart Alook/i)).toBeVisible()
@@ -410,13 +418,22 @@ describe("DesktopOnboardingPrompt", () => {
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
     expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)
 
+    // Back returns to Step 1 and resets troubleshoot disclosure
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingBack))
+    expect(screen.getByText("Choose one to install.")).toBeVisible()
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("claude")))
+    expect(screen.getByTestId(tid.desktopOnboardingTroubleshoot)).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingBack))
+
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingSkip))
     expect(isDesktopOnboardingCompleted("acct-desktop")).toBe(true)
     expect(screen.queryByTestId(tid.desktopOnboardingDialog)).toBeNull()
   })
 
-  it("renders OS-aware install commands for macOS and Windows with copy confirmation and advances to pick-agent on Refresh", async () => {
+  it("renders OS-aware single-agent install commands with WAE funnel events (pick, copy, docs, troubleshoot expand, refresh) and resets Step 2 when kind changes", async () => {
     const writeText = vi.fn(async () => {})
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const onRefresh = vi.fn()
     vi.stubGlobal("navigator", {
       ...navigator,
       clipboard: { writeText },
@@ -427,46 +444,89 @@ describe("DesktopOnboardingPrompt", () => {
           open
           platform="macos"
           state={{ kind: "no-agents" }}
-          onRefresh={vi.fn()}
+          onRefresh={onRefresh}
           onSkip={vi.fn()}
         />,
       )
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("claude"))).toHaveTextContent("curl -fsSL https://claude.ai/install.sh | bash")
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode"))).toHaveTextContent("curl -fsSL https://opencode.ai/install | bash")
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor"))).toHaveTextContent("curl https://cursor.com/install -fsS | bash")
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("claude")))
+      expectLifecycleEvent(trackSpy, { surface: "no_agents_pick", target: "claude", outcome: "ok" })
+      expect(screen.getByText("curl -fsSL https://claude.ai/install.sh | bash")).toBeVisible()
+      const docsLink = screen.getByRole("link", { name: "Docs" })
+      expect(docsLink).toHaveAttribute(
+        "href",
+        "https://support.claude.com/en/articles/14552382-your-first-day-in-claude-code",
+      )
+      fireEvent.click(docsLink)
+      expectLifecycleEvent(trackSpy, { surface: "no_agents_docs", target: "claude", outcome: "ok" })
 
       const copyBtn = screen.getByTestId(tid.desktopOnboardingInstallCopy("claude"))
       fireEvent.click(copyBtn)
       await waitFor(() => {
         expect(writeText).toHaveBeenCalledWith("curl -fsSL https://claude.ai/install.sh | bash")
-        expect(copyBtn).toHaveTextContent("Copied")
+        expect(screen.getByText("Copied to clipboard")).toBeVisible()
       })
+      expectLifecycleEvent(trackSpy, { surface: "no_agents_copy", target: "claude", outcome: "ok" })
+
+      // Expanding troubleshoot emits once; collapsing does not emit a duplicate event.
+      const troubleshootBtn = screen.getByTestId(tid.desktopOnboardingTroubleshoot)
+      fireEvent.click(troubleshootBtn)
+      expectLifecycleEvent(trackSpy, { surface: "no_agents_troubleshoot", target: "claude", outcome: "ok" })
+      fireEvent.click(troubleshootBtn)
+      expect(
+        trackSpy.mock.calls.filter(([e]) => e.surface === "no_agents_troubleshoot"),
+      ).toHaveLength(1)
+
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
+      expect(onRefresh).toHaveBeenCalledTimes(1)
+      expectLifecycleEvent(trackSpy, { surface: "no_agents_refresh", target: "claude", outcome: "ok" })
+
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingBack))
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode")))
+      expect(screen.getByText("curl -fsSL https://opencode.ai/install | bash")).toBeVisible()
 
       macView.rerender(
         <DesktopOnboardingDialog
           open
           platform="windows"
           state={{ kind: "no-agents" }}
-          onRefresh={vi.fn()}
+          onRefresh={onRefresh}
           onSkip={vi.fn()}
         />,
       )
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("claude"))).toHaveTextContent("irm https://claude.ai/install.ps1 | iex")
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("codex"))).toHaveTextContent("npm install -g @openai/codex")
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode"))).toHaveTextContent("npm install -g opencode-ai")
-      expect(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor"))).toHaveTextContent("irm 'https://cursor.com/install?win32=true' | iex")
+      expect(screen.getByText("npm install -g opencode-ai")).toBeVisible()
 
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingBack))
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("cursor")))
+      expect(screen.getByText("irm 'https://cursor.com/install?win32=true' | iex")).toBeVisible()
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingTroubleshoot))
+      expect(screen.getByTestId(tid.desktopOnboardingTroubleshoot)).toHaveAttribute("aria-expanded", "true")
+
+      // Transitioning to pick-agent and back to no-agents resets Step 2 and troubleshoot state cleanly.
       macView.rerender(
         <DesktopOnboardingDialog
           open
           platform="windows"
           state={{ kind: "pick-agent", agents: [{ id: "claude", label: "Claude Code" }] }}
-          onRefresh={vi.fn()}
+          onRefresh={onRefresh}
           onSkip={vi.fn()}
         />,
       )
       expect(screen.getByText("Pick an agent")).toBeVisible()
+      expect(screen.getByText("Choose one to get started.")).toBeVisible()
+
+      macView.rerender(
+        <DesktopOnboardingDialog
+          open
+          platform="windows"
+          state={{ kind: "no-agents" }}
+          onRefresh={onRefresh}
+          onSkip={vi.fn()}
+        />,
+      )
+      expect(screen.getByText("Choose one to install.")).toBeVisible()
+      expect(screen.queryByTestId(tid.desktopOnboardingBack)).toBeNull()
     } finally {
+      trackSpy.mockRestore()
       vi.unstubAllGlobals()
     }
   })

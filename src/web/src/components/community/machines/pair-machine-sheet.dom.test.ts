@@ -87,6 +87,7 @@ import {
   PairMachineSheet,
   PairMachineSteps,
 } from "./pair-machine-sheet"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 
 const renderSheet = (overrides: Partial<React.ComponentProps<typeof PairMachineSheet>> = {}) =>
@@ -467,6 +468,7 @@ describe("portable pairing commands", () => {
     mocks.isMobileViewport.mockReturnValue(true)
     mocks.downloadPlatform.mockReturnValue("ios")
     const writeText = vi.fn(async () => {})
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
     vi.stubGlobal("navigator", {
       ...navigator,
       share: undefined,
@@ -475,7 +477,12 @@ describe("portable pairing commands", () => {
 
     const renderer = renderSheet({ pendingTokenId: null })
     try {
-      expect(renderer.getByTestId(tid.machinePairMobileGuide)).toBeInTheDocument()
+      const mobileGuide = renderer.getByTestId(tid.machinePairMobileGuide)
+      expect(mobileGuide).toBeInTheDocument()
+      expect(renderer.getByText("Install Alook Desktop to run local coding agents.")).toBeInTheDocument()
+      expect(renderer.getByText("macOS · Windows · Linux")).toBeInTheDocument()
+      expect(renderer.queryByText(/Already at your desk/i)).toBeNull()
+      expect(renderer.queryByText("alook.ai/download")).toBeNull()
       expect(mocks.apiFetch).not.toHaveBeenCalled()
 
       fireEvent.click(renderer.getByTestId(tid.machineMobileShareLink))
@@ -483,12 +490,25 @@ describe("portable pairing commands", () => {
         expect(writeText).toHaveBeenCalledWith("https://alook.ai/download")
         expect(renderer.getByTestId(tid.machineMobileShareLink)).toHaveTextContent("Link copied")
       })
+      expect(trackSpy).toHaveBeenLastCalledWith({
+        kind: "interaction",
+        name: "machine_pair.mobile",
+        surface: "pair_sheet",
+        target: "desktop_link_copy",
+      })
       expect(mocks.apiFetch).not.toHaveBeenCalled()
 
-      // Expanding "I have a computer nearby" reveals pairing tabs and mints once.
+      // Expanding "I have a computer nearby" tracks the funnel event, reveals pairing tabs with no top banner, and mints once.
       fireEvent.click(renderer.getByTestId(tid.machinePairMobileExpand))
+      expect(trackSpy).toHaveBeenLastCalledWith({
+        kind: "interaction",
+        name: "machine_pair.mobile",
+        surface: "pair_sheet",
+        target: "computer_nearby",
+      })
       await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
       expect(renderer.queryByTestId(tid.machinePairMobileGuide)).toBeNull()
+      expect(renderer.queryByText(/Run this on your computer/i)).toBeNull()
       expect(renderer.getByRole("tab", { name: "With AI agent" })).toBeInTheDocument()
 
       // Reconnect stays 1-tap on mobile (does not show the pair-only mobile guide).
@@ -500,6 +520,7 @@ describe("portable pairing commands", () => {
       await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
       expect(reconnect.queryByTestId(tid.machinePairMobileGuide)).toBeNull()
     } finally {
+      trackSpy.mockRestore()
       vi.unstubAllGlobals()
     }
   })

@@ -29,9 +29,9 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { ArrowUpRight, Check, Copy, HelpCircle, Share } from "@/components/icons/lucide"
 import {
   canNativeShareDesktopLink,
-  DESKTOP_DOWNLOAD_SHARE_URL,
   isMobileMachinePairingContext,
   shareOrCopyDesktopDownloadLink,
+  trackMobilePairingAction,
 } from "@/lib/community/machines/mobile-pairing"
 import { isPresenceOnline, isSelfHostedPlan } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -475,9 +475,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const handleShareDesktopLink = async () => {
     const outcome = await shareOrCopyDesktopDownloadLink()
     if (outcome === "shared") {
+      trackMobilePairingAction("machines_empty", "desktop_link_share")
       setShareFeedback("shared")
       toast.success("Desktop link shared")
     } else if (outcome === "copied") {
+      trackMobilePairingAction("machines_empty", "desktop_link_copy")
       setShareFeedback("copied")
       toast.success("Desktop link copied")
     } else if (outcome === "failed") {
@@ -580,7 +582,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 </h2>
                 <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
                   {isMobilePairing
-                    ? "Bots run on your computer. Use your phone to chat and stay in control on the go."
+                    ? "Run bots on your computer, chat here."
                     : "Connect a computer to run local coding agents and keep your bots online."}
                 </p>
               </div>
@@ -613,17 +615,15 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                             : "Copy desktop link"}
                     </span>
                   </Button>
-                  <p role={shareFeedback ? "status" : undefined} className="font-mono text-xs text-muted-foreground">
-                    {shareFeedback
-                      ? `Open ${DESKTOP_DOWNLOAD_SHARE_URL.replace(/^https?:\/\//, "")} on your computer`
-                      : DESKTOP_DOWNLOAD_SHARE_URL.replace(/^https?:\/\//, "")}
-                  </p>
                   <Button
                     type="button"
                     variant="outline"
                     data-testid={tid.machinePairOpen}
                     className="h-11 px-4 sm:h-9"
-                    onClick={openPair}
+                    onClick={() => {
+                      trackMobilePairingAction("machines_empty", "computer_nearby")
+                      openPair()
+                    }}
                     disabled={capacityPending}
                   >
                     I have a computer nearby

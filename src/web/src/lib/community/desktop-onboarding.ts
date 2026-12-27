@@ -289,7 +289,16 @@ export function useDesktopOnboardingCompleted(accountId: string): boolean {
   )
 }
 
-export type DesktopOnboardingStage = "connect" | "agents" | "setup_prompt" | "setup_reply"
+export type DesktopOnboardingStage =
+  | "connect"
+  | "agents"
+  | "no_agents_pick"
+  | "no_agents_copy"
+  | "no_agents_docs"
+  | "no_agents_troubleshoot"
+  | "no_agents_refresh"
+  | "setup_prompt"
+  | "setup_reply"
 export type DesktopOnboardingConnectErrorCode =
   | "offline"
   | "connection_lost"

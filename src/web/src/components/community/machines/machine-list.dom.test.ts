@@ -194,6 +194,7 @@ vi.mock("@/lib/api/config", () => ({
 vi.mock("@/lib/utils", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/utils")>(), getAppMode: () => "production" }))
 
 import type { CommunityMachineSummary } from "@alook/shared"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import { isDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
 import { isWebDesktopDownloadPromptDismissed } from "@/lib/community/web-desktop-download-prompt"
@@ -547,6 +548,7 @@ describe("machine daemon update UI", () => {
 
     const share = vi.fn<() => Promise<void>>()
     const writeText = vi.fn(async () => {})
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
     vi.stubGlobal("navigator", {
       ...navigator,
       share,
@@ -556,20 +558,22 @@ describe("machine daemon update UI", () => {
     const renderer = render(React.createElement(MachineList))
     try {
       expect(renderer.getByRole("heading", { name: "Connect a computer" })).toBeInTheDocument()
-      expect(renderer.getByText(/Bots run on your computer/i)).toBeInTheDocument()
+      expect(renderer.getByText("Run bots on your computer, chat here.")).toBeInTheDocument()
+      expect(renderer.queryByText("alook.ai/download")).toBeNull()
       const shareBtn = renderer.getByTestId(tid.machineMobileShareLink)
       expect(shareBtn).toHaveTextContent("Send link to computer")
       expect(renderer.getByTestId(tid.machinePairOpen)).toHaveTextContent("I have a computer nearby")
 
-      // User cancels native share -> silent no-op.
+      // User cancels native share -> silent no-op (no toast, no clipboard, no analytics).
       share.mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"))
       fireEvent.click(shareBtn)
       await waitFor(() => expect(share).toHaveBeenCalledTimes(1))
       expect(mocks.toastSuccess).not.toHaveBeenCalled()
       expect(mocks.toastError).not.toHaveBeenCalled()
       expect(writeText).not.toHaveBeenCalled()
+      expect(trackSpy).not.toHaveBeenCalled()
 
-      // Non-abort share error -> clipboard fallback with inline confirmation.
+      // Non-abort share error -> clipboard fallback with inline confirmation and copy analytics.
       share.mockRejectedValueOnce(new Error("Share unavailable"))
       fireEvent.click(shareBtn)
       await waitFor(() => {
@@ -577,15 +581,37 @@ describe("machine daemon update UI", () => {
         expect(shareBtn).toHaveTextContent("Link copied")
         expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link copied")
       })
+      expect(trackSpy).toHaveBeenLastCalledWith({
+        kind: "interaction",
+        name: "machine_pair.mobile",
+        surface: "machines_empty",
+        target: "desktop_link_copy",
+      })
 
-      // Successful native share -> shared confirmation.
+      // Successful native share -> shared confirmation and share analytics.
       share.mockResolvedValueOnce(undefined)
       fireEvent.click(shareBtn)
       await waitFor(() => {
         expect(shareBtn).toHaveTextContent("Link shared")
         expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link shared")
       })
+      expect(trackSpy).toHaveBeenLastCalledWith({
+        kind: "interaction",
+        name: "machine_pair.mobile",
+        surface: "machines_empty",
+        target: "desktop_link_share",
+      })
+
+      // Clicking "I have a computer nearby" tracks the mobile expand funnel step.
+      fireEvent.click(renderer.getByTestId(tid.machinePairOpen))
+      expect(trackSpy).toHaveBeenLastCalledWith({
+        kind: "interaction",
+        name: "machine_pair.mobile",
+        surface: "machines_empty",
+        target: "computer_nearby",
+      })
     } finally {
+      trackSpy.mockRestore()
       mocks.tauri.current = false
       mocks.tauriMobile.current = false
       mocks.isMobileViewport.current = false
