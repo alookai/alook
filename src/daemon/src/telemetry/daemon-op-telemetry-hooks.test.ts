@@ -421,21 +421,29 @@ describe("Track 3 daemon op telemetry hooks", () => {
         if (cmd.op === "click") throw Object.assign(new Error("timed out"), { code: "action_timeout" });
         throw Object.assign(new Error("denied"), { code: "permission_denied" });
       },
-      executeBatch: async () => ({ ok: true, completed: 1, total: 1, steps: [] }),
       dispose: async () => {},
     };
 
-    const ok = await executeComputerPayload({ op: "status" }, { actorKey: "a1", allowMutations: true, controller, onOpTelemetry: (ev) => events.push(ev) });
+    const ok = await executeComputerPayload(
+      { op: "run", params: { code: "return await c.status();" } },
+      { actorKey: "a1", allowMutations: true, controller, onOpTelemetry: (ev) => events.push(ev) },
+    );
     expect(ok.status).toBe(200);
-    const timeout = await executeComputerPayload({ op: "click", params: {} }, { actorKey: "a1", allowMutations: true, controller, onOpTelemetry: (ev) => events.push(ev) });
+    const timeout = await executeComputerPayload(
+      { op: "run", params: { code: "return await c.click({ app: 'Notes', elementIndex: 1 });" } },
+      { actorKey: "a1", allowMutations: true, controller, onOpTelemetry: (ev) => events.push(ev) },
+    );
     expect(timeout.status).toBe(408);
-    const denied = await executeComputerPayload({ op: "observe" }, { actorKey: "a1", allowMutations: true, controller, onOpTelemetry: (ev) => events.push(ev) });
+    const denied = await executeComputerPayload(
+      { op: "run", params: { code: "return await c.observe({ app: 'Notes' });" } },
+      { actorKey: "a1", allowMutations: true, controller, onOpTelemetry: (ev) => events.push(ev) },
+    );
     expect(denied.status).toBe(403);
 
     expect(events.map((e) => [e.name, e.surface, e.outcome, e.errorCode ?? ""])).toEqual([
-      ["daemon.computer_exec", "status", "ok", ""],
-      ["daemon.computer_exec", "click", "timeout", "action_timeout"],
-      ["daemon.computer_exec", "observe", "error", "permission_denied"],
+      ["daemon.computer_exec", "run", "ok", ""],
+      ["daemon.computer_exec", "run", "timeout", "action_timeout"],
+      ["daemon.computer_exec", "run", "error", "permission_denied"],
     ]);
   });
 });

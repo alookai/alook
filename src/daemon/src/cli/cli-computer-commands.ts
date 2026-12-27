@@ -8,9 +8,9 @@ import { createDaemonComputerDriver } from "./computer-driver-factory.js";
 import { proxyAuthHeaders, tryResolveProxyEnv } from "./proxy-env.js";
 import { CliError, type CliInputStream, printEnvelope, readLiteralInput } from "./cli-runtime.js";
 
-const PROXY_COMPUTER_TIMEOUT_MS = 130_000;
+const PROXY_COMPUTER_TIMEOUT_MS = 105_000;
 const REMOTE_PROXY_COMPUTER_TIMEOUT_MS = 35_000;
-const COMPUTER_STDIN_MAX_BYTES = 256 * 1024;
+const COMPUTER_STDIN_MAX_BYTES = 128 * 1024;
 
 export interface ComputerCommandRuntime {
   env?: NodeJS.ProcessEnv;
@@ -63,8 +63,7 @@ function resolveMachineOption(raw?: string): { query: string; isRemote: boolean 
   return { query: `?machine=${encodeURIComponent(clean)}`, isRemote: true };
 }
 
-function resolveCliLocalPath(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw;
+function resolveCliLocalPath(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes("\0") || trimmed === "~" || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
     return raw;
@@ -72,24 +71,13 @@ function resolveCliLocalPath(raw: unknown): unknown {
   return path.isAbsolute(trimmed) ? trimmed : path.resolve(trimmed);
 }
 
-function resolveLocalTransferPathsInStep(step: unknown): unknown {
-  if (!isPlainObject(step) || !isPlainObject(step.params)) return step;
-  const op = typeof step.op === "string" ? step.op.trim() : "";
-  if ((op === "readFile" || op === "captureDisplay") && step.params.saveTo !== undefined) {
-    return { ...step, params: { ...step.params, saveTo: resolveCliLocalPath(step.params.saveTo) } };
+function parseTimeoutOption(raw?: string): number | undefined {
+  if (raw === undefined) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 500) {
+    throw new CliError("computer run: --timeout must be an integer >= 500 (milliseconds)");
   }
-  if (op === "writeFile" && step.params.fromPath !== undefined) {
-    return { ...step, params: { ...step.params, fromPath: resolveCliLocalPath(step.params.fromPath) } };
-  }
-  return step;
-}
-
-function resolveLocalTransferPathsInPayload(payload: unknown): unknown {
-  if (Array.isArray(payload)) return payload.map(resolveLocalTransferPathsInStep);
-  if (isPlainObject(payload) && Array.isArray(payload.steps)) {
-    return { ...payload, steps: payload.steps.map(resolveLocalTransferPathsInStep) };
-  }
-  return resolveLocalTransferPathsInStep(payload);
+  return parsed;
 }
 
 export async function dispatchComputerPayload(
@@ -97,20 +85,20 @@ export async function dispatchComputerPayload(
   runtimeOverride?: ComputerCommandRuntime,
   options?: { machine?: string },
 ): Promise<unknown> {
-  payload = resolveLocalTransferPathsInPayload(payload);
   const runtime = runtimeOverride ?? testRuntimeOverride ?? {};
   const env = runtime.env ?? process.env;
   const target = resolveMachineOption(options?.machine);
   const proxyResult = tryResolveProxyEnv("ALOOK", env);
 
   if (proxyResult.ok) {
+    const isRemoteRun = target.isRemote && isPlainObject(payload) && payload.op === "run";
     const response = await (runtime.fetchImpl ?? fetch)(
       `${proxyResult.credentials.baseUrl}${LOCAL_COMPUTER_PATH}${target.query}`,
       {
         method: "POST",
         headers: proxyAuthHeaders(proxyResult.credentials.voucher, { "content-type": "application/json" }),
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(target.isRemote ? REMOTE_PROXY_COMPUTER_TIMEOUT_MS : PROXY_COMPUTER_TIMEOUT_MS),
+        signal: AbortSignal.timeout(isRemoteRun ? REMOTE_PROXY_COMPUTER_TIMEOUT_MS : PROXY_COMPUTER_TIMEOUT_MS),
       },
     );
     const text = await response.text();
@@ -133,7 +121,7 @@ export async function dispatchComputerPayload(
 
   if (target.isRemote) {
     throw new CliError(
-      "computer exec --machine <cm_id> requires the running bot's local daemon proxy",
+      "computer --machine <cm_id> requires the running bot's local daemon proxy",
       "Run from a daemon-managed bot or clone session, or omit --machine to run on this machine.",
     );
   }
@@ -162,103 +150,114 @@ export function registerComputerCommands(program: Command, stdin: CliInputStream
   const computer = silentCommand(
     program,
     "computer",
-    "inspect and control local or remote machines (shell, files, and desktop GUI over E2EE)",
+    "control local or remote machines via Code-Act async JS (GUI, shell, files) and E2EE binary transfer",
   ).addHelpText("after", [
     "",
     "Examples:",
     "  alook computer schema",
-    "  alook computer schema shell",
-    "  alook computer schema click",
-    "  alook computer exec hostInfo --machine cm_1234",
-    '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/project/README.md"}\'',
-    '  alook computer exec readFile --machine cm_1234 --json \'{"path":"~/shot.png","saveTo":"./shot.png"}\'',
-    '  alook computer exec writeFile --machine cm_1234 --json \'{"path":"~/app.zip","fromPath":"./app.zip","mkdirp":true}\'',
-    "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"node -e \\\"console.log('ok')\\\"\",\"cwd\":\"~/project\"}\n  EOF",
-    '  alook computer exec captureDisplay --machine cm_1234 --json \'{"format":"png","maxEdge":1280,"saveTo":"./screen.png"}\'',
-    '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true,"maxElements":50}\'',
-    '  printf \'[{"op":"hostInfo"},{"op":"listDir","params":{"path":"~"}}]\' | alook computer exec --machine cm_1234 --stdin',
+    "  alook computer run --stdin <<'EOF'",
+    "  const snap = await c.observe({ app: 'Notes', noScreenshot: true, fullTree: true });",
+    "  const btn = c.find(snap, { role: 'Button', text: 'New Note' });",
+    "  if (btn) await c.click({ app: 'Notes', elementToken: btn.token, noScreenshot: true });",
+    "  return { count: snap.elementCount };",
+    "  EOF",
+    "  alook computer run --machine cm_1234 --code \"return await c.shell('uname -a')\"",
+    "  alook computer pull ~/shot.png ./shot.png --machine cm_1234",
+    "  alook computer push ./app.zip ~/app.zip --machine cm_1234 --mkdirp",
     "",
     "Notes:",
-    "  Use `--stdin <<'EOF'` for `shell` or `writeFile` payloads with quotes/newlines to avoid shell-escaping errors.",
-    "  Use `readFile` with `saveTo` / `writeFile` with `fromPath` to transfer binary or large files (up to 25 MiB) over E2EE without flooding stdout.",
-    "  List online machines with `alook platform machine --list` and target one with `--machine <cm_id>` (zero cloud plaintext, E2EE).",
-    "  Target machines only need a lightweight running daemon (no AI CLI or model keys required); screenshots save to a local temp file (or `saveTo`) identically locally and remotely.",
-    "  Standalone CLI exits after each call (use a batch array for multi-step flows); daemon proxy keeps GUI snapshot caches warm for 2m.",
+    "  Run `alook computer schema` once to get the complete TypeScript `.d.ts` declaration for `c`.",
+    "  Scripts execute as an async IIFE on the target daemon (1 E2EE RTT for remote `--machine <cm_id>`), with `c.find`/`c.findAll`/`c.sleep` built in.",
+    "  Passing `captureId` with `x`/`y` automatically maps screenshot pixels to OS screen coordinates.",
+    "  Errors include `details.trace` (showing committed/unproven steps) and `details.latestSnapshot` for one-turn recovery.",
   ].join("\n"));
 
-  silentCommand(computer, "schema [op]", "show compact op catalog (default), one op's full schema (`schema <op>`), or `--full`")
-    .option("--full", "include full params/returns/examples for every operation")
-    .action(async function (this: Command, op?: string) {
-      const opts = this.opts() as { full?: boolean };
-      try {
-        const { describeAllComputerSchemas } = await import("../credentials/computer-host-ops.js");
-        printEnvelope({ success: await describeAllComputerSchemas(op, { full: opts.full === true }) });
-      } catch (error) {
-        throw attachEnvelopeError(error);
+  silentCommand(computer, "schema", "print the TypeScript `.d.ts` declaration and limits for `computer run`")
+    .option("--raw", "print raw `.d.ts` text instead of a JSON envelope")
+    .action(async function (this: Command) {
+      const opts = this.opts() as { raw?: boolean };
+      const { describeComputerCodeActSchema } = await import("../credentials/computer-script-runner.js");
+      const doc = describeComputerCodeActSchema();
+      if (opts.raw) {
+        process.stdout.write(`${doc.dts}\n`);
+        return;
       }
+      printEnvelope({ success: doc });
     });
 
-  silentCommand(computer, "exec [op]", "execute a single computer operation or JSON batch locally or on --machine <cm_id>")
+  silentCommand(computer, "run", "execute an async JavaScript Code-Act script locally or on --machine <cm_id>")
     .option("--machine <id>", 'target online machine ID ("self" or "cm_<id>"; list via `platform machine --list`)')
-    .option("--json <payload>", "JSON params (with <op>) or full command/batch payload (without <op>)")
-    .option("--stdin", "read JSON payload from piped stdin (mutually exclusive with --json)")
+    .option("--timeout <ms>", "script timeout in ms (local max 90000, remote max 25000)")
+    .option("--code <js>", "inline JavaScript code (mutually exclusive with --stdin)")
+    .option("--stdin", "read JavaScript code from piped stdin (mutually exclusive with --code)")
     .addHelpText("after", [
       "",
       "Examples:",
-      '  alook computer exec observe --json \'{"app":"Notes","noScreenshot":true}\'',
-      "  alook computer exec shell --machine cm_1234 --stdin <<'EOF'\n  {\"command\":\"uname -a && ls -la\",\"cwd\":\"~\"}\n  EOF",
+      "  alook computer run --code \"return await c.listApps()\"",
+      "  alook computer run --machine cm_1234 --stdin <<'EOF'\n  const info = await c.hostInfo();\n  const ls = await c.listDir('~');\n  return { host: info.hostname, count: ls.entries.length };\n  EOF",
     ].join("\n"))
-    .action(async function (this: Command, op?: string) {
-      const opts = this.opts() as { machine?: string; json?: string; stdin?: boolean };
-      const hasJson = opts.json !== undefined;
+    .action(async function (this: Command) {
+      const opts = this.opts() as { machine?: string; timeout?: string; code?: string; stdin?: boolean };
+      const hasCode = opts.code !== undefined;
       const useStdin = opts.stdin === true;
-      if (hasJson && useStdin) {
-        throw new CliError("computer exec: --json and --stdin are mutually exclusive");
+      if (hasCode && useStdin) {
+        throw new CliError("computer run: --code and --stdin are mutually exclusive");
       }
-
-      let rawJson: string | undefined;
+      const timeoutMs = parseTimeoutOption(opts.timeout);
+      let code: string | undefined;
       if (useStdin) {
-        rawJson = await readLiteralInput({
-          command: "computer exec",
+        code = await readLiteralInput({
+          command: "computer run",
           stdinSelected: true,
           stdin,
           maxBytes: COMPUTER_STDIN_MAX_BYTES,
           strictUtf8: true,
         });
-      } else if (hasJson) {
-        rawJson = String(opts.json);
+      } else if (hasCode) {
+        code = String(opts.code);
       }
-
-      let parsed: unknown;
-      if (rawJson !== undefined) {
-        try {
-          parsed = JSON.parse(rawJson);
-        } catch {
-          throw new CliError("computer exec: payload must be valid JSON");
-        }
+      if (!code || !code.trim()) {
+        throw new CliError("computer run: provide --code <js> or --stdin");
       }
+      const payload = {
+        op: "run",
+        params: {
+          code,
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        },
+      };
+      printEnvelope({ success: await dispatchComputerPayload(payload, undefined, { machine: opts.machine }) });
+    });
 
-      const trimmedOp = typeof op === "string" ? op.trim() : "";
-      let payload: unknown;
-      if (trimmedOp) {
-        if (rawJson === undefined) {
-          payload = { op: trimmedOp };
-        } else {
-          if (!isPlainObject(parsed)) {
-            throw new CliError(`computer exec ${trimmedOp}: payload must be a JSON object of operation params`);
-          }
-          payload = { op: trimmedOp, params: parsed };
-        }
-      } else {
-        if (rawJson === undefined) {
-          throw new CliError("computer exec: provide <op>, --json <payload>, or --stdin");
-        }
-        if (!Array.isArray(parsed) && !(isPlainObject(parsed) && ("op" in parsed || "steps" in parsed))) {
-          throw new CliError('computer exec: payload must be a command object {"op":...}, {"steps":[...]}, or a JSON array of commands');
-        }
-        payload = parsed;
-      }
+  silentCommand(computer, "pull <remotePath> <localPath>", "download a file (up to 25 MiB, E2EE) from target machine to local disk")
+    .option("--machine <id>", 'target online machine ID ("self" or "cm_<id>")')
+    .option("--mkdirp", "create missing local parent directories")
+    .action(async function (this: Command, remotePath: string, localPath: string) {
+      const opts = this.opts() as { machine?: string; mkdirp?: boolean };
+      const payload = {
+        op: "pull",
+        params: {
+          path: remotePath,
+          saveTo: resolveCliLocalPath(localPath),
+          ...(opts.mkdirp ? { mkdirp: true } : {}),
+        },
+      };
+      printEnvelope({ success: await dispatchComputerPayload(payload, undefined, { machine: opts.machine }) });
+    });
 
+  silentCommand(computer, "push <localPath> <remotePath>", "upload a local file (up to 25 MiB, E2EE) to target machine")
+    .option("--machine <id>", 'target online machine ID ("self" or "cm_<id>")')
+    .option("--mkdirp", "create missing remote parent directories")
+    .action(async function (this: Command, localPath: string, remotePath: string) {
+      const opts = this.opts() as { machine?: string; mkdirp?: boolean };
+      const payload = {
+        op: "push",
+        params: {
+          path: remotePath,
+          fromPath: resolveCliLocalPath(localPath),
+          ...(opts.mkdirp ? { mkdirp: true } : {}),
+        },
+      };
       printEnvelope({ success: await dispatchComputerPayload(payload, undefined, { machine: opts.machine }) });
     });
 }

@@ -77,15 +77,38 @@ describe("accessibility tree parsing, filtering, and diffing", () => {
     expect(ratioDiff).toBe('~ \t1 StaticText "ALPHA-BETA-GAMMA-CHANGED"');
   });
 
-  it("falls back to full tree on additions, moves, parent changes, >50% diffs, or fullTree=true", () => {
+  it("emits shift-resilient diffs on prepended/appended/deleted rows and falls back on moves, parent changes, >60% diffs, or fullTree=true", () => {
     const baselines = new ComputerTreeBaselines();
     baselines.update("100:w1", SAMPLE_TREE);
 
-    // Addition
+    // Appending a single node produces a compact + diff instead of dumping full tree
     const withAddition = `${SAMPLE_TREE}\n\t\t7 Button "Added"`;
-    expect(baselines.update("100:w1", withAddition)).toBeUndefined();
+    expect(baselines.update("100:w1", withAddition)).toBe('+ \t\t7 Button "Added"');
 
-    // Move (order swap)
+    // Prepending 3 alerts to a 40-row list emits compact + lines and a single shift summary
+    const listBefore = [
+      '0 Window "Fixture"',
+      '\t1 Button "Prepend 3 Alerts"',
+      ...Array.from({ length: 40 }, (_, i) => `\t${i + 2} Button "Row ${String(i + 1).padStart(2, "0")}"`),
+    ].join("\n");
+    const listAfter = [
+      '0 Window "Fixture"',
+      '\t1 Button "Prepend 3 Alerts"',
+      '\t2 StaticText "ALERT #1"',
+      '\t3 StaticText "ALERT #2"',
+      '\t4 StaticText "ALERT #3"',
+      ...Array.from({ length: 40 }, (_, i) => `\t${i + 5} Button "Row ${String(i + 1).padStart(2, "0")}"`),
+    ].join("\n");
+    baselines.update("100:list", listBefore, { snapshotId: "s-list-1" });
+    const shiftDiff = baselines.update("100:list", listAfter, { snapshotId: "s-list-2" });
+    expect(shiftDiff).toBe([
+      '+ \t2 StaticText "ALERT #1"',
+      '+ \t3 StaticText "ALERT #2"',
+      '+ \t4 StaticText "ALERT #3"',
+      "= shift +3 (2..41 -> 5..44)",
+    ].join("\n"));
+
+    // Move (order swap) on small tree falls back to full tree
     baselines.update("100:w2", [
       '0 Window "A"',
       '\t1 Button "One"',
@@ -99,7 +122,7 @@ describe("accessibility tree parsing, filtering, and diffing", () => {
       ].join("\n")),
     ).toBeUndefined();
 
-    // Parent / depth change
+    // Parent / depth change falls back to full tree
     baselines.update("100:w3", [
       '0 Window "A"',
       '\t1 Group "G"',
@@ -113,7 +136,27 @@ describe("accessibility tree parsing, filtering, and diffing", () => {
       ].join("\n")),
     ).toBeUndefined();
 
-    // >50% diff size
+    // Cross-parent move at identical depth is not misclassified as an unchanged shifted node
+    const parentMoveBefore = [
+      '0 Window "App"',
+      '\t1 Toolbar "Top"',
+      '\t\t2 Button "Item"',
+      '\t3 Group "Body"',
+      ...Array.from({ length: 12 }, (_, i) => `\t\t${i + 4} StaticText "Line ${i}"`),
+    ].join("\n");
+    const parentMoveAfter = [
+      '0 Window "App"',
+      '\t1 Toolbar "Top"',
+      '\t2 Group "Body"',
+      '\t\t3 Button "Item"',
+      ...Array.from({ length: 12 }, (_, i) => `\t\t${i + 4} StaticText "Line ${i}"`),
+    ].join("\n");
+    baselines.update("100:pmove", parentMoveBefore, { snapshotId: "pm-1" });
+    const pmoveDiff = baselines.update("100:pmove", parentMoveAfter, { snapshotId: "pm-2" });
+    expect(pmoveDiff).toContain('+ \t\t3 Button "Item"');
+    expect(pmoveDiff).toContain("- 2");
+
+    // >60% diff size falls back to full tree
     baselines.update("100:w4", '0 Window "A"\n\t1 Button "X"');
     expect(baselines.update("100:w4", '0 Window "Changed"\n\t1 Button "ChangedToo"')).toBeUndefined();
 

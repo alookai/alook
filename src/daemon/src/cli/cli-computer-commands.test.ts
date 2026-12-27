@@ -51,44 +51,33 @@ async function runCli(argv: string[], stdin?: CliInputStream): Promise<{ stdout:
   return { stdout, json };
 }
 
-describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
-  it("renders help for `alook computer -h` and serves static `schema` without invoking any driver", async () => {
+describe("alook computer CLI commands (Code-Act schema + run + pull/push)", () => {
+  it("renders help for `alook computer -h` and serves `.d.ts` `schema` without invoking any driver", async () => {
     const createDriver = vi.fn();
     setComputerRuntimeForTesting({ env: {}, createDriver });
 
     const help = await runCli(["computer", "-h"]);
     expect(help.stdout).toContain("schema");
-    expect(help.stdout).toContain("exec");
-    expect(help.stdout).toContain("alook computer schema click");
-    expect(help.stdout).toContain("Standalone CLI exits after each call");
+    expect(help.stdout).toContain("run");
+    expect(help.stdout).toContain("pull");
+    expect(help.stdout).toContain("push");
+    expect(help.stdout).not.toContain("computer exec");
 
-    const fullSchema = await runCli(["computer", "schema"]);
-    expect(fullSchema.json?.success).toMatchObject({
-      version: 1,
-      batch: { maxSteps: 10, stopOnError: true },
-    });
-    expect(Array.isArray((fullSchema.json?.success as { operations?: unknown[] })?.operations)).toBe(true);
-
-    const singleSchema = await runCli(["computer", "schema", "click"]);
-    expect(singleSchema.json?.success).toMatchObject({
-      op: "click",
-      kind: "mutation",
+    const schemaJson = await runCli(["computer", "schema"]);
+    expect(schemaJson.json?.success).toMatchObject({
+      version: 2,
+      limits: { localMaxTimeoutMs: 90_000, remoteMaxTimeoutMs: 25_000 },
+      dts: expect.stringContaining("declare const c:"),
     });
 
-    const observeSchema = await runCli(["computer", "schema", "observe"]);
-    expect((observeSchema.json?.success as { params?: Record<string, unknown> })?.params?.restoreWindow).toBeUndefined();
-
-    const badSchema = await runCli(["computer", "schema", "bogusOp"]);
-    expect(badSchema.json).toMatchObject({
-      error: expect.stringContaining("bogusOp"),
-      code: "unsupported_operation",
-      hint: expect.any(String),
-    });
+    const schemaRaw = await runCli(["computer", "schema", "--raw"]);
+    expect(schemaRaw.stdout).toContain("declare const c:");
+    expect(schemaRaw.stdout).toContain("findAll(");
 
     expect(createDriver).not.toHaveBeenCalled();
   });
 
-  it("supports exec Form A (zero-arg op), Form B (op + params via --json/--stdin), and Form C (full payload / batch array / steps wrapper) with guaranteed dispose", async () => {
+  it("executes Code-Act scripts via --code and --stdin with guaranteed standalone dispose", async () => {
     const recorded: Array<{ op: string; params?: unknown }> = [];
     const disposeSpy = vi.fn(async () => undefined);
 
@@ -102,10 +91,6 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
             recorded.push(cmd);
             return inner.execute(cmd);
           },
-          executeBatch: async (cmds, opts) => {
-            recorded.push(...cmds);
-            return inner.executeBatch(cmds, opts);
-          },
           dispose: async () => {
             await disposeSpy();
             await inner.dispose();
@@ -114,102 +99,61 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       },
     });
 
-    // Form A: zero-arg shortcut
-    const status = await runCli(["computer", "exec", "status"]);
-    expect(status.json?.success).toMatchObject({ platform: "macos", available: true });
+    const status = await runCli(["computer", "run", "--code", "return await c.status();"]);
+    expect(status.json?.success).toMatchObject({
+      result: { platform: "macos", available: true },
+      stepsExecuted: 1,
+    });
     expect(recorded.at(-1)).toEqual({ op: "status" });
 
-    // Form B: op + --json params
-    const obs = await runCli([
-      "computer", "exec", "observe",
-      "--json", JSON.stringify({ app: "Notes", query: "Save", noScreenshot: true }),
-    ]);
-    expect(obs.json?.success).toMatchObject({ app: { name: "Notes" } });
-    expect(recorded.at(-1)).toEqual({
-      op: "observe",
-      params: { app: "Notes", query: "Save", noScreenshot: true },
+    const multi = await runCli(
+      ["computer", "run", "--stdin"],
+      fakeStdin(`
+        const obs = await c.observe({ app: "Notes", noScreenshot: true, fullTree: true });
+        const field = c.find(obs, { role: "TextField" });
+        const res = await c.setValue({ app: "Notes", elementToken: field.token, value: "top-secret", noScreenshot: true });
+        return { committed: res.committed, id: obs.id };
+      `),
+    );
+    expect(multi.json?.success).toMatchObject({
+      result: { committed: "committed" },
+      stepsExecuted: 2,
     });
 
-    // Form B: op + --stdin params (keeps secrets out of argv)
-    const setVal = await runCli(
-      ["computer", "exec", "setValue", "--stdin"],
-      fakeStdin(JSON.stringify({ app: "Notes", elementIndex: 1, value: "top-secret" })),
-    );
-    expect(setVal.json?.success).toMatchObject({ action: "setValue", committed: "committed" });
-    expect(recorded.at(-1)).toEqual({
-      op: "setValue",
-      params: { app: "Notes", elementIndex: 1, value: "top-secret" },
-    });
-
-    // Form C: single command object without [op] (also verifies standalone trims whitespace around op)
-    const singleObj = await runCli([
-      "computer", "exec",
-      "--json", JSON.stringify({ op: "  launchApp  ", params: { app: "Notes", activate: false } }),
+    const partialFail = await runCli([
+      "computer", "run", "--code",
+      `await c.observe({ app: "Notes", noScreenshot: true }); await c.key({ app: "Notes", key: "Cmd+Q" });`,
     ]);
-    expect(singleObj.json?.success).toMatchObject({ name: "Notes" });
-    expect(recorded.at(-1)).toEqual({ op: "launchApp", params: { app: "Notes", activate: false } });
-
-    // Form C: raw batch array via --stdin
-    const batchOk = await runCli(
-      ["computer", "exec", "--stdin"],
-      fakeStdin(JSON.stringify([
-        { op: "listApps" },
-        { op: "observe", params: { app: "Notes", noScreenshot: true } },
-      ])),
-    );
-    expect(batchOk.json?.success).toMatchObject({ ok: true, completed: 2, total: 2 });
-
-    // Form C: `{ steps: [...] }` batch wrapper with partial failure surfacing details.steps
-    const batchFail = await runCli([
-      "computer", "exec",
-      "--json", JSON.stringify({
-        steps: [
-          { op: "observe", params: { app: "Notes", noScreenshot: true } },
-          { op: "hotkey", params: { app: "Notes", key: "Cmd+Q" } },
-          { op: "click", params: { app: "Notes", elementIndex: 2 } },
-        ],
-      }),
-    ]);
-    expect(batchFail.json).toMatchObject({
+    expect(partialFail.json).toMatchObject({
       code: "system_shortcut_blocked",
       details: {
-        stoppedAt: 1,
-        completed: 1,
-        total: 3,
-        steps: [
-          { index: 0, op: "observe", ok: true },
-          { index: 1, op: "hotkey", ok: false, error: { code: "system_shortcut_blocked" } },
+        stepsExecuted: 2,
+        trace: [
+          { step: 1, op: "observe", ok: true },
+          { step: 2, op: "hotkey", ok: false, errorCode: "system_shortcut_blocked" },
         ],
+        latestSnapshot: { treeText: expect.any(String) },
       },
     });
 
-    expect(disposeSpy).toHaveBeenCalledTimes(6);
+    expect(disposeSpy).toHaveBeenCalledTimes(3);
   });
 
-  it("rejects mutually exclusive flags, invalid JSON, non-object op params, missing payload, and unknown ops cleanly", async () => {
+  it("rejects mutually exclusive flags, missing code, and invalid --timeout cleanly", async () => {
     const createDriver = vi.fn();
     setComputerRuntimeForTesting({ env: {}, createDriver });
 
     const both = await runCli(
-      ["computer", "exec", "observe", "--json", "{}", "--stdin"],
-      fakeStdin("{}"),
+      ["computer", "run", "--code", "return 1;", "--stdin"],
+      fakeStdin("return 1;"),
     );
     expect(both.json?.error).toContain("mutually exclusive");
 
-    const missing = await runCli(["computer", "exec"]);
-    expect(missing.json?.error).toContain("provide <op>");
+    const missing = await runCli(["computer", "run"]);
+    expect(missing.json?.error).toContain("provide --code <js> or --stdin");
 
-    const badJson = await runCli(["computer", "exec", "observe", "--json", "{not-json"]);
-    expect(badJson.json?.error).toContain("valid JSON");
-
-    const nonObjParams = await runCli(["computer", "exec", "observe", "--json", "[1,2]"]);
-    expect(nonObjParams.json?.error).toContain("JSON object");
-
-    const badRoot = await runCli(["computer", "exec", "--json", '{"foo":1}']);
-    expect(badRoot.json?.error).toContain("command object");
-
-    const unknownOp = await runCli(["computer", "exec", "notRealOp"]);
-    expect(unknownOp.json).toMatchObject({ code: "unsupported_operation" });
+    const badTimeout = await runCli(["computer", "run", "--timeout", "10", "--code", "return 1;"]);
+    expect(badTimeout.json?.error).toContain("--timeout");
 
     expect(createDriver).not.toHaveBeenCalled();
   });
@@ -230,12 +174,12 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       },
     });
 
-    const res = await runCli(["computer", "exec", "click", "--json", '{"app":"Notes","elementToken":"s1:2"}']);
-    expect(res.json).toEqual({
+    const res = await runCli(["computer", "run", "--code", 'return await c.click({ app: "Notes", elementToken: "s1:2" });']);
+    expect(res.json).toMatchObject({
       error: "Stale snapshot.",
       code: "element_not_found",
       hint: "Re-observe.",
-      details: { latestSnapshotId: "snap-7" },
+      details: { latestSnapshotId: "snap-7", stepsExecuted: 1 },
     });
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });
@@ -251,7 +195,7 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       env: { ALOOK_PROXY_CONFIG: join(dir, "missing-config.json") },
       createDriver: fallbackSpy,
     });
-    const badCfg = await runCli(["computer", "exec", "status"]);
+    const badCfg = await runCli(["computer", "run", "--code", "return await c.status();"]);
     expect(badCfg.json?.error).toContain("refusing standalone fallback");
     expect(fallbackSpy).not.toHaveBeenCalled();
 
@@ -259,12 +203,12 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       env: { ALOOK_PROXY_URL: "http://127.0.0.1:1", ALOOK_PROXY_TOKEN_FILE: emptyToken },
       createDriver: fallbackSpy,
     });
-    const emptyVoucher = await runCli(["computer", "exec", "status"]);
+    const emptyVoucher = await runCli(["computer", "run", "--code", "return await c.status();"]);
     expect(emptyVoucher.json?.error).toContain("empty_voucher");
     expect(fallbackSpy).not.toHaveBeenCalled();
   });
 
-  it("routes single and batch exec payloads through running daemon proxy, preserving warm baselines and error envelopes", async () => {
+  it("routes Code-Act run payloads through running daemon proxy, preserving warm baselines, traces, and error envelopes", async () => {
     const upstream = http.createServer((_req, res) => {
       res.writeHead(200);
       res.end("{}");
@@ -293,45 +237,38 @@ describe("alook computer CLI commands (GraphQL-style schema + exec)", () => {
       createDriver: fallbackSpy,
     });
 
-    const obs1 = await runCli(["computer", "exec", "observe", "--json", '{"app":"Notes"}']);
-    const snap1 = obs1.json?.success as { id: string };
+    const obs1 = await runCli(["computer", "run", "--code", 'return await c.observe({ app: "Notes" });']);
+    const snap1 = (obs1.json?.success as { result?: { id: string } })?.result;
     expect(snap1?.id).toBeTruthy();
 
     const click = await runCli([
-      "computer", "exec", "click", "--json",
-      JSON.stringify({ app: "Notes", elementToken: formatElementToken(snap1.id, 2), snapshotId: snap1.id }),
+      "computer", "run", "--code",
+      `return await c.click({ app: "Notes", elementToken: ${JSON.stringify(formatElementToken(snap1!.id, 2))}, snapshotId: ${JSON.stringify(snap1!.id)} });`,
     ]);
-    expect(click.json?.success).toMatchObject({ action: "click", effect: "confirmed" });
+    expect(click.json?.success).toMatchObject({ result: { action: "click", effect: "confirmed" } });
 
-    // Stale token error propagates exact error message, window_stale code, hint, and details through proxy envelope!
     const stale = await runCli([
-      "computer", "exec", "click", "--json",
-      JSON.stringify({ app: "Notes", elementToken: "999:2" }),
+      "computer", "run", "--code",
+      'return await c.click({ app: "Notes", elementToken: "999:2" });',
     ]);
     expect(stale.json).toMatchObject({
       error: expect.stringContaining('Snapshot "999" is stale'),
       code: "window_stale",
       hint: expect.any(String),
-      details: { latestSnapshotId: expect.any(String) },
+      details: { latestSnapshotId: expect.any(String), latestSnapshot: { treeText: expect.any(String) } },
     });
 
-    // Batch through proxy stops on first error and preserves details.steps
-    const batchPartial = await runCli([
-      "computer", "exec", "--json",
-      JSON.stringify([
-        { op: "listApps" },
-        { op: "hotkey", params: { app: "Notes", key: "Cmd+Q" } },
-      ]),
+    const partialBlocked = await runCli([
+      "computer", "run", "--code",
+      'await c.listApps(); await c.key({ app: "Notes", key: "Cmd+Q" });',
     ]);
-    expect(batchPartial.json).toMatchObject({
+    expect(partialBlocked.json).toMatchObject({
       code: "system_shortcut_blocked",
       details: {
-        stoppedAt: 1,
-        completed: 1,
-        total: 2,
-        steps: [
-          { index: 0, op: "listApps", ok: true },
-          { index: 1, op: "hotkey", ok: false, error: { code: "system_shortcut_blocked" } },
+        stepsExecuted: 2,
+        trace: [
+          { step: 1, op: "listApps", ok: true },
+          { step: 2, op: "hotkey", ok: false, errorCode: "system_shortcut_blocked" },
         ],
       },
     });
@@ -644,26 +581,31 @@ setTimeout(() => {
       }) as typeof fetch,
     });
 
-    await runCli(["computer", "exec", "readFile", "--machine", "cm_B", "--json", '{"path":"~/remote.png","saveTo":"./local.png"}']);
-    await runCli(["computer", "exec", "writeFile", "--machine", "cm_B", "--json", '{"path":"~/dest.zip","fromPath":"sub/src.zip"}']);
-    await runCli(["computer", "exec", "readFile", "--machine", "cm_B", "--json", '{"path":"~/remote.png","saveTo":"~/keep-tilde.png"}']);
-    await runCli(["computer", "exec", "captureDisplay", "--machine", "cm_B", "--json", '{"format":"png","saveTo":"./screen.png"}']);
+    await runCli(["computer", "pull", "~/remote.png", "./local.png", "--machine", "cm_B"]);
+    await runCli(["computer", "push", "sub/src.zip", "~/dest.zip", "--machine", "cm_B"]);
+    await runCli(["computer", "pull", "~/remote.png", "~/keep-tilde.png", "--machine", "cm_B"]);
 
     expect(seenBodies[0]).toEqual({
-      op: "readFile",
+      op: "pull",
       params: { path: "~/remote.png", saveTo: join(process.cwd(), "local.png") },
     });
     expect(seenBodies[1]).toEqual({
-      op: "writeFile",
+      op: "push",
       params: { path: "~/dest.zip", fromPath: join(process.cwd(), "sub/src.zip") },
     });
     expect(seenBodies[2]).toEqual({
-      op: "readFile",
+      op: "pull",
       params: { path: "~/remote.png", saveTo: "~/keep-tilde.png" },
     });
-    expect(seenBodies[3]).toEqual({
-      op: "captureDisplay",
-      params: { format: "png", saveTo: join(process.cwd(), "screen.png") },
-    });
+
+    // Remote `run` uses 35s timeout while remote `pull`/`push` retain the 105s binary transfer timeout
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await runCli(["computer", "run", "--machine", "cm_B", "--code", "return 1;"]);
+      await runCli(["computer", "pull", "~/remote.bin", "./local.bin", "--machine", "cm_B"]);
+      expect(timeoutSpy.mock.calls.map((c) => c[0])).toEqual([35_000, 105_000]);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });

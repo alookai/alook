@@ -8,6 +8,15 @@ const DISABLED_TOKEN_RE = /\[disabled\]|\bdisabled=true\b/i;
 const VOLATILE_COORD_RE =
   /(?:\s+@\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s+\d+(?:\.\d+)?x\d+(?:\.\d+)?\s*\)|\s+\[\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*\])+\s*$/;
 
+export interface CaptureGeometry {
+  readonly originX: number;
+  readonly originY: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface ParsedTreeLine {
   readonly lineIndex: number;
   readonly depth: number;
@@ -110,6 +119,130 @@ function indexTree(lines: readonly ParsedTreeLine[]) {
   return byIndex;
 }
 
+function lineSignature(line: ParsedTreeLine, lines: readonly ParsedTreeLine[]): string {
+  const withoutVolatile = line.raw.replace(VOLATILE_COORD_RE, "");
+  const body = withoutVolatile.slice(line.depth);
+  const match = TREE_LINE_RE.exec(body);
+  const parentRole = line.parentLineIndex !== null ? lines[line.parentLineIndex]!.role : "";
+  return match
+    ? `${line.depth}\0${parentRole}\0${match[2]!}${match[3]!}`
+    : `${line.depth}\0${parentRole}\0${body}`;
+}
+
+function computeLcsMatches(prevSigs: readonly string[], nextSigs: readonly string[]): Array<[number, number]> {
+  const positionsBySig = new Map<string, number[]>();
+  for (let j = nextSigs.length - 1; j >= 0; j -= 1) {
+    const sig = nextSigs[j]!;
+    let list = positionsBySig.get(sig);
+    if (!list) {
+      list = [];
+      positionsBySig.set(sig, list);
+    }
+    list.push(j);
+  }
+  // Hunt-Szymanski / Patience-style LIS over descending next positions
+  const tails: number[] = [];
+  const tailNode: number[] = [];
+  const nodePrevIdx: number[] = [];
+  const nodeNextIdx: number[] = [];
+  const nodeBack: number[] = [];
+
+  for (let i = 0; i < prevSigs.length; i += 1) {
+    const positions = positionsBySig.get(prevSigs[i]!);
+    if (!positions || positions.length > 64) continue;
+    for (const j of positions) {
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (tails[mid]! < j) lo = mid + 1;
+        else hi = mid;
+      }
+      const id = nodePrevIdx.length;
+      nodePrevIdx.push(i);
+      nodeNextIdx.push(j);
+      nodeBack.push(lo > 0 ? tailNode[lo - 1]! : -1);
+      tails[lo] = j;
+      tailNode[lo] = id;
+    }
+  }
+
+  const out: Array<[number, number]> = [];
+  let cur = tailNode.length > 0 ? tailNode[tailNode.length - 1]! : -1;
+  while (cur !== -1) {
+    out.push([nodePrevIdx[cur]!, nodeNextIdx[cur]!]);
+    cur = nodeBack[cur]!;
+  }
+  out.reverse();
+  return out;
+}
+
+function computeShiftResilientDiff(
+  prevLines: readonly ParsedTreeLine[],
+  nextLines: readonly ParsedTreeLine[],
+  nextTreeLength: number,
+): string | undefined {
+  if (prevLines.length < 4 || nextLines.length < 4) return undefined;
+  const prevSigs = prevLines.map((line) => lineSignature(line, prevLines));
+  const nextSigs = nextLines.map((line) => lineSignature(line, nextLines));
+  const matches = computeLcsMatches(prevSigs, nextSigs);
+  if (matches.length < Math.ceil(nextLines.length * 0.5)) return undefined;
+
+  const matchedPrev = new Set<number>();
+  const matchedNext = new Set<number>();
+  for (const [pi, ni] of matches) {
+    matchedPrev.add(pi);
+    matchedNext.add(ni);
+  }
+
+  const added: string[] = [];
+  for (let j = 0; j < nextLines.length; j += 1) {
+    if (!matchedNext.has(j)) added.push(`+ ${nextLines[j]!.raw}`);
+  }
+  const removedIndices: number[] = [];
+  for (let i = 0; i < prevLines.length; i += 1) {
+    if (!matchedPrev.has(i) && prevLines[i]!.index !== null) removedIndices.push(prevLines[i]!.index!);
+  }
+
+  const shiftLines: string[] = [];
+  for (let m = 0; m < matches.length; ) {
+    const [pi, ni] = matches[m]!;
+    const pIdx = prevLines[pi]!.index;
+    const nIdx = nextLines[ni]!.index;
+    if (pIdx === null || nIdx === null || pIdx === nIdx) {
+      m += 1;
+      continue;
+    }
+    const delta = nIdx - pIdx;
+    let endP = pIdx;
+    let endN = nIdx;
+    m += 1;
+    while (m < matches.length) {
+      const [pi2, ni2] = matches[m]!;
+      const pIdx2 = prevLines[pi2]!.index;
+      const nIdx2 = nextLines[ni2]!.index;
+      if (pIdx2 === endP + 1 && nIdx2 === endN + 1 && nIdx2 - pIdx2 === delta) {
+        endP = pIdx2;
+        endN = nIdx2;
+        m += 1;
+      } else {
+        break;
+      }
+    }
+    const sign = delta > 0 ? `+${delta}` : String(delta);
+    shiftLines.push(
+      pIdx === endP
+        ? `= shift ${sign} (${pIdx} -> ${nIdx})`
+        : `= shift ${sign} (${pIdx}..${endP} -> ${nIdx}..${endN})`,
+    );
+  }
+
+  const diffLines = [...added, ...formatRemovedRanges(removedIndices), ...shiftLines];
+  if (diffLines.length === 0) return NO_TREE_CHANGE_MESSAGE;
+  const diffText = diffLines.join("\n");
+  return diffText.length > nextTreeLength * MAX_DIFF_TO_FULL_RATIO ? undefined : diffText;
+}
+
 function computeTreeDiff(previousTree: string, nextTree: string): string | undefined {
   if (previousTree === nextTree) return NO_TREE_CHANGE_MESSAGE;
   const prevLines = parseTreeLines(previousTree);
@@ -119,17 +252,28 @@ function computeTreeDiff(previousTree: string, nextTree: string): string | undef
   if (!prevByIndex || !nextByIndex) return undefined;
 
   let lastPrevOrder = -1;
+  let sameIndexOk = true;
   const changedLines: string[] = [];
   for (const nextLine of nextLines) {
     const prevNode = prevByIndex.get(nextLine.index!);
-    if (!prevNode || prevNode.order <= lastPrevOrder) return undefined;
+    if (!prevNode || prevNode.order <= lastPrevOrder) {
+      sameIndexOk = false;
+      break;
+    }
     lastPrevOrder = prevNode.order;
 
     const nextNode = nextByIndex.get(nextLine.index!)!;
-    if (prevNode.parentIndex !== nextNode.parentIndex || prevNode.line.depth !== nextLine.depth) return undefined;
+    if (prevNode.parentIndex !== nextNode.parentIndex || prevNode.line.depth !== nextLine.depth) {
+      sameIndexOk = false;
+      break;
+    }
     if (prevNode.line.raw.replace(VOLATILE_COORD_RE, "") !== nextLine.raw.replace(VOLATILE_COORD_RE, "")) {
       changedLines.push(`~ ${nextLine.raw}`);
     }
+  }
+
+  if (!sameIndexOk) {
+    return computeShiftResilientDiff(prevLines, nextLines, nextTree.length);
   }
 
   const removed = prevLines.map((line) => line.index!).filter((idx) => !nextByIndex.has(idx));
@@ -145,6 +289,7 @@ interface BaselineEntry {
   updatedAt: number;
   snapshotId?: string;
   captureId?: string;
+  captureGeometry?: CaptureGeometry;
 }
 
 export class ComputerTreeBaselines {
@@ -166,10 +311,15 @@ export class ComputerTreeBaselines {
     return this.entries.get(windowKey)?.captureId;
   }
 
+  getLatestCaptureGeometry(windowKey: string): CaptureGeometry | undefined {
+    this.pruneExpired();
+    return this.entries.get(windowKey)?.captureGeometry;
+  }
+
   update(
     windowKey: string,
     fullTreeText: string,
-    options: { fullTree?: boolean; snapshotId?: string; captureId?: string } = {},
+    options: { fullTree?: boolean; snapshotId?: string; captureId?: string; captureGeometry?: CaptureGeometry } = {},
   ): string | undefined {
     const nowMs = (this.options.now ?? Date.now)();
     const ttlMs = this.options.ttlMs ?? DEFAULT_BASELINE_TTL_MS;
@@ -181,11 +331,15 @@ export class ComputerTreeBaselines {
     this.entries.delete(windowKey);
     const isFreshExisting = Boolean(existing && nowMs - existing.updatedAt <= ttlMs);
     const preservedCaptureId = options.captureId ?? (isFreshExisting ? existing?.captureId : undefined);
+    const preservedGeometry = options.captureId !== undefined
+      ? options.captureGeometry
+      : (isFreshExisting ? existing?.captureGeometry : undefined);
     this.entries.set(windowKey, {
       treeText: fullTreeText,
       updatedAt: nowMs,
       ...(options.snapshotId !== undefined ? { snapshotId: options.snapshotId } : {}),
       ...(preservedCaptureId !== undefined ? { captureId: preservedCaptureId } : {}),
+      ...(preservedGeometry !== undefined ? { captureGeometry: preservedGeometry } : {}),
     });
     while (this.entries.size > maxWindows) {
       const oldestKey = this.entries.keys().next().value;

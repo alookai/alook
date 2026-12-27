@@ -26,6 +26,7 @@ export type RemoteComputerTunnelRequest =
   | {
       kind: "computer";
       payload: unknown;
+      allowMutations?: boolean;
       screenshotTransfer?: RemoteBlobUploadSpec;
     }
   | {
@@ -35,6 +36,7 @@ export type RemoteComputerTunnelRequest =
     }
   | {
       kind: "file_push";
+      allowMutations?: boolean;
       path: string;
       sourceFilename?: string;
       mkdirp?: boolean;

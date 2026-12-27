@@ -8,8 +8,6 @@ import {
 export type ComputerOp = ComputerCommandOp;
 export type ComputerOpKind = "read" | "mutation";
 
-export const COMPUTER_BATCH_MAX_STEPS = 10;
-
 export interface ComputerOperationSchema {
   op: ComputerOp;
   kind: ComputerOpKind;
@@ -20,8 +18,7 @@ export interface ComputerOperationSchema {
 }
 
 export interface ComputerSchemaDocument {
-  version: 1;
-  batch: { maxSteps: number; stopOnError: true };
+  version: 2;
   notes: readonly string[];
   operations: readonly ComputerOperationSchema[];
 }
@@ -37,6 +34,7 @@ const ACTION_COMMON_PARAMS: Readonly<Record<string, string>> = {
   restoreWindow: "boolean? — focus/restore window for synthetic foreground input",
   fullTree: "boolean? — return full tree instead of diff",
   noScreenshot: "boolean? — skip post-action screenshot",
+  settleMs: "number 0..1000? — max dynamic UI settle wait before post-action snapshot",
 };
 
 const ELEMENT_TARGET_PARAMS: Readonly<Record<string, string>> = {
@@ -49,6 +47,7 @@ const COORD_TARGET_PARAMS: Readonly<Record<string, string>> = {
   x: "number?",
   y: "number?",
   captureId: "string?",
+  coordSpace: '"screenshot" | "screen"? — coordinate space when captureId is set (default "screenshot")',
 };
 
 const ACTION_RESULT_RETURN =
@@ -141,6 +140,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
       ...COORD_TARGET_PARAMS,
       button: '"left" | "right" | "middle"?',
       clicks: "int >= 1?",
+      axAction: '"press" | "showMenu" | "confirm" | "increment" | "decrement" | "pick" | "cancel" | "scrollToVisible"? — official macOS AX action',
     },
     example: { app: "Notes", elementToken: "mac-1:4" },
   },
@@ -211,6 +211,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
       x: "number? — horizontal coordinate (requires captureId)",
       y: "number? — vertical coordinate (requires captureId)",
       captureId: "string? — required when using x/y coordinates",
+      coordSpace: COORD_TARGET_PARAMS.coordSpace!,
       waitMs: "number 0..3000? (default 100) — settle delay before snapshot",
       textOnly: "boolean? — alias for noScreenshot (skip post-action screenshot)",
     },
@@ -234,6 +235,7 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
       toY: "number? — end Y coordinate (requires captureId)",
       snapshotId: "string? — shared snapshotId for element indices",
       captureId: "string? — required when using fromX/fromY or toX/toY",
+      coordSpace: COORD_TARGET_PARAMS.coordSpace!,
       button: '"left" | "right"? (default "left")',
       steps: "int 2..30? (default 10)",
       durationMs: "number 50..3000? (default 250)",
@@ -280,16 +282,14 @@ const OPERATION_SCHEMA_TABLE: Readonly<Record<ComputerOp, Omit<ComputerOperation
   captureDisplay: {
     kind: "read",
     summary: "Capture a full-screen screenshot of a display (desktop-level read snapshot; refuses if a blocked password manager or OS security prompt is visible).",
-    returns: "{ ok: true, displays: Array<{ index, id, width, height, scale, isPrimary }>, displayIndex, screenshot: { captureId?, path, format, width?, height?, scale?, bytes?, sha256? } }",
+    returns: "{ ok: true, displays: Array<{ index, id, x?, y?, width, height, scale, isPrimary }>, displayIndex, screenshot: { captureId?, path, format, width?, height?, scale?, bytes?, sha256? } }",
     params: {
       displayIndex: "int >= 0? (default 0, primary display)",
       format: '"png" | "jpeg"? (default "png")',
       maxEdge: "int >= 1? (default 1280)",
       scale: "number > 0?",
-      saveTo: "string? — local destination file or directory path for the screenshot (instead of temp cache)",
-      mkdirp: "boolean? (default false) — create parent directories when saveTo is set",
     },
-    example: { displayIndex: 0, format: "png", maxEdge: 1280, saveTo: "./screen.png" },
+    example: { displayIndex: 0, format: "png", maxEdge: 1280 },
   },
 };
 
@@ -312,11 +312,10 @@ export function describeComputerSchema(op?: string): ComputerSchemaDocument | Co
 export function describeComputerSchema(op?: string): ComputerSchemaDocument | ComputerOperationSchema {
   if (op === undefined) {
     return {
-      version: 1,
-      batch: { maxSteps: COMPUTER_BATCH_MAX_STEPS, stopOnError: true },
+      version: 2,
       notes: [
-        "Standalone CLI exits after each call (use a JSON batch array for multi-step flows); daemon-hosted proxy keeps helpers and snapshot/treeDiff caches warm for 2 minutes across calls.",
-        "In a multi-step batch, bare elementIndex targets are only safe when earlier steps do not shift UI layout.",
+        "Coordinates with `captureId` are mapped from screenshot image pixels to OS screen space automatically (pass `coordSpace: \"screen\"` for raw OS screen coordinates).",
+        "Element actions attempt official background `AXScrollToVisible` / semantic AX actions before falling back to foreground input.",
       ],
       operations: COMPUTER_OPERATION_SCHEMAS,
     };

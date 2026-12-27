@@ -399,7 +399,9 @@ func captureDisplay(_ params: [String: Any], state: HelperState) throws -> [Stri
   }
   let displayInfos: [[String: Any]] = sorted.enumerated().map { idx, d in
     [
-      "index": idx, "id": String(d.displayID), "width": d.width, "height": d.height,
+      "index": idx, "id": String(d.displayID),
+      "x": Int(d.frame.origin.x.rounded()), "y": Int(d.frame.origin.y.rounded()),
+      "width": d.width, "height": d.height,
       "scale": screenScales[d.displayID] ?? 1.0, "isPrimary": d.displayID == mainId,
     ]
   }

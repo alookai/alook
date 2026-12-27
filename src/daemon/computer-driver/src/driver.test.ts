@@ -11,7 +11,6 @@ import {
 import { createComputerDriver } from "./driver.js";
 import { resolveNativeAssetPath } from "./host-process.js";
 import {
-  COMPUTER_BATCH_MAX_STEPS,
   COMPUTER_OPERATION_SCHEMAS,
   describeComputerSchema,
   isComputerMutationOp,
@@ -364,10 +363,9 @@ describe("ComputerDriver conformance", () => {
 
   it("describes static operation schemas and classifies read vs mutation ops exhaustively", () => {
     const doc = describeComputerSchema();
-    expect(doc.version).toBe(1);
-    expect(doc.batch).toEqual({ maxSteps: COMPUTER_BATCH_MAX_STEPS, stopOnError: true });
-    expect(doc.notes.some((n) => n.includes("Standalone CLI") && n.includes("daemon"))).toBe(true);
-    expect(doc.notes.some((n) => n.includes("elementIndex"))).toBe(true);
+    expect(doc.version).toBe(2);
+    expect(doc.notes.some((n) => n.includes("captureId"))).toBe(true);
+    expect(doc.notes.some((n) => n.includes("AXScrollToVisible"))).toBe(true);
     expect(doc.operations).toEqual(COMPUTER_OPERATION_SCHEMAS);
     expect(doc.operations.map((entry) => entry.op)).toEqual([...COMPUTER_COMMAND_OPS]);
 
@@ -415,52 +413,77 @@ describe("ComputerDriver conformance", () => {
     expect(isComputerMutationOp("nonexistent")).toBe(false);
   });
 
-  it("executes multi-step batches sequentially, stops on first error, and validates batch shape up front", async () => {
-    const provider = createFakeComputerProvider();
+  it("maps scaled window & display screenshot coordinates via captureId affine inverse transform and validates axAction/settleMs", async () => {
+    const provider = createFakeComputerProvider({
+      snapshots: {
+        fixture: {
+          id: "snap-geo-1",
+          app: { id: "app-fix", name: "Fixture", pid: 7777, active: true },
+          window: {
+            id: "win-fix",
+            index: 0,
+            title: "Fixture",
+            appPid: 7777,
+            bounds: { x: 140, y: 80, width: 1440, height: 860 },
+            focused: true,
+          },
+          treeText: '0 Window "Fixture"\n\t1 Button "Target"',
+          elementCount: 2,
+          screenshot: { captureId: "cap-scaled-1", path: "/tmp/fix.png", format: "png", width: 1280, height: 764, scale: 0.889 },
+        },
+      },
+    });
     const driver = createComputerDriverWithProvider(provider);
 
-    // Full multi-step success
-    const okBatch = await driver.executeBatch([
-      { op: "status" },
-      { op: "listApps" },
-      { op: "observe", params: { app: "Notes", noScreenshot: true } },
-    ]);
-    expect(okBatch).toMatchObject({ ok: true, completed: 3, total: 3 });
-    expect(okBatch.steps).toHaveLength(3);
-    expect(okBatch.steps.every((s) => s.ok)).toBe(true);
+    const obs = await driver.observe({ app: "Fixture" });
+    expect(obs.screenshot?.captureId).toBe("cap-scaled-1");
 
-    // Stop-on-first-error preserves prior completed steps and never runs subsequent steps
-    const callsBeforePartial = provider.calls.length;
-    const partial = await driver.executeBatch([
-      { op: "observe", params: { app: "Notes", noScreenshot: true } },
-      { op: "hotkey", params: { app: "Notes", key: "Cmd+Q" } },
-      { op: "click", params: { app: "Notes", elementIndex: 2 } },
-    ]);
-    expect(partial.ok).toBe(false);
-    if (!partial.ok) {
-      expect(partial.completed).toBe(1);
-      expect(partial.total).toBe(3);
-      expect(partial.stoppedAt).toBe(1);
-      expect(partial.error.code).toBe("system_shortcut_blocked");
-      expect(partial.steps).toHaveLength(2);
-      expect(partial.steps[0]).toMatchObject({ index: 0, op: "observe", ok: true });
-      expect(partial.steps[1]).toMatchObject({ index: 1, op: "hotkey", ok: false, error: { code: "system_shortcut_blocked" } });
-    }
-    expect(provider.calls.slice(callsBeforePartial).map((c) => c.method)).toEqual(["getAppState"]);
+    // Image pixel (960, 542) on 1280x764 -> window local (1080, 610) -> screen (1220, 690)
+    await driver.click({ app: "Fixture", x: 960, y: 542, captureId: "cap-scaled-1", restoreWindow: true });
+    expect(provider.calls.at(-1)).toMatchObject({
+      method: "action:click",
+      params: { x: 1220, y: 690, captureId: "cap-scaled-1" },
+    });
 
-    // Up-front validation rejects empty array, > maxSteps, and unknown op in later step BEFORE running step 0!
-    const callsBeforeInvalid = provider.calls.length;
-    await expect(driver.executeBatch([])).rejects.toMatchObject({ code: "invalid_argument" });
+    // coordSpace: "screen" bypasses affine transform
+    await driver.hover({ app: "Fixture", x: 300, y: 250, captureId: "cap-scaled-1", coordSpace: "screen" });
+    expect(provider.calls.at(-1)).toMatchObject({
+      method: "action:hover",
+      params: { x: 300, y: 250 },
+    });
+
+    // drag maps both start & end screenshot coordinates
+    await driver.drag({
+      app: "Fixture",
+      fromX: 640,
+      fromY: 382,
+      toX: 960,
+      toY: 542,
+      captureId: "cap-scaled-1",
+    });
+    expect(provider.calls.at(-1)).toMatchObject({
+      method: "action:drag",
+      params: { fromX: 860, fromY: 510, toX: 1220, toY: 690 },
+    });
+
+    // captureDisplay captureId is accepted and mapped against display dimensions
+    const disp = await driver.captureDisplay({ maxEdge: 1280 });
+    expect(disp.screenshot.captureId).toBeTruthy();
+    await driver.click({ app: "Fixture", x: 640, y: 400, captureId: disp.screenshot.captureId });
+    expect(provider.calls.at(-1)).toMatchObject({ method: "action:click" });
+
+    // Official secondary AX actions and settleMs validation
+    await driver.click({ app: "Fixture", elementIndex: 1, axAction: "showMenu", settleMs: 120 });
+    expect(provider.calls.at(-1)).toMatchObject({
+      method: "action:click",
+      params: { elementIndex: 1, axAction: "showMenu", settleMs: 120 },
+    });
     await expect(
-      driver.executeBatch(Array.from({ length: COMPUTER_BATCH_MAX_STEPS + 1 }, () => ({ op: "status" }))),
+      driver.click({ app: "Fixture", x: 10, y: 10, axAction: "showMenu" }),
     ).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(
-      driver.executeBatch([
-        { op: "observe", params: { app: "Notes" } },
-        { op: "notARealOp" },
-      ]),
-    ).rejects.toMatchObject({ code: "unsupported_operation" });
-    expect(provider.calls).toHaveLength(callsBeforeInvalid);
+      driver.click({ app: "Fixture", elementIndex: 1, settleMs: 5000 }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("validates and dispatches hover, drag, readClipboard, writeClipboard, windowAction, captureDisplay, and observe(annotate)", async () => {
@@ -627,17 +650,17 @@ describe("ComputerDriver conformance", () => {
     await expect(driver.execute({ op: "listWindows" })).rejects.toMatchObject({
       code: "invalid_argument",
       message: expect.stringContaining("(required: app)"),
-      hint: expect.stringContaining("alook computer schema listWindows"),
+      hint: expect.stringContaining("alook computer schema"),
     });
     await expect(driver.execute({ op: "writeClipboard" })).rejects.toMatchObject({
       code: "invalid_argument",
       message: expect.stringContaining("(required: text)"),
-      hint: expect.stringContaining("alook computer schema writeClipboard"),
+      hint: expect.stringContaining("alook computer schema"),
     });
     await expect(driver.execute({ op: "pressKey" })).rejects.toMatchObject({
       code: "invalid_argument",
       message: expect.stringContaining("(required: app, key)"),
-      hint: expect.stringContaining("alook computer schema pressKey"),
+      hint: expect.stringContaining("alook computer schema"),
     });
     await expect(driver.execute({ op: "listWindows", params: { app: "" } })).rejects.toMatchObject({
       code: "invalid_argument",
@@ -645,7 +668,27 @@ describe("ComputerDriver conformance", () => {
     });
     await expect(driver.execute({ op: "captureDisplay", params: { displayIndex: -1 } })).rejects.toMatchObject({
       code: "invalid_argument",
-      hint: expect.stringContaining("alook computer schema captureDisplay"),
+      hint: expect.stringContaining("alook computer schema"),
     });
+  });
+
+  it("rejects macOS-only axAction on Windows/Linux with unsupported_capability and aborts wait() cleanly via AbortSignal", async () => {
+    for (const platform of ["windows", "linux"] as const) {
+      const driver = createComputerDriverWithProvider(createFakeComputerProvider({ platform }));
+      await expect(
+        driver.click({ app: "Notes", elementIndex: 1, axAction: "showMenu" }),
+      ).rejects.toMatchObject({ code: "unsupported_capability" });
+    }
+
+    const macDriver = createComputerDriverWithProvider(createFakeComputerProvider({ platform: "macos" }));
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    const t0 = Date.now();
+    await expect(
+      macDriver.wait({ app: "Notes", text: "NEVER_APPEARS", timeoutMs: 30_000, pollIntervalMs: 5_000, signal: ac.signal }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    // Queue is immediately unblocked after wait abort
+    await expect(macDriver.listApps()).resolves.toBeInstanceOf(Array);
   });
 });

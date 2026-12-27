@@ -109,9 +109,7 @@ private let interactiveAxActions: Set<String> = [
 ]
 
 private func hasInteractiveAction(_ el: AXUIElement) -> Bool {
-  var names: CFArray?
-  guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String] else { return false }
-  return list.contains { interactiveAxActions.contains($0) }
+  !supportedAxActions(el).isDisjoint(with: interactiveAxActions)
 }
 
 private func axCopyBatch(_ el: AXUIElement) -> [AnyObject?] {
@@ -383,6 +381,10 @@ final class HelperState {
 func observeWindow(
   app: NSRunningApplication, win: ResolvedWindow, params: [String: Any], subtreeIndex: Int?, state: HelperState, failOnShotPolicy: Bool = true
 ) throws -> [String: Any] {
+  if isScreenLocked() {
+    throw HelperError("window_not_focused", "macOS screen is currently locked; windows cannot be inspected or controlled while locked.",
+                      hint: "Unlock the macOS display and retry.")
+  }
   let windowKey = "\(app.processIdentifier):\(win.id)"
   var rootEl = win.axWindow
   if let subIdx = subtreeIndex {
@@ -600,12 +602,78 @@ private func postKeyCombo(_ combo: String) throws {
   down.post(tap: .cghidEventTap); up.post(tap: .cghidEventTap)
 }
 
+private let axActionNameMap: [String: String] = [
+  "press": kAXPressAction,
+  "showMenu": kAXShowMenuAction,
+  "confirm": kAXConfirmAction,
+  "increment": kAXIncrementAction,
+  "decrement": kAXDecrementAction,
+  "pick": kAXPickAction,
+  "cancel": kAXCancelAction,
+  "scrollToVisible": "AXScrollToVisible",
+]
+
+private func supportedAxActions(_ el: AXUIElement) -> Set<String> {
+  var names: CFArray?
+  guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String] else { return [] }
+  return Set(list)
+}
+
+private func tryScrollToVisible(_ el: AXUIElement) {
+  let actions = supportedAxActions(el)
+  if actions.contains("AXScrollToVisible") {
+    _ = AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
+  }
+}
+
+private func windowQuickFingerprint(_ win: AXUIElement) -> String {
+  let title = axString(win, kAXTitleAttribute) ?? ""
+  var parts = [title]
+  if let children = axAttr(win, kAXChildrenAttribute) as? [AXUIElement] {
+    parts.append(String(children.count))
+    for child in children.prefix(24) {
+      let b = axCopyBatch(child)
+      let role = asString(b[0]) ?? ""
+      let lbl = asString(b[2]) ?? asString(b[3]) ?? ""
+      let val = asString(b[5]) ?? ""
+      let subCount = (b[8] as? [AXUIElement])?.count ?? 0
+      parts.append("\(role):\(lbl):\(val):\(subCount)")
+    }
+  }
+  return parts.joined(separator: "|")
+}
+
+private func waitForUiSettle(_ win: AXUIElement, before: String, maxMs: Int) {
+  guard maxMs > 0 else { return }
+  let start = ProcessInfo.processInfo.systemUptime
+  let deadline = start + Double(maxMs) / 1000.0
+  let pollUs: UInt32 = 25_000
+  var lastFp = before
+  var sawChange = false
+  while ProcessInfo.processInfo.systemUptime < deadline {
+    usleep(pollUs)
+    let cur = windowQuickFingerprint(win)
+    if cur != before {
+      if sawChange && cur == lastFp { return }
+      sawChange = true
+      lastFp = cur
+    }
+  }
+}
+
 private func performAction(kind: String, params: [String: Any], state: HelperState) throws -> [String: Any] {
+  if isScreenLocked() {
+    throw HelperError("window_not_focused", "macOS screen is currently locked; windows cannot be controlled while locked.",
+                      hint: "Unlock the macOS display and retry.")
+  }
   guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
   let app = try resolveRunningApp(appName)
   let win = try selectWindow(app, params: params)
   let windowKey = "\(app.processIdentifier):\(win.id)"
   let restoreWindow = (params["restoreWindow"] as? Bool) == true
+  let requestedSettleMs = (params["settleMs"] as? NSNumber)?.intValue
+  let needsSettle = kind != "hover" && kind != "drag" && kind != "windowAction" && requestedSettleMs != 0
+  let beforeFingerprint = needsSettle ? windowQuickFingerprint(win.axWindow) : ""
   var delivery = "background"; var route = "accessibility"; var effect = "confirmed"
   var evidence: String?; var committed: String?; var verified: Bool?
 
@@ -662,8 +730,26 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   switch kind {
   case "click":
     let button = (params["button"] as? String) ?? "left"; let clicks = (params["clicks"] as? NSNumber)?.intValue ?? 1
+    let requestedAx = params["axAction"] as? String
     if let idx = (params["elementIndex"] as? NSNumber)?.intValue {
-      let el = try lookupElement(idx)
+      let el = try lookupElement(idx, requireEnabled: requestedAx != "scrollToVisible")
+      if requestedAx != "scrollToVisible" { tryScrollToVisible(el) }
+      if let axKey = requestedAx {
+        guard let cfAction = axActionNameMap[axKey] else {
+          throw HelperError("invalid_argument", "Unsupported axAction \"\(axKey)\".")
+        }
+        guard AXUIElementPerformAction(el, cfAction as CFString) == .success else {
+          throw HelperError("action_not_supported", "Element \(idx) does not support official AX action \"\(cfAction)\".")
+        }
+        evidence = "ax:\(cfAction)"; verified = true
+        break
+      }
+      if button == "right" && clicks == 1 {
+        if AXUIElementPerformAction(el, kAXShowMenuAction as CFString) == .success {
+          evidence = "ax:AXShowMenu"; verified = true
+          break
+        }
+      }
       if button == "left" && clicks == 1 {
         let role = axString(el, kAXRoleAttribute) ?? ""
         let isToggle = role == "AXCheckBox" || role == "AXSwitch" || role == "AXRadioButton"
@@ -688,6 +774,7 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
       throw HelperError("invalid_argument", "setValue requires elementIndex and value.")
     }
     let el = try lookupElement(idx)
+    tryScrollToVisible(el)
     var settable: DarwinBoolean = false
     if AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) != .success || !settable.boolValue {
       throw HelperError("value_not_settable", "Element \(idx) does not accept AXValue writes.")
@@ -704,6 +791,7 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
     guard let text = params["text"] as? String else { throw HelperError("invalid_argument", "typeText requires text.") }
     if let idx = (params["elementIndex"] as? NSNumber)?.intValue {
       let el = try lookupElement(idx)
+      tryScrollToVisible(el)
       if isSecureElement(el) { try fgType(text, focusEl: el); break }
       var settable: DarwinBoolean = false
       if AXUIElementIsAttributeSettable(el, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue {
@@ -781,7 +869,9 @@ private func performAction(kind: String, params: [String: Any], state: HelperSta
   default: throw HelperError("action_not_supported", "Unsupported action kind \"\(kind)\".")
   }
 
-  usleep(30_000)
+  let defaultSettleMs = delivery == "foreground" ? 320 : 240
+  let settleMs = min(max(0, requestedSettleMs ?? defaultSettleMs), 1000)
+  waitForUiSettle(win.axWindow, before: beforeFingerprint, maxMs: settleMs)
   let snapshot = try observeWindow(app: app, win: win, params: params, subtreeIndex: nil, state: state, failOnShotPolicy: false)
   var res: [String: Any] = ["action": kind, "effect": effect, "delivery": delivery, "route": route, "snapshot": snapshot]
   if let evidence { res["evidence"] = evidence }; if let committed { res["committed"] = committed }; if let verified { res["verified"] = verified }

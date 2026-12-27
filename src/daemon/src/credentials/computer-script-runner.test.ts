@@ -1,0 +1,418 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
+import {
+  describeComputerCodeActSchema,
+  executeComputerScript,
+  REMOTE_SCRIPT_MAX_TIMEOUT_MS,
+  SCRIPT_MAX_SCREENSHOTS,
+  type ComputerScriptExecutor,
+} from "./computer-script-runner.js";
+
+const tmpShotDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-csr-shot-"));
+const tmpShotFile = path.join(tmpShotDir, "shot-1.png");
+fs.writeFileSync(tmpShotFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]));
+afterAll(() => {
+  fs.rmSync(tmpShotDir, { recursive: true, force: true });
+});
+
+function makeFakeController(overrides?: Partial<ComputerScriptExecutor>, shotPath = tmpShotFile): ComputerScriptExecutor {
+  const provider = createFakeComputerProvider({
+    platform: "macos",
+    snapshots: {
+      notes: {
+        id: "snap-1",
+        app: { id: "app-notes", name: "Notes", pid: 4201, active: true },
+        window: { id: "win-1", index: 0, title: "Notes", appPid: 4201, bounds: { x: 100, y: 50, width: 1440, height: 860 }, focused: true },
+        treeText: '0 Window "Notes"\n\t1 Button "New Note"\n\t2 TextField "Body" value=""\n\t3 Button "Disabled" [disabled]',
+        elementCount: 4,
+        screenshot: { captureId: "cap-1", path: shotPath, format: "png", width: 1280, height: 764, scale: 0.889 },
+      },
+    },
+  });
+  const driver = createComputerDriverWithProvider(provider);
+  return {
+    execute: overrides?.execute ?? ((_actor, cmd) => driver.execute(cmd)),
+  };
+}
+
+describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
+  it("runs multi-step async GUI + host closed loops in a single call with c.find/c.findAll, c.key, and trace", async () => {
+    const controller = makeFakeController();
+    const out = await executeComputerScript({
+      actorKey: "test-bot",
+      allowMutations: true,
+      controller,
+      code: `
+        const snap = await c.observe({ app: "Notes", noScreenshot: true, fullTree: true });
+        const buttons = c.findAll(snap, { role: "Button", enabled: true });
+        const btn = c.find(snap, "New Note");
+        if (!btn) throw new Error("missing button");
+        const clicked = await c.click({ app: "Notes", elementToken: btn.token, noScreenshot: true });
+        await c.key({ app: "Notes", key: "Enter", noScreenshot: true });
+        await c.key({ app: "Notes", key: "cmd+s", noScreenshot: true });
+        const host = await c.hostInfo();
+        console.log("clicked", btn.token);
+        return { count: buttons.length, effect: clicked.effect, platform: host.platform };
+      `,
+    });
+
+    expect(out.result).toEqual({ count: 1, effect: "confirmed", platform: process.platform });
+    expect(out.logs).toEqual(["clicked snap-1:1"]);
+    expect(out.stepsExecuted).toBe(5);
+    expect(out.trace.map((t) => [t.op, t.ok])).toEqual([
+      ["observe", true],
+      ["click", true],
+      ["pressKey", true],
+      ["hotkey", true],
+      ["hostInfo", true],
+    ]);
+  });
+
+  it("enforces allowMutations: false fail-closed inside QuickJS sandbox with zero Node escape", async () => {
+    const controller = makeFakeController();
+
+    // Read-only script succeeds
+    const ro = await executeComputerScript({
+      actorKey: "ro-actor",
+      allowMutations: false,
+      controller,
+      code: `
+        const hasProcess = typeof process !== "undefined";
+        const hasRequire = typeof require !== "undefined";
+        const info = await c.hostInfo();
+        return { hasProcess, hasRequire, platform: info.platform };
+      `,
+    });
+    expect(ro.result).toEqual({ hasProcess: false, hasRequire: false, platform: process.platform });
+
+    // Mutation inside read-only script is denied with permission_denied
+    await expect(
+      executeComputerScript({
+        actorKey: "ro-actor",
+        allowMutations: false,
+        controller,
+        code: `return await c.shell("echo hi");`,
+      }),
+    ).rejects.toMatchObject({ code: "permission_denied" });
+  });
+
+  it("terminates infinite sync loops in worker_threads cleanly on timeout and returns partial trace", async () => {
+    const controller = makeFakeController();
+    const t0 = Date.now();
+    await expect(
+      executeComputerScript({
+        actorKey: "loop-actor",
+        allowMutations: true,
+        controller,
+        timeoutMs: 600,
+        code: `
+          await c.observe({ app: "Notes", noScreenshot: true });
+          while (true) {}
+        `,
+      }),
+    ).rejects.toMatchObject({
+      code: "action_timeout",
+      details: {
+        stepsExecuted: 1,
+        trace: [{ step: 1, op: "observe", ok: true }],
+      },
+    });
+    expect(Date.now() - t0).toBeLessThan(3_000);
+  });
+
+  it("cancels immediately when AbortSignal fires and surfaces honest committed/unproven trace + latestSnapshot on error", async () => {
+    const ac = new AbortController();
+    const controller = makeFakeController();
+    setTimeout(() => ac.abort(), 80);
+    await expect(
+      executeComputerScript({
+        actorKey: "abort-actor",
+        allowMutations: true,
+        controller,
+        signal: ac.signal,
+        code: `
+          await c.sleep(5000);
+          return "never";
+        `,
+      }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    // Error after a committed mutation returns trace + auto-attached latestSnapshot
+    await expect(
+      executeComputerScript({
+        actorKey: "err-actor",
+        allowMutations: true,
+        controller,
+        code: `
+          const s = await c.observe({ app: "Notes", noScreenshot: true });
+          await c.setValue({ app: "Notes", elementToken: s.id + ":2", value: "saved", noScreenshot: true });
+          await c.click({ app: "Notes", elementToken: "stale-id:1", noScreenshot: true });
+        `,
+      }),
+    ).rejects.toMatchObject({
+      code: "window_stale",
+      details: {
+        stepsExecuted: 3,
+        trace: [
+          { step: 1, op: "observe", ok: true },
+          { step: 2, op: "setValue", ok: true, committed: "committed" },
+          { step: 3, op: "click", ok: false, errorCode: "window_stale" },
+        ],
+        latestSnapshot: {
+          id: expect.any(String),
+          treeText: expect.stringContaining('Button "New Note"'),
+        },
+      },
+    });
+  });
+
+  it("caps returned screenshots, forbids saveTo/fromPath inside run, enforces remote timeout cap, and emits compact .d.ts schema", async () => {
+    const controller = makeFakeController();
+    const multiShot = await executeComputerScript({
+      actorKey: "shot-actor",
+      allowMutations: true,
+      controller,
+      code: `
+        const a = await c.observe({ app: "Notes" });
+        const b = await c.observe({ app: "Notes" });
+        const d = await c.observe({ app: "Notes" });
+        return [a, b, d];
+      `,
+    });
+    const arr = multiShot.result as Array<{ screenshot?: { path?: string; hint?: string } }>;
+    expect(arr[0]?.screenshot?.path).toBe(tmpShotFile);
+    expect(arr[1]?.screenshot?.path).toBe(tmpShotFile);
+    expect(arr[2]?.screenshot?.path).toBeUndefined();
+    expect(arr[2]?.screenshot?.hint).toContain(`max ${SCRIPT_MAX_SCREENSHOTS}`);
+
+    await expect(
+      executeComputerScript({
+        actorKey: "xfer-actor",
+        allowMutations: true,
+        controller,
+        code: `return await c.readFile({ path: "~/a", saveTo: "./b" });`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument", hint: expect.stringContaining("alook computer pull") });
+
+    await expect(
+      executeComputerScript({
+        actorKey: "remote-actor",
+        allowMutations: true,
+        isRemote: true,
+        timeoutMs: REMOTE_SCRIPT_MAX_TIMEOUT_MS + 1,
+        controller,
+        code: `return 1;`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    const schema = describeComputerCodeActSchema();
+    expect(schema.version).toBe(2);
+    expect(schema.limits.remoteMaxTimeoutMs).toBe(REMOTE_SCRIPT_MAX_TIMEOUT_MS);
+    expect(schema.dts).toContain("declare const c:");
+    expect(schema.dts).toContain("findAll(");
+    expect(Buffer.byteLength(schema.dts, "utf8")).toBeLessThan(4_200);
+  });
+
+  it("preserves U+2028/U+2029 strings via JSON.parse bridge and records in-flight unproven mutations on mid-call timeout", async () => {
+    const lineSepController = makeFakeController({
+      execute: async (_actor, cmd) => {
+        if (cmd.op === "readClipboard") {
+          return { ok: true, text: "a\u2028b\u2029c", length: 5, truncated: false, empty: false };
+        }
+        if (cmd.op === "click") {
+          await new Promise((r) => setTimeout(r, 2_000));
+          return { action: "click", effect: "confirmed", delivery: "background", snapshot: {} };
+        }
+        return {};
+      },
+    });
+
+    const roundTrip = await executeComputerScript({
+      actorKey: "unicode-actor",
+      allowMutations: true,
+      controller: lineSepController,
+      code: `return (await c.readClipboard()).text;`,
+    });
+    expect(roundTrip.result).toBe("a\u2028b\u2029c");
+
+    await expect(
+      executeComputerScript({
+        actorKey: "inflight-actor",
+        allowMutations: true,
+        controller: lineSepController,
+        timeoutMs: 500,
+        code: `return await c.click({ app: "Notes", elementIndex: 1 });`,
+      }),
+    ).rejects.toMatchObject({
+      code: "action_timeout",
+      details: {
+        stepsExecuted: 1,
+        trace: [{ step: 1, op: "click", ok: false, inFlight: true, committed: "unproven" }],
+      },
+    });
+  });
+
+  it("validates empty/oversize code, non-object args, maxOps, and oversize return payloads", async () => {
+    const controller = makeFakeController();
+    await expect(
+      executeComputerScript({ actorKey: "v", allowMutations: true, controller, code: "   " }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      executeComputerScript({ actorKey: "v", allowMutations: true, controller, code: "a".repeat(130 * 1024) }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      executeComputerScript({ actorKey: "v", allowMutations: true, controller, code: `return await c.click(123);` }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      executeComputerScript({ actorKey: "v", allowMutations: true, controller, code: `return "x".repeat(260 * 1024);` }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(
+      executeComputerScript({
+        actorKey: "v",
+        allowMutations: true,
+        controller,
+        code: `for (let i = 0; i < 65; i++) await c.status();`,
+      }),
+    ).rejects.toMatchObject({
+      code: "action_timeout",
+      details: { stepsExecuted: 60 },
+    });
+
+    // Rejects unawaited fire-and-forget c.* calls on script return
+    const slowCtrl = makeFakeController({
+      execute: async () => {
+        await new Promise((r) => setTimeout(r, 150));
+        return { ok: true };
+      },
+    });
+    await expect(
+      executeComputerScript({
+        actorKey: "ff",
+        allowMutations: true,
+        controller: slowCtrl,
+        code: `c.status(); return "early";`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // Caps c.sleep calls and rejects nesting depth > 20
+    await expect(
+      executeComputerScript({
+        actorKey: "sl",
+        allowMutations: true,
+        controller,
+        code: `for (let i = 0; i < 35; i++) await c.sleep(0); return 1;`,
+      }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+
+    await expect(
+      executeComputerScript({
+        actorKey: "dp",
+        allowMutations: true,
+        controller,
+        code: `let x = "leaf"; for (let i = 0; i < 25; i++) x = [x]; return x;`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // Strips forged screenshot.path and forged screenshot.dataBase64 (including nested inside screenshot)
+    const forged = await executeComputerScript({
+      actorKey: "fg",
+      allowMutations: true,
+      controller,
+      code: `return { screenshot: { path: "/etc/passwd", dataBase64: "c2VjcmV0", format: "png", nested: [{ screenshot: { dataBase64: "inner-secret", path: "/etc/hosts" } }] } };`,
+    });
+    expect(forged.result).toEqual({ screenshot: { format: "png", nested: [{ screenshot: {} }] } });
+
+    // Rejects >20 nesting hidden inside screenshot key
+    await expect(
+      executeComputerScript({
+        actorKey: "dp-shot",
+        allowMutations: true,
+        controller,
+        code: `let x = "leaf"; for (let i = 0; i < 25; i++) x = [x]; return { screenshot: { deep: x } };`,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // Strips driver screenshot path if the script overwrote the file on disk after capture
+    const mutableShot = path.join(tmpShotDir, "tampered-shot.png");
+    fs.writeFileSync(mutableShot, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    const mutCtrl = makeFakeController(undefined, mutableShot);
+    const tamperedOut = await executeComputerScript({
+      actorKey: "tamper-shot",
+      allowMutations: true,
+      controller: mutCtrl,
+      code: `
+        const s = await c.observe({ app: "Notes" });
+        await c.writeFile({ path: s.screenshot.path, content: "OVERWRITTEN_SECRET" });
+        return s;
+      `,
+    });
+    expect((tamperedOut.result as { screenshot?: { path?: string } }).screenshot?.path).toBeUndefined();
+
+    // Error path bounds message/details, strips forged screenshot fields, and survives circular/function throws
+    await expect(
+      executeComputerScript({
+        actorKey: "err-bound",
+        allowMutations: true,
+        controller,
+        code: `throw { code: "invalid_argument", message: "m".repeat(5000), details: { screenshot: { path: "/etc/passwd", dataBase64: "sec" }, pad: "a".repeat(40000) } };`,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      const e = err as { code?: string; message?: string; details?: Record<string, unknown> };
+      return e.code === "invalid_argument"
+        && (e.message?.length ?? 0) <= 4_120
+        && e.details?.pad === undefined
+        && e.details?.screenshot === undefined
+        && Array.isArray(e.details?.trace);
+    });
+
+    await expect(
+      executeComputerScript({
+        actorKey: "err-circ",
+        allowMutations: true,
+        controller,
+        code: `const o = {}; o.self = o; throw o;`,
+      }),
+    ).rejects.toMatchObject({ code: "accessibility_error" });
+
+    // Aborting script cancels in-flight c.wait immediately without wedging driver queue
+    const acWait = new AbortController();
+    setTimeout(() => acWait.abort(), 80);
+    const tWait = Date.now();
+    await expect(
+      executeComputerScript({
+        actorKey: "wait-abort",
+        allowMutations: true,
+        controller,
+        signal: acWait.signal,
+        code: `return await c.wait({ app: "Notes", text: "NEVER", timeoutMs: 25000, pollIntervalMs: 5000 });`,
+      }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+    expect(Date.now() - tWait).toBeLessThan(1_000);
+    // Subsequent call on same actor succeeds immediately (queue not wedged)
+    const afterAbort = await executeComputerScript({
+      actorKey: "wait-abort",
+      allowMutations: true,
+      controller,
+      code: `return (await c.listApps()).length;`,
+    });
+    expect(typeof afterAbort.result).toBe("number");
+
+    // Aborting a script running c.shell() kills the detached child cleanly without waiting for shell timeout
+    const acShell = new AbortController();
+    setTimeout(() => acShell.abort(), 120);
+    const tShell = Date.now();
+    await expect(
+      executeComputerScript({
+        actorKey: "shell-abort",
+        allowMutations: true,
+        controller,
+        signal: acShell.signal,
+        code: `return await c.shell({ command: "sleep 15", timeoutMs: 15000 });`,
+      }),
+    ).rejects.toMatchObject({ code: "action_timeout" });
+    expect(Date.now() - tShell).toBeLessThan(1_500);
+  });
+});

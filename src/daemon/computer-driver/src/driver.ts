@@ -2,13 +2,12 @@ import {
   ComputerError, isComputerCommandOp, isComputerError, parseElementToken,
   type AppSelector, type CaptureDisplayParams, type ClickParams, type ComputerActionKind,
   type ComputerActionResult, type ComputerAppInfo, type ComputerAuthorizationContext,
-  type ComputerAuthorizationHost, type ComputerBatchResult, type ComputerBatchStepError,
-  type ComputerBatchStepResult, type ComputerCapabilities, type ComputerClipboardReadResult,
+  type ComputerAuthorizationHost, type ComputerCapabilities, type ComputerClipboardReadResult,
   type ComputerClipboardWriteResult, type ComputerCommand, type ComputerCommandOp,
   type ComputerCommandResultMap, type ComputerDisplayCaptureResult, type ComputerDriver,
   type ComputerDriverOptions, type ComputerPermissionState, type ComputerSnapshot,
   type ComputerStatusResult, type ComputerWaitResult, type ComputerWindowInfo, type DragParams,
-  type ElementTargetParams, type ExecuteBatchOptions, type HotkeyParams, type HoverParams,
+  type ElementTargetParams, type HotkeyParams, type HoverParams,
   type LaunchAppParams, type ListWindowsParams, type ObserveParams, type PressKeyParams,
   type ReadClipboardParams, type ScrollParams, type SetValueParams, type TypeTextParams,
   type WaitParams, type WindowActionParams, type WriteClipboardParams,
@@ -16,8 +15,11 @@ import {
 import { createBuiltinComputerProvider } from "./providers/registry.js";
 import type { ComputerProvider, ComputerProviderActionMap } from "./providers/types.js";
 import { assertAppAllowed, assertKeyComboAllowed } from "./safety.js";
-import { COMPUTER_BATCH_MAX_STEPS, describeComputerSchema, isKnownComputerOp } from "./schema.js";
-import { ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, filterTreeText, parseTreeLines } from "./tree.js";
+import { describeComputerSchema } from "./schema.js";
+import {
+  ComputerTreeBaselines, DEFAULT_BASELINE_MAX_WINDOWS, DEFAULT_BASELINE_TTL_MS,
+  filterTreeText, parseTreeLines, type CaptureGeometry,
+} from "./tree.js";
 
 export const DEFAULT_WAIT_TIMEOUT_MS = 10_000;
 export const MAX_WAIT_TIMEOUT_MS = 120_000;
@@ -27,6 +29,12 @@ const VALID_SCROLL_DIRECTIONS = new Set(["up", "down", "left", "right"]);
 const VALID_CLICK_BUTTONS = new Set(["left", "right", "middle"]);
 const VALID_DRAG_BUTTONS = new Set(["left", "right"]);
 const VALID_WINDOW_ACTIONS = new Set(["move", "resize", "minimize", "maximize", "restore", "close"]);
+const VALID_AX_ACTIONS = new Set([
+  "press", "showMenu", "confirm", "increment", "decrement", "pick", "cancel", "scrollToVisible",
+]);
+const VALID_COORD_SPACES = new Set(["screenshot", "screen"]);
+const MAX_SETTLE_MS = 1_000;
+const MAX_DISPLAY_CAPTURES = 16;
 const DEFAULT_HOVER_WAIT_MS = 100;
 const MAX_HOVER_WAIT_MS = 3_000;
 const DEFAULT_DRAG_STEPS = 10;
@@ -99,6 +107,8 @@ function assertCoordPair(x: unknown, y: unknown, labelX = "x", labelY = "y"): vo
 function stripReservedKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripReservedKeys);
   if (!value || typeof value !== "object") return value;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
     if (!key.startsWith("_")) out[key] = stripReservedKeys(entry);
@@ -108,8 +118,28 @@ function stripReservedKeys(value: unknown): unknown {
 
 function schemaUsageHint(op: ComputerCommandOp): string {
   const schema = describeComputerSchema(op);
-  const prefix = schema.example ? `Pass --json '${JSON.stringify(schema.example)}' or run ` : "Run ";
-  return `${prefix}\`alook computer schema ${op}\` to inspect required params.`;
+  const prefix = schema.example ? `Example params: ${JSON.stringify(schema.example)}. Run ` : "Run ";
+  return `${prefix}\`alook computer schema\` to inspect the TypeScript API.`;
+}
+
+function buildCaptureGeometry(
+  bounds: { x: number; y: number; width: number; height: number },
+  shot: { width?: number; height?: number; scale?: number },
+): CaptureGeometry {
+  const scaleX = typeof shot.width === "number" && shot.width > 0
+    ? shot.width / bounds.width
+    : (typeof shot.scale === "number" && shot.scale > 0 ? shot.scale : 1);
+  const scaleY = typeof shot.height === "number" && shot.height > 0
+    ? shot.height / bounds.height
+    : scaleX;
+  return {
+    originX: bounds.x,
+    originY: bounds.y,
+    scaleX,
+    scaleY,
+    width: shot.width ?? Math.round(bounds.width * scaleX),
+    height: shot.height ?? Math.round(bounds.height * scaleY),
+  };
 }
 
 function assertParamsObject<T>(value: unknown, op: ComputerCommandOp): T {
@@ -177,9 +207,45 @@ export function createComputerDriverWithProvider(
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? defaultSleep;
   const maxWindows = options.maxBaselineWindows ?? DEFAULT_BASELINE_MAX_WINDOWS;
+  const baselineTtlMs = options.baselineTtlMs ?? DEFAULT_BASELINE_TTL_MS;
   const maxSelectorEntries = maxWindows * 2;
-  const baselines = new ComputerTreeBaselines({ maxWindows, ttlMs: options.baselineTtlMs, now });
+  const baselines = new ComputerTreeBaselines({ maxWindows, ttlMs: baselineTtlMs, now });
   const windowKeyBySelector = new Map<string, string>();
+  const displayCaptures = new Map<string, { geometry: CaptureGeometry; updatedAt: number }>();
+
+  const pruneDisplayCaptures = (): void => {
+    const nowMs = now();
+    for (const [id, entry] of displayCaptures) {
+      if (nowMs - entry.updatedAt > baselineTtlMs) displayCaptures.delete(id);
+    }
+  };
+
+  const getDisplayCaptureGeometry = (captureId: string): CaptureGeometry | undefined => {
+    pruneDisplayCaptures();
+    return displayCaptures.get(captureId)?.geometry;
+  };
+
+  const mapScreenshotPoint = (
+    x: number,
+    y: number,
+    geometry: CaptureGeometry | undefined,
+    coordSpace?: "screenshot" | "screen",
+  ): { x: number; y: number } => {
+    if (!geometry || coordSpace === "screen") return { x, y };
+    return {
+      x: Math.round(geometry.originX + x / geometry.scaleX),
+      y: Math.round(geometry.originY + y / geometry.scaleY),
+    };
+  };
+
+  const resolveFreshCaptureGeometry = (selector: AppSelector, captureId?: string): CaptureGeometry | undefined => {
+    if (captureId === undefined) return undefined;
+    const trimmed = captureId.trim();
+    const displayGeo = getDisplayCaptureGeometry(trimmed);
+    if (displayGeo) return displayGeo;
+    const windowKey = windowKeyBySelector.get(selectorKey(selector));
+    return windowKey !== undefined ? baselines.getLatestCaptureGeometry(windowKey) : undefined;
+  };
 
   const setSelectorMapping = (key: string, windowKey: string): void => {
     windowKeyBySelector.delete(key);
@@ -227,6 +293,7 @@ export function createComputerDriverWithProvider(
     if (captureId !== undefined) {
       const trimmed = captureId.trim();
       assertArg(trimmed.length > 0, "captureId must be a non-empty string when provided.");
+      if (getDisplayCaptureGeometry(trimmed)) return;
       const latestCapture = windowKey !== undefined ? baselines.getLatestCaptureId(windowKey) : undefined;
       if (latestCapture !== trimmed) {
         throw new ComputerError(
@@ -254,12 +321,17 @@ export function createComputerDriverWithProvider(
       : snapshot;
 
     const rawTreeText = normalized.treeText ?? "";
+    const captureGeometry =
+      hasValidShot && normalized.window.bounds && normalized.window.bounds.width > 0 && normalized.window.bounds.height > 0
+        ? buildCaptureGeometry(normalized.window.bounds, normalized.screenshot!)
+        : undefined;
     let diff: string | undefined;
     if (!opts.displayOnly && opts.subtreeIndex === undefined) {
       diff = baselines.update(windowKey, rawTreeText, {
         fullTree: opts.fullTree === true || hasFilter,
         snapshotId: normalized.id,
         captureId,
+        captureGeometry,
       });
       setSelectorMapping(selectorKey(selector), windowKey);
       for (const appName of new Set([selector.app, normalized.app.name, normalized.app.bundleId].filter((v): v is string => Boolean(v)))) {
@@ -306,10 +378,22 @@ export function createComputerDriverWithProvider(
     const meta = params as AppSelector & {
       fullTree?: boolean;
       captureId?: string;
+      coordSpace?: "screenshot" | "screen";
+      settleMs?: number;
+      x?: number;
+      y?: number;
       key?: string;
       allowSystemShortcut?: boolean;
     };
     assertAppTarget(meta.app);
+    assertArg(
+      meta.coordSpace === undefined || VALID_COORD_SPACES.has(meta.coordSpace),
+      `Invalid coordSpace "${String(meta.coordSpace)}".`,
+    );
+    assertArg(
+      meta.settleMs === undefined || (typeof meta.settleMs === "number" && Number.isFinite(meta.settleMs) && meta.settleMs >= 0 && meta.settleMs <= MAX_SETTLE_MS),
+      `settleMs must be a finite number in [0, ${MAX_SETTLE_MS}].`,
+    );
     return enqueue(async () => {
       await assertPidSelectorAllowed(meta.app);
       assertFreshness(meta, target.snapshotId, meta.captureId);
@@ -321,7 +405,12 @@ export function createComputerDriverWithProvider(
           snapshotId: target.snapshotId, captureId: meta.captureId, key: meta.key, allowSystemShortcut: meta.allowSystemShortcut,
         }),
       });
-      const result = await provider.action(kind, { ...params, ...target } as ComputerProviderActionMap[K]);
+      let mappedCoords: { x?: number; y?: number } = {};
+      if (meta.x !== undefined && meta.y !== undefined && meta.captureId !== undefined) {
+        const geo = resolveFreshCaptureGeometry(meta, meta.captureId);
+        mappedCoords = mapScreenshotPoint(meta.x, meta.y, geo, meta.coordSpace);
+      }
+      const result = await provider.action(kind, { ...params, ...target, ...mappedCoords } as ComputerProviderActionMap[K]);
       return { ...result, snapshot: finalizeSnapshot(meta, result.snapshot, { fullTree: meta.fullTree }) };
     });
   };
@@ -395,6 +484,17 @@ export function createComputerDriverWithProvider(
     if (hasCoords) assertCoordPair(params.x, params.y);
     assertArg(params.clicks === undefined || (Number.isInteger(params.clicks) && params.clicks >= 1), "clicks must be a positive integer.");
     assertArg(params.button === undefined || VALID_CLICK_BUTTONS.has(params.button), `Invalid click button "${String(params.button)}".`);
+    assertArg(params.axAction === undefined || VALID_AX_ACTIONS.has(params.axAction), `Invalid axAction "${String(params.axAction)}".`);
+    if (params.axAction !== undefined) {
+      if (provider.platform !== "macos") {
+        throw new ComputerError(
+          "unsupported_capability",
+          `axAction "${params.axAction}" is only supported on macOS.`,
+          "Omit axAction to use the standard platform click path on Windows/Linux.",
+        );
+      }
+      assertArg(target.elementIndex !== undefined, "axAction requires elementIndex or elementToken.");
+    }
     return runAction("click", params, target);
   };
 
@@ -463,6 +563,14 @@ export function createComputerDriverWithProvider(
     assertArg(params.button === undefined || VALID_DRAG_BUTTONS.has(params.button), `Invalid drag button "${String(params.button)}".`);
     assertArg(params.steps === undefined || (Number.isInteger(params.steps) && params.steps >= 1), "steps must be a positive integer.");
     assertArg(params.durationMs === undefined || (typeof params.durationMs === "number" && Number.isFinite(params.durationMs) && params.durationMs >= 0), "durationMs must be a non-negative finite number.");
+    assertArg(
+      params.coordSpace === undefined || VALID_COORD_SPACES.has(params.coordSpace),
+      `Invalid coordSpace "${String(params.coordSpace)}".`,
+    );
+    assertArg(
+      params.settleMs === undefined || (typeof params.settleMs === "number" && Number.isFinite(params.settleMs) && params.settleMs >= 0 && params.settleMs <= MAX_SETTLE_MS),
+      `settleMs must be a finite number in [0, ${MAX_SETTLE_MS}].`,
+    );
     const steps = Math.max(MIN_DRAG_STEPS, Math.min(MAX_DRAG_STEPS, params.steps ?? DEFAULT_DRAG_STEPS));
     const durationMs = Math.max(MIN_DRAG_DURATION_MS, Math.min(MAX_DRAG_DURATION_MS, Math.round(params.durationMs ?? DEFAULT_DRAG_DURATION_MS)));
     const providerParams: DragParams = {
@@ -490,7 +598,21 @@ export function createComputerDriverWithProvider(
           captureId: params.captureId,
         }),
       });
-      const result = await provider.action("drag", providerParams);
+      const finalParams: DragParams = { ...providerParams };
+      if (params.captureId !== undefined) {
+        const geo = resolveFreshCaptureGeometry(params, params.captureId);
+        if (hasFromCoords && params.fromX !== undefined && params.fromY !== undefined) {
+          const pt = mapScreenshotPoint(params.fromX, params.fromY, geo, params.coordSpace);
+          finalParams.fromX = pt.x;
+          finalParams.fromY = pt.y;
+        }
+        if (hasToCoords && params.toX !== undefined && params.toY !== undefined) {
+          const pt = mapScreenshotPoint(params.toX, params.toY, geo, params.coordSpace);
+          finalParams.toX = pt.x;
+          finalParams.toY = pt.y;
+        }
+      }
+      const result = await provider.action("drag", finalParams);
       return { ...result, snapshot: finalizeSnapshot(params, result.snapshot, { fullTree: params.fullTree }) };
     });
   };
@@ -582,6 +704,12 @@ export function createComputerDriverWithProvider(
     assertArg(Number.isInteger(stableSamples) && stableSamples >= 1 && stableSamples <= 5, "stableSamples must be an integer between 1 and 5.");
 
     return enqueue(async () => {
+      const checkAborted = () => {
+        if (params.signal?.aborted) {
+          throw new ComputerError("action_timeout", `wait cancelled for "${params.app}".`);
+        }
+      };
+      checkAborted();
       await assertPidSelectorAllowed(params.app);
       await authorize({ operation: "wait", app: params.app, ...omitUndefined({ windowId: params.windowId, windowIndex: params.windowIndex }) });
       const startedAt = now();
@@ -589,6 +717,7 @@ export function createComputerDriverWithProvider(
       let consecutiveMatches = 0;
 
       while (true) {
+        checkAborted();
         const snapshot = await provider.getAppState({ app: params.app, windowId: params.windowId, windowIndex: params.windowIndex, noScreenshot: true });
         assertAppAllowed(snapshot.app);
         if (matchesWaitPredicates(snapshot, params)) {
@@ -599,6 +728,7 @@ export function createComputerDriverWithProvider(
         } else {
           consecutiveMatches = 0;
         }
+        checkAborted();
         const remaining = deadline - now();
         if (remaining <= 0) {
           const detail = [
@@ -608,7 +738,29 @@ export function createComputerDriverWithProvider(
           ].filter(Boolean).join(", ");
           throw new ComputerError("wait_timeout", `Timed out after ${timeoutMs}ms waiting for ${detail} in "${params.app}".`);
         }
-        await sleep(Math.min(pollIntervalMs, remaining));
+        const waitMs = Math.min(pollIntervalMs, remaining);
+        if (params.signal) {
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => reject(new ComputerError("action_timeout", `wait cancelled for "${params.app}".`));
+            if (params.signal!.aborted) {
+              onAbort();
+              return;
+            }
+            params.signal!.addEventListener("abort", onAbort, { once: true });
+            void sleep(waitMs).then(
+              () => {
+                params.signal!.removeEventListener("abort", onAbort);
+                resolve();
+              },
+              (err) => {
+                params.signal!.removeEventListener("abort", onAbort);
+                reject(err);
+              },
+            );
+          });
+        } else {
+          await sleep(waitMs);
+        }
       }
     });
   };
@@ -629,13 +781,33 @@ export function createComputerDriverWithProvider(
     if (params.scale !== undefined) assertPositiveFinite(params.scale, "scale", MAX_SCREENSHOT_SCALE);
     return enqueue(async () => {
       await authorize({ operation: "captureDisplay", app: "" });
-      return provider.captureDisplay(params);
+      const res = await provider.captureDisplay(params);
+      const cid = res.screenshot.captureId;
+      const disp = res.displays.find((d) => d.index === res.displayIndex) ?? res.displays[res.displayIndex];
+      if (cid && disp && disp.width > 0 && disp.height > 0) {
+        pruneDisplayCaptures();
+        displayCaptures.delete(cid);
+        displayCaptures.set(cid, {
+          updatedAt: now(),
+          geometry: buildCaptureGeometry(
+            { x: disp.x ?? 0, y: disp.y ?? 0, width: disp.width, height: disp.height },
+            res.screenshot,
+          ),
+        });
+        while (displayCaptures.size > MAX_DISPLAY_CAPTURES) {
+          const oldest = displayCaptures.keys().next().value;
+          if (oldest === undefined) break;
+          displayCaptures.delete(oldest);
+        }
+      }
+      return res;
     });
   };
 
   const dispose = (): Promise<void> => {
     baselines.clear();
     windowKeyBySelector.clear();
+    displayCaptures.clear();
     return enqueue(() => provider.dispose());
   };
 
@@ -676,76 +848,13 @@ export function createComputerDriverWithProvider(
     }
   }
 
-  async function executeBatch(
-    commands: readonly (ComputerCommand | { op: string; params?: unknown })[],
-    batchOptions: ExecuteBatchOptions = {},
-  ): Promise<ComputerBatchResult> {
-    const maxSteps = batchOptions.maxSteps ?? COMPUTER_BATCH_MAX_STEPS;
-    assertArg(Number.isInteger(maxSteps) && maxSteps >= 1, "maxSteps must be a positive integer.");
-    assertArg(Array.isArray(commands) && commands.length >= 1, "Batch commands must be a non-empty array.");
-    assertArg(commands.length <= maxSteps, `Batch exceeds maximum of ${maxSteps} steps (received ${commands.length}).`);
-
-    const normalized: Array<{ op: ComputerCommandOp; params?: unknown }> = [];
-    for (let i = 0; i < commands.length; i += 1) {
-      const step = commands[i] as unknown;
-      assertArg(Boolean(step) && typeof step === "object" && !Array.isArray(step), `Batch step ${i} must be an object with an "op" string.`);
-      const record = step as { op?: unknown; params?: unknown };
-      const op = typeof record.op === "string" ? record.op.trim() : "";
-      assertArg(op.length > 0, `Batch step ${i} requires a non-empty string "op".`);
-      if (!isKnownComputerOp(op)) {
-        throw new ComputerError(
-          "unsupported_operation",
-          `Unknown computer operation "${op}" at batch step ${i}.`,
-          "Run `alook computer schema` to list supported operations.",
-        );
-      }
-      normalized.push(record.params !== undefined ? { op, params: record.params } : { op });
-    }
-
-    const steps: ComputerBatchStepResult[] = [];
-    for (let i = 0; i < normalized.length; i += 1) {
-      const step = normalized[i]!;
-      try {
-        const result = await execute(step);
-        steps.push({ index: i, op: step.op, ok: true, result });
-      } catch (err) {
-        const stepError: ComputerBatchStepError = isComputerError(err)
-          ? {
-              code: err.code,
-              message: err.message,
-              ...omitUndefined({ hint: err.hint, details: err.details }),
-            }
-          : {
-              code: "accessibility_error",
-              message: err instanceof Error && err.message.trim() ? err.message : "Computer batch step failed.",
-            };
-        steps.push({ index: i, op: step.op, ok: false, error: stepError });
-        return {
-          ok: false,
-          completed: i,
-          total: normalized.length,
-          stoppedAt: i,
-          error: stepError,
-          steps,
-        };
-      }
-    }
-
-    return {
-      ok: true,
-      completed: normalized.length,
-      total: normalized.length,
-      steps,
-    };
-  }
-
   return {
     platform: provider.platform,
     capabilities, permissions, status, dispose,
     listApps, launchApp, listWindows, observe, wait,
     click, setValue, typeText, pressKey, hotkey, scroll,
     hover, drag, readClipboard, writeClipboard, windowAction, captureDisplay,
-    execute, executeBatch,
+    execute,
   };
 }
 

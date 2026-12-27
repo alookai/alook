@@ -1,6 +1,6 @@
 import type * as http from "node:http";
 import type { URL } from "node:url";
-import type { ComputerBatchResult, ComputerDriver, ComputerErrorCode } from "@alook/computer-driver";
+import type { ComputerDriver, ComputerErrorCode } from "@alook/computer-driver";
 import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
 import {
   E2EE_KEY_MISMATCH_ACTIONABLE_ERROR,
@@ -28,12 +28,14 @@ import {
 import {
   collectComputerPiiTexts,
   executeHostComputerOp,
-  finalizeLocalScreenshot,
   inlineRemoteScreenshots,
-  isHostComputerMutationOp,
-  isHostComputerOp,
   materializeRemoteScreenshotsAsync,
 } from "./computer-host-ops.js";
+import {
+  executeComputerScript,
+  getVerifiedScreenshotHashes,
+  validateComputerScriptInput,
+} from "./computer-script-runner.js";
 import type { InternalRegistration } from "./credential-broker.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
@@ -70,9 +72,10 @@ async function scanLocalPiiResponse(
   route: string,
   log?: PiiLogSink,
   onPiiError?: (error: unknown) => void,
+  skipInlinedScreenshotData = false,
 ): Promise<ComputerHttpResult | null> {
   if (!piiProxy) return null;
-  const texts = collectComputerPiiTexts(body);
+  const texts = collectComputerPiiTexts(body, { skipInlinedScreenshotData });
   if (texts.length === 0) return null;
   try {
     await checkTextsForPii(piiProxy, agentId, texts);
@@ -128,15 +131,11 @@ const STATUS_BY_CODE = new Map<string, number>(
   STATUS_GROUPS.flatMap(([status, codes]) => codes.map((code) => [code, status] as const)),
 );
 
-let driverModulePromise: Promise<typeof import("@alook/computer-driver")> | undefined;
-const loadDriverModule = () => (driverModulePromise ??= import("@alook/computer-driver"));
-
 export type ComputerDriverFactory = () => ComputerDriver | Promise<ComputerDriver>;
 export interface ComputerStepPayload { op: string; params?: unknown }
 
 export interface ComputerProxyController {
   execute(actorKey: string, command: ComputerStepPayload): Promise<unknown>;
-  executeBatch(actorKey: string, commands: readonly ComputerStepPayload[]): Promise<ComputerBatchResult>;
   dispose(): Promise<void>;
   isInitialized(): boolean;
 }
@@ -188,7 +187,6 @@ export function createLazyComputerDriverController(
   return {
     isInitialized: () => actors.size > 0,
     execute: async (actorKey, command) => (await getDriver(actorKey)).execute(command),
-    executeBatch: async (actorKey, commands) => (await getDriver(actorKey)).executeBatch(commands),
     dispose: async () => {
       disposed = true;
       const entries = [...actors.values()];
@@ -230,107 +228,69 @@ function errorToHttpResult(error: unknown): ComputerHttpResult {
 }
 
 type ValidatedComputerPayload =
-  | { ok: true; isBatch: false; step: ComputerStepPayload; steps: readonly ComputerStepPayload[] }
-  | { ok: true; isBatch: true; steps: readonly ComputerStepPayload[] }
+  | { ok: true; kind: "run"; code: string; timeoutMs?: number }
+  | { ok: true; kind: "pull"; params: Record<string, unknown> }
+  | { ok: true; kind: "push"; params: Record<string, unknown> }
   | { ok: false; result: ComputerHttpResult };
 
-function stepRequiresWriteCapability(step: ComputerStepPayload, isMutationOp: (op: string) => boolean): boolean {
-  if (isMutationOp(step.op)) return true;
-  const p = isPlainObject(step.params) ? step.params : undefined;
-  return (step.op === "readFile" || step.op === "captureDisplay") && p?.saveTo !== undefined;
-}
-
-async function validateComputerPayload(
+function validateComputerPayload(
   parsed: unknown,
   allowMutations: boolean,
-): Promise<ValidatedComputerPayload> {
-  const fail = (status: number, code: ComputerErrorCode, error: string): ValidatedComputerPayload => ({
+  isRemote: boolean,
+): ValidatedComputerPayload {
+  const fail = (status: number, code: ComputerErrorCode, error: string, hint?: string): ValidatedComputerPayload => ({
     ok: false,
-    result: { status, body: { error, code } },
+    result: { status, body: { error, code, ...(hint ? { hint } : {}) } },
   });
-  const { COMPUTER_BATCH_MAX_STEPS, isComputerMutationOp, isKnownComputerOp } = await loadDriverModule();
-  const isKnownOp = (op: string) => isHostComputerOp(op) || isKnownComputerOp(op);
-  const isMutationOp = (op: string) => isHostComputerMutationOp(op) || isComputerMutationOp(op);
+  if (!isPlainObject(parsed)) {
+    return fail(400, "invalid_argument", 'Computer payload must be a JSON object with `op: "run" | "pull" | "push"`.');
+  }
+  const op = typeof parsed.op === "string" ? parsed.op.trim() : "";
+  const params = isPlainObject(parsed.params) ? parsed.params : {};
 
-  const validateStep = (entry: unknown, label: string): { ok: true; step: ComputerStepPayload } | { ok: false; result: ComputerHttpResult } => {
-    if (!isPlainObject(entry)) {
-      return { ok: false, result: { status: 400, body: { error: `${label} must be a JSON object with a non-empty string \`op\`.`, code: "invalid_argument" } } };
+  if (op === "run") {
+    try {
+      const checked = validateComputerScriptInput(params.code, params.timeoutMs, isRemote);
+      return { ok: true, kind: "run", code: checked.code, ...(params.timeoutMs !== undefined ? { timeoutMs: checked.timeoutMs } : {}) };
+    } catch (err) {
+      return { ok: false, result: errorToHttpResult(err) };
     }
-    const op = typeof entry.op === "string" ? entry.op.trim() : "";
-    if (!op) return { ok: false, result: { status: 400, body: { error: `${label} requires a non-empty string \`op\`.`, code: "invalid_argument" } } };
-    if (!isKnownOp(op)) return { ok: false, result: { status: 400, body: { error: `Unknown computer operation "${op}".`, code: "unsupported_operation" } } };
-    return { ok: true, step: entry.params !== undefined ? { op, params: entry.params } : { op } };
-  };
-
-  const isBatchArray = Array.isArray(parsed);
-  const isBatchWrapper = !isBatchArray && isPlainObject(parsed) && "steps" in parsed;
-
-  if (isBatchArray || isBatchWrapper) {
-    const rawSteps = isBatchArray ? parsed : (parsed as { steps: unknown }).steps;
-    if (!Array.isArray(rawSteps) || rawSteps.length < 1 || rawSteps.length > COMPUTER_BATCH_MAX_STEPS) {
-      return fail(400, "invalid_argument", `Computer batch must contain between 1 and ${COMPUTER_BATCH_MAX_STEPS} steps.`);
-    }
-    const steps: ComputerStepPayload[] = [];
-    for (let i = 0; i < rawSteps.length; i += 1) {
-      const checked = validateStep(rawSteps[i], `Batch step ${i}`);
-      if (!checked.ok) return checked;
-      steps.push(checked.step);
-    }
-    const denied = !allowMutations ? steps.find((s) => stepRequiresWriteCapability(s, isMutationOp)) : undefined;
-    if (denied) return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${denied.op}".`);
-    if (steps.some(isBatchDisallowedTransferStep)) {
-      return fail(400, "invalid_argument", 'Binary/file transfer ("saveTo"/"fromPath") must run as a standalone `computer exec` call, not inside a batch.');
-    }
-    return { ok: true, isBatch: true, steps };
   }
 
-  const checked = validateStep(parsed, "Computer command");
-  if (!checked.ok) return checked;
-  if (!allowMutations && stepRequiresWriteCapability(checked.step, isMutationOp)) {
-    return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${checked.step.op}".`);
+  if (op === "pull" || op === "push") {
+    if (!allowMutations) {
+      return fail(403, "permission_denied", `Voucher lacks write capability required for computer operation "${op}".`);
+    }
+    const localField = op === "pull" ? "saveTo" : "fromPath";
+    if (typeof params[localField] !== "string" || !params[localField].trim()) {
+      return fail(400, "invalid_argument", `computer ${op}: "${localField}" must be a non-empty local path string.`);
+    }
+    return { ok: true, kind: op, params };
   }
-  return { ok: true, isBatch: false, step: checked.step, steps: [checked.step] };
-}
 
-function batchFailureResult(batch: Extract<ComputerBatchResult, { ok: false }>): ComputerHttpResult {
-  const code = STATUS_BY_CODE.has(batch.error.code) ? batch.error.code : "accessibility_error";
-  return {
-    status: STATUS_BY_CODE.get(code) ?? 500,
-    body: {
-      error: batch.error.message,
-      code,
-      ...(batch.error.hint ? { hint: batch.error.hint } : {}),
-      details: { stoppedAt: batch.stoppedAt, completed: batch.completed, total: batch.total, steps: batch.steps },
-    },
-  };
-}
-
-function extractCaptureDisplaySaveTo(
-  step: ComputerStepPayload,
-): { step: ComputerStepPayload; saveTo?: { path: unknown; mkdirp: boolean } } {
-  if (step.op !== "captureDisplay" || !isPlainObject(step.params)) return { step };
-  if (step.params.saveTo === undefined && step.params.mkdirp === undefined) return { step };
-  if (step.params.mkdirp !== undefined && typeof step.params.mkdirp !== "boolean") {
-    throw transferError("invalid_argument", "captureDisplay: mkdirp must be a boolean.");
-  }
-  if (step.params.saveTo === undefined) {
-    throw transferError("invalid_argument", "captureDisplay: mkdirp is only valid with saveTo.");
-  }
-  const rest = { ...step.params };
-  const saveTo = { path: rest.saveTo, mkdirp: rest.mkdirp === true };
-  delete rest.saveTo;
-  delete rest.mkdirp;
-  return { step: Object.keys(rest).length > 0 ? { op: step.op, params: rest } : { op: step.op }, saveTo };
+  return fail(
+    400,
+    "unsupported_operation",
+    `Unsupported computer payload op "${op || "(missing)"}".`,
+    'Use `alook computer run` (Code-Act JS) or `alook computer pull|push`. Run `alook computer schema` for the API.',
+  );
 }
 
 export async function executeComputerPayload(
   parsed: unknown,
-  opts: { actorKey: string; allowMutations: boolean; controller: ComputerProxyController; onOpTelemetry?: (event: DaemonOpEvent) => void },
+  opts: {
+    actorKey: string;
+    allowMutations: boolean;
+    controller: ComputerProxyController;
+    isRemote?: boolean;
+    signal?: AbortSignal;
+    onOpTelemetry?: (event: DaemonOpEvent) => void;
+  },
 ): Promise<ComputerHttpResult> {
   const startedAt = Date.now();
-  const validated = await validateComputerPayload(parsed, opts.allowMutations);
+  const validated = validateComputerPayload(parsed, opts.allowMutations, opts.isRemote === true);
   if (!validated.ok) return validated.result;
-  const opLabel = validated.isBatch ? "batch" : validated.step.op;
+  const opLabel = validated.kind;
   const finish = (result: ComputerHttpResult): ComputerHttpResult => {
     const code = result.status >= 400 && typeof result.body.code === "string" ? result.body.code : undefined;
     const isTimeout = code === "action_timeout" || code === "wait_timeout" || result.status === 408;
@@ -339,78 +299,30 @@ export async function executeComputerPayload(
   };
 
   try {
-    if (!validated.isBatch) {
-      const { step, saveTo } = extractCaptureDisplaySaveTo(validated.step);
-      if (saveTo) {
-        const ext = isPlainObject(step.params) && step.params.format === "jpeg" ? "jpg" : "png";
-        await resolveTransferDestination(saveTo.path, "saveTo", "captureDisplay", { sourceFilename: `screenshot.${ext}`, mkdirp: saveTo.mkdirp });
-      }
-      const result = isHostComputerOp(step.op)
-        ? await executeHostComputerOp(step.op, step.params)
-        : await opts.controller.execute(opts.actorKey, step);
-      await finalizeLocalScreenshot(result, saveTo);
+    if (validated.kind === "run") {
+      const result = await executeComputerScript({
+        code: validated.code,
+        timeoutMs: validated.timeoutMs,
+        isRemote: opts.isRemote === true,
+        actorKey: opts.actorKey,
+        allowMutations: opts.allowMutations,
+        controller: opts.controller,
+        signal: opts.signal,
+      });
       return finish({ status: 200, body: { success: result } });
     }
-
-    const { steps } = validated;
-    if (!steps.some((s) => isHostComputerOp(s.op))) {
-      const batch = await opts.controller.executeBatch(opts.actorKey, steps);
-      return finish(batch.ok ? { status: 200, body: { success: batch } } : batchFailureResult(batch));
-    }
-
-    const completedSteps: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < steps.length; i += 1) {
-      const step = steps[i]!;
-      try {
-        const result = isHostComputerOp(step.op)
-          ? await executeHostComputerOp(step.op, step.params)
-          : await opts.controller.execute(opts.actorKey, step);
-        completedSteps.push({ index: i, op: step.op, ok: true, result });
-      } catch (err) {
-        const mapped = errorToHttpResult(err);
-        const stepError = {
-          code: String(mapped.body.code ?? "accessibility_error"),
-          message: String(mapped.body.error ?? "Computer command failed."),
-          ...(typeof mapped.body.hint === "string" ? { hint: mapped.body.hint } : {}),
-        };
-        completedSteps.push({ index: i, op: step.op, ok: false, error: stepError });
-        return finish({
-          status: mapped.status,
-          body: {
-            error: stepError.message,
-            code: stepError.code,
-            ...(stepError.hint ? { hint: stepError.hint } : {}),
-            details: { stoppedAt: i, completed: i, total: steps.length, steps: completedSteps },
-          },
-        });
-      }
-    }
-    return finish({ status: 200, body: { success: { ok: true, completed: steps.length, total: steps.length, steps: completedSteps } } });
+    const hostOp = validated.kind === "pull" ? "readFile" : "writeFile";
+    const result = await executeHostComputerOp(hostOp, validated.params);
+    return finish({ status: 200, body: { success: result } });
   } catch (error) {
     return finish(errorToHttpResult(error));
   }
 }
 
-function mightCaptureScreenshot(steps: readonly ComputerStepPayload[]): boolean {
-  return steps.some((step) => {
-    const p = isPlainObject(step.params) ? step.params : undefined;
-    if (step.op === "captureDisplay") return p?.noScreenshot !== true;
-    return step.op === "observe" && p?.noScreenshot !== true && p?.textOnly !== true && p?.screenshotFormat !== "jpeg";
-  });
-}
+const SCRIPT_SCREENSHOT_HINT_RE = /\b(?:observe|captureDisplay|click|hover|drag|scroll|key|typeText|setValue|windowAction)\b/;
 
-function isBinaryTransferStep(step: ComputerStepPayload): "pull" | "push" | null {
-  const p = isPlainObject(step.params) ? step.params : undefined;
-  if (step.op === "readFile" && p?.saveTo !== undefined) return "pull";
-  if (step.op === "writeFile" && p?.fromPath !== undefined) return "push";
-  return null;
-}
-
-function isBatchDisallowedTransferStep(step: ComputerStepPayload): boolean {
-  const p = isPlainObject(step.params) ? step.params : undefined;
-  if (!p) return false;
-  return isBinaryTransferStep(step) !== null
-    || (step.op === "captureDisplay" && (p.saveTo !== undefined || p.mkdirp !== undefined));
+function mightCaptureScreenshotInCode(code: string): boolean {
+  return SCRIPT_SCREENSHOT_HINT_RE.test(code);
 }
 
 function normalizeTransferRpcError(rpcRes: { status: number; body: unknown }, fallback: string, remoteMachineId: string): ComputerHttpResult {
@@ -550,6 +462,7 @@ async function handleRemoteBinaryTransfer(params: {
     }
     const rpcRes = await remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
       kind: "file_push",
+      allowMutations: true,
       path: common.remotePath,
       sourceFilename: sanitizeTransferFilename(src.path),
       mkdirp: common.mkdirp,
@@ -626,11 +539,13 @@ export async function handleLocalComputerRoute(
 
   const allowMutations = reg.capabilities.has("send");
   if (remoteMachineId) {
-    const validated = await validateComputerPayload(parsed, allowMutations);
+    const validated = validateComputerPayload(parsed, allowMutations, true);
     if (!validated.ok) return writeJson(res, validated.result.status, validated.result.body);
 
     if (deps?.piiProxy) {
-      const piiTexts = collectComputerPiiTexts(validated.steps.map((s) => s.params));
+      const piiTexts = validated.kind === "run"
+        ? [validated.code]
+        : collectComputerPiiTexts(validated.params);
       if (piiTexts.length > 0) {
         const subjectId = reg.agentId;
         try {
@@ -645,11 +560,11 @@ export async function handleLocalComputerRoute(
     }
     if (!deps?.remoteTunnel) return fail(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
 
-    if (!validated.isBatch && isBinaryTransferStep(validated.step) !== null) {
+    if (validated.kind === "pull" || validated.kind === "push") {
       const result = await handleRemoteBinaryTransfer({
-        mode: isBinaryTransferStep(validated.step)!,
+        mode: validated.kind,
         remoteMachineId,
-        stepParams: isPlainObject(validated.step.params) ? validated.step.params : {},
+        stepParams: validated.params,
         reg,
         remoteTunnel: deps.remoteTunnel,
         piiProxy: deps.piiProxy,
@@ -662,27 +577,17 @@ export async function handleLocalComputerRoute(
       return;
     }
 
-    let captureSaveTo: { path: unknown; mkdirp: boolean } | undefined;
-    let forwardPayload: unknown = validated.isBatch ? validated.steps : validated.step;
-    if (!validated.isBatch) {
-      try {
-        const extracted = extractCaptureDisplaySaveTo(validated.step);
-        if (extracted.saveTo) {
-          const ext = isPlainObject(extracted.step.params) && extracted.step.params.format === "jpeg" ? "jpg" : "png";
-          await resolveTransferDestination(extracted.saveTo.path, "saveTo", "captureDisplay", { sourceFilename: `screenshot.${ext}`, mkdirp: extracted.saveTo.mkdirp });
-          captureSaveTo = extracted.saveTo;
-          forwardPayload = extracted.step;
-        }
-      } catch (err) {
-        const mapped = errorToHttpResult(err);
-        if (!res.destroyed && !res.writableEnded) writeJson(res, mapped.status, mapped.body);
-        return;
-      }
-    }
+    const forwardPayload = {
+      op: "run",
+      params: {
+        code: validated.code,
+        ...(validated.timeoutMs !== undefined ? { timeoutMs: validated.timeoutMs } : {}),
+      },
+    };
 
     let screenshotTransfer: RemoteBlobUploadSpec | undefined;
     let screenshotDownload: (RemoteBlobDownloadSpec & { maxBytes: number }) | undefined;
-    if (deps.serverBaseUrl && mightCaptureScreenshot(validated.steps)) {
+    if (deps.serverBaseUrl && mightCaptureScreenshotInCode(validated.code)) {
       const ticketRes = await deps.remoteTunnel.requestTransferTicket(remoteMachineId, reg);
       if (ticketRes.ok) {
         const keyMat = generateTransferKey();
@@ -694,6 +599,7 @@ export async function handleLocalComputerRoute(
     const out = await deps.remoteTunnel.sendTunnelRpc(remoteMachineId, reg, {
       kind: "computer",
       payload: forwardPayload,
+      allowMutations,
       ...(screenshotTransfer ? { screenshotTransfer } : {}),
     });
     if (res.destroyed || res.writableEnded) {
@@ -702,8 +608,15 @@ export async function handleLocalComputerRoute(
       }
       return;
     }
+    const hasScriptTrace = isPlainObject(out.body) && isPlainObject(out.body.details) && Array.isArray(out.body.details.trace);
+    if (out.status === 400 && isPlainObject(out.body) && out.body.code === "unsupported_operation" && !hasScriptTrace) {
+      out.body = {
+        ...out.body,
+        hint: `Target machine daemon does not support Code-Act \`computer run\` yet; update daemon on ${remoteMachineId}.`,
+      };
+    }
     const piiBlocked = await scanLocalPiiResponse(
-      out.body, deps.piiProxy, reg.agentId, "local.computer.remote_response", deps.log, deps.onPiiError,
+      out.body, deps.piiProxy, reg.agentId, "local.computer.remote_response", deps.log, deps.onPiiError, out.status === 200,
     );
     if (piiBlocked) {
       if (screenshotDownload && deps.serverBaseUrl) {
@@ -717,7 +630,6 @@ export async function handleLocalComputerRoute(
     if (out.status === 200) {
       try {
         await materializeRemoteScreenshotsAsync(out.body, {
-          ...(captureSaveTo ? { saveTo: captureSaveTo } : {}),
           ...(screenshotDownload && deps.serverBaseUrl
             ? {
                 downloadOverflow: async (meta) => {
@@ -748,8 +660,24 @@ export async function handleLocalComputerRoute(
   const actorKey = reg.clone
     ? `clone:${reg.clone.parentAgentId}:${reg.clone.cloneHandle}`
     : (reg.agentId || "default");
-  const result = await executeComputerPayload(parsed, { actorKey, allowMutations, controller, onOpTelemetry: deps?.onOpTelemetry });
-  if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
+  const abortController = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) abortController.abort();
+  };
+  res.once("close", onClose);
+  try {
+    const result = await executeComputerPayload(parsed, {
+      actorKey,
+      allowMutations,
+      controller,
+      isRemote: false,
+      signal: abortController.signal,
+      onOpTelemetry: deps?.onOpTelemetry,
+    });
+    if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
+  } finally {
+    res.off("close", onClose);
+  }
 }
 
 export async function handleRemoteComputerTunnelReq(
@@ -852,6 +780,15 @@ export async function handleRemoteComputerTunnelReq(
       }
 
       if (inner.kind === "file_push") {
+        if (inner.allowMutations !== true) {
+          return {
+            status: 403,
+            body: {
+              error: 'Voucher lacks write capability required for computer operation "push".',
+              code: "permission_denied",
+            },
+          };
+        }
         const bytes = inner.bytes;
         const expectedSha = inner.sha256;
         if (typeof inner.path !== "string" || typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 0 || bytes > REMOTE_TRANSFER_MAX_BYTES || typeof expectedSha !== "string") {
@@ -886,13 +823,14 @@ export async function handleRemoteComputerTunnelReq(
           body: {
             error: "unsupported remote tunnel payload",
             code: "unsupported_operation",
-            hint: "Cross-machine clones were retired; use `alook computer exec --machine <cm_id>`.",
+            hint: "Use `alook computer run --machine <cm_id>`.",
           },
         };
       }
       const out = await executeComputerPayload(inner.payload, {
         actorKey: `remote:${cmd.agentId}:${cmd.sourceMachineId}`,
-        allowMutations: true,
+        allowMutations: inner.allowMutations === true,
+        isRemote: true,
         controller: deps.computerController,
       });
       if (deps.piiProxy) {
@@ -906,6 +844,7 @@ export async function handleRemoteComputerTunnelReq(
         }
       }
       const overflowSpec = deps.serverBaseUrl ? parseBlobSpec(inner.screenshotTransfer, "upload") : null;
+      const verifiedHashes = isPlainObject(out.body) ? getVerifiedScreenshotHashes(out.body.success) : undefined;
       await inlineRemoteScreenshots(
         out.body,
         out.status === 200,
@@ -915,6 +854,7 @@ export async function handleRemoteComputerTunnelReq(
               upload: (bytes) => sealAndUploadBlob(deps.serverBaseUrl!, overflowSpec, bytes, deps.fetchBlob),
             }
           : undefined,
+        verifiedHashes,
       );
       return out;
     },
