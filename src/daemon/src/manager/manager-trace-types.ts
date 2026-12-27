@@ -277,6 +277,12 @@ export interface ManagerRuntimeOpts {
     byModel?: readonly TokenUsageModelDelta[];
     identity?: TokenUsageIdentity;
   }) => void;
+  onContextUsage?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    used: number;
+    limit?: number | null;
+  }) => void;
   activeAccountIdFor?: (
     backendId: BuiltinBackendId,
     options?: { hasCustomEndpoint?: boolean },
@@ -352,6 +358,7 @@ type OptionalRuntimeOptKeys =
   | "onTurnCompleted"
   | "onTokenUsageStatus"
   | "onTokenUsage"
+  | "onContextUsage"
   | "activeAccountIdFor"
   | "onProviderQuota"
   | "onRuntimeError"

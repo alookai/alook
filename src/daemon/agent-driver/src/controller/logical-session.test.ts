@@ -1784,7 +1784,14 @@ describe("backend-owned delivery behavior", () => {
       },
     });
     await emit(driver, { kind: "telemetry", name: "token_usage_status", source: "native", status: "unavailable" });
-    const events = await take(iterator, 8);
+    await emit(driver, {
+      kind: "telemetry",
+      name: "context_usage",
+      source: "native",
+      used: 42_000,
+      limit: 200_000,
+    });
+    const events = await take(iterator, 9);
     expect(events.map((event) => event.type)).toEqual([
       "command_accepted",
       "turn_started",
@@ -1794,6 +1801,7 @@ describe("backend-owned delivery behavior", () => {
       "token_usage",
       "rate_limits",
       "token_usage_status",
+      "context_usage",
     ]);
     expect(events[4]).toMatchObject({ severity: "info", message: "heads up" });
     expect(events[5]).toMatchObject({
@@ -1803,6 +1811,7 @@ describe("backend-owned delivery behavior", () => {
       identity: { source: "native:session", index: 0 },
     });
     expect(events[7]).toMatchObject({ type: "token_usage_status", status: "unavailable" });
+    expect(events[8]).toMatchObject({ type: "context_usage", source: "native", used: 42_000, limit: 200_000 });
   });
 
   it("forwards process stderr as raw output and a warning diagnostic", async () => {

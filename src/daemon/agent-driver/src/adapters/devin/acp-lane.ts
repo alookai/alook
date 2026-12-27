@@ -8,11 +8,12 @@ import { acpSettingsError, AcpToolCallTracker, closeAcpSession, hasAcpCapability
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { findAcpSelectConfigOption, flattenAcpSelectOptions } from "../../internal/model-catalog.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
+import { contextUsageTelemetry } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";
 import { isDevinAuthErrorPayload } from "./catalog-probe.js";
 import { classifyDevinRateLimitError } from "./rate-limit.js";
 
-const IGNORED_UPDATES = new Set(["available_commands_update", "current_mode_update", "usage_update"]);
+const IGNORED_UPDATES = new Set(["available_commands_update", "current_mode_update"]);
 
 export type DevinAcpProcessFactory = AcpProcessFactory<SpawnedProcess>;
 
@@ -294,6 +295,11 @@ export class DevinAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProce
       return;
     }
     if (typeof updateType === "string" && IGNORED_UPDATES.has(updateType)) return;
+    if (updateType === "usage_update") {
+      const context = contextUsageTelemetry("devin.acp", update.used, update.size);
+      if (context) this.emitRuntimeEvent(context);
+      return;
+    }
     if (this.currentPromptRequestId === null) {
       this.diagnostic("warning", "Devin ACP emitted a session update without an active prompt");
       return;

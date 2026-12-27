@@ -839,4 +839,71 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     telemetry.reportClonesSnapshot("bot-1");
     expect(sent.at(-1)).toMatchObject({ agentId: "bot-1", state: "running", mainState: "running" });
   });
+
+  it("tracks, dedupes, resyncs, and clears live bot contextUsage across session changes and resets", async () => {
+    const dir = makeTempDir("daemon-telemetry-context-");
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-context-usage",
+      getManager: () => ({
+        agentActivity: (id: string) => (id === "bot-1" ? "running" : "idle"),
+        agentBackendId: () => "codex",
+        agentCurrentModel: () => "gpt-5.4",
+        modelReportFor: () => undefined,
+        liveAgentActivities: () => [{ agentId: "bot-1", state: "running" }],
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
+      }),
+    });
+
+    telemetry.observeMainSession("bot-1", "sess-1");
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 42_000, limit: 272_000 });
+    // Duplicate is skipped; invalid negative value is ignored
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 42_000, limit: 272_000 });
+    telemetry.recordContextUsage({ agentId: "bot-1", used: -1, limit: 272_000 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      agentId: "bot-1",
+      state: "running",
+      contextUsage: { used: 42_000, limit: 272_000 },
+    });
+
+    // Same session id preserves live context usage
+    telemetry.observeMainSession("bot-1", "sess-1");
+    const resynced = await telemetry.resyncActivities();
+    expect(resynced[0]).toMatchObject({
+      agentId: "bot-1",
+      contextUsage: { used: 42_000, limit: 272_000 },
+    });
+
+    // Switching to a new main session clears contextUsage and notifies server with null
+    telemetry.observeMainSession("bot-1", "sess-2");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ agentId: "bot-1", contextUsage: null });
+
+    // Record without limit, then silent clear (e.g. bot:removed) emits no extra frame
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 64_200 });
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toMatchObject({ agentId: "bot-1", contextUsage: { used: 64_200 } });
+    telemetry.clearContextUsage("bot-1", { notify: false });
+    expect(sent).toHaveLength(3);
+
+    // Explicit clear after notifying value sends contextUsage: null once
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 12_000, limit: 200_000 });
+    telemetry.clearContextUsage("bot-1");
+    expect(sent.at(-1)).toMatchObject({ agentId: "bot-1", contextUsage: null });
+    telemetry.clearContextUsage("bot-1");
+    expect(sent).toHaveLength(5);
+
+    // Idle bot with cached contextUsage not in liveAgentActivities still appears in resyncActivities
+    telemetry.recordContextUsage({ agentId: "bot-idle", used: 3_000 });
+    const resyncedIdle = await telemetry.resyncActivities();
+    expect(resyncedIdle.find((row) => row.agentId === "bot-idle")).toMatchObject({
+      agentId: "bot-idle",
+      contextUsage: { used: 3_000 },
+    });
+  });
 });

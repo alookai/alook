@@ -4116,6 +4116,23 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
     },
   );
 
+  it("forwards context_usage events to onContextUsage for live sessions and ignores superseded sessions", async () => {
+    const session = b1Session([]);
+    const onContextUsage = vi.fn();
+    const { mgr } = managerFor(() => session, { onContextUsage });
+    mgr.deliver("a1", { id: "ctx-1", text: "first" });
+    await session.fire("runtime_event", { kind: "session_init" });
+    await session.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 42_000, limit: 272_000 });
+    await drainEventTasks();
+    expect(onContextUsage).toHaveBeenCalledExactlyOnceWith({
+      agentId: "a1",
+      backendId: B1_RUNTIME_CONFIG.runtime,
+      used: 42_000,
+      limit: 272_000,
+    });
+    await mgr.stopAll();
+  });
+
   it("waits for a late factory and closes its public stream without starting a prompt", async () => {
     const factory = makeDeferred<FakeSession>();
     const session = b1Session([]);

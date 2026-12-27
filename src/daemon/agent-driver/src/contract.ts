@@ -576,6 +576,13 @@ export type CoreAgentEventPayload =
       readonly status: "available" | "unavailable";
     }
   | {
+      readonly type: "context_usage";
+      readonly turnId?: string;
+      readonly source: string;
+      readonly used: number;
+      readonly limit?: number | null;
+    }
+  | {
       readonly type: "rate_limits";
       readonly turnId?: string;
       readonly source: string;

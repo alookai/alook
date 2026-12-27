@@ -15,6 +15,7 @@ import type {
 import {
   isProviderQuotaBackend,
   tokenUsageCapability,
+  type BotContextUsage,
   type HostAgentActivity,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
@@ -61,6 +62,9 @@ export interface DaemonTelemetryController {
   startQuotaRefreshTimer: () => void;
   stopQuotaRefreshTimer: () => void;
   clearTokenUsageAvailability: (agentId: string) => void;
+  observeMainSession: (agentId: string, sessionId: string) => void;
+  recordContextUsage: (info: { agentId: string; used: number; limit?: number | null }) => void;
+  clearContextUsage: (agentId: string, options?: { notify?: boolean }) => void;
   setTokenUsageAvailability: (info: {
     agentId: string;
     backendId: BuiltinBackendId;
@@ -329,6 +333,24 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     { backendId: BuiltinBackendId; status: "available" | "unavailable" }
   >();
   const reportedClonesAgents = new Set<string>();
+  const contextUsageByAgent = new Map<string, BotContextUsage>();
+  const reportedContextUsageAgents = new Set<string>();
+  const mainSessionIdByAgent = new Map<string, string>();
+  const resolveContextUsageField = (
+    agentId: string,
+    forceNull = false,
+  ): BotContextUsage | null | undefined => {
+    const current = contextUsageByAgent.get(agentId);
+    if (current !== undefined) {
+      reportedContextUsageAgents.add(agentId);
+      return { ...current };
+    }
+    if (forceNull || reportedContextUsageAgents.has(agentId)) {
+      reportedContextUsageAgents.delete(agentId);
+      return null;
+    }
+    return undefined;
+  };
   const resolveClonesField = (
     agentId: string,
     forceEmpty = false,
@@ -348,10 +370,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
   const syncActivityPayload = (
     info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
-    options?: { forceClones?: boolean },
+    options?: { forceClones?: boolean; forceContextUsage?: boolean },
   ): HostAgentActivity => {
     const modelObservation = deps.getManager()?.modelReportFor(info.agentId);
     const clones = resolveClonesField(info.agentId, options?.forceClones === true);
+    const contextUsage = resolveContextUsageField(info.agentId, options?.forceContextUsage === true);
     const mainState = info.mainState ?? mainActivity(info.agentId);
     return {
       agentId: info.agentId,
@@ -359,13 +382,19 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       mainState,
       ...(modelObservation ? { modelObservation } : {}),
       ...(clones !== undefined ? { clones } : {}),
+      ...(contextUsage !== undefined ? { contextUsage } : {}),
     };
   };
   const activityPayload = async (
     info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
-    options?: { includeUsage?: boolean; forceClones?: boolean },
+    options?: { includeUsage?: boolean; forceClones?: boolean; forceContextUsage?: boolean },
   ): Promise<HostAgentActivity> => {
-    const syncOptions = options?.forceClones ? { forceClones: true } : undefined;
+    const syncOptions = options?.forceClones || options?.forceContextUsage
+      ? {
+        ...(options.forceClones ? { forceClones: true } : {}),
+        ...(options.forceContextUsage ? { forceContextUsage: true } : {}),
+      }
+      : undefined;
     if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, syncOptions);
     const mainBackendId = deps.getManager()?.agentBackendId(info.agentId) ?? null;
     const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(info.agentId) ?? undefined;
@@ -526,6 +555,57 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     );
   };
 
+  const clearContextUsage = (agentId: string, options?: { notify?: boolean }): void => {
+    const hadValue = contextUsageByAgent.delete(agentId);
+    const wasReported = reportedContextUsageAgents.has(agentId);
+    mainSessionIdByAgent.delete(agentId);
+    if (options?.notify === false) {
+      reportedContextUsageAgents.delete(agentId);
+      return;
+    }
+    if (!hadValue && !wasReported) return;
+    const channel = deps.getChannel();
+    if (!channel || deps.isStopping()) {
+      reportedContextUsageAgents.delete(agentId);
+      return;
+    }
+    const state = effectiveActivity(agentId) ?? "idle";
+    void channel.reportAgentActivity(
+      syncActivityPayload({ agentId, state }, { forceContextUsage: true }),
+      { syncWakeCoordinator: false },
+    );
+  };
+
+  const observeMainSession = (agentId: string, sessionId: string): void => {
+    if (!sessionId) return;
+    const prev = mainSessionIdByAgent.get(agentId);
+    if (prev !== undefined && prev !== sessionId) {
+      clearContextUsage(agentId);
+    }
+    mainSessionIdByAgent.set(agentId, sessionId);
+  };
+
+  const recordContextUsage = ({
+    agentId,
+    used,
+    limit,
+  }: {
+    agentId: string;
+    used: number;
+    limit?: number | null;
+  }): void => {
+    if (deps.isStopping() || !Number.isSafeInteger(used) || used < 0) return;
+    const validLimit = typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+    const next: BotContextUsage = validLimit !== undefined ? { used, limit: validLimit } : { used };
+    const prev = contextUsageByAgent.get(agentId);
+    if (prev && prev.used === next.used && (prev.limit ?? null) === (next.limit ?? null)) return;
+    contextUsageByAgent.set(agentId, next);
+    const channel = deps.getChannel();
+    if (!channel) return;
+    const state = effectiveActivity(agentId) ?? "idle";
+    void channel.reportAgentActivity(syncActivityPayload({ agentId, state }), { syncWakeCoordinator: false });
+  };
+
   const syncDailyUsage = (agentId: string): void => {
     if (deps.isStopping()) return;
     enqueueUsageReport(agentId, { kind: "usage_only" });
@@ -604,6 +684,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     clearTokenUsageAvailability: (agentId) => {
       tokenUsageAvailability.delete(agentId);
     },
+    observeMainSession,
+    recordContextUsage,
+    clearContextUsage,
     setTokenUsageAvailability: ({ agentId, backendId, status }) => {
       tokenUsageAvailability.set(agentId, { backendId, status });
       reportTelemetryForIdleAgent(agentId);
@@ -715,6 +798,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
             byAgent.set(agentId, "idle");
           }
         }
+        for (const agentId of contextUsageByAgent.keys()) {
+          if (!byAgent.has(agentId)) {
+            byAgent.set(agentId, "idle");
+          }
+        }
         for (const botId of await dailyTokenUsage.trackedBotIds()) {
           if (!byAgent.has(botId)) {
             byAgent.set(botId, "idle");
@@ -722,7 +810,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         }
         const entries = [...byAgent.entries()].map(([agentId, state]) => ({ agentId, state }));
         const results = await Promise.allSettled(
-          entries.map((info) => activityPayload(info, { includeUsage: true, forceClones: true })),
+          entries.map((info) => activityPayload(info, { includeUsage: true, forceClones: true, forceContextUsage: true })),
         );
         const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
         if (failed) throw failed.reason;

@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 62-event inventory", () => {
-    expect(names).toHaveLength(62)
+  it("locks the exact 63-event inventory", () => {
+    expect(names).toHaveLength(63)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -344,10 +344,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // Removing retired zero-producer events (community:work.stream, community:work_thread.updated) and
 // zero-producer retired workbench fields (runningWorkThreads under non-strict bot.runtime_snapshot,
 // m.authorRole, and channel type "work_thread") after all WS-DO/API emitters were retired is similarly
-// rolling-safe without bumping v26.
+// rolling-safe without bumping v26. Standalone community:bot.context_usage is purely additive and
+// ignored by unrefreshed N-1 v26 browsers without altering strict OwnedBotRuntimeEntrySchema.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "06b36a456df275af8ab706dac40aadbd1f1bc0398b0a4bbf264dd29e51070c6a",
+  fingerprint: "ca8363c24d07a225c6ee8617a036697a3eda6dd786e47e0f4b45b4a7cd32e907",
 } as const
 
 function assertCommunityWsContractLock(

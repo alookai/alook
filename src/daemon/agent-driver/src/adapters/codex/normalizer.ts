@@ -2,7 +2,7 @@ import { modelObservation } from "../../internal/model-observation.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { quotaSource } from "../../internal/quota-reader.js";
 import { mapCodexQuotaSnapshots, mapCodexSettledUsage } from "./telemetry.js";
-import { SettledUsageProjector } from "../../internal/token-usage.js";
+import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
 
 type CodexQuotaScopeState = {
@@ -396,8 +396,14 @@ export class CodexEventNormalizer {
           message: params?.error?.message ?? params?.message ?? "Codex error",
         }];
 
-      case "thread/tokenUsage/updated":
-        return [];
+      case "thread/tokenUsage/updated": {
+        if (this.threadId === null || params?.threadId !== this.threadId) return [];
+        const last = params?.tokenUsage?.last;
+        const used = last?.inputTokens ?? last?.input_tokens;
+        const limit = params?.tokenUsage?.modelContextWindow ?? params?.tokenUsage?.model_context_window;
+        const context = contextUsageTelemetry("codex.thread_token_usage", used, limit);
+        return context ? [context] : [];
+      }
       case "account/rateLimits/updated":
         return this.mergeQuotaSnapshots(params);
       case "account/updated":

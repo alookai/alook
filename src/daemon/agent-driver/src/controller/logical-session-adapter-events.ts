@@ -318,6 +318,14 @@ export function handleAdapterEvent<Specs, Id extends BackendId<Specs>>(
         });
       } else if (event.name === "token_usage_status") {
         emitSessionEvent(ctx, { type: "token_usage_status", turnId, source: event.source, status: event.status });
+      } else if (event.name === "context_usage") {
+        emitSessionEvent(ctx, {
+          type: "context_usage",
+          turnId,
+          source: event.source,
+          used: event.used,
+          ...(event.limit !== undefined ? { limit: event.limit } : {}),
+        });
       } else {
         emitSessionEvent(ctx, { type: "rate_limits", turnId, source: event.source, quota: event.quota });
       }

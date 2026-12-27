@@ -799,8 +799,22 @@ describe("WebSocketDurableObject", () => {
         op: "replace_machine",
         machineId: "cm_1",
         bots: [
-          { botId: "bot-custom-status", online: true, state: "idle", preserveExistingClones: false, preserveOnlineState: false },
-          { botId: "bot-running", online: true, state: "working", preserveExistingClones: false, preserveOnlineState: true },
+          {
+            botId: "bot-custom-status",
+            online: true,
+            state: "idle",
+            preserveExistingClones: false,
+            preserveExistingContextUsage: false,
+            preserveOnlineState: false,
+          },
+          {
+            botId: "bot-running",
+            online: true,
+            state: "working",
+            preserveExistingClones: false,
+            preserveExistingContextUsage: false,
+            preserveOnlineState: true,
+          },
         ],
       }])
     })

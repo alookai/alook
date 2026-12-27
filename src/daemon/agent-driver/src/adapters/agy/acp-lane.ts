@@ -27,7 +27,7 @@ import {
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
-import { SettledUsageProjector } from "../../internal/token-usage.js";
+import { contextUsageTelemetry, SettledUsageProjector } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";
 import {
   agyStateHome,
@@ -627,8 +627,12 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       }
       case "session_info_update":
       case "available_commands_update":
-      case "usage_update":
         return;
+      case "usage_update": {
+        const context = contextUsageTelemetry("agy.acp", update.used, update.size);
+        if (context) this.emitRuntimeEvent(context);
+        return;
+      }
       case "tool_call": {
         if (typeof update.toolCallId !== "string" || typeof update.title !== "string") {
           this.diagnostic("warning", "Agy ACP emitted a malformed tool_call update");

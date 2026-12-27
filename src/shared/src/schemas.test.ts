@@ -188,6 +188,34 @@ describe("BOT_RUNTIME_SNAPSHOT and BOT_RUNTIME_UPDATE wire events", () => {
     })
     expect(leaky.ok).toBe(false)
   })
+
+  it("encodes and decodes standalone BOT_CONTEXT_USAGE updates and rejects invalid payloads", () => {
+    const encoded = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CONTEXT_USAGE,
+      bots: [
+        { botId: "bot_1", contextUsage: { used: 42_000, limit: 200_000 } },
+        { botId: "bot_2", contextUsage: { used: 64_200 } },
+        { botId: "bot_3", contextUsage: null },
+      ],
+      snapshot: true,
+    })
+    expect(encoded.ok).toBe(true)
+    if (!encoded.ok) return
+    expect(decodeCommunityBrowserEvent(encoded.envelope)).toEqual({ ok: true, event: encoded.event })
+
+    expect(encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CONTEXT_USAGE,
+      bots: [{ botId: "bot_1", contextUsage: { used: -1 } }],
+    }).ok).toBe(false)
+    expect(encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CONTEXT_USAGE,
+      bots: [{ botId: "bot_1", contextUsage: { used: 100, limit: 0 } }],
+    }).ok).toBe(false)
+    expect(encodeCommunityBrowserEvent({
+      type: WS_EVENTS.BOT_CONTEXT_USAGE,
+      bots: [{ botId: "", contextUsage: null }],
+    }).ok).toBe(false)
+  })
 })
 
 describe("BotImageUrlSchema (via CommunityBotCreateRequestSchema)", () => {

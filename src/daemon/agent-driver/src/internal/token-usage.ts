@@ -37,6 +37,23 @@ function metric(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+export function contextUsageTelemetry(
+  source: string,
+  used: unknown,
+  limit?: unknown,
+): Extract<AdapterEvent, { kind: "telemetry"; name: "context_usage" }> | null {
+  const validUsed = metric(used);
+  if (validUsed === null) return null;
+  const validLimit = typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+  return {
+    kind: "telemetry",
+    name: "context_usage",
+    source,
+    used: validUsed,
+    ...(validLimit !== undefined ? { limit: validLimit } : {}),
+  };
+}
+
 function cacheMetric(read: unknown, write: unknown): number | null {
   const present = [read, write].filter((value) => value !== undefined);
   if (present.length === 0) return null;

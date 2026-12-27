@@ -349,6 +349,7 @@ export async function handleReadyFrame(
             online: true,
             state: isRunning ? "working" : "idle",
             preserveExistingClones: isSteadyStateReady,
+            preserveExistingContextUsage: isSteadyStateReady,
             preserveOnlineState: isRunning,
           }
         }),

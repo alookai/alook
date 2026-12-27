@@ -2218,5 +2218,131 @@ describe("current socket frame version admission", () => {
       const res = await expectStatus(durable.fetch(await makeSignedUpgradeReq()), 503)
       expect(res.headers.get("Retry-After")).toBe("1")
     })
+
+    it("broadcasts standalone BOT_CONTEXT_USAGE, hydrates snapshots on auth/resync, clears on null/offline/cold-replace/remove, and preserves OwnedBotRuntimeEntrySchema", async () => {
+      const { durable, ctx, env, getWebSockets } = setupDOWithSockets([])
+      const ws = await authNewSocket(durable, getWebSockets, OWNER_IDENTITY)
+      ws.send.mockClear()
+
+      // Upsert online bot with contextUsage -> emits BOT_RUNTIME_UPDATE (strictly without contextUsage) + BOT_CONTEXT_USAGE
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 42_000, limit: 272_000 } }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(readSentFrames(ws)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "working")] }),
+        {
+          type: "community:bot.context_usage",
+          bots: [{ botId: "bot_1", contextUsage: { used: 42_000, limit: 272_000 } }],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        },
+      ])
+
+      // Context-only change -> ONLY BOT_CONTEXT_USAGE (no redundant BOT_RUNTIME_UPDATE); repeat is deduped
+      ws.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(readSentFrames(ws)).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+      ws.send.mockClear()
+      await expectResponseJson(
+        upsertBotRuntime(durable, "bot_1", { contextUsage: { used: 84_000, limit: 272_000 } }),
+        200,
+        { sent: 0, changed: false },
+      )
+      expect(ws.send).not.toHaveBeenCalled()
+
+      // Fresh DO restart hydrates separate owned-bot-context-usage storage and sends snapshot on auth + resync
+      const woken = new WebSocketDurableObject(ctx, env)
+      const ws2 = await authNewSocket(woken, getWebSockets, OWNER_IDENTITY)
+      expect(readSentFrames(ws2).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
+        snapshot: true,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+      ws2.send.mockClear()
+      await sendRuntimeResync(woken, ws2)
+      await flushAsyncWork()
+      expect(readSentFrames(ws2).filter((f) => f.type === "community:bot.context_usage")).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [{ botId: "bot_1", contextUsage: { used: 84_000, limit: 272_000 } }],
+        snapshot: true,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+
+      // Steady-state replace_machine with preserveExistingContextUsage: true keeps contextUsage
+      ws2.send.mockClear()
+      await expectResponseJson(
+        replaceMachine(woken, [{
+          botId: "bot_1",
+          online: true,
+          state: "working",
+          preserveExistingClones: true,
+          preserveExistingContextUsage: true,
+          preserveOnlineState: true,
+        }]),
+        200,
+        { sent: 0, changed: false },
+      )
+      expect(ws2.send).not.toHaveBeenCalled()
+
+      // Cold replace_machine (preserveExistingContextUsage: false) clears stale contextUsage
+      ws2.send.mockClear()
+      await expectResponseJson(
+        replaceMachine(woken, [{ botId: "bot_1", online: true, state: "working" }]),
+        200,
+        { sent: 1, changed: true },
+      )
+      expect(readSentFrames(ws2)).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [{ botId: "bot_1", contextUsage: null }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+
+      // Explicit null clear, offline_machine clear, and remove_bot clear
+      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: 12_000 } }), 200)
+      ws2.send.mockClear()
+      await expectResponseJson(upsertBotRuntime(woken, "bot_1", { contextUsage: null }), 200, { sent: 1, changed: true })
+      expect(readSentFrames(ws2)).toEqual([{
+        type: "community:bot.context_usage",
+        bots: [{ botId: "bot_1", contextUsage: null }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }])
+
+      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: 9_000 } }), 200)
+      ws2.send.mockClear()
+      await expectResponseJson(offlineMachine(woken), 200, { sent: 1, changed: true })
+      expect(readSentFrames(ws2)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [runtimeBot("bot_1", "offline")] }),
+        {
+          type: "community:bot.context_usage",
+          bots: [{ botId: "bot_1", contextUsage: null }],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        },
+      ])
+
+      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: 7_000 } }), 200)
+      ws2.send.mockClear()
+      await expectResponseJson(postOwnedBotRuntime(woken, { op: "remove_bot", botId: "bot_1" }), 200, { sent: 1, changed: true })
+      expect(readSentFrames(ws2)).toEqual([
+        runtimeFrame("community:bot.runtime_update", { bots: [], removedBotIds: ["bot_1"] }),
+        {
+          type: "community:bot.context_usage",
+          bots: [{ botId: "bot_1", contextUsage: null }],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        },
+      ])
+
+      // Rejects invalid contextUsage on internal mutation endpoint
+      await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: -1 } }), 400)
+    })
   })
 })

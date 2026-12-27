@@ -613,4 +613,135 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       },
     ]);
   });
+
+  it("emits root context_usage from assistant usage + result contextWindow while ignoring child subagents and resetting on session switch", () => {
+    const n = new ClaudeEventNormalizer();
+    // Subagent usage must never emit root context_usage
+    expect(n.normalizeLine(J({
+      type: "assistant",
+      session_id: "sess-1",
+      parent_tool_use_id: "call_sub",
+      message: {
+        id: "msg-sub",
+        model: "claude-opus-4-6",
+        usage: { input_tokens: 99_000, cache_read_input_tokens: 1_000 },
+        content: [{ type: "text", text: "child" }],
+      },
+    })).filter((e) => e.kind === "telemetry")).toEqual([]);
+
+    // Turn 1 assistant: input + cache_read + cache_creation (limit not yet known)
+    const turn1 = n.normalizeLine(J({
+      type: "assistant",
+      session_id: "sess-1",
+      message: {
+        id: "msg-1",
+        model: "claude-opus-4-6",
+        usage: { input_tokens: 120, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 2_000 },
+        content: [{ type: "text", text: "hi" }],
+      },
+    }));
+    expect(turn1.filter((e) => e.kind === "telemetry")).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "claude.assistant_usage",
+      used: 42_120,
+    }]);
+
+    // Same message id repeated chunk does not re-emit duplicate context_usage
+    expect(n.normalizeLine(J({
+      type: "assistant",
+      session_id: "sess-1",
+      message: {
+        id: "msg-1",
+        model: "claude-opus-4-6",
+        usage: { input_tokens: 120, cache_read_input_tokens: 40_000, cache_creation_input_tokens: 2_000 },
+        content: [{ type: "text", text: "hi" }],
+      },
+    })).filter((e) => e.kind === "telemetry")).toEqual([]);
+
+    // Result supplies modelUsage.contextWindow -> backfills limit immediately
+    const res1 = n.normalizeLine(J({
+      type: "result",
+      subtype: "success",
+      session_id: "sess-1",
+      modelUsage: {
+        "claude-opus-4-6": {
+          inputTokens: 120,
+          outputTokens: 50,
+          cacheReadInputTokens: 40_000,
+          cacheCreationInputTokens: 2_000,
+          costUSD: 0.05,
+          contextWindow: 200_000,
+        },
+      },
+    }));
+    expect(res1).toContainEqual({
+      kind: "telemetry",
+      name: "context_usage",
+      source: "claude.result_context_window",
+      used: 42_120,
+      limit: 200_000,
+    });
+
+    // Turn 2 assistant carries known limit forward
+    n.beginTurn();
+    const turn2 = n.normalizeLine(J({
+      type: "assistant",
+      session_id: "sess-1",
+      message: {
+        id: "msg-2",
+        model: "claude-opus-4-6",
+        usage: { input_tokens: 200, cache_read_input_tokens: 55_000, cache_creation_input_tokens: 0 },
+        content: [{ type: "text", text: "next" }],
+      },
+    }));
+    expect(turn2.filter((e) => e.kind === "telemetry")).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "claude.assistant_usage",
+      used: 55_200,
+      limit: 200_000,
+    }]);
+
+    // Session switch resets cached contextWindow; result fallback reads first valid contextWindow
+    n.beginTurn();
+    const turn3 = n.normalizeLine(J({
+      type: "assistant",
+      session_id: "sess-2",
+      message: {
+        id: "msg-3",
+        model: "claude-sonnet-4-6",
+        usage: { input_tokens: 500 },
+        content: [{ type: "text", text: "fresh" }],
+      },
+    }));
+    expect(turn3.filter((e) => e.kind === "telemetry")).toEqual([{
+      kind: "telemetry",
+      name: "context_usage",
+      source: "claude.assistant_usage",
+      used: 500,
+    }]);
+    const res3 = n.normalizeLine(J({
+      type: "result",
+      subtype: "success",
+      session_id: "sess-2",
+      modelUsage: {
+        "claude-sonnet-4-6[1m]": {
+          inputTokens: 500,
+          outputTokens: 20,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          costUSD: 0.01,
+          contextWindow: 1_000_000,
+        },
+      },
+    }));
+    expect(res3).toContainEqual({
+      kind: "telemetry",
+      name: "context_usage",
+      source: "claude.result_context_window",
+      used: 500,
+      limit: 1_000_000,
+    });
+  });
 });
