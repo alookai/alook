@@ -8,11 +8,14 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
   ANALYTICS_CONSENT_COOKIE,
+  ANALYTICS_EMBED_CONTEXT_EVENT,
   GOOGLE_ADS_SIGNUP_FRAME_ID,
   announceAnalyticsConsent,
   applyGoogleConsent,
   clearLandingAttribution,
+  isEmbeddedAnalyticsContext,
   isPublicAnalyticsPath,
+  isTrackablePublicPath,
   persistAnalyticsConsent,
   publicAnalyticsReferrer,
   googleCommand,
@@ -39,29 +42,17 @@ function reloadAnalyticsDocument() {
   window.location.reload()
 }
 
-function isEmbeddedAnalyticsContext(): boolean {
-  if (typeof window === "undefined") return false
-  try {
-    if (window.self !== window.top) return true
-  } catch {
-    return true
-  }
-  const search = window.location.search
-  if (!search) return false
-  return new URLSearchParams(search).get("embed") === "1"
-}
-
 function subscribeEmbeddedContext(onChange: () => void) {
   window.addEventListener("popstate", onChange)
-  return () => window.removeEventListener("popstate", onChange)
+  window.addEventListener(ANALYTICS_EMBED_CONTEXT_EVENT, onChange)
+  return () => {
+    window.removeEventListener("popstate", onChange)
+    window.removeEventListener(ANALYTICS_EMBED_CONTEXT_EVENT, onChange)
+  }
 }
 
 function getEmbeddedServerSnapshot(): boolean {
   return false
-}
-
-function isTrackablePublicPath(pathname: string | null | undefined): boolean {
-  return !!pathname && !isEmbeddedAnalyticsContext() && isPublicAnalyticsPath(pathname)
 }
 
 function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string | null, disabled = false) {
@@ -259,12 +250,12 @@ export function AnalyticsConsent() {
 
   useEffect(() => {
     if (embedded || !ready || !afterWindowLoad || nativeMobile || decision !== null || defaultStarted.current) return
-    if (!isTrackablePublicPath(pathname)) return
+    if (!pathname || !isPublicAnalyticsPath(pathname)) return
     defaultStarted.current = true
     void persistAnalyticsConsent("granted").then(() => announceAnalyticsConsent("granted")).catch(() => {})
   }, [afterWindowLoad, decision, embedded, nativeMobile, pathname, ready])
 
-  const googleAllowed = !embedded && ready && afterWindowLoad && isTrackablePublicPath(pathname)
+  const googleAllowed = !embedded && ready && afterWindowLoad && !!pathname && isPublicAnalyticsPath(pathname)
     && (!isTauri() || decision === "granted")
   const allowed = googleAllowed && (isTauri() ? decision === "granted" : decision !== "denied")
   useEffect(() => {

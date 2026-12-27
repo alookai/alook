@@ -7,6 +7,7 @@ export { isPublicAnalyticsPath }
 export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
 const ANALYTICS_CONSENT_VERSION = "v1"
 export const ANALYTICS_CONSENT_CHANGE_EVENT = "alook:analytics-consent-change"
+export const ANALYTICS_EMBED_CONTEXT_EVENT = "alook:analytics-embed-context-change"
 export const GOOGLE_ADS_SIGNUP_FRAME_ID = "alook-ads-signup"
 const LANDING_ATTRIBUTION_KEY = "alook:landing-attribution"
 const LANDING_ATTRIBUTION_TTL_MS = 30 * 60 * 1000
@@ -16,6 +17,24 @@ export type AnalyticsConsentDecision = "granted" | "denied"
 const adsScriptId = "alook-google-ads"
 const clickKeys = ["gclid", "gbraid", "wbraid", "gad_source"]
 const campaignKeys = ["utm_id", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_source_platform", "utm_creative_format", "utm_marketing_tactic"]
+
+export function isEmbeddedAnalyticsContext(search?: string): boolean {
+  if (typeof window === "undefined") return false
+  try {
+    if (window.self !== window.top) return true
+  } catch {
+    return true
+  }
+  const query = search ?? window.location.search
+  return query.length > 0 && new URLSearchParams(query).get("embed") === "1"
+}
+
+export function isTrackablePublicPath(
+  pathname: string | null | undefined,
+  search?: string,
+): boolean {
+  return !!pathname && !isEmbeddedAnalyticsContext(search) && isPublicAnalyticsPath(pathname)
+}
 
 export function googleCommand(..._args: unknown[]): void {
   window.dataLayer ??= []
@@ -82,6 +101,11 @@ export function updateGooglePageFields(href: string): void {
   try {
     const location = new URL(href, window.location.origin)
     if (location.origin !== window.location.origin) return
+    const embedded = isEmbeddedAnalyticsContext(location.search)
+    if (typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new Event(ANALYTICS_EMBED_CONTEXT_EVENT))
+    }
+    if (embedded) return
     const isPublicPath = isPublicAnalyticsPath(location.pathname)
     recordFirstTouchAttribution({
       pathname: location.pathname,
@@ -117,7 +141,7 @@ export function updateGooglePageFields(href: string): void {
 }
 
 export function startGoogleAds(enabled: boolean = GOOGLE_ADS_TRACKING_ENABLED): void {
-  if (!enabled || window.location.origin !== ANALYTICS_ORIGIN || !isPublicAnalyticsPath(window.location.pathname)
+  if (!enabled || window.location.origin !== ANALYTICS_ORIGIN || !isTrackablePublicPath(window.location.pathname)
     || readAnalyticsConsent() === "denied" || document.getElementById(adsScriptId)) return
   googleCommand("set", "ads_data_redaction", true)
   googleCommand("js", new Date())
@@ -139,13 +163,15 @@ export function bootstrapGoogleAnalytics(): void {
   if (isTauri() || readAnalyticsConsent() === "denied") clearLandingAttribution()
   Object.defineProperty(window, "ga-disable-G-STBCL8F4ZY", {
     configurable: true,
-    get: () => window.location.origin !== ANALYTICS_ORIGIN || !isPublicAnalyticsPath(window.location.pathname),
+    get: () => window.location.origin !== ANALYTICS_ORIGIN || !isTrackablePublicPath(window.location.pathname),
   })
-  const decision = window.location.origin === ANALYTICS_ORIGIN && isPublicAnalyticsPath(window.location.pathname)
+  const embedded = isEmbeddedAnalyticsContext()
+  const decision = !embedded && window.location.origin === ANALYTICS_ORIGIN
+    && isPublicAnalyticsPath(window.location.pathname)
     ? readAnalyticsConsent() ?? "granted"
     : "denied"
   applyGoogleConsent(decision, "default", decision)
-  updateGooglePageFields(window.location.href)
+  if (!embedded) updateGooglePageFields(window.location.href)
 }
 
 export function analyticsConsentCookieValue(decision: AnalyticsConsentDecision): string {

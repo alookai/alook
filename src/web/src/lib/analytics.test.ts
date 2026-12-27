@@ -232,3 +232,12 @@ it("keeps checkout behavior fail-open if currency validation throws", () => {
     expect(() => trackBeginCheckout({ plan_id: "studio", currency: "USD", value: 20, entry_point: "pricing_page" })).not.toThrow()
   } finally { supported.mockRestore() }
 })
+
+it("skips GTM events inside ?embed=1 or iframe contexts", () => {
+  vi.clearAllMocks()
+  vi.stubGlobal("window", { location: new URL("https://alook.ai/pricing?embed=1") })
+  trackPricingView({ auth_state: "guest", current_plan: "none" })
+  vi.stubGlobal("window", { self: {}, top: {}, location: new URL("https://alook.ai/pricing") })
+  trackGithubOutboundClicked("blog")
+  expect(mockSendGTMEvent).not.toHaveBeenCalled()
+})

@@ -3,7 +3,12 @@
 import type { MouseEvent } from "react"
 import { sendGTMEvent } from "@next/third-parties/google";
 import { isTauri } from "@alook/shared/mode"
-import { hasAnalyticsConsent, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
+import {
+  hasAnalyticsConsent,
+  isPublicAnalyticsPath,
+  isTrackablePublicPath,
+  readAnalyticsConsent,
+} from "@/lib/analytics-consent"
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { handoffLandingSignInCta } from "@/lib/landing-sign-in-cta"
@@ -15,7 +20,7 @@ const analyticsPlanIdSet = new Set<string>(analyticsPlanIds)
 
 function sendConsentAwareGTMEvent(payload: Record<string, unknown>, assertCurrent?: () => void) {
   try {
-    if (typeof window === "undefined" || !isPublicAnalyticsPath(window.location.pathname)
+    if (typeof window === "undefined" || !isTrackablePublicPath(window.location.pathname)
       || readAnalyticsConsent() === "denied") return
     if (isTauri() ? !hasAnalyticsConsent() : window.location.origin !== ANALYTICS_ORIGIN) return
     assertCurrent?.()

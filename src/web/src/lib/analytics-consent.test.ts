@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { buildRootSitemap } from "./root-sitemap"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
+  ANALYTICS_EMBED_CONTEXT_EVENT,
   analyticsConsentCookieValue,
   announceAnalyticsConsent,
   applyGoogleConsent,
   bootstrapGoogleAnalytics,
+  isEmbeddedAnalyticsContext,
   isPublicAnalyticsPath,
+  isTrackablePublicPath,
+  startGoogleAds,
   updateGooglePageFields,
   hasAnalyticsConsent,
   parseAnalyticsConsentCookie,
@@ -343,5 +347,56 @@ describe("landing attribution sessionStorage handoff", () => {
     vi.stubGlobal("document", { cookie: "", referrer: "https://www.google.com/" })
     bootstrapGoogleAnalytics()
     expect(storage.getItem("alook:landing-attribution")).toBeNull()
+  })
+})
+
+describe("embedded analytics context gating", () => {
+  it("detects SSR, top-level, ?embed=1, iframe, and throwing window.top fail-closed", () => {
+    vi.stubGlobal("window", undefined)
+    expect(isEmbeddedAnalyticsContext()).toBe(false)
+    vi.stubGlobal("window", { location: new URL("https://alook.ai/tools/codex-config-generator") })
+    expect(isEmbeddedAnalyticsContext()).toBe(false)
+    expect(isTrackablePublicPath("/tools/codex-config-generator")).toBe(true)
+    expect(isEmbeddedAnalyticsContext("?embed=1")).toBe(true)
+    expect(isTrackablePublicPath("/tools/codex-config-generator", "?embed=1")).toBe(false)
+    const selfRef = {}
+    vi.stubGlobal("window", { self: selfRef, top: {}, location: new URL("https://alook.ai/") })
+    expect(isEmbeddedAnalyticsContext()).toBe(true)
+    const throwingWin = { location: new URL("https://alook.ai/") }
+    Object.defineProperty(throwingWin, "top", {
+      get() { throw new DOMException("Blocked a frame with origin", "SecurityError") },
+    })
+    vi.stubGlobal("window", throwingWin)
+    expect(isEmbeddedAnalyticsContext()).toBe(true)
+  })
+
+  it("blocks bootstrap, page fields, attribution storage, and ads when embedded", () => {
+    const local = createMemoryStorage()
+    const session = createMemoryStorage()
+    const dispatchEvent = vi.fn()
+    const browser = {
+      location: new URL("https://alook.ai/tools/codex-config-generator?embed=1&utm_source=blog"),
+      dataLayer: [] as unknown[],
+      localStorage: local,
+      sessionStorage: session,
+      dispatchEvent,
+    }
+    vi.stubGlobal("window", browser)
+    vi.stubGlobal("document", { cookie: "", referrer: "https://outside.example/", getElementById: () => null })
+    bootstrapGoogleAnalytics()
+    expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
+    expect(browser.dataLayer.map(cmd => Array.from(cmd as IArguments))).toEqual([
+      ["consent", "default", {
+        analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied",
+      }],
+    ])
+    expect(local.getItem("alook:first-touch-v1")).toBeNull()
+    expect(session.getItem("alook:landing-attribution")).toBeNull()
+    startGoogleAds(true)
+    expect(browser.dataLayer).toHaveLength(1)
+    updateGooglePageFields("/tools/codex-config-generator?embed=1")
+    expect(dispatchEvent).toHaveBeenCalledOnce()
+    expect((dispatchEvent.mock.calls[0]?.[0] as Event).type).toBe(ANALYTICS_EMBED_CONTEXT_EVENT)
+    expect(browser.dataLayer).toHaveLength(1)
   })
 })

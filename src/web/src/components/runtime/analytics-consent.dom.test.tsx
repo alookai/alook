@@ -26,7 +26,7 @@ vi.mock("@next/third-parties/google", () => ({
 }))
 
 import { AnalyticsConsent, AnalyticsPreferenceControl } from "./analytics-consent"
-import { bootstrapGoogleAnalytics, startGoogleAds } from "@/lib/analytics-consent"
+import { bootstrapGoogleAnalytics, startGoogleAds, updateGooglePageFields } from "@/lib/analytics-consent"
 import { tid } from "@/lib/community/testids"
 import { GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "@/lib/product-analytics-contract"
 
@@ -70,6 +70,14 @@ async function withWindowTopOverride<T>(readTop: () => unknown, run: () => Promi
   } finally {
     vi.stubGlobal("window", previousWindow)
   }
+}
+
+function expectNoEmbeddedTracking(fetcher: ReturnType<typeof vi.fn>) {
+  expect(fetcher).not.toHaveBeenCalled()
+  expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+  expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+  expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
+  expect(document.getElementById("alook-google-ads")).toBeNull()
 }
 
 beforeEach(() => {
@@ -343,24 +351,15 @@ describe("AnalyticsConsent", () => {
   })
 
   it.each([
+    { label: "distinct window.top", url: "/tools/codex-config-generator?embed=1", readTop: () => ({}) },
+    { label: "iframe without ?embed=1", url: "/tools/codex-config-generator", readTop: () => ({}) },
     {
-      label: "cross-origin iframe with distinct window.top",
-      url: "/tools/codex-config-generator?embed=1",
-      readTop: () => ({}),
-    },
-    {
-      label: "cross-origin iframe without ?embed=1 query",
-      url: "/tools/codex-config-generator",
-      readTop: () => ({}),
-    },
-    {
-      label: "cross-origin iframe where window.top throws SecurityError",
+      label: "throwing SecurityError on window.top",
       url: "/tools/codex-config-generator?embed=1",
       readTop: () => { throw new DOMException("Blocked a frame with origin", "SecurityError") },
     },
-  ])("skips consent POST and third-party scripts inside $label", async ({ url, readTop }) => {
-    const pathname = url.split("?", 1)[0]!
-    route.pathname = pathname
+  ])("skips consent POST and scripts inside $label", async ({ url, readTop }) => {
+    route.pathname = url.split("?", 1)[0]!
     window.history.replaceState({}, "", url)
     const fetcher = vi.fn(successfulFetch("granted"))
     vi.stubGlobal("fetch", fetcher)
@@ -368,22 +367,16 @@ describe("AnalyticsConsent", () => {
       const view = render(<StrictMode><AnalyticsConsent /></StrictMode>)
       try {
         await act(async () => { await Promise.resolve() })
-        expect(fetcher).not.toHaveBeenCalled()
-        expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
-        expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
-        expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
-        expect(document.getElementById("alook-google-ads")).toBeNull()
+        expectNoEmbeddedTracking(fetcher)
         expect(document.cookie).toBe("")
         expect(consentCommands().at(-1)?.[2]).toEqual({
           analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied",
         })
-      } finally {
-        view.unmount()
-      }
+      } finally { view.unmount() }
     })
   })
 
-  it("skips consent POST and third-party scripts for top-level ?embed=1 and recovers on SPA exit", async () => {
+  it("skips embedded tracking on ?embed=1 and reacts to popstate & same-path transitions", async () => {
     route.pathname = "/tools/codex-config-generator"
     window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
     const fetcher = vi.fn(successfulFetch("granted"))
@@ -393,11 +386,7 @@ describe("AnalyticsConsent", () => {
     const view = render(<AnalyticsConsent />)
     try {
       await act(async () => { await Promise.resolve() })
-      expect(fetcher).not.toHaveBeenCalled()
-      expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
-      expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
-      expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
-      expect(document.getElementById("alook-google-ads")).toBeNull()
+      expectNoEmbeddedTracking(fetcher)
 
       window.history.replaceState({}, "", "/tools/codex-config-generator")
       act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
@@ -406,11 +395,29 @@ describe("AnalyticsConsent", () => {
       expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
 
       window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
-      act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
+      act(() => { updateGooglePageFields("/tools/codex-config-generator?embed=1") })
       expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
       expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+    } finally { view.unmount() }
+  })
+
+  it("ignores pre-granted cookies and resume/consent events while embedded", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    document.cookie = "alook_analytics_consent=v1.granted; Path=/"
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    const view = render(<AnalyticsConsent />)
+    try {
+      fireEvent(window, new Event("focus"))
+      fireEvent(window, new Event("pageshow"))
+      fireEvent(document, new Event("visibilitychange"))
+      fireEvent(window, new CustomEvent("alook:analytics-consent-change", { detail: "denied" }))
+      expectNoEmbeddedTracking(fetcher)
+      expect(navigation.reload).not.toHaveBeenCalled()
     } finally {
-      view.unmount()
+      try { view.unmount() } finally { visibilitySpy.mockRestore() }
     }
   })
 
@@ -449,6 +456,9 @@ it("uses the Google command protocol and an empty direct referrer for Native All
   platform.isTauri.mockReturnValue(true)
   document.cookie = "alook_analytics_consent=v1.granted; Path=/"
   render(<AnalyticsConsent />)
+  expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(false)
+  window.history.replaceState({}, "", "/?embed=1")
+  expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   const command = window.dataLayer?.find(item => Array.from(item as IArguments)[1] === "page_referrer")
   expect(Object.prototype.toString.call(command)).toBe("[object Arguments]")
   expect(Array.from(command as IArguments)).toEqual(["set", "page_referrer", ""])

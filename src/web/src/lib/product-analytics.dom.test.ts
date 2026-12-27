@@ -797,4 +797,18 @@ describe("Desktop product analytics", () => {
     expect(window.sessionStorage.getItem("alook:wae-auth-start")).toBeNull()
     resetAnalyticsFoundationForTests()
   })
+
+  it("skips WAE mirroring and GA4 tracking when embedded via ?embed=1", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<typeof navigator.sendBeacon>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    window.history.replaceState(null, "", "/tools/codex-config-generator?embed=1")
+    await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "get_started" })
+    await vi.dynamicImportSettled()
+    flushAnalyticsEvents()
+    expect(sendBeacon).not.toHaveBeenCalled()
+    expect(window.dataLayer).toEqual([])
+    expect(document.getElementById("alook-product-events")).toBeNull()
+    resetAnalyticsFoundationForTests()
+  })
 })
