@@ -120,6 +120,7 @@ export function spawnAgentSession(
     spawnFailureReason: null,
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
+    stallAuditEmitted: false,
     spawnOrdinal: host.nextSpawnOrdinal(),
     spawnStartedAtMs: host.now(),
     turnStartedAtMs: null,

@@ -1054,6 +1054,11 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       }),
       expect.anything(),
     );
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
+      ),
+    ).toHaveLength(0);
 
     controlWritable = true;
     now = 105;
@@ -1064,10 +1069,16 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       status: "stopping",
       stalledSessionId: "sess-poison",
     });
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
+      ),
+    ).toHaveLength(1);
   }));
 
   it("defers a repeated stall termination and restores the exact session when fencing fails", () => withFakeTimers(async () => {
     let now = 0;
+    const onBotAuditEvent = vi.fn();
     let controlWritable = false;
     const forgetSession = vi.fn(() => controlWritable);
     const { manager, session } = await bootStallSession({
@@ -1088,6 +1099,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
           clearSessionStall: () => true,
           forgetSession,
         }),
+        onBotAuditEvent,
         now: () => now,
       },
     });
@@ -1101,6 +1113,16 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       stalledSessionId: "sess-poison",
       stoppingSince: null,
     });
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "resume_control_update_failed",
+      ),
+    ).toHaveLength(1);
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
+      ),
+    ).toHaveLength(0);
 
     controlWritable = true;
     now = 105;
@@ -1112,6 +1134,11 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       sessionId: null,
       stalledSessionId: null,
     });
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
+      ),
+    ).toHaveLength(1);
   }));
 
   it("keeps the allowance consumed when its durable clear transition fails", async () => {
@@ -1405,6 +1432,183 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
     await sessions[1]!.fire("exit", { code: 0, reason: "requested" });
     expect(launches[2]!.config.sessionId).toBeUndefined();
     expect(sessions).toHaveLength(3);
+  }));
+});
+
+describe("AgentProcessManager — stall timeout error audit", () => {
+  const EXPECTED_STALL_MESSAGE =
+    "No response before timeout. Check your AI agent sign-in or network connection, then try again.";
+
+  it("emits a single zero-PII stall_timeout audit on active-turn watchdog termination and keeps post-kill exit free of abnormal_exit", () => withFakeTimers(async () => {
+    let now = 0;
+    const onBotAuditEvent = vi.fn();
+    const { mgr, session } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+      onBotAuditEvent: onBotAuditEvent as never,
+    });
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "secret-prompt-token" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-active-1" });
+
+    now = 100;
+    await vi.advanceTimersByTimeAsync(10);
+    await session.fire("exit", { signal: "SIGKILL", reason: "requested" });
+
+    const errorCalls = onBotAuditEvent.mock.calls.filter(
+      ([, ev]) => (ev as { kind?: string })?.kind === "error",
+    );
+    expect(errorCalls).toHaveLength(1);
+    expect(errorCalls[0]).toEqual([
+      "a1",
+      {
+        kind: "error",
+        payload: {
+          scope: "runtime",
+          code: "stall_timeout",
+          message: EXPECTED_STALL_MESSAGE,
+          model: null,
+        },
+      },
+      expect.objectContaining({ sessionId: "sess-active-1" }),
+    ]);
+    expect(JSON.stringify(errorCalls[0])).not.toContain("secret-prompt-token");
+  }));
+
+  it("keeps intentional idle stop and stuck-reset termination silent with zero stall_timeout audit", () => withFakeTimers(async () => {
+    let now = 0;
+    const onBotAuditEvent = vi.fn();
+    const { mgr, session } = makeManager({
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 500,
+      idleTimeoutMs: 50,
+      onBotAuditEvent: onBotAuditEvent as never,
+    });
+    const stopSpy = vi.spyOn(session, "stop");
+    mgr.start();
+    mgr.deliver("a1", { seq: 1, text: "hi" });
+    session.startResolver?.();
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "sess-idle" });
+    await session.fire("runtime_event", { kind: "turn_end" });
+
+    now = 60;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(stopSpy).toHaveBeenCalledWith({ reason: "idle_timeout", forceAfterMs: 2_000 });
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string })?.kind === "error",
+      ),
+    ).toHaveLength(0);
+
+    // Stuck reset termination must also emit zero stall_timeout audit.
+    let resetNow = 0;
+    const onResetAudit = vi.fn();
+    const resetRun = makeManager({
+      now: () => resetNow,
+      tickIntervalMs: 5,
+      staleThresholdMs: 500,
+      resetStuckThresholdMs: 50,
+      onBotAuditEvent: onResetAudit as never,
+    });
+    const resetStopSpy = vi.spyOn(resetRun.session, "stop");
+    resetRun.mgr.start();
+    resetRun.mgr.deliver("a1", { seq: 1, text: "hi" });
+    resetRun.session.startResolver?.();
+    await Promise.resolve();
+    await resetRun.session.fire("runtime_event", { kind: "session_init", sessionId: "sess-reset" });
+    resetRun.mgr.markResetting("a1");
+
+    resetNow = 60;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(resetStopSpy).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+    expect(
+      onResetAudit.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string })?.kind === "error",
+      ),
+    ).toHaveLength(0);
+  }));
+
+  it("emits identical stall_timeout audits on first stall and fenced retry stall, and dedupes duplicate effects per spawn", () => withFakeTimers(async () => {
+    let now = 0;
+    const onBotAuditEvent = vi.fn();
+    const sessions: FakeSession[] = [];
+    let resolution:
+      | { kind: "session"; sessionId: string; stalledSessionId: string | null; fencedSessionId: string | null }
+      | { kind: "barrier"; type: "stall_recovery"; forgottenSessionId: string | null; fencedSessionId: string | null } = {
+      kind: "session",
+      sessionId: "sess-repeat",
+      stalledSessionId: null,
+      fencedSessionId: null,
+    };
+    const mgr = createTestManager({
+      baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-repeat" } as LaunchContext["config"] }),
+      sessionFactory: () => {
+        const session = fakeSession(`repeat-${sessions.length + 1}`);
+        session.stop = vi.fn(session.stop.bind(session));
+        sessions.push(session);
+        return session;
+      },
+      timeline: timelineStub({
+        setSession: vi.fn(),
+        resumeSessionId: () => resolution.kind === "session" ? resolution.sessionId : null,
+        resolveResumeSession: () => resolution,
+        recordSessionStall: (_agentId: string, sessionId: string) => {
+          resolution = { kind: "session", sessionId, stalledSessionId: sessionId, fencedSessionId: null };
+          return true;
+        },
+        clearSessionStall: () => true,
+        forgetSession: (_agentId: string, _type?: string, forgottenSessionId?: string) => {
+          resolution = {
+            kind: "barrier",
+            type: "stall_recovery",
+            forgottenSessionId: forgottenSessionId ?? null,
+            fencedSessionId: forgottenSessionId ?? null,
+          };
+          return true;
+        },
+      }),
+      onBotAuditEvent: onBotAuditEvent as never,
+      now: () => now,
+      tickIntervalMs: 5,
+      staleThresholdMs: 100,
+    });
+    mgr.start();
+    mgr.register("a1", { sessionId: "sess-repeat" });
+    mgr.deliver("a1", { id: "w1", seq: 1, text: "first" });
+    sessions[0]!.startResolver?.();
+    await sessions[0]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-repeat" });
+
+    // 1st stall (recordSessionId)
+    now = 100;
+    await vi.advanceTimersByTimeAsync(5);
+    // Re-applying terminate_stalled against the same spawn instance must not double-emit.
+    const internalHost = (mgr as unknown as { host: { applyEffect: (e: { type: "terminate_stalled"; agentId: string }) => void } }).host;
+    internalHost.applyEffect({ type: "terminate_stalled", agentId: "a1" });
+
+    // Exit triggers auto-retry respawn on same session, which stalls again (forgetSessionId).
+    await sessions[0]!.fire("exit", { signal: "SIGKILL", reason: "requested" });
+    sessions[1]!.startResolver?.();
+    await sessions[1]!.fire("runtime_event", { kind: "session_init", sessionId: "sess-repeat" });
+    now = 200;
+    await vi.advanceTimersByTimeAsync(5);
+    await sessions[1]!.fire("exit", { signal: "SIGKILL", reason: "requested" });
+
+    const stallAudits = onBotAuditEvent.mock.calls.filter(
+      ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "stall_timeout",
+    );
+    expect(stallAudits).toHaveLength(2);
+    expect(stallAudits[0]![1]).toEqual(stallAudits[1]![1]);
+    expect((stallAudits[0]![1] as { payload: { message: string } }).payload.message).toBe(EXPECTED_STALL_MESSAGE);
+    expect(
+      onBotAuditEvent.mock.calls.filter(
+        ([, ev]) => (ev as { kind?: string; payload?: { code?: string } })?.payload?.code === "abnormal_exit",
+      ),
+    ).toHaveLength(0);
   }));
 });
 

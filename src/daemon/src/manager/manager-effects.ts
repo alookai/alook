@@ -13,6 +13,9 @@ import {
 } from "./manager-trace-types.js";
 import { deriveActivitySnapshot } from "./manager-trace-recorder.js";
 
+const STALL_TIMEOUT_AUDIT_MESSAGE =
+  "No response before timeout. Check your AI agent sign-in or network connection, then try again.";
+
 export function dispatchManagerEvent(
   host: ManagerRuntimeHost,
   event: ManagerEvent,
@@ -278,12 +281,30 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
           sessionId: effect.forgetSessionId,
         });
       }
+      const agent = host.state.agents[effect.agentId];
+      const hadActiveTurn = Boolean(agent?.turnActive || spawnState?.hadActiveTurnAtInterrupt);
       if (effect.type === "terminate_stalled" && spawnState) {
-        if (host.state.agents[effect.agentId]?.turnActive) spawnState.hadActiveTurnAtInterrupt = true;
+        if (agent?.turnActive) spawnState.hadActiveTurnAtInterrupt = true;
         host.closeTurn(spawnState, spawnState.activeSpan, {
           event: "turn_abort",
           abortCause: "terminate_stalled",
         });
+      }
+      if (
+        effect.type === "terminate_stalled"
+        && hadActiveTurn
+        && !agent?.resetting
+        && !spawnState?.superseded
+        && !host.shuttingDown
+        && !spawnState?.stallAuditEmitted
+      ) {
+        if (spawnState) spawnState.stallAuditEmitted = true;
+        host.emitErrorAudit(
+          effect.agentId,
+          "runtime",
+          "stall_timeout",
+          STALL_TIMEOUT_AUDIT_MESSAGE,
+        );
       }
       if (spawnState) spawnState.suppressExitLog = true;
       if (effect.type === "terminate_stalled") {

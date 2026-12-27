@@ -28,6 +28,27 @@ const shortExitCard = buildBotErrorEmbed({
   occurredAt: "2026-12-03T10:29:04.000Z",
 })
 
+const stallTimeoutCard = buildBotErrorEmbed({
+  botId: "demo-alli",
+  eventId: "ev_stall_timeout",
+  scope: "runtime",
+  code: "stall_timeout",
+  message: "No response before timeout. Check your AI agent sign-in or network connection, then try again.",
+  model: "claude-sonnet-4-6",
+  occurredAt: "2026-12-03T16:04:18.000Z",
+})
+
+const STALL_TIMEOUT_DM_MSG: Msg & { grouped: boolean } = {
+  id: "demo-bot-error-stall-msg",
+  type: "chat",
+  grouped: false,
+  authorId: "demo-alli",
+  authorName: "Claudette",
+  createdAt: "2026-12-03T16:04:18.000Z",
+  content: formatBotErrorFallbackContent(stallTimeoutCard),
+  botError: stallTimeoutCard,
+}
+
 const DM_STREAM_MSG: Msg & { grouped: boolean } = {
   id: "demo-bot-error-msg",
   type: "chat",
@@ -188,6 +209,14 @@ export const InDmMessage: Story = {
   render: () => (
     <div className="rounded-lg border border-border bg-background p-3">
       <Message m={DM_STREAM_MSG} />
+    </div>
+  ),
+}
+
+export const StallTimeoutInDm: Story = {
+  render: () => (
+    <div className="rounded-lg border border-border bg-background p-3">
+      <Message m={STALL_TIMEOUT_DM_MSG} />
     </div>
   ),
 }

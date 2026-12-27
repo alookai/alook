@@ -1242,6 +1242,47 @@ describe("WebSocketDurableObject", () => {
       expect(mockCreateMessage).toHaveBeenCalledTimes(1)
     })
 
+    it("delivers stall_timeout DM card immediately on first stall and dedupes fenced retry within 6h cooldown", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-12-27T04:00:00.000Z"))
+      const { durable, ws } = setup()
+      let seq = 0
+      mockInsertBotActivityEventAndPrune.mockImplementation(async () => ({
+        id: `audit_stall_${++seq}`,
+        createdAt: new Date().toISOString(),
+      }))
+
+      const stallPayload = {
+        scope: "runtime" as const,
+        code: "stall_timeout",
+        message: "No response before timeout. Check your AI agent sign-in or network connection, then try again.",
+        model: "claude-sonnet-4-6",
+      }
+
+      // 1st stall delivers the DM BotErrorCard immediately (not suppressed as transient).
+      await sendErrorAudit(durable, ws, stallPayload, { eventId: "ev_stall_1" })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(1)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+      expect(mockCreateMessage.mock.calls[0]![1]).toMatchObject({
+        content: `Response timed out: ${stallPayload.message}`,
+      })
+      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_stall_1"))
+
+      // 2nd stall after retry/fence (6m later) still logs in audit table but dedupes DM card via 6h cooldown.
+      vi.advanceTimersByTime(6 * 60_000)
+      await sendErrorAudit(durable, ws, stallPayload, { eventId: "ev_stall_2" })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(2)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_stall_2"))
+
+      // Healthy activity clears cooldown so a later stall alerts again.
+      await sendAudit(durable, ws, { kind: "tool_call", payload: { name: "Read" } })
+      vi.advanceTimersByTime(61_000)
+      await sendErrorAudit(durable, ws, stallPayload, { eventId: "ev_stall_3" })
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(4)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(2)
+    })
+
     it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed without locking 6h cooldown", async () => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
