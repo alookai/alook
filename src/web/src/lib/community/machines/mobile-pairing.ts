@@ -1,10 +1,28 @@
 import { getClientPlatform, isDesktop, isMobile, isTauri } from "@alook/shared/mode"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import type { DownloadPlatform } from "@/lib/download-platforms"
 
-export const DESKTOP_DOWNLOAD_SHARE_URL = "https://alook.ai/download"
+const DESKTOP_DOWNLOAD_SHARE_URL = "https://alook.ai/download"
 
 export type DesktopLinkShareOutcome = "shared" | "copied" | "cancelled" | "failed"
+export type MobilePairingAnalyticsSurface = "machines_empty" | "pair_sheet"
+export type MobilePairingAnalyticsTarget =
+  | "desktop_link_share"
+  | "desktop_link_copy"
+  | "computer_nearby"
+
+export function trackMobilePairingAction(
+  surface: MobilePairingAnalyticsSurface,
+  target: MobilePairingAnalyticsTarget,
+): void {
+  trackAnalyticsEvent({
+    kind: "interaction",
+    name: "machine_pair.mobile",
+    surface,
+    target,
+  })
+}
 
 export function isMobileMachinePairingContext({
   hydrated,

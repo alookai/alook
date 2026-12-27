@@ -689,6 +689,7 @@ export const tid = {
   desktopOnboardingAgentOption: (runtime: string) => `community-desktop-onboarding-agent-${runtime}`,
   desktopOnboardingInstallCard: (runtime: string) => `community-desktop-onboarding-install-${runtime}`,
   desktopOnboardingInstallCopy: (runtime: string) => `community-desktop-onboarding-install-copy-${runtime}`,
+  desktopOnboardingBack: "community-desktop-onboarding-back",
   desktopOnboardingTroubleshoot: "community-desktop-onboarding-troubleshoot",
   desktopOnboardingRefresh: "community-desktop-onboarding-refresh",
   desktopOnboardingRetry: "community-desktop-onboarding-retry",
