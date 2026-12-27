@@ -385,12 +385,22 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
   const onErr = vm.newFunction("onErr", (errHandle) => {
     postFail(safeDumpError(errHandle));
   });
-  vm.unwrapResult(vm.callFunction(nativePromiseThen, promiseHandle, onOk, onErr)).dispose();
+  const thenRes = vm.callFunction(nativePromiseThen, promiseHandle, onOk, onErr);
   onOk.dispose();
   onErr.dispose();
   promiseHandle.dispose();
+  if (thenRes.error) {
+    const dumped = safeDumpError(thenRes.error);
+    thenRes.error.dispose();
+    postFail(dumped);
+    return;
+  }
+  thenRes.value.dispose();
   drainJobs();
 }).catch((err) => {
-  parentPort.postMessage({ kind: "done", ok: false, error: { message: err?.message || String(err) } });
+  const rawMsg = String(err?.message || err);
+  const maxChars = workerData.maxErrorMessageChars || 4096;
+  const msg = rawMsg.length > maxChars ? rawMsg.slice(0, maxChars) + "...(truncated)" : rawMsg;
+  parentPort.postMessage({ kind: "done", ok: false, error: { message: msg } });
 });
 `;

@@ -657,5 +657,35 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         code: `let x = "a".repeat(1024); for (let i = 0; i < 20; i++) x = [x, x]; return x;`,
       }),
     ).rejects.toMatchObject({ code: "invalid_argument" });
+
+    // Promise[Symbol.species] getter throws must route through safeDumpError (bounded string + 80ms interrupt cap)
+    await expect(
+      executeComputerScript({
+        actorKey: "species-huge",
+        allowMutations: false,
+        controller,
+        code: `Object.defineProperty(Promise, Symbol.species, { get() { throw "X".repeat(5 * 1024 * 1024); } }); return 1;`,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      const msg = (err as { message?: string })?.message ?? "";
+      return msg.length > 0 && msg.length <= 4_120;
+    });
+
+    const tSpeciesSpin = Date.now();
+    await expect(
+      executeComputerScript({
+        actorKey: "species-spin",
+        allowMutations: false,
+        controller,
+        timeoutMs: 5_000,
+        code: [
+          "Object.defineProperty(Promise, Symbol.species, {",
+          "  get() { throw { get message() { while (true) {} } }; },",
+          "});",
+          "return 1;",
+        ].join("\n"),
+      }),
+    ).rejects.toMatchObject({ code: "accessibility_error" });
+    expect(Date.now() - tSpeciesSpin).toBeLessThan(1_500);
   });
 });
