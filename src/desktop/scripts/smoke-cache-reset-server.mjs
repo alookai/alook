@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -178,6 +179,148 @@ export async function startDualStackServer(handler) {
   };
 }
 
+export const WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS = [
+  ["EBWebView", "lockfile"],
+  ["EBWebView", "Default", "LOCK"],
+  ["EBWebView", "Default", "Service Worker", "Database", "LOCK"],
+  ["EBWebView", "Default", "Service Worker", "ScriptCache", "index"],
+  ["EBWebView", "Default", "Local Storage", "leveldb", "LOCK"],
+  ["EBWebView", "Default", "Network", "Cookies"],
+];
+
+const WINDOWS_WEBVIEW_COUNT_SCRIPT = [
+  "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\");",
+  "$matched = [System.Collections.Generic.HashSet[int]]::new();",
+  "foreach ($p in $procs) { if ($p.CommandLine -and $p.CommandLine.IndexOf($env:ALOOK_SMOKE_PROFILE_TOKEN, [StringComparison]::OrdinalIgnoreCase) -ge 0) { [void]$matched.Add([int]$p.ProcessId) } }",
+  "do { $added = $false; foreach ($p in $procs) { if ($matched.Contains([int]$p.ParentProcessId) -and $matched.Add([int]$p.ProcessId)) { $added = $true } } } while ($added);",
+  "$matched.Count",
+].join(" ");
+
+function defaultRunPowerShell(args, env, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "powershell.exe",
+      args,
+      { env, timeout: timeoutMs, windowsHide: true },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(String(stdout ?? ""));
+      },
+    );
+  });
+}
+
+export async function countWindowsWebViewProcesses(smokeDir, options = {}) {
+  const token = String(smokeDir ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  if (!token) return null;
+  const runPowerShell = options.runPowerShell ?? defaultRunPowerShell;
+  const timeoutMs = options.timeoutMs ?? 5_000;
+  try {
+    const stdout = await runPowerShell(
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WEBVIEW_COUNT_SCRIPT],
+      { ...(options.env ?? process.env), ALOOK_SMOKE_PROFILE_TOKEN: token },
+      timeoutMs,
+    );
+    const trimmed = String(stdout ?? "").trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    return Number.parseInt(trimmed, 10);
+  } catch {
+    return null;
+  }
+}
+
+function defaultIsFileLocked(filePath) {
+  try {
+    const fd = fs.openSync(filePath, "r+");
+    fs.closeSync(fd);
+    return false;
+  } catch (error) {
+    return error?.code !== "ENOENT";
+  }
+}
+
+export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") {
+    return { released: true, elapsedMs: 0, processChecks: 0, remainingProcesses: 0 };
+  }
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const isFileLocked = options.isFileLocked ?? defaultIsFileLocked;
+  const countProcesses = options.countProcesses ?? ((dir) => countWindowsWebViewProcesses(dir));
+  const logger = options.log ?? log;
+  const timeoutMs = options.timeoutMs ?? 25_000;
+  const lockPollMs = options.lockPollMs ?? 100;
+  const processPollMs = options.processPollMs ?? 250;
+  const settleMs = options.settleMs ?? 200;
+  const fallbackSettleMs = options.fallbackSettleMs ?? 600;
+
+  const lockPaths = WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS.map((segments) =>
+    path.join(smokeDir, ...segments),
+  );
+  const findLockedPath = () => lockPaths.find((lockPath) => isFileLocked(lockPath)) ?? null;
+
+  const start = now();
+  const deadline = start + timeoutMs;
+  let processChecks = 0;
+  let lastLockedPath = null;
+  let lastProcessCount = null;
+  let fallbackCleanStreak = 0;
+
+  while (now() < deadline) {
+    const lockedPath = findLockedPath();
+    if (lockedPath) {
+      lastLockedPath = lockedPath;
+      fallbackCleanStreak = 0;
+      await sleep(lockPollMs);
+      continue;
+    }
+    lastLockedPath = null;
+    processChecks += 1;
+    const remaining = await countProcesses(smokeDir);
+    lastProcessCount = remaining;
+    if (remaining === 0) {
+      await sleep(settleMs);
+      const relocked = findLockedPath();
+      if (!relocked) {
+        const elapsedMs = now() - start;
+        logger(
+          `${label}: Windows EBWebView locks & processes released in ${elapsedMs}ms (processChecks=${processChecks})`,
+        );
+        return { released: true, elapsedMs, processChecks, remainingProcesses: 0 };
+      }
+      lastLockedPath = relocked;
+      continue;
+    }
+    if (remaining === null) {
+      fallbackCleanStreak += 1;
+      await sleep(fallbackSettleMs);
+      if (fallbackCleanStreak >= 2 && !findLockedPath()) {
+        const elapsedMs = now() - start;
+        logger(
+          `${label}: Windows EBWebView locks released in ${elapsedMs}ms (process check unavailable; fallback settle complete)`,
+        );
+        return { released: true, elapsedMs, processChecks, remainingProcesses: null };
+      }
+      continue;
+    }
+    fallbackCleanStreak = 0;
+    await sleep(processPollMs);
+  }
+
+  const elapsedMs = now() - start;
+  logger(
+    `warning: ${label}: Windows EBWebView teardown still busy after ${elapsedMs}ms (lockedPath=${JSON.stringify(lastLockedPath)}, remainingProcesses=${JSON.stringify(lastProcessCount)}, processChecks=${processChecks})`,
+  );
+  return {
+    released: false,
+    elapsedMs,
+    processChecks,
+    remainingProcesses: lastProcessCount,
+    lockedPath: lastLockedPath,
+  };
+}
+
 export function createReleaseServerController(releases, bus) {
   const state = {
     activeKey: "PrevRelease",
@@ -188,6 +331,7 @@ export function createReleaseServerController(releases, bus) {
     stats: {
       cRequests: 0,
       versionRequests: 0,
+      swRequests: 0,
       returned426: 0,
       returnedBumpedVersion: 0,
       slowUpgradeNavigations: 0,
@@ -206,6 +350,7 @@ export function createReleaseServerController(releases, bus) {
     state.stats = {
       cRequests: 0,
       versionRequests: 0,
+      swRequests: 0,
       returned426: 0,
       returnedBumpedVersion: 0,
       slowUpgradeNavigations: 0,
@@ -275,6 +420,7 @@ export function createReleaseServerController(releases, bus) {
     }
 
     if (req.method === "GET" && pathname === "/sw.js") {
+      state.stats.swRequests += 1;
       log(`HTTP GET /sw.js -> ${release.key} (${release.mainBuildId.slice(0, 8)})`);
       res.writeHead(200, {
         "content-type": "application/javascript; charset=utf-8",
