@@ -1,5 +1,18 @@
 [
   {
+    "version": "v0.1.127",
+    "date": "2026-12-27",
+    "summary": "Reliable mobile sign-in, instant network-switch recovery, and smoother Schedule UX",
+    "highlights": [
+      "Hardened mobile OAuth sign-in across iOS and Android with custom-scheme session return, in-app Custom Tabs, faster app-association caching, and automatic return handoff",
+      "Added automatic VPN and network-switch recovery across Web, iOS, Android, macOS, Windows, and Linux with native interface-change listeners and bounded request timeouts",
+      "Improved Schedule UX with draft-prefilled Ask Bot prompts, rolling week and mobile Agenda defaults, and one-tap jump to the next or last scheduled event",
+      "Accelerated real-time connection startup with 1-RTT WebSocket authentication and eliminated DM sidebar bot-chat flash-close and expand delays",
+      "Upgraded daemon computer control to isolated QuickJS Code-Act scripting with driver fixes, added automatic Cursor ACP workspace trust with clearer auth errors, and hardened app update recovery"
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v0.1.127"
+  },
+  {
     "version": "v0.1.126",
     "date": "2026-12-27",
     "summary": "Smoother onboarding, unified model validation, and timeout error cards",

@@ -1,5 +1,11 @@
 [
   {
+    "version": "v0.1.127",
+    "date": "2026-12-27",
+    "summary": "Reliable mobile sign-in, instant network-switch recovery, and smoother Schedule UX",
+    "highlightCount": 5
+  },
+  {
     "version": "v0.1.126",
     "date": "2026-12-27",
     "summary": "Smoother onboarding, unified model validation, and timeout error cards",
