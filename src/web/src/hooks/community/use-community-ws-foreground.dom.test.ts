@@ -794,7 +794,28 @@ describe("community foreground message reconciliation", () => {
       }
       if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
       if (url.startsWith("/api/community/users/me/attention")) {
-        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+        return {
+          resources: {
+            viewerId: "u_me",
+            servers: [],
+            serverMemberships: [],
+            channels: [],
+            memberships: [],
+            profiles: [],
+            messages: [],
+          },
+          scopes: [],
+          items: [],
+          limit: 50,
+          truncated: false,
+          included: {
+            servers: [],
+            channels: [],
+            dms: [],
+            profiles: [],
+            messages: [],
+          },
+        }
       }
       throw new Error(`unexpected fetch: ${url}`)
     })
