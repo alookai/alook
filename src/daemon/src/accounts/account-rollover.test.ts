@@ -363,6 +363,23 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
         pinned: "acc_d",
         text: "during-teardown",
       });
+
+      // Second updateSettings resolves after rollover marks pendingAccountRollover -> while-loop restarts cleanly.
+      h.sessions.bot_cfg[1]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg.status).toBe("running"));
+      await completeTurn(h.sessions.bot_cfg[1]!, "cf-2", "sess-cf-2");
+      let resolveSettings2!: (r: { status: "applied" }) => void;
+      h.sessions.bot_cfg[1]!.updateSettings = () => new Promise((res) => { resolveSettings2 = res as never; });
+      holdTd = false;
+      const updP2 = h.mgr.updateRuntimeConfig(
+        "bot_cfg",
+        makeRuntimeConfig({ runtime: "codex-cli", reasoningEffort: "medium", runtimeConfigRevision: 3 }),
+      );
+      await vi.waitFor(() => expect(resolveSettings2).toBeTypeOf("function"));
+      h.active["codex-cli"] = "acc_e";
+      await h.mgr.rolloverBackendSessions(["codex-cli"]);
+      resolveSettings2({ status: "applied" });
+      expect(await updP2).toBe("saved_for_start");
     } finally {
       await h.mgr.stopAll().catch(() => {});
     }
@@ -371,13 +388,16 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
   it("aborts batch/non-batch unread prep cleanly (onSkipped/onReturned + mixed non-unread requeue)", async () => {
     const events: string[] = [];
     let activeAcct: string | null = "acc_a";
-    let mode: "deliver" | "skip" = "deliver";
     let releasePrep!: () => void;
-    let prepGate = new Promise<void>((r) => { releasePrep = r; });
+    const prepGate = new Promise<void>((r) => { releasePrep = r; });
 
-    // 1. Production batch path (sessionSupportsBatchPreparation: true) with REAL mixed [unread, non-unread] batch!
+    // 1. Production batch path on a RUNNING idle session with REAL mixed [unread, non-unread] in inputDeliveries!
     const batchStarts: Array<{ pinned: string | null | undefined; text: string }> = [];
     let batchCount = 0;
+    let firstSession!: FakeSession;
+    let releaseCoalesce!: () => void;
+    const coalesceGate = new Promise<void>((r) => { releaseCoalesce = r; });
+    const queuedForBatch: Array<{ id: string; kind: "user"; text: string }> = [];
     const mgrBatch = new AgentProcessManager({
       driverFor: () => fakeDriver("codex-cli"),
       sessionSupportsBatchPreparation: true,
@@ -389,9 +409,6 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       activeAccountIdFor: () => activeAcct,
       prepareUnreadDelivery: async () => {
         await prepGate;
-        if (mode === "skip") {
-          return { kind: "skip", onSkipped: () => { events.push("batch:onSkipped"); } };
-        }
         return {
           kind: "deliver",
           text: "prepared unread",
@@ -404,25 +421,34 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
         batchCount += 1;
         const pinned = ctx.resolveAccountEnv?.("codex-cli")?.accountId;
         const s = fakeSession({ closeOnStop: true });
+        if (batchCount === 1) firstSession = s;
         const origStart = s.start.bind(s);
+        const origSend = s.send.bind(s);
         s.start = async (input) => {
-          if (batchCount === 1 && prepareDeliveryBatch) {
-            // Coalesce real mixed [unread, non-unread] batch so requeue path executes!
-            const nonUnread = { id: "nu-1", kind: "user" as const, text: "direct non-unread" };
-            await s.send(nonUnread).catch(() => {});
-            const prepared = await prepareDeliveryBatch([input, nonUnread], { delivery: "prompt" });
-            if (prepared.length === 0) return { status: "skipped", commandId: input.id };
-          }
           batchStarts.push({ pinned, text: input.text });
           return origStart(input);
+        };
+        s.send = async (input) => {
+          if (batchCount === 1 && prepareDeliveryBatch) {
+            queuedForBatch.push({ id: input.id, kind: "user", text: input.text });
+            if (queuedForBatch.length === 1) {
+              await coalesceGate;
+              const prepared = await prepareDeliveryBatch([...queuedForBatch], { delivery: "prompt" });
+              if (prepared.length === 0) return { status: "skipped", commandId: input.id };
+            }
+            return { status: "accepted", commandId: input.id, delivery: "prompt", turnId: "t-batch" };
+          }
+          return origSend(input);
         };
         return s as never;
       },
     });
 
-    // 2. Non-batch path + prepared.kind === "skip" must invoke onSkipped without spurious notifyUnreadDropped.
+    // 2. Non-batch paths: post-prep skip (onSkipped without drop) and open-time unread abort.
     let releaseSkip!: () => void;
     const skipGate = new Promise<void>((r) => { releaseSkip = r; });
+    let releaseOpenUnread!: () => void;
+    const openUnreadGate = new Promise<void>((r) => { releaseOpenUnread = r; });
     const mgrSkip = new AgentProcessManager({
       driverFor: () => fakeDriver("codex-cli"),
       baseContextFor: (agentId) => ({
@@ -435,27 +461,37 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
         await skipGate;
         return { kind: "skip", onSkipped: () => { events.push("nonbatch:onSkipped"); } };
       },
-      onUnreadDropped: (_id, launchId) => { events.push(`nonbatch:drop:${launchId}`); },
-      sessionFactory: () => fakeSession({ closeOnStop: true }) as never,
+      onUnreadDropped: (_id, launchId, retryable) => { events.push(`nonbatch:drop:${launchId}:${retryable}`); },
+      sessionFactory: async ({ agentId }) => {
+        if (agentId === "bot_open_u") await openUnreadGate;
+        return fakeSession({ closeOnStop: true }) as never;
+      },
     });
 
     try {
+      // Establish running idle session on acc_a first so BOTH u1 and nu-1 enter state.inputDeliveries!
       mgrBatch.register("bot_b", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
-      mgrBatch.deliver("bot_b", { id: "u1", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-1" });
+      mgrBatch.deliver("bot_b", { id: "boot", text: "boot" });
+      await vi.waitFor(() => expect(firstSession).toBeDefined());
+      firstSession.startResolver?.();
+      await vi.waitFor(() => expect(mgrBatch.snapshot().agents.bot_b.status).toBe("running"));
+      await completeTurn(firstSession, "boot", "s-boot");
       await drainEventTasks();
-      // Deliver non-unread so state.inputDeliveries has it when batch prep aborts!
+
+      mgrBatch.deliver("bot_b", { id: "u1", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-1" });
       mgrBatch.deliver("bot_b", { id: "nu-1", text: "direct non-unread" });
+      await vi.waitFor(() => expect(queuedForBatch).toHaveLength(2));
+      releaseCoalesce();
+      await drainEventTasks();
       activeAcct = "acc_b";
       await mgrBatch.rolloverBackendSessions(["codex-cli"]);
       releasePrep();
-      await vi.waitFor(() => expect(batchStarts).toHaveLength(1));
-      expect(batchStarts[0]).toEqual({ pinned: "acc_b", text: "direct non-unread" });
+      await vi.waitFor(() => expect(batchStarts).toHaveLength(2));
+      expect(batchStarts[1]).toEqual({ pinned: "acc_b", text: "direct non-unread" });
       expect(events).toContain("batch:onReturned:true");
       expect(events).toContain("batch:drop:L-1:true");
 
       // Non-batch skip under rollover: calls onSkipped, never calls notifyUnreadDropped!
-      mode = "skip";
-      prepGate = new Promise<void>((r) => { releasePrep = r; });
       mgrSkip.register("bot_s", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
       mgrSkip.deliver("bot_s", { id: "u2", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-2" });
       await drainEventTasks();
@@ -464,7 +500,16 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       releaseSkip();
       await vi.waitFor(() => expect(mgrSkip.snapshot().agents.bot_s.status).toBe("idle"));
       expect(events).toContain("nonbatch:onSkipped");
-      expect(events).not.toContain("nonbatch:drop:L-2");
+      expect(events.some((e) => e.startsWith("nonbatch:drop:L-2"))).toBe(false);
+
+      // Open-time rollover on unread wake aborts cleanly with retryable drop (no prep run).
+      mgrSkip.register("bot_open_u", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      mgrSkip.deliver("bot_open_u", { id: "u3", text: "unread", includeWakeFooter: true, unreadLaunchId: "L-open" });
+      await drainEventTasks();
+      activeAcct = "acc_d";
+      await mgrSkip.rolloverBackendSessions(["codex-cli"]);
+      releaseOpenUnread();
+      await vi.waitFor(() => expect(events).toContain("nonbatch:drop:L-open:true"));
     } finally {
       await mgrBatch.stopAll().catch(() => {});
       await mgrSkip.stopAll().catch(() => {});
@@ -483,6 +528,27 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir });
     const mintSpy = vi.spyOn(broker, "mint");
 
+    const releaseCtx = {
+      reason: "requested_stop" as const,
+      signal: AbortSignal.timeout(5_000),
+      deadlineAt: Date.now() + 5_000,
+    };
+    const prepHost = (
+      agentId: string,
+      backend: BuiltinBackendId,
+      launchId: string,
+      resolveAccountEnv: ReturnType<typeof pinLaunchAccountEnv>["resolveAccountEnv"],
+    ) => createDaemonAgentDriverHost({
+      agentId,
+      workingDirectory: root,
+      standingPrompt: "test",
+      prompt: "hi",
+      agentCliPath: "/usr/local/bin/alook",
+      resolveAccountEnv,
+      credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk_1", capabilities: ["read"] },
+      config: { runtimeConfig: makeRuntimeConfig({ runtime: backend }) },
+    }).prepareExecution!({ launchId, workingDirectory: root, backend });
+
     // 1. Real createDaemonAgentDriverHost pins acc_a CODEX_HOME even after store switches to acc_b.
     const pinnedA = pinLaunchAccountEnv({
       backendId: "codex-cli",
@@ -490,25 +556,10 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       resolveAccountEnv: resolver,
     });
     store.switchAccount("codex", "acc_b");
-    const hostA = createDaemonAgentDriverHost({
-      agentId: "bot_real",
-      workingDirectory: root,
-      standingPrompt: "test",
-      prompt: "hi",
-      agentCliPath: "/usr/local/bin/alook",
-      resolveAccountEnv: pinnedA.resolveAccountEnv,
-      credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk_1", capabilities: ["read"] },
-      config: { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) },
-    });
-    const prepA = await hostA.prepareExecution!({ launchId: "L1", workingDirectory: root, backend: "codex-cli" });
+    const prepA = await prepHost("bot_real", "codex-cli", "L1", pinnedA.resolveAccountEnv);
     expect(prepA.ok).toBe(true);
     if (prepA.ok) {
       expect(prepA.resource.environmentLayers.hostStatic?.CODEX_HOME).toBe(accA.homeDir);
-      const releaseCtx = {
-        reason: "requested_stop" as const,
-        signal: AbortSignal.timeout(5_000),
-        deadlineAt: Date.now() + 5_000,
-      };
       await prepA.resource.release(releaseCtx);
     }
 
@@ -518,25 +569,10 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       hasCustomEndpoint: false,
       resolveAccountEnv: resolver,
     });
-    const hostB = createDaemonAgentDriverHost({
-      agentId: "bot_real",
-      workingDirectory: root,
-      standingPrompt: "test",
-      prompt: "hi",
-      agentCliPath: "/usr/local/bin/alook",
-      resolveAccountEnv: pinnedB.resolveAccountEnv,
-      credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk_1", capabilities: ["read"] },
-      config: { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) },
-    });
-    const prepB = await hostB.prepareExecution!({ launchId: "L2", workingDirectory: root, backend: "codex-cli" });
+    const prepB = await prepHost("bot_real", "codex-cli", "L2", pinnedB.resolveAccountEnv);
     expect(prepB.ok).toBe(true);
     if (prepB.ok) {
       expect(prepB.resource.environmentLayers.hostStatic?.CODEX_HOME).toBe(accB.homeDir);
-      const releaseCtx = {
-        reason: "requested_stop" as const,
-        signal: AbortSignal.timeout(5_000),
-        deadlineAt: Date.now() + 5_000,
-      };
       await prepB.resource.release(releaseCtx);
     }
 
@@ -548,25 +584,16 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       resolveAccountEnv: () => { throw new AccountStoreError("AGY_VERSION_UNSUPPORTED", "upgrade agy"); },
     });
     expect(pinnedErr.hasError).toBe(true);
-    const hostErr = createDaemonAgentDriverHost({
-      agentId: "bot_err",
-      workingDirectory: root,
-      standingPrompt: "test",
-      prompt: "hi",
-      agentCliPath: "/usr/local/bin/alook",
-      resolveAccountEnv: pinnedErr.resolveAccountEnv,
-      credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "rk_1", capabilities: ["read"] },
-      config: { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) },
-    });
-    const prepErr = await hostErr.prepareExecution!({ launchId: "L3", workingDirectory: root, backend: "agy" });
+    const prepErr = await prepHost("bot_err", "agy", "L3", pinnedErr.resolveAccountEnv);
     expect(prepErr).toEqual({
       ok: false,
       error: { category: "configuration", code: "AGY_VERSION_UNSUPPORTED", message: "upgrade agy", retryable: false },
     });
     expect(mintSpy).not.toHaveBeenCalled();
 
-    // 4. resolveAccountEnvPatch short-circuits claude + hasCustomEndpoint; throwing activeAccountIdFor in attach()
-    // neither loops nor wipes state; non-AccountStoreError in sync spawn aborts cleanly.
+    // 4. resolveAccountEnvPatch short-circuits claude + hasCustomEndpoint; pinLaunchAccountEnv falls back to
+    // activeAccountIdFor when resolveAccountEnv is omitted; non-AccountStoreError in sync spawn aborts & drops unread;
+    // throwing activeAccountIdFor during attach() neither loops nor wipes state.
     const throwingStore = {
       getActiveAccount: () => { throw new AccountStoreError("UNSAFE_PATH", "should not run"); },
     } as unknown as AccountStore;
@@ -576,6 +603,32 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       env: {},
       stripKeys: [],
     });
+
+    expect(pinLaunchAccountEnv({
+      backendId: "codex-cli",
+      hasCustomEndpoint: false,
+      activeAccountIdFor: () => "acc_a",
+    })).toEqual({ accountId: "acc_a", hasError: false });
+
+    const droppedEio: Array<string | undefined> = [];
+    const mgrSyncErr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex-cli"),
+      baseContextFor: (agentId) => ({
+        agentId,
+        workingDirectory: root,
+        resolveAccountEnv: () => { throw new Error("unexpected EIO"); },
+      }),
+      onUnreadDropped: (_id, launchId) => { droppedEio.push(launchId); },
+      sessionFactory: () => fakeSession({ closeOnStop: true }) as never,
+    });
+    mgrSyncErr.register("bot_eio", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+    expect(() => mgrSyncErr.deliver("bot_eio", {
+      id: "u-eio",
+      text: "hi",
+      includeWakeFooter: true,
+      unreadLaunchId: "L-eio",
+    })).toThrow("unexpected EIO");
+    expect(droppedEio).toEqual(["L-eio"]);
 
     const mgrThrow = createHarness({
       extra: {

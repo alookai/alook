@@ -257,11 +257,87 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       await vi.waitFor(() => expect(sessions).toHaveLength(4));
       await vi.waitFor(() => expect(sessions[3]!.sent.some((t) => t.includes("steer-reject"))).toBe(true));
 
-      // 4. session_closed error forwards to onRuntimeError.
-      sessions[3]!.emit({ type: "session_closed", code: "session_rate_limited", reason: "quota" });
+      // 4. send() throw under pending rollover restores dirty & respawns cleanly on acc_5; session_closed forwards
+      // to onRuntimeError.
+      sessions[3]!.emit({ type: "turn_completed" });
+      rt.pullInbox("bot-r", { isMain: true });
+      let rejSend!: (err: Error) => void;
+      sessions[3]!.send = () => new Promise((_res, rej) => { rejSend = rej; });
+      rt.sendMessage("bot-r", { isMain: true }, { threadSeq: null, text: `@${c1.handle} send-throw-rollover` });
+      await vi.waitFor(() => expect(rejSend).toBeTypeOf("function"));
+      acct = "acc_5";
+      rt.rolloverIdleSessions(["devin"]);
+      rejSend(new Error("transient send pipe break"));
+      await vi.waitFor(() => expect(sessions[3]!.closed).toBe(true));
+      await vi.waitFor(() => expect(sessions).toHaveLength(5));
+      await vi.waitFor(() => expect(sessions[4]!.sent.some((t) => t.includes("send-throw-rollover"))).toBe(true));
+
+      sessions[4]!.emit({ type: "session_closed", code: "session_rate_limited", reason: "quota" });
       await vi.waitFor(() => expect(errors.some((e) => e.code === "session_rate_limited")).toBe(true));
     } finally {
       await rt.closeAll();
+    }
+
+    // 5. Legacy pre-upgrade .clones.json (no accountId field): Default (null) preserves externalSessionId,
+    // while switching to managed acc_a fails closed (undefined).
+    const legState = makeTmp("clone-legacy-state-");
+    const legOpens: Array<{ handle: string; resumeSessionId: string | undefined }> = [];
+    let legAcct: string | null = null;
+    const makeLegacyRt = () => new LocalCloneRuntime({
+      stateDir: legState,
+      broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-leg-vch-") }),
+      activeAccountIdFor: () => legAcct,
+      resolveMainAgent: () => ({
+        handle: "Elwira#8700",
+        name: "Elwira",
+        workingDirectory: mainDir,
+        runnerKey: "rk",
+        online: true,
+        capabilities: ["read"],
+        backendId: "codex-cli",
+      }),
+      openSession: async (req) => {
+        legOpens.push({ handle: req.clone.handle, resumeSessionId: req.resumeSessionId });
+        return makeMiniSession({ backendId: "codex-cli", accountId: legAcct });
+      },
+      deliverToMain: () => {},
+    });
+    const rtLeg1 = makeLegacyRt();
+    const legDefault = await rtLeg1.createClone("bot-leg", "Legacy Default");
+    const legManaged = await rtLeg1.createClone("bot-leg", "Legacy Managed");
+    rtLeg1.sendMessage("bot-leg", { isMain: true }, { threadSeq: null, text: `@${legDefault.handle} seed` });
+    rtLeg1.sendMessage("bot-leg", { isMain: true }, { threadSeq: null, text: `@${legManaged.handle} seed` });
+    await vi.waitFor(() => expect(legOpens).toHaveLength(2));
+    await rtLeg1.closeAll();
+    legOpens.length = 0;
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const legFile = join(legState, "bot-leg.clones.json");
+    const legJson = JSON.parse(readFileSync(legFile, "utf8")) as Array<{
+      handle: string;
+      backendId?: string;
+      externalSessionId?: string;
+      accountId?: string | null;
+    }>;
+    for (const c of legJson) {
+      c.backendId = "codex-cli";
+      c.externalSessionId = `legacy-sid-${c.handle}`;
+      delete c.accountId;
+    }
+    writeFileSync(legFile, JSON.stringify(legJson, null, 2));
+    const rtLeg2 = makeLegacyRt();
+    try {
+      legAcct = null;
+      rtLeg2.sendMessage("bot-leg", { isMain: true }, { threadSeq: null, text: `@${legDefault.handle} stay default` });
+      await vi.waitFor(() => expect(legOpens.some((o) => o.handle === legDefault.handle)).toBe(true));
+      expect(legOpens.find((o) => o.handle === legDefault.handle)?.resumeSessionId).toBe(
+        `legacy-sid-${legDefault.handle}`,
+      );
+      legAcct = "acc_a";
+      rtLeg2.sendMessage("bot-leg", { isMain: true }, { threadSeq: null, text: `@${legManaged.handle} now managed` });
+      await vi.waitFor(() => expect(legOpens.some((o) => o.handle === legManaged.handle)).toBe(true));
+      expect(legOpens.find((o) => o.handle === legManaged.handle)?.resumeSessionId).toBeUndefined();
+    } finally {
+      await rtLeg2.closeAll();
     }
 
     // 5. createDaemonLocalCloneRuntime wires custom Claude endpoint + skips rollover cleanly, and omitted
