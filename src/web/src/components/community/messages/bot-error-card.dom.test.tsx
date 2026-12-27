@@ -201,7 +201,26 @@ describe("BotErrorCard", () => {
     expect(navMocks.navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/bots?audit=bot_dm")
   })
 
+  it("renders stall_timeout with Response timed out title and actionable guidance", () => {
+    const card = buildBotErrorEmbed({
+      botId: "bot_stall",
+      eventId: "ev_stall",
+      scope: "runtime",
+      code: "stall_timeout",
+      message: "No response before timeout. Check your AI agent sign-in or network connection, then try again.",
+      model: "claude-sonnet-4-6",
+      occurredAt: "2026-12-27T04:00:00.000Z",
+    })
+
+    render(<BotErrorCard card={card} />)
+
+    expect(screen.getByText("Response timed out")).toBeTruthy()
+    expect(screen.getByText("No response before timeout. Check your AI agent sign-in or network connection, then try again.")).toBeTruthy()
+    expect(screen.getByText("claude-sonnet-4-6")).toBeTruthy()
+  })
+
   it("formats known, vendor-prefixed, fallback, and blank error codes into human titles", () => {
+    expect(formatBotErrorTitle("stall_timeout")).toBe("Response timed out")
     expect(formatBotErrorTitle("agy.prompt_failed")).toBe("Prompt failed")
     expect(formatBotErrorTitle("codex.usage_limit_exceeded")).toBe("Usage limit exceeded")
     expect(formatBotErrorTitle("custom.network_flap-retry")).toBe("Network flap retry")

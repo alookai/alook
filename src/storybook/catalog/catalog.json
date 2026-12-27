@@ -12716,6 +12716,12 @@
       "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
     },
     {
+      "id": "web-business-boterrorcard--stall-timeout-in-dm",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Stall Timeout In Dm",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
       "id": "web-business-boterrorcard--consecutive-errors-folded",
       "title": "Web/Business/BotErrorCard",
       "name": "Consecutive Errors Folded",

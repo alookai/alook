@@ -11,6 +11,7 @@ import {
   extractBotErrorFromEmbeds,
   formatBotErrorFallbackContent,
   formatBotErrorFixPrompt,
+  formatBotErrorTitle,
 } from "./bot-error-card";
 import { messagePreviewText } from "../lib/message-preview";
 
@@ -274,5 +275,25 @@ describe("community-bot-error-card", () => {
       code: "devin.rate_limited",
       message: "Reached free model rate limit. Try again in 10 minutes.",
     }).disposition).toBe("actionable");
+  });
+
+  it("maps stall_timeout to a human title and classifies it as actionable despite timeout wording", () => {
+    const message = "No response before timeout. Check your AI agent sign-in or network connection, then try again.";
+    expect(formatBotErrorTitle("stall_timeout")).toBe("Response timed out");
+    const embed = buildBotErrorEmbed({
+      botId: "bot_stall",
+      eventId: "ev_stall",
+      scope: "runtime",
+      code: "stall_timeout",
+      message,
+      model: "claude-sonnet-4-6",
+      occurredAt: "2026-12-27T04:00:00.000Z",
+    });
+    expect(formatBotErrorFallbackContent(embed)).toBe(`Response timed out: ${message}`);
+    expect(formatBotErrorFixPrompt(embed)).toContain("Code: stall_timeout");
+    const first = classifyBotErrorAlert({ scope: "runtime", code: "stall_timeout", message });
+    const repeat = classifyBotErrorAlert({ scope: "runtime", code: "stall_timeout", message });
+    expect(first.disposition).toBe("actionable");
+    expect(first.signature).toBe(repeat.signature);
   });
 });
