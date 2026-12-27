@@ -86,9 +86,8 @@ function fireNativeTouch(
   target: EventTarget,
   type: "touchstart" | "touchmove" | "touchend",
   touches: Array<{ clientX: number; clientY: number }>,
-  cancelable = true,
 ) {
-  const ev = new Event(type, { bubbles: true, cancelable })
+  const ev = new Event(type, { bubbles: true, cancelable: true })
   Object.defineProperty(ev, "touches", { value: touches })
   target.dispatchEvent(ev)
   return ev
@@ -869,20 +868,35 @@ describe("Inbox Unreads live reply stability", () => {
     expect(onTrigger).toHaveBeenCalledTimes(1)
     expect(viewport).toHaveAttribute("data-deck-phase", "idle")
 
-    // Fast deliberate flick: 56px upward in 64ms (>= 48px & >= 0.72 px/ms) commits even below 80px.
-    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 12, timeStamp: 4000 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 12, timeStamp: 4016 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 238, pointerId: 12, timeStamp: 4064 })
+    // Fast drag 75px in 20ms then pause/hold 90ms before release -> releaseVelocity 0, cancels cleanly.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 121, timeStamp: 3950 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 219, pointerId: 121, timeStamp: 3970 })
     expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 238, pointerId: 12, timeStamp: 4074 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 219, pointerId: 121, timeStamp: 4060 })
+    expect(onTrigger).toHaveBeenCalledTimes(1)
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+
+    // Slow drag 40px over 1000ms then +10px/10ms release jitter -> low avg velocity, cancels cleanly.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 122, timeStamp: 4100 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 254, pointerId: 122, timeStamp: 5100 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 244, pointerId: 122, timeStamp: 5110 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 244, pointerId: 122, timeStamp: 5110 })
+    expect(onTrigger).toHaveBeenCalledTimes(1)
+    expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+
+    // Fast deliberate flick: 56px upward in 64ms (>= 48px & >= 0.72 px/ms) commits even below 80px.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 12, timeStamp: 5200 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 12, timeStamp: 5216 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 238, pointerId: 12, timeStamp: 5264 })
+    expect(viewport).toHaveAttribute("data-deck-up-armed", "false")
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 238, pointerId: 12, timeStamp: 5274 })
     expect(onTrigger).toHaveBeenCalledTimes(2)
 
-    // Downward reversal before release cancels a fast flick cleanly without committing.
-    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 13, timeStamp: 5000 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 13, timeStamp: 5016 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 236, pointerId: 13, timeStamp: 5050 })
-    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5070 })
-    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5080 })
+    // Final-frame downward reversal on pointerup cancels a fast flick cleanly without committing.
+    dispatchPointer(headerBtn, "pointerdown", { clientX: 180, clientY: 300, pointerId: 13, timeStamp: 5400 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 294, pointerId: 13, timeStamp: 5416 })
+    dispatchPointer(headerBtn, "pointermove", { clientX: 180, clientY: 238, pointerId: 13, timeStamp: 5460 })
+    dispatchPointer(headerBtn, "pointerup", { clientX: 180, clientY: 244, pointerId: 13, timeStamp: 5470 })
     expect(onTrigger).toHaveBeenCalledTimes(2)
 
     // 1) Dragging up past 80px then pulling back below 80px disarms and cancels without committing.
@@ -1191,13 +1205,29 @@ describe("Inbox Unreads live reply stability", () => {
                   style={{ overflowY: "auto" }}
                 >
                   <div data-testid={`message-body-${item.id}`}>Message line</div>
+                  <div
+                    data-streamdown="code-block-body"
+                    data-testid={`code-scroll-${item.id}`}
+                    style={{ overflowY: "auto" }}
+                  >
+                    <span data-testid={`code-line-${item.id}`}>const x = 1</span>
+                  </div>
                   <div role="slider" aria-valuenow={50} data-testid={`slider-${item.id}`} />
                   <div data-swipe-ignore="" data-testid={`ignored-embed-${item.id}`}>Chart</div>
+                  <div data-base-ui-swipe-ignore="" data-testid={`base-ignore-all-${item.id}`}>Swipe ignore</div>
+                  <div data-base-ui-swipe-ignore="y" data-testid={`base-ignore-y-${item.id}`}>Swipe ignore Y</div>
+                  <div data-genui-surface="" data-testid={`genui-surface-${item.id}`}>GenUI</div>
+                  <div data-html-preview="" data-testid={`html-preview-${item.id}`}>HTML preview</div>
+                  <iframe title="Preview" data-testid={`preview-iframe-${item.id}`} />
+                  <video data-testid={`preview-video-${item.id}`} />
+                  <input data-testid={`preview-input-${item.id}`} aria-label="Inline filter" />
                 </div>
               </div>
               <div data-slot="inbox-card-footer">
-                <div data-testid={`draft-scroll-${item.id}`} style={{ overflowY: "auto" }}>
-                  <input data-testid={`input-${item.id}`} aria-label="Reply" />
+                <div data-slot="inbox-reply-composer" data-swipe-ignore="">
+                  <div data-testid={`draft-scroll-${item.id}`} style={{ overflowY: "auto" }}>
+                    <input data-testid={`input-${item.id}`} aria-label="Reply" />
+                  </div>
                 </div>
                 <div tabIndex={0} data-testid={`editable-host-${item.id}`}>
                   Editable host
@@ -1214,8 +1244,17 @@ describe("Inbox Unreads live reply stability", () => {
     const alertBanner = view.getByTestId("alert-c1")
     const previewScroller = view.getByTestId("scroller-c1")
     const messageBody = view.getByTestId("message-body-c1")
+    const codeScroller = view.getByTestId("code-scroll-c1")
+    const codeLine = view.getByTestId("code-line-c1")
     const slider = view.getByTestId("slider-c1")
     const ignoredEmbed = view.getByTestId("ignored-embed-c1")
+    const baseIgnoreAll = view.getByTestId("base-ignore-all-c1")
+    const baseIgnoreY = view.getByTestId("base-ignore-y-c1")
+    const genuiSurface = view.getByTestId("genui-surface-c1")
+    const htmlPreview = view.getByTestId("html-preview-c1")
+    const previewIframe = view.getByTestId("preview-iframe-c1")
+    const previewVideo = view.getByTestId("preview-video-c1")
+    const previewInput = view.getByTestId("preview-input-c1")
     const input = view.getByTestId("input-c1")
     const editableHost = view.getByTestId("editable-host-c1")
     const draftScroll = view.getByTestId("draft-scroll-c1")
@@ -1234,10 +1273,9 @@ describe("Inbox Unreads live reply stability", () => {
       x2: number,
       y2: number,
       prevented: boolean,
-      cancelable = true,
     ) => {
       fireNativeTouch(target, "touchstart", [{ clientX: x1, clientY: y1 }])
-      const ev = fireNativeTouch(target, "touchmove", [{ clientX: x2, clientY: y2 }], cancelable)
+      const ev = fireNativeTouch(target, "touchmove", [{ clientX: x2, clientY: y2 }])
       expect(ev.defaultPrevented).toBe(prevented)
       fireNativeTouch(target, "touchend", [])
     }
@@ -1259,69 +1297,57 @@ describe("Inbox Unreads live reply stability", () => {
       restoreShort()
     }
 
-    // 1b) Overflowing preview scroller: yields when not at bottom, transitions at bottom, hands off mid-stroke.
+    // 1b) Overflowing preview scroller (incl. nested code block): yields unless ALL vertical scrollers are at bottom.
     const restoreTall = mockElementGeometry(previewScroller, { clientHeight: 200, scrollHeight: 460 })
+    const restoreCode = mockElementGeometry(codeScroller, { clientHeight: 80, scrollHeight: 200 })
     try {
-      // Not at bottom -> yields to native scroll (idle, touchmove not prevented).
+      // Outer scroller not at bottom -> yields to native scroll (idle, touchmove not prevented).
       previewScroller.scrollTop = 100
       expectIdleSwipeUp(messageBody, 400, 320, 102)
       checkTouchMovePrevented(messageBody, 180, 400, 180, 360, false)
 
-      // At bottom edge (260 + 200 >= 460 - 1.5) -> upward transitions into dragging-up, downward still yields.
+      // Nested scrollers: inner code block at bottom while outer preview is NOT at bottom -> stays idle.
+      previewScroller.scrollTop = 0
+      codeScroller.scrollTop = 120
+      expectIdleSwipeUp(codeLine, 400, 300, 105)
+      checkTouchMovePrevented(codeLine, 180, 400, 180, 360, false)
+
+      // Outer at bottom while inner code block is NOT at bottom -> stays idle.
+      previewScroller.scrollTop = 260
+      codeScroller.scrollTop = 0
+      expectIdleSwipeUp(codeLine, 400, 300, 106)
+      checkTouchMovePrevented(codeLine, 180, 400, 180, 360, false)
+
+      // Both inner and outer scrollers at bottom edge -> transitions into dragging-up from 0px.
       previewScroller.scrollTop = 259
-      dispatchPointer(messageBody, "pointerdown", { clientX: 180, clientY: 400, pointerId: 103, timeStamp: 2000 })
-      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 394, pointerId: 103, timeStamp: 2020 })
+      codeScroller.scrollTop = 120
+      dispatchPointer(codeLine, "pointerdown", { clientX: 180, clientY: 400, pointerId: 103, timeStamp: 2000 })
+      dispatchPointer(codeLine, "pointermove", { clientX: 180, clientY: 394, pointerId: 103, timeStamp: 2020 })
       expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
       expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
-      dispatchPointer(messageBody, "pointerup", { clientX: 180, clientY: 394, pointerId: 103, timeStamp: 2200 })
-      checkTouchMovePrevented(messageBody, 180, 400, 180, 380, true)
+      dispatchPointer(codeLine, "pointerup", { clientX: 180, clientY: 394, pointerId: 103, timeStamp: 2200 })
+      checkTouchMovePrevented(codeLine, 180, 400, 180, 380, true)
+
+      // Downward drag from bottom edge still yields (idle, touchmove not prevented).
       expectIdleSwipeUp(messageBody, 400, 460, 104)
       checkTouchMovePrevented(messageBody, 180, 400, 180, 450, false)
-
-      // Mid-gesture continuous handoff: start near bottom, scroll to bottom while cancelable, then lift from 0px.
-      previewScroller.scrollTop = 236
-      dispatchPointer(messageBody, "pointerdown", { clientX: 180, clientY: 400, pointerId: 105, timeStamp: 3000 })
-      previewScroller.scrollTop = 252
-      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 384, pointerId: 105, timeStamp: 3020 })
-      expect(viewport).toHaveAttribute("data-deck-phase", "idle")
-      previewScroller.scrollTop = 260
-      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 376, pointerId: 105, timeStamp: 3040 })
-      expect(viewport).toHaveAttribute("data-deck-phase", "dragging-up")
-      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("0px")
-      dispatchPointer(messageBody, "pointermove", { clientX: 180, clientY: 346, pointerId: 105, timeStamp: 3250 })
-      expect(viewport.style.getPropertyValue("--deck-front-y")).toBe("-30px")
-      dispatchPointer(messageBody, "pointerup", { clientX: 180, clientY: 346, pointerId: 105, timeStamp: 3300 })
-
-      // Native touch mid-stroke handoff: cancelable scroll hitting bottom locks & prevents default;
-      // non-cancelable native scroll never hijacks even after hitting bottom edge.
-      previewScroller.scrollTop = 236
-      fireNativeTouch(messageBody, "touchstart", [{ clientX: 180, clientY: 400 }])
-      previewScroller.scrollTop = 252
-      expect(fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 384 }]).defaultPrevented).toBe(false)
-      previewScroller.scrollTop = 260
-      expect(fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 376 }]).defaultPrevented).toBe(true)
-      fireNativeTouch(messageBody, "touchend", [])
-
-      previewScroller.scrollTop = 236
-      fireNativeTouch(messageBody, "touchstart", [{ clientX: 180, clientY: 400 }])
-      previewScroller.scrollTop = 252
-      expect(
-        fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 384 }], false).defaultPrevented,
-      ).toBe(false)
-      previewScroller.scrollTop = 260
-      expect(
-        fireNativeTouch(messageBody, "touchmove", [{ clientX: 180, clientY: 376 }], true).defaultPrevented,
-      ).toBe(false)
-      fireNativeTouch(messageBody, "touchend", [])
     } finally {
+      restoreCode()
       restoreTall()
     }
 
-    // 2) Protected controls & banners stay fail-closed (alert, select, slider, data-swipe-ignore embed).
+    // 2) Protected controls, embedded media/surfaces, and preview inputs stay fail-closed.
     expectIdleSwipeUp(alertBanner, 240, 120, 101)
     expectIdleSwipeUp(select, 200, 90, 2)
     expectIdleSwipeUp(slider, 360, 240, 201)
     expectIdleSwipeUp(ignoredEmbed, 360, 240, 202)
+    expectIdleSwipeUp(baseIgnoreAll, 360, 240, 203)
+    expectIdleSwipeUp(baseIgnoreY, 360, 240, 204)
+    expectIdleSwipeUp(genuiSurface, 360, 240, 205)
+    expectIdleSwipeUp(htmlPreview, 360, 240, 206)
+    expectIdleSwipeUp(previewIframe, 360, 240, 207)
+    expectIdleSwipeUp(previewVideo, 360, 240, 208)
+    expectIdleSwipeUp(previewInput, 360, 240, 209)
     expect(onTrigger).not.toHaveBeenCalled()
 
     // 3) Vertically overflowing footer scroller not at bottom yields to native scroll.

@@ -482,7 +482,6 @@
 
 .swipeUpCuePill {
   grid-area: 1 / 1;
-  will-change: transform, opacity;
   transition:
     transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 140ms ease-out;
@@ -542,12 +541,12 @@
   transform: translate3d(
       calc(
         var(--fan-x1)
-        - (var(--deck-next-p) + var(--deck-up-p) * 0.22) * var(--fan-x1)
+        - var(--deck-next-p) * var(--fan-x1)
         + var(--deck-prev-p) * (var(--fan-x2) - var(--fan-x1))
       ),
       calc(
         var(--fan-y1)
-        - (var(--deck-next-p) + var(--deck-up-p) * 0.22) * var(--fan-y1)
+        - var(--deck-next-p) * var(--fan-y1)
         + var(--deck-prev-p) * (var(--fan-y2) - var(--fan-y1))
       ),
       0
@@ -555,21 +554,21 @@
     scale(
       calc(
         var(--fan-s1)
-        + (var(--deck-next-p) + var(--deck-up-p) * 0.22) * (1 - var(--fan-s1))
+        + var(--deck-next-p) * (1 - var(--fan-s1))
         - var(--deck-prev-p) * (var(--fan-s1) - var(--fan-s2))
       )
     )
     rotate(
       calc(
         var(--fan-r1)
-        - (var(--deck-next-p) + var(--deck-up-p) * 0.22) * var(--fan-r1)
+        - var(--deck-next-p) * var(--fan-r1)
         + var(--deck-prev-p) * (var(--fan-r2) - var(--fan-r1))
       )
     );
   filter: brightness(
     calc(
       var(--fan-b1)
-      + (var(--deck-next-p) + var(--deck-up-p) * 0.22) * (1 - var(--fan-b1))
+      + var(--deck-next-p) * (1 - var(--fan-b1))
       - var(--deck-prev-p) * (var(--fan-b1) - var(--fan-b2))
     )
   );
