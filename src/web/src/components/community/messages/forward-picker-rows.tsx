@@ -21,6 +21,14 @@ const KIND_LABELS: Record<ForwardTarget["kind"], string> = {
   thread: "Thread",
 }
 
+function forwardRowInteractiveClass(selected: boolean, disabled: boolean): string {
+  return selected
+    ? "cursor-pointer bg-sidebar-accent text-foreground"
+    : disabled
+      ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
+      : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
+}
+
 export function QuickPickPill({
   target,
   selected,
@@ -142,11 +150,7 @@ export function QuickPickRow({
       onClick={() => onSelect(target)}
       className={cn(
         "group flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        selected
-          ? "cursor-pointer bg-sidebar-accent text-foreground"
-          : disabled
-            ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
-            : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+        forwardRowInteractiveClass(selected, disabled),
       )}
     >
       <QuickPickLeading target={target} active={selected} />
@@ -277,11 +281,7 @@ export function ChannelPickerRow({
       onClick={() => onSelect(target)}
       className={cn(
         "group relative flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        selected
-          ? "cursor-pointer bg-sidebar-accent text-foreground"
-          : disabled
-            ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
-            : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+        forwardRowInteractiveClass(selected, disabled),
       )}
     >
       <span className="pointer-events-none grid size-5 shrink-0 place-items-center opacity-70">
@@ -344,11 +344,7 @@ export function ThreadPickerRow({
         style={{ height: FORUM_SIDEBAR_ROW_HEIGHT }}
         className={cn(
           "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          selected
-            ? "cursor-pointer bg-sidebar-accent text-foreground"
-            : disabled
-              ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
-              : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+          forwardRowInteractiveClass(selected, disabled),
         )}
       >
         <span className="min-w-0 flex-1 truncate">

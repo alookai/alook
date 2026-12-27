@@ -86,7 +86,6 @@ export function isServerDefaultNotificationLevel(value: unknown): value is Serve
   return typeof value === "string" && (SERVER_DEFAULT_NOTIFICATION_LEVELS as readonly string[]).includes(value)
 }
 
-export const MAX_SERVER_THEME_LENGTH = 64
 export { MAX_SERVER_THEME_JSON_BYTES }
 
 export function isValidServerTheme(value: unknown): value is string | null {

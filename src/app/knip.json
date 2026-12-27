@@ -15,10 +15,7 @@
     "ws"
   ],
   "ignoreBinaries": [
-    "predev",
-    "printf",
-    "pbcopy",
-    "xclip"
+    "predev"
   ],
   "vitest": {
     "entry": ["test/**/*.test.ts"]

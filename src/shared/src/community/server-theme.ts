@@ -432,11 +432,6 @@ function parseConfigObject(input: unknown): ServerThemeParseResult<ServerThemeCo
   return ok(out)
 }
 
-export const ServerThemeModeSchema = makeValidator(parseMode)
-export const ServerThemeSurfaceSchema = makeValidator(parseSurfaceConfig)
-export const ServerThemeCustomPaletteSchema = makeValidator(parseCustomPalette)
-export const ServerThemeTokenOverridesSchema = makeValidator(parseTokenOverrides)
-export const ServerThemeLayoutSchema = makeValidator(parseLayoutConfig)
 export const ServerThemeConfigSchema = makeValidator(parseConfigObject)
 
 export function parseServerThemeConfig(raw: string | null | undefined): ServerThemeConfig | null {

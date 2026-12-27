@@ -162,10 +162,6 @@ export function visibilityIsDmParticipant(t: string | null | undefined): boolean
   return isStoredChannelType(t) && channelVisibility(t) === "dm-participant"
 }
 
-export function visibilityIsGroupMember(t: string | null | undefined): boolean {
-  return isStoredChannelType(t) && channelVisibility(t) === "group-member"
-}
-
 export function channelCreation(t: StoredChannelType): CreationTrait {
   return CHANNEL_TRAITS[t].creation
 }

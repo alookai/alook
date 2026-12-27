@@ -45,6 +45,7 @@ import { useMobileAvatarMention } from "./use-mobile-avatar-mention"
 import { useMessageInteractions } from "./use-message-interactions"
 import {
   StandaloneMessageMenuShell,
+  SwipeReplyAffordance,
   useStandaloneMessageOverlay,
   type StandaloneMessageOverlayController,
 } from "./standalone-message-menu-shell"
@@ -765,22 +766,7 @@ function HostedMessageRow({
 
   return (
     <div className="relative">
-      {swipeReplyEnabled && (
-        <div
-          aria-hidden
-          data-mobile-reply-affordance
-          data-threshold-crossed={swipeVisual.crossed || undefined}
-          className="pointer-events-none absolute inset-y-0 right-0 z-0 flex w-14 items-center justify-center text-muted-foreground"
-          style={{
-            opacity: Math.min(1, -swipeVisual.offset / 48),
-            ...(swipeVisual.offset < 0
-              ? { transform: `translate3d(${Math.max(0, 48 + swipeVisual.offset)}px, 0, 0)` }
-              : {}),
-          }}
-        >
-          <Reply className="size-5" />
-        </div>
-      )}
+      {swipeReplyEnabled && <SwipeReplyAffordance swipeVisual={swipeVisual} />}
       {row}
     </div>
   )

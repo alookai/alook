@@ -323,6 +323,38 @@ export function flattenMessageItems(
   let seenFirstMessage = false
   let eventIndex = 0
 
+  const computeMessageTiming = (m: Msg, msgMs: number) => {
+    const curDate = dateKey(m.createdAt)
+    const isOptimistic = m.seq === undefined
+    const prevMs = isOptimistic ? prevChatEffectiveMs : parseTimestamp(prevChat?.createdAt)
+    const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs) ? msgMs - prevMs : NaN
+    const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
+    const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
+    return {
+      rawElapsed,
+      isBackwardOptimistic,
+      effectiveDate,
+      showDateDivider: !!(effectiveDate && effectiveDate !== prevDate),
+    }
+  }
+
+  const pushMessageDivider = (
+    m: Msg,
+    showDateDivider: boolean,
+    isNewDivider: boolean,
+    dateSource: Msg = m,
+  ) => {
+    items.push({
+      kind: "divider",
+      key: isNewDivider
+        ? `new:${messageDisplayKey(m, viewerUserId)}`
+        : `date:${messageDisplayKey(m, viewerUserId)}`,
+      messageId: m.id,
+      ...(showDateDivider ? { dateLabel: formatDateLabel(dateSource.createdAt!) } : {}),
+      ...(isNewDivider ? { newDivider: true } : {}),
+    })
+  }
+
   const emitMessage = (
     m: Msg,
     options?: {
@@ -332,17 +364,12 @@ export function flattenMessageItems(
     },
   ) => {
     const msgMs = parseTimestamp(m.createdAt)
-    const curDate = dateKey(m.createdAt)
-    const isOptimistic = m.seq === undefined
-    const prevMs = isOptimistic
-      ? prevChatEffectiveMs
-      : parseTimestamp(prevChat?.createdAt)
-    const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs)
-      ? msgMs - prevMs
-      : NaN
-    const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
-    const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
-    const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
+    const {
+      rawElapsed,
+      isBackwardOptimistic,
+      effectiveDate,
+      showDateDivider,
+    } = computeMessageTiming(m, msgMs)
     const isNewDivider = !options?.skipNewDivider && m.id === newDividerBefore
     const isPendingWindowFirst = !options?.forceUngrouped
       && !seenFirstMessage
@@ -353,23 +380,21 @@ export function flattenMessageItems(
       && !isNewDivider
       && !emittedPrivateSincePrevChat
     const elapsed = isBackwardOptimistic ? 0 : rawElapsed
-    const joinsPrevious = !options?.forceUngrouped && !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
+    const joinsPrevious = !options?.forceUngrouped
+      && !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
       && !prevChat.botMemoryUpdate && !m.botMemoryUpdate
       && !isApprovalCardMessage(prevChat) && !isApprovalCardMessage(m)
-      && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
+      && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider
+      && m.authorId && prevChat.authorId === m.authorId
       && elapsed >= 0 && elapsed < MESSAGE_GROUP_WINDOW_MS)
     const grouped = isPendingWindowFirst || joinsPrevious
 
     const previousItem = items.at(-1)
-    if (joinsPrevious && previousItem?.kind === "message") previousItem.paddingBottom = MESSAGE_GROUPED_ROW_PADDING_PX
+    if (joinsPrevious && previousItem?.kind === "message") {
+      previousItem.paddingBottom = MESSAGE_GROUPED_ROW_PADDING_PX
+    }
     if (showDateDivider || isNewDivider) {
-      items.push({
-        kind: "divider",
-        key: isNewDivider ? `new:${messageDisplayKey(m, viewerUserId)}` : `date:${messageDisplayKey(m, viewerUserId)}`,
-        messageId: m.id,
-        ...(showDateDivider ? { dateLabel: formatDateLabel(m.createdAt!) } : {}),
-        ...(isNewDivider ? { newDivider: true } : {}),
-      })
+      pushMessageDivider(m, showDateDivider, isNewDivider)
     }
     items.push({
       kind: "message",
@@ -411,40 +436,32 @@ export function flattenMessageItems(
       ? formatBotErrorFoldDateRange(foldedMessages, sameDayRun && firstDate ? firstDate : prevDate)
       : formatBotErrorFoldDateRange(foldedMessages, latestDate)
     const startsWithNewDivider = first.id === newDividerBefore
-
-    if (expanded) {
-      if (startsWithNewDivider) {
-        const showDateOnNew = !!(firstDate && firstDate !== prevDate)
-        items.push({
-          kind: "divider",
-          key: `new:${messageDisplayKey(first, viewerUserId)}`,
-          messageId: first.id,
-          ...(showDateOnNew ? { dateLabel: formatDateLabel(first.createdAt!) } : {}),
-          newDivider: true,
-        })
-        if (showDateOnNew) prevDate = firstDate
-      } else if (sameDayRun && firstDate && firstDate !== prevDate) {
-        items.push({
-          kind: "divider",
-          key: `date:${messageDisplayKey(first, viewerUserId)}`,
-          messageId: first.id,
-          dateLabel: formatDateLabel(first.createdAt!),
-        })
-        prevDate = firstDate
-      }
+    const pushBotErrorFold = (isExpanded: boolean, paddingBottom: number, withCollapseAll: boolean) => {
       items.push({
         kind: "bot_error_fold",
         key: `bot-error-fold:${groupId}`,
         groupId,
         count: foldedMessages.length,
-        expanded: true,
-        ...(collapseAll ? { collapseAll: true } : {}),
+        expanded: isExpanded,
+        ...(withCollapseAll ? { collapseAll: true } : {}),
         memberIds,
         hiddenMessageIds,
         ...(dateRangeLabel ? { dateRangeLabel } : {}),
         paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
-        paddingBottom: BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
+        paddingBottom,
       })
+    }
+
+    if (expanded) {
+      if (startsWithNewDivider) {
+        const showDateOnNew = !!(firstDate && firstDate !== prevDate)
+        pushMessageDivider(first, showDateOnNew, true)
+        if (showDateOnNew) prevDate = firstDate
+      } else if (sameDayRun && firstDate && firstDate !== prevDate) {
+        pushMessageDivider(first, true, false)
+        prevDate = firstDate
+      }
+      pushBotErrorFold(true, BOT_ERROR_FOLD_BOTTOM_PADDING_PX, collapseAll)
       prevChat = null
       for (let i = 0; i < botErrorRun.length; i += 1) {
         const entry = botErrorRun[i]!
@@ -460,27 +477,10 @@ export function flattenMessageItems(
 
     if (collapseAll) {
       if (sameDayRun && firstDate && firstDate !== prevDate) {
-        items.push({
-          kind: "divider",
-          key: `date:${messageDisplayKey(first, viewerUserId)}`,
-          messageId: first.id,
-          dateLabel: formatDateLabel(first.createdAt!),
-        })
+        pushMessageDivider(first, true, false)
         prevDate = firstDate
       }
-      items.push({
-        kind: "bot_error_fold",
-        key: `bot-error-fold:${groupId}`,
-        groupId,
-        count: foldedMessages.length,
-        expanded: false,
-        collapseAll: true,
-        memberIds,
-        hiddenMessageIds,
-        ...(dateRangeLabel ? { dateRangeLabel } : {}),
-        paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
-        paddingBottom: MESSAGE_ROW_VERTICAL_PADDING_PX,
-      })
+      pushBotErrorFold(false, MESSAGE_ROW_VERTICAL_PADDING_PX, true)
       prevChat = null
       if (latestDate) prevDate = latestDate
       seenFirstMessage = true
@@ -491,39 +491,19 @@ export function flattenMessageItems(
 
     if (startsWithNewDivider) {
       const showDateOnNew = !!(sameDayRun && latestDate && latestDate !== prevDate)
-      items.push({
-        kind: "divider",
-        key: `new:${messageDisplayKey(first, viewerUserId)}`,
-        messageId: first.id,
-        ...(showDateOnNew ? { dateLabel: formatDateLabel(latest.createdAt!) } : {}),
-        newDivider: true,
-      })
+      pushMessageDivider(first, showDateOnNew, true, latest)
       if (showDateOnNew) prevDate = latestDate
     } else if (sameDayRun && latestDate && latestDate !== prevDate) {
-      items.push({
-        kind: "divider",
-        key: `date:${messageDisplayKey(latest, viewerUserId)}`,
-        messageId: latest.id,
-        dateLabel: formatDateLabel(latest.createdAt!),
-      })
+      pushMessageDivider(latest, true, false)
       prevDate = latestDate
     }
 
     const latestShowsDateDivider = !!(latestDate && latestDate !== prevDate)
-    items.push({
-      kind: "bot_error_fold",
-      key: `bot-error-fold:${groupId}`,
-      groupId,
-      count: foldedMessages.length,
-      expanded: false,
-      memberIds,
-      hiddenMessageIds,
-      ...(dateRangeLabel ? { dateRangeLabel } : {}),
-      paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
-      paddingBottom: latestShowsDateDivider
-        ? MESSAGE_ROW_VERTICAL_PADDING_PX
-        : BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
-    })
+    pushBotErrorFold(
+      false,
+      latestShowsDateDivider ? MESSAGE_ROW_VERTICAL_PADDING_PX : BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
+      false,
+    )
     prevChat = null
     emitMessage(latest, {
       forceUngrouped: true,
@@ -609,30 +589,18 @@ export function flattenMessageItems(
 
     if (m.type === "system" || m.botMemoryUpdate) {
       flushBotErrorRun(m.id === newDividerBefore)
-      const curDate = dateKey(m.createdAt)
-      const isOptimistic = m.seq === undefined
-      const prevMs = isOptimistic
-        ? prevChatEffectiveMs
-        : parseTimestamp(prevChat?.createdAt)
-      const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs)
-        ? msgMs - prevMs
-        : NaN
-      const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
-      const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
-      const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
+      const {
+        isBackwardOptimistic,
+        effectiveDate,
+        showDateDivider,
+      } = computeMessageTiming(m, msgMs)
       const isNewDivider = m.id === newDividerBefore
       const joinsRun = mutedEventRun.length > 0 && !showDateDivider && !isNewDivider
       if (!joinsRun) {
         flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
       }
       if (showDateDivider || isNewDivider) {
-        items.push({
-          kind: "divider",
-          key: isNewDivider ? `new:${messageDisplayKey(m, viewerUserId)}` : `date:${messageDisplayKey(m, viewerUserId)}`,
-          messageId: m.id,
-          ...(showDateDivider ? { dateLabel: formatDateLabel(m.createdAt!) } : {}),
-          ...(isNewDivider ? { newDivider: true } : {}),
-        })
+        pushMessageDivider(m, showDateDivider, isNewDivider)
       }
       if (joinsRun && mutedEventRun.length > 0) {
         mutedEventRun[mutedEventRun.length - 1]!.paddingBottom = PRIVATE_EVENT_ROW_PADDING_PX

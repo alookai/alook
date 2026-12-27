@@ -5722,7 +5722,8 @@
       "source": "src/web/src/components/community/messages/standalone-message-menu-shell.tsx",
       "application": "Web",
       "candidates": [
-        "StandaloneMessageMenuShell"
+        "StandaloneMessageMenuShell",
+        "SwipeReplyAffordance"
       ],
       "kind": "composition",
       "examples": [
