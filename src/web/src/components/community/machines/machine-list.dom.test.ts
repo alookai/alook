@@ -572,15 +572,19 @@ describe("machine daemon update UI", () => {
       // Non-abort share error -> clipboard fallback with inline confirmation.
       share.mockRejectedValueOnce(new Error("Share unavailable"))
       fireEvent.click(shareBtn)
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://alook.ai/download"))
-      expect(shareBtn).toHaveTextContent("Link copied")
-      expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link copied")
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith("https://alook.ai/download")
+        expect(shareBtn).toHaveTextContent("Link copied")
+        expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link copied")
+      })
 
       // Successful native share -> shared confirmation.
       share.mockResolvedValueOnce(undefined)
       fireEvent.click(shareBtn)
-      await waitFor(() => expect(shareBtn).toHaveTextContent("Link shared"))
-      expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link shared")
+      await waitFor(() => {
+        expect(shareBtn).toHaveTextContent("Link shared")
+        expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link shared")
+      })
     } finally {
       mocks.tauri.current = false
       mocks.tauriMobile.current = false

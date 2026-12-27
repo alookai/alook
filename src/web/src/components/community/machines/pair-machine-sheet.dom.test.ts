@@ -479,8 +479,10 @@ describe("portable pairing commands", () => {
       expect(mocks.apiFetch).not.toHaveBeenCalled()
 
       fireEvent.click(renderer.getByTestId(tid.machineMobileShareLink))
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://alook.ai/download"))
-      expect(renderer.getByTestId(tid.machineMobileShareLink)).toHaveTextContent("Link copied")
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith("https://alook.ai/download")
+        expect(renderer.getByTestId(tid.machineMobileShareLink)).toHaveTextContent("Link copied")
+      })
       expect(mocks.apiFetch).not.toHaveBeenCalled()
 
       // Expanding "I have a computer nearby" reveals pairing tabs and mints once.

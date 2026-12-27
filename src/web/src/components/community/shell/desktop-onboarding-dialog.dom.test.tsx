@@ -437,8 +437,10 @@ describe("DesktopOnboardingPrompt", () => {
 
       const copyBtn = screen.getByTestId(tid.desktopOnboardingInstallCopy("claude"))
       fireEvent.click(copyBtn)
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith("curl -fsSL https://claude.ai/install.sh | bash"))
-      expect(copyBtn).toHaveTextContent("Copied")
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith("curl -fsSL https://claude.ai/install.sh | bash")
+        expect(copyBtn).toHaveTextContent("Copied")
+      })
 
       macView.rerender(
         <DesktopOnboardingDialog
