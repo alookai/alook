@@ -111,10 +111,10 @@ export function ScheduleEmptyCatalog({
         <div
           className={cn(
             "flex w-full flex-col items-center justify-between gap-3 rounded-xl",
-            "border border-border/65 bg-card/60 px-4 py-3 sm:flex-row sm:text-left",
+            "border border-border/50 bg-card/40 px-4 py-3 sm:flex-row",
           )}
         >
-          <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-col items-center gap-0.5 sm:items-start">
             <span className="text-xs font-medium text-muted-foreground">
               {jumpPrefix}
             </span>
@@ -191,7 +191,7 @@ export function ScheduleEmptyCatalog({
                   onAskBot(bot.id)
                 }}
                 className={cn(
-                  "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border/65",
+                  "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border/50",
                   "bg-background px-2.5 py-1 text-xs font-medium text-foreground",
                   "transition-colors duration-150 hover:bg-accent motion-reduce:transition-none",
                   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",

@@ -1,9 +1,9 @@
 import type { ScheduleEventItem, ScheduleOccurrenceItem } from "./schedule-types"
 
 const DEFAULT_WEEK_STARTS_ON = 1
-export const ROLLING_WEEK_LEAD_DAYS = 2
-export const ROLLING_WEEK_LENGTH_DAYS = 7
-export const AGENDA_LEAD_DAYS = 2
+const ROLLING_WEEK_LEAD_DAYS = 2
+const ROLLING_WEEK_LENGTH_DAYS = 7
+const AGENDA_LEAD_DAYS = 2
 const DEFAULT_BLOCK_MINUTES = 60
 const MIN_BLOCK_MINUTES = 28
 const STAGGER_MIN_GAP_MINUTES = 26
