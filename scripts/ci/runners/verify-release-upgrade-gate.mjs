@@ -197,9 +197,28 @@ export async function verifyReleaseUpgradeGate({
 }
 
 export function parseArgs(argv, env = process.env) {
-  const args = { repo: env.GITHUB_REPOSITORY || "", sha: env.GITHUB_SHA || "", ref: env.GITHUB_REF || "", token: env.GH_TOKEN || env.GITHUB_TOKEN || "", apiBase: env.GITHUB_API_URL || "https://api.github.com", profile: "default", timeoutSeconds: 2400, pollIntervalSeconds: 20, graceSeconds: 90 }
-  const numericFlags = { "--timeout-seconds": "timeoutSeconds", "--poll-interval-seconds": "pollIntervalSeconds", "--grace-seconds": "graceSeconds" }
-  const stringFlags = { "--repo": "repo", "--sha": "sha", "--api-base": "apiBase", "--profile": "profile" }
+  const args = {
+    repo: env.GITHUB_REPOSITORY || "",
+    sha: env.GITHUB_SHA || "",
+    ref: env.GITHUB_REF || "",
+    token: env.GH_TOKEN || env.GITHUB_TOKEN || "",
+    apiBase: env.GITHUB_API_URL || "https://api.github.com",
+    profile: "default",
+    timeoutSeconds: 2400,
+    pollIntervalSeconds: 20,
+    graceSeconds: 90,
+  }
+  const numericFlags = {
+    "--timeout-seconds": "timeoutSeconds",
+    "--poll-interval-seconds": "pollIntervalSeconds",
+    "--grace-seconds": "graceSeconds",
+  }
+  const stringFlags = {
+    "--repo": "repo",
+    "--sha": "sha",
+    "--api-base": "apiBase",
+    "--profile": "profile",
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
     const value = argv[++index]
