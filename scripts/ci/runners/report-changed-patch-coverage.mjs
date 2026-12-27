@@ -6,12 +6,14 @@ import { fileURLToPath } from "node:url"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
+const GIT_MAX_BUFFER = 64 * 1024 * 1024
 
 function repositoryGit(root, args) {
   return execFileSync("git", args, {
     cwd: root,
     encoding: "utf8",
     env: isolatedRepositoryGitEnvironment(),
+    maxBuffer: GIT_MAX_BUFFER,
   })
 }
 
@@ -206,8 +208,8 @@ export function parseArgs(argv) {
 
 export function parseMinPct(value) {
   if (value === undefined) return null
-  if (typeof value === "string" && value.trim() === "") {
-    throw new Error("--min-pct must be a finite number between 0 and 100")
+  if (typeof value !== "number" && (typeof value !== "string" || value.trim() === "")) {
+    throw new Error(`--min-pct must be a finite number between 0 and 100 (got ${value})`)
   }
   const parsed = Number(value)
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
@@ -218,8 +220,11 @@ export function parseMinPct(value) {
 
 export function evaluatePatchCoverageGate(result, minPct) {
   if (minPct === null) return { passed: true, enforced: false, min_pct: null }
-  const passed =
-    result.total_lines === 0 || result.covered_lines * 100 >= minPct * result.total_lines
+  if (result.total_lines === 0) return { passed: true, enforced: true, min_pct: minPct }
+  const [whole, frac = ""] = minPct.toFixed(12).replace(/\.?0+$/, "").split(".")
+  const scale = 10n ** BigInt(frac.length)
+  const scaledMin = BigInt(`${whole}${frac}`)
+  const passed = BigInt(result.covered_lines) * 100n * scale >= scaledMin * BigInt(result.total_lines)
   return { passed, enforced: true, min_pct: minPct }
 }
 
@@ -252,10 +257,16 @@ export function formatPatchCoverageSummary(result, gate) {
 }
 
 export function readDiff(root, base, head = "WORKTREE") {
+  const baseArgs = [
+    "-c",
+    "core.quotepath=false",
+    "diff",
+    "--unified=0",
+    "--no-color",
+    "--no-ext-diff",
+  ]
   const diffArgs =
-    head === "WORKTREE"
-      ? ["diff", "--unified=0", base, "--"]
-      : ["diff", "--unified=0", `${base}...${head}`, "--"]
+    head === "WORKTREE" ? [...baseArgs, base, "--"] : [...baseArgs, `${base}...${head}`, "--"]
   const trackedDiff = repositoryGit(root, diffArgs)
   return [
     trackedDiff,

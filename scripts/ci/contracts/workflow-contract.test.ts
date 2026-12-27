@@ -2060,6 +2060,10 @@ describe("Turbo CI execution", () => {
     expect(patchStep).toContain("node scripts/ci/runners/report-changed-patch-coverage.mjs")
     expect(patchStep).toContain("--base \"$DIFF_BASE\"")
     expect(patchStep).toContain("--min-pct 95")
+    const coverageUpload = linux.match(
+      /      - name: Upload coverage plan evidence\n[\s\S]*?(?=\n      - name:|$)/,
+    )?.[0] || ""
+    expect(coverageUpload).toContain("${{ runner.temp }}/patch-coverage-report.json")
     expect(ciWorkflow).not.toMatch(/^  coverage:/m)
     expect(rootPackageJson.scripts).not.toHaveProperty("coverage:workers")
   })

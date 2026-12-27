@@ -318,10 +318,11 @@ describe("changed patch coverage", () => {
   it("validates --min-pct bounds and evaluates gate pass/fail including empty diffs", () => {
     expect(parseMinPct(undefined)).toBeNull()
     expect(parseMinPct("0")).toBe(0)
+    expect(parseMinPct(95)).toBe(95)
     expect(parseMinPct("95")).toBe(95)
     expect(parseMinPct("100")).toBe(100)
-    for (const bad of ["", "   ", "abc", "-1", "100.1", "NaN", "Infinity"]) {
-      expect(() => parseMinPct(bad)).toThrow("--min-pct")
+    for (const bad of [null, false, {}, "", "   ", "abc", "-1", "100.1", "NaN", "Infinity"]) {
+      expect(() => parseMinPct(bad as unknown as string)).toThrow("--min-pct")
     }
 
     const zeroResult = { covered_lines: 0, missed_lines: 0, total_lines: 0, percent: 100, files: [] }
@@ -340,9 +341,22 @@ describe("changed patch coverage", () => {
     expect(formatPatchCoverageSummary(zeroResult, { passed: true, enforced: false, min_pct: null }))
       .toContain("threshold: informational")
 
-    // Exact cross-multiplication avoids IEEE-754 false failure (29/100*100 === 28.999999999999996)
+    // Exact BigInt scaling avoids IEEE-754 false failures on integer and decimal thresholds
     const exact29 = { covered_lines: 29, missed_lines: 71, total_lines: 100, percent: (29 / 100) * 100, files: [] }
     expect(evaluatePatchCoverageGate(exact29, 29)).toEqual({ passed: true, enforced: true, min_pct: 29 })
+    const exact014 = {
+      covered_lines: 14,
+      missed_lines: 9986,
+      total_lines: 10000,
+      percent: (14 / 10000) * 100,
+      files: [],
+    }
+    expect(evaluatePatchCoverageGate(exact014, 0.14)).toEqual({ passed: true, enforced: true, min_pct: 0.14 })
+    expect(evaluatePatchCoverageGate({ ...exact014, covered_lines: 13 }, 0.14)).toEqual({
+      passed: false,
+      enforced: true,
+      min_pct: 0.14,
+    })
 
     // Sub-0.01% miss must not render misleadingly as "95.00% is below required 95%"
     const near95 = {
@@ -463,6 +477,37 @@ describe("changed patch coverage", () => {
       const diff = readDiff(root, mainBase, featureHead)
       const added = parseAddedLines(diff)
       expect([...added.keys()]).toEqual(["src/feature.mjs"])
+      parent.expectUnchanged()
+    } finally {
+      parent.restore()
+      if (root) rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("handles >1 MiB diffs without ENOBUFS and disables color, ext-diff, and quotepath", () => {
+    const parent = poisonParentGitEnvironment()
+    let root: string | undefined
+    try {
+      root = fixtureRepository()
+      git(root, "config", "color.diff", "always")
+      git(root, "config", "diff.external", "false")
+      const base = git(root, "rev-parse", "HEAD")
+      const bigBody = Array.from(
+        { length: 24_000 },
+        (_, i) => `export const line_${i} = "${"x".repeat(40)}"`,
+      ).join("\n")
+      const unicodeFile = "src/caf\u00e9-file.mjs"
+      writeFileSync(join(root, "src/large.mjs"), `${bigBody}\n`)
+      writeFileSync(join(root, unicodeFile), "export const ok = 1\n")
+      git(root, "add", "src/large.mjs", unicodeFile)
+      git(root, "commit", "--quiet", "-m", "large diff with unicode path")
+
+      const diff = readDiff(root, base, "HEAD")
+      expect(Buffer.byteLength(diff, "utf8")).toBeGreaterThan(1024 * 1024)
+      expect(diff).not.toContain("\u001b[")
+      const added = parseAddedLines(diff)
+      expect(added.get("src/large.mjs")?.size).toBe(24_000)
+      expect([...(added.get(unicodeFile) ?? [])]).toEqual([1])
       parent.expectUnchanged()
     } finally {
       parent.restore()

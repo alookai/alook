@@ -940,6 +940,7 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DISPATCH_MODE" == "characterization" ]]; then
             echo "Skipping blocking patch coverage gate in characterization diagnostic mode."
+            printf '{"skipped":true,"reason":"characterization"}\n' > "$RUNNER_TEMP/patch-coverage-report.json"
             exit 0
           fi
           if [[ -z "$BASE_SHA" || -z "$HEAD_SHA" ]]; then
@@ -952,6 +953,7 @@ jobs:
               exit 1
             fi
             echo "Skipping patch coverage diff for initial push with all-zero base_sha."
+            printf '{"skipped":true,"reason":"initial_push_zero_base"}\n' > "$RUNNER_TEMP/patch-coverage-report.json"
             exit 0
           fi
           DIFF_BASE="$BASE_SHA"
@@ -959,10 +961,12 @@ jobs:
             DIFF_BASE="$(git rev-parse HEAD^1)"
           fi
           if ! git merge-base "$DIFF_BASE" HEAD >/dev/null 2>&1; then
-            git fetch --no-tags --depth=50 origin "$DIFF_BASE" "$HEAD_SHA" || git fetch --no-tags --depth=50 origin "$DIFF_BASE"
+            git fetch --no-tags --depth=50 origin "$DIFF_BASE" "$HEAD_SHA" \
+              || git fetch --no-tags --depth=50 origin "$DIFF_BASE"
             if ! git merge-base "$DIFF_BASE" HEAD >/dev/null 2>&1; then
               if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
-                git fetch --no-tags --unshallow origin "$DIFF_BASE" || git fetch --no-tags --unshallow origin
+                git fetch --no-tags --unshallow origin "$DIFF_BASE" \
+                  || git fetch --no-tags --unshallow origin
               else
                 git fetch --no-tags origin "$DIFF_BASE"
               fi
@@ -1000,6 +1004,7 @@ jobs:
           path: |
             .ci/execution-plan.json
             ${{ runner.temp }}/coverage-target-manifest.json
+            ${{ runner.temp }}/patch-coverage-report.json
             coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 14
