@@ -991,7 +991,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
 
     // Non-retryable 400 fails immediately on attempt 1
     let badCalls = 0;
-    const badFetch: typeof fetch = async () => { badCalls += 1; return new Response("bad", { status: 400 }); };
+    const badFetch: typeof fetch = async () => {
+      badCalls += 1;
+      return new Response("bad", { status: 400 });
+    };
     expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Bad", { fetchImpl: badFetch, retryDelaysMs: [0, 0] })).toBeUndefined();
     expect(badCalls).toBe(1);
 
@@ -1006,7 +1009,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(delCalls).toBe(3);
     let forbiddenCalls = 0;
     expect(await deleteOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "ch_nope", {
-      fetchImpl: async () => { forbiddenCalls += 1; return new Response("", { status: 403 }); },
+      fetchImpl: async () => {
+        forbiddenCalls += 1;
+        return new Response("", { status: 403 });
+      },
       retryDelaysMs: [0, 0],
     })).toBe(false);
     expect(forbiddenCalls).toBe(1);
