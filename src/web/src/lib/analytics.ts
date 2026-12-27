@@ -5,7 +5,7 @@ import { sendGTMEvent } from "@next/third-parties/google";
 import { isTauri } from "@alook/shared/mode"
 import {
   hasAnalyticsConsent,
-  isPublicAnalyticsPath,
+  isEmbeddedAnalyticsContext,
   isTrackablePublicPath,
   readAnalyticsConsent,
 } from "@/lib/analytics-consent"
@@ -43,7 +43,13 @@ export function trackPricingView(params: {
 }) {
   const { auth_state, current_plan } = params
   if (!["guest", "signed_in"].includes(auth_state) || !["none", ...analyticsPlanIds, "founder", "unknown"].includes(current_plan)) return
-  if (readAnalyticsConsent() !== "denied") void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({ kind: "interaction", name: "page.view", surface: "pricing", target: auth_state })).catch(() => {})
+  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
+    void import("@/lib/analytics-foundation")
+      .then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({
+        kind: "interaction", name: "page.view", surface: "pricing", target: auth_state,
+      }))
+      .catch(() => {})
+  }
   sendConsentAwareGTMEvent({ event: "pricing_view", auth_state, current_plan })
 }
 
@@ -54,7 +60,13 @@ export function trackPricingCtaClick(params: PricingCtaFields, assertCurrent?: (
     return captureProductAnalytics({ event: "pricing_cta_click", ...params }, assertCurrent)
   }
   try { assertCurrent?.() } catch { return }
-  if (readAnalyticsConsent() !== "denied") void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: safe.entry_point, target: safe.cta_id })).catch(() => {})
+  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
+    void import("@/lib/analytics-foundation")
+      .then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({
+        kind: "interaction", name: "cta.click", surface: safe.entry_point, target: safe.cta_id,
+      }))
+      .catch(() => {})
+  }
   sendConsentAwareGTMEvent({ event: "pricing_cta_click", ...safe }, assertCurrent)
 }
 
@@ -112,14 +124,14 @@ export function trackCommunityOnboardingSkipped(
 }
 
 export function trackLandingCtaClicked(params: { cta_name: string }, navigation?: string | MouseEvent<HTMLAnchorElement>) {
-  if (typeof window === "undefined" || !isPublicAnalyticsPath(window.location.pathname)
+  if (typeof window === "undefined" || !isTrackablePublicPath(window.location.pathname)
     || !LANDING_CTA_NAMES.includes(params.cta_name)) return
   if (navigation && handoffLandingSignInCta(params.cta_name, navigation)) return
   void captureProductAnalytics({ event: "landing_cta_clicked", ctaName: params.cta_name })
 }
 
 export function trackBlogNewsletterSubscribed(params: { placement: BlogNewsletterPlacement; sourcePath?: string }) {
-  if (typeof window === "undefined" || !isPublicAnalyticsPath(window.location.pathname)
+  if (typeof window === "undefined" || !isTrackablePublicPath(window.location.pathname)
     || !BLOG_NEWSLETTER_PLACEMENTS.includes(params.placement)) return
   void captureProductAnalytics({
     event: "blog_newsletter_subscribed",

@@ -8,7 +8,6 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
   ANALYTICS_CONSENT_COOKIE,
-  ANALYTICS_EMBED_CONTEXT_EVENT,
   GOOGLE_ADS_SIGNUP_FRAME_ID,
   announceAnalyticsConsent,
   applyGoogleConsent,
@@ -42,12 +41,47 @@ function reloadAnalyticsDocument() {
   window.location.reload()
 }
 
-function subscribeEmbeddedContext(onChange: () => void) {
-  window.addEventListener("popstate", onChange)
-  window.addEventListener(ANALYTICS_EMBED_CONTEXT_EVENT, onChange)
+const embedListeners = new Set<() => void>()
+let restoreHistoryPatch: (() => void) | null = null
+
+function notifyEmbedListeners() {
+  for (const listener of embedListeners) listener()
+}
+
+function patchHistoryForEmbed(): () => void {
+  const win = window
+  const history = win.history
+  const origPush = history.pushState
+  const origReplace = history.replaceState
+  const wrappedPush: typeof history.pushState = function pushState(this: History, ...args) {
+    const result = origPush.apply(this, args)
+    notifyEmbedListeners()
+    return result
+  }
+  const wrappedReplace: typeof history.replaceState = function replaceState(this: History, ...args) {
+    const result = origReplace.apply(this, args)
+    notifyEmbedListeners()
+    return result
+  }
+  history.pushState = wrappedPush
+  history.replaceState = wrappedReplace
+  win.addEventListener("popstate", notifyEmbedListeners)
   return () => {
-    window.removeEventListener("popstate", onChange)
-    window.removeEventListener(ANALYTICS_EMBED_CONTEXT_EVENT, onChange)
+    win.removeEventListener("popstate", notifyEmbedListeners)
+    if (history.pushState === wrappedPush) history.pushState = origPush
+    if (history.replaceState === wrappedReplace) history.replaceState = origReplace
+  }
+}
+
+function subscribeEmbeddedContext(onChange: () => void) {
+  embedListeners.add(onChange)
+  if (!restoreHistoryPatch) restoreHistoryPatch = patchHistoryForEmbed()
+  return () => {
+    embedListeners.delete(onChange)
+    if (embedListeners.size === 0 && restoreHistoryPatch) {
+      restoreHistoryPatch()
+      restoreHistoryPatch = null
+    }
   }
 }
 
@@ -62,17 +96,17 @@ function useStoredAnalyticsConsent(syncGoogleConsent = false, pathname?: string 
   const decisionRef = useRef<AnalyticsConsentDecision | null>(null)
 
   useEffect(() => {
-    if (disabled) {
-      setReady(false)
-      if (syncGoogleConsent && !isTauri()) applyGoogleConsent("denied", "update", "denied")
-      return
-    }
     const native = isTauri()
     if (syncGoogleConsent && native) {
       Object.defineProperty(window, GA_DISABLE, {
         configurable: true,
         get: () => readAnalyticsConsent() !== "granted" || !isTrackablePublicPath(window.location.pathname),
       })
+    }
+    if (disabled) {
+      setReady(false)
+      if (syncGoogleConsent && !native) applyGoogleConsent("denied", "update", "denied")
+      return
     }
     const refresh = (announce = false, initial = false) => {
       const next = readAnalyticsConsent()

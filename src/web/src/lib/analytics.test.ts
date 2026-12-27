@@ -16,7 +16,12 @@ vi.mock("./analytics-consent", async importOriginal => ({
 
 const mockSendGTMEvent = mocks.sendGTMEvent
 
-import { trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted, trackCommunityOnboardingStarted, trackDesktopDownloadClicked, trackFirstAgentReplyPersisted, trackGithubOutboundClicked, trackLandingCtaClicked, trackWebDesktopPromptAction, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView } from "./analytics"
+import {
+  trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted,
+  trackCommunityOnboardingStarted, trackDesktopDownloadClicked, trackFirstAgentReplyPersisted,
+  trackGithubOutboundClicked, trackLandingCtaClicked, trackBlogNewsletterSubscribed, trackWebDesktopPromptAction,
+  toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView,
+} from "./analytics"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -233,11 +238,21 @@ it("keeps checkout behavior fail-open if currency validation throws", () => {
   } finally { supported.mockRestore() }
 })
 
-it("skips GTM events inside ?embed=1 or iframe contexts", () => {
+it("skips GTM, WAE, and CTA events inside ?embed=1 or iframe contexts", () => {
   vi.clearAllMocks()
   vi.stubGlobal("window", { location: new URL("https://alook.ai/pricing?embed=1") })
   trackPricingView({ auth_state: "guest", current_plan: "none" })
+  trackPricingCtaClick({
+    plan_id: "studio",
+    cta_action: "choose_plan",
+    auth_state: "guest",
+    current_plan: "none",
+    entry_point: "pricing_page",
+  })
+  trackLandingCtaClicked({ cta_name: "get_started" }, "/sign-in")
+  trackBlogNewsletterSubscribed({ placement: "end" })
   vi.stubGlobal("window", { self: {}, top: {}, location: new URL("https://alook.ai/pricing") })
   trackGithubOutboundClicked("blog")
   expect(mockSendGTMEvent).not.toHaveBeenCalled()
+  expect(mocks.product).not.toHaveBeenCalled()
 })

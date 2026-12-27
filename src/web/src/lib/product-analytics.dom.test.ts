@@ -12,7 +12,7 @@ import { armFirstHumanMessageActivation, bindPendingFirstHumanMessageAccount, ca
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "./analytics-foundation"
 import { trackCommunityRuntimeConnected, trackFirstAgentReplyPersisted, trackLandingCtaClicked, trackPricingCtaClick, trackPricingView, trackBeginCheckout } from "./analytics"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID } from "./analytics-consent"
-import { takeLandingSignInCta } from "./landing-sign-in-cta"
+import { handoffLandingSignInCta, takeLandingSignInCta } from "./landing-sign-in-cta"
 
 function setOrigin(origin: string) {
   Reflect.get(globalThis, "jsdom").reconfigure({ url: origin })
@@ -798,17 +798,30 @@ describe("Desktop product analytics", () => {
     resetAnalyticsFoundationForTests()
   })
 
-  it("skips WAE mirroring and GA4 tracking when embedded via ?embed=1", async () => {
+  it("skips WAE, GA4, and sessionStorage handoff when embedded via ?embed=1", async () => {
     resetAnalyticsFoundationForTests()
     const sendBeacon = vi.fn<typeof navigator.sendBeacon>(() => true)
     Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
     window.history.replaceState(null, "", "/tools/codex-config-generator?embed=1")
+    expect(handoffLandingSignInCta("get_started", "/sign-in")).toBe(false)
+    trackPricingView({ auth_state: "guest", current_plan: "none" })
+    trackPricingCtaClick({
+      plan_id: "studio",
+      cta_action: "choose_plan",
+      auth_state: "guest",
+      current_plan: "none",
+      entry_point: "pricing_page",
+    })
+    trackLandingCtaClicked({ cta_name: "get_started" }, "/sign-in")
     await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "get_started" })
     await vi.dynamicImportSettled()
     flushAnalyticsEvents()
     expect(sendBeacon).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
     expect(window.dataLayer).toEqual([])
     expect(document.getElementById("alook-product-events")).toBeNull()
+    expect(sessionStorage.getItem("alook:analytics-anon-id")).toBeNull()
+    expect(sessionStorage.getItem("alook:landing-sign-in-cta")).toBeNull()
     resetAnalyticsFoundationForTests()
   })
 })

@@ -78,6 +78,7 @@ function expectNoEmbeddedTracking(fetcher: ReturnType<typeof vi.fn>) {
   expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
   expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
   expect(document.getElementById("alook-google-ads")).toBeNull()
+  expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
 }
 
 beforeEach(() => {
@@ -376,29 +377,49 @@ describe("AnalyticsConsent", () => {
     })
   })
 
-  it("skips embedded tracking on ?embed=1 and reacts to popstate & same-path transitions", async () => {
+  it("reacts to real Next.js pre-commit updateGooglePageFields + pushState/replaceState transitions", async () => {
     route.pathname = "/tools/codex-config-generator"
     window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
     const fetcher = vi.fn(successfulFetch("granted"))
     vi.stubGlobal("fetch", fetcher)
-    expect(window.self).toBe(window.top)
+    const origPush = window.history.pushState
+    const origReplace = window.history.replaceState
 
     const view = render(<AnalyticsConsent />)
     try {
       await act(async () => { await Promise.resolve() })
       expectNoEmbeddedTracking(fetcher)
 
-      window.history.replaceState({}, "", "/tools/codex-config-generator")
-      act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
+      act(() => {
+        updateGooglePageFields("/tools/codex-config-generator")
+        window.history.pushState({}, "", "/tools/codex-config-generator")
+      })
       await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
       expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
       expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
 
-      window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
-      act(() => { updateGooglePageFields("/tools/codex-config-generator?embed=1") })
+      act(() => {
+        updateGooglePageFields("/tools/codex-config-generator?embed=1")
+        window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+      })
       expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
       expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+      expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
     } finally { view.unmount() }
+    expect(window.history.pushState).toBe(origPush)
+    expect(window.history.replaceState).toBe(origReplace)
+  })
+
+  it("defines GA_DISABLE=true on Native cold-start inside embedded mode", () => {
+    platform.isTauri.mockReturnValue(true)
+    Reflect.deleteProperty(window, "ga-disable-G-STBCL8F4ZY")
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    document.cookie = "alook_analytics_consent=v1.granted; Path=/"
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    render(<AnalyticsConsent />)
+    expectNoEmbeddedTracking(fetcher)
   })
 
   it("ignores pre-granted cookies and resume/consent events while embedded", async () => {
@@ -457,7 +478,7 @@ it("uses the Google command protocol and an empty direct referrer for Native All
   document.cookie = "alook_analytics_consent=v1.granted; Path=/"
   render(<AnalyticsConsent />)
   expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(false)
-  window.history.replaceState({}, "", "/?embed=1")
+  act(() => { window.history.replaceState({}, "", "/?embed=1") })
   expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   const command = window.dataLayer?.find(item => Array.from(item as IArguments)[1] === "page_referrer")
   expect(Object.prototype.toString.call(command)).toBe("[object Arguments]")

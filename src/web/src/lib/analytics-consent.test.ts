@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { buildRootSitemap } from "./root-sitemap"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
-  ANALYTICS_EMBED_CONTEXT_EVENT,
   analyticsConsentCookieValue,
   announceAnalyticsConsent,
   applyGoogleConsent,
@@ -370,16 +369,14 @@ describe("embedded analytics context gating", () => {
     expect(isEmbeddedAnalyticsContext()).toBe(true)
   })
 
-  it("blocks bootstrap, page fields, attribution storage, and ads when embedded", () => {
+  it("blocks bootstrap, page fields, attribution storage, ads, and revokes active ads when embedded", () => {
     const local = createMemoryStorage()
     const session = createMemoryStorage()
-    const dispatchEvent = vi.fn()
     const browser = {
       location: new URL("https://alook.ai/tools/codex-config-generator?embed=1&utm_source=blog"),
       dataLayer: [] as unknown[],
       localStorage: local,
       sessionStorage: session,
-      dispatchEvent,
     }
     vi.stubGlobal("window", browser)
     vi.stubGlobal("document", { cookie: "", referrer: "https://outside.example/", getElementById: () => null })
@@ -393,10 +390,15 @@ describe("embedded analytics context gating", () => {
     expect(local.getItem("alook:first-touch-v1")).toBeNull()
     expect(session.getItem("alook:landing-attribution")).toBeNull()
     startGoogleAds(true)
-    expect(browser.dataLayer).toHaveLength(1)
     updateGooglePageFields("/tools/codex-config-generator?embed=1")
-    expect(dispatchEvent).toHaveBeenCalledOnce()
-    expect((dispatchEvent.mock.calls[0]?.[0] as Event).type).toBe(ANALYTICS_EMBED_CONTEXT_EVENT)
     expect(browser.dataLayer).toHaveLength(1)
+
+    vi.stubGlobal("document", { cookie: "", referrer: "", getElementById: () => ({}) })
+    updateGooglePageFields("/tools/codex-config-generator?embed=1")
+    expect(Array.from(browser.dataLayer[1] as IArguments)).toEqual([
+      "consent", "update", {
+        analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied",
+      },
+    ])
   })
 })

@@ -7,7 +7,6 @@ export { isPublicAnalyticsPath }
 export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
 const ANALYTICS_CONSENT_VERSION = "v1"
 export const ANALYTICS_CONSENT_CHANGE_EVENT = "alook:analytics-consent-change"
-export const ANALYTICS_EMBED_CONTEXT_EVENT = "alook:analytics-embed-context-change"
 export const GOOGLE_ADS_SIGNUP_FRAME_ID = "alook-ads-signup"
 const LANDING_ATTRIBUTION_KEY = "alook:landing-attribution"
 const LANDING_ATTRIBUTION_TTL_MS = 30 * 60 * 1000
@@ -101,11 +100,10 @@ export function updateGooglePageFields(href: string): void {
   try {
     const location = new URL(href, window.location.origin)
     if (location.origin !== window.location.origin) return
-    const embedded = isEmbeddedAnalyticsContext(location.search)
-    if (typeof window.dispatchEvent === "function") {
-      window.dispatchEvent(new Event(ANALYTICS_EMBED_CONTEXT_EVENT))
+    if (isEmbeddedAnalyticsContext(location.search)) {
+      if (document.getElementById(adsScriptId)) applyGoogleConsent("denied")
+      return
     }
-    if (embedded) return
     const isPublicPath = isPublicAnalyticsPath(location.pathname)
     recordFirstTouchAttribution({
       pathname: location.pathname,
