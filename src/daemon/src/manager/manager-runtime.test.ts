@@ -4149,20 +4149,21 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
       limit: 272_000,
     });
 
-    // Supersede first session via switchModel + stoppingStuckThresholdMs so owner.superseded === true
+    // Supersede first session via switchModel so owner.superseded === true while still draining before force_exit
     await mgr.switchModel("a1", {
       runtimeConfig: { ...B1_RUNTIME_CONFIG, model: { kind: "named", name: "gpt-5.4-mini" } },
       launchId: "sw-1",
       rewakePrompt: "switched",
     });
     expect(boundaryResets).toContainEqual({ agentId: "a1", modelSwitched: true });
-    await clock.advance(100);
-    await clock.advance(200);
 
-    // Late context_usage from superseded first session MUST be ignored (non-vacuous !sessionSuperseded proof)
+    // Late context_usage from superseded first session MUST be blocked by !sessionSuperseded at event handler
     await first.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 99_999, limit: 272_000 });
     await drainEventTasks();
     expect(onContextUsage).toHaveBeenCalledTimes(1);
+
+    await clock.advance(100);
+    await clock.advance(200);
 
     await second.fire("runtime_event", { kind: "session_init", sessionId: "sess-1" });
     await second.pushAgentEvent({ type: "context_usage", source: "codex.thread_token_usage", used: 12_000, limit: 128_000 });

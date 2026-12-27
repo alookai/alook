@@ -1157,6 +1157,7 @@ describe("CursorDriver persistent ACP transport", () => {
     emitSessionUpdate(process, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", title: "Read", status: "completed" });
     emitSessionUpdate(process, { sessionUpdate: "tool_call", toolCallId: 42, title: "bad" });
     emitSessionUpdate(process, { sessionUpdate: "plan" });
+    emitSessionUpdate(process, { sessionUpdate: "usage_update", used: 100, size: 200_000 });
     emitSessionUpdate(process, { sessionUpdate: "secret=value" });
     emitSessionUpdate(process, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "must-not-project" } }, "other-session");
 
@@ -1169,6 +1170,7 @@ describe("CursorDriver persistent ACP transport", () => {
       kind: "runtime_diagnostic",
       message: "Cursor ACP emitted a malformed tool_call update",
     }));
+    expect(events.filter((e) => e.kind === "runtime_diagnostic" && e.message.includes("usage_update"))).toEqual([]);
     expect(JSON.stringify(events)).not.toContain("secret=value");
     expect(JSON.stringify(events)).not.toContain("must-not-project");
   });
