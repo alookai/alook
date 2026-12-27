@@ -7,6 +7,7 @@ import {
 } from "@alook/shared"
 import { resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
 export type ActiveSessionsHeatTier = "warm" | "charged" | "astral" | "liftoff"
@@ -90,6 +91,7 @@ export function buildActiveSessionsSnapshot(input: {
   ownedBots: readonly OwnedBotSessionInput[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  channelsById?: ReadonlyMap<string, { name?: string | null }>
 }): ActiveSessionsSnapshot {
   let total = 0
   const botGroups: ActiveSessionsSnapshot["botGroups"] = []
@@ -101,6 +103,10 @@ export function buildActiveSessionsSnapshot(input: {
     const isWorking = runtime.state === "working"
     const tasks = runtime.clones
       .filter((task) => task.status === "working")
+      .map((task) => {
+        const purpose = resolveBotClonePurpose(task, input.channelsById?.get(task.id)?.name)
+        return purpose === task.purpose ? task : { ...task, purpose }
+      })
       .sort((a, b) => {
         const aTime = a.workingSince ?? a.createdAt
         const bTime = b.workingSince ?? b.createdAt

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
-import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useCanonicalProfilesByUserId, useChannelsByIds, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
+import { isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
 import {
   buildActiveSessionsSnapshot,
   EMPTY_ACTIVE_SESSIONS_SNAPSHOT,
@@ -47,6 +48,20 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     enabled ? wsStore : absentRuntimeStore,
     (s) => s.profileAccountEpoch,
   )
+  const workingChannelIds = useMemo(() => {
+    const ids: string[] = []
+    for (const bot of ownedBots) {
+      if (bot.isActive === false) continue
+      const runtime = botRuntimeById.get(bot.id)
+      if (!runtime || !runtime.online || runtime.state === "offline") continue
+      for (const task of runtime.clones) {
+        if (task.status === "working" && !isSyntheticCloneId(task.id)) ids.push(task.id)
+      }
+    }
+    ids.sort()
+    return ids
+  }, [ownedBots, botRuntimeById])
+  const channelsById = useChannelsByIds(workingChannelIds, enabled && workingChannelIds.length > 0)
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
   const allSourcesSettled = enabled && botsReady && botRuntimeHydrated
@@ -63,8 +78,8 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
   }, [accountEpoch, allSourcesSettled, enabled, fallbackEpoch])
 
   return useMemo(
-    () => (isRevealed ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),
-    [isRevealed, ownedBots, profilesByUserId, botRuntimeById],
+    () => (isRevealed ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById, channelsById }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),
+    [isRevealed, ownedBots, profilesByUserId, botRuntimeById, channelsById],
   )
 }
 

@@ -7,10 +7,12 @@ import { createStore } from "@tanstack/store"
 import type { BotCloneSummary, OwnedBotRuntimeEntry } from "@alook/shared"
 import {
   useCanonicalCommunityProfile,
+  useChannelsByIds,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { deriveBotRuntimeState, isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
+import { isSyntheticCloneId, resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
 import { resolveOwnedBotSessionModelMeta } from "@/lib/community/rail/active-sessions-model"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { communityKeys } from "@/lib/query-keys"
@@ -22,7 +24,7 @@ const absentRuntimeStore = createStore({
   channelAccessScopes: new Map<string, { revoked?: boolean }>(),
 })
 
-export const isSyntheticCloneId = (id: string) => /^c_[0-9a-f]{16}$/.test(id)
+export { isSyntheticCloneId }
 
 function filterLiveBotClones(
   clones: readonly BotCloneSummary[],
@@ -43,7 +45,7 @@ function sameCloneList(a: readonly BotCloneSummary[], b: readonly BotCloneSummar
 
 export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
   const registry = useOptionalCommunityDbRegistry()
-  return useSelector(
+  const rawClones = useSelector(
     botId ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore,
     (state) => {
       if (!botId) return EMPTY_BOT_CLONES
@@ -52,6 +54,22 @@ export function useCanonicalBotClones(botId: string | null | undefined): readonl
     },
     { compare: sameCloneList },
   )
+  const channelIds = useMemo(
+    () => rawClones.filter((task) => !isSyntheticCloneId(task.id)).map((task) => task.id),
+    [rawClones],
+  )
+  const channelsById = useChannelsByIds(channelIds, Boolean(botId) && channelIds.length > 0)
+  return useMemo(() => {
+    if (rawClones.length === 0) return rawClones
+    let changed = false
+    const resolved = rawClones.map((task) => {
+      const purpose = resolveBotClonePurpose(task, channelsById.get(task.id)?.name)
+      if (purpose === task.purpose) return task
+      changed = true
+      return { ...task, purpose }
+    })
+    return changed ? resolved : rawClones
+  }, [rawClones, channelsById])
 }
 
 export function useBotWorkingBadgeState(

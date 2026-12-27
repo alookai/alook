@@ -227,11 +227,14 @@ export async function resolveUnreadNoticeChannel(
   db: Database,
   scope: { channelId: string; channel?: UnreadNoticeChannelHint },
   botUserId?: string,
+  channelNames?: Map<string, string>,
 ): Promise<ChannelRef | null> {
   if (scope.channel && scope.channel.id === scope.channelId) {
+    const cleanName = scope.channel.name?.trim();
+    if (cleanName) channelNames?.set(scope.channel.id, cleanName);
     return resolveHintedNoticeChannel(db, scope.channel, botUserId);
   }
-  const resolved = await resolveUnreadNoticeChannelsBatch(db, [{ channelId: scope.channelId, botUserId }]);
+  const resolved = await resolveUnreadNoticeChannelsBatch(db, [{ channelId: scope.channelId, botUserId }], channelNames);
   return resolved.get(unreadNoticeChannelKey(scope.channelId, botUserId)) ?? null;
 }
 
@@ -243,6 +246,7 @@ export async function resolveUnreadNoticeChannel(
 export async function resolveUnreadNoticeChannelsBatch(
   db: Database,
   requests: ReadonlyArray<{ channelId: string; botUserId?: string }>,
+  channelNames?: Map<string, string>,
 ): Promise<Map<string, ChannelRef | null>> {
   const result = new Map<string, ChannelRef | null>();
   if (requests.length === 0) return result;
@@ -259,6 +263,8 @@ export async function resolveUnreadNoticeChannelsBatch(
   const dmChannelIdSet = new Set<string>();
   const dmThreadByChannel = new Map<string, { dmId: string; rootSeq: number }>();
   for (const row of rows) {
+    const cleanName = row.name?.trim();
+    if (cleanName) channelNames?.set(row.id, cleanName);
     if ((row.type ?? "text") === "dm") {
       dmChannelIdSet.add(row.id);
     } else if (row.parentChannelId && row.parentMessageId && row.parentType === "dm" && row.rootSeq !== null) {

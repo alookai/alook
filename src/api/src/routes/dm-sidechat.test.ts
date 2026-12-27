@@ -16,7 +16,7 @@ describe("DM sidechat pure-reuse API routes", () => {
   let botKey: string
   let inactiveBotKey: string
   let deletedOwnerBotKey: string
-  const wakeCommands: Array<{ type: string; agentId?: string; unreadNotice?: { channel?: string; channelId?: string } }> = []
+  const wakeCommands: Array<{ type: string; agentId?: string; unreadNotice?: { channel?: string; channelId?: string; channelName?: string } }> = []
   const deleteEvents: Array<{ userIds?: string[]; channelId?: string; parentChannelId?: string | null; serverId?: string | null }> = []
 
   const nowIso = new Date().toISOString()
@@ -74,7 +74,7 @@ describe("DM sidechat pure-reuse API routes", () => {
         const parsed = JSON.parse(text) as {
           type?: string; agentId?: string; userIds?: string[]
           message?: { type?: string; channelId?: string; parentChannelId?: string | null; serverId?: string | null }
-          unreadNotice?: { channel?: string; channelId?: string }; commands?: typeof wakeCommands
+          unreadNotice?: { channel?: string; channelId?: string; channelName?: string }; commands?: typeof wakeCommands
         }
         if (parsed.type === "agent:wake") wakeCommands.push(parsed as (typeof wakeCommands)[number])
         if (parsed.message?.type === "community:channel.delete") deleteEvents.push({ userIds: parsed.userIds, ...parsed.message })
@@ -199,7 +199,11 @@ describe("DM sidechat pure-reuse API routes", () => {
     const sendHuman = (chId: string, content: string) => post(`/api/community/channels/${chId}/messages`, ownerH, { content })
     wakeCommands.length = 0
     await sendHuman(th1, "clone msg")
-    expect(wakeCommands.some((w) => w.agentId === "bot_1" && w.unreadNotice?.channel === "/.dm/Alice#1001/#1")).toBe(true)
+    expect(wakeCommands.some((w) => (
+      w.agentId === "bot_1"
+      && w.unreadNotice?.channel === "/.dm/Alice#1001/#1"
+      && w.unreadNotice?.channelName === "Renamed Sidechat"
+    ))).toBe(true)
 
     wakeCommands.length = 0
     const refBg: Promise<unknown>[] = []

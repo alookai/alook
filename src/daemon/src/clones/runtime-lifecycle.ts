@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
@@ -24,9 +25,45 @@ import {
   type CloneActivityChangeEvent,
   type CloneManagedSession,
 } from "./workspace.js";
-import type { MainAgentCloneContext, OpenCloneSessionInput } from "./runtime.js";
+import type { HostLaunchContext } from "../manager/host-context.js";
+
+export interface OpenCloneSessionInput {
+  agentId: string;
+  clone: LocalCloneRecord;
+  voucher: VoucherRegistration;
+  parentHandle: string;
+  workingDirectory: string;
+  standingPrompt: string;
+  resumeSessionId?: string;
+}
+
+export interface MainAgentCloneContext {
+  handle: string;
+  name: string;
+  runnerKey?: string;
+  capabilities?: readonly string[];
+  online: boolean;
+  idle?: boolean;
+  status?: { emoji?: string; text?: string };
+  workingDirectory: string;
+  backendId?: string;
+  hasCustomEndpoint?: boolean;
+  model?: string | null;
+  hostConfig?: HostLaunchContext["config"];
+}
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
+const OWNER_DM_HTTP_TIMEOUT_MS = 10_000;
+const OWNER_DM_HTTP_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+
+export interface OwnerDmHttpOptions {
+  timeoutMs?: number;
+  retryDelaysMs?: readonly number[];
+  fetchImpl?: typeof fetch;
+}
+
+const isTransientHttpStatus = (status: number) => status >= 500 || status === 408 || status === 429;
+const sleepMs = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
 
 export interface InFlightCloneStart {
   readonly pinned: boolean;
@@ -64,6 +101,8 @@ export interface CloneLifecycleHost {
   recoverClone: (agentId: string, handle: string) => Promise<{ handle: string }>;
   deleteClone: (agentId: string, handleRaw: string, options?: { preserveOwnerDm?: boolean }) => Promise<unknown>;
   hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
+  drainPendingOwnerDmDeletes?: (agentId: string) => Promise<void>;
+  ownerDmHttp?: OwnerDmHttpOptions;
 }
 
 export async function createOwnerDmThread(
@@ -71,56 +110,158 @@ export async function createOwnerDmThread(
   agentId: string,
   runnerKey: string,
   name: string,
+  opts?: OwnerDmHttpOptions,
 ): Promise<{ channelId: string; ref: string } | undefined> {
   if (!baseUrl || !runnerKey) return undefined;
   const trimmed = name.trim();
   const safeName = trimmed.length > 100 && trimmed.charCodeAt(99) >= 0xd800 && trimmed.charCodeAt(99) <= 0xdbff
     ? trimmed.slice(0, 99)
     : trimmed.slice(0, 100);
-  try {
-    const res = await fetch(`${baseUrl}/api/community/channels`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${runnerKey}`,
-        "content-type": "application/json",
-        "x-agent-id": agentId,
-        "x-client": "daemon",
-      },
-      body: JSON.stringify({ type: "thread", botId: agentId, name: safeName }),
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!res.ok) return undefined;
-    const raw = (await res.json()) as { id?: unknown; ref?: unknown };
-    if (typeof raw?.id === "string" && raw.id.trim() && typeof raw?.ref === "string" && raw.ref.trim()) {
-      return { channelId: raw.id.trim(), ref: raw.ref.trim() };
+  const idempotencyKey = randomUUID();
+  const timeoutMs = opts?.timeoutMs ?? OWNER_DM_HTTP_TIMEOUT_MS;
+  const retryDelays = opts?.retryDelaysMs ?? OWNER_DM_HTTP_RETRY_DELAYS_MS;
+  const fetchFn = opts?.fetchImpl ?? fetch;
+  const body = JSON.stringify({ type: "thread", botId: agentId, name: safeName });
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      const res = await fetchFn(`${baseUrl}/api/community/channels`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${runnerKey}`,
+          "content-type": "application/json",
+          "idempotency-key": idempotencyKey,
+          "x-agent-id": agentId,
+          "x-client": "daemon",
+        },
+        body,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        const raw = (await res.json()) as { id?: unknown; ref?: unknown };
+        if (typeof raw?.id === "string" && raw.id.trim() && typeof raw?.ref === "string" && raw.ref.trim()) {
+          return { channelId: raw.id.trim(), ref: raw.ref.trim() };
+        }
+        return undefined;
+      }
+      if (!isTransientHttpStatus(res.status)) return undefined;
+    } catch {
+      // Transient timeout / network failure — retry with identical Idempotency-Key.
     }
-    return undefined;
-  } catch {
-    return undefined;
+    if (attempt < retryDelays.length) await sleepMs(retryDelays[attempt]!);
   }
+  return undefined;
 }
 
 export async function deleteOwnerDmThread(
-  baseUrl: string, agentId: string, runnerKey: string, channelId: string,
+  baseUrl: string,
+  agentId: string,
+  runnerKey: string,
+  channelId: string,
+  opts?: OwnerDmHttpOptions,
 ): Promise<boolean> {
   if (!baseUrl || !runnerKey || !channelId) return false;
-  try {
-    const res = await fetch(`${baseUrl}/api/community/channels/${encodeURIComponent(channelId)}`, {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${runnerKey}`, "x-agent-id": agentId, "x-client": "daemon" },
-      signal: AbortSignal.timeout(5_000),
-    });
-    return res.ok || res.status === 404;
-  } catch {
-    return false;
+  const timeoutMs = opts?.timeoutMs ?? OWNER_DM_HTTP_TIMEOUT_MS;
+  const retryDelays = opts?.retryDelaysMs ?? OWNER_DM_HTTP_RETRY_DELAYS_MS;
+  const fetchFn = opts?.fetchImpl ?? fetch;
+  const url = `${baseUrl}/api/community/channels/${encodeURIComponent(channelId)}`;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      const res = await fetchFn(url, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${runnerKey}`, "x-agent-id": agentId, "x-client": "daemon" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok || res.status === 404) return true;
+      if (!isTransientHttpStatus(res.status)) return false;
+    } catch {
+      // Transient timeout / network failure — retry DELETE idempotently.
+    }
+    if (attempt < retryDelays.length) await sleepMs(retryDelays[attempt]!);
   }
+  return false;
+}
+
+export async function drainPendingOwnerDmDeletesInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  inFlightAgents: Set<string>,
+): Promise<void> {
+  if (host.isClosing() || inFlightAgents.has(agentId)) return;
+  const baseUrl = host.broker.upstreamBaseUrl;
+  const runnerKey = host.resolveMainAgent(agentId)?.runnerKey ?? "";
+  if (!baseUrl || !runnerKey) return;
+  const pending = host.store.listPendingOwnerDmDeletes(agentId);
+  if (pending.length === 0) return;
+  inFlightAgents.add(agentId);
+  try {
+    for (const channelId of pending) {
+      if (host.isClosing()) break;
+      const ok = await deleteOwnerDmThread(baseUrl, agentId, runnerKey, channelId, host.ownerDmHttp);
+      if (ok) host.store.removePendingOwnerDmDelete(agentId, channelId);
+      else host.onError?.(agentId, channelId, new Error(`failed to delete owner DM thread ${channelId}`));
+    }
+  } finally {
+    inFlightAgents.delete(agentId);
+  }
+}
+
+export function drainAllPendingOwnerDmDeletesInHost(
+  host: CloneLifecycleHost,
+  inFlightAgents: Set<string>,
+): void {
+  if (host.isClosing()) return;
+  for (const agentId of host.store.listPendingOwnerDmDeleteAgents()) {
+    void drainPendingOwnerDmDeletesInHost(host, agentId, inFlightAgents).catch(() => {});
+  }
+}
+
+function refreshCloneAgentsMd(
+  host: CloneLifecycleHost,
+  agentId: string,
+  handle: string,
+  main: MainAgentCloneContext,
+): void {
+  const updated = host.store.getClone(agentId, handle);
+  const cloneDir = cloneWorkspaceDir(host.workspaceRootDir, agentId, handle);
+  if (!updated || !fs.existsSync(cloneDir)) return;
+  const refreshed = buildCloneSystemPrompt({
+    cloneHandle: updated.handle,
+    parentHandle: main.handle,
+    purpose: updated.purpose,
+    ...(updated.ownerDmRef ? { ownerDmRef: updated.ownerDmRef } : {}),
+    hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
+  });
+  const dest = path.join(cloneDir, "AGENTS.md");
+  const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    fs.writeFileSync(tmp, refreshed, { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, dest);
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
+export function syncOwnerDmThreadTitleInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  channelId: string,
+  title: string,
+): boolean {
+  if (host.isClosing() || !channelId) return false;
+  const found = host.store.findByOwnerDmChannelId(agentId, channelId);
+  if (!found || found.deleted) return false;
+  if (!host.store.setClonePurpose(agentId, found.record.handle, title)) return false;
+  const main = host.resolveMainAgent(agentId);
+  if (main) refreshCloneAgentsMd(host, agentId, found.record.handle, main);
+  host.onClonesChanged?.(agentId);
+  return true;
 }
 
 export async function recoverCloneOwnerDm(
   host: CloneLifecycleHost, agentId: string, runnerKey: string, record: LocalCloneRecord,
 ): Promise<void> {
   if (record.ownerDmChannelId || !runnerKey) return;
-  const freshDm = await createOwnerDmThread(host.broker.upstreamBaseUrl, agentId, runnerKey, record.purpose);
+  const freshDm = await createOwnerDmThread(host.broker.upstreamBaseUrl, agentId, runnerKey, record.purpose, host.ownerDmHttp);
   if (!freshDm || host.isClosing()) return;
   const bound = host.store.setCloneOwnerDm(agentId, record.handle, freshDm);
   if (bound) { record.ownerDmChannelId = bound.ownerDmChannelId; record.ownerDmRef = bound.ownerDmRef; }
@@ -133,7 +274,9 @@ export async function wakeOrCreateSidechatCloneInHost(
   const main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
   if (!main) return false;
   expireInactiveAgentClones(host, p.agentId);
+  void host.drainPendingOwnerDmDeletes?.(p.agentId);
   const nextRef = p.channelRef.trim();
+  const nextTitle = p.title?.trim() || "";
   const notice = { channelId: p.channelId, channel: nextRef, latestSeq: p.latestSeq };
   const found = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
   if (found) {
@@ -143,28 +286,13 @@ export async function wakeOrCreateSidechatCloneInHost(
     const refChanged = Boolean(nextRef && found.record.ownerDmRef !== nextRef);
     if (refChanged) host.broker.updateCloneOwnerDmRef(p.agentId, handle, nextRef);
     const shouldWake = host.store.recordCloudUnread(p.agentId, handle, notice);
-    if (refChanged) {
-      const updated = host.store.getClone(p.agentId, handle);
-      const cloneDir = cloneWorkspaceDir(host.workspaceRootDir, p.agentId, handle);
-      if (updated && fs.existsSync(cloneDir)) {
-        const refreshed = buildCloneSystemPrompt({
-          cloneHandle: updated.handle, parentHandle: main.handle, purpose: updated.purpose,
-          ownerDmRef: nextRef, hostConfig: { ...main.hostConfig, agentHandle: `@${updated.handle}` },
-        });
-        const dest = path.join(cloneDir, "AGENTS.md");
-        const tmp = `${dest}.tmp.${process.pid}.${Date.now()}`;
-        try {
-          fs.writeFileSync(tmp, refreshed, { encoding: "utf8", mode: 0o600 });
-          fs.renameSync(tmp, dest);
-        } catch {
-          try { fs.unlinkSync(tmp); } catch {}
-        }
-      }
-    }
+    const purposeChanged = Boolean(nextTitle && host.store.setClonePurpose(p.agentId, handle, nextTitle));
+    if (refChanged || purposeChanged) refreshCloneAgentsMd(host, p.agentId, handle, main);
+    if (purposeChanged) host.onClonesChanged?.(p.agentId);
     if (shouldWake) host.wakeClone(p.agentId, handle);
     return true;
   }
-  const purpose = (p.title?.trim() || "New chat").slice(0, 500);
+  const purpose = (nextTitle || "New chat").slice(0, 500);
   const record = host.store.createClone(
     p.agentId,
     main.handle,

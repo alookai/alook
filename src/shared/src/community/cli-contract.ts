@@ -787,13 +787,10 @@ export interface UnreadNotice {
   channel: ChannelRef;
   /** The high-water seq that triggered this notice, for `AgentMsg.seq`. */
   latestSeq: Seq;
-  /**
-   * The scope's channel id. Populated server-side
-   * (`buildUnreadWakeCommand`) so `ws-do` can project short-TTL unfollowed
-   * wake-typing for the exact channel scope without parsing `channel: ChannelRef`
-   * (a peer-handle path for DMs). Present for every wake — a DM is a channel now.
-   */
+  /** Scope channel id (server-side; used by ws-do wake-typing without parsing `channel`). */
   channelId?: string;
+  /** Optional display title of the channel/thread (additive, N-1 safe). */
+  channelName?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -812,6 +809,7 @@ export const UnreadNoticeSchema = z.object({
   channel: z.string().min(1),
   latestSeq: z.number().int().positive(),
   channelId: z.string().min(1).optional(),
+  channelName: z.string().min(1).max(200).optional(),
 });
 
 export const AgentWakeCommandSchema = z.object({

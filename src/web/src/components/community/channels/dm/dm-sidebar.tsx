@@ -16,7 +16,7 @@ import { prefetchDmSidechatThreads, useChannelThreadsSync } from "@/hooks/commun
 import { consumeVoluntaryGroupDmExit, markVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useLatestRef } from "@/hooks/use-latest-ref"
-import { exitDeletedBotChatTarget, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
+import { exitDeletedBotChatTarget, normalizeSidechatTopic, resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
 import { readCommunityApplicationPathname } from "@/lib/community/navigation/application-location"
 import {
   useDmAttentionScopes,
@@ -173,7 +173,7 @@ function mergeDmSidechatTasks(
   const live = liveTasks.map((task): BotSidechatRowItem => {
     const thread = persisted.get(task.id)
     persisted.delete(task.id)
-    const purpose = normalizeSidechatTopic(thread?.name) || normalizeSidechatTopic(task.purpose) || "New chat"
+    const purpose = resolveBotClonePurpose(task, thread?.name)
     return { ...task, purpose, unread: Boolean(unreadChildIds?.has(task.id)) }
   })
   const byRecent = (a: ChannelRow, b: ChannelRow) =>

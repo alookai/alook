@@ -8,10 +8,11 @@ import {
 } from "./beacons.js";
 import {
   CLONE_HANDLE_RE, appendJsonlRecord, applyCloneExternalSession, collectUnreadFromIndex, compactJsonlFile,
-  cursorKey, extractMentionTargets, formatLocalChannelRef, isEntryRelevantToMember, loadJsonlIndex,
-  loadPersistedClones, lowerBoundSeq, normalizeHandle, pushThreadIndexEntry, readEntriesFromFile,
+  cursorKey, extractMentionTargets, formatLocalChannelRef, isEntryRelevantToMember, listPendingOwnerDmDeleteAgents,
+  loadJsonlIndex, loadPendingOwnerDmDeletes, loadPersistedClones, lowerBoundSeq, mutatePendingOwnerDmDeletes,
+  normalizeHandle, pendingOwnerDmDeletesFilePath, pushThreadIndexEntry, readEntriesFromFile,
   recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones, selectHistorySlice, toWireMessage,
-  type MsgIndexEntry, type StoredLocalMessage,
+  type LocalCloneOverride, type LocalCloneRecord, type LocalCloneStatus, type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
   CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
@@ -20,27 +21,10 @@ import {
   type PurgedDeletedAgentClones, type SoftDeletedCloneInfo,
 } from "./soft-delete.js";
 
-export { extractMentionTargets, normalizeHandle, LocalClonesError, type LocalClonesErrorOptions };
-
-export type LocalCloneStatus = "idle" | "working";
-
-export interface LocalCloneOverride { backendId: string; model?: string }
-
-export interface LocalCloneRecord {
-  handle: string;
-  purpose: string;
-  status: LocalCloneStatus;
-  createdAt: string;
-  lastSpokeAt: number;
-  recoveredAt?: number;
-  deletedAt?: number;
-  externalSessionId?: string;
-  backendId?: string;
-  accountId?: string | null;
-  override?: LocalCloneOverride;
-  ownerDmChannelId?: string;
-  ownerDmRef?: string;
-}
+export {
+  extractMentionTargets, normalizeHandle, LocalClonesError,
+  type LocalCloneOverride, type LocalCloneRecord, type LocalCloneStatus, type LocalClonesErrorOptions,
+};
 
 export interface LocalClonesStoreOptions {
   maxMessagesPerAgent?: number;
@@ -415,6 +399,24 @@ export class LocalClonesStore {
     this.persistClones(agentId, state);
     return cloneRecordSnapshot(clone);
   }
+
+  setClonePurpose(agentId: string, handle: string, purposeRaw: string): boolean {
+    const purpose = purposeRaw.trim().slice(0, MAX_PURPOSE_CHARS);
+    const state = purpose ? this.getLoadedOrPersistedAgent(agentId) : null;
+    const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
+    if (!state || !clone || clone.purpose === purpose) return false;
+    clone.purpose = purpose;
+    this.persistClones(agentId, state);
+    return true;
+  }
+
+  listPendingOwnerDmDeletes(agentId: string): string[] {
+    return loadPendingOwnerDmDeletes(pendingOwnerDmDeletesFilePath(this.stateDir, agentId));
+  }
+
+  listPendingOwnerDmDeleteAgents(): string[] { return listPendingOwnerDmDeleteAgents(this.stateDir); }
+  addPendingOwnerDmDelete(agentId: string, channelId: string): void { mutatePendingOwnerDmDeletes(this.stateDir, agentId, channelId, "add"); }
+  removePendingOwnerDmDelete(agentId: string, channelId: string): void { mutatePendingOwnerDmDeletes(this.stateDir, agentId, channelId, "remove"); }
 
   recordCloudUnread(agentId: string, cloneHandle: string, notice: { channelId: string; channel: string; latestSeq: number }): boolean {
     const state = this.getOrLoadAgent(agentId);
@@ -978,7 +980,7 @@ export class LocalClonesStore {
 
   /** Permanently deletes an agent's in-memory state and persisted JSONL history (called on `bot:removed`). */
   wipeAgent(agentId: string): void {
-    const paths = [this.agentFilePath(agentId), this.clonesFilePath(agentId)];
+    const paths = [this.agentFilePath(agentId), this.clonesFilePath(agentId), pendingOwnerDmDeletesFilePath(this.stateDir, agentId)];
     this.agents.delete(agentId);
     for (const file of paths) {
       try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }

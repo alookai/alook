@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { isMentionEndBoundary, isMentionStartBoundary } from "@alook/shared";
 import { LOCAL_CLONES_REF, type AgentAttachmentRef, type Message } from "../server/contract.js";
 
@@ -547,6 +548,24 @@ export function compactJsonlFile(
   return { index: nextIndex, indexByThread: nextIndexByThread, referencedHandles: nextReferencedHandles, fileSize: offset };
 }
 
+export type LocalCloneStatus = "idle" | "working";
+export interface LocalCloneOverride { backendId: string; model?: string }
+export interface LocalCloneRecord {
+  handle: string;
+  purpose: string;
+  status: LocalCloneStatus;
+  createdAt: string;
+  lastSpokeAt: number;
+  recoveredAt?: number;
+  deletedAt?: number;
+  externalSessionId?: string;
+  backendId?: string;
+  accountId?: string | null;
+  override?: LocalCloneOverride;
+  ownerDmChannelId?: string;
+  ownerDmRef?: string;
+}
+
 export interface PersistedCloneOverride {
   backendId: string;
   model?: string;
@@ -704,5 +723,84 @@ export function savePersistedClones(
   } catch (err) {
     try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
     throw err;
+  }
+}
+
+const PENDING_OWNER_DM_DELETES_SUFFIX = ".pending-dm-deletes.json";
+
+export function pendingOwnerDmDeletesFilePath(stateDir: string, agentId: string): string {
+  return path.join(stateDir, `${sanitizeAgentId(agentId)}${PENDING_OWNER_DM_DELETES_SUFFIX}`);
+}
+
+export function loadPendingOwnerDmDeletes(filePath: string): string[] {
+  if (!fs.existsSync(filePath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      const id = item.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingOwnerDmDeletes(
+  stateDir: string,
+  filePath: string,
+  channelIds: readonly string[],
+): void {
+  if (channelIds.length === 0) {
+    try { fs.rmSync(filePath, { force: true }); } catch { /* ignore */ }
+    return;
+  }
+  fs.mkdirSync(stateDir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify([...channelIds]), { mode: 0o600 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+export function mutatePendingOwnerDmDeletes(
+  stateDir: string,
+  agentId: string,
+  channelId: string,
+  mode: "add" | "remove",
+): void {
+  const id = channelId.trim();
+  if (!id) return;
+  const filePath = pendingOwnerDmDeletesFilePath(stateDir, agentId);
+  const current = loadPendingOwnerDmDeletes(filePath);
+  if (mode === "add") {
+    if (!current.includes(id)) savePendingOwnerDmDeletes(stateDir, filePath, [...current, id]);
+    return;
+  }
+  const next = current.filter((item) => item !== id);
+  if (next.length !== current.length) savePendingOwnerDmDeletes(stateDir, filePath, next);
+}
+
+export function listPendingOwnerDmDeleteAgents(stateDir: string): string[] {
+  if (!fs.existsSync(stateDir)) return [];
+  try {
+    const agents: string[] = [];
+    for (const entry of fs.readdirSync(stateDir)) {
+      if (!entry.endsWith(PENDING_OWNER_DM_DELETES_SUFFIX)) continue;
+      const agentId = entry.slice(0, -PENDING_OWNER_DM_DELETES_SUFFIX.length);
+      if (agentId) agents.push(agentId);
+    }
+    return agents;
+  } catch {
+    return [];
   }
 }

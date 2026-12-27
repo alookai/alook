@@ -229,6 +229,7 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
     stuckTurnTimeoutMs: opts.stuckTurnTimeoutMs,
     softDeleteTtlMs: opts.softDeleteTtlMs,
     softDeleteGcIntervalMs: opts.softDeleteGcIntervalMs,
+    ownerDmHttp: { retryDelaysMs: [] },
     onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
     onError: opts.onError,
