@@ -577,12 +577,17 @@ describe("analytics-foundation client SDK", () => {
   })
 
   it("drops WAE events and skips anon sessionStorage writes in ?embed=1 mode", () => {
+    const previousHref = window.location.href
     window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
     sessionStorage.clear()
-    trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: "tools", target: "copy" })
-    flushAnalyticsEvents()
-    expect(sendBeaconMock).not.toHaveBeenCalled()
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(sessionStorage.getItem("alook:analytics-anon-id")).toBeNull()
+    try {
+      trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: "tools", target: "copy" })
+      flushAnalyticsEvents()
+      expect(sendBeaconMock).not.toHaveBeenCalled()
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem("alook:analytics-anon-id")).toBeNull()
+    } finally {
+      window.history.replaceState({}, "", previousHref)
+    }
   })
 })

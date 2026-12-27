@@ -802,26 +802,31 @@ describe("Desktop product analytics", () => {
     resetAnalyticsFoundationForTests()
     const sendBeacon = vi.fn<typeof navigator.sendBeacon>(() => true)
     Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+    const previousHref = window.location.href
     window.history.replaceState(null, "", "/tools/codex-config-generator?embed=1")
-    expect(handoffLandingSignInCta("get_started", "/sign-in")).toBe(false)
-    trackPricingView({ auth_state: "guest", current_plan: "none" })
-    trackPricingCtaClick({
-      plan_id: "studio",
-      cta_action: "choose_plan",
-      auth_state: "guest",
-      current_plan: "none",
-      entry_point: "pricing_page",
-    })
-    trackLandingCtaClicked({ cta_name: "get_started" }, "/sign-in")
-    await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "get_started" })
-    await vi.dynamicImportSettled()
-    flushAnalyticsEvents()
-    expect(sendBeacon).not.toHaveBeenCalled()
-    expect(fetch).not.toHaveBeenCalled()
-    expect(window.dataLayer).toEqual([])
-    expect(document.getElementById("alook-product-events")).toBeNull()
-    expect(sessionStorage.getItem("alook:analytics-anon-id")).toBeNull()
-    expect(sessionStorage.getItem("alook:landing-sign-in-cta")).toBeNull()
-    resetAnalyticsFoundationForTests()
+    try {
+      expect(handoffLandingSignInCta("get_started", "/sign-in")).toBe(false)
+      trackPricingView({ auth_state: "guest", current_plan: "none" })
+      trackPricingCtaClick({
+        plan_id: "studio",
+        cta_action: "choose_plan",
+        auth_state: "guest",
+        current_plan: "none",
+        entry_point: "pricing_page",
+      })
+      trackLandingCtaClicked({ cta_name: "get_started" }, "/sign-in")
+      await captureProductAnalytics({ event: "landing_cta_clicked", ctaName: "get_started" })
+      await vi.dynamicImportSettled()
+      flushAnalyticsEvents()
+      expect(sendBeacon).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+      expect(window.dataLayer).toEqual([])
+      expect(document.getElementById("alook-product-events")).toBeNull()
+      expect(sessionStorage.getItem("alook:analytics-anon-id")).toBeNull()
+      expect(sessionStorage.getItem("alook:landing-sign-in-cta")).toBeNull()
+    } finally {
+      window.history.replaceState(null, "", previousHref)
+      resetAnalyticsFoundationForTests()
+    }
   })
 })

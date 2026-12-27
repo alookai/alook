@@ -353,6 +353,8 @@ describe("embedded analytics context gating", () => {
   it("detects SSR, top-level, ?embed=1, iframe, and throwing window.top fail-closed", () => {
     vi.stubGlobal("window", undefined)
     expect(isEmbeddedAnalyticsContext()).toBe(false)
+    vi.stubGlobal("window", { location: { pathname: "/c/channels/s1/c1" } })
+    expect(isEmbeddedAnalyticsContext()).toBe(false)
     vi.stubGlobal("window", { location: new URL("https://alook.ai/tools/codex-config-generator") })
     expect(isEmbeddedAnalyticsContext()).toBe(false)
     expect(isTrackablePublicPath("/tools/codex-config-generator")).toBe(true)

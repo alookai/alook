@@ -105,6 +105,7 @@ afterEach(() => {
   document.getElementById("alook-google-ads")?.remove()
   clearCookies()
   vi.unstubAllGlobals()
+  act(() => { window.history.replaceState({}, "", "/") })
   delete window.dataLayer
   Reflect.deleteProperty(window, "ga-disable-G-STBCL8F4ZY")
 })

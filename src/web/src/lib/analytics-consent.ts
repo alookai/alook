@@ -24,8 +24,8 @@ export function isEmbeddedAnalyticsContext(search?: string): boolean {
   } catch {
     return true
   }
-  const query = search ?? window.location.search
-  return query.length > 0 && new URLSearchParams(query).get("embed") === "1"
+  const query = search ?? window.location?.search
+  return Boolean(query) && new URLSearchParams(query).get("embed") === "1"
 }
 
 export function isTrackablePublicPath(
