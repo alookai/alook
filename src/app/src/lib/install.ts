@@ -1,10 +1,19 @@
-import { cpSync, existsSync, lstatSync, readdirSync } from "fs";
+import { chmodSync, cpSync, existsSync, lstatSync, readdirSync, rmSync } from "fs";
 import { dirname, join, relative } from "path";
 import { fileURLToPath } from "url";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { ensurePrivateDir } from "./secrets.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+
+const STALE_ASSET_PURGE_PATHS = [
+  "web/out",
+  "web/src",
+  "web/shared-runtime",
+  "web/custom-worker.ts",
+  "web/tsconfig.json",
+  "api/migrations",
+] as const;
 
 export function normalizeInstallFilePath(path: string): string {
   return path.replaceAll("\\", "/");
@@ -32,6 +41,43 @@ function isInstalledFile(path: string): boolean {
     return !lstatSync(path).isDirectory();
   } catch {
     return false;
+  }
+}
+
+function resolveSafePurgeTarget(installDir: string, relativePath: string): string {
+  const parts = relativePath.split("/");
+  let current = installDir;
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    current = join(current, parts[index]!);
+    try {
+      const stat = lstatSync(current);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(`Refusing non-directory self-hosted path: ${current}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return join(installDir, ...parts);
+      }
+      throw err;
+    }
+  }
+  return join(installDir, ...parts);
+}
+
+function purgeStaleBundledAssets(installDir: string): void {
+  for (const rel of STALE_ASSET_PURGE_PATHS) {
+    const target = resolveSafePurgeTarget(installDir, rel);
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(target);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw err;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Refusing symlinked self-hosted asset path: ${target}`);
+    }
+    rmSync(target, { recursive: true, force: true });
   }
 }
 
@@ -64,9 +110,30 @@ export function assertInstallationComplete(
   );
 }
 
-export function installBundled(): void {
-  const src = bundledDir();
-  ensurePrivateDir(SELF_HOSTED_DIR);
-  cpSync(src, SELF_HOSTED_DIR, { recursive: true });
-  console.log(`Installed to ${SELF_HOSTED_DIR}`);
+function tightenInstalledDirectories(sourceDir: string, installDir: string): void {
+  if (process.platform === "win32") return;
+  const walk = (srcCurrent: string, dstCurrent: string): void => {
+    for (const entry of readdirSync(srcCurrent, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dstPath = join(dstCurrent, entry.name);
+      const stat = lstatSync(dstPath);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(`Refusing non-directory self-hosted path: ${dstPath}`);
+      }
+      chmodSync(dstPath, 0o700);
+      walk(join(srcCurrent, entry.name), dstPath);
+    }
+  };
+  walk(sourceDir, installDir);
+}
+
+export function installBundled(
+  sourceDir = bundledDir(),
+  installDir = SELF_HOSTED_DIR,
+): void {
+  ensurePrivateDir(installDir);
+  purgeStaleBundledAssets(installDir);
+  cpSync(sourceDir, installDir, { recursive: true });
+  tightenInstalledDirectories(sourceDir, installDir);
+  console.log(`Installed to ${installDir}`);
 }

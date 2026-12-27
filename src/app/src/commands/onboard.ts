@@ -110,7 +110,7 @@ export function onboardCommand(): Command {
       }
       console.log(`\n   Stop:   npx @alook/app stop`);
       console.log(`   Start:  npx @alook/app start`);
-      console.log(`   Update: npx @alook/app update\n`);
+      console.log(`   Update: npx @alook/app@latest update\n`);
 
       const signInURL = `${baseURL}/sign-in`;
       if (email && copyToClipboard(email)) {

@@ -69,9 +69,14 @@ export function runAppPackedArtifact(options) {
     sha256: digest(tarball, "sha256"),
     verification: {
       positiveWrangler: "passed",
-      negativeWrangler: "failed-missing-worker-runtime",
+      negativeWrangler: "failed-missing-web-entry",
       positiveLog: verification.positiveLog,
       negativeLog: verification.negativeLog,
+      workerLogs: verification.workerLogs,
+      d1Migrations: "passed",
+      d1MigrationsLog: verification.d1MigrationsLog,
+      daemonVersion: verification.daemonVersion,
+      daemonVersionLog: verification.daemonVersionLog,
     },
   };
   const manifestPath = join(outputDir, "manifest.json");

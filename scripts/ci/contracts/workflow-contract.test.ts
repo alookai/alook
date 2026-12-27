@@ -1004,11 +1004,14 @@ describe("App packed artifact CI contract", () => {
     expect(appPackedArtifactScript).not.toContain("npm publish")
   })
 
-  it("derives the negative from the extracted candidate and requires the missing runtime", () => {
+  it("derives the negative from the extracted candidate and verifies all 5 workers, D1 migrations, and embedded daemon", () => {
     expect(packedArtifactVerifier).toContain("cpSync(packageRoot, negativePackageRoot")
-    expect(packedArtifactVerifier).toContain("rmSync(negativeRuntime)")
-    expect(packedArtifactVerifier).toContain('negativeOutput.includes("worker-runtime")')
-    expect(packedArtifactVerifier).toContain("Packed artifact Wrangler dry-run produced no output")
+    expect(packedArtifactVerifier).toContain("rmSync(negativeEntry)")
+    expect(packedArtifactVerifier).toContain("Missing-entry negative artifact unexpectedly passed Wrangler dry-run")
+    expect(packedArtifactVerifier).toContain("PACKED_WORKERS")
+    expect(packedArtifactVerifier).toContain('"migrations"')
+    expect(packedArtifactVerifier).toContain('"--version"')
+    expect(packedArtifactVerifier).toContain("artifact Wrangler dry-run produced no output")
   })
 })
 

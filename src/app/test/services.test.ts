@@ -176,11 +176,14 @@ describe("services", () => {
       vi.spyOn(console, "log").mockImplementation(() => {});
       const { startServices } = await import("../src/lib/services.js");
 
-      await startServices({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
+      await startServices(
+        { web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
+        { waitForPort: vi.fn(async () => {}) },
+      );
 
       expect(childMocks.spawn).toHaveBeenCalledTimes(5);
       expect(childMocks.spawn).toHaveBeenNthCalledWith(
-        5,
+        4,
         "npx",
         expect.arrayContaining(["wrangler", "dev", "--port", "8790"]),
         expect.objectContaining({
@@ -190,6 +193,41 @@ describe("services", () => {
           stdio: ["ignore", expect.any(Number), expect.any(Number)],
         }),
       );
+    });
+
+    it("staggers shared-state Workers in dependency order (api -> ws-do -> queue-worker -> web) while spawning email-worker without waiting", async () => {
+      process.env.NODE_ENV = "production";
+      delete process.env.ALOOK_PROJECT_ROOT;
+      vi.resetModules();
+      const events: string[] = [];
+      let nextPid = 200;
+      childMocks.spawn.mockImplementation((_cmd: string, _args: string[], opts: { cwd: string }) => {
+        const name = opts.cwd.split(/[\\/]/).at(-1)!;
+        events.push(`spawn:${name}`);
+        return fakeChild(++nextPid);
+      });
+      const waitForPort = vi.fn(async (port: number) => {
+        events.push(`wait:${port}`);
+      });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      const { startServices } = await import("../src/lib/services.js");
+
+      await startServices(
+        { web: 15210, api: 15214, emailWorker: 15211, wsDo: 15212, queueWorker: 15213 },
+        { waitForPort },
+      );
+
+      expect(events).toEqual([
+        "spawn:email-worker",
+        "spawn:api",
+        "wait:15214",
+        "spawn:ws-do",
+        "wait:15212",
+        "spawn:queue-worker",
+        "wait:15213",
+        "spawn:web",
+      ]);
+      expect(waitForPort).toHaveBeenCalledTimes(3);
     });
 
     it("spawns all five packaged services from generated Wrangler commands", async () => {
@@ -202,17 +240,21 @@ describe("services", () => {
       vi.spyOn(console, "log").mockImplementation(() => {});
       const { startServices } = await import("../src/lib/services.js");
 
-      await startServices({ web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 });
+      await startServices(
+        { web: 3000, api: 8791, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
+        { waitForPort: vi.fn(async () => {}) },
+      );
 
       expect(childMocks.wranglerProcess).toHaveBeenCalledTimes(5);
-      expect(childMocks.wranglerProcess).toHaveBeenLastCalledWith(
+      expect(childMocks.wranglerProcess).toHaveBeenNthCalledWith(
+        4,
         expect.arrayContaining(["dev", "--port", "8790"]),
       );
       for (const call of childMocks.wranglerProcess.mock.calls) {
         expect(call[0]).not.toContain("--inspector-port");
       }
       expect(childMocks.wranglerProcess).toHaveBeenNthCalledWith(
-        3,
+        1,
         expect.arrayContaining(["--persist-to", join(testDir, "email-worker", ".wrangler", "state")]),
       );
       expect(childMocks.wranglerProcess).toHaveBeenNthCalledWith(
@@ -220,7 +262,7 @@ describe("services", () => {
         expect.arrayContaining(["--persist-to", join(testDir, "web", ".wrangler", "state")]),
       );
       expect(childMocks.spawn).toHaveBeenNthCalledWith(
-        5,
+        4,
         "wrangler",
         expect.arrayContaining(["dev", "--port", "8790"]),
         expect.objectContaining({

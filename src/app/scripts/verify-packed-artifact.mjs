@@ -6,7 +6,10 @@ import {
   mkdtempSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,21 +18,83 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const scriptPath = fileURLToPath(import.meta.url);
+const appRoot = resolve(dirname(scriptPath), "..");
+
+export const PACKED_WORKERS = [
+  {
+    key: "web",
+    directory: "web",
+    logName: "positive-wrangler.log",
+    outName: "positive-wrangler",
+  },
+  {
+    key: "api",
+    directory: "api",
+    logName: "positive-api-wrangler.log",
+    outName: "positive-api-wrangler",
+  },
+  {
+    key: "emailWorker",
+    directory: "email-worker",
+    logName: "positive-email-worker-wrangler.log",
+    outName: "positive-email-worker-wrangler",
+  },
+  {
+    key: "wsDo",
+    directory: "ws-do",
+    logName: "positive-ws-do-wrangler.log",
+    outName: "positive-ws-do-wrangler",
+  },
+  {
+    key: "queueWorker",
+    directory: "queue-worker",
+    logName: "positive-queue-worker-wrangler.log",
+    outName: "positive-queue-worker-wrangler",
+  },
+];
+
+const REQUIRED_WEB_STATIC_FILES = [
+  "index.html",
+  "sign-in.html",
+  "c.html",
+  "404.html",
+];
+
+const FORBIDDEN_MARKETING_DIRS = [
+  "compare",
+  "agents",
+  "tools",
+];
+
+const SEMVER_LINE_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const WRANGLER_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 
 function wranglerBin() {
   return join(dirname(require.resolve("wrangler/package.json")), "bin", "wrangler.js");
 }
 
-function runWrangler(webRoot, outdir) {
+function runWrangler(workerRoot, args) {
   return spawnSync(
     process.execPath,
-    [wranglerBin(), "deploy", "--dry-run", "--outdir", outdir, "--config", join(webRoot, "wrangler.toml")],
+    [wranglerBin(), ...args],
     {
-      cwd: webRoot,
+      cwd: workerRoot,
       encoding: "utf8",
-      env: { ...process.env, CI: "true" },
+      env: { ...process.env, CI: "true", BROWSER: "false" },
+      maxBuffer: WRANGLER_MAX_BUFFER_BYTES,
     },
   );
+}
+
+function runWranglerDryRun(workerRoot, outdir) {
+  return runWrangler(workerRoot, [
+    "deploy",
+    "--dry-run",
+    "--outdir",
+    outdir,
+    "--config",
+    join(workerRoot, "wrangler.toml"),
+  ]);
 }
 
 function outputOf(result) {
@@ -46,60 +111,165 @@ export function extractPackage(tarball, destination) {
   return packageRoot;
 }
 
+function resolveInstalledDependencyDir(depName) {
+  const direct = join(appRoot, "node_modules", ...depName.split("/"));
+  if (existsSync(direct)) {
+    return realpathSync(direct);
+  }
+  let dir = dirname(require.resolve(depName));
+  while (dir !== dirname(dir)) {
+    if (existsSync(join(dir, "package.json"))) {
+      return dir;
+    }
+    dir = dirname(dir);
+  }
+  throw new Error(`Could not locate installed runtime dependency: ${depName}`);
+}
+
+function stageDeclaredRuntimeDeps(packageRoot, stageRoot) {
+  const pkgJson = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
+  const dependencies = pkgJson && typeof pkgJson.dependencies === "object" && pkgJson.dependencies
+    ? Object.keys(pkgJson.dependencies)
+    : [];
+  const stagedPackageRoot = join(stageRoot, "package");
+  mkdirSync(stagedPackageRoot, { recursive: true });
+  cpSync(join(packageRoot, "package.json"), join(stagedPackageRoot, "package.json"));
+  cpSync(join(packageRoot, "dist"), join(stagedPackageRoot, "dist"), { recursive: true });
+  for (const depName of dependencies) {
+    const depDir = resolveInstalledDependencyDir(depName);
+    const linkPath = join(stageRoot, "node_modules", ...depName.split("/"));
+    mkdirSync(dirname(linkPath), { recursive: true });
+    symlinkSync(depDir, linkPath, "junction");
+  }
+  return join(stagedPackageRoot, "dist", "daemon", "cli", "index.js");
+}
+
 export function verifyExtractedPackage(packageRoot, scratchRoot) {
+  mkdirSync(scratchRoot, { recursive: true });
   const webRoot = join(packageRoot, "bundled", "web");
-  const apiRoot = join(packageRoot, "bundled", "api");
-  const runtimePath = join(webRoot, "src", "lib", "worker-runtime.ts");
-  const entryPath = join(webRoot, "custom-worker.ts");
-  if (!existsSync(entryPath)) throw new Error(`Packed artifact is missing ${entryPath}`);
-  if (!existsSync(runtimePath)) throw new Error(`Packed artifact is missing ${runtimePath}`);
+  const entryPath = join(webRoot, "index.js");
+  if (!existsSync(entryPath)) {
+    throw new Error(`Packed artifact is missing ${entryPath}`);
+  }
+
+  for (const worker of PACKED_WORKERS) {
+    const workerRoot = join(packageRoot, "bundled", worker.directory);
+    const workerEntry = join(workerRoot, "index.js");
+    const workerConfig = join(workerRoot, "wrangler.toml");
+    if (!existsSync(workerEntry)) {
+      throw new Error(`Packed artifact is missing ${workerEntry}`);
+    }
+    if (!existsSync(workerConfig)) {
+      throw new Error(`Packed artifact is missing ${workerConfig}`);
+    }
+  }
+
+  const webOutDir = join(webRoot, "out");
+  for (const rel of REQUIRED_WEB_STATIC_FILES) {
+    const filePath = join(webOutDir, rel);
+    if (!existsSync(filePath)) {
+      throw new Error(`Packed artifact is missing required self-hosted asset ${filePath}`);
+    }
+  }
+  for (const dir of FORBIDDEN_MARKETING_DIRS) {
+    const dirPath = join(webOutDir, dir);
+    if (existsSync(dirPath)) {
+      throw new Error(`Packed artifact still contains trimmed marketing directory ${dirPath}`);
+    }
+  }
 
   const negativePackageRoot = join(scratchRoot, "negative", "package");
   cpSync(packageRoot, negativePackageRoot, { recursive: true });
-  const negativeRuntime = join(negativePackageRoot, "bundled", "web", "src", "lib", "worker-runtime.ts");
-  rmSync(negativeRuntime);
+  const negativeEntry = join(negativePackageRoot, "bundled", "web", "index.js");
+  rmSync(negativeEntry);
 
   const negativeOut = join(scratchRoot, "negative-wrangler");
-  const negative = runWrangler(join(negativePackageRoot, "bundled", "web"), negativeOut);
+  const negative = runWranglerDryRun(join(negativePackageRoot, "bundled", "web"), negativeOut);
   const negativeOutput = outputOf(negative);
-  writeFileSync(join(scratchRoot, "negative-wrangler.log"), negativeOutput);
+  const negativeLog = join(scratchRoot, "negative-wrangler.log");
+  writeFileSync(negativeLog, negativeOutput);
   if (negative.status === 0) {
-    throw new Error("0.1.18-shaped negative artifact unexpectedly passed Wrangler dry-run");
+    throw new Error("Missing-entry negative artifact unexpectedly passed Wrangler dry-run");
   }
-  if (!negativeOutput.includes("worker-runtime")) {
+  if (!/index\.js|does not exist|not found|could not resolve/i.test(negativeOutput)) {
     throw new Error(`Negative artifact failed for the wrong reason:\n${negativeOutput}`);
   }
 
-  const positiveOut = join(scratchRoot, "positive-wrangler");
-  const positive = runWrangler(webRoot, positiveOut);
-  const positiveOutput = outputOf(positive);
-  writeFileSync(join(scratchRoot, "positive-wrangler.log"), positiveOutput);
-  if (positive.status !== 0) {
-    throw new Error(`Packed artifact Wrangler dry-run failed:\n${positiveOutput}`);
-  }
-  if (!existsSync(positiveOut) || readdirSync(positiveOut).length === 0) {
-    throw new Error("Packed artifact Wrangler dry-run produced no output");
+  const workerLogs = {};
+  for (const worker of PACKED_WORKERS) {
+    const workerRoot = join(packageRoot, "bundled", worker.directory);
+    const outdir = join(scratchRoot, worker.outName);
+    const result = runWranglerDryRun(workerRoot, outdir);
+    const output = outputOf(result);
+    const logPath = join(scratchRoot, worker.logName);
+    writeFileSync(logPath, output);
+    if (result.status !== 0) {
+      throw new Error(`Packed ${worker.directory} artifact Wrangler dry-run failed:\n${output}`);
+    }
+    if (!existsSync(outdir) || readdirSync(outdir).length === 0) {
+      throw new Error(`Packed ${worker.directory} artifact Wrangler dry-run produced no output`);
+    }
+    workerLogs[worker.key] = logPath;
   }
 
-  if (existsSync(join(apiRoot, "wrangler.toml"))) {
-    const apiOut = join(scratchRoot, "positive-api-wrangler");
-    const apiResult = runWrangler(apiRoot, apiOut);
-    const apiOutput = outputOf(apiResult);
-    writeFileSync(join(scratchRoot, "positive-api-wrangler.log"), apiOutput);
-    if (apiResult.status !== 0) {
-      throw new Error(`Packed API artifact Wrangler dry-run failed:\n${apiOutput}`);
-    }
-    if (!existsSync(apiOut) || readdirSync(apiOut).length === 0) {
-      throw new Error("Packed API artifact Wrangler dry-run produced no output");
-    }
+  const apiRoot = join(packageRoot, "bundled", "api");
+  const migrationsDir = join(apiRoot, "migrations");
+  if (!existsSync(migrationsDir) || readdirSync(migrationsDir).length === 0) {
+    throw new Error(`Packed artifact is missing D1 migrations in ${migrationsDir}`);
+  }
+  const d1PersistDir = join(scratchRoot, "d1-state");
+  mkdirSync(d1PersistDir, { recursive: true });
+  const migrationResult = runWrangler(apiRoot, [
+    "d1",
+    "migrations",
+    "apply",
+    "alook-app",
+    "--local",
+    "--persist-to",
+    d1PersistDir,
+    "--config",
+    join(apiRoot, "wrangler.toml"),
+  ]);
+  const migrationOutput = outputOf(migrationResult);
+  const d1MigrationsLog = join(scratchRoot, "d1-migrations.log");
+  writeFileSync(d1MigrationsLog, migrationOutput);
+  if (migrationResult.status !== 0) {
+    throw new Error(`Packed artifact local D1 migrations failed:\n${migrationOutput}`);
+  }
+
+  const daemonEntry = join(packageRoot, "dist", "daemon", "cli", "index.js");
+  if (!existsSync(daemonEntry)) {
+    throw new Error(`Packed artifact is missing embedded daemon entry ${daemonEntry}`);
+  }
+  const daemonStageRoot = join(scratchRoot, "daemon-check");
+  const stagedDaemonEntry = stageDeclaredRuntimeDeps(packageRoot, daemonStageRoot);
+  const daemonResult = spawnSync(
+    process.execPath,
+    [stagedDaemonEntry, "--version"],
+    {
+      cwd: daemonStageRoot,
+      encoding: "utf8",
+      env: { ...process.env, CI: "true", BROWSER: "false" },
+      maxBuffer: WRANGLER_MAX_BUFFER_BYTES,
+    },
+  );
+  const daemonOutput = outputOf(daemonResult);
+  const daemonVersionLog = join(scratchRoot, "daemon-version.log");
+  writeFileSync(daemonVersionLog, daemonOutput);
+  const daemonVersion = (daemonResult.stdout ?? "").trim();
+  if (daemonResult.status !== 0 || !SEMVER_LINE_RE.test(daemonVersion)) {
+    throw new Error(`Packed embedded daemon --version failed:\n${daemonOutput}`);
   }
 
   return {
     entryPath,
-    runtimePath,
-    negativeLog: join(scratchRoot, "negative-wrangler.log"),
-    positiveLog: join(scratchRoot, "positive-wrangler.log"),
-    positiveOut,
+    negativeLog,
+    positiveLog: workerLogs.web,
+    positiveOut: join(scratchRoot, "positive-wrangler"),
+    workerLogs,
+    d1MigrationsLog,
+    daemonVersion,
+    daemonVersionLog,
   };
 }
 

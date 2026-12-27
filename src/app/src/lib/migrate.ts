@@ -1,8 +1,9 @@
 import { execFileSync } from "child_process";
-import { join } from "path";
+import { dirname, join } from "path";
 import { SELF_HOSTED_PLAN_ID } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { SELF_HOSTED_DIR } from "./constants.js";
+import { ensurePrivateDir } from "./secrets.js";
 import { wranglerProcess } from "./wrangler.js";
 
 const SELF_HOSTED_BOTS_MAX = 1000;
@@ -19,6 +20,8 @@ export const SELF_HOSTED_PLAN_SQL = [
 export function runMigrations(): void {
   const apiDir = join(SELF_HOSTED_DIR, "api");
   const persistTo = join(SELF_HOSTED_DIR, "web", ".wrangler", "state");
+  ensurePrivateDir(dirname(persistTo));
+  ensurePrivateDir(persistTo);
   console.log("Running database migrations...");
   try {
     const wrangler = wranglerProcess(["d1", "migrations", "apply", "alook-app", "--local", "--persist-to", persistTo]);
@@ -56,8 +59,17 @@ export function runMigrations(): void {
     });
   } catch (err) {
     const stderr = (err as { stderr?: Buffer }).stderr?.toString() ?? "";
-    if (stderr) console.error(stderr);
-    else console.error(err instanceof Error ? err.message : String(err));
+    const stdout = (err as { stdout?: Buffer }).stdout?.toString() ?? "";
+    const detail = stderr || (err instanceof Error ? err.message : String(err));
+    console.error(detail);
+    if (
+      process.platform === "win32"
+      && /\bwrite EOF\b/i.test(`${detail}\n${stdout}`)
+    ) {
+      console.error(
+        "Hint: On Windows, local Cloudflare Workers (workerd) require the Microsoft Visual C++ Redistributable (x64): https://aka.ms/vs/17/release/vc_redist.x64.exe",
+      );
+    }
     console.error("Error: failed to run migrations");
     process.exit(1);
   }
