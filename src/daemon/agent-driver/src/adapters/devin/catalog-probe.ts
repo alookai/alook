@@ -1,5 +1,5 @@
 import type { ReasoningEffort, RuntimeReasoningCatalog } from "../../contract.js";
-import { hasAcpCapability } from "../../internal/acp-lane-helpers.js";
+import { acpProbeInitializeParams, hasAcpCapability } from "../../internal/acp-lane-helpers.js";
 import {
   DiscoveryProcessError,
   mapAcpDiscoveryError,
@@ -7,6 +7,7 @@ import {
   type DiscoveryProcessDependencies,
 } from "../../internal/discovery-process.js";
 import {
+  compareReasoningEffort,
   findAcpSelectConfigOption,
   flattenAcpSelectOptions,
   normalizeRuntimeModelId,
@@ -18,7 +19,6 @@ const ACP_PROTOCOL_VERSION = 1;
 const SESSION_DELETE_GRACE_MS = 1_000;
 const DEFAULT_MAX_MODEL_PROBES = 20;
 const DEFAULT_MODEL_PROBE_BUDGET_MS = 5_000;
-const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const AUTH_ERROR_RE = /\b(auth(?:entication|orization)?\s*(?:required|failed)|not authenticated|unauthenticated|unauthorized|sign[ -]?in required|devin auth login|invalid api key)\b/i;
 
 interface DevinAcpCatalogProbeOptions extends DiscoveryProcessDependencies {
@@ -65,21 +65,12 @@ export function isDevinAuthErrorPayload(error: unknown): boolean {
   return AUTH_ERROR_RE.test(parts.join("\n"));
 }
 
-function sortEfforts(options: readonly AcpSelectOption[]): AcpSelectOption[] {
-  return [...options].sort((a, b) => {
-    const rankA = EFFORT_ORDER.indexOf(a.value);
-    const rankB = EFFORT_ORDER.indexOf(b.value);
-    if (rankA !== -1 && rankB !== -1) return rankA - rankB;
-    if (rankA !== -1) return -1;
-    if (rankB !== -1) return 1;
-    return 0;
-  });
-}
-
 function extractThoughtInfo(configOptions: unknown): ModelThoughtInfo {
   const thoughtConfig = findAcpSelectConfigOption(configOptions, "thought_level");
   if (!thoughtConfig) return { options: [] };
-  const options = sortEfforts(flattenAcpSelectOptions(thoughtConfig.options));
+  const options = [...flattenAcpSelectOptions(thoughtConfig.options)].sort((a, b) =>
+    compareReasoningEffort(a.value, b.value),
+  );
   const defaultValue = normalizeRuntimeModelId(thoughtConfig.currentValue);
   return { options, ...(defaultValue ? { defaultValue } : {}) };
 }
@@ -181,11 +172,7 @@ export async function probeDevinAcpCatalog(
     },
     onFinally: clearDeleteTimer,
     onStart: (session) => {
-      session.request("initialize", {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "alook-agent-driver-probe", version: "0.1.31" },
-      });
+      session.request("initialize", acpProbeInitializeParams({ name: "alook-agent-driver-probe", version: "0.1.31" }));
     },
     onMessage: (message, session) => {
       const finish = (value: DevinAcpProbeResult) => {

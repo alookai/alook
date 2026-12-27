@@ -4,7 +4,12 @@ import {
   AcpAuthenticationError, AcpIncompatibleError, AcpLaneBase, AcpRpcError, AcpTransientStartError,
   type AcpBasePromptRequest, type AcpLaneBaseOptions, type AcpProcessFactory, type JsonRecord,
 } from "../../internal/acp-lane-base.js";
-import { acpSettingsError, AcpToolCallTracker, closeAcpSession, hasAcpCapability } from "../../internal/acp-lane-helpers.js";
+import {
+  acpSettingsError,
+  AcpToolCallTracker,
+  hasAcpCapability,
+  isAcpReplayUpdate,
+} from "../../internal/acp-lane-helpers.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { findAcpSelectConfigOption, flattenAcpSelectOptions } from "../../internal/model-catalog.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
@@ -59,31 +64,24 @@ export class DevinAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProce
     }
   }
 
-  protected override onStopReset(): void {
+  private finishOpenTools(): void {
     this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event));
   }
 
+  protected override onStopReset(): void {
+    this.finishOpenTools();
+  }
+
   protected override onProcessTerminalCleanup(): void {
-    this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event));
+    this.finishOpenTools();
   }
 
   protected override admitInitialPrompt(input: LaneStartInput): LaneAdmission {
     return this.admitPrompt(input.text, input.terminalOwner);
   }
 
-  protected override async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
-    await closeAcpSession({
-      spawnPromise: this.spawnPromise,
-      getProcess: () => this.process,
-      canClose: this.canClose,
-      sessionId: this.sessionId,
-      isClosed: () => this.isClosed(),
-      call: (method, params, timeoutMs) => this.call(method, params, timeoutMs),
-      rejectAllPending: (error) => this.rejectAllPending(error),
-      killProcess: (proc, graceMs, signal) => this.killSpawnedProcess(proc, graceMs, signal),
-      label: "Devin ACP",
-      input,
-    });
+  protected override stopPhysicalOnce(input: LaneStopInput): Promise<void> {
+    return this.closeSessionOnStop(input, this.canClose);
   }
 
   protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {
@@ -224,59 +222,27 @@ export class DevinAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProce
   }
 
   private admitPrompt(text: string, requestedOwner?: string): LaneAdmission {
-    if (!this.sessionId) return { ok: false, reason: "not_ready", error: "Devin ACP session is not ready" };
-    const requestId = ++this.requestSequence;
-    const receipt = requestedOwner?.trim() || `devin:acp:${requestId}`;
-    const prompt: AcpBasePromptRequest = { requestId, receipt };
-    this.currentPromptRequestId = requestId;
-    this.terminalOwner = receipt;
-    this.toolCalls.clear();
-    this.pending.set(requestId, { kind: "prompt", method: "session/prompt", prompt });
-    try {
-      this.write({ jsonrpc: "2.0", id: requestId, method: "session/prompt", params: { sessionId: this.sessionId, prompt: [{ type: "text", text }] } });
-    } catch (error) {
-      this.pending.delete(requestId);
-      this.currentPromptRequestId = null;
-      this.terminalOwner = null;
-      throw error;
-    }
-    return { ok: true, acceptedAs: "prompt", receipt };
+    return this.admitSessionPrompt({
+      text,
+      requestedOwner,
+      onPromptStart: () => this.toolCalls.clear(),
+    });
   }
 
   protected override completePrompt(prompt: AcpBasePromptRequest, value: unknown): void {
-    if (this.currentPromptRequestId !== prompt.requestId) return;
-    const parsed = this.parsePromptStopReason(prompt, value);
-    if (!parsed) return;
-    const terminalOwner = this.terminalOwner ?? prompt.receipt;
-    this.currentPromptRequestId = null;
-    this.terminalOwner = null;
-    this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event));
-    this.emitPromptTurnEnd(terminalOwner, parsed.stopReason);
+    this.completeStandardPrompt(prompt, value, () => this.finishOpenTools());
   }
 
   protected override failPrompt(prompt: AcpBasePromptRequest, error: unknown, code = "devin.prompt_failed"): void {
     const rawMessage = error instanceof Error ? error.message : String(error);
     const rateLimit = classifyDevinRateLimitError(rawMessage);
-    this.emitPromptFailure(
-      prompt,
-      error,
-      rateLimit?.code ?? code,
-      () => this.toolCalls.finishOpen((event) => this.emitRuntimeEvent(event)),
-    );
+    this.emitPromptFailure(prompt, error, rateLimit?.code ?? code, () => this.finishOpenTools());
   }
 
-  protected override handleNotification(method: string, params: unknown): void {
-    if (method === "session/update") {
-      this.handleSessionUpdate(params);
-      return;
-    }
-    this.diagnostic("warning", `Unsupported Devin ACP notification: ${this.safeLabel(method)}`);
-  }
-
-  private handleSessionUpdate(params: unknown): void {
+  protected override handleSessionUpdate(params: unknown): void {
     const payload = asRecord(params);
     const update = asRecord(payload?.update) ?? {};
-    if (asRecord(payload?._meta)?.isReplay === true || asRecord(update._meta)?.isReplay === true) return;
+    if (isAcpReplayUpdate(payload, update)) return;
     const updateType = update.sessionUpdate;
     const activeSessionId = this.sessionId ?? this.resumingSessionId;
     if (
@@ -304,21 +270,7 @@ export class DevinAcpLane extends AcpLaneBase<AcpBasePromptRequest, SpawnedProce
       this.diagnostic("warning", "Devin ACP emitted a session update without an active prompt");
       return;
     }
-    const observedModel = acpModelObservation(update);
-    if (observedModel) this.emitRuntimeEvent(observedModel);
-    if (this.emitCommonPromptChunkOrPlan(update)) return;
-    if (updateType === "tool_call") {
-      this.toolCalls.handleToolCall(
-        update,
-        (event) => this.emitRuntimeEvent(event),
-        () => this.diagnostic("warning", "Devin ACP emitted a malformed tool_call update"),
-      );
-      return;
-    }
-    if (updateType === "tool_call_update") {
-      this.toolCalls.handleToolCallUpdate(update, (event) => this.emitRuntimeEvent(event));
-      return;
-    }
+    if (this.dispatchStandardPromptUpdate(this.toolCalls, update)) return;
     this.diagnostic("warning", `Unsupported Devin ACP session update: ${this.safeLabel(updateType)}`);
   }
 }

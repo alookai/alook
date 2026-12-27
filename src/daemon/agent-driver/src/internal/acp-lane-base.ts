@@ -1,6 +1,5 @@
 import { EventEmitter } from "node:events";
 import type {
-  AgentInteractiveInputRequest,
   AgentInteractiveInputResponse,
   AgentInteractiveOption,
 } from "../contract.js";
@@ -17,12 +16,15 @@ import type {
   SpawnedProcess,
   SpawnedProcessHandle,
 } from "./adapter.js";
+import { buildAcpInteractivePermissionRequest, type AcpToolCallTracker } from "./acp-lane-helpers.js";
 import { killProcessTree, SESSION_STOP_GRACE_MS } from "./kill-tree.js";
+import { acpModelObservation } from "./model-observation.js";
 import { Utf8LineFramer, Utf8TextDecoder } from "./utf8-lines.js";
 import { asRecord } from "./utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 export const ACP_HANDSHAKE_TIMEOUT_MS = 15_000;
+const SESSION_CLOSE_TIMEOUT_MS = 1_000;
 const TRANSIENT_START_CLOSE_BUDGET_MS = 250;
 export const ACP_PROMPT_STOP_REASONS = new Set([
   "end_turn",
@@ -103,34 +105,6 @@ function isAcpMissingSessionError(error: unknown): boolean {
 }
 
 const DEFAULT_SAFE_LABEL_PATTERN = /^[a-z0-9_-]{1,64}$/i;
-
-function normalizeAcpOptionKind(raw: unknown): AgentInteractiveOption["kind"] {
-  if (raw === "allow_once" || raw === "allow_always" || raw === "reject_once" || raw === "reject_always") return raw;
-  return "default";
-}
-
-function extractAcpPermissionTarget(toolCall: JsonRecord | null): string | undefined {
-  if (!toolCall) return undefined;
-  if (Array.isArray(toolCall.locations)) {
-    for (const loc of toolCall.locations) {
-      const rec = asRecord(loc);
-      if (typeof rec?.path === "string" && rec.path.trim()) return rec.path.trim().slice(0, 512);
-    }
-  }
-  const rawInput = toolCall.rawInput;
-  if (typeof rawInput === "string" && rawInput.trim()) return rawInput.trim().split("\n")[0]?.slice(0, 512);
-  const inputRec = asRecord(rawInput);
-  if (!inputRec) return undefined;
-  for (const key of ["command", "cmd", "CommandLine", "file_path", "path", "filePath", "target_file", "TargetFile", "AbsolutePath"]) {
-    const val = inputRec[key];
-    if (typeof val === "string" && val.trim()) return val.trim().slice(0, 512);
-    if (key === "command" && Array.isArray(val)) {
-      const joined = val.filter((v): v is string => typeof v === "string").join(" ").trim();
-      if (joined) return joined.slice(0, 512);
-    }
-  }
-  return undefined;
-}
 
 interface PendingAcpPermission {
   readonly rpcId: JsonRpcId;
@@ -286,13 +260,17 @@ export abstract class AcpLaneBase<
   stop(input: LaneStopInput = {}): Promise<void> {
     this.requestedStopReason ??= input.reason ?? "requested_stop";
     this.cancelPendingPermissions(true);
+    this.clearActiveTurnState();
+    this.onStopReset();
+    this.stopPromise ??= this.stopPhysicalOnce(input);
+    return this.stopPromise;
+  }
+
+  private clearActiveTurnState(): void {
     this.ready = false;
     this.currentPromptRequestId = null;
     this.interruptedActiveTurn = false;
     this.terminalOwner = null;
-    this.onStopReset();
-    this.stopPromise ??= this.stopPhysicalOnce(input);
-    return this.stopPromise;
   }
 
   private hasPendingPrompt(): boolean {
@@ -329,13 +307,83 @@ export abstract class AcpLaneBase<
   protected abstract onProcessTerminalCleanup(error: Error): void;
   protected abstract completePrompt(prompt: TPrompt, value: unknown): void;
   protected abstract failPrompt(prompt: TPrompt, error: unknown, code?: string): void;
-  protected abstract handleNotification(method: string, params: unknown): void;
+  protected abstract handleSessionUpdate(params: unknown): void;
+
+  protected handleNotification(method: string, params: unknown): void {
+    if (method === "session/update") {
+      this.handleSessionUpdate(params);
+      return;
+    }
+    this.diagnostic("warning", `Unsupported ${this.config.label} notification: ${this.safeLabel(method)}`);
+  }
 
   protected async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
     await this.spawnPromise?.catch(() => undefined);
     const proc = this.process;
     if (!proc) return;
     await this.killSpawnedProcess(proc, input.forceAfterMs ?? SESSION_STOP_GRACE_MS, input.signal);
+  }
+
+  protected async closeSessionOnStop(input: LaneStopInput, canClose: boolean): Promise<void> {
+    await this.spawnPromise?.catch(() => undefined);
+    const proc = this.process;
+    if (!proc) return;
+    const graceMs = input.forceAfterMs ?? SESSION_STOP_GRACE_MS;
+    if (canClose && this.sessionId && !this.isClosed() && graceMs > 0) {
+      const closeTimeoutMs = Math.min(graceMs, SESSION_CLOSE_TIMEOUT_MS);
+      await Promise.resolve()
+        .then(() => this.call("session/close", { sessionId: this.sessionId }, closeTimeoutMs))
+        .catch(() => undefined);
+    }
+    this.rejectAllPending(new Error(`${this.config.label} lane stopped`));
+    await this.killSpawnedProcess(proc, graceMs, input.signal);
+  }
+
+  protected admitSessionPrompt(options: {
+    readonly text: string;
+    readonly delivery?: "prompt" | "steer";
+    readonly requestedOwner?: string;
+    readonly createPrompt?: (requestId: number, receipt: string) => TPrompt;
+    readonly extraParams?: (prompt: TPrompt) => JsonRecord;
+    readonly onPromptStart?: () => void;
+  }): LaneAdmission {
+    if (!this.sessionId) {
+      return { ok: false, reason: "not_ready", error: `${this.config.label} session is not ready` };
+    }
+    const delivery = options.delivery ?? "prompt";
+    const requestId = ++this.requestSequence;
+    const receipt = options.requestedOwner?.trim() || `${this.config.errorPrefix}:acp:${requestId}`;
+    const prompt = options.createPrompt
+      ? options.createPrompt(requestId, receipt)
+      : ({ requestId, receipt } as TPrompt);
+    const previousPromptRequestId = this.currentPromptRequestId;
+    const previousTerminalOwner = this.terminalOwner;
+    if (delivery === "prompt") {
+      this.terminalOwner = receipt;
+      options.onPromptStart?.();
+    }
+    this.currentPromptRequestId = requestId;
+    this.pending.set(requestId, { kind: "prompt", method: "session/prompt", prompt });
+    try {
+      this.write({
+        jsonrpc: "2.0",
+        id: requestId,
+        method: "session/prompt",
+        params: {
+          sessionId: this.sessionId,
+          prompt: [{ type: "text", text: options.text }],
+          ...options.extraParams?.(prompt),
+        },
+      });
+    } catch (error) {
+      this.pending.delete(requestId);
+      if (this.currentPromptRequestId === requestId) {
+        this.currentPromptRequestId = previousPromptRequestId;
+        this.terminalOwner = previousTerminalOwner;
+      }
+      throw error;
+    }
+    return { ok: true, acceptedAs: delivery, receipt };
   }
 
   protected async killSpawnedProcess(
@@ -577,10 +625,7 @@ export abstract class AcpLaneBase<
         return;
       }
       this.processTerminal = true;
-      this.ready = false;
-      this.currentPromptRequestId = null;
-      this.interruptedActiveTurn = false;
-      this.terminalOwner = null;
+      this.clearActiveTurnState();
       this.cancelPendingPermissions(false);
       this.onProcessTerminalCleanup(normalized);
       this.stopPromise ??= this.stopPhysicalOnce({ reason: "runtime_error", forceAfterMs: 0 });
@@ -596,10 +641,7 @@ export abstract class AcpLaneBase<
     proc.on("exit", (code, signal) => {
       if (this.processTerminal || this.process !== proc) return;
       this.processTerminal = true;
-      this.ready = false;
-      this.currentPromptRequestId = null;
-      this.interruptedActiveTurn = false;
-      this.terminalOwner = null;
+      this.clearActiveTurnState();
       const exitError = new Error(`${this.config.label} process exited`);
       this.cancelPendingPermissions(false);
       this.onProcessTerminalCleanup(exitError);
@@ -634,6 +676,14 @@ export abstract class AcpLaneBase<
     this.protocolFailure(`${this.config.label} emitted an unrecognized JSON-RPC message`);
   }
 
+  private toRpcError(method: string, errorPayload: unknown): { error: AcpRpcError; rpcCode: number | undefined } {
+    const payload = asRecord(errorPayload);
+    const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
+      ? payload.code
+      : undefined;
+    return { error: new AcpRpcError(method, rpcCode, this.rpcErrorMessage(errorPayload)), rpcCode };
+  }
+
   private handleResponse(id: JsonRpcId, message: JsonRecord): void {
     const pending = typeof id === "number" ? this.pending.get(id) : undefined;
     if (typeof id !== "number" || !pending) {
@@ -643,13 +693,10 @@ export abstract class AcpLaneBase<
     if (pending.kind === "prompt") {
       this.pending.delete(id);
       if (message.error !== undefined) {
-        const payload = asRecord(message.error);
-        const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
-          ? payload.code
-          : undefined;
+        const { error, rpcCode } = this.toRpcError(pending.method, message.error);
         this.failPrompt(
           pending.prompt,
-          new AcpRpcError(pending.method, rpcCode, this.rpcErrorMessage(message.error)),
+          error,
           rpcCode === undefined ? `${this.config.errorPrefix}.rpc_error` : `${this.config.errorPrefix}.rpc.${rpcCode}`,
         );
       } else if (!("result" in message)) {
@@ -669,15 +716,7 @@ export abstract class AcpLaneBase<
       return;
     }
     if (message.error !== undefined) {
-      const payload = asRecord(message.error);
-      const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
-        ? payload.code
-        : undefined;
-      this.settleRequest(
-        id,
-        false,
-        new AcpRpcError(pending.method, rpcCode, this.rpcErrorMessage(message.error)),
-      );
+      this.settleRequest(id, false, this.toRpcError(pending.method, message.error).error);
       return;
     }
     if (!("result" in message)) {
@@ -731,6 +770,49 @@ export abstract class AcpLaneBase<
       return null;
     }
     return { result, stopReason: result.stopReason };
+  }
+
+  protected dispatchStandardPromptUpdate(
+    toolCalls: AcpToolCallTracker,
+    update: JsonRecord,
+    options?: { readonly skipModelObservation?: boolean },
+  ): boolean {
+    if (!options?.skipModelObservation) {
+      const observedModel = acpModelObservation(update);
+      if (observedModel) this.emitRuntimeEvent(observedModel);
+    }
+    if (this.emitCommonPromptChunkOrPlan(update)) return true;
+    if (update.sessionUpdate === "tool_call") {
+      toolCalls.handleToolCall(
+        update,
+        (event) => this.emitRuntimeEvent(event),
+        () => this.diagnostic("warning", `${this.config.label} emitted a malformed tool_call update`),
+      );
+      return true;
+    }
+    if (update.sessionUpdate === "tool_call_update") {
+      toolCalls.handleToolCallUpdate(update, (event) => this.emitRuntimeEvent(event));
+      return true;
+    }
+    return false;
+  }
+
+  protected completeStandardPrompt(
+    prompt: TPrompt,
+    value: unknown,
+    cleanup: () => void,
+    beforeTurnEnd?: (result: JsonRecord, terminalOwner: string) => void,
+  ): boolean {
+    if (this.currentPromptRequestId !== prompt.requestId) return false;
+    const parsed = this.parsePromptStopReason(prompt, value);
+    if (!parsed) return false;
+    const terminalOwner = this.terminalOwner ?? prompt.receipt;
+    this.currentPromptRequestId = null;
+    this.terminalOwner = null;
+    cleanup();
+    beforeTurnEnd?.(parsed.result, terminalOwner);
+    this.emitPromptTurnEnd(terminalOwner, parsed.stopReason);
+    return true;
   }
 
   protected emitPromptTurnEnd(terminalOwner: string, stopReason: string): void {
@@ -800,61 +882,8 @@ export abstract class AcpLaneBase<
       const requestId = (this.pendingPermissions.has(baseId)
         ? `${baseId}:${++this.permissionSeq}`
         : baseId).slice(0, 128).trim();
-      const toolCall = asRecord(payload?.toolCall);
-      const toolName = typeof toolCall?.title === "string" && toolCall.title.trim()
-        ? toolCall.title.trim().slice(0, 128)
-        : typeof toolCall?.kind === "string" && toolCall.kind.trim()
-          ? toolCall.kind.trim().slice(0, 128)
-          : undefined;
-      const title = typeof payload?.title === "string" && payload.title.trim()
-        ? payload.title.trim().slice(0, 200)
-        : toolName
-          ? `Approve ${toolName}`.slice(0, 200)
-          : "Permission required";
-      const description = typeof payload?.description === "string" && payload.description.trim()
-        ? payload.description.trim().slice(0, 1_000)
-        : undefined;
-      const target = extractAcpPermissionTarget(toolCall);
-      const seenOptionIds = new Set<string>();
-      const normalizedOptions: AgentInteractiveOption[] = validOptions.map((option) => {
-        const baseOptId = (option.optionId as string).trim().slice(0, 64);
-        let optId = baseOptId;
-        let suffix = 2;
-        while (seenOptionIds.has(optId)) {
-          const tag = `_${suffix++}`;
-          optId = `${baseOptId.slice(0, 64 - tag.length)}${tag}`;
-        }
-        seenOptionIds.add(optId);
-        const label = typeof option.name === "string" && option.name.trim()
-          ? option.name.trim().slice(0, 120)
-          : optId;
-        const optDesc = typeof option.description === "string" && option.description.trim()
-          ? option.description.trim().slice(0, 240)
-          : undefined;
-        return {
-          id: optId,
-          label,
-          ...(optDesc ? { description: optDesc } : {}),
-          kind: normalizeAcpOptionKind(option.kind),
-        };
-      });
-      this.pendingPermissions.set(requestId, {
-        rpcId: id,
-        options: normalizedOptions.map((opt, idx) => ({
-          id: opt.id,
-          rawOptionId: validOptions[idx]!.optionId as string,
-          kind: opt.kind,
-        })),
-      });
-      const request: AgentInteractiveInputRequest = {
-        requestId,
-        kind: "approval",
-        title,
-        ...(description ? { description } : {}),
-        ...(toolName ? { toolName } : {}),
-        ...(target ? { target } : {}),
-        options: normalizedOptions,
-      };
+      const { request, pendingOptions } = buildAcpInteractivePermissionRequest(requestId, payload, validOptions);
+      this.pendingPermissions.set(requestId, { rpcId: id, options: pendingOptions });
       this.emitRuntimeEvent({ kind: "input_requested", request });
       return;
     }

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RuntimeReasoningCatalog } from "../../contract.js";
+import { acpProbeInitializeParams } from "../../internal/acp-lane-helpers.js";
 import { runAcpProbeProcess, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import {
   findAcpSelectConfigOption,
@@ -57,14 +58,10 @@ export async function probeCursorAcpCatalog(
       onExit: (session) => session.finish(undefined),
       onError: () => undefined,
       onStart: (session) => {
-        session.request("initialize", {
-          protocolVersion: ACP_PROTOCOL_VERSION,
-          clientCapabilities: {
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-          },
-          clientInfo: { name: "alook-agent-driver-probe", version: "0.1.25" },
-        });
+        session.request(
+          "initialize",
+          acpProbeInitializeParams({ name: "alook-agent-driver-probe", version: "0.1.25" }),
+        );
       },
       onMessage: (message, session) => {
         if (message.id !== session.expectedId) return;

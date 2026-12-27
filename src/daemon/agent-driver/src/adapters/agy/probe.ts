@@ -1,12 +1,19 @@
-import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
+import {
+  createLineStdoutHandler,
+  runBoundedDiscoveryProcess,
+  type DiscoveryProcessControl,
+} from "../../internal/discovery-process.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReasoningEffort, RuntimeReasoningCatalog } from "../../contract.js";
+import { acpProbeInitializeParams } from "../../internal/acp-lane-helpers.js";
 import {
+  compareReasoningEffort,
   findAcpSelectConfigOption,
   flattenAcpSelectOptions,
   normalizeRuntimeModelId,
+  REASONING_EFFORT_ORDER,
 } from "../../internal/model-catalog.js";
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
@@ -14,24 +21,11 @@ import { probeCommandVersionAsync, resolveSpawnSpec, scrubbedProbeEnv, type Prob
 import { asRecord } from "../../internal/utils.js";
 import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
 
-const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const AGY_PROBE_EMPTY_CATALOG_RETRY_MS = 500;
 
 export function agySpawnSpec(command?: string, deps: ProbeDeps = {}, platform = process.platform): { command: string; args: string[]; shell: boolean } {
   const explicit = command?.trim();
   return resolveSpawnSpec("agy", [], explicit || undefined, explicit ? deps : { existsSync, ...deps }, platform);
-}
-
-function sortEfforts(values: Iterable<string>): string[] {
-  const unique = [...new Set(values)];
-  return unique.sort((a, b) => {
-    const rankA = EFFORT_ORDER.indexOf(a);
-    const rankB = EFFORT_ORDER.indexOf(b);
-    if (rankA !== -1 && rankB !== -1) return rankA - rankB;
-    if (rankA !== -1) return -1;
-    if (rankB !== -1) return 1;
-    return 0;
-  });
 }
 
 export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog | undefined {
@@ -47,7 +41,10 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
     const familyIds = new Set(configModels.map((model) => model.value));
     const sortedFamilies = [...familyIds].sort((a, b) => b.length - a.length);
     const thoughtOptions = thoughtConfig ? flattenAcpSelectOptions(thoughtConfig.options) : [];
-    const allowedEfforts = new Set<string>([...EFFORT_ORDER, ...thoughtOptions.map((option) => option.value)]);
+    const allowedEfforts = new Set<string>([
+      ...REASONING_EFFORT_ORDER,
+      ...thoughtOptions.map((option) => option.value),
+    ]);
     const thoughtDescriptions = new Map<string, string>();
     for (const option of thoughtOptions) {
       if (option.name) thoughtDescriptions.set(option.value, option.name);
@@ -72,7 +69,7 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
     }
 
     const models: RuntimeReasoningCatalog["models"][number][] = configModels.map((model) => {
-      const sorted = sortEfforts(effortsByFamily.get(model.value) ?? []);
+      const sorted = [...new Set(effortsByFamily.get(model.value) ?? [])].sort(compareReasoningEffort);
       const supportedReasoningEfforts = sorted.map((effort) => {
         const description = thoughtDescriptions.get(effort);
         return {
@@ -233,18 +230,11 @@ async function probeAgyModelsViaAcp(
           jsonrpc: "2.0",
           id: 1,
           method: "initialize",
-          params: {
-            protocolVersion: 1,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-            clientInfo: resolveAlookClientInfo(),
-          },
+          params: acpProbeInitializeParams(resolveAlookClientInfo()),
         });
       },
     });
-  } catch (error) {
-    if (error instanceof DiscoveryProcessError) {
-      return { status: "unhealthy", version: cliVersion, lastError: "agy_model_probe_failed" };
-    }
+  } catch {
     return { status: "unhealthy", version: cliVersion, lastError: "agy_model_probe_failed" };
   } finally {
     if (closeTimer) clearTimeout(closeTimer);

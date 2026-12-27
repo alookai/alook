@@ -1,10 +1,26 @@
-import type { AgentDriverError } from "../contract.js";
-import type { AdapterEvent, LaneStopInput, SpawnedProcessHandle } from "./adapter.js";
+import type {
+  AgentDriverError,
+  AgentInteractiveInputRequest,
+  AgentInteractiveOption,
+} from "../contract.js";
+import type {
+  AdapterEvent,
+  AdapterLaunchContext,
+  SpawnedProcess,
+  SpawnedProcessHandle,
+} from "./adapter.js";
 import type { JsonRecord } from "./acp-lane-base.js";
-import { SESSION_STOP_GRACE_MS } from "./kill-tree.js";
+import { prepareCliTransport } from "./cli-transport.js";
+import { resolveLaunchFieldsOrDefault } from "./config.js";
+import { spawnAgentProcess } from "./kill-tree.js";
+import { resolveSpawnSpec } from "./probe.js";
 import { asRecord } from "./utils.js";
 
-const SESSION_CLOSE_TIMEOUT_MS = 1_000;
+export type AcpCliSpawnFn = (
+  command: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; shell: boolean },
+) => SpawnedProcessHandle;
 
 export function acpSettingsError(
   category: AgentDriverError["category"],
@@ -19,29 +35,140 @@ export function hasAcpCapability(value: unknown): boolean {
   return value === true || asRecord(value) !== null;
 }
 
-export async function closeAcpSession(options: {
-  readonly spawnPromise?: Promise<unknown>;
-  readonly getProcess: () => SpawnedProcessHandle | null;
-  readonly canClose: boolean;
-  readonly sessionId: string | null;
-  readonly isClosed: () => boolean;
-  readonly call: (method: string, params: JsonRecord, timeoutMs?: number) => Promise<unknown>;
-  readonly rejectAllPending: (error: Error) => void;
-  readonly killProcess: (proc: SpawnedProcessHandle, graceMs: number, signal?: LaneStopInput["signal"]) => Promise<void>;
-  readonly label: string;
-  readonly input: LaneStopInput;
-}): Promise<void> {
-  await options.spawnPromise?.catch(() => undefined);
-  const proc = options.getProcess();
-  if (!proc) return;
-  const graceMs = options.input.forceAfterMs ?? SESSION_STOP_GRACE_MS;
-  if (options.canClose && options.sessionId && !options.isClosed() && graceMs > 0) {
-    await Promise.resolve()
-      .then(() => options.call("session/close", { sessionId: options.sessionId }, Math.min(graceMs, SESSION_CLOSE_TIMEOUT_MS)))
-      .catch(() => undefined);
+export function isAcpReplayUpdate(payload: JsonRecord | null, update: JsonRecord | null): boolean {
+  return asRecord(payload?._meta)?.isReplay === true || asRecord(update?._meta)?.isReplay === true;
+}
+
+export function acpProbeInitializeParams(clientInfo: JsonRecord): JsonRecord {
+  return {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientInfo,
+  };
+}
+
+export async function spawnAcpCliProcess(
+  ctx: AdapterLaunchContext,
+  binary: string,
+  args: readonly string[],
+  options: {
+    readonly envOverrides?: NodeJS.ProcessEnv;
+    readonly spawnProcess?: AcpCliSpawnFn;
+  } = {},
+): Promise<SpawnedProcess> {
+  const { spawnEnv } = await prepareCliTransport(ctx, options.envOverrides);
+  const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command;
+  const spec = resolveSpawnSpec(binary, [...args], override);
+  const env = options.envOverrides ? { ...spawnEnv, ...options.envOverrides } : spawnEnv;
+  return {
+    process: (options.spawnProcess ?? spawnAgentProcess)(spec.command, spec.args, {
+      cwd: ctx.workingDirectory,
+      env,
+      shell: spec.shell,
+    }),
+  };
+}
+
+function trimmedText(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : undefined;
+}
+
+function normalizeAcpOptionKind(raw: unknown): AgentInteractiveOption["kind"] {
+  if (raw === "allow_once" || raw === "allow_always" || raw === "reject_once" || raw === "reject_always") return raw;
+  return "default";
+}
+
+const PERMISSION_TARGET_KEYS = [
+  "command",
+  "cmd",
+  "CommandLine",
+  "file_path",
+  "path",
+  "filePath",
+  "target_file",
+  "TargetFile",
+  "AbsolutePath",
+] as const;
+
+function extractAcpPermissionTarget(toolCall: JsonRecord | null): string | undefined {
+  if (!toolCall) return undefined;
+  if (Array.isArray(toolCall.locations)) {
+    for (const loc of toolCall.locations) {
+      const path = trimmedText(asRecord(loc)?.path, 512);
+      if (path) return path;
+    }
   }
-  options.rejectAllPending(new Error(`${options.label} lane stopped`));
-  await options.killProcess(proc, graceMs, options.input.signal);
+  const rawInput = toolCall.rawInput;
+  if (typeof rawInput === "string" && rawInput.trim()) return rawInput.trim().split("\n")[0]?.slice(0, 512);
+  const inputRec = asRecord(rawInput);
+  if (!inputRec) return undefined;
+  for (const key of PERMISSION_TARGET_KEYS) {
+    const val = inputRec[key];
+    const direct = trimmedText(val, 512);
+    if (direct) return direct;
+    if (key === "command" && Array.isArray(val)) {
+      const joined = val.filter((v): v is string => typeof v === "string").join(" ").trim();
+      if (joined) return joined.slice(0, 512);
+    }
+  }
+  return undefined;
+}
+
+export function buildAcpInteractivePermissionRequest(
+  requestId: string,
+  payload: JsonRecord | null,
+  validOptions: readonly JsonRecord[],
+): {
+  readonly request: AgentInteractiveInputRequest;
+  readonly pendingOptions: readonly {
+    readonly id: string;
+    readonly rawOptionId: string;
+    readonly kind: AgentInteractiveOption["kind"];
+  }[];
+} {
+  const toolCall = asRecord(payload?.toolCall);
+  const toolName = trimmedText(toolCall?.title, 128) ?? trimmedText(toolCall?.kind, 128);
+  const title = trimmedText(payload?.title, 200)
+    ?? (toolName ? `Approve ${toolName}`.slice(0, 200) : "Permission required");
+  const description = trimmedText(payload?.description, 1_000);
+  const target = extractAcpPermissionTarget(toolCall);
+  const seenOptionIds = new Set<string>();
+  const options: AgentInteractiveOption[] = validOptions.map((option) => {
+    const baseOptId = (option.optionId as string).trim().slice(0, 64);
+    let optId = baseOptId;
+    let suffix = 2;
+    while (seenOptionIds.has(optId)) {
+      const tag = `_${suffix++}`;
+      optId = `${baseOptId.slice(0, 64 - tag.length)}${tag}`;
+    }
+    seenOptionIds.add(optId);
+    const label = trimmedText(option.name, 120) ?? optId;
+    const optDesc = trimmedText(option.description, 240);
+    return {
+      id: optId,
+      label,
+      ...(optDesc ? { description: optDesc } : {}),
+      kind: normalizeAcpOptionKind(option.kind),
+    };
+  });
+  return {
+    request: {
+      requestId,
+      kind: "approval",
+      title,
+      ...(description ? { description } : {}),
+      ...(toolName ? { toolName } : {}),
+      ...(target ? { target } : {}),
+      options,
+    },
+    pendingOptions: options.map((opt, idx) => ({
+      id: opt.id,
+      rawOptionId: validOptions[idx]!.optionId as string,
+      kind: opt.kind,
+    })),
+  };
 }
 
 export class AcpToolCallTracker {

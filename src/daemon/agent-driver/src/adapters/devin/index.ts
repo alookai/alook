@@ -4,20 +4,12 @@ import type {
   RuntimeLane,
   RuntimeLaneOpenOptions,
   SpawnedProcess,
-  SpawnedProcessHandle,
 } from "../../internal/adapter.js";
-import { prepareCliTransport } from "../../internal/cli-transport.js";
-import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
+import { spawnAcpCliProcess, type AcpCliSpawnFn } from "../../internal/acp-lane-helpers.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCliRuntimeAsync, resolveSpawnSpec } from "../../internal/probe.js";
+import { probeCliRuntimeAsync } from "../../internal/probe.js";
 import { DevinAcpLane, type DevinAcpProcessFactory } from "./acp-lane.js";
 import { probeDevinAcpCatalog, type DevinAcpProbeResult } from "./catalog-probe.js";
-
-type DevinSpawn = (
-  command: string,
-  args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; shell: boolean },
-) => SpawnedProcessHandle;
 
 export class DevinDriver implements BackendAdapter, DevinAcpProcessFactory {
   readonly id = "devin";
@@ -35,7 +27,7 @@ export class DevinDriver implements BackendAdapter, DevinAcpProcessFactory {
       command?: string,
       options?: { includeModels?: boolean },
     ) => Promise<DevinAcpProbeResult> = probeDevinAcpCatalog,
-    private readonly spawnProcess: DevinSpawn = spawnAgentProcess,
+    private readonly spawnProcess: AcpCliSpawnFn = spawnAgentProcess,
   ) {}
 
   async probe(command?: string, includeModels = true) {
@@ -57,16 +49,9 @@ export class DevinDriver implements BackendAdapter, DevinAcpProcessFactory {
     return new DevinAcpLane(this, ctx, { onRawStdoutLine: options?.onRawStdoutLine });
   }
 
-  async spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
-    const { spawnEnv } = await prepareCliTransport(ctx);
-    const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command;
-    const spec = resolveSpawnSpec("devin", ["acp", "--process-model", "in-process"], override);
-    return {
-      process: this.spawnProcess(spec.command, spec.args, {
-        cwd: ctx.workingDirectory,
-        env: spawnEnv,
-        shell: spec.shell,
-      }),
-    };
+  spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
+    return spawnAcpCliProcess(ctx, "devin", ["acp", "--process-model", "in-process"], {
+      spawnProcess: this.spawnProcess,
+    });
   }
 }
