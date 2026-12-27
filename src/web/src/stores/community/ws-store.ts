@@ -649,14 +649,12 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       const { pendingSelfCreateGrantUntil: _drop, ...rest } = scope
       ;(nextScopes ??= new Map(current.channelAccessScopes)).set(id, rest)
     }
-    const clearContext = current.botContextUsageById.size > 0
-    if (!current.accessConnected && !nextScopes && !clearContext) return
+    if (!current.accessConnected && !nextScopes) return
     setState((state) => ({
       ...state,
       accessConnected: false,
       ...(current.accessConnected ? { disconnectEpoch: state.disconnectEpoch + 1 } : {}),
       ...(nextScopes ? { channelAccessScopes: nextScopes } : {}),
-      ...(clearContext ? { botContextUsageById: new Map() } : {}),
     }))
   },
 

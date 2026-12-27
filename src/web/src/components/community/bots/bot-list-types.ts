@@ -1,6 +1,6 @@
 
 import type { Atom } from "@tanstack/react-store"
-import type { BillingOffer, BotContextUsage } from "@alook/shared"
+import type { BillingOffer, BotContextUsage, OwnedBotRuntimeEntry } from "@alook/shared"
 import type { BotCapacitySummary, BotSummary } from "@/hooks/community/use-bots"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -43,6 +43,7 @@ export type BotListController = {
   retryMachines?: () => void
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   botContextUsageById?: ReadonlyMap<string, BotContextUsage>
+  botRuntimeById?: ReadonlyMap<string, OwnedBotRuntimeEntry>
   createOpen: boolean
   setCreateOpen: Atom<boolean>["set"]
   editingBot: BotSummary | null

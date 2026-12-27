@@ -137,8 +137,13 @@ export function handleBotRuntimeSnapshot(event: CommunityBotRuntimeSnapshot, { q
 }
 
 export function handleBotRuntimeUpdate(event: CommunityBotRuntimeUpdate, { queryClient }: PresenceMachineEventContext) {
-  getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
+  const wsActions = getCommunityRuntime(queryClient).ws.actions
+  wsActions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
   if (event.removedBotIds?.length) {
+    for (const botId of event.removedBotIds) {
+      wsActions.forgetPresence(botId)
+    }
+    void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true, refetchType: "active" })
     void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   }
 }
@@ -228,6 +233,7 @@ export async function handleMachineRemoved(
     (prev) =>
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
   )
+  void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true, refetchType: "active" })
   if (isDesktopLocalDaemonSupported()) {
     const accountId = getCommunityDbRegistry(queryClient)?.accountId
     const localOwned = await findOwnedLocalMachine(event.machineId, accountId).catch(() => null)

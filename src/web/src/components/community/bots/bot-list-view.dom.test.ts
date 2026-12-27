@@ -389,3 +389,35 @@ it("renders a retryable machine check error instead of Connect a machine first w
   expect(retryMachines).toHaveBeenCalledTimes(1)
   view.unmount()
 })
+
+it("counts and filters online/offline bots using botRuntimeById when peer presence lags", () => {
+  const bots = [
+    { id: "b_runtime_on", isActive: true, presence: "offline" },
+    { id: "b_runtime_off", isActive: true, presence: "online" },
+  ] as BotListController["bots"]
+  const state = controller({
+    bots,
+    groups: [{ machineId: "mac1", machine: null, bots }],
+    statusFilter: "online",
+    setStatusFilter: vi.fn(),
+    botRuntimeById: new Map([
+      ["b_runtime_on", { botId: "b_runtime_on", machineId: "mac1", online: true, state: "idle", clones: [] }],
+      ["b_runtime_off", { botId: "b_runtime_off", machineId: "mac1", online: false, state: "offline", clones: [] }],
+    ]),
+  })
+  const view = render(renderBotListView({}, state))
+  expect(view.getByRole("tab", { name: /^Online\s*1$/ })).toBeInTheDocument()
+  expect(view.getByRole("tab", { name: /^Offline\s*1$/ })).toBeInTheDocument()
+  expect(mocks.group).toHaveBeenCalledWith(
+    expect.objectContaining({ bots: [expect.objectContaining({ id: "b_runtime_on" })] }),
+    state,
+  )
+  mocks.group.mockClear()
+  const offlineState = { ...state, statusFilter: "offline" as const }
+  view.rerender(renderBotListView({}, offlineState))
+  expect(mocks.group).toHaveBeenCalledWith(
+    expect.objectContaining({ bots: [expect.objectContaining({ id: "b_runtime_off" })] }),
+    offlineState,
+  )
+  view.unmount()
+})

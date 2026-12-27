@@ -1,6 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, it, expect, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
@@ -13,6 +14,7 @@ import {
 import { ProfileCard } from "./profile-card"
 import { ComposerSendButton } from "../messages/composer/composer-send-button"
 import { serializeBeamSeed } from "@/lib/avatar/seed-url"
+import { tid } from "@/lib/community/testids"
 import type { Profile } from "@/components/community/social/profile-types"
 
 const mocks = vi.hoisted(() => ({
@@ -712,5 +714,112 @@ describe("ProfileCard friend action controls", () => {
 
     const selfView = mountCard({ isSelf: true, friendAction: { status: "none" }, onAddFriend: vi.fn() })
     expect(selfView.queryByTestId("community-profile-add-friend")).toBeNull()
+  })
+})
+
+describe("ProfileCard owned-bot botRuntimeById SSOT & Hide My Bots isolation", () => {
+  it("shows working + Stop for custom-status owned bot when main works, withholds Stop for clone-only working with idle main, and never leaks botRuntimeById on scoped hidden profiles", async () => {
+    const { client, registry, runtime } = await createCommunityQueryOwner("owner_1", {
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    // 1. Custom-status owned bot whose main is working in botRuntimeById (even if presence lagged offline).
+    mocks.profile = {
+      presence: "offline",
+      statusEmoji: "🎨",
+      statusText: "Designing",
+      kind: "bot",
+    }
+    runtime.ws.actions.applyBotRuntimeSnapshot([
+      { botId: "agent_1", machineId: "m_1", online: true, state: "working", clones: [] },
+    ])
+    const renderOwnedCard = () => createElement(
+      CommunityTestProvider,
+      { client, registry, userId: "owner_1", retainOwner: true },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: {
+          name: "Ren",
+          userId: "agent_1",
+          avatar: "R",
+          about: "",
+          mutual: 0,
+          identity: {
+            kind: "bot",
+            ownerProfile: { id: "owner_1", handle: "Owner#0042" },
+            ownedByViewer: true,
+          },
+        },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => undefined,
+      }),
+    )
+    const view = render(renderOwnedCard())
+    expect(view.getByTestId(tid.statusPill)).toHaveTextContent("🎨Designing")
+    const stopBtn = findInterruptButton(view.container)
+    expect(stopBtn).not.toBeNull()
+    fireEvent.click(stopBtn!)
+    expect(mocks.interruptAgent).toHaveBeenCalledWith(runtime, "agent_1")
+
+    // 2. Idle main + working clone with rolled-up running profile preset MUST NOT enable main Stop.
+    mocks.profile = {
+      presence: "online",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+      kind: "bot",
+    }
+    act(() => {
+      runtime.ws.actions.applyBotRuntimeSnapshot([
+        {
+          botId: "agent_1",
+          machineId: "m_1",
+          online: true,
+          state: "idle",
+          clones: [{ id: "ch_side_1", purpose: "Task", status: "working", createdAt: "2026-12-28T00:00:00.000Z" }],
+        },
+      ])
+    })
+    view.rerender(renderOwnedCard())
+    expect(findInterruptButton(view.container)).toBeNull()
+    view.unmount()
+
+    // 3. Hide My Bots (scoped hidden profile without botIdentity) MUST fail closed and never leak botRuntimeById.
+    mocks.profile = {
+      presence: "offline",
+      statusEmoji: "☕",
+      statusText: "AFK",
+      kind: "bot",
+    }
+    runtime.ws.actions.applyBotRuntimeSnapshot([
+      { botId: "agent_1", machineId: "m_1", online: true, state: "working", clones: [] },
+    ])
+    const hiddenView = render(createElement(
+      CommunityTestProvider,
+      { client, registry, userId: "owner_1", retainOwner: true },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: {
+          name: "Ren",
+          userId: "agent_1",
+          avatar: "R",
+          about: "",
+          mutual: 0,
+          scoped: true,
+          statusEmoji: "☕",
+          statusText: "AFK",
+        },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => undefined,
+      }),
+    ))
+    expect(findInterruptButton(hiddenView.container)).toBeNull()
+    expect(hiddenView.getByTestId(tid.statusPill)).toHaveTextContent("☕AFK")
+    expect(hiddenView.container.querySelector('[data-presence="online"]')).toBeNull()
+    hiddenView.unmount()
+    client.clear()
   })
 })

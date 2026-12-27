@@ -253,7 +253,7 @@ describe("useCommunityWsStore", () => {
     }
   })
 
-  it("tracks botContextUsageById snapshots, incremental merges, runtime snapshot clears, and disconnect clears", () => {
+  it("tracks botContextUsageById snapshots, incremental merges, runtime snapshot clears, and uniform disconnect preservation", () => {
     let notifications = 0
     const unsub = nativeStore.subscribe(() => {
       notifications += 1
@@ -351,17 +351,19 @@ describe("useCommunityWsStore", () => {
       nativeStore.actions.applyBotRuntimeSnapshot([])
       expect(nativeStore.get().botContextUsageById.size).toBe(0)
 
-      // markAccessDisconnected clears contextUsageById; repeated disconnect stays a no-op
+      // markAccessDisconnected preserves contextUsageById until reconnect snapshot replaces it
       nativeStore.actions.markAccessConnected()
       nativeStore.actions.applyBotContextUsage([
         { botId: "bot_1", contextUsage: { used: 90_000, limit: 200_000 } },
       ])
       const beforeDisconnect = notifications
       nativeStore.actions.markAccessDisconnected()
-      expect(nativeStore.get().botContextUsageById.size).toBe(0)
+      expect(nativeStore.get().botContextUsageById.get("bot_1")).toEqual({ used: 90_000, limit: 200_000 })
       expect(notifications).toBe(beforeDisconnect + 1)
       nativeStore.actions.markAccessDisconnected()
       expect(notifications).toBe(beforeDisconnect + 1)
+      nativeStore.actions.applyBotContextUsage([], true)
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
 
       // forgetPresence removes target bot without cloning botContextUsageById for unrelated users
       nativeStore.actions.applyBotContextUsage([

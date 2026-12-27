@@ -10,7 +10,7 @@ import {
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { botsOptions } from "@/lib/community/bots/bots"
-import { isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
+import { filterLiveBotClones, isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
 import {
   buildActiveSessionsSnapshot,
   EMPTY_ACTIVE_SESSIONS_SNAPSHOT,
@@ -24,10 +24,12 @@ export const ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS = 1_500
 
 const absentRuntimeStore = createStore<{
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  channelAccessScopes: ReadonlyMap<string, { revoked?: boolean }>
   botRuntimeHydrated: boolean
   profileAccountEpoch: number
 }>({
   botRuntimeById: new Map(),
+  channelAccessScopes: new Map(),
   botRuntimeHydrated: true,
   profileAccountEpoch: 0,
 })
@@ -44,6 +46,10 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     enabled ? wsStore : absentRuntimeStore,
     (s) => s.botRuntimeById,
   )
+  const channelAccessScopes = useSelector(
+    enabled ? wsStore : absentRuntimeStore,
+    (s) => s.channelAccessScopes,
+  )
   const botRuntimeHydrated = useSelector(
     enabled ? wsStore : absentRuntimeStore,
     (s) => s.botRuntimeHydrated,
@@ -58,13 +64,14 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
       if (bot.isActive === false) continue
       const runtime = botRuntimeById.get(bot.id)
       if (!runtime || !runtime.online || runtime.state === "offline") continue
-      for (const task of runtime.clones) {
+      const liveClones = filterLiveBotClones(runtime.clones, channelAccessScopes)
+      for (const task of liveClones) {
         if (task.status === "working" && !isSyntheticCloneId(task.id)) ids.push(task.id)
       }
     }
     ids.sort()
     return ids
-  }, [ownedBots, botRuntimeById])
+  }, [ownedBots, botRuntimeById, channelAccessScopes])
   const channelsById = useChannelsByIds(workingChannelIds, enabled && workingChannelIds.length > 0)
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
@@ -84,10 +91,16 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
   return useMemo(
     () => (
       isRevealed
-        ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById, channelsById })
+        ? buildActiveSessionsSnapshot({
+            ownedBots,
+            profilesByUserId,
+            botRuntimeById,
+            channelAccessScopes,
+            channelsById,
+          })
         : EMPTY_ACTIVE_SESSIONS_SNAPSHOT
     ),
-    [isRevealed, ownedBots, profilesByUserId, botRuntimeById, channelsById],
+    [isRevealed, ownedBots, profilesByUserId, botRuntimeById, channelAccessScopes, channelsById],
   )
 }
 

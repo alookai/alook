@@ -1,7 +1,7 @@
 "use client"
 
 
-import { isSelfHostedPlan, type BotContextUsage } from "@alook/shared"
+import { isSelfHostedPlan, type BotContextUsage, type OwnedBotRuntimeEntry } from "@alook/shared"
 import { createStore, useSelector, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useMutationState, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -33,13 +33,15 @@ import {
 } from "@/hooks/community/use-bots"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useUiHandlers } from "@/stores/community"
+import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 
 import type { BotListController, BotStatusFilter } from "./bot-list-types"
 import type { UsageWindowDays } from "./bot-token-usage-model"
 
-const emptyBotContextUsageStore = createStore({
+const emptyBotRuntimeWsStore = createStore({
   botContextUsageById: new Map<string, BotContextUsage>(),
+  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
 })
 
 export function useBotListController(): BotListController {
@@ -77,8 +79,12 @@ export function useBotListController(): BotListController {
   const profilesByUserId = useCanonicalProfilesByUserId(bots.map((bot) => bot.id))
   const communityRegistry = useOptionalCommunityDbRegistry()
   const botContextUsageById = useSelector(
-    communityRegistry?.runtime.ws ?? emptyBotContextUsageStore,
+    communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
     (state) => state.botContextUsageById,
+  )
+  const botRuntimeById = useSelector(
+    communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
+    (state) => state.botRuntimeById,
   )
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
@@ -181,7 +187,13 @@ export function useBotListController(): BotListController {
   }
 
   const askBotToCreate = async () => {
-    const bot = bots.find((item) => item.isActive && profilesByUserId.get(item.id)?.presence === "online") ?? bots[0]
+    const bot = bots.find((item) =>
+      resolveOwnedBotOnlineState(
+        item,
+        profilesByUserId.get(item.id)?.presence,
+        botRuntimeById.get(item.id),
+      ).online,
+    ) ?? bots[0]
     if (bot) await startBotChat({
       botId: bot.id,
       content: "Help me create a bot. Ask me what I need.",
@@ -449,6 +461,7 @@ export function useBotListController(): BotListController {
     retryMachines,
     profilesByUserId,
     botContextUsageById,
+    botRuntimeById,
     createOpen,
     setCreateOpen,
     editingBot,

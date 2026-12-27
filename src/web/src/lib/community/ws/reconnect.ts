@@ -144,6 +144,10 @@ function hasActiveBotsQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.bots(), true)
 }
 
+function hasActiveMachinesQuery(queryClient: QueryClient) {
+  return hasActiveQuery(queryClient, communityKeys.machines(), true)
+}
+
 function hasActiveServerRailQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.servers(), true)
     || hasActiveQuery(queryClient, communityKeys.folders(), true)
@@ -363,6 +367,14 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
       "bots",
       "bots",
       () => invalidateQueryKey(queryClient, communityKeys.bots(), "active", true),
+    ))
+  }
+  if (hasActiveMachinesQuery(queryClient)) {
+    tasks.push(joinOrStartForegroundRun(
+      queryClient,
+      "machines",
+      "machines",
+      () => invalidateQueryKey(queryClient, communityKeys.machines(), "active", true),
     ))
   }
   const activeServerId = resolveActiveServerId(queryClient)

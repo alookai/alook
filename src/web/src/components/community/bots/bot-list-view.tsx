@@ -1,5 +1,4 @@
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { isPresenceOnline } from "@alook/shared"
 import { BarChart3, Bot, HelpCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -11,6 +10,7 @@ import { tid } from "@/lib/community/testids"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
+import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { CapacityUpgradeStrip } from "../billing/plan-upgrade-prompts"
 import { BotActiveSummary } from "./bot-active-summary"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
@@ -200,7 +200,13 @@ export function renderBotListView(
             <TabsContent value="manage" className="flex flex-col gap-4">
               {(() => {
                 const statusFilter = controller.statusFilter ?? "all"
-                const onlineBots = controller.bots.filter((bot) => isPresenceOnline(bot.presence)).length
+                const isBotOnline = (bot: BotListController["bots"][number]) => {
+                  const runtime = controller.botRuntimeById?.get(bot.id)
+                  const presence = controller.profilesByUserId.get(bot.id)?.presence ?? bot.presence
+                  if (bot.isActive === undefined && !runtime) return presence === "online"
+                  return resolveOwnedBotOnlineState(bot, presence, runtime).online
+                }
+                const onlineBots = controller.bots.filter(isBotOnline).length
                 const offlineBots = controller.bots.length - onlineBots
                 const filteredGroups = statusFilter === "all"
                   ? controller.groups
@@ -208,9 +214,7 @@ export function renderBotListView(
                       .map((group) => ({
                         ...group,
                         bots: group.bots.filter((bot) =>
-                          statusFilter === "online"
-                            ? isPresenceOnline(bot.presence)
-                            : !isPresenceOnline(bot.presence),
+                          statusFilter === "online" ? isBotOnline(bot) : !isBotOnline(bot),
                         ),
                       }))
                       .filter((group) => group.bots.length > 0)
