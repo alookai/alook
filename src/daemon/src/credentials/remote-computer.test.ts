@@ -1287,8 +1287,20 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     const symB = path.join(dirB, "sym-src");
     fs.symlinkSync(pullSourceB, symB);
     expect((await post(mainBot.voucher, { op: "pull", params: { path: symB, saveTo: path.join(dirA, "sym-pull.bin") } }, "cm_B")).status).toBe(403);
-    expect((await post(mainBot.voucher, { op: "pull", params: { path: pullSourceB, saveTo: path.join(dirA, "c.bin"), maxBytes: 10 } }, "cm_B")).status).toBe(400);
-    expect((await post(mainBot.voucher, { op: "push", params: { path: path.join(dirB, "d.bin"), content: "x", fromPath: pushSourceA } }, "cm_B")).status).toBe(400);
+    expect(
+      (await post(
+        mainBot.voucher,
+        { op: "pull", params: { path: pullSourceB, saveTo: path.join(dirA, "c.bin"), maxBytes: 10 } },
+        "cm_B",
+      )).status,
+    ).toBe(400);
+    expect(
+      (await post(
+        mainBot.voucher,
+        { op: "push", params: { path: path.join(dirB, "d.bin"), content: "x", fromPath: pushSourceA } },
+        "cm_B",
+      )).status,
+    ).toBe(400);
 
     // Non-screenshot scripts skip transfer-ticket pre-mint (preserve 1-RTT fast path & rate limit budget)
     const ticketsBeforeStatus = ticketCounter;
@@ -1433,10 +1445,31 @@ describe("unified computer host ops + cross-machine E2EE tunnel", () => {
     expect((await callB("r_pull_bad", { kind: "file_pull", path: 123 })).status).toBe(400);
     expect((await callB("r_pull_nosrv", { kind: "file_pull", path: "/tmp/x", transfer: { transferId: tid, uploadToken: "t", ...k, maxBytes: 1024 } })).status).toBe(503);
     expect((await callB("r_push_noauth", { kind: "file_push", path: "/tmp/x", bytes: 0, sha256: "0".repeat(64) })).status).toBe(403);
-    expect((await callB("r_push_bad", { kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: -1, sha256: "0" })).status).toBe(400);
-    expect((await callB("r_push_notk", { kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: 5, sha256: "0".repeat(64) })).status).toBe(400);
-    expect((await callB("r_push_nosrv", { kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: 5, sha256: "0".repeat(64), transfer: { transferId: tid, downloadToken: "t", ...k } })).status).toBe(503);
-    expect((await callB("r_push_badempty", { kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: 0, sha256: "0".repeat(64) })).status).toBe(500);
+    expect(
+      (await callB("r_push_bad", {
+        kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: -1, sha256: "0",
+      })).status,
+    ).toBe(400);
+    expect(
+      (await callB("r_push_notk", {
+        kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: 5, sha256: "0".repeat(64),
+      })).status,
+    ).toBe(400);
+    expect(
+      (await callB("r_push_nosrv", {
+        kind: "file_push",
+        allowMutations: true,
+        path: "/tmp/x",
+        bytes: 5,
+        sha256: "0".repeat(64),
+        transfer: { transferId: tid, downloadToken: "t", ...k },
+      })).status,
+    ).toBe(503);
+    expect(
+      (await callB("r_push_badempty", {
+        kind: "file_push", allowMutations: true, path: "/tmp/x", bytes: 0, sha256: "0".repeat(64),
+      })).status,
+    ).toBe(500);
     const unknownKind = await callB("r_unknown_kind", { kind: "future_op" });
     expect(unknownKind.status).toBe(400);
     expect(unknownKind.body).toMatchObject({ code: "unsupported_operation" });
