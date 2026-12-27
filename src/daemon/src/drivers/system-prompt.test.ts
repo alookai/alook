@@ -123,9 +123,9 @@ describe("buildCliSystemPrompt", () => {
     const mainBytes = Buffer.byteLength(mainRendered, "utf8");
     expect(mainBytes).toBeGreaterThan(0);
     expect(mainBytes).toBeLessThanOrEqual(14_280);
-    expect(mainRendered).toContain('"blockedBy": ["@handle#NNNN"]');
-    expect(mainRendered).toContain('"hold": true');
-    expect(mainRendered).toContain('"holdBy": ["@handle#NNNN"]');
+    expect(mainRendered).toContain("mark `blocked` when waiting on a reply [reminders on]");
+    expect(mainRendered).toContain("`hold` when deferred [reminders paused]");
+    expect(mainRendered).toContain("message property -h");
     expect(mainRendered).toContain("reminders on");
     expect(mainRendered).toContain("--machine <cm_id>");
     expect(mainRendered).not.toContain("clone --machine");
@@ -163,7 +163,6 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("**before** ending the turn or clearing the mark");
     expect(mainRendered).toContain("**Keep memory clean**");
     expect(mainRendered).toContain("target <= 16 KiB");
-    expect(mainRendered).toContain("nears 16 KiB");
     expect(mainRendered).not.toMatch(/\b(?:6|32) KiB/);
     expect(mainRendered).not.toContain("three sections");
     const redLinesIdx = mainRendered.indexOf("`## Red Lines`");
@@ -174,7 +173,7 @@ describe("buildCliSystemPrompt", () => {
     expect(factsIdx).toBeGreaterThan(redLinesIdx);
     expect(rulesIdx).toBeGreaterThan(factsIdx);
     expect(experiencesIdx).toBeGreaterThan(rulesIdx);
-    expect(mainRendered).toContain("**Skip** one-off task status/progress");
+    expect(mainRendered).toContain("put one-off task status in mark notes, not memory");
     expect(mainRendered).toContain("@alook-memory.md");
     expect(mainRendered).not.toContain("`commit`");
     expect(mainRendered).not.toContain("commit -h");
@@ -182,8 +181,6 @@ describe("buildCliSystemPrompt", () => {
   });
 
   it("instructs local clones to gather Alook and memory context proactively and states no 1 KiB body cap in /.local/clones", () => {
-    const mainRendered = buildCliSystemPrompt(baseConfig);
-    expect(mainRendered).toContain("no 1 KiB body cap");
     const cloneRendered = buildCliSystemPrompt(baseConfig, {
       clone: { cloneHandle: "Nova#7392#0261", parentHandle: "Nova#7392", purpose: "Investigate issue" },
     });
@@ -207,9 +204,11 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).not.toContain("/.work/<id>");
     expect(mainRendered).not.toContain("Workbench");
-    expect(mainRendered).toMatch(/Never paste private DM, `\/\.group\/<id>`, or `\/\.local\/\*` refs/);
+    expect(mainRendered).toContain(
+      "Never paste `/.dm/*`, `/.group/<id>`, `/.local/*`, hidden channel refs, or clone handles",
+    );
     // Keep AGENTS.md concise: beacon rules apply when a beacon is present (no verbose idle/steer explanations).
-    expect(mainRendered).toContain("When an incoming message carries a 4-char beacon");
+    expect(mainRendered).toContain("when a message carries a 4-char beacon");
     expect(mainRendered).not.toContain("Messages arriving while idle");
     expect(mainRendered).not.toContain("zero tool calls");
 
@@ -228,7 +227,9 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("`.md` attachment (`message attachment upload` + `-a <id>`)");
     expect(mainRendered).toContain("Prefer **Interactive UI (`--ui <file.jsx>`)** over `.md` tables");
     expect(mainRendered).toContain("**Inline HTML** for custom SVG/canvas");
-    expect(mainRendered).toContain("for trade-offs or tuning numbers, prefer `--ui <file.jsx>` with `alook.sendReply`");
+    expect(mainRendered).toContain(
+      "or `--ui <file.jsx>` with `alook.sendReply` for trade-offs/tuning numbers",
+    );
     expect(mainRendered).toContain("reserve **Alook Page** for living boards, Dashboards, Slides/shareable URLs, or Docs");
     expect(mainRendered).toContain("Page, Dashboard, Slides, or Doc");
   });
@@ -237,8 +238,10 @@ describe("buildCliSystemPrompt", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
     expect(guidesSection).not.toMatch(/multi-backend/i);
-    expect(guidesSection).toContain("Parallel background work under one bot or owner-requested backend/model switch");
-    expect(guidesSection).toContain("Operating desktop GUI (background-first; ask before foregrounding) or running shell/file commands on this or another online machine (`--machine <cm_id>`)");
+    expect(guidesSection).toContain("parallel background work or owner-requested backend/model switch");
+    expect(guidesSection).toContain(
+      "desktop GUI (background-first; ask before foregrounding) or local/remote shell & files (`--machine <cm_id>`)",
+    );
     expect(guidesSection).not.toContain("Workbench");
     expect(guidesSection).toContain("platform machine -h");
     expect(mainRendered).toContain("page preview|upload|asset|read|write|state|list|delete");
@@ -248,10 +251,37 @@ describe("buildCliSystemPrompt", () => {
   it("clarifies mark note visibility to humans, other bots, and channel collaborators and forbids local paths or internal scratchpads", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     expect(mainRendered).toContain(
-      "Every mark `note` is visible to humans (task pill, Tasks board, history) and channel collaborators — keep it concise progress only, no local paths, private details, or scratchpads (`message property -h`).",
+      "Every mark `note` is visible to humans and collaborators — keep it concise progress only, "
+        + "no local paths or private details.",
     );
     expect(mainRendered).toContain("resume any `msg_ref` handoffs alongside `message mark list`");
     expect(mainRendered).not.toContain("board-only");
+  });
+
+  it("preserves restored pre-use directives in main AGENTS.md", () => {
+    const mainRendered = buildCliSystemPrompt(baseConfig);
+    expect(mainRendered).toContain("### Long-running work");
+    expect(mainRendered).toContain("For any slow or multi-step work");
+    expect(mainRendered).toContain("delegates execution to a local clone");
+    expect(mainRendered).toContain("waking consciousness");
+    expect(mainRendered).toContain("subconscious workers");
+    expect(mainRendered).toContain("the lead acks once in-channel");
+    expect(mainRendered).toContain("advance what you can");
+    expect(mainRendered).toContain("done, cancelled, or superseded");
+    expect(mainRendered).toContain(
+      "read recent `.commits.jsonl` entries (if present; newest first, not the whole file;",
+    );
+    expect(mainRendered).toContain("people on Alook cannot see native Ask Question");
+    expect(mainRendered).toContain("Telegram/Feishu/Slack/WeChat");
+    expect(mainRendered).toContain("GitHub/Sentry/Stripe/CI");
+    expect(mainRendered).toContain("<conv_ref>/#N");
+    expect(mainRendered).toContain("<conv_ref>#N");
+
+    const privacySection = mainRendered.slice(
+      mainRendered.indexOf("### Privacy and safety boundaries"),
+      mainRendered.indexOf("## Memory"),
+    );
+    expect(privacySection).toContain("Never paste `/.dm/*`");
   });
 
   it("allows ownerDmRef in both loyalty/privacy and communication sections and aligns with route-policy.ts", () => {
@@ -277,18 +307,13 @@ describe("buildCliSystemPrompt", () => {
     expect(unboundClone).not.toContain("channel rename");
     expect(unboundClone).not.toContain("schedule list|create");
 
-    // Lock assertions strictly inside `### Local clones` allowed vs `return 403` deny clauses.
-    const localClonesSec = mainRendered.slice(
-      mainRendered.indexOf("### Local clones"),
+    // Lock main AGENTS.md clone summary while keeping detailed 403/capability boundaries in clone prompt + guide.
+    const longRunningSec = mainRendered.slice(
+      mainRendered.indexOf("### Long-running work"),
       mainRendered.indexOf("### Privacy and safety boundaries"),
     );
-    const [mainAllowClause = "", mainDenyClause = ""] = localClonesSec.split("other cloud writes and self-resources");
-    for (const token of ["reply to your owner", "rename topics", "scoped schedules", "upload|write|state|asset", "computer schema|exec"]) {
-      expect(mainAllowClause).toContain(token);
-    }
-    for (const token of ["memory/resets", "triggers", "clones", "PII", "profile", "friends/leave", "`page delete`", "IM/email", "`403`"]) {
-      expect(mainDenyClause).toContain(token);
-    }
+    expect(longRunningSec).toContain("full local execution, cloud reads, and a reserved Owner DM thread");
+    expect(longRunningSec).toContain("@alook-local-clones.md");
     const cloneCliSec = boundClone.slice(
       boundClone.indexOf("## CLI commands"),
       boundClone.indexOf("## Privacy & Safety"),

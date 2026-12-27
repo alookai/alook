@@ -806,7 +806,11 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(await wake(1, dm9, "ch_dm_9", "Fix bug")).toBe(true);
       await vi.waitFor(() => expect(sessions[0]?.sent).toHaveLength(1));
       expect(sessions[0]!.sent[0]).toContain(dm9);
-      expect(mainNotices.some((t) => t.includes(`Started handling ${dm9}`))).toBe(true);
+      expect(
+        mainNotices.some((t) =>
+          t.includes(`Started handling ${dm9} (Fix bug) — let that clone own this thread without double-replying.`),
+        ),
+      ).toBe(true);
       // P2: owner handle rename persists trimmed ownerDmRef to disk, refreshes voucher & atomically rewrites AGENTS.md
       const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
       const renamedVch = broker.mintClone("bot-1", liveHandle, "rk_1", ["read", "send"], { channelId: "ch_dm_9", ref: dm9 });
