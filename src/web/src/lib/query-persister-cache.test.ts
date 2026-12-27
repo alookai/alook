@@ -205,6 +205,8 @@ describe("nullable IDBRequest.onerror fallback guards", () => {
       )
     } finally {
       if (origDatabases) Object.defineProperty(indexedDB, "databases", origDatabases)
+      else Reflect.deleteProperty(indexedDB, "databases")
     }
+    expect(typeof indexedDB.databases).toBe("function")
   })
 })
