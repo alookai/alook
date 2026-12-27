@@ -91,4 +91,26 @@ class FileSaveCopyTest {
         assertFalse(newer.exists())
         assertFalse(active.exists())
     }
+
+    @Test fun transferRulesClassifyActionsPhotoMediaShareTextAndPngHeader() {
+        assertEquals("share_out", FileSaveTransferRules.normalizeAction(null))
+        assertEquals("save_to_files", FileSaveTransferRules.normalizeAction("save_to_files"))
+        assertEquals("save_to_photos", FileSaveTransferRules.normalizeAction("save_to_photos"))
+        assertThrows(TransferFailure::class.java) { FileSaveTransferRules.normalizeAction("unknown") }
+
+        assertEquals(PhotoMediaKind.IMAGE, FileSaveTransferRules.classifyPhotoMedia("image/jpeg"))
+        assertEquals(PhotoMediaKind.VIDEO, FileSaveTransferRules.classifyPhotoMedia("video/mp4"))
+        assertThrows(TransferFailure::class.java) { FileSaveTransferRules.classifyPhotoMedia("application/pdf") }
+
+        assertEquals("Hello\nhttps://alook.ai", FileSaveTransferRules.formatShareText("Hello", "https://alook.ai"))
+        assertEquals("https://alook.ai", FileSaveTransferRules.formatShareText("   ", "https://alook.ai"))
+        assertThrows(TransferFailure::class.java) { FileSaveTransferRules.formatShareText(" ", null) }
+
+        val pngFile = temporaryFolder.newFile("valid.png").apply {
+            writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00))
+        }
+        val badFile = temporaryFolder.newFile("bad.bin").apply { writeBytes("not-a-png".toByteArray()) }
+        assertTrue(FileSaveTransferRules.isValidPngHeader(pngFile))
+        assertFalse(FileSaveTransferRules.isValidPngHeader(badFile))
+    }
 }

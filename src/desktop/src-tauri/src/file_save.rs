@@ -37,6 +37,112 @@ pub struct Commit {
     pub attempt_id: String,
     pub bytes: u64,
 }
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferAction {
+    SaveToPhotos,
+    SaveToFiles,
+    ShareOut,
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+impl TransferAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SaveToPhotos => "save_to_photos",
+            Self::SaveToFiles => "save_to_files",
+            Self::ShareOut => "share_out",
+        }
+    }
+
+    pub fn validate_mime(self, mime: &str) -> Result<(), &'static str> {
+        if self == Self::SaveToPhotos {
+            let lower = mime.to_ascii_lowercase();
+            if !lower.starts_with("image/") && !lower.starts_with("video/") {
+                return Err("unsupported_media");
+            }
+        }
+        Ok(())
+    }
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitAction {
+    pub attempt_id: String,
+    pub bytes: u64,
+    pub action: TransferAction,
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShareTextInput {
+    pub title: Option<String>,
+    pub text: Option<String>,
+    pub url: Option<String>,
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ValidatedShareText {
+    pub title: Option<String>,
+    pub text: Option<String>,
+    pub url: Option<String>,
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareTextReceipt {
+    pub status: &'static str,
+    pub destination: &'static str,
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MobileTransferCapabilities {
+    pub save_to_photos: bool,
+    pub save_video_to_photos: bool,
+    pub save_to_files: bool,
+    pub share_out: bool,
+    pub copy_image: bool,
+    pub max_file_bytes: u64,
+    pub max_copy_image_bytes: u64,
+}
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub const SHARE_TEXT_TITLE_MAX_BYTES: usize = 256;
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub const SHARE_TEXT_BODY_MAX_BYTES: usize = 32 * 1024;
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub const SHARE_TEXT_URL_MAX_BYTES: usize = 4096;
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn validate_share_text_input(input: ShareTextInput) -> Result<ValidatedShareText, String> {
+    let normalize = |raw: Option<String>, max_bytes: usize| -> Result<Option<String>, String> {
+        let Some(value) = raw else {
+            return Ok(None);
+        };
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        if trimmed.len() > max_bytes || trimmed.bytes().any(|b| b == 0) {
+            return Err("invalid_request".into());
+        }
+        Ok(Some(trimmed.to_owned()))
+    };
+    let title = normalize(input.title, SHARE_TEXT_TITLE_MAX_BYTES)?;
+    let text = normalize(input.text, SHARE_TEXT_BODY_MAX_BYTES)?;
+    let url = normalize(input.url, SHARE_TEXT_URL_MAX_BYTES)?;
+    if let Some(ref candidate) = url {
+        let parsed = tauri::Url::parse(candidate).map_err(|_| "invalid_request".to_string())?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            return Err("invalid_request".into());
+        }
+    }
+    if text.is_none() && url.is_none() {
+        return Err("invalid_request".into());
+    }
+    Ok(ValidatedShareText { title, text, url })
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ack {
@@ -248,6 +354,45 @@ mod tests {
         let receipt = t.receipt(Some("share".into()));
         assert_eq!(receipt.status, "started");
         assert_eq!(receipt.destination, "share");
+    }
+    #[test]
+    fn transfer_action_validates_media_mime_and_share_text_bounds() {
+        assert!(TransferAction::SaveToPhotos.validate_mime("image/png").is_ok());
+        assert!(TransferAction::SaveToPhotos.validate_mime("video/mp4").is_ok());
+        assert_eq!(
+            TransferAction::SaveToPhotos.validate_mime("application/pdf"),
+            Err("unsupported_media")
+        );
+        assert!(TransferAction::SaveToFiles.validate_mime("application/pdf").is_ok());
+        assert!(TransferAction::ShareOut.validate_mime("application/pdf").is_ok());
+
+        let valid = validate_share_text_input(ShareTextInput {
+            title: Some("  Alook  ".into()),
+            text: Some("Check this out".into()),
+            url: Some("https://alook.ai/download".into()),
+        })
+        .unwrap();
+        assert_eq!(valid.title.as_deref(), Some("Alook"));
+        assert_eq!(valid.url.as_deref(), Some("https://alook.ai/download"));
+
+        assert!(validate_share_text_input(ShareTextInput {
+            title: Some("Title only".into()),
+            text: Some("   ".into()),
+            url: None,
+        })
+        .is_err());
+        assert!(validate_share_text_input(ShareTextInput {
+            title: None,
+            text: None,
+            url: Some("javascript:alert(1)".into()),
+        })
+        .is_err());
+        assert!(validate_share_text_input(ShareTextInput {
+            title: None,
+            text: Some("a".repeat(SHARE_TEXT_BODY_MAX_BYTES + 1)),
+            url: None,
+        })
+        .is_err());
     }
     fn transfer(size: Option<u64>) -> Transfer {
         let mut random = [0u8; 16];

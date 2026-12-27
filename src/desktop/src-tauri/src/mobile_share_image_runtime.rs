@@ -6,7 +6,7 @@ use crate::native_command_guard::guard;
 use std::sync::OnceLock;
 use std::time::Instant;
 use tauri::{Manager, WebviewWindow};
-use tauri_plugin_mobile_share_image::{CopyRequest, MobileShareImageExt, SaveRequest};
+use tauri_plugin_file_save::{CopyImageRequest, ExportRequest, FileSaveExt};
 
 fn monotonic_micros() -> u128 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -56,16 +56,24 @@ pub async fn mobile_share_image_save(
     }
     let result = window
         .app_handle()
-        .mobile_share_image()
-        .save(SaveRequest {
+        .file_save()
+        .export(ExportRequest {
             attempt_id: staged.attempt_id.clone(),
             path: staged.path.to_string_lossy().into_owned(),
+            name: staged.filename.clone(),
+            mime: "image/png".to_owned(),
             bytes: staged.bytes,
             sha256: staged.sha256.clone(),
-            filename: staged.filename.clone(),
+            action: "save_to_photos".to_owned(),
         })
         .await
         .map_err(|error| MobileShareImageError::new(&error.code, error.message))?;
+    if result.attempt_id == staged.attempt_id && result.status == "cancelled" {
+        return Err(MobileShareImageError::new(
+            "cancelled",
+            "Image save was cancelled",
+        ));
+    }
     if result.attempt_id != staged.attempt_id
         || result.status != "saved"
         || !matches!(
@@ -111,8 +119,8 @@ pub async fn mobile_share_image_copy(
     }
     let result = window
         .app_handle()
-        .mobile_share_image()
-        .copy(CopyRequest {
+        .file_save()
+        .copy_image(CopyImageRequest {
             attempt_id: staged.attempt_id.clone(),
             path: staged.path.to_string_lossy().into_owned(),
             bytes: staged.bytes,
@@ -120,6 +128,12 @@ pub async fn mobile_share_image_copy(
         })
         .await
         .map_err(|error| MobileShareImageError::new(&error.code, error.message))?;
+    if result.attempt_id == staged.attempt_id && result.status == "cancelled" {
+        return Err(MobileShareImageError::new(
+            "cancelled",
+            "Image copy was cancelled",
+        ));
+    }
     if result.attempt_id != staged.attempt_id
         || result.status != "copied"
         || result.destination != "clipboard"

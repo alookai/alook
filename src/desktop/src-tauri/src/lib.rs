@@ -154,14 +154,16 @@ pub fn run() {
 fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder
         .manage(mobile_share_image::MobileShareImageState::default())
-        .plugin(tauri_plugin_mobile_share_image::init())
         .plugin(tauri_plugin_file_save::init())
         .plugin(tauri_plugin_mobile_push::init());
     builder = builder.invoke_handler(tauri::generate_handler![
         file_save_runtime::file_save_begin,
         file_save_runtime::file_save_write_chunk,
         file_save_runtime::file_save_commit,
+        file_save_runtime::file_save_commit_action,
         file_save_runtime::file_save_cancel,
+        file_save_runtime::mobile_transfer_capabilities,
+        file_save_runtime::mobile_share_out_text,
         mobile_share_image_runtime::mobile_share_image_copy,
         mobile_share_image_runtime::mobile_share_image_save,
         mobile_system_notification_runtime::mobile_system_notification_check_permission,

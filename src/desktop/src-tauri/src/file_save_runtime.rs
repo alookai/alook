@@ -2,6 +2,14 @@ use crate::{
     file_save::{Ack, Begin, Chunk, Commit, Receipt, Transfer},
     native_command_guard,
 };
+#[cfg(mobile)]
+use crate::{
+    file_save::{
+        validate_share_text_input, CommitAction, MobileTransferCapabilities, ShareTextInput,
+        ShareTextReceipt, TransferAction, MAX_BYTES,
+    },
+    mobile_share_image::MAX_PNG_BYTES,
+};
 use std::{
     collections::VecDeque,
     fs,
@@ -234,6 +242,85 @@ pub async fn file_save_commit(
     app: AppHandle,
     payload: Commit,
 ) -> Result<Receipt, String> {
+    commit_internal(
+        window,
+        app,
+        payload,
+        #[cfg(mobile)]
+        TransferAction::ShareOut,
+    )
+    .await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn mobile_transfer_capabilities(
+    window: WebviewWindow,
+) -> Result<MobileTransferCapabilities, String> {
+    native_command_guard::guard(&window)?;
+    Ok(MobileTransferCapabilities {
+        save_to_photos: true,
+        save_video_to_photos: true,
+        save_to_files: true,
+        share_out: true,
+        copy_image: true,
+        max_file_bytes: MAX_BYTES,
+        max_copy_image_bytes: MAX_PNG_BYTES as u64,
+    })
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn file_save_commit_action(
+    window: WebviewWindow,
+    app: AppHandle,
+    payload: CommitAction,
+) -> Result<Receipt, String> {
+    let commit = Commit {
+        attempt_id: payload.attempt_id,
+        bytes: payload.bytes,
+    };
+    commit_internal(window, app, commit, payload.action).await
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn mobile_share_out_text(
+    window: WebviewWindow,
+    app: AppHandle,
+    payload: ShareTextInput,
+) -> Result<ShareTextReceipt, String> {
+    use tauri_plugin_file_save::{FileSaveExt, ShareTextRequest};
+    native_command_guard::guard(&window)?;
+    let validated = validate_share_text_input(payload)?;
+    let result = app
+        .file_save()
+        .share_text(ShareTextRequest {
+            title: validated.title,
+            text: validated.text,
+            url: validated.url,
+        })
+        .await
+        .map_err(|error| map_plugin_error(error.code.as_str()))?;
+    match result.status.as_str() {
+        "started" if result.destination == "share" => Ok(ShareTextReceipt {
+            status: "started",
+            destination: "share",
+        }),
+        "cancelled" => Ok(ShareTextReceipt {
+            status: "cancelled",
+            destination: "",
+        }),
+        _ => Err("Share failed".into()),
+    }
+}
+
+async fn commit_internal(
+    window: WebviewWindow,
+    app: AppHandle,
+    payload: Commit,
+    #[cfg(mobile)] action: TransferAction,
+) -> Result<Receipt, String> {
     native_command_guard::guard(&window)?;
     let transfer = {
         let state = app.state::<FileSaveState>();
@@ -244,6 +331,12 @@ pub async fn file_save_commit(
             .is_none_or(|t| t.metadata.attempt_id != payload.attempt_id)
         {
             return Err("Unknown save attempt".into());
+        }
+        #[cfg(mobile)]
+        if let Some(existing) = session.transfer.as_ref() {
+            if let Err(code) = action.validate_mime(&existing.metadata.mime) {
+                return Err(code.into());
+            }
         }
         let transfer = session.transfer.take().ok_or("No active save")?;
         session.exporting = Some((
@@ -264,9 +357,13 @@ pub async fn file_save_commit(
     let result = match sealed {
         Err(error) => Err(error),
         Ok((_transfer, Err(error))) => Err(error),
-        Ok((transfer, Ok(()))) => export(&app, &window, &transfer)
-            .await
-            .map(|destination| transfer.receipt(destination)),
+        Ok((transfer, Ok(()))) => {
+            #[cfg(mobile)]
+            let exported = export(&app, &window, &transfer, action).await;
+            #[cfg(desktop)]
+            let exported = export(&app, &window, &transfer).await;
+            exported.map(|destination| transfer.receipt(destination))
+        }
     };
     if let Ok(mut session) = app.state::<FileSaveState>().session.lock() {
         session.exporting = None;
@@ -274,10 +371,20 @@ pub async fn file_save_commit(
     result
 }
 #[cfg(mobile)]
+fn map_plugin_error(code: &str) -> String {
+    match code {
+        "busy" | "permission_denied" | "unsupported_media" | "unavailable" | "invalid_request" => {
+            code.to_owned()
+        }
+        _ => "File export failed".to_owned(),
+    }
+}
+#[cfg(mobile)]
 async fn export(
     app: &AppHandle,
     _window: &WebviewWindow,
     transfer: &Transfer,
+    action: TransferAction,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_file_save::{ExportRequest, FileSaveExt};
     if transfer.cancelled.load(Ordering::Acquire) {
@@ -292,23 +399,34 @@ async fn export(
             mime: transfer.metadata.mime.clone(),
             bytes: transfer.bytes,
             sha256: transfer.receipt(None).sha256,
+            action: action.as_str().to_owned(),
         })
         .await
-        .map_err(|error| {
-            if error.to_string().contains("busy") {
-                "busy".to_string()
-            } else {
-                "File export failed".to_string()
-            }
-        })?;
+        .map_err(|error| map_plugin_error(error.code.as_str()))?;
     if result.attempt_id != transfer.metadata.attempt_id {
         return Err("Invalid export receipt".into());
     }
     match result.status.as_str() {
-        "saved" if ["downloads", "files", "document"].contains(&result.destination.as_str()) => {
+        "saved"
+            if matches!(
+                (action, result.destination.as_str()),
+                (
+                    TransferAction::SaveToPhotos,
+                    "photos" | "pictures" | "movies" | "document"
+                ) | (
+                    TransferAction::SaveToFiles,
+                    "files" | "document" | "downloads"
+                ) | (
+                    TransferAction::ShareOut,
+                    "downloads" | "files" | "document"
+                )
+            ) =>
+        {
             Ok(Some(result.destination))
         }
-        "started" if result.destination == "share" => Ok(Some(result.destination)),
+        "started" if action == TransferAction::ShareOut && result.destination == "share" => {
+            Ok(Some(result.destination))
+        }
         "cancelled" => Ok(None),
         _ => Err("File export failed".into()),
     }

@@ -22,7 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import ai.alook.plugin.mobileshareimage.MobileShareImageDocumentOwner
+import ai.alook.plugin.filesave.FileSaveDocumentOwner
 
 class MainActivity : TauriActivity() {
     override val handleBackNavigation: Boolean = false
@@ -56,7 +56,7 @@ class MainActivity : TauriActivity() {
     }
     private var startupAttachListener: View.OnAttachStateChangeListener? = null
     private var networkMonitor: AndroidNetworkMonitor? = null
-    private val mobileShareImageDocumentOwner = MobileShareImageDocumentOwner(this)
+    private val fileSaveDocumentOwner = FileSaveDocumentOwner(this)
     private val ipcDispatcher = AndroidNativeBridge.IpcDispatcher { webViewId, currentUrl, payload ->
         Rust.ipc(webViewId, currentUrl, payload)
     }
@@ -75,7 +75,7 @@ class MainActivity : TauriActivity() {
             it.start()
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        mobileShareImageDocumentOwner.attach(savedInstanceState)
+        fileSaveDocumentOwner.attach(savedInstanceState)
 
         pendingCrashNavigationUrl = WebviewRecovery.consumePendingCrashNavigationUrl()
         if (pendingCrashNavigationUrl != null) {
@@ -172,7 +172,7 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        mobileShareImageDocumentOwner.saveState(outState)
+        fileSaveDocumentOwner.saveState(outState)
         super.onSaveInstanceState(outState)
     }
 
@@ -203,7 +203,7 @@ class MainActivity : TauriActivity() {
             ViewCompat.setWindowInsetsAnimationCallback(it, null)
         }
         insetsHost = null
-        mobileShareImageDocumentOwner.detach()
+        fileSaveDocumentOwner.detach()
         super.onDestroy()
     }
 

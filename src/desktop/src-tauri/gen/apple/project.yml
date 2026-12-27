@@ -56,7 +56,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 0.1.127
         CFBundleVersion: "1"
-        NSPhotoLibraryAddUsageDescription: Allow Alook to save shared message images to Photos.
+        NSPhotoLibraryAddUsageDescription: Allow Alook to save photos and videos to Photos.
         NSCameraUsageDescription: Allow Alook to take photos and videos to send in messages.
         NSMicrophoneUsageDescription: Allow Alook to record audio when taking videos to send in messages.
         CFBundleURLTypes:
@@ -102,9 +102,11 @@ targets:
       - sdk: MetalKit.framework
       - sdk: MetricKit.framework
       - sdk: Network.framework
+      - sdk: Photos.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
       - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
       - sdk: WebKit.framework
     preBuildScripts:
       - script: pnpm tauri ios xcode-script -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration ${CONFIGURATION:?} ${ARCHS:?}
