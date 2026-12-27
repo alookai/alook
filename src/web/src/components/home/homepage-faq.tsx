@@ -4,6 +4,7 @@ import { lazy, Suspense, useState, type ReactNode } from "react"
 import styles from "./landing-page.module.css"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Card } from "@/components/ui/card"
+import { serializeJsonLd } from "@/lib/seo/json-ld"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
 
 const FaqConnectMachineReplay = lazy(() => import("./faq-connect-machine-replay"))
@@ -15,7 +16,7 @@ export type LandingFaqItem = {
   link?: { label: string; href: string }
 }
 
-const FAQ_PAGE_SCHEMA_JSON = JSON.stringify(FAQ_PAGE_SCHEMA).replace(/</g, "\\u003c")
+const FAQ_PAGE_SCHEMA_JSON = serializeJsonLd(FAQ_PAGE_SCHEMA)
 
 function FaqSectionFrame({
   schemaJson,
@@ -148,7 +149,7 @@ export function LandingFaqSection({
   heading: ReactNode
   description: string
 }) {
-  const schemaJson = JSON.stringify({
+  const schemaJson = serializeJsonLd({
     "@context": "https://schema.org",
     "@type": "FAQPage",
     mainEntity: faqs.map(({ question, answer }) => ({
@@ -159,7 +160,7 @@ export function LandingFaqSection({
         text: answer,
       },
     })),
-  }).replace(/</g, "\\u003c")
+  })
 
   return (
     <FaqSectionFrame

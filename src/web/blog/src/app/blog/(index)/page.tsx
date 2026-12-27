@@ -3,6 +3,7 @@ import technostalgia from "@/components/brand/technostalgia";
 import { buttonVariants } from "@/components/ui/button";
 import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
+import { serializeJsonLd } from "@/lib/seo/json-ld";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { getAllPosts } from "@blog/lib/blog/posts";
@@ -41,7 +42,7 @@ export default async function BlogPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(collectionJsonLd) }}
       />
       <div className="mx-auto max-w-270 px-4 pb-24 pt-10 sm:px-6 sm:pt-14">
         <header

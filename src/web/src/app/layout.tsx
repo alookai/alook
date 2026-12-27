@@ -15,6 +15,7 @@ import { DesktopWindowCaptionFallback } from "@/components/desktop-chrome/deskto
 import { ThemeColorSync } from "@/components/theme/theme-color-sync";
 import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
+import { serializeJsonLd } from "@/lib/seo/json-ld";
 import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
 import {
   DEFAULT_THEME_PACK_ID,
@@ -71,7 +72,7 @@ export default function RootLayout({
             key={schema["@type"]}
             type="application/ld+json"
             dangerouslySetInnerHTML={{
-              __html: JSON.stringify(schema),
+              __html: serializeJsonLd(schema),
             }}
           />
         ))}

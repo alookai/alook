@@ -1,4 +1,14 @@
-export function serializeJsonLd(schema: unknown): string {
+export type JsonLdObject = Readonly<Record<string, unknown>> & {
+  readonly "@context": string
+}
+
+export function serializeJsonLd(schema: JsonLdObject): string {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    throw new Error("JSON-LD must be a top-level object, not an array or primitive.")
+  }
+  if (typeof schema["@context"] !== "string" || !schema["@context"].trim()) {
+    throw new Error('JSON-LD top-level object must include a non-empty string "@context".')
+  }
   return JSON.stringify(schema).replace(/</g, "\\u003c")
 }
 

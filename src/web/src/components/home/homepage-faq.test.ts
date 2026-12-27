@@ -57,7 +57,7 @@ describe("HomepageFaq", () => {
 
     const source = componentSource()
     expect(source).toContain('type="application/ld+json"')
-    expect(source).toContain("JSON.stringify(FAQ_PAGE_SCHEMA)")
+    expect(source).toContain("serializeJsonLd(FAQ_PAGE_SCHEMA)")
     expect(source).toContain("dangerouslySetInnerHTML")
   })
 
