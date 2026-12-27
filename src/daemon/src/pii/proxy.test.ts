@@ -7,7 +7,14 @@ import { join } from "node:path";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
-import { filterPiiRequest, LOCAL_PII_PATH, notifyOwnerOnBrokenPiiFilter, writePiiError, type PiiLogSink } from "./proxy.js";
+import {
+  checkTextsForPii,
+  filterPiiRequest,
+  LOCAL_PII_PATH,
+  notifyOwnerOnBrokenPiiFilter,
+  writePiiError,
+  type PiiLogSink,
+} from "./proxy.js";
 import { createProxyServerApi } from "../cli/proxy-server-api.js";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -891,4 +898,36 @@ it("blocks numeric PII and key PII in filterPiiJsonStringsRequest (pages state) 
   const cleanRes = await putState({ count: 42, updatedAt: 1735152000000, ratio: 0.75 });
   expect(cleanRes.status).toBe(200);
   expect(seen).toHaveLength(1);
+});
+
+it("enforces scanTimeoutMs deadline across small-text batches in checkTextsForPii", async () => {
+  const smallTexts = Array.from({ length: 100 }, (_, i) => `item-${i}`);
+  let batchCalls = 0;
+  const slowBatchPii = {
+    local: vi.fn(),
+    filterWithResult: vi.fn(async (_botId: string, text: string) => ({ text, triggeredFilters: [] })),
+    filterBatchWithResult: vi.fn(async (_botId: string, texts: readonly string[]) => {
+      batchCalls += 1;
+      await new Promise((r) => setTimeout(r, 25));
+      return { texts: [...texts], triggeredFilters: [] };
+    }),
+  };
+  await expect(
+    checkTextsForPii(slowBatchPii, "bot_1", smallTexts, { scanTimeoutMs: 10 }),
+  ).rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT" });
+  expect(batchCalls).toBe(1);
+
+  let singleCalls = 0;
+  const slowSinglePii = {
+    local: vi.fn(),
+    filterWithResult: vi.fn(async (_botId: string, text: string) => {
+      singleCalls += 1;
+      await new Promise((r) => setTimeout(r, 25));
+      return { text, triggeredFilters: [] };
+    }),
+  };
+  await expect(
+    checkTextsForPii(slowSinglePii, "bot_1", ["a", "b", "c"], { scanTimeoutMs: 10 }),
+  ).rejects.toMatchObject({ code: "PII_PLUGIN_TIMEOUT" });
+  expect(singleCalls).toBe(1);
 });

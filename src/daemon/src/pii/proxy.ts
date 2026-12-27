@@ -310,9 +310,16 @@ export async function checkTextsForPii(
     if (value.length > PII_LARGE_TEXT_THRESHOLD_CHARS) large.push(value);
     else small.push(value);
   }
+  const deadlineMs = Date.now() + (options?.scanTimeoutMs ?? PII_ATTACHMENT_SCAN_TIMEOUT_MS);
+  const assertBudget = () => {
+    if (Date.now() > deadlineMs) {
+      throw new PiiError("PII_PLUGIN_TIMEOUT", undefined, { message: "Local PII scan timed out." });
+    }
+  };
   if (small.length > 0) {
     if (pii.filterBatchWithResult) {
       for (let i = 0; i < small.length; i += PII_SMALL_TEXT_BATCH_SIZE) {
+        assertBudget();
         const chunk = small.slice(i, i + PII_SMALL_TEXT_BATCH_SIZE);
         const { triggeredFilters } = await pii.filterBatchWithResult(botId, chunk, {
           stopOnTrigger: true,
@@ -322,6 +329,7 @@ export async function checkTextsForPii(
       }
     } else {
       for (const value of small) {
+        assertBudget();
         const { triggeredFilters } = await pii.filterWithResult(
           botId,
           value,
@@ -331,11 +339,8 @@ export async function checkTextsForPii(
       }
     }
   }
-  if (large.length > 0) {
-    const deadlineMs = Date.now() + (options?.scanTimeoutMs ?? PII_ATTACHMENT_SCAN_TIMEOUT_MS);
-    for (const value of large) {
-      await scanTextForPii(pii, botId, value, deadlineMs, excludePluginIds);
-    }
+  for (const value of large) {
+    await scanTextForPii(pii, botId, value, deadlineMs, excludePluginIds);
   }
 }
 
@@ -495,6 +500,16 @@ function collectJsonStrings(
   }
 }
 
+export async function checkJsonValueForPii(
+  pii: PiiProxy,
+  botId: string,
+  value: unknown,
+): Promise<void> {
+  const strings: string[] = [];
+  collectJsonStrings(value, strings, 0, true, true);
+  await checkTextsForPii(pii, botId, strings);
+}
+
 export async function filterPiiJsonStringsRequest(
   request: IncomingMessage,
   botId: string,
@@ -502,8 +517,6 @@ export async function filterPiiJsonStringsRequest(
   maxBytes = ALOOK_DOC_MAX_BYTES + 64 * 1024,
 ): Promise<{ body: Buffer; bodyObj: Record<string, unknown> }> {
   const rawObj = await readJson(request, maxBytes);
-  const strings: string[] = [];
-  collectJsonStrings(rawObj, strings, 0, true, true);
-  await checkTextsForPii(pii, botId, strings);
+  await checkJsonValueForPii(pii, botId, rawObj);
   return { body: Buffer.from(JSON.stringify(rawObj), "utf8"), bodyObj: rawObj };
 }
