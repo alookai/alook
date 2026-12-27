@@ -189,15 +189,40 @@ export const WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS = [
 ];
 
 const WINDOWS_WEBVIEW_LIST_SCRIPT = [
-  "$pat = '(?:^|[\\\\/\"''\\s=])' + [regex]::Escape($env:ALOOK_SMOKE_PROFILE_TOKEN) + '(?:$|[\\\\/\"''\\s])';",
-  "$tracked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal);",
-  "if ($env:ALOOK_SMOKE_TRACKED_PIDS) { foreach ($id in $env:ALOOK_SMOKE_TRACKED_PIDS.Split(',')) { if ($id) { [void]$tracked.Add($id) } } }",
-  "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" -ErrorAction Stop);",
-  "$byPid = @{}; $matched = [System.Collections.Generic.HashSet[int]]::new();",
-  "foreach ($p in $procs) { $cd = if ($p.CreationDate -is [datetime]) { $p.CreationDate.ToUniversalTime().Ticks } elseif ($p.CreationDate) { \"$($p.CreationDate)\" } else { '0' }; $key = \"$($p.ProcessId):$cd\"; $byPid[[int]$p.ProcessId] = $key; if (($p.CommandLine -and $p.CommandLine -imatch $pat) -or ($cd -ne '0' -and $tracked.Contains($key))) { [void]$matched.Add([int]$p.ProcessId) } }",
-  "do { $added = $false; foreach ($p in $procs) { if ($matched.Contains([int]$p.ParentProcessId) -and $matched.Add([int]$p.ProcessId)) { $added = $true } } } while ($added);",
+  "$pat = '(?:^|[\\\\/\"''\\s=])' + [regex]::Escape($env:ALOOK_SMOKE_PROFILE_TOKEN) + '(?:$|[\\\\/\"''\\s])'",
+  "$tracked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)",
+  "if ($env:ALOOK_SMOKE_TRACKED_PIDS) {",
+  "  foreach ($id in $env:ALOOK_SMOKE_TRACKED_PIDS.Split(',')) {",
+  "    if ($id) { [void]$tracked.Add($id) }",
+  "  }",
+  "}",
+  "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" -ErrorAction Stop)",
+  "$byPid = @{}",
+  "$matched = [System.Collections.Generic.HashSet[int]]::new()",
+  "foreach ($p in $procs) {",
+  "  $cd = '0'",
+  "  if ($p.CreationDate -is [datetime]) {",
+  "    $cd = $p.CreationDate.ToUniversalTime().Ticks",
+  "  } elseif ($p.CreationDate) {",
+  "    $cd = \"$($p.CreationDate)\"",
+  "  }",
+  "  $key = \"$($p.ProcessId):$cd\"",
+  "  $byPid[[int]$p.ProcessId] = $key",
+  "  $cmdHit = $p.CommandLine -and $p.CommandLine -imatch $pat",
+  "  if ($cmdHit -or ($cd -ne '0' -and $tracked.Contains($key))) {",
+  "    [void]$matched.Add([int]$p.ProcessId)",
+  "  }",
+  "}",
+  "do {",
+  "  $added = $false",
+  "  foreach ($p in $procs) {",
+  "    if ($matched.Contains([int]$p.ParentProcessId) -and $matched.Add([int]$p.ProcessId)) {",
+  "      $added = $true",
+  "    }",
+  "  }",
+  "} while ($added)",
   "foreach ($matchedId in $matched) { $byPid[$matchedId] }",
-].join(" ");
+].join("\n");
 
 export function extractWindowsSmokeProfileToken(smokeDir) {
   const token = String(smokeDir ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
@@ -212,9 +237,9 @@ function resolveWindowsPowerShell(env = process.env) {
     : "powershell.exe";
 }
 
-function defaultRunPowerShell(executable, args, env, timeoutMs) {
+function defaultRunPowerShell(executable, args, env, timeoutMs, runExecFile = execFile) {
   return new Promise((resolve, reject) => {
-    execFile(executable, args, { env, timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
+    runExecFile(executable, args, { env, timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
       if (error) reject(error);
       else resolve(String(stdout ?? ""));
     });
@@ -225,15 +250,19 @@ export async function listWindowsWebViewProcesses(smokeDir, tracked = [], option
   const token = extractWindowsSmokeProfileToken(smokeDir);
   if (!token) return null;
   const baseEnv = options.env ?? process.env;
-  const runPowerShell = options.runPowerShell ?? defaultRunPowerShell;
   const trackedCsv = tracked.filter((id) => /^\d+:(?!0$)[^,\s]+$/.test(String(id))).join(",");
+  const psExecutable = resolveWindowsPowerShell(baseEnv);
+  const psArgs = ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WEBVIEW_LIST_SCRIPT];
+  const psEnv = {
+    ...baseEnv,
+    ALOOK_SMOKE_PROFILE_TOKEN: token,
+    ALOOK_SMOKE_TRACKED_PIDS: trackedCsv,
+  };
+  const psTimeoutMs = options.timeoutMs ?? 5_000;
   try {
-    const stdout = await runPowerShell(
-      resolveWindowsPowerShell(baseEnv),
-      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WEBVIEW_LIST_SCRIPT],
-      { ...baseEnv, ALOOK_SMOKE_PROFILE_TOKEN: token, ALOOK_SMOKE_TRACKED_PIDS: trackedCsv },
-      options.timeoutMs ?? 5_000,
-    );
+    const stdout = options.runPowerShell
+      ? await options.runPowerShell(psExecutable, psArgs, psEnv, psTimeoutMs)
+      : await defaultRunPowerShell(psExecutable, psArgs, psEnv, psTimeoutMs, options.execFile);
     const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     if (lines.some((line) => !/^\d+:[^,\s]+$/.test(line))) return null;
     return lines;
@@ -257,7 +286,7 @@ export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const isFileLocked = options.isFileLocked ?? defaultIsFileLocked;
-  const listProcesses = options.listProcesses ?? ((dir, tracked, opts) => listWindowsWebViewProcesses(dir, tracked, opts));
+  const listProcesses = options.listProcesses ?? listWindowsWebViewProcesses;
   const logger = options.log ?? log;
   const lockPaths = WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS.map((segments) => path.join(smokeDir, ...segments));
   const findLockedPath = () => lockPaths.find((lockPath) => isFileLocked(lockPath)) ?? null;
@@ -265,6 +294,7 @@ export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {
   const tracked = new Set(options.trackedProcesses ?? []);
   const start = now();
   const deadline = start + (options.timeoutMs ?? 25_000);
+  const wait = (ms) => sleep(Math.min(ms, Math.max(0, deadline - now())));
   let processChecks = 0;
   let processCheckDisabled = false;
   let lastLockedPath = null;
@@ -274,7 +304,7 @@ export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {
     const lockedPath = findLockedPath();
     if (lockedPath) {
       lastLockedPath = lockedPath;
-      await sleep(Math.min(100, Math.max(0, deadline - now())));
+      await wait(100);
       continue;
     }
     lastLockedPath = null;
@@ -289,20 +319,23 @@ export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {
         for (const id of remaining) tracked.add(id);
         lastRemaining = remaining.length;
         if (remaining.length > 0) {
-          await sleep(Math.min(250, Math.max(0, deadline - now())));
+          await wait(250);
           continue;
         }
-        await sleep(Math.min(200, Math.max(0, deadline - now())));
+        await wait(200);
         const relocked = findLockedPath();
         if (!relocked) {
-          logger(`${label}: Windows EBWebView locks & processes released in ${now() - start}ms (processChecks=${processChecks})`);
+          logger(
+            `${label}: Windows EBWebView locks & processes released in ${now() - start}ms` +
+              ` (processChecks=${processChecks})`,
+          );
           return;
         }
         lastLockedPath = relocked;
         continue;
       }
     }
-    await sleep(Math.min(600, Math.max(0, deadline - now())));
+    await wait(600);
     const lockedAfterSettle = findLockedPath();
     if (!lockedAfterSettle) {
       logger(`${label}: Windows EBWebView locks released in ${now() - start}ms (process check unavailable)`);
@@ -311,7 +344,9 @@ export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {
     lastLockedPath = lockedAfterSettle;
   }
   logger(
-    `warning: ${label}: Windows EBWebView teardown still busy after ${now() - start}ms (lockedPath=${JSON.stringify(lastLockedPath)}, remainingProcesses=${JSON.stringify(lastRemaining)}, processChecks=${processChecks})`,
+    `warning: ${label}: Windows EBWebView teardown still busy after ${now() - start}ms` +
+      ` (lockedPath=${JSON.stringify(lastLockedPath)}, remainingProcesses=${JSON.stringify(lastRemaining)},` +
+      ` processChecks=${processChecks})`,
   );
 }
 

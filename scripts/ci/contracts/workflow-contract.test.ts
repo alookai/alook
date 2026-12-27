@@ -3561,10 +3561,16 @@ describe("Release upgrade gate contract", () => {
       cacheKeys: null,
     })
 
-    // Pin boot-script fallback against real buildPreHydrationBootGuardScript() (React 19 clearContainer detaches <meta> while keeping <script>).
+    // Pin boot-script fallback against real buildPreHydrationBootGuardScript()
+    // (React 19 clearContainer detaches <meta> while keeping <script>).
     const { buildPreHydrationBootGuardScript } = await import("../../../src/web/src/lib/web-build")
     const realBootScript = buildPreHydrationBootGuardScript("0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2", 26)
-    expect((await runProbe({ metaContent: "head-build-1", headScripts: [realBootScript], hydrated: true }))[0]).toMatchObject({
+    const metaProbe = (await runProbe({
+      metaContent: "head-build-1",
+      headScripts: [realBootScript],
+      hydrated: true,
+    }))[0]
+    expect(metaProbe).toMatchObject({
       buildId: "head-build-1",
       buildIdSource: "meta",
       readyState: "complete",
@@ -3580,7 +3586,8 @@ describe("Release upgrade gate contract", () => {
       buildIdSource: "boot-script",
       hydrated: true,
     })
-    // Head-first scan ignores body-only flight scripts when head exists; trapped meta wins; missing sentinel stays fail-closed.
+    // Head-first scan ignores body-only flight scripts when head exists;
+    // trapped meta wins; missing sentinel stays fail-closed.
     expect((await runProbe({ metaContent: null, headScripts: [], bodyScripts: [realBootScript] }))[0]).toMatchObject({
       buildId: null,
       buildIdSource: null,
@@ -3839,7 +3846,7 @@ describe("Release upgrade gate contract", () => {
     expect(await trappedRes.text()).toContain("TRAPPED_STALE_SHELL")
   })
 
-  it("hardens Windows EBWebView teardown across profile token validation, orphaned child PIDs, budget clamping, and single fallback", async () => {
+  it("hardens Windows EBWebView teardown across token checks, orphan PIDs, clamping, and single fallback", async () => {
     const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
     const smokeDir = "D:\\tmp\\alook-smk-deadbeef"
 
@@ -3848,29 +3855,51 @@ describe("Release upgrade gate contract", () => {
     }
     expect(serverMod.extractWindowsSmokeProfileToken(smokeDir)).toBe("alook-smk-deadbeef")
 
-    // Resolves Windows PowerShell via SystemRoot (or falls back to powershell.exe), filters *:0/malformed tracked IDs, and fails safe on errors.
-    let psExec = ""
-    let psArgs: string[] = []
-    let psEnv: Record<string, string | undefined> | null = null
+    // Resolves PowerShell via SystemRoot (or powershell.exe fallback), filters *:0/malformed tracked IDs,
+    // exercises defaultRunPowerShell via injected execFile, and fails safe on errors.
+    let execFileCall: {
+      exe: string
+      args: string[]
+      opts: { env?: Record<string, string | undefined>; timeout?: number; windowsHide?: boolean }
+    } | null = null
     const listed = await serverMod.listWindowsWebViewProcesses(
       smokeDir,
       ["42:639000000000000000", "99:0", "100:has space", "101:bad,comma"],
       {
         env: { SystemRoot: "C:\\Windows" },
-        runPowerShell: async (exe: string, args: string[], env: Record<string, string | undefined>) => {
-          psExec = exe
-          psArgs = args
-          psEnv = env
-          return "42:639000000000000000\r\n99:0\r\n"
+        timeoutMs: 3_200,
+        execFile: (
+          exe: string,
+          args: string[],
+          opts: { env?: Record<string, string | undefined>; timeout?: number; windowsHide?: boolean },
+          cb: (error: Error | null, stdout?: string) => void,
+        ) => {
+          execFileCall = { exe, args, opts }
+          cb(null, "42:639000000000000000\r\n99:0\r\n")
         },
       },
     )
     expect(listed).toEqual(["42:639000000000000000", "99:0"])
-    expect(psExec).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
-    expect(psEnv?.ALOOK_SMOKE_PROFILE_TOKEN).toBe("alook-smk-deadbeef")
-    expect(psEnv?.ALOOK_SMOKE_TRACKED_PIDS).toBe("42:639000000000000000")
-    expect(psArgs.join(" ")).not.toContain("alook-smk-deadbeef")
-    expect(psArgs.join(" ")).toContain("-ErrorAction Stop")
+    expect(execFileCall?.exe).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    expect(execFileCall?.opts.windowsHide).toBe(true)
+    expect(execFileCall?.opts.timeout).toBe(3_200)
+    expect(execFileCall?.opts.env?.ALOOK_SMOKE_PROFILE_TOKEN).toBe("alook-smk-deadbeef")
+    expect(execFileCall?.opts.env?.ALOOK_SMOKE_TRACKED_PIDS).toBe("42:639000000000000000")
+    expect(execFileCall?.args.join(" ")).not.toContain("alook-smk-deadbeef")
+    expect(execFileCall?.args.join(" ")).toContain("-ErrorAction Stop")
+
+    const enoentResult = await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      env: {},
+      execFile: (
+        _exe: string,
+        _args: string[],
+        _opts: unknown,
+        cb: (error: Error | null, stdout?: string) => void,
+      ) => {
+        cb(Object.assign(new Error("spawn powershell.exe ENOENT"), { code: "ENOENT" }))
+      },
+    })
+    expect(enoentResult).toBeNull()
 
     let fallbackExec = ""
     expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
@@ -3882,7 +3911,9 @@ describe("Release upgrade gate contract", () => {
     })).toEqual([])
     expect(fallbackExec).toBe("powershell.exe")
     expect(await serverMod.listWindowsWebViewProcesses("C:\\", [])).toBeNull()
-    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], { runPowerShell: async () => "42:bad space" })).toBeNull()
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      runPowerShell: async () => "42:bad space",
+    })).toBeNull()
     expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
       runPowerShell: async () => {
         throw new Error("powershell unavailable")
@@ -3927,9 +3958,12 @@ describe("Release upgrade gate contract", () => {
     expect(seenTracked).toHaveLength(4)
     expect(seenTracked[1]).toEqual(["100:t0", "101:t0"])
     expect(seenTimeouts.every((ms) => ms >= 500 && ms <= 2_000)).toBe(true)
-    expect(logs.some((line) => line.includes("locks & processes released") && line.includes("processChecks=4"))).toBe(true)
+    expect(
+      logs.some((line) => line.includes("locks & processes released") && line.includes("processChecks=4")),
+    ).toBe(true)
 
-    // PowerShell unavailable exercises real defaultIsFileLocked (existing + missing) and swRequests cleanly in one temp dir.
+    // PowerShell unavailable exercises real defaultIsFileLocked (existing + missing)
+    // and swRequests cleanly in one temp dir.
     const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs")
     const { tmpdir } = await import("node:os")
     const tmpSmokeDir = mkdtempSync(`${tmpdir()}/alook-smk-locktest-`)
@@ -3982,7 +4016,8 @@ describe("Release upgrade gate contract", () => {
       rmSync(tmpSmokeDir, { recursive: true, force: true })
     }
 
-    // After processCheckDisabled=true, subsequent unlocked iterations skip listProcesses and timeout reports lastLockedPath.
+    // After processCheckDisabled=true, subsequent unlocked iterations skip listProcesses
+    // and timeout reports lastLockedPath.
     let relockTimeoutClock = 0
     const relockTimeoutLogs: string[] = []
     let fallbackRelockListCalls = 0
@@ -4008,7 +4043,12 @@ describe("Release upgrade gate contract", () => {
     expect(fallbackRelockListCalls).toBe(1)
     expect(lockfilePass).toBeGreaterThanOrEqual(4)
     expect(
-      relockTimeoutLogs.some((line) => line.includes("teardown still busy") && line.includes("lockfile") && line.includes("processChecks=1")),
+      relockTimeoutLogs.some(
+        (line) =>
+          line.includes("teardown still busy") &&
+          line.includes("lockfile") &&
+          line.includes("processChecks=1"),
+      ),
     ).toBe(true)
 
     // Non-Windows is a no-op; deadline expiry logs warning and clamps PowerShell timeout floor to 500ms.
@@ -4032,7 +4072,9 @@ describe("Release upgrade gate contract", () => {
       log: (line: string) => busyLogs.push(line),
     })
     expect(busyTimeouts).toEqual([500, 500])
-    expect(busyLogs.some((line) => line.includes("teardown still busy") && line.includes("remainingProcesses=1"))).toBe(true)
+    expect(
+      busyLogs.some((line) => line.includes("teardown still busy") && line.includes("remainingProcesses=1")),
+    ).toBe(true)
   })
 })
 

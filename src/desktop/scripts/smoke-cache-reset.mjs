@@ -231,6 +231,7 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
 
+  const isAlive = () => child.exitCode === null && child.signalCode === null;
   const snapshotWindowsProcesses = async () =>
     process.platform === "win32" ? (await listWindowsWebViewProcesses(smokeDir)) ?? [] : [];
 
@@ -239,10 +240,9 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
     exitPromise,
     recentOutput: () => output.trim(),
     async stopGracefully() {
-      const trackedProcesses =
-        child.exitCode === null && child.signalCode === null ? await snapshotWindowsProcesses() : [];
+      const trackedProcesses = isAlive() ? await snapshotWindowsProcesses() : [];
       let exitResult;
-      if (child.exitCode !== null || child.signalCode !== null) {
+      if (!isAlive()) {
         exitResult = await exitPromise;
       } else {
         writeTriggerAtomic(path.join(smokeDir, "trigger-exit"), "1");
@@ -262,9 +262,8 @@ function launchDesktop(binaryPath, smokeDir, runId, port, label) {
       return exitResult;
     },
     async forceStop(overrideLabel = label) {
-      const trackedProcesses =
-        child.exitCode === null && child.signalCode === null ? await snapshotWindowsProcesses() : [];
-      if (child.exitCode === null && child.signalCode === null) {
+      const trackedProcesses = isAlive() ? await snapshotWindowsProcesses() : [];
+      if (isAlive()) {
         child.kill("SIGKILL");
       }
       await exitPromise.catch(() => {});
@@ -329,7 +328,9 @@ async function waitForCondition(smokeDir, bus, proc, controller, label, predicat
     await new Promise((resolve) => setTimeout(resolve, PROBE_INTERVAL_MS));
   }
   throw new Error(
-    `Timed out after ${timeoutMs}ms waiting for ${label}. Last probe=${JSON.stringify(lastProbe)} Stats=${JSON.stringify(controller.state.stats)}\n${proc.recentOutput()}`,
+    `Timed out after ${timeoutMs}ms waiting for ${label}.` +
+      ` Last probe=${JSON.stringify(lastProbe)} Stats=${JSON.stringify(controller.state.stats)}\n` +
+      `${proc.recentOutput()}`,
   );
 }
 
