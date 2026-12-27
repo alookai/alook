@@ -85,15 +85,22 @@ export function buildProbeScript(probeId) {
   const meta = document.querySelector('meta[name="alook-web-build"]');
   let buildId = meta ? meta.getAttribute("content") : null;
   let buildIdSource = buildId ? "meta" : null;
-  if (!buildId && typeof document.querySelectorAll === "function") {
-    for (const script of Array.from(document.querySelectorAll("script"))) {
-      const text = script && typeof script.textContent === "string" ? script.textContent : "";
-      if (!text.includes("alook:business-schema-update-attempt")) continue;
-      const match = /\\blet\\s+B="([a-zA-Z0-9_-]{1,128})"/.exec(text);
-      if (match) {
-        buildId = match[1];
-        buildIdSource = "boot-script";
-        break;
+  if (!buildId) {
+    const scriptRoot = document.head && typeof document.head.querySelectorAll === "function"
+      ? document.head
+      : typeof document.querySelectorAll === "function"
+        ? document
+        : null;
+    if (scriptRoot) {
+      for (const script of Array.from(scriptRoot.querySelectorAll("script"))) {
+        const text = script && typeof script.textContent === "string" ? script.textContent : "";
+        if (!text.includes("alook:business-schema-update-attempt")) continue;
+        const match = /\\blet\\s+B="([a-zA-Z0-9_-]{1,128})"/.exec(text);
+        if (match) {
+          buildId = match[1];
+          buildIdSource = "boot-script";
+          break;
+        }
       }
     }
   }

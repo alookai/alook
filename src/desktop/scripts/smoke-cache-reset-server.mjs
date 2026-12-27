@@ -188,42 +188,55 @@ export const WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS = [
   ["EBWebView", "Default", "Network", "Cookies"],
 ];
 
-const WINDOWS_WEBVIEW_COUNT_SCRIPT = [
-  "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\");",
-  "$matched = [System.Collections.Generic.HashSet[int]]::new();",
-  "foreach ($p in $procs) { if ($p.CommandLine -and $p.CommandLine.IndexOf($env:ALOOK_SMOKE_PROFILE_TOKEN, [StringComparison]::OrdinalIgnoreCase) -ge 0) { [void]$matched.Add([int]$p.ProcessId) } }",
+const WINDOWS_WEBVIEW_LIST_SCRIPT = [
+  "$pat = '(?:^|[\\\\/\"''\\s=])' + [regex]::Escape($env:ALOOK_SMOKE_PROFILE_TOKEN) + '(?:$|[\\\\/\"''\\s])';",
+  "$tracked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal);",
+  "if ($env:ALOOK_SMOKE_TRACKED_PIDS) { foreach ($id in $env:ALOOK_SMOKE_TRACKED_PIDS.Split(',')) { if ($id) { [void]$tracked.Add($id) } } }",
+  "$procs = @(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" -ErrorAction Stop);",
+  "$byPid = @{}; $matched = [System.Collections.Generic.HashSet[int]]::new();",
+  "foreach ($p in $procs) { $cd = if ($p.CreationDate -is [datetime]) { $p.CreationDate.ToUniversalTime().Ticks } elseif ($p.CreationDate) { \"$($p.CreationDate)\" } else { '0' }; $key = \"$($p.ProcessId):$cd\"; $byPid[[int]$p.ProcessId] = $key; if (($p.CommandLine -and $p.CommandLine -imatch $pat) -or ($cd -ne '0' -and $tracked.Contains($key))) { [void]$matched.Add([int]$p.ProcessId) } }",
   "do { $added = $false; foreach ($p in $procs) { if ($matched.Contains([int]$p.ParentProcessId) -and $matched.Add([int]$p.ProcessId)) { $added = $true } } } while ($added);",
-  "$matched.Count",
+  "foreach ($matchedId in $matched) { $byPid[$matchedId] }",
 ].join(" ");
 
-function defaultRunPowerShell(args, env, timeoutMs) {
+export function extractWindowsSmokeProfileToken(smokeDir) {
+  const token = String(smokeDir ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  if (token.length < 8 || !/^[a-zA-Z0-9._-]+$/.test(token)) return null;
+  return token;
+}
+
+function resolveWindowsPowerShell(env = process.env) {
+  const systemRoot = env.SystemRoot || env.SYSTEMROOT;
+  return systemRoot
+    ? path.win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    : "powershell.exe";
+}
+
+function defaultRunPowerShell(executable, args, env, timeoutMs) {
   return new Promise((resolve, reject) => {
-    execFile(
-      "powershell.exe",
-      args,
-      { env, timeout: timeoutMs, windowsHide: true },
-      (error, stdout) => {
-        if (error) reject(error);
-        else resolve(String(stdout ?? ""));
-      },
-    );
+    execFile(executable, args, { env, timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(String(stdout ?? ""));
+    });
   });
 }
 
-export async function countWindowsWebViewProcesses(smokeDir, options = {}) {
-  const token = String(smokeDir ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+export async function listWindowsWebViewProcesses(smokeDir, tracked = [], options = {}) {
+  const token = extractWindowsSmokeProfileToken(smokeDir);
   if (!token) return null;
+  const baseEnv = options.env ?? process.env;
   const runPowerShell = options.runPowerShell ?? defaultRunPowerShell;
-  const timeoutMs = options.timeoutMs ?? 5_000;
+  const trackedCsv = tracked.filter((id) => /^\d+:(?!0$)[^,\s]+$/.test(String(id))).join(",");
   try {
     const stdout = await runPowerShell(
-      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WEBVIEW_COUNT_SCRIPT],
-      { ...(options.env ?? process.env), ALOOK_SMOKE_PROFILE_TOKEN: token },
-      timeoutMs,
+      resolveWindowsPowerShell(baseEnv),
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_WEBVIEW_LIST_SCRIPT],
+      { ...baseEnv, ALOOK_SMOKE_PROFILE_TOKEN: token, ALOOK_SMOKE_TRACKED_PIDS: trackedCsv },
+      options.timeoutMs ?? 5_000,
     );
-    const trimmed = String(stdout ?? "").trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    return Number.parseInt(trimmed, 10);
+    const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.some((line) => !/^\d+:[^,\s]+$/.test(line))) return null;
+    return lines;
   } catch {
     return null;
   }
@@ -235,90 +248,71 @@ function defaultIsFileLocked(filePath) {
     fs.closeSync(fd);
     return false;
   } catch (error) {
-    return error?.code !== "ENOENT";
+    return error?.code === "EBUSY" || error?.code === "EPERM" || error?.code === "EACCES";
   }
 }
 
 export async function waitForWindowsWebViewTeardown(smokeDir, label, options = {}) {
-  const platform = options.platform ?? process.platform;
-  if (platform !== "win32") {
-    return { released: true, elapsedMs: 0, processChecks: 0, remainingProcesses: 0 };
-  }
+  if ((options.platform ?? process.platform) !== "win32") return;
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const isFileLocked = options.isFileLocked ?? defaultIsFileLocked;
-  const countProcesses = options.countProcesses ?? ((dir) => countWindowsWebViewProcesses(dir));
+  const listProcesses = options.listProcesses ?? ((dir, tracked, opts) => listWindowsWebViewProcesses(dir, tracked, opts));
   const logger = options.log ?? log;
-  const timeoutMs = options.timeoutMs ?? 25_000;
-  const lockPollMs = options.lockPollMs ?? 100;
-  const processPollMs = options.processPollMs ?? 250;
-  const settleMs = options.settleMs ?? 200;
-  const fallbackSettleMs = options.fallbackSettleMs ?? 600;
-
-  const lockPaths = WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS.map((segments) =>
-    path.join(smokeDir, ...segments),
-  );
+  const lockPaths = WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS.map((segments) => path.join(smokeDir, ...segments));
   const findLockedPath = () => lockPaths.find((lockPath) => isFileLocked(lockPath)) ?? null;
 
+  const tracked = new Set(options.trackedProcesses ?? []);
   const start = now();
-  const deadline = start + timeoutMs;
+  const deadline = start + (options.timeoutMs ?? 25_000);
   let processChecks = 0;
+  let processCheckDisabled = false;
   let lastLockedPath = null;
-  let lastProcessCount = null;
-  let fallbackCleanStreak = 0;
+  let lastRemaining = null;
 
   while (now() < deadline) {
     const lockedPath = findLockedPath();
     if (lockedPath) {
       lastLockedPath = lockedPath;
-      fallbackCleanStreak = 0;
-      await sleep(lockPollMs);
+      await sleep(Math.min(100, Math.max(0, deadline - now())));
       continue;
     }
     lastLockedPath = null;
-    processChecks += 1;
-    const remaining = await countProcesses(smokeDir);
-    lastProcessCount = remaining;
-    if (remaining === 0) {
-      await sleep(settleMs);
-      const relocked = findLockedPath();
-      if (!relocked) {
-        const elapsedMs = now() - start;
-        logger(
-          `${label}: Windows EBWebView locks & processes released in ${elapsedMs}ms (processChecks=${processChecks})`,
-        );
-        return { released: true, elapsedMs, processChecks, remainingProcesses: 0 };
+    if (!processCheckDisabled) {
+      const callTimeoutMs = Math.max(500, Math.min(5_000, deadline - now()));
+      processChecks += 1;
+      const remaining = await listProcesses(smokeDir, [...tracked], { timeoutMs: callTimeoutMs });
+      if (remaining === null) {
+        processCheckDisabled = true;
+        lastRemaining = null;
+      } else {
+        for (const id of remaining) tracked.add(id);
+        lastRemaining = remaining.length;
+        if (remaining.length > 0) {
+          await sleep(Math.min(250, Math.max(0, deadline - now())));
+          continue;
+        }
+        await sleep(Math.min(200, Math.max(0, deadline - now())));
+        const relocked = findLockedPath();
+        if (!relocked) {
+          logger(`${label}: Windows EBWebView locks & processes released in ${now() - start}ms (processChecks=${processChecks})`);
+          return;
+        }
+        lastLockedPath = relocked;
+        continue;
       }
-      lastLockedPath = relocked;
-      continue;
     }
-    if (remaining === null) {
-      fallbackCleanStreak += 1;
-      await sleep(fallbackSettleMs);
-      if (fallbackCleanStreak >= 2 && !findLockedPath()) {
-        const elapsedMs = now() - start;
-        logger(
-          `${label}: Windows EBWebView locks released in ${elapsedMs}ms (process check unavailable; fallback settle complete)`,
-        );
-        return { released: true, elapsedMs, processChecks, remainingProcesses: null };
-      }
-      continue;
+    await sleep(Math.min(600, Math.max(0, deadline - now())));
+    const lockedAfterSettle = findLockedPath();
+    if (!lockedAfterSettle) {
+      logger(`${label}: Windows EBWebView locks released in ${now() - start}ms (process check unavailable)`);
+      return;
     }
-    fallbackCleanStreak = 0;
-    await sleep(processPollMs);
+    lastLockedPath = lockedAfterSettle;
   }
-
-  const elapsedMs = now() - start;
   logger(
-    `warning: ${label}: Windows EBWebView teardown still busy after ${elapsedMs}ms (lockedPath=${JSON.stringify(lastLockedPath)}, remainingProcesses=${JSON.stringify(lastProcessCount)}, processChecks=${processChecks})`,
+    `warning: ${label}: Windows EBWebView teardown still busy after ${now() - start}ms (lockedPath=${JSON.stringify(lastLockedPath)}, remainingProcesses=${JSON.stringify(lastRemaining)}, processChecks=${processChecks})`,
   );
-  return {
-    released: false,
-    elapsedMs,
-    processChecks,
-    remainingProcesses: lastProcessCount,
-    lockedPath: lastLockedPath,
-  };
 }
 
 export function createReleaseServerController(releases, bus) {

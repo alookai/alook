@@ -3476,8 +3476,16 @@ describe("Release upgrade gate contract", () => {
   it("executes smoke-cache-reset probe scripts cleanly without ReferenceError and surfaces timeout/rejection sentinels", async () => {
     const vm = await import("node:vm")
     const probes = await import("../../../src/desktop/scripts/smoke-cache-reset-probes.mjs")
-    const runProbe = async (overrides: { swReject?: boolean; cachesReject?: boolean } = {}) => {
+    const runProbe = async (overrides: {
+      swReject?: boolean
+      cachesReject?: boolean
+      metaContent?: string | null
+      headScripts?: string[]
+      bodyScripts?: string[]
+      hydrated?: boolean
+    } = {}) => {
       const reports: Array<Record<string, unknown>> = []
+      const toScriptNodes = (scripts?: string[]) => (scripts ?? []).map((textContent) => ({ textContent }))
       const ctx = {
         setTimeout,
         clearTimeout,
@@ -3488,6 +3496,7 @@ describe("Release upgrade gate contract", () => {
         String,
         JSON,
         MessageChannel,
+        __ALOOK_HYDRATED__: overrides.hydrated ? 1 : undefined,
         navigator: {
           serviceWorker: {
             controller: null,
@@ -3508,9 +3517,17 @@ describe("Release upgrade gate contract", () => {
           },
         },
         document: {
+          readyState: "complete",
+          head: overrides.headScripts !== undefined
+            ? { querySelectorAll: (s: string) => (s === "script" ? toScriptNodes(overrides.headScripts) : []) }
+            : undefined,
           body: { innerText: "" },
-          querySelector: () => null,
-          querySelectorAll: () => [],
+          querySelector: (s: string) =>
+            s === 'meta[name="alook-web-build"]' && overrides.metaContent
+              ? { getAttribute: () => overrides.metaContent }
+              : null,
+          querySelectorAll: (s: string) =>
+            s === "script" ? toScriptNodes([...(overrides.headScripts ?? []), ...(overrides.bodyScripts ?? [])]) : [],
         },
         localStorage: { getItem: () => null },
         location: { href: "http://127.0.0.1/c" },
@@ -3542,6 +3559,35 @@ describe("Release upgrade gate contract", () => {
       swProbeTimedOut: true,
       cachesTimedOut: true,
       cacheKeys: null,
+    })
+
+    // Pin boot-script fallback against real buildPreHydrationBootGuardScript() (React 19 clearContainer detaches <meta> while keeping <script>).
+    const { buildPreHydrationBootGuardScript } = await import("../../../src/web/src/lib/web-build")
+    const realBootScript = buildPreHydrationBootGuardScript("0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2", 26)
+    expect((await runProbe({ metaContent: "head-build-1", headScripts: [realBootScript], hydrated: true }))[0]).toMatchObject({
+      buildId: "head-build-1",
+      buildIdSource: "meta",
+      readyState: "complete",
+      hydrated: true,
+    })
+    expect((await runProbe({
+      metaContent: null,
+      headScripts: ['let B="unrelated"', realBootScript],
+      bodyScripts: ['let B="body-noise"'],
+      hydrated: true,
+    }))[0]).toMatchObject({
+      buildId: "0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2",
+      buildIdSource: "boot-script",
+      hydrated: true,
+    })
+    // Head-first scan ignores body-only flight scripts when head exists; trapped meta wins; missing sentinel stays fail-closed.
+    expect((await runProbe({ metaContent: null, headScripts: [], bodyScripts: [realBootScript] }))[0]).toMatchObject({
+      buildId: null,
+      buildIdSource: null,
+    })
+    expect((await runProbe({ metaContent: "TRAPPED_STALE_SHELL", headScripts: [realBootScript] }))[0]).toMatchObject({
+      buildId: "TRAPPED_STALE_SHELL",
+      buildIdSource: "meta",
     })
 
     const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
@@ -3793,237 +3839,200 @@ describe("Release upgrade gate contract", () => {
     expect(await trappedRes.text()).toContain("TRAPPED_STALE_SHELL")
   })
 
-  it("recovers document buildId from the preserved pre-hydration boot-guard script when React 19 detaches meta[name=alook-web-build]", async () => {
-    const vm = await import("node:vm")
-    const probes = await import("../../../src/desktop/scripts/smoke-cache-reset-probes.mjs")
-
-    const runBuildProbe = async (options: {
-      metaContent?: string | null
-      scripts?: string[]
-      hydrated?: boolean
-      readyState?: string
-    }) => {
-      const reports: Array<Record<string, unknown>> = []
-      const ctx: Record<string, unknown> = {
-        setTimeout,
-        clearTimeout,
-        Promise,
-        Array,
-        Boolean,
-        Error,
-        String,
-        JSON,
-        MessageChannel,
-        __ALOOK_HYDRATED__: options.hydrated ? 1 : undefined,
-        navigator: {
-          serviceWorker: {
-            controller: null,
-            getRegistrations: async () => [],
-            getRegistration: async () => null,
-          },
-        },
-        caches: { keys: async () => [] },
-        document: {
-          readyState: options.readyState ?? "complete",
-          visibilityState: "visible",
-          cookie: "",
-          body: { innerText: "" },
-          querySelector: (selector: string) => {
-            if (selector === 'meta[name="alook-web-build"]' && options.metaContent) {
-              return { getAttribute: () => options.metaContent }
-            }
-            return null
-          },
-          querySelectorAll: (selector: string) => {
-            if (selector === "script") {
-              return (options.scripts ?? []).map((textContent) => ({ textContent }))
-            }
-            return []
-          },
-        },
-        localStorage: { getItem: () => null },
-        location: { href: "http://127.0.0.1/c/me/bots", hash: "" },
-        fetch: async (_url: string, init?: { body?: string }) => {
-          reports.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>)
-          return { ok: true }
-        },
-      }
-      ctx.window = ctx
-      await vm.runInNewContext(probes.buildProbeScript("probe-build-fallback"), ctx)
-      return reports[0]
-    }
-
-    const bootGuardScript =
-      '(()=>{let B="0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2",S=26,A="alook:business-schema-update-attempt";})()'
-
-    expect(await runBuildProbe({
-      metaContent: "73740f2b-8a4a-4022-ae3e-99d7fca11637",
-      scripts: [bootGuardScript],
-      hydrated: true,
-    })).toMatchObject({
-      buildId: "73740f2b-8a4a-4022-ae3e-99d7fca11637",
-      buildIdSource: "meta",
-      readyState: "complete",
-      hydrated: true,
-    })
-
-    // React 19 clearContainer detaches <meta> tags while preserving <script> tags.
-    expect(await runBuildProbe({
-      metaContent: null,
-      scripts: ['let B="unrelated-script"', bootGuardScript],
-      hydrated: true,
-    })).toMatchObject({
-      buildId: "0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2",
-      buildIdSource: "boot-script",
-      readyState: "complete",
-      hydrated: true,
-    })
-
-    // Case 3 trapped shell meta always wins and unrelated scripts without the boot-guard sentinel stay fail-closed.
-    expect(await runBuildProbe({
-      metaContent: "TRAPPED_STALE_SHELL",
-      scripts: [bootGuardScript],
-    })).toMatchObject({
-      buildId: "TRAPPED_STALE_SHELL",
-      buildIdSource: "meta",
-    })
-    expect(await runBuildProbe({
-      metaContent: null,
-      scripts: ['let B="should-not-match-without-sentinel"'],
-    })).toMatchObject({
-      buildId: null,
-      buildIdSource: null,
-      hydrated: false,
-    })
-  })
-
-  it("waits for both Windows EBWebView file locks and msedgewebview2.exe profile processes before relaunching", async () => {
+  it("hardens Windows EBWebView teardown across profile token validation, orphaned child PIDs, budget clamping, and single fallback", async () => {
     const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
     const smokeDir = "D:\\tmp\\alook-smk-deadbeef"
 
-    // countWindowsWebViewProcesses passes profile token via env, parses integer stdout, and fails safe to null.
-    let capturedEnv: Record<string, string | undefined> | null = null
-    let capturedArgs: string[] = []
-    const count = await serverMod.countWindowsWebViewProcesses(smokeDir, {
-      env: {},
-      runPowerShell: async (args: string[], env: Record<string, string | undefined>) => {
-        capturedArgs = args
-        capturedEnv = env
-        return "2\r\n"
+    for (const bad of ["", "C:", "D:\\", "short", "a:b123456", "bad space dir"]) {
+      expect(serverMod.extractWindowsSmokeProfileToken(bad)).toBeNull()
+    }
+    expect(serverMod.extractWindowsSmokeProfileToken(smokeDir)).toBe("alook-smk-deadbeef")
+
+    // Resolves Windows PowerShell via SystemRoot (or falls back to powershell.exe), filters *:0/malformed tracked IDs, and fails safe on errors.
+    let psExec = ""
+    let psArgs: string[] = []
+    let psEnv: Record<string, string | undefined> | null = null
+    const listed = await serverMod.listWindowsWebViewProcesses(
+      smokeDir,
+      ["42:639000000000000000", "99:0", "100:has space", "101:bad,comma"],
+      {
+        env: { SystemRoot: "C:\\Windows" },
+        runPowerShell: async (exe: string, args: string[], env: Record<string, string | undefined>) => {
+          psExec = exe
+          psArgs = args
+          psEnv = env
+          return "42:639000000000000000\r\n99:0\r\n"
+        },
       },
-    })
-    expect(count).toBe(2)
-    expect(capturedEnv?.ALOOK_SMOKE_PROFILE_TOKEN).toBe("alook-smk-deadbeef")
-    expect(capturedArgs.join(" ")).not.toContain("alook-smk-deadbeef")
-    expect(await serverMod.countWindowsWebViewProcesses(smokeDir, {
-      runPowerShell: async () => "not-a-number",
-    })).toBeNull()
-    expect(await serverMod.countWindowsWebViewProcesses(smokeDir, {
-      runPowerShell: async () => { throw new Error("powershell unavailable") },
+    )
+    expect(listed).toEqual(["42:639000000000000000", "99:0"])
+    expect(psExec).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    expect(psEnv?.ALOOK_SMOKE_PROFILE_TOKEN).toBe("alook-smk-deadbeef")
+    expect(psEnv?.ALOOK_SMOKE_TRACKED_PIDS).toBe("42:639000000000000000")
+    expect(psArgs.join(" ")).not.toContain("alook-smk-deadbeef")
+    expect(psArgs.join(" ")).toContain("-ErrorAction Stop")
+
+    let fallbackExec = ""
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      env: {},
+      runPowerShell: async (exe: string) => {
+        fallbackExec = exe
+        return ""
+      },
+    })).toEqual([])
+    expect(fallbackExec).toBe("powershell.exe")
+    expect(await serverMod.listWindowsWebViewProcesses("C:\\", [])).toBeNull()
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], { runPowerShell: async () => "42:bad space" })).toBeNull()
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      runPowerShell: async () => {
+        throw new Error("powershell unavailable")
+      },
     })).toBeNull()
 
-    // Non-Windows platforms return immediately without polling.
-    const nonWin = await serverMod.waitForWindowsWebViewTeardown(smokeDir, "macos-case", {
-      platform: "darwin",
-      countProcesses: async () => { throw new Error("should not run on darwin") },
-    })
-    expect(nonWin).toEqual({ released: true, elapsedMs: 0, processChecks: 0, remainingProcesses: 0 })
-
-    // On Windows, teardown waits until file locks (incl. ScriptCache/index) AND matching msedgewebview2.exe processes clear.
+    // Dynamically accumulates orphaned child PIDs across root exit, exercises post-settle relock, and clamps timeout.
     let clock = 0
-    let lockChecks = 0
-    const processCounts = [2, 1, 0]
+    let scriptCacheLockedOnce = true
+    let relockedOnce = false
+    const seenTracked: string[][] = []
+    const seenTimeouts: number[] = []
+    const responses = [["100:t0", "101:t0"], ["101:t0"], [], []]
     const logs: string[] = []
-    const observedLockPaths = new Set<string>()
-    const winResult = await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-case", {
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-orphan", {
       platform: "win32",
+      timeoutMs: 2_000,
+      trackedProcesses: ["100:t0"],
       now: () => clock,
       sleep: async (ms: number) => { clock += ms },
       isFileLocked: (filePath: string) => {
-        observedLockPaths.add(filePath.replace(/\\/g, "/"))
-        lockChecks += 1
-        // Hold ScriptCache/index locked for the first pass.
-        return lockChecks <= serverMod.WINDOWS_WEBVIEW_LOCK_RELATIVE_PATHS.length
-          && filePath.replace(/\\/g, "/").endsWith("Service Worker/ScriptCache/index")
+        const normalized = filePath.replace(/\\/g, "/")
+        if (scriptCacheLockedOnce && normalized.endsWith("Service Worker/ScriptCache/index")) {
+          scriptCacheLockedOnce = false
+          return true
+        }
+        if (!relockedOnce && seenTracked.length === 3 && normalized.endsWith("EBWebView/lockfile")) {
+          relockedOnce = true
+          return true
+        }
+        return false
       },
-      countProcesses: async () => processCounts.shift() ?? 0,
+      listProcesses: async (_dir: string, tracked: string[], opts: { timeoutMs: number }) => {
+        seenTracked.push(tracked)
+        seenTimeouts.push(opts.timeoutMs)
+        return responses.shift() ?? []
+      },
       log: (line: string) => logs.push(line),
     })
-    expect(winResult).toMatchObject({ released: true, processChecks: 3, remainingProcesses: 0 })
-    expect(clock).toBe(100 + 250 + 250 + 200)
-    expect([...observedLockPaths].some((p) => p.endsWith("Service Worker/ScriptCache/index"))).toBe(true)
-    expect(logs.some((line) => line.includes("locks & processes released"))).toBe(true)
+    expect(scriptCacheLockedOnce).toBe(false)
+    expect(relockedOnce).toBe(true)
+    expect(seenTracked).toHaveLength(4)
+    expect(seenTracked[1]).toEqual(["100:t0", "101:t0"])
+    expect(seenTimeouts.every((ms) => ms >= 500 && ms <= 2_000)).toBe(true)
+    expect(logs.some((line) => line.includes("locks & processes released") && line.includes("processChecks=4"))).toBe(true)
 
-    // When PowerShell process counting is unavailable (returns null), falls back to consecutive clean lock settle.
-    let fallbackClock = 0
-    const fallbackResult = await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-fallback", {
-      platform: "win32",
-      now: () => fallbackClock,
-      sleep: async (ms: number) => { fallbackClock += ms },
-      isFileLocked: () => false,
-      countProcesses: async () => null,
-      log: () => {},
-    })
-    expect(fallbackResult).toMatchObject({ released: true, processChecks: 2, remainingProcesses: null })
-    expect(fallbackClock).toBe(1200)
-
-    // If a file relocks during post-zero settle or stays busy past deadline, teardown keeps waiting and warns cleanly.
-    let relockClock = 0
-    let relockCalls = 0
-    const relockResult = await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-relock", {
-      platform: "win32",
-      now: () => relockClock,
-      sleep: async (ms: number) => { relockClock += ms },
-      isFileLocked: (filePath: string) => {
-        relockCalls += 1
-        // Unlocked on pass 1 (6 files), relocked on post-settle check (file 7), then unlocked on pass 2 + settle.
-        return relockCalls === 7 && filePath.replace(/\\/g, "/").endsWith("EBWebView/lockfile")
-      },
-      countProcesses: async () => 0,
-      log: () => {},
-    })
-    expect(relockResult).toMatchObject({ released: true, processChecks: 2, remainingProcesses: 0 })
-
-    let busyClock = 0
-    const busyLogs: string[] = []
-    const busyResult = await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-busy", {
-      platform: "win32",
-      timeoutMs: 500,
-      now: () => busyClock,
-      sleep: async (ms: number) => { busyClock += ms },
-      isFileLocked: () => false,
-      countProcesses: async () => 1,
-      log: (line: string) => busyLogs.push(line),
-    })
-    expect(busyResult).toMatchObject({ released: false, remainingProcesses: 1 })
-    expect(busyLogs.some((line) => line.includes("teardown still busy") && line.includes("remainingProcesses=1"))).toBe(true)
-
-    // Tracks swRequests in controller stats and resets cleanly.
-    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs")
+    // PowerShell unavailable exercises real defaultIsFileLocked (existing + missing) and swRequests cleanly in one temp dir.
+    const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs")
     const { tmpdir } = await import("node:os")
-    const tmpOut = mkdtempSync(`${tmpdir()}/alook-sw-stats-`)
+    const tmpSmokeDir = mkdtempSync(`${tmpdir()}/alook-smk-locktest-`)
     try {
-      writeFileSync(`${tmpOut}/sw.js`, "// sw")
+      mkdirSync(`${tmpSmokeDir}/EBWebView`, { recursive: true })
+      writeFileSync(`${tmpSmokeDir}/EBWebView/lockfile`, "")
+      writeFileSync(`${tmpSmokeDir}/sw.js`, "// sw")
+      let fallbackClock = 0
+      let listCalls = 0
+      await serverMod.waitForWindowsWebViewTeardown(tmpSmokeDir, "win-fallback", {
+        platform: "win32",
+        now: () => fallbackClock,
+        sleep: async (ms: number) => { fallbackClock += ms },
+        listProcesses: async () => {
+          listCalls += 1
+          return null
+        },
+        log: () => {},
+      })
+      expect(listCalls).toBe(1)
+
       const swController = serverMod.createReleaseServerController(
-        { PrevRelease: { key: "PrevRelease", outDir: tmpOut, mainBuildId: "build-prev-1234", schemaVersion: 26 } },
+        {
+          PrevRelease: {
+            key: "PrevRelease",
+            outDir: tmpSmokeDir,
+            mainBuildId: "build-prev-1234",
+            schemaVersion: 26,
+          },
+        },
         { push: () => {} },
       )
+      expect(swController.state.stats.swRequests).toBe(0)
+      let swBody = ""
       const originalLog = console.log
       console.log = () => {}
       try {
         await swController.handleRequest(
           { method: "GET", url: "/sw.js" },
-          { writeHead: () => {}, end: () => {} },
+          { writeHead: () => {}, end: (body: string | Buffer) => { swBody = String(body) } },
         )
       } finally {
         console.log = originalLog
       }
+      expect(swBody).toBe("// sw")
       expect(swController.state.stats.swRequests).toBe(1)
       swController.resetCounters()
       expect(swController.state.stats.swRequests).toBe(0)
     } finally {
-      rmSync(tmpOut, { recursive: true, force: true })
+      rmSync(tmpSmokeDir, { recursive: true, force: true })
     }
+
+    // After processCheckDisabled=true, subsequent unlocked iterations skip listProcesses and timeout reports lastLockedPath.
+    let relockTimeoutClock = 0
+    const relockTimeoutLogs: string[] = []
+    let fallbackRelockListCalls = 0
+    let lockfilePass = 0
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-fallback-relock", {
+      platform: "win32",
+      timeoutMs: 1_400,
+      now: () => relockTimeoutClock,
+      sleep: async (ms: number) => { relockTimeoutClock += ms },
+      isFileLocked: (filePath: string) => {
+        if (!filePath.replace(/\\/g, "/").endsWith("EBWebView/lockfile")) return false
+        lockfilePass += 1
+        // Pass 1 (iter 1 top): unlocked -> listProcesses returns null. Pass 2 (iter 1 settle): locked.
+        // Pass 3 (iter 2 top): unlocked -> must NOT re-call listProcesses. Pass 4+: stays locked until deadline.
+        return lockfilePass === 2 || lockfilePass >= 4
+      },
+      listProcesses: async () => {
+        fallbackRelockListCalls += 1
+        return null
+      },
+      log: (line: string) => relockTimeoutLogs.push(line),
+    })
+    expect(fallbackRelockListCalls).toBe(1)
+    expect(lockfilePass).toBeGreaterThanOrEqual(4)
+    expect(
+      relockTimeoutLogs.some((line) => line.includes("teardown still busy") && line.includes("lockfile") && line.includes("processChecks=1")),
+    ).toBe(true)
+
+    // Non-Windows is a no-op; deadline expiry logs warning and clamps PowerShell timeout floor to 500ms.
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "darwin-noop", {
+      platform: "darwin",
+      listProcesses: async () => { throw new Error("unexpected call on darwin") },
+    })
+    let busyClock = 0
+    const busyLogs: string[] = []
+    const busyTimeouts: number[] = []
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-busy", {
+      platform: "win32",
+      timeoutMs: 400,
+      now: () => busyClock,
+      sleep: async (ms: number) => { busyClock += ms },
+      isFileLocked: () => false,
+      listProcesses: async (_dir: string, _tracked: string[], opts: { timeoutMs: number }) => {
+        busyTimeouts.push(opts.timeoutMs)
+        return ["77:t0"]
+      },
+      log: (line: string) => busyLogs.push(line),
+    })
+    expect(busyTimeouts).toEqual([500, 500])
+    expect(busyLogs.some((line) => line.includes("teardown still busy") && line.includes("remainingProcesses=1"))).toBe(true)
   })
 })
 
