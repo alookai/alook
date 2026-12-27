@@ -579,8 +579,14 @@ describe("Account session rollover & account ownership", () => {
         const s = fakeSession({ closeOnStop: true });
         const origStart = s.start.bind(s);
         const origSend = s.send.bind(s);
-        s.start = (input) => { starts.push({ account: pinned, text: input.text }); return origStart(input); };
-        s.send = (input) => { sends.push({ account: pinned, text: input.text }); return origSend(input); };
+        s.start = (input) => {
+          starts.push({ account: pinned, text: input.text });
+          return origStart(input);
+        };
+        s.send = (input) => {
+          sends.push({ account: pinned, text: input.text });
+          return origSend(input);
+        };
         sessions.push({ account: pinned, sess: s });
         return s as never;
       },
@@ -626,7 +632,10 @@ describe("Account session rollover & account ownership", () => {
           if (s2Count === 1) await startGate;
           return origStart(input);
         };
-        s.send = (input) => { s2Sends.push({ account: pinned, text: input.text }); return origSend(input); };
+        s.send = (input) => {
+          s2Sends.push({ account: pinned, text: input.text });
+          return origSend(input);
+        };
         s2Sessions.push({ account: pinned, sess: s });
         return s as never;
       },
@@ -766,7 +775,10 @@ describe("Account session rollover & account ownership", () => {
         const pinned = ctx.pinnedAccountEnv?.accountId ?? null;
         const s = fakeSession({ closeOnStop: true });
         const origStart = s.start.bind(s);
-        s.start = (input) => { prepStarts.push({ account: pinned, text: input.text }); return origStart(input); };
+        s.start = (input) => {
+          prepStarts.push({ account: pinned, text: input.text });
+          return origStart(input);
+        };
         return s as never;
       },
     });
