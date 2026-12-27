@@ -274,18 +274,24 @@ describe("native OAuth mobile activation", () => {
       "gen/apple/Sources/alook-desktop/AlookNativeOauth.mm",
     )
     expect(iosOauthSource).toContain("ASWebAuthenticationSession")
-    expect(iosOauthSource).toContain("callbackWithHTTPSHost:@\"auth.alook.ai\"")
+    expect(iosOauthSource).toContain("callbackWithCustomScheme:@\"ai.alook\"")
+    expect(iosOauthSource).not.toContain("callbackWithHTTPSHost")
     expect(iosOauthSource).toContain("scene:willConnectToSession:options:")
     expect(iosOauthSource).toContain("alook_native_oauth_intake_url")
     expect(iosOauthSource).toContain("alook_native_oauth_session_cancelled")
     expect(iosOauthSource).toContain("ASWebAuthenticationSessionErrorCodePresentationContextNotProvided")
     expect(iosOauthSource).toContain("ASWebAuthenticationSessionErrorCodePresentationContextInvalid")
     expect(iosOauthSource).not.toContain("localizedDescription")
+    expect(oauthRuntime).toContain("ios_bridge::cancel_session(None)")
+    expect(oauthRuntime).toContain("ios_bridge::cancel_session(Some(&attempt_id))")
   })
 
-  it("keeps generated Android verified and fallback intents separate on singleTask", () => {
+  it("keeps generated Android verified and fallback intents separate on singleTask and launches Custom Tabs in-task", () => {
     expect(android.identifier).toBe("ai.alook.android")
     expect(androidManifest).toContain('android:launchMode="singleTask"')
+    expect(androidManifest).toContain(
+      '<action android:name="android.support.customtabs.action.CustomTabsService" />',
+    )
     const verified = intentFilters.find(filter => filter.attributes.includes("autoVerify"))
     expect(verified?.body).toContain('<data android:scheme="https" />')
     expect(verified?.body).toContain('<data android:host="auth.alook.ai" />')
@@ -294,6 +300,22 @@ describe("native OAuth mobile activation", () => {
     expect(fallback?.attributes).not.toContain("autoVerify")
     expect(fallback?.body).toContain('<data android:host="auth" />')
     expect(fallback?.body).toContain('<data android:path="/native/return" />')
+
+    const androidGradle = readTauri("gen/android/app/build.gradle.kts")
+    const mainActivity = readTauri(
+      "gen/android/app/src/main/java/ai/alook/android/MainActivity.kt",
+    )
+    const oauthLauncher = readTauri(
+      "gen/android/app/src/main/java/ai/alook/android/NativeOauthLauncher.kt",
+    )
+    expect(androidGradle).toContain('implementation("androidx.browser:browser:1.8.0")')
+    expect(mainActivity).toContain("fun alookOpenNativeOauth(url: String): Boolean")
+    expect(mainActivity).toContain("NativeOauthLauncher.open(this, url, isDebugBuild())")
+    expect(oauthLauncher).toContain("CustomTabsClient.getPackageName")
+    expect(oauthLauncher).toContain("CustomTabsIntent.Builder()")
+    expect(oauthLauncher).toContain("Intent.ACTION_VIEW")
+    expect(oauthLauncher).not.toContain("FLAG_ACTIVITY_NEW_TASK")
+    expect(oauthRuntime).toContain("alookOpenNativeOauth")
   })
 
   it("ties native identities and the release signer to hosted association JSON", () => {
