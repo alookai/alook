@@ -2,25 +2,91 @@ import type {
   BackendAdapter, EncodeMessageOptions, AdapterLaunchContext, AdapterEvent, LaneInterruptInput, RuntimeLane,
   RuntimeLaneOpenOptions, SpawnedProcess, SpawnedProcessHandle, ProbeResult,
 } from "../../internal/adapter.js";
+import type { RuntimeReasoningCatalog } from "../../contract.js";
 import { randomUUID } from "node:crypto";
 import { createProcessLane } from "../../controller/process-host.js";
 import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { buildClaudeProviderIsolationEnv } from "./provider-isolation.js";
 import { buildClaudeArgs } from "./launch.js";
 import { ClaudeEventNormalizer } from "./normalizer.js";
-import { probeClaudeAsync, probeCommandVersionAsync, resolveSpawnSpec, resolveClaudeCommand } from "../../internal/probe.js";
+import {
+  probeCommandOutputAsync,
+  probeCommandVersionAsync,
+  resolveClaudeCommand,
+  resolveSpawnSpec,
+  SAFE_EFFORT_ARG_RE,
+} from "../../internal/probe.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { ClaudeTurnProtocol } from "./turn-protocol.js";
 import { discoverClaudeRecentContext } from "./recent-context.js";
 
-const CLAUDE_MODEL_CATALOG = {
-  updateMode: "unsupported" as const,
-  models: ["opus", "sonnet", "haiku"].map((id) => ({
-    id,
-    supportedReasoningEfforts: [],
-  })),
-};
+const CLAUDE_SUGGESTED_MODELS = ["opus", "sonnet", "haiku"] as const;
+const CLAUDE_EFFORT_OPTIONS_MAX = 16;
+const EFFORT_OPTION_START_RE = /^\s*(?:-[A-Za-z],\s*)?--effort(?:\s|=|$)/;
+const NEXT_OPTION_RE = /^\s+-/;
+
+export function parseClaudeEffortOptions(
+  helpOutput: string,
+): readonly { readonly value: string }[] {
+  const lines = helpOutput.split(/\r?\n/);
+  const blockLines: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!EFFORT_OPTION_START_RE.test(lines[i]!)) continue;
+    blockLines.push(lines[i]!);
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j]!;
+      if (!next.trim() || NEXT_OPTION_RE.test(next) || /^\S/.test(next)) break;
+      blockLines.push(next);
+    }
+    break;
+  }
+  if (blockLines.length === 0) return [];
+  const block = blockLines.join(" ");
+  const parenRe = /\(([^()]+)\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = parenRe.exec(block)) !== null) {
+    const rawParts = match[1]!.split(",");
+    if (rawParts.length < 2) continue;
+    const seen = new Set<string>();
+    const parsed: { value: string }[] = [];
+    let valid = true;
+    for (const part of rawParts) {
+      const token = part.trim().toLowerCase();
+      if (!token || !SAFE_EFFORT_ARG_RE.test(token)) {
+        valid = false;
+        break;
+      }
+      if (!seen.has(token)) {
+        seen.add(token);
+        parsed.push({ value: token });
+        if (parsed.length >= CLAUDE_EFFORT_OPTIONS_MAX) break;
+      }
+    }
+    if (valid && parsed.length >= 2) return parsed;
+  }
+  return [];
+}
+
+function buildClaudeModelCatalog(
+  supportedReasoningEfforts: readonly { readonly value: string }[],
+): RuntimeReasoningCatalog {
+  return {
+    updateMode: supportedReasoningEfforts.length > 0 ? "context_preserving_restart" : "unsupported",
+    models: CLAUDE_SUGGESTED_MODELS.map((id) => ({
+      id,
+      supportedReasoningEfforts: supportedReasoningEfforts.map((option) => ({ ...option })),
+    })),
+  };
+}
+
+async function probeClaudeEffortOptions(
+  command: string,
+): Promise<readonly { readonly value: string }[]> {
+  const helpResult = await probeCommandOutputAsync(command, ["--help"]);
+  if (!helpResult.ok) return [];
+  return parseClaudeEffortOptions(helpResult.output);
+}
 
 export class ClaudeDriver implements BackendAdapter {
   private requestedSessionId?: string;
@@ -51,18 +117,14 @@ export class ClaudeDriver implements BackendAdapter {
   }
 
   async probe(command?: string, includeModels = true): Promise<ProbeResult> {
-    const explicit = command?.trim();
-    const base: ProbeResult = explicit
-      ? await (async () => {
-          const result = await probeCommandVersionAsync(explicit);
-          return result.ok
-            ? { status: "healthy", version: result.version }
-            : { status: "unhealthy", lastError: result.error };
-        })()
-      : await probeClaudeAsync();
-    return base.status === "healthy" && includeModels
-      ? { ...base, reasoning: CLAUDE_MODEL_CATALOG }
-      : base;
+    const resolvedCommand = command?.trim() || resolveClaudeCommand();
+    if (!resolvedCommand) return { status: "unhealthy", lastError: "not_on_path" };
+    const versionResult = await probeCommandVersionAsync(resolvedCommand);
+    if (!versionResult.ok) return { status: "unhealthy", lastError: versionResult.error };
+    const base: ProbeResult = { status: "healthy", version: versionResult.version };
+    if (!includeModels) return base;
+    const efforts = await probeClaudeEffortOptions(resolvedCommand);
+    return { ...base, reasoning: buildClaudeModelCatalog(efforts) };
   }
 
   async openLane(ctx: AdapterLaunchContext, options?: RuntimeLaneOpenOptions): Promise<RuntimeLane> {

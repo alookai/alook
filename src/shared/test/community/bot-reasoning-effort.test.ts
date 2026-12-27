@@ -59,4 +59,91 @@ describe("resolveReasoningEffort", () => {
       supported: false,
     });
   });
+
+  it("falls back to shared efforts on adapter_suggestions catalogs for Default and explicit model IDs", () => {
+    const efforts = [
+      { value: "low" },
+      { value: "medium" },
+      { value: "high" },
+      { value: "xhigh" },
+      { value: "max" },
+    ];
+    const claudeRuntime = {
+      reasoning: {
+        catalogOrigin: "adapter_suggestions" as const,
+        updateMode: "context_preserving_restart" as const,
+        models: [
+          { id: "opus", supportedReasoningEfforts: efforts },
+          { id: "sonnet", supportedReasoningEfforts: efforts },
+          { id: "haiku", supportedReasoningEfforts: efforts },
+        ],
+      },
+    };
+
+    expect(resolveReasoningEffort(claudeRuntime, null, "xhigh")).toEqual({
+      modelId: null,
+      options: efforts,
+      defaultReasoningEffort: null,
+      canonicalEffort: "xhigh",
+      supported: true,
+    });
+    expect(resolveReasoningEffort(claudeRuntime, "claude-opus-5-6", "max")).toEqual({
+      modelId: "claude-opus-5-6",
+      options: efforts,
+      defaultReasoningEffort: null,
+      canonicalEffort: "max",
+      supported: true,
+    });
+    expect(resolveReasoningEffort(claudeRuntime, "claude-opus-5-6", "minimal")).toMatchObject({
+      options: efforts,
+      canonicalEffort: null,
+      supported: false,
+    });
+  });
+
+  it("keeps native_report catalogs and non-uniform or empty adapter_suggestions fail-closed", () => {
+    const nativeNoDefault = {
+      reasoning: {
+        catalogOrigin: "native_report" as const,
+        updateMode: "live_next_turn" as const,
+        models: [{ id: "gpt-5", supportedReasoningEfforts: [{ value: "high" }] }],
+      },
+    };
+    expect(resolveReasoningEffort(nativeNoDefault, null, "high")).toMatchObject({
+      options: [],
+      canonicalEffort: null,
+      supported: false,
+    });
+    expect(resolveReasoningEffort(nativeNoDefault, "custom-model", "high")).toMatchObject({
+      options: [],
+      canonicalEffort: null,
+      supported: false,
+    });
+
+    const nonUniformSuggestions = {
+      reasoning: {
+        catalogOrigin: "adapter_suggestions" as const,
+        updateMode: "context_preserving_restart" as const,
+        models: [
+          { id: "opus", supportedReasoningEfforts: [{ value: "high" }] },
+          { id: "haiku", supportedReasoningEfforts: [] },
+        ],
+      },
+    };
+    expect(resolveReasoningEffort(nonUniformSuggestions, null, "high")).toMatchObject({
+      options: [],
+      canonicalEffort: null,
+      supported: false,
+    });
+    expect(resolveReasoningEffort(nonUniformSuggestions, "opus", "high")).toMatchObject({
+      options: [{ value: "high" }],
+      canonicalEffort: "high",
+      supported: true,
+    });
+    expect(resolveReasoningEffort(nonUniformSuggestions, "haiku", "high")).toMatchObject({
+      options: [],
+      canonicalEffort: null,
+      supported: false,
+    });
+  });
 });

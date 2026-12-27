@@ -179,4 +179,42 @@ describe("ReasoningEffortField", () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it("enables Claude effort choices and resets incompatible values on Default and explicit custom models", () => {
+    const efforts = [
+      { value: "low" },
+      { value: "medium" },
+      { value: "high" },
+      { value: "xhigh" },
+      { value: "max" },
+    ]
+    const claudeRuntime = {
+      reasoning: {
+        catalogOrigin: "adapter_suggestions" as const,
+        updateMode: "context_preserving_restart" as const,
+        models: [
+          { id: "opus", supportedReasoningEfforts: efforts },
+          { id: "sonnet", supportedReasoningEfforts: efforts },
+          { id: "haiku", supportedReasoningEfforts: efforts },
+        ],
+      },
+    }
+
+    const defaultView = renderField({ runtime: claudeRuntime, model: null, value: "xhigh" })
+    const defaultSelect = defaultView.renderer.container.querySelector("select")!
+    expect(defaultSelect).toBeEnabled()
+    expect([...defaultView.renderer.container.querySelectorAll("option")].map((node) => node.value))
+      .toEqual(["__default__", "low", "medium", "high", "xhigh", "max"])
+    expect(defaultView.onChange).not.toHaveBeenCalled()
+
+    const resetDefault = renderField({ runtime: claudeRuntime, model: null, value: "minimal" })
+    expect(resetDefault.onChange).toHaveBeenCalledWith(null)
+
+    const resetCustom = renderField({
+      runtime: claudeRuntime,
+      model: "claude-opus-5-6",
+      value: "minimal",
+    })
+    expect(resetCustom.onChange).toHaveBeenCalledWith(null)
+  })
+
 })

@@ -741,14 +741,6 @@ export function resolveClaudeCommand(deps: ProbeDeps = {}): string | null {
   return resolveCliBinary("claude", deps, process.platform);
 }
 
-export async function probeClaudeAsync(deps: ProbeDeps = {}): Promise<ProbeResult> {
-  const command = resolveClaudeCommand(deps);
-  if (!command) return { status: "unhealthy", lastError: "not_on_path" };
-  const r = await probeCommandVersionAsync(command, [], deps);
-  if (!r.ok) return { status: "unhealthy", lastError: r.error };
-  return { status: "healthy", version: r.version };
-}
-
 const AGENT_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN|PROXY_CONFIG)|NPM_CONFIG_PACKAGE)$/i;
 const OMITTED_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN.*|PROXY_CONFIG)|NPM_CONFIG_PACKAGE)$/i;
 const PROBE_BLOCKED_ENV_RE = /^(?:ALOOK_.*|NPM_CONFIG_PACKAGE|NODE_OPTIONS|LD_PRELOAD|DYLD_INSERT_LIBRARIES)$/i;
