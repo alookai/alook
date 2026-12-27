@@ -659,4 +659,57 @@ describe("createAlookStream", () => {
     expect(ctrl5.isAuthenticated()).toBe(true)
     ctrl5.close()
   })
+
+  it("tightens default heartbeat to 15s and retires zombie sockets within 5s pongTimeoutMs even after recent traffic", async () => {
+    expect(ALOOK_STREAM_DEFAULTS.heartbeatIntervalMs).toBe(15_000)
+    expect(ALOOK_STREAM_DEFAULTS.pongTimeoutMs).toBe(5_000)
+    expect(ALOOK_STREAM_DEFAULTS.livenessTimeoutMs).toBe(20_000)
+    expect(ALOOK_STREAM_DEFAULTS.roomRenewIntervalMs).toBe(10 * 60 * 1_000)
+
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+    const onDisconnect = vi.fn()
+    const onReconnect = vi.fn()
+    const stream = createAlookStream({
+      baseUrl: "https://alook.test",
+      token: "aac_1",
+      fetch: fetchMock,
+      WebSocket: FakeSocket,
+      onDisconnect,
+      onReconnect,
+    })
+
+    stream.start()
+    await flush()
+    const ws1 = FakeSocket.instances[0]!
+    ws1.emitAuthOk()
+
+    // Normal inbound frame right before heartbeat refreshes lastMessageAt,
+    // but an unanswered ping at 15s must still retire the dead socket at 20s (5s pongTimeoutMs).
+    await vi.advanceTimersByTimeAsync(14_000)
+    ws1.emitMessage({ type: "custom.ev" })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(ws1.sent.at(-1)).toBe("ping")
+    expect(ws1.closeCalls).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(ws1.closeCalls).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ws1.closeCalls).toHaveLength(1)
+    expect(onDisconnect).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    await flush()
+    const ws2 = FakeSocket.instances[1]!
+    ws2.emitAuthOk()
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+
+    // Receiving raw pong cancels the pong timeout and keeps the socket open.
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(ws2.sent.at(-1)).toBe("ping")
+    await vi.advanceTimersByTimeAsync(2_000)
+    ws2.emitMessage("pong")
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(ws2.closeCalls).toHaveLength(0)
+    stream.close()
+  })
 })

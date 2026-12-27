@@ -83,6 +83,23 @@ export function isPageHidden(): boolean {
   return typeof document !== "undefined" && document.visibilityState === "hidden"
 }
 
+export type BrowserNetworkInformation = {
+  type?: string
+  effectiveType?: string
+  addEventListener?: (type: "change", listener: EventListener) => void
+  removeEventListener?: (type: "change", listener: EventListener) => void
+}
+
+export function getBrowserNetworkConnection(): BrowserNetworkInformation | null {
+  if (typeof navigator === "undefined") return null
+  const nav = navigator as Navigator & { connection?: BrowserNetworkInformation }
+  const conn = nav.connection
+  if (!conn || typeof conn.addEventListener !== "function" || typeof conn.removeEventListener !== "function") {
+    return null
+  }
+  return conn
+}
+
 export function isBrowserOffline(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false
 }
@@ -102,7 +119,14 @@ export function reconcileOnlineManager(): void {
 }
 
 export function runLifecycleCallback(
-  name: "authenticated" | "initial-authenticated" | "connection-state" | "disconnect" | "foreground" | "reconnect",
+  name:
+    | "authenticated"
+    | "initial-authenticated"
+    | "connection-state"
+    | "disconnect"
+    | "foreground"
+    | "network-change"
+    | "reconnect",
   callback: (() => void | Promise<void>) | undefined,
 ): void {
   if (!callback) return

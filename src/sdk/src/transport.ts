@@ -9,8 +9,10 @@ import { communityReadTarget, type CommunityReadTarget } from "./read-target"
 export const SESSION_ACCOUNT_HEADER = "X-Alook-Account-Id"
 export const SESSION_ACCOUNT_MISMATCH_HEADER = "X-Alook-Account-Mismatch"
 export const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 
 const RETRY_DELAYS_MS = [150, 400, 900] as const
+const MAX_TIMEOUT_RETRIES = 1
 const CANONICAL_HEADERS: Record<string, string> = {
   "content-type": "Content-Type",
   authorization: "Authorization",
@@ -27,6 +29,7 @@ export type AlookRequestOptions = RequestInit & {
   authenticationAccount?: string
   idempotencyKey?: string
   query?: AlookQueryParams
+  timeoutMs?: number | null
 }
 
 export type AlookAuthAdapter = {
@@ -152,6 +155,82 @@ export type AlookTransport = ReturnType<typeof bindTransportMethods>
 const abortErr = (msg = "Cancelled request") => new DOMException(msg, "AbortError")
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null
 
+class AttemptTimeoutError extends Error {
+  constructor() {
+    super("Request timed out")
+    this.name = "AttemptTimeoutError"
+  }
+}
+
+type AttemptTimeout = {
+  signal: AbortSignal | undefined
+  isTimedOut: () => boolean
+  race: <T>(promise: Promise<T>) => Promise<T>
+  cleanup: () => void
+}
+
+function resolveRequestTimeoutMs(body: unknown, timeoutMs?: number | null): number | null {
+  if (timeoutMs === null || timeoutMs === 0) return null
+  if (typeof timeoutMs === "number") {
+    return Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : null
+  }
+  return isNonJsonBody(body) ? null : DEFAULT_REQUEST_TIMEOUT_MS
+}
+
+function createAttemptTimeout(
+  callerSignal: AbortSignal | null | undefined,
+  timeoutMs: number | null,
+): AttemptTimeout {
+  if (timeoutMs === null) {
+    return {
+      signal: callerSignal ?? undefined,
+      isTimedOut: () => false,
+      race: <T>(promise: Promise<T>) => promise,
+      cleanup: () => {},
+    }
+  }
+
+  const controller = new AbortController()
+  let timedOut = false
+  let rejectTimeout: ((err: AttemptTimeoutError) => void) | null = null
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    rejectTimeout = reject
+  })
+  void timeoutPromise.catch(() => {})
+
+  const onCallerAbort = () => {
+    clearTimeout(timer)
+    controller.abort(callerSignal?.reason)
+  }
+
+  if (callerSignal?.aborted) {
+    controller.abort(callerSignal.reason)
+  } else {
+    callerSignal?.addEventListener("abort", onCallerAbort, { once: true })
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+    rejectTimeout?.(new AttemptTimeoutError())
+  }, timeoutMs)
+
+  const cleanup = () => {
+    clearTimeout(timer)
+    callerSignal?.removeEventListener("abort", onCallerAbort)
+  }
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut && !callerSignal?.aborted,
+    race: <T>(promise: Promise<T>): Promise<T> => {
+      void promise.catch(() => {})
+      return Promise.race([promise, timeoutPromise])
+    },
+    cleanup,
+  }
+}
+
 const isLagging = (res: Response): boolean => {
   const raw = res.headers.get(COMMUNITY_CONTRACT_HEADER)
   const v = raw && /^[1-9]\d*$/.test(raw) ? Number(raw) : 0
@@ -173,9 +252,10 @@ const sleepAbortable = (ms: number, signal?: AbortSignal | null): Promise<void> 
       signal?.addEventListener("abort", onAbort, { once: true })
     })
 
-async function readText(res: Response, qualify: () => void): Promise<string> {
+async function readText(res: Response, qualify: () => void, attempt?: AttemptTimeout): Promise<string> {
   qualify()
-  const text = await res.text().catch((err) => {
+  const readPromise = res.text()
+  const text = await (attempt ? attempt.race(readPromise) : readPromise).catch((err) => {
     qualify()
     throw err
   })
@@ -244,7 +324,15 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
   }
 
   const prepare = (rawPath: string, options?: AlookRequestOptions, defaultJsonContentType = true) => {
-    const { assertActive: _a, onUnauthorized, authenticationAccount, idempotencyKey, query, ...req } = options ?? {}
+    const {
+      assertActive: _a,
+      onUnauthorized,
+      authenticationAccount,
+      idempotencyKey,
+      query,
+      timeoutMs,
+      ...req
+    } = options ?? {}
     const path = withQuery(rawPath, query)
     const isCommunityPath = path.startsWith("/api/community/")
     const method = (req.method ?? "GET").toUpperCase()
@@ -259,8 +347,17 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     if (auth) auth.apply(headers, init, { path, isCommunityPath, accountId: authenticationAccount })
     else if (isCommunityPath && authenticationAccount) headers.set(SESSION_ACCOUNT_HEADER, authenticationAccount)
     const isSafeRead = isCommunityPath && (method === "GET" || method === "HEAD")
+    const effectiveTimeoutMs = resolveRequestTimeoutMs(req.body, timeoutMs)
     return {
-      path, url: baseUrl + path, isCommunityPath, isSafeRead, headers, init, onUnauthorized, authenticationAccount,
+      path,
+      url: baseUrl + path,
+      isCommunityPath,
+      isSafeRead,
+      headers,
+      init,
+      onUnauthorized,
+      authenticationAccount,
+      effectiveTimeoutMs,
     }
   }
 
@@ -274,78 +371,131 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     return doFetch()(p.url, { ...p.init, headers })
   }
 
-  const fetchResponse = async (rawPath: string, options?: AlookRequestOptions): Promise<Response> => {
+  const fetchResponseAndBody = async (
+    rawPath: string,
+    options?: AlookRequestOptions,
+  ): Promise<{ res: Response; text?: string }> => {
     const p = prepare(rawPath, options)
     const endpoint = sanitizeClientErrorEndpoint(p.path) || undefined
     const qualify = makeQualify(options)
     qualify()
 
-    let res!: Response
-    let ct = ""
-    for (let attempt = 0; ; attempt += 1) {
+    let laggingAttempt = 0
+    let timeoutAttempt = 0
+    for (;;) {
+      const attempt = createAttemptTimeout(p.init.signal, p.effectiveTimeoutMs)
+      const attemptInit = attempt.signal === p.init.signal ? p.init : { ...p.init, signal: attempt.signal }
+      let shouldRetryAfterTimeout = false
+      let shouldRetryLagging = false
+      let retryDelayMs = 0
+      const handleTimeout = (allowRetry: boolean) => {
+        if (allowRetry && p.isSafeRead && timeoutAttempt < MAX_TIMEOUT_RETRIES) {
+          timeoutAttempt += 1
+          retryDelayMs = RETRY_DELAYS_MS[0] + Math.floor(Math.random() * 51)
+          shouldRetryAfterTimeout = true
+          return
+        }
+        throw new AlookApiError("Request timed out — check your network", 0, undefined, endpoint)
+      }
       try {
-        qualify()
-        res = await doFetch()(p.url, p.init)
-      } catch (err) {
-        qualify()
-        if (err instanceof TypeError) {
-          throw new AlookApiError("Unable to connect — check your network", 0, undefined, endpoint)
+        let res: Response | undefined
+        try {
+          qualify()
+          const fetchPromise = doFetch()(p.url, attemptInit)
+          void fetchPromise.then((lateRes) => {
+            if (attempt.isTimedOut()) void lateRes.body?.cancel?.().catch(() => {})
+          }, () => {})
+          res = await attempt.race(fetchPromise)
+        } catch (err) {
+          qualify()
+          if (err instanceof AttemptTimeoutError || attempt.isTimedOut()) {
+            handleTimeout(true)
+          } else if (err instanceof TypeError) {
+            throw new AlookApiError("Unable to connect — check your network", 0, undefined, endpoint)
+          } else {
+            throw err
+          }
         }
-        throw err
-      }
-      qualify()
+        if (res !== undefined) {
+          qualify()
 
-      if (res.status === 409 && res.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
-        throw abortErr("Request account no longer matches session")
-      }
-      if (res.status === 401) {
-        if (hooks?.onUnauthorized) {
-          await hooks.onUnauthorized({
-            path: p.path,
-            endpoint,
-            authenticationAccount: p.authenticationAccount,
-            requestOnUnauthorized: p.onUnauthorized,
-          })
-        } else if (p.onUnauthorized && !(await p.onUnauthorized())) {
-          throw abortErr("Retired authentication transition")
+          if (res.status === 409 && res.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
+            throw abortErr("Request account no longer matches session")
+          }
+          if (res.status === 401) {
+            if (hooks?.onUnauthorized) {
+              await hooks.onUnauthorized({
+                path: p.path,
+                endpoint,
+                authenticationAccount: p.authenticationAccount,
+                requestOnUnauthorized: p.onUnauthorized,
+              })
+            } else if (p.onUnauthorized && !(await p.onUnauthorized())) {
+              throw abortErr("Retired authentication transition")
+            }
+            throw new AlookUnauthorizedError(endpoint)
+          }
+
+          const ct = res.headers.get("Content-Type") ?? ""
+          const canRetry = res.status !== 429 && p.isSafeRead && (ct.includes("json") || res.status === 204)
+          if (canRetry && isLagging(res) && laggingAttempt < RETRY_DELAYS_MS.length) {
+            void res.body?.cancel?.().catch(() => {})
+            retryDelayMs = RETRY_DELAYS_MS[laggingAttempt]! + Math.floor(Math.random() * 51)
+            laggingAttempt += 1
+            shouldRetryLagging = true
+          } else {
+            if (p.isCommunityPath && res.status !== 429 && (ct.includes("json") || res.status === 204)) {
+              assertCommunityContractHeader(res, p.path, hooks)
+            }
+            if (res.ok) {
+              if (res.status === 204) return { res }
+              try {
+                const text = await readText(res, qualify, attempt)
+                return { res, text }
+              } catch (err) {
+                qualify()
+                if (err instanceof AttemptTimeoutError || attempt.isTimedOut()) {
+                  void res.body?.cancel?.().catch(() => {})
+                  handleTimeout(true)
+                } else {
+                  throw err
+                }
+              }
+            } else {
+              const text = await readText(res, qualify, attempt).catch((err) => {
+                qualify()
+                if (err instanceof AttemptTimeoutError || attempt.isTimedOut()) {
+                  void res.body?.cancel?.().catch(() => {})
+                  handleTimeout(false)
+                }
+                if (isAbortError(err)) throw err
+                return undefined
+              })
+              const parsed = text !== undefined
+                ? parseErrorPayload(text, p.isCommunityPath && ct.includes("json"), res.status, endpoint, hooks)
+                : {}
+              qualify()
+
+              const makeErr = (msg: string) => parsed.communityError
+                ? new AlookCommunityError(parsed.communityError, res.status, msg, endpoint)
+                : new AlookApiError(msg, res.status, parsed.details, endpoint)
+              if (res.status === 429) throw makeErr("Please wait a moment before trying again")
+              const readable = getReadableErrorMessage(parsed.serverError, parsed.details)
+              const fallback = res.status >= 500 ? "Something went wrong — please try again" : "Something went wrong"
+              throw makeErr(readable || fallback)
+            }
+          }
         }
-        throw new AlookUnauthorizedError(endpoint)
+      } finally {
+        attempt.cleanup()
       }
 
-      ct = res.headers.get("Content-Type") ?? ""
-      const canRetry = res.status !== 429 && p.isSafeRead && (ct.includes("json") || res.status === 204)
-      if (canRetry && isLagging(res) && attempt < RETRY_DELAYS_MS.length) {
-        void res.body?.cancel?.().catch(() => {})
+      if (shouldRetryLagging || shouldRetryAfterTimeout) {
         qualify()
-        await sleepAbortable(RETRY_DELAYS_MS[attempt]! + Math.floor(Math.random() * 51), p.init.signal)
+        await sleepAbortable(retryDelayMs, p.init.signal)
         qualify()
-        continue
       }
-      break
     }
-
-    if (p.isCommunityPath && res.status !== 429 && (ct.includes("json") || res.status === 204)) {
-      assertCommunityContractHeader(res, p.path, hooks)
-    }
-    if (res.ok) return res
-
-    const text = await readText(res, qualify).catch((err) => {
-      qualify()
-      if (isAbortError(err)) throw err
-      return undefined
-    })
-    const parsed = text !== undefined
-      ? parseErrorPayload(text, p.isCommunityPath && ct.includes("json"), res.status, endpoint, hooks)
-      : {}
-    qualify()
-
-    const makeErr = (msg: string) => parsed.communityError
-      ? new AlookCommunityError(parsed.communityError, res.status, msg, endpoint)
-      : new AlookApiError(msg, res.status, parsed.details, endpoint)
-    if (res.status === 429) throw makeErr("Please wait a moment before trying again")
-    const readable = getReadableErrorMessage(parsed.serverError, parsed.details)
-    const fallback = res.status >= 500 ? "Something went wrong — please try again" : "Something went wrong"
-    throw makeErr(readable || fallback)
   }
 
   const request = async <T>(path: string, options?: AlookRequestOptions): Promise<T> => {
@@ -360,13 +510,12 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
       if (resolved) reqOpts = resolved
     }
 
-    const res = await fetchResponse(path, reqOpts)
-    if (res.status === 204) {
+    const { res, text } = await fetchResponseAndBody(path, reqOpts)
+    if (res.status === 204 || text === undefined) {
       qualify()
       return undefined as T
     }
 
-    const text = await readText(res, qualify)
     try {
       const body: unknown = JSON.parse(text)
       qualify()

@@ -28,6 +28,7 @@ export type CommunityWsReconcilePolicy =
 
 export type CommunityWsLifecycleRecoveryTrigger =
   | "focus"
+  | "network_changed"
   | "online"
   | "pageshow"
   | "resume"

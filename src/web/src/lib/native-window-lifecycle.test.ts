@@ -205,4 +205,55 @@ describe("native window lifecycle", () => {
     expect(handlers.suspended).not.toHaveBeenCalled()
     expect(handlers.resumed).not.toHaveBeenCalled()
   })
+
+  it("delivers stateless network_changed impulses without mutating suspended state or pending transitions", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    let resolveListen!: (value: { registrationId: number; suspended: boolean }) => void
+    const invoke = vi.fn((command: string) => {
+      if (command === "window_lifecycle_listen") {
+        return new Promise<{ registrationId: number; suspended: boolean }>((resolve) => {
+          resolveListen = resolve
+        })
+      }
+      return Promise.resolve(undefined)
+    })
+    const { channels } = installMobileTauri(invoke)
+    const withNet = { resumed: vi.fn(), suspended: vi.fn(), networkChanged: vi.fn() }
+    const withoutNet = { resumed: vi.fn(), suspended: vi.fn() }
+    const throwingNet = {
+      resumed: vi.fn(),
+      suspended: vi.fn(),
+      networkChanged: vi.fn(() => { throw new Error("net boom") }),
+    }
+
+    const disposeFirst = listenNativeWindowLifecycle(withNet)
+    const disposeSecond = listenNativeWindowLifecycle(withoutNet)
+    const disposeThird = listenNativeWindowLifecycle(throwingNet)
+
+    // While connecting, network_changed must NOT overwrite a queued suspended transition.
+    channels[0]!.onmessage("suspended")
+    channels[0]!.onmessage("network_changed")
+    resolveListen({ registrationId: 12, suspended: false })
+    await flush()
+    expect(withNet.suspended).toHaveBeenCalledOnce()
+    expect(withNet.networkChanged).not.toHaveBeenCalled()
+
+    // While connected, network_changed fires only networkChanged callbacks, isolates errors,
+    // and leaves hub.suspended intact for later subscribers.
+    channels[0]!.onmessage("network_changed")
+    expect(withNet.networkChanged).toHaveBeenCalledOnce()
+    expect(throwingNet.networkChanged).toHaveBeenCalledOnce()
+    expect(withNet.resumed).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith("[ws] native lifecycle callback failed", { event: "network_changed" })
+
+    const lateJoiner = { resumed: vi.fn(), suspended: vi.fn(), networkChanged: vi.fn() }
+    const disposeLate = listenNativeWindowLifecycle(lateJoiner)
+    expect(lateJoiner.suspended).toHaveBeenCalledOnce()
+    expect(lateJoiner.networkChanged).not.toHaveBeenCalled()
+
+    disposeFirst()
+    disposeSecond()
+    disposeThird()
+    disposeLate()
+  })
 })

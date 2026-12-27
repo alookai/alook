@@ -750,4 +750,77 @@ describe("community foreground message reconciliation", () => {
     expect(dmFetches).toBe(6)
     vi.useRealTimers()
   })
+
+  it("cancels wedged in-flight queries and refetches active views on network change without canceling mutations or clearing cached data", async () => {
+    await act(async () => { getCapturedRuntime().ui.actions.subscribe({ channelId: "net-ch" }) })
+    const msgKey = seed("net-ch")
+
+    // Mount an active non-core query (e.g. machines) that stalls on the old network.
+    const signals: Array<AbortSignal | undefined> = []
+    let machineAttempts = 0
+    const machinesObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.machines(),
+      queryFn: ({ signal }) => {
+        machineAttempts += 1
+        signals.push(signal)
+        if (machineAttempts === 1) {
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))
+          })
+        }
+        return Promise.resolve([{ id: "m1" }])
+      },
+      retry: false,
+      staleTime: Infinity,
+    })
+    subscriptions.push(machinesObserver.subscribe(() => undefined))
+    await vi.waitFor(() => expect(machineAttempts).toBe(1))
+
+    // Start an in-flight mutation (e.g. sending a message) that MUST NOT be canceled.
+    let resolveMutation!: (value: string) => void
+    const mutation = capturedQueryClient.getMutationCache().build(capturedQueryClient, {
+      mutationFn: () => new Promise<string>((resolve) => { resolveMutation = resolve }),
+    })
+    const mutationPromise = mutation.execute(undefined)
+    await vi.waitFor(() => expect(resolveMutation).toBeTypeOf("function"))
+
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      const url = String(path)
+      if (url === "/api/community/channels/net-ch/messages?includeRefs=1") {
+        return page("net-ch", "fresh-after-net")
+      }
+      if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (url.startsWith("/api/community/users/me/attention")) {
+        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    await act(async () => { await capturedUseUserWsOptions!.onNetworkChange!() })
+
+    // Wedged query was aborted and restarted cleanly on the new network.
+    expect(signals[0]?.aborted).toBe(true)
+    expect(machineAttempts).toBe(2)
+    await vi.waitFor(() => expect(machinesObserver.getCurrentResult().data).toEqual([{ id: "m1" }]))
+
+    // Cached channel data was preserved and reconciled with fresh messages.
+    const msgIds = capturedQueryClient.getQueryData<{ pages: Array<{ messages: Array<{ id: string }> }> }>(msgKey)
+      ?.pages.flatMap((entry) => entry.messages.map((row) => row.id))
+    expect(msgIds).toContain("fresh-after-net")
+
+    // In-flight mutation remained pending and completes cleanly (never canceled).
+    expect(mutation.state.status).toBe("pending")
+    resolveMutation("sent-ok")
+    await expect(mutationPromise).resolves.toBe("sent-ok")
+
+    // Disposed owner ignores late network-change callbacks.
+    const staleNetworkChange = capturedUseUserWsOptions!.onNetworkChange!
+    unmountHook()
+    getCommunityApiFetchMock().mockClear()
+    await staleNetworkChange()
+    expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
+  })
 })

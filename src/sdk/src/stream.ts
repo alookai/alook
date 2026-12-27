@@ -138,6 +138,7 @@ export function createAlookStream(options: AlookStreamOptions = {}): AlookStream
     reconnectInitMs: options.reconnectInitMs,
     reconnectMaxMs: options.reconnectMaxMs,
     heartbeatIntervalMs: options.heartbeatIntervalMs,
+    pongTimeoutMs: options.pongTimeoutMs,
     livenessIntervalMs: options.livenessIntervalMs,
     livenessTimeoutMs: options.livenessTimeoutMs,
     roomRenewIntervalMs: options.roomRenewIntervalMs,
