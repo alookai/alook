@@ -317,4 +317,53 @@ describe("softDeleteBot user.id foreign-key exhaustive contract", () => {
       ]),
     )
   })
+
+  it("tracks arrow-function statement builders and local const statements in softDeleteBot", () => {
+    const audit = auditSoftDeleteBotForeignKeys(root, {
+      skipMigrations: true,
+      schemaOverrides: [
+        {
+          file: "src/shared/src/db/schema.ts",
+          source: `
+            import { sqliteTable, text } from "drizzle-orm/sqlite-core"
+            export const user = sqliteTable("user", { id: text("id").primaryKey() })
+            export const communityBotFollow = sqliteTable("community_bot_follow", {
+              botId: text("bot_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+            })
+            export const communityBotPref = sqliteTable("community_bot_pref", {
+              userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+            })
+          `,
+        },
+      ],
+      botSourceOverrides: {
+        "src/shared/src/db/queries/community/bot.ts": `
+          import { user, communityBotPref } from "../../schema"
+          import { buildArrowCleanup } from "./bot-arrow"
+          export async function softDeleteBot(db: any, botId: string, ownerId: string) {
+            const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId)
+            const deletePref = db.delete(communityBotPref).where(inArray(communityBotPref.userId, ownerScopedIds))
+            await db.batch([
+              db.update(user).set({ deletedAt: "now" }).where(ownerBotWhere(botId, ownerId)),
+              deletePref,
+              ...buildArrowCleanup(db, ownerScopedIds),
+            ])
+          }
+        `,
+        "src/shared/src/db/queries/community/bot-arrow.ts": `
+          import { communityBotFollow } from "../../schema"
+          export const buildArrowCleanup = (db: any, scopedIds: any) => [
+            db.delete(communityBotFollow).where(inArray(communityBotFollow.botId, scopedIds)),
+          ]
+        `,
+      },
+      intentionalAllowlist: {},
+    })
+    expect(audit.violations).toEqual([])
+    expect(audit.handledColumns).toEqual([
+      "community_bot_follow.bot_id",
+      "community_bot_pref.user_id",
+      "user.id",
+    ])
+  })
 })

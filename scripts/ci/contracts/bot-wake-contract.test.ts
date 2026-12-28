@@ -17,29 +17,32 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       0,
     )
     expect(result.observedSites.length).toBe(expectedTotalSites)
-    expect(BOT_WAKE_GATE_GUARD_RULES.length).toBeGreaterThanOrEqual(5)
+    expect(BOT_WAKE_GATE_GUARD_RULES.length).toBeGreaterThanOrEqual(13)
   })
 
-  it("fails RED when an unaudited Bot wake, TYPING_START, private-inbox, or direct forward call is introduced", () => {
+  it("catches direct, aliased, destructured, bracket, var-bound, and string-URL fetch wake bypasses", () => {
     const result = scanBotWakeContracts(REPO_ROOT, {
       singleFileOverride: {
         file: "src/api/src/routes/channels/rogue-wake.ts",
         source: `
           import { Hono } from "hono"
-          import { pushBotEventToMachine as sneakyPush } from "../../services/bot-push"
-          import { dispatchBotWebhookDelivery } from "../../services/bot-webhook-crypto"
+          import { WS_EVENTS as W } from "@alook/shared"
+          import { pushBotEventToMachine as sneakyPush, postMachinePath } from "../../services/bot-push"
           export const r = new Hono()
-            .post("/:id/rogue", async (c: any, db: any) => {
-              await sneakyPush(c.env, "m1", { type: "agent:event" })
-              await queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {})
-              await dispatchBotWebhookDelivery(db, c.env, {})
-              await enqueueQueueTasks(c.env, [{ kind: "bot-wake", messageId: "m1", botUserId: "b1" }])
+            .post("/:id/rogue", async (c: any, db: any, deps: any) => {
+              const p = sneakyPush
+              const { enqueuePrivateInboxEvent: enq } = queries.communityBotPrivateInbox
+              const tasks = [{ kind: "bot-wake", messageId: "m1", botUserId: "b1" }]
+              const evType = W["TYPING_START"]
+              await p(c.env, "m1", { type: "agent:event" })
+              await deps["pushBotEventToMachine"](c.env, "m1", { type: "agent:event" })
+              await enq(db, {})
+              await enqueueQueueTasks(c.env, tasks)
+              await postMachinePath(c.env, "m1", "push", "agent:event", {})
               await wsDoFetch(c.env, "/community-machine/by-id/m1/forward-agent-wake", { method: "POST" })
-              const typing = { type: WS_EVENTS.TYPING_START, channelId: "c1", userId: "b1" }
-              await stub.fetch(
-                new Request("http://internal/room/typing", { method: "POST", body: JSON.stringify(typing) }),
-              )
-              return c.json({ ok: true })
+              await stub.fetch("http://internal/room/typing", { method: "POST" })
+              const typing = { type: evType, channelId: "c1", userId: "b1" }
+              return c.json({ ok: true, typing })
             })
         `,
       },
@@ -48,12 +51,13 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
     })
     expect(result.violations.map((v) => `${v.kind}:${v.key}`)).toEqual([
       "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#pushBotEventToMachine",
+      "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#pushBotEventToMachine",
       "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#enqueuePrivateInboxEvent",
-      "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#dispatchBotWebhookDelivery",
       "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#enqueueQueueTasks:bot-wake",
+      "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#postMachinePath:push",
       "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#direct-forward-agent-wake",
-      "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#typing-start-emit",
       "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#room-typing-fetch",
+      "unaudited-wake-site:src/api/src/routes/channels/rogue-wake.ts#POST /:id/rogue#typing-start-emit",
     ])
   })
 
@@ -83,7 +87,7 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
     )
   })
 
-  it("fails RED when a required auth, readiness, or positive-attempt guard is stripped from a wake site", () => {
+  it("scopes pathname branch guards independently and rejects stripped auth/attempt guards", () => {
     const strippedRoute = scanBotWakeContracts(REPO_ROOT, {
       singleFileOverride: {
         file: "src/api/src/routes/pages-interactive.ts",
@@ -98,31 +102,32 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       },
       gateRules: [],
     })
-    expect(strippedRoute.violations.filter((v) => v.kind === "missing-wake-guard").length).toBeGreaterThanOrEqual(4)
     expect(strippedRoute.violations.map((v) => v.detail)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("call requireHumanAuth()"),
-        expect.stringContaining("call resolveInteractivePage()"),
-        expect.stringContaining("call resolvePageCreatorBot()"),
+        expect.stringContaining('"call:requireHumanAuth"'),
+        expect.stringContaining('"call:resolveInteractivePage"'),
+        expect.stringContaining('"call:resolvePageCreatorBot"'),
       ]),
     )
 
-    const strippedAttemptGuard = scanBotWakeContracts(REPO_ROOT, {
+    const branchLeak = scanBotWakeContracts(REPO_ROOT, {
       singleFileOverride: {
         file: "src/ws-do/src/ws-durable/machine-control.ts",
         source: `
-          export async function broadcastWakeTyping(context: any, commands: any[]) {
+          export async function broadcastWakeTyping(context: any) {
             const event = { type: "community:typing.start", channelId: "c1", userId: "b1" }
-            await context.env.WS_DO.fetch(
-              new Request("http://internal/room/typing", { method: "POST", body: JSON.stringify(event) }),
-            )
+            await context.env.WS_DO.fetch("http://internal/room/typing", {
+              method: "POST",
+              body: JSON.stringify(event),
+            })
           }
           export async function handleMachineControlFetch(context: any, request: Request, url: URL) {
             if (url.pathname === "/forward-agent-wake") {
-              await broadcastWakeTyping(context, [])
+              await broadcastWakeTyping(context)
             }
             if (url.pathname === "/forward-agent-wake-batch") {
-              await broadcastWakeTyping(context, [])
+              const attempted = 1
+              if (attempted > 0) await broadcastWakeTyping(context)
             }
             return null
           }
@@ -130,44 +135,45 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       },
       gateRules: [],
     })
-    expect(strippedAttemptGuard.violations.map((v) => v.detail)).toEqual(
+    expect(branchLeak.violations.map((v) => v.detail)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("call resolveWakeTypingTargets()"),
-        expect.stringContaining("guard if (attempted > 0)"),
-        expect.stringContaining("call parseAgentWakeBatchBody()"),
+        expect.stringContaining('"call:resolveWakeTypingTargets"'),
+        expect.stringContaining('"pos:attempted"'),
+        expect.stringContaining('"call:readBoundedJsonRequest"'),
+        expect.stringContaining('"call:parseAgentWakeBatchBody"'),
       ]),
     )
   })
 
-  it("fails RED when a critical gate function drops a mute/write/hidden-bot guard or disappears", () => {
-    const strippedGate = scanBotWakeContracts(REPO_ROOT, {
+  it("rejects non-conditional guard reads (e.g. console.log) and missing options in PR #2952 gate functions", () => {
+    const fakeCond = scanBotWakeContracts(REPO_ROOT, {
       singleFileOverride: {
-        file: "src/ws-do/src/ws-durable/typing-fanout.ts",
+        file: "src/shared/src/community/bot-private-inbox-dispatch.ts",
         source: `
-          async function authorizeTypingSender(context: any, senderUserId: string, channelId: string) {
+          function evaluateSurfaceAuthRow(row: any, botUserId: string, notifLookup: any) {
+            const auth = evaluateResolvedAuthRow(row, botUserId, { includeCommunicationChecks: false })
+            console.log(auth.resolved.canWrite, auth.resolved.channel.archived)
+            const level = resolveEffectiveNotificationLevel(notifLookup, auth.resolved.channel)
+            return level
+          }
+          async function canDispatchPagePrivateInboxEvent() {
             return true
           }
-          async function fanOutClientTyping(context: any, senderUserId: string, channelId: string, event: unknown) {
-            const normalized = normalizeBrowserPayload(context, event)
-            if (!normalized.ok) return
-            if (!await authorizeTypingSender(context, senderUserId, channelId)) return
-            await stub.fetch(new Request("http://internal/room/typing", { method: "POST" }))
-          }
-          export function handleClientTypingStart(context: any, state: any) {
-            const event = { type: WS_EVENTS.TYPING_START, channelId: "c1", userId: state.userId }
-            return serializeTypingFanOut(context, state.userId, "c1", "start", () =>
-              fanOutClientTyping(context, state.userId, "c1", event),
-            )
+          export async function resyncBotPrivateInboxForBots(db: any, push: any) {
+            await listPendingPrivateInboxEventsForBots(db, [])
+            return dispatchBotPrivateInboxEventsBatch(db, push, [])
           }
         `,
       },
     })
-    expect(strippedGate.violations.map((v) => v.detail)).toEqual(
+    expect(fakeCond.violations.map((v) => v.detail)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("call resolveAndAuthorize()"),
-        expect.stringContaining("read .canWrite"),
-        expect.stringContaining("call isThreadParticipant()"),
-        expect.stringContaining("read .dmAreFriends"),
+        expect.stringContaining('"opt:evaluateResolvedAuthRow:includeCommunicationChecks=true"'),
+        expect.stringContaining('"cond:canWrite"'),
+        expect.stringContaining('"cond:archived"'),
+        expect.stringContaining('"call:notificationLevelAllowsMentions"'),
+        expect.stringContaining('"call:resolvePageInteractiveAccess"'),
+        expect.stringContaining('"call:resolvePageCreatorBot"'),
       ]),
     )
 

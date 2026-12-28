@@ -27,22 +27,15 @@ export interface BotWakeViolation {
   detail: string
 }
 
-export type BotWakeGuardRequirement =
-  | { kind: "call"; name: string }
-  | { kind: "member-read"; name: string }
-  | { kind: "guard-compare"; leftMember: string; literal: string }
-  | { kind: "if-positive-guard"; ident: string }
-
 export interface BotWakeAllowlistEntry {
   count: number
-  requiredGuards: readonly BotWakeGuardRequirement[]
-  rationale: string
+  requiredGuards: readonly string[]
 }
 
 export interface BotWakeGateGuardRule {
   file: string
   fnName: string
-  requiredGuards: readonly BotWakeGuardRequirement[]
+  requiredGuards: readonly string[]
 }
 
 export interface BotWakeObservedSite {
@@ -67,470 +60,409 @@ export interface BotWakeAuditResult {
   violations: BotWakeViolation[]
 }
 
-const SCAN_ROOTS = ["src/api/src", "src/ws-do/src"] as const
+const SCAN_ROOTS = [
+  "src/api/src",
+  "src/ws-do/src",
+  "src/shared/src/community",
+  "src/shared/src/db/queries/community",
+  "src/queue-worker/src",
+] as const
 
 const HONO_ROUTE_METHODS = new Set(["get", "post", "put", "patch", "delete", "all", "on"])
 
 const TRACKED_CALL_SINKS = new Set([
-  "pushBotEventToMachine",
-  "pushBotEventsBatchToMachine",
-  "sendDirectMachineWakes",
-  "sendWakeBatchToMachine",
-  "dispatchOneUnreadWake",
-  "enqueuePrivateInboxEvent",
-  "createBotWebhookDelivery",
-  "dispatchBotWebhookDelivery",
-  "dispatchBotPrivateInboxEvent",
-  "dispatchBotPrivateInboxEventsBatch",
-  "resyncBotPrivateInboxForBots",
-  "resyncSystemPrivateInboxForBots",
-  "broadcastWakeTyping",
-  "forwardMachineWakeRequest",
+  "pushBotEventToMachine", "pushBotEventsBatchToMachine", "sendDirectMachineWakes",
+  "sendWakeToMachine", "sendWakeBatchToMachine", "dispatchOneUnreadWake",
+  "enqueuePrivateInboxEvent", "createBotWebhookDelivery", "dispatchBotWebhookDelivery",
+  "dispatchBotPrivateInboxEvent", "dispatchBotPrivateInboxEventsBatch",
+  "resyncBotPrivateInboxForBots", "resyncSystemPrivateInboxForBots",
+  "broadcastWakeTyping", "forwardMachineWakeRequest",
 ])
 
 const ROOM_TYPING_URL = "http://internal/room/typing"
-const FORWARD_WAKE_PATHS = new Set(["/forward-agent-wake", "/forward-agent-wake-batch"])
+const FORWARD_WAKE_PATHS = ["/forward-agent-wake", "/forward-agent-wake-batch"] as const
+const PUSH_PATH_SEGMENTS = ["/push", "/push-batch"] as const
+
+const s = (requiredGuards: readonly string[], count = 1): BotWakeAllowlistEntry => ({ count, requiredGuards })
+const sites = (
+  file: string,
+  entries: Readonly<Record<string, BotWakeAllowlistEntry>>,
+): Record<string, BotWakeAllowlistEntry> =>
+  Object.fromEntries(Object.entries(entries).map(([k, v]) => [`${file}#${k}`, v]))
+const gate = (file: string, fnName: string, requiredGuards: readonly string[]): BotWakeGateGuardRule => ({
+  file, fnName, requiredGuards,
+})
 
 /**
  * Exhaustive allowlist of every Bot wake, machine push, private-inbox enqueue/dispatch,
- * and `TYPING_START` emission site across `src/api/src/**` and `src/ws-do/src/**`.
- * Key format: `${repoRelativeFile}#${scope}#${sink}`.
+ * and `TYPING_START` emission site across API, WS-DO, Shared, and Queue Worker.
  */
 export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEntry>> = {
-  "src/api/src/routes/bots/core.ts#PATCH /:id#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "resolveOwnedBotPrimary" },
-    ],
-    rationale: "Owner-authenticated bot metadata update pushes bot:updated to bound machine.",
-  },
-  "src/api/src/routes/bots/core.ts#DELETE /:id#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "resolveOwnedBotPrimary" },
-      { kind: "call", name: "softDeleteBot" },
-    ],
-    rationale: "Owner-authenticated bot deletion pushes bot:removed after softDeleteBot.",
-  },
-  "src/api/src/routes/bots/webhooks.ts#POST /:id/webhooks/:webhookId/test#createBotWebhookDelivery": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "resolveOwnedBotPrimary" },
-      { kind: "call", name: "getBotWebhookById" },
-    ],
-    rationale: "Owner-authenticated webhook test creates delivery row for owned bot webhook.",
-  },
-  "src/api/src/routes/bots/webhooks.ts#POST /:id/webhooks/:webhookId/test#dispatchBotWebhookDelivery": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "resolveOwnedBotPrimary" },
-      { kind: "call", name: "getBotWebhookById" },
-    ],
-    rationale: "Owner-authenticated webhook test dispatches test delivery to owned bot.",
-  },
-  "src/api/src/routes/channels/item.ts#PATCH /:id#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireCommunityActor" },
-      { kind: "call", name: "requireChannelAccess" },
-      { kind: "member-read", name: "archived" },
-      { kind: "member-read", name: "canWrite" },
-      { kind: "call", name: "getBotOwnedBy" },
-      { kind: "member-read", name: "isActive" },
-    ],
-    rationale: "Owner renaming DM sidechat pushes sidechat:renamed after access/archive/ownership checks.",
-  },
-  "src/api/src/routes/channels/item.ts#DELETE /:id#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireCommunityActor" },
-      { kind: "call", name: "resolveChannelAccessPrimary" },
-      { kind: "call", name: "getBotOwnedBy" },
-      { kind: "call", name: "isBlocked" },
-      { kind: "call", name: "deleteChannelWithMedia" },
-    ],
-    rationale: "Owner deleting DM sidechat pushes sidechat:deleted after ownership & block checks.",
-  },
-  "src/api/src/routes/daemon/diagnostics-and-im.ts#POST /im-deliveries#createBotWebhookDelivery": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireDaemonAuth" },
-      { kind: "call", name: "getBotOwnedBy" },
-      { kind: "call", name: "getBotWebhookById" },
-      { kind: "guard-compare", leftMember: "transport", literal: "daemon_poll" },
-    ],
-    rationale: "Machine-authenticated daemon reports daemon_poll IM delivery for its bound bot.",
-  },
-  "src/api/src/routes/daemon/diagnostics-and-im.ts#POST /resync-wakes#resyncSystemPrivateInboxForBots": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireDaemonAuth" },
-      { kind: "call", name: "listBotsForMachine" },
-    ],
-    rationale: "Machine-authenticated resync flushes pending private inbox for bots on this machine.",
-  },
-  "src/api/src/routes/daemon/diagnostics-and-im.ts#POST /resync-wakes#dispatchOneUnreadWake": {
-    count: 2,
-    requiredGuards: [
-      { kind: "call", name: "requireDaemonAuth" },
-      { kind: "call", name: "listBotsForMachine" },
-      { kind: "call", name: "loadNotificationSettingLookupsForUsers" },
-      { kind: "call", name: "listAccessVisibleAnchorScopesForUsers" },
-    ],
-    rationale: "Machine-authenticated resync wakes bound bots for visible, policy-allowed unread messages.",
-  },
-  "src/api/src/routes/messages/external-send.ts#POST /external-send#createBotWebhookDelivery": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireCommunityActor" },
-      { kind: "call", name: "requireBotActor" },
-      { kind: "call", name: "getBotImReplyRef" },
-      { kind: "call", name: "getBotWebhookById" },
-      { kind: "member-read", name: "enabled" },
-      { kind: "call", name: "isImSenderAllowed" },
-    ],
-    rationale: "Bot external IM reply records outbound delivery after reply-ref, trigger, and policy checks.",
-  },
-  "src/api/src/routes/pages-interactive.ts#POST /:id/send#enqueuePrivateInboxEvent": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "checkRateLimit" },
-      { kind: "call", name: "resolveInteractivePage" },
-      { kind: "call", name: "resolvePageCreatorBot" },
-    ],
-    rationale: "Interactive Page notify enqueues private inbox event after Page access & creator bot checks.",
-  },
-  "src/api/src/routes/pages-interactive.ts#POST /:id/send#dispatchBotWebhookDelivery": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "checkRateLimit" },
-      { kind: "call", name: "resolveInteractivePage" },
-      { kind: "call", name: "resolvePageCreatorBot" },
-    ],
-    rationale: "Interactive Page notify dispatches enqueued private inbox event to creator bot.",
-  },
-  "src/api/src/routes/servers/preferences-and-setup.ts#POST /:id/onboard#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireHumanAuth" },
-      { kind: "call", name: "resolveServerAdminPrimary" },
-      { kind: "call", name: "getBotOwnedBy" },
-      { kind: "call", name: "getBotWakeContext" },
-      { kind: "guard-compare", leftMember: "state", literal: "ready" },
-    ],
-    rationale: "Server admin onboarding wakes owned ready bot on its bound machine.",
-  },
-  "src/api/src/routes/users/profile-and-peers.ts#PATCH /me/profile#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "requireCommunityActor" },
-      { kind: "call", name: "getBotBindingWithOwner" },
-      { kind: "member-read", name: "isActive" },
-      { kind: "call", name: "getUserPublic" },
-    ],
-    rationale: "Active bot updating its own bio pushes bot:updated after verifying resolved owner.",
-  },
-  "src/api/src/services/account-deletion.ts#scheduleAfterCommit#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "member-read", name: "botBindings" }],
-    rationale: "Account deletion fanout notifies bound machines with bot:removed for deleted owner's bots.",
-  },
-  "src/api/src/services/bot-fanout.ts#fanOutBotActivation#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "getUserPublic" }],
-    rationale: "Bot activation fanout pushes bot:added to bound host machine.",
-  },
-  "src/api/src/services/bot-fanout.ts#fanOutBotDeactivation#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "member-read", name: "isActive" }],
-    rationale: "Bot deactivation fanout verifies bot is inactive before pushing bot:removed.",
-  },
-  "src/api/src/services/bot-lifecycle.ts#completeBotCreation#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "getBotWakeContext" },
-      { kind: "guard-compare", leftMember: "state", literal: "ready" },
-    ],
-    rationale: "Bot creation greeting wake checks getBotWakeContext state === ready.",
-  },
-  "src/api/src/services/bot-lifecycle.ts#notifyBotTriggerDecision#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "getBotWakeContext" },
-      { kind: "guard-compare", leftMember: "state", literal: "ready" },
-    ],
-    rationale: "Owner trigger approval/decline wake checks getBotWakeContext state === ready.",
-  },
-  "src/api/src/services/bot-push.ts#pushBotEventsBatchToMachine#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "postMachinePath" }],
-    rationale: "Batch push helper delegates single-command batches to pushBotEventToMachine.",
-  },
-  "src/api/src/services/bot-push.ts#fanOutRemoteLocalClonesTeardown#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "listMachinesForUser" }],
-    rationale: "Remote local-clones teardown scopes target machines via owner listMachinesForUser.",
-  },
-  "src/api/src/services/bot-webhook-crypto.ts#dispatchBotWebhookDelivery#dispatchBotPrivateInboxEvent": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "pushBotEventToMachine" }],
-    rationale: "Webhook delivery dispatcher delegates to shared private-inbox dispatcher.",
-  },
-  "src/api/src/services/bot-webhook-crypto.ts#dispatchBotWebhookDelivery#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "dispatchBotPrivateInboxEvent" }],
-    rationale: "Private-inbox dispatch callback pushes agent:event to verified bot machine.",
-  },
-  "src/api/src/services/daemon-im-audit.ts#resyncSystemPrivateInboxForBots#resyncBotPrivateInboxForBots": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "pushBotEventToMachine" }],
-    rationale: "Private-inbox resync adapter delegates to shared resyncBotPrivateInboxForBots.",
-  },
-  "src/api/src/services/daemon-im-audit.ts#resyncSystemPrivateInboxForBots#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "resyncBotPrivateInboxForBots" }],
-    rationale: "Single-event resync callback inside resyncBotPrivateInboxForBots.",
-  },
-  "src/api/src/services/daemon-im-audit.ts#resyncSystemPrivateInboxForBots#pushBotEventsBatchToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "resyncBotPrivateInboxForBots" }],
-    rationale: "Batch-event resync callback inside resyncBotPrivateInboxForBots.",
-  },
-  "src/api/src/services/message-dispatcher.ts#dispatchDirectBotWakes#enqueueQueueTasks:bot-wake": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "buildWakeCommandsForCandidates" }],
-    rationale: "Fallback queue enqueue for eligible wake candidates when direct wake fails.",
-  },
-  "src/api/src/services/message-dispatcher.ts#dispatchDirectBotWakes#sendDirectMachineWakes": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "buildWakeCommandsForCandidates" }],
-    rationale: "Direct wake transport for policy-eligible wake candidates from resolveAudienceAndWakePlan.",
-  },
-  "src/api/src/services/server-domain.ts#completeServerSetupApproval#pushBotEventToMachine": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "getBotWakeContext" },
-      { kind: "guard-compare", leftMember: "state", literal: "ready" },
-    ],
-    rationale: "Owner server-setup approval wakes requesting bot only when wakeContext.state === ready.",
-  },
-  "src/api/src/services/wake-delivery-transport.ts#sendDirectMachineWakes#sendWakeBatchToMachine": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "chunkCommands" }],
-    rationale: "Direct wake transport chunks wake frames before posting via shared sendWakeBatchToMachine.",
-  },
-  "src/api/src/services/webhooks/bot-webhook-ingest.ts#recordWebhookDelivery#createBotWebhookDelivery": {
-    count: 1,
-    requiredGuards: [{ kind: "member-read", name: "ownerUserId" }],
-    rationale: "Internal webhook ingest helper scoped to authenticated StoredBotWebhook row.",
-  },
-  "src/api/src/services/webhooks/bot-webhook-ingest.ts#respondWithWebhookDispatch#dispatchBotWebhookDelivery": {
-    count: 2,
-    requiredGuards: [{ kind: "call", name: "jsonResponse" }],
-    rationale: "Internal webhook ingest async/sync dispatcher called after signature verification.",
-  },
-  "src/ws-do/src/owner-schedule-do.ts#enqueueScheduleInboxEvent#enqueuePrivateInboxEvent": {
-    count: 1,
-    requiredGuards: [{ kind: "member-read", name: "botUserId" }],
-    rationale: "Owner schedule DO enqueues private inbox event for claimed schedule run.",
-  },
-  "src/ws-do/src/owner-schedule-do.ts#alarm#dispatchBotPrivateInboxEventsBatch": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "listDueEventsForOwner" },
-      { kind: "call", name: "claimDueEventOccurrences" },
-    ],
-    rationale: "Owner schedule DO alarm dispatches only owner-scoped claimed due occurrences.",
-  },
-  "src/ws-do/src/owner-schedule-do.ts#handleResyncBots#resyncBotPrivateInboxForBots": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "hasOwnerMismatch" }],
-    rationale: "Owner schedule DO resync verifies owner match before flushing pending bot inbox.",
-  },
-  "src/ws-do/src/routes/community-machine-delivery.ts#handleMachineWake#forwardMachineWakeRequest": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "decodePathSegment" }],
-    rationale: "Internal WS-DO machine wake router forwards /forward-agent-wake to active machine DO.",
-  },
-  "src/ws-do/src/routes/community-machine-delivery.ts#handleMachineWakeBatch#forwardMachineWakeRequest": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "decodePathSegment" },
-      { kind: "call", name: "readBoundedJsonRequest" },
-      { kind: "call", name: "parseAgentWakeBatchBody" },
-    ],
-    rationale: "Internal WS-DO machine wake batch router validates bounded batch before forwarding.",
-  },
-  "src/ws-do/src/ws-durable/machine-control.ts#broadcastWakeTyping#typing-start-emit": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "resolveWakeTypingTargets" }],
-    rationale: "Wake typing emitter routes through resolveWakeTypingTargets (Hide My Bots gate).",
-  },
-  "src/ws-do/src/ws-durable/machine-control.ts#broadcastWakeTyping#room-typing-fetch": {
-    count: 1,
-    requiredGuards: [{ kind: "call", name: "resolveWakeTypingTargets" }],
-    rationale: "Wake typing room broadcast is gated by resolveWakeTypingTargets channel_room vs owner_unicast.",
-  },
-  "src/ws-do/src/ws-durable/machine-control.ts#handleMachineControlFetch#broadcastWakeTyping": {
-    count: 2,
-    requiredGuards: [
-      { kind: "if-positive-guard", ident: "attempted" },
-      { kind: "call", name: "parseAgentWakeBatchBody" },
-    ],
-    rationale: "Machine DO emits wake typing only when attempted > 0 on /forward-agent-wake(-batch).",
-  },
-  "src/ws-do/src/ws-durable/typing-fanout.ts#fanOutClientTyping#room-typing-fetch": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "normalizeBrowserPayload" },
-      { kind: "call", name: "authorizeTypingSender" },
-    ],
-    rationale: "Client typing room fanout enforces schema normalization and authorizeTypingSender.",
-  },
-  "src/ws-do/src/ws-durable/typing-fanout.ts#handleClientTypingStart#typing-start-emit": {
-    count: 1,
-    requiredGuards: [
-      { kind: "call", name: "serializeTypingFanOut" },
-      { kind: "call", name: "fanOutClientTyping" },
-    ],
-    rationale: "Client TYPING_START routes through serializeTypingFanOut -> fanOutClientTyping.",
-  },
+  ...sites("src/api/src/routes/bots/core.ts", {
+    "PATCH /:id#pushBotEventToMachine": s(["call:requireHumanAuth", "call:resolveOwnedBotPrimary"]),
+    "DELETE /:id#pushBotEventToMachine": s([
+      "call:requireHumanAuth", "call:resolveOwnedBotPrimary", "call:softDeleteBot",
+    ]),
+  }),
+  ...sites("src/api/src/routes/bots/webhooks.ts", {
+    "POST /:id/webhooks/:webhookId/test#createBotWebhookDelivery": s([
+      "call:requireHumanAuth", "call:resolveOwnedBotPrimary", "call:getBotWebhookById",
+    ]),
+    "POST /:id/webhooks/:webhookId/test#dispatchBotWebhookDelivery": s([
+      "call:requireHumanAuth", "call:resolveOwnedBotPrimary", "call:getBotWebhookById",
+    ]),
+  }),
+  ...sites("src/api/src/routes/channels/item.ts", {
+    "PATCH /:id#pushBotEventToMachine": s([
+      "call:requireCommunityActor", "call:requireChannelAccess",
+      "cond:archived", "cond:canWrite", "call:getBotOwnedBy", "cond:isActive",
+    ]),
+    "DELETE /:id#pushBotEventToMachine": s([
+      "call:requireCommunityActor", "call:resolveChannelAccessPrimary",
+      "call:getBotOwnedBy", "call:isBlocked", "call:deleteChannelWithMedia",
+    ]),
+  }),
+  ...sites("src/api/src/routes/daemon/diagnostics-and-im.ts", {
+    "POST /im-deliveries#createBotWebhookDelivery": s([
+      "call:requireDaemonAuth", "call:getBotOwnedBy", "call:getBotWebhookById", "cmp:transport=daemon_poll",
+    ]),
+    "POST /resync-wakes#resyncSystemPrivateInboxForBots": s(["call:requireDaemonAuth", "call:listBotsForMachine"]),
+    "POST /resync-wakes#dispatchOneUnreadWake": s([
+      "call:requireDaemonAuth", "call:listBotsForMachine",
+      "call:loadNotificationSettingLookupsForUsers", "call:listAccessVisibleAnchorScopesForUsers",
+    ], 2),
+  }),
+  "src/api/src/routes/messages/external-send.ts#POST /external-send#createBotWebhookDelivery": s([
+    "call:requireCommunityActor", "call:requireBotActor", "call:getBotImReplyRef",
+    "call:getBotWebhookById", "cond:enabled", "call:isImSenderAllowed",
+  ]),
+  ...sites("src/api/src/routes/pages-interactive.ts", {
+    "POST /:id/send#enqueuePrivateInboxEvent": s([
+      "call:requireHumanAuth", "call:checkRateLimit", "call:resolveInteractivePage", "call:resolvePageCreatorBot",
+    ]),
+    "POST /:id/send#dispatchBotWebhookDelivery": s([
+      "call:requireHumanAuth", "call:checkRateLimit", "call:resolveInteractivePage", "call:resolvePageCreatorBot",
+    ]),
+  }),
+  "src/api/src/routes/servers/preferences-and-setup.ts#POST /:id/onboard#pushBotEventToMachine": s([
+    "call:requireHumanAuth", "call:resolveServerAdminPrimary",
+    "call:getBotOwnedBy", "call:getBotWakeContext", "cmp:state=ready",
+  ]),
+  "src/api/src/routes/users/profile-and-peers.ts#PATCH /me/profile#pushBotEventToMachine": s([
+    "call:requireCommunityActor", "call:getBotBindingWithOwner", "cond:isActive", "call:getUserPublic",
+  ]),
+  "src/api/src/services/account-deletion.ts#scheduleAfterCommit#pushBotEventToMachine": s(["read:botBindings"]),
+  ...sites("src/api/src/services/bot-fanout.ts", {
+    "fanOutBotActivation#pushBotEventToMachine": s(["call:getUserPublic"]),
+    "fanOutBotDeactivation#pushBotEventToMachine": s(["cond:isActive"]),
+  }),
+  ...sites("src/api/src/services/bot-lifecycle.ts", {
+    "completeBotCreation#pushBotEventToMachine": s(["call:getBotWakeContext", "cmp:state=ready"]),
+    "notifyBotTriggerDecision#pushBotEventToMachine": s(["call:getBotWakeContext", "cmp:state=ready"]),
+  }),
+  ...sites("src/api/src/services/bot-push.ts", {
+    "pushBotEventsBatchToMachine#pushBotEventToMachine": s([]),
+    "pushBotEventsBatchToMachine#postMachinePath:push": s([]),
+    "fanOutRemoteLocalClonesTeardown#pushBotEventToMachine": s(["call:listMachinesForUser"]),
+  }),
+  ...sites("src/api/src/services/bot-webhook-crypto.ts", {
+    "dispatchBotWebhookDelivery#dispatchBotPrivateInboxEvent": s([]),
+    "dispatchBotWebhookDelivery#pushBotEventToMachine": s([]),
+  }),
+  ...sites("src/api/src/services/daemon-im-audit.ts", {
+    "resyncSystemPrivateInboxForBots#resyncBotPrivateInboxForBots": s([]),
+    "resyncSystemPrivateInboxForBots#pushBotEventToMachine": s([]),
+    "resyncSystemPrivateInboxForBots#pushBotEventsBatchToMachine": s([]),
+  }),
+  ...sites("src/api/src/services/message-dispatcher.ts", {
+    "dispatchDirectBotWakes#enqueueQueueTasks:bot-wake": s(["call:buildWakeCommandsForCandidates"]),
+    "dispatchDirectBotWakes#sendDirectMachineWakes": s(["call:buildWakeCommandsForCandidates"]),
+  }),
+  "src/api/src/services/server-domain.ts#completeServerSetupApproval#pushBotEventToMachine": s([
+    "call:getBotWakeContext", "cmp:state=ready",
+  ]),
+  "src/api/src/services/wake-delivery-transport.ts#sendDirectMachineWakes#sendWakeBatchToMachine": s([]),
+  ...sites("src/api/src/services/webhooks/bot-webhook-ingest.ts", {
+    "recordWebhookDelivery#createBotWebhookDelivery": s(["read:ownerUserId"]),
+    "respondWithWebhookDispatch#dispatchBotWebhookDelivery": s([], 2),
+  }),
+  "src/queue-worker/src/task-handler.ts#executeQueueTask#dispatchOneUnreadWake": s(["cmp:kind=bot-wake"], 2),
+  ...sites("src/shared/src/community/bot-private-inbox-dispatch.ts", {
+    "resyncBotPrivateInboxForBots#dispatchBotPrivateInboxEventsBatch": s([
+      "call:listPendingPrivateInboxEventsForBots",
+    ]),
+  }),
+  ...sites("src/shared/src/community/wake-dispatch.ts", {
+    "sendWakeToMachine#direct-forward-agent-wake": s([]),
+    "sendWakeBatchToMachine#sendWakeToMachine": s([]),
+    "sendWakeBatchToMachine#direct-forward-agent-wake": s([]),
+    "createUnreadWakeBatchContext#sendWakeBatchToMachine": s(["call:resolveWakeSkipReason"]),
+    "createUnreadWakeBatchContext#dispatchOneUnreadWake": s([], 2),
+    "dispatchOneUnreadWake#sendWakeToMachine": s(["call:prepareUnreadWakeCommand", "cmp:state=skip"]),
+  }),
+  "src/shared/src/db/queries/community/bot-webhook.ts#createBotWebhookDelivery#enqueuePrivateInboxEvent": s([]),
+  "src/shared/src/db/queries/community/schedule.ts#claimDueEventOccurrences#enqueuePrivateInboxEvent": s([
+    "cmp:status=pending",
+  ]),
+  ...sites("src/ws-do/src/owner-schedule-do.ts", {
+    "enqueueScheduleInboxEvent#enqueuePrivateInboxEvent": s(["read:botUserId"]),
+    "alarm#dispatchBotPrivateInboxEventsBatch": s(["call:listDueEventsForOwner", "call:claimDueEventOccurrences"]),
+    "handleResyncBots#resyncBotPrivateInboxForBots": s(["call:hasOwnerMismatch"]),
+  }),
+  ...sites("src/ws-do/src/routes/community-machine-delivery.ts", {
+    "handleMachinePush#direct-machine-push": s(["call:getActiveDoNamesForMachine", "call:parseAgentEventBatchBody"]),
+    "handleMachineWake#forwardMachineWakeRequest": s([]),
+    "handleMachineWakeBatch#forwardMachineWakeRequest": s([
+      "call:readBoundedJsonRequest", "call:parseAgentWakeBatchBody",
+    ]),
+  }),
+  "src/ws-do/src/ws-durable/agent-interrupt.ts#handleUserAgentInterrupt#direct-machine-push": s([
+    "cond:sdkReadOnly", "call:allowAgentInterrupt", "call:getBotBindingWithOwner", "cond:isActive", "cond:ownerUserId",
+  ]),
+  ...sites("src/ws-do/src/ws-durable/machine-control.ts", {
+    "broadcastWakeTyping#typing-start-emit": s(["call:resolveWakeTypingTargets"]),
+    "broadcastWakeTyping#room-typing-fetch": s(["call:resolveWakeTypingTargets"]),
+    "handleMachineControlFetch[/forward-agent-wake]#broadcastWakeTyping": s(["pos:attempted"]),
+    "handleMachineControlFetch[/forward-agent-wake-batch]#broadcastWakeTyping": s([
+      "pos:attempted", "call:readBoundedJsonRequest", "call:parseAgentWakeBatchBody",
+    ]),
+  }),
+  ...sites("src/ws-do/src/ws-durable/typing-fanout.ts", {
+    "fanOutClientTyping#room-typing-fetch": s(["call:normalizeBrowserPayload", "call:authorizeTypingSender"]),
+    "handleClientTypingStart#typing-start-emit": s(["call:serializeTypingFanOut", "call:fanOutClientTyping"]),
+  }),
 }
 
 /**
- * Required AST guards inside critical wake/typing authorization, mute/archive,
- * hidden-bot egress, and webhook signature verification gate functions.
+ * Required AST guards inside critical authorization, mute/archive, Interactive Page,
+ * Schedule, hidden-bot egress, and webhook signature verification gate functions.
  */
 export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
-  {
-    file: "src/api/src/services/message-dispatcher-core.ts",
-    fnName: "resolveAudienceAndWake",
-    requiredGuards: [
-      { kind: "call", name: "isSystemMessageType" },
-      { kind: "call", name: "policyAllows" },
-      { kind: "member-read", name: "isReadable" },
-      { kind: "member-read", name: "isUnread" },
-      { kind: "call", name: "findUnattendedPrivateChannelBotIds" },
-    ],
-  },
-  {
-    file: "src/api/src/services/message-dispatcher.ts",
-    fnName: "buildLocalMachineWakeCommands",
-    requiredGuards: [
-      { kind: "call", name: "isSystemMessageType" },
-      { kind: "call", name: "policyAllows" },
-      { kind: "member-read", name: "isReadable" },
-      { kind: "member-read", name: "isUnread" },
-    ],
-  },
-  {
-    file: "src/ws-do/src/ws-durable/typing-fanout.ts",
-    fnName: "authorizeTypingSender",
-    requiredGuards: [
-      { kind: "call", name: "resolveAndAuthorize" },
-      { kind: "member-read", name: "canWrite" },
-      { kind: "call", name: "isThreadParticipant" },
-      { kind: "member-read", name: "dmAreFriends" },
-    ],
-  },
-  {
-    file: "src/ws-do/src/ws-durable/ws-actor-egress.ts",
-    fnName: "resolveWakeTypingTargets",
-    requiredGuards: [{ kind: "call", name: "resolveHiddenBotChannelKeys" }],
-  },
-  {
-    file: "src/api/src/services/webhooks/bot-webhook-ingest.ts",
-    fnName: "ingestBotWebhookInner",
-    requiredGuards: [
-      { kind: "call", name: "hashBotWebhookToken" },
-      { kind: "call", name: "getBotWebhookByTokenHash" },
-      { kind: "member-read", name: "enabled" },
-      { kind: "call", name: "verifyTelegramSecretToken" },
-      { kind: "call", name: "verifyFeishuSignature" },
-      { kind: "call", name: "verifySlackWebhookSignature" },
-      { kind: "call", name: "verifyGitHubWebhookSignature" },
-    ],
-  },
+  gate("src/shared/src/community/doc-storage.ts", "resolvePageDelegation", [
+    "call:requireMessageSurfaceCommunicationAccessBatch", "call:isArchivedSurface",
+  ]),
+  gate("src/shared/src/community/doc-storage.ts", "resolvePageCreatorBot", [
+    "call:requireMessageSurfaceCommunicationAccessBatch", "call:isArchivedSurface",
+    "call:loadUserNotificationSettingLookup", "call:resolveEffectiveNotificationLevel",
+    "call:notificationLevelAllowsMentions", "call:isBlocked",
+    "call:resolveHiddenBotServerIds", "call:findBannedServerIds", "call:resolveHiddenBotIds",
+  ]),
+  gate("src/shared/src/community/bot-private-inbox-dispatch.ts", "evaluateSurfaceAuthRow", [
+    "opt:evaluateResolvedAuthRow:includeCommunicationChecks=true", "cond:canWrite", "cond:archived",
+    "call:resolveEffectiveNotificationLevel", "call:notificationLevelAllowsMentions",
+  ]),
+  gate("src/shared/src/community/bot-private-inbox-dispatch.ts", "canDispatchPagePrivateInboxEvent", [
+    "call:resolvePageInteractiveAccess", "call:resolvePageCreatorBot",
+  ]),
+  gate("src/api/src/routes/schedule.ts", "resolveScheduleSourceMessageRef", [
+    "arg:resolveMessageTarget:communicate", "cond:archived",
+  ]),
+  gate("src/api/src/routes/schedule.ts", "requireScheduleEventCreator", [
+    "opt:evaluateKernelMessageSurfaceAccess:checkCommunication=true",
+    "opt:evaluateKernelMessageSurfaceAccess:enforcePostingPolicy=*",
+    "cmp:writeBlockedReason=server_read_only", "cond:archived",
+  ]),
+  gate("src/shared/src/community/wake-dispatch.ts", "prepareUnreadWakeCommand", [
+    "call:isSystemMessageType", "call:getBotWakeContext", "call:canBotReadWakeScope", "call:resolveWakeSkipReason",
+  ]),
+  gate("src/shared/src/community/wake-dispatch.ts", "resolveWakeSkipReason", [
+    "call:policyAllows", "cond:isReadable", "cond:isUnread",
+  ]),
+  gate("src/api/src/services/message-dispatcher-core.ts", "resolveAudienceAndWake", [
+    "call:isSystemMessageType", "call:policyAllows", "cond:isReadable", "cond:isUnread",
+    "call:findUnattendedPrivateChannelBotIds",
+  ]),
+  gate("src/api/src/services/message-dispatcher.ts", "buildLocalMachineWakeCommands", [
+    "call:isSystemMessageType", "call:policyAllows", "cond:isReadable", "cond:isUnread",
+  ]),
+  gate("src/ws-do/src/ws-durable/typing-fanout.ts", "authorizeTypingSender", [
+    "opt:resolveAndAuthorize:includeCommunicationChecks=true",
+    "cond:canWrite", "call:isThreadParticipant", "cond:dmAreFriends",
+  ]),
+  gate("src/ws-do/src/ws-durable/ws-actor-egress.ts", "resolveWakeTypingTargets", [
+    "call:resolveHiddenBotChannelKeys",
+  ]),
+  gate("src/api/src/services/webhooks/bot-webhook-ingest.ts", "ingestBotWebhookInner", [
+    "call:hashBotWebhookToken", "call:getBotWebhookByTokenHash", "cond:enabled",
+    "call:verifyTelegramSecretToken", "call:verifyFeishuSignature",
+    "call:verifySlackWebhookSignature", "call:verifyGitHubWebhookSignature",
+  ]),
 ]
 
-function stringLiteralText(expr: ts.Expression | undefined): string | null {
+function strLit(expr: ts.Expression | undefined): string | null {
   if (!expr) return null
-  const inner = unwrap(expr)
-  if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return inner.text
-  return null
+  const u = unwrap(expr)
+  return ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u) ? u.text : null
 }
 
-function resolveEnclosingHonoRoute(node: ts.Node): { routeKey: string; routeCall: ts.CallExpression } | null {
-  for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-    if (!ts.isCallExpression(cur) || !ts.isPropertyAccessExpression(cur.expression)) continue
-    const method = cur.expression.name.text
-    if (!HONO_ROUTE_METHODS.has(method)) continue
-    const arg0 = stringLiteralText(cur.arguments[0])
-    if (!arg0) continue
-    if (method === "on") {
-      const arg1 = stringLiteralText(cur.arguments[1])
-      if (arg1) return { routeKey: `${arg0.toUpperCase()} ${arg1}`, routeCall: cur }
-      continue
-    }
-    if (arg0.startsWith("/")) {
-      return { routeKey: `${method.toUpperCase()} ${arg0}`, routeCall: cur }
-    }
+function staticText(
+  expr: ts.Expression | undefined,
+  varInits: ReadonlyMap<string, readonly ts.Expression[]>,
+  seen = new Set<string>(),
+): string[] {
+  if (!expr) return []
+  const u = unwrap(expr)
+  const lit = strLit(u)
+  if (lit !== null) return [lit]
+  if (ts.isConditionalExpression(u)) {
+    return [...staticText(u.whenTrue, varInits, new Set(seen)), ...staticText(u.whenFalse, varInits, new Set(seen))]
   }
-  return null
-}
-
-function resolveEnclosingFunctionNode(node: ts.Node): { name: string; fnNode: ts.Node } | null {
-  let outermost: { name: string; fnNode: ts.Node } | null = null
-  for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-    if (ts.isFunctionDeclaration(cur) && cur.name) {
-      outermost = { name: cur.name.text, fnNode: cur }
-    } else if (ts.isMethodDeclaration(cur) && cur.name) {
-      outermost = { name: propName(cur.name) ?? "<method>", fnNode: cur }
-    } else if ((ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) && cur.parent) {
-      if (ts.isVariableDeclaration(cur.parent) && ts.isIdentifier(cur.parent.name)) {
-        outermost = { name: cur.parent.name.text, fnNode: cur }
-      }
+  if (ts.isTemplateExpression(u)) {
+    let acc = [u.head.text]
+    for (const span of u.templateSpans) {
+      const subs = staticText(span.expression, varInits, new Set(seen))
+      acc = acc.flatMap((pre) => (subs.length ? subs : [""]).map((mid) => `${pre}${mid}${span.literal.text}`))
     }
+    return acc
   }
-  return outermost
+  if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const lefts = staticText(u.left, varInits, new Set(seen))
+    const rights = staticText(u.right, varInits, new Set(seen))
+    return (lefts.length ? lefts : [""]).flatMap((l) => (rights.length ? rights : [""]).map((r) => l + r))
+  }
+  if (ts.isIdentifier(u) && !seen.has(u.text)) {
+    seen.add(u.text)
+    return (varInits.get(u.text) ?? []).flatMap((init) => staticText(init, varInits, new Set(seen)))
+  }
+  return []
 }
 
 function resolveScope(node: ts.Node, sf: ts.SourceFile): { scope: string; scopeNode: ts.Node } {
-  const hono = resolveEnclosingHonoRoute(node)
-  if (hono) return { scope: hono.routeKey, scopeNode: hono.routeCall }
-  const outer = resolveEnclosingFunctionNode(node)
-  if (outer) return { scope: outer.name, scopeNode: outer.fnNode }
+  let outerFn: { name: string; fnNode: ts.Node } | null = null
+  let pathBranch: { path: string; ifNode: ts.IfStatement } | null = null
+  for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
+    if (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression)) {
+      const m = cur.expression.name.text
+      const a0 = HONO_ROUTE_METHODS.has(m) ? strLit(cur.arguments[0]) : null
+      if (m === "on" && a0 && strLit(cur.arguments[1])) {
+        return { scope: `${a0.toUpperCase()} ${strLit(cur.arguments[1])}`, scopeNode: cur }
+      }
+      if (a0?.startsWith("/")) return { scope: `${m.toUpperCase()} ${a0}`, scopeNode: cur }
+    }
+    if (!pathBranch && ts.isIfStatement(cur)) {
+      let branchPath: string | null = null
+      const walk = (n: ts.Node) => {
+        if (branchPath) return
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+          for (const [l, r] of [[n.left, n.right], [n.right, n.left]] as const) {
+            const ul = unwrap(l)
+            const rv = strLit(r)
+            if (ts.isPropertyAccessExpression(ul) && ul.name.text === "pathname" && rv?.startsWith("/")) {
+              branchPath = rv
+            }
+          }
+        }
+        ts.forEachChild(n, walk)
+      }
+      walk(cur.expression)
+      if (branchPath) pathBranch = { path: branchPath, ifNode: cur }
+    }
+    if (ts.isFunctionDeclaration(cur) && cur.name) outerFn = { name: cur.name.text, fnNode: cur }
+    else if (ts.isMethodDeclaration(cur) && cur.name) outerFn = { name: propName(cur.name) ?? "<method>", fnNode: cur }
+    else if (
+      (ts.isArrowFunction(cur) || ts.isFunctionExpression(cur))
+      && cur.parent && ts.isVariableDeclaration(cur.parent) && ts.isIdentifier(cur.parent.name)
+    ) {
+      outerFn = { name: cur.parent.name.text, fnNode: cur }
+    }
+  }
+  if (outerFn && pathBranch) return { scope: `${outerFn.name}[${pathBranch.path}]`, scopeNode: pathBranch.ifNode }
+  if (outerFn) return { scope: outerFn.name, scopeNode: outerFn.fnNode }
   return { scope: enclosingFn(node), scopeNode: sf }
 }
 
-function isTypingStartValue(expr: ts.Expression): boolean {
-  const inner = unwrap(expr)
-  if (stringLiteralText(inner) === "community:typing.start") return true
-  return (
-    ts.isPropertyAccessExpression(inner)
-    && inner.name.text === "TYPING_START"
-    && ts.isIdentifier(unwrap(inner.expression))
-    && (unwrap(inner.expression) as ts.Identifier).text === "WS_EVENTS"
-  )
+function collectFileEnv(sf: ts.SourceFile) {
+  const aliases = collectImportAliases(sf)
+  const wsEventsNames = new Set<string>(["WS_EVENTS"])
+  for (const [local, orig] of aliases) {
+    if (orig === "WS_EVENTS") wsEventsNames.add(local)
+  }
+  const localSinkAliases = new Map<string, string>()
+  const typingStartIdents = new Set<string>()
+  const varInits = new Map<string, ts.Expression[]>()
+  const bindVar = (name: string, init: ts.Expression) => {
+    const list = varInits.get(name)
+    if (list) list.push(init)
+    else varInits.set(name, [init])
+  }
+
+  const resolveExprSinkName = (expr: ts.Expression): string | null => {
+    const u = unwrap(expr)
+    if (ts.isIdentifier(u)) {
+      const canon = aliases.get(u.text) ?? u.text
+      return TRACKED_CALL_SINKS.has(canon) ? canon : (localSinkAliases.get(u.text) ?? null)
+    }
+    if (ts.isPropertyAccessExpression(u)) {
+      return TRACKED_CALL_SINKS.has(u.name.text) ? u.name.text : (localSinkAliases.get(u.name.text) ?? null)
+    }
+    if (ts.isElementAccessExpression(u) && u.argumentExpression) {
+      const key = strLit(u.argumentExpression)
+      return key && TRACKED_CALL_SINKS.has(key) ? key : (key ? (localSinkAliases.get(key) ?? null) : null)
+    }
+    return null
+  }
+
+  const isTypingStartExpr = (expr: ts.Expression): boolean => {
+    const u = unwrap(expr)
+    if (strLit(u) === "community:typing.start" || (ts.isIdentifier(u) && typingStartIdents.has(u.text))) return true
+    if (
+      (ts.isPropertyAccessExpression(u) && u.name.text === "TYPING_START")
+      || (ts.isElementAccessExpression(u) && strLit(u.argumentExpression) === "TYPING_START")
+    ) {
+      const base = unwrap(u.expression)
+      return ts.isIdentifier(base) && wsEventsNames.has(base.text)
+    }
+    return false
+  }
+
+  const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name)) {
+        bindVar(node.name.text, node.initializer)
+        const sink = resolveExprSinkName(node.initializer)
+        if (sink) localSinkAliases.set(node.name.text, sink)
+        if (isTypingStartExpr(node.initializer)) typingStartIdents.add(node.name.text)
+      } else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) {
+          if (!ts.isIdentifier(el.name)) continue
+          const orig = el.propertyName ? propName(el.propertyName) : el.name.text
+          if (orig && TRACKED_CALL_SINKS.has(orig)) localSinkAliases.set(el.name.text, orig)
+          if (orig === "TYPING_START") typingStartIdents.add(el.name.text)
+        }
+      }
+    } else if (ts.isPropertyAssignment(node)) {
+      const key = propName(node.name)
+      const sink = resolveExprSinkName(node.initializer)
+      if (key && sink) localSinkAliases.set(key, sink)
+    } else if (
+      ts.isCallExpression(node)
+      && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === "push"
+      && ts.isIdentifier(node.expression.expression)
+    ) {
+      for (const arg of node.arguments) bindVar(node.expression.expression.text, arg)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return { aliases, varInits, resolveExprSinkName, isTypingStartExpr }
 }
 
-function hasObjectPropString(node: ts.Node, key: string, value: string): boolean {
+function subtreeHasBotWakeKind(
+  node: ts.Node,
+  varInits: ReadonlyMap<string, readonly ts.Expression[]>,
+  seen = new Set<string>(),
+): boolean {
   let matched = false
   const visit = (cur: ts.Node) => {
     if (matched) return
-    if (
-      ts.isPropertyAssignment(cur)
-      && propName(cur.name) === key
-      && stringLiteralText(cur.initializer) === value
-    ) {
+    if (ts.isPropertyAssignment(cur) && propName(cur.name) === "kind" && strLit(cur.initializer) === "bot-wake") {
       matched = true
       return
+    }
+    if (ts.isIdentifier(cur) && !seen.has(cur.text) && varInits.has(cur.text)) {
+      seen.add(cur.text)
+      for (const init of varInits.get(cur.text)!) visit(init)
     }
     ts.forEachChild(cur, visit)
   }
@@ -538,94 +470,131 @@ function hasObjectPropString(node: ts.Node, key: string, value: string): boolean
   return matched
 }
 
-function isForwardWakePathExpr(expr: ts.Expression | undefined): boolean {
-  if (!expr) return false
-  const inner = unwrap(expr)
-  const lit = stringLiteralText(inner)
-  if (lit && (FORWARD_WAKE_PATHS.has(lit) || [...FORWARD_WAKE_PATHS].some((p) => lit.includes(p)))) {
-    return true
+function classifyUrlSink(urls: readonly string[]): string | null {
+  for (const url of urls) {
+    if (url === ROOM_TYPING_URL || url.endsWith("/room/typing")) return "room-typing-fetch"
+    if (FORWARD_WAKE_PATHS.some((p) => url.includes(p))) return "direct-forward-agent-wake"
+    if (
+      url === "http://internal/push" || url === "http://internal/push-batch"
+      || PUSH_PATH_SEGMENTS.some((p) => url.includes("/by-id/") && url.endsWith(p))
+    ) {
+      return "direct-machine-push"
+    }
   }
-  if (ts.isTemplateExpression(inner)) {
-    const text = inner.head.text + inner.templateSpans.map((s) => s.literal.text).join("")
-    return [...FORWARD_WAKE_PATHS].some((p) => text.includes(p))
-  }
-  return false
+  return null
 }
 
 function detectSinksInSourceFile(relFile: string, sf: ts.SourceFile): BotWakeObservedSite[] {
-  const aliases = collectImportAliases(sf)
-  const sites: BotWakeObservedSite[] = []
+  const env = collectFileEnv(sf)
+  const observed: BotWakeObservedSite[] = []
   const record = (sink: string, sinkNode: ts.Node) => {
     const { scope, scopeNode } = resolveScope(sinkNode, sf)
-    sites.push({
-      key: `${relFile}#${scope}#${sink}`,
-      file: relFile,
-      scope,
-      sink,
-      line: lineOf(sf, sinkNode),
-      scopeNode,
-      sinkNode,
+    observed.push({
+      key: `${relFile}#${scope}#${sink}`, file: relFile, scope, sink, line: lineOf(sf, sinkNode), scopeNode, sinkNode,
     })
   }
 
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node)) {
-      const callee = canonicalCallee(node.expression, aliases)
-      if (callee && TRACKED_CALL_SINKS.has(callee)) {
-        record(callee, node)
-      } else if (
+      const sinkName = env.resolveExprSinkName(node.expression)
+      const callee = canonicalCallee(node.expression, env.aliases)
+      if (sinkName) record(sinkName, node)
+      else if (
         callee === "enqueueQueueTasks"
         && node.arguments[1]
-        && hasObjectPropString(node.arguments[1], "kind", "bot-wake")
+        && subtreeHasBotWakeKind(node.arguments[1], env.varInits)
       ) {
         record("enqueueQueueTasks:bot-wake", node)
-      } else if (
-        (callee === "postMachinePath" || callee === "wsDoFetch")
-        && node.arguments.some((arg) => isForwardWakePathExpr(arg))
-      ) {
-        record("direct-forward-agent-wake", node)
-      }
-    } else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Request") {
-      const urlLit = stringLiteralText(node.arguments?.[0])
-      if (urlLit === ROOM_TYPING_URL) {
-        record("room-typing-fetch", node)
-      } else if (
-        relFile !== "src/ws-do/src/routes/community-machine-delivery.ts"
-        && isForwardWakePathExpr(node.arguments?.[0])
-      ) {
-        record("direct-forward-agent-wake", node)
+      } else if (callee === "postMachinePath") {
+        const suffix = strLit(node.arguments[2])
+        if (suffix === "push" || suffix === "push-batch") record("postMachinePath:push", node)
+        else if (suffix && FORWARD_WAKE_PATHS.some((p) => `/${suffix}` === p)) record("direct-forward-agent-wake", node)
+      } else if (callee === "wsDoFetch" && node.arguments[1]) {
+        const kind = classifyUrlSink(staticText(node.arguments[1], env.varInits))
+        if (kind) record(kind, node)
+      } else if (callee === "fetch" && node.arguments[0]) {
+        const arg0 = unwrap(node.arguments[0])
+        const isReq = ts.isNewExpression(arg0) && ts.isIdentifier(arg0.expression) && arg0.expression.text === "Request"
+        const urlExpr = isReq ? arg0.arguments?.[0] : arg0
+        const kind = classifyUrlSink(staticText(urlExpr, env.varInits))
+        const isDeliveryRouter = relFile === "src/ws-do/src/routes/community-machine-delivery.ts"
+        if (kind && !(kind === "direct-forward-agent-wake" && isDeliveryRouter)) {
+          record(kind, node)
+        }
       }
     } else if (
-      ts.isPropertyAssignment(node)
-      && propName(node.name) === "type"
-      && isTypingStartValue(node.initializer)
+      ts.isPropertyAssignment(node) && propName(node.name) === "type" && env.isTypingStartExpr(node.initializer)
     ) {
       record("typing-start-emit", node)
     }
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  return sites
+  return observed
+}
+
+function isInConditionalContext(node: ts.Node, stopAt: ts.Node): boolean {
+  for (let cur: ts.Node | undefined = node; cur && cur !== stopAt; cur = cur.parent) {
+    const p: ts.Node | undefined = cur.parent
+    if (!p) break
+    if ((ts.isIfStatement(p) && cur === p.expression) || ts.isConditionalExpression(p) || ts.isReturnStatement(p)) {
+      return true
+    }
+    if (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken) return true
+    if (
+      ts.isBinaryExpression(p)
+      && (p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+        || p.operatorToken.kind === ts.SyntaxKind.BarBarToken
+        || p.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+        || p.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    ) {
+      return true
+    }
+    if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === "Boolean") return true
+  }
+  return false
+}
+
+function callHasOption(call: ts.CallExpression, key: string, expectedVal: string): boolean {
+  for (const arg of call.arguments) {
+    const u = unwrap(arg)
+    if (!ts.isObjectLiteralExpression(u)) continue
+    for (const prop of u.properties) {
+      if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === key && expectedVal === "*") return true
+      if (!ts.isPropertyAssignment(prop) || propName(prop.name) !== key) continue
+      if (expectedVal === "*") return true
+      const val = unwrap(prop.initializer)
+      if (
+        (expectedVal === "true" && val.kind === ts.SyntaxKind.TrueKeyword)
+        || (expectedVal === "false" && val.kind === ts.SyntaxKind.FalseKeyword)
+        || strLit(val) === expectedVal
+      ) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 function astSatisfiesGuard(
   scopeNode: ts.Node,
   sinkNode: ts.Node | null,
-  guard: BotWakeGuardRequirement,
+  spec: string,
   aliases: ReadonlyMap<string, string>,
 ): boolean {
-  if (guard.kind === "if-positive-guard" && sinkNode) {
+  const sep = spec.indexOf(":")
+  const kind = spec.slice(0, sep)
+  const rest = spec.slice(sep + 1)
+
+  if (kind === "pos" && sinkNode) {
     for (let cur: ts.Node | undefined = sinkNode; cur && cur !== scopeNode; cur = cur.parent) {
       const p: ts.Node | undefined = cur.parent
       if (p && ts.isIfStatement(p) && cur === p.thenStatement) {
         const cond = unwrap(p.expression)
         if (
-          ts.isBinaryExpression(cond)
-          && cond.operatorToken.kind === ts.SyntaxKind.GreaterThanToken
-          && ts.isIdentifier(unwrap(cond.left))
-          && (unwrap(cond.left) as ts.Identifier).text === guard.ident
-          && ts.isNumericLiteral(unwrap(cond.right))
-          && (unwrap(cond.right) as ts.NumericLiteral).text === "0"
+          ts.isBinaryExpression(cond) && cond.operatorToken.kind === ts.SyntaxKind.GreaterThanToken
+          && ts.isIdentifier(unwrap(cond.left)) && (unwrap(cond.left) as ts.Identifier).text === rest
+          && ts.isNumericLiteral(unwrap(cond.right)) && (unwrap(cond.right) as ts.NumericLiteral).text === "0"
         ) {
           return true
         }
@@ -637,43 +606,52 @@ function astSatisfiesGuard(
   let matched = false
   const visit = (node: ts.Node) => {
     if (matched) return
-    if (guard.kind === "call" && ts.isCallExpression(node)) {
-      if (canonicalCallee(node.expression, aliases) === guard.name) {
+    if (kind === "call" && ts.isCallExpression(node) && canonicalCallee(node.expression, aliases) === rest) {
+      matched = true
+      return
+    }
+    if (kind === "read" || kind === "cond") {
+      const boundName = ts.isBindingElement(node)
+        ? (node.propertyName ? propName(node.propertyName) : ts.isIdentifier(node.name) ? node.name.text : undefined)
+        : undefined
+      const isRead = (ts.isPropertyAccessExpression(node) && node.name.text === rest) || boundName === rest
+      if (isRead && (kind === "read" || isInConditionalContext(node, scopeNode))) {
         matched = true
         return
       }
-    } else if (guard.kind === "member-read") {
-      if (ts.isPropertyAccessExpression(node) && node.name.text === guard.name) {
-        matched = true
-        return
-      }
-      if (ts.isBindingElement(node)) {
-        const bound = node.propertyName
-          ? propName(node.propertyName)
-          : ts.isIdentifier(node.name) ? node.name.text : undefined
-        if (bound === guard.name) {
-          matched = true
-          return
-        }
-      }
-    } else if (guard.kind === "guard-compare" && ts.isBinaryExpression(node)) {
+    } else if (kind === "cmp" && ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind
-      if (
-        op === ts.SyntaxKind.EqualsEqualsEqualsToken
-        || op === ts.SyntaxKind.ExclamationEqualsEqualsToken
-      ) {
-        const checkSide = (lhs: ts.Expression, rhs: ts.Expression) => {
-          const uLhs = unwrap(lhs)
-          return (
-            ts.isPropertyAccessExpression(uLhs)
-            && uLhs.name.text === guard.leftMember
-            && stringLiteralText(rhs) === guard.literal
-          )
+      if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) {
+        const [member, lit] = rest.split("=")
+        const check = (l: ts.Expression, r: ts.Expression) => {
+          const ul = unwrap(l)
+          return ts.isPropertyAccessExpression(ul) && ul.name.text === member && strLit(r) === lit
         }
-        if (checkSide(node.left, node.right) || checkSide(node.right, node.left)) {
+        if (check(node.left, node.right) || check(node.right, node.left)) {
           matched = true
           return
         }
+      }
+    } else if (kind === "opt" && ts.isCallExpression(node)) {
+      const [fnName, kv] = rest.split(":")
+      const [optKey, optVal] = (kv ?? "").split("=")
+      if (
+        fnName && optKey && optVal
+        && canonicalCallee(node.expression, aliases) === fnName
+        && callHasOption(node, optKey, optVal)
+      ) {
+        matched = true
+        return
+      }
+    } else if (kind === "arg" && ts.isCallExpression(node)) {
+      const [fnName, expectedArg] = rest.split(":")
+      if (
+        fnName && expectedArg
+        && canonicalCallee(node.expression, aliases) === fnName
+        && node.arguments.some((a) => strLit(a) === expectedArg)
+      ) {
+        matched = true
+        return
       }
     }
     ts.forEachChild(node, visit)
@@ -682,30 +660,19 @@ function astSatisfiesGuard(
   return matched
 }
 
-function formatGuardRequirement(guard: BotWakeGuardRequirement): string {
-  if (guard.kind === "call") return `call ${guard.name}()`
-  if (guard.kind === "member-read") return `read .${guard.name}`
-  if (guard.kind === "guard-compare") return `compare .${guard.leftMember} with "${guard.literal}"`
-  return `guard if (${guard.ident} > 0)`
-}
-
 function findNamedFunctionNode(sf: ts.SourceFile, fnName: string): ts.Node | null {
   let found: ts.Node | null = null
   const visit = (node: ts.Node) => {
     if (found) return
-    if (ts.isFunctionDeclaration(node) && node.name?.text === fnName) {
-      found = node
-      return
-    }
-    if (ts.isMethodDeclaration(node) && propName(node.name) === fnName) {
+    if (
+      (ts.isFunctionDeclaration(node) && node.name?.text === fnName)
+      || (ts.isMethodDeclaration(node) && propName(node.name) === fnName)
+    ) {
       found = node
       return
     }
     if (
-      ts.isVariableDeclaration(node)
-      && ts.isIdentifier(node.name)
-      && node.name.text === fnName
-      && node.initializer
+      ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === fnName && node.initializer
       && (ts.isArrowFunction(unwrap(node.initializer)) || ts.isFunctionExpression(unwrap(node.initializer)))
     ) {
       found = unwrap(node.initializer)
@@ -717,31 +684,19 @@ function findNamedFunctionNode(sf: ts.SourceFile, fnName: string): ts.Node | nul
   return found
 }
 
-function isScannableProdTs(relPath: string): boolean {
-  return (
-    relPath.endsWith(".ts")
-    && isProductionSourcePath(relPath)
-    && !relPath.endsWith("/test-harness.ts")
-  )
-}
-
-export function scanBotWakeContracts(
-  root: string,
-  options?: BotWakeAuditOptions,
-): BotWakeAuditResult {
+export function scanBotWakeContracts(root: string, options?: BotWakeAuditOptions): BotWakeAuditResult {
   const allowlist = options?.allowlist ?? BOT_WAKE_SITE_ALLOWLIST
   const gateRules = options?.gateRules ?? BOT_WAKE_GATE_GUARD_RULES
-
-  const entries: Array<{ file: string; source: string }> = options?.singleFileOverride
+  const entries = options?.singleFileOverride
     ? [options.singleFileOverride]
     : (() => {
-        const files = walkRepoFiles(root, SCAN_ROOTS, (relPath) => isScannableProdTs(relPath))
-        const byPath = new Map(files.map((entry) => [entry.file, entry.source]))
-        if (options?.sourceOverrides) {
-          for (const [file, source] of Object.entries(options.sourceOverrides)) {
-            byPath.set(file, source)
-          }
-        }
+        const files = walkRepoFiles(
+          root,
+          SCAN_ROOTS,
+          (rel) => rel.endsWith(".ts") && isProductionSourcePath(rel) && !rel.endsWith("/test-harness.ts"),
+        )
+        const byPath = new Map(files.map((e) => [e.file, e.source]))
+        for (const [f, src] of Object.entries(options?.sourceOverrides ?? {})) byPath.set(f, src)
         return [...byPath.entries()]
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([file, source]) => ({ file, source }))
@@ -750,61 +705,49 @@ export function scanBotWakeContracts(
   const parsedByFile = new Map<string, { sf: ts.SourceFile; aliases: Map<string, string> }>()
   const observedSites: BotWakeObservedSite[] = []
   const violations: BotWakeViolation[] = []
+  const push = (kind: BotWakeViolationKind, file: string, line: number, key: string, detail: string) =>
+    violations.push({ kind, file, line, key, detail })
 
   for (const { file, source } of entries) {
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    const aliases = collectImportAliases(sf)
-    parsedByFile.set(file, { sf, aliases })
+    parsedByFile.set(file, { sf, aliases: collectImportAliases(sf) })
     observedSites.push(...detectSinksInSourceFile(file, sf))
   }
 
   const sitesByKey = new Map<string, BotWakeObservedSite[]>()
-  for (const site of observedSites) {
-    const list = sitesByKey.get(site.key)
-    if (list) list.push(site)
-    else sitesByKey.set(site.key, [site])
+  for (const item of observedSites) {
+    const list = sitesByKey.get(item.key)
+    if (list) list.push(item)
+    else sitesByKey.set(item.key, [item])
   }
 
-  for (const [key, sites] of sitesByKey) {
+  for (const [key, list] of sitesByKey) {
     const rule = Object.hasOwn(allowlist, key) ? allowlist[key] : undefined
     if (!rule) {
-      for (const site of sites) {
-        violations.push({
-          kind: "unaudited-wake-site",
-          file: site.file,
-          line: site.line,
-          key,
-          detail:
-            `Unaudited Bot wake / typing / private-inbox sink "${site.sink}" in ${site.scope}. `
-            + "Audit its auth/write/mute/hidden-bot guards and register it in BOT_WAKE_SITE_ALLOWLIST.",
-        })
+      for (const item of list) {
+        push(
+          "unaudited-wake-site", item.file, item.line, key,
+          `Unaudited Bot wake / typing / private-inbox sink "${item.sink}" in ${item.scope}.`,
+        )
       }
       continue
     }
-
-    if (sites.length > rule.count) {
-      const extra = sites[rule.count]!
-      violations.push({
-        kind: "extra-wake-site-in-scope",
-        file: extra.file,
-        line: extra.line,
-        key,
-        detail: `Expected ${rule.count} call(s) for "${key}" but observed ${sites.length}.`,
-      })
+    if (list.length > rule.count) {
+      const extra = list[rule.count]!
+      push(
+        "extra-wake-site-in-scope", extra.file, extra.line, key,
+        `Expected ${rule.count} call(s) for "${key}" but observed ${list.length}.`,
+      )
     }
-
-    const parsed = parsedByFile.get(sites[0]!.file)
+    const parsed = parsedByFile.get(list[0]!.file)
     if (parsed) {
-      for (const site of sites) {
+      for (const item of list) {
         for (const guard of rule.requiredGuards) {
-          if (!astSatisfiesGuard(site.scopeNode, site.sinkNode, guard, parsed.aliases)) {
-            violations.push({
-              kind: "missing-wake-guard",
-              file: site.file,
-              line: site.line,
-              key,
-              detail: `Wake site "${key}" is missing required guard: ${formatGuardRequirement(guard)}.`,
-            })
+          if (!astSatisfiesGuard(item.scopeNode, item.sinkNode, guard, parsed.aliases)) {
+            push(
+              "missing-wake-guard", item.file, item.line, key,
+              `Wake site "${key}" is missing required guard "${guard}".`,
+            )
           }
         }
       }
@@ -816,57 +759,36 @@ export function scanBotWakeContracts(
     if (options?.singleFileOverride && targetFile !== options.singleFileOverride.file) continue
     const observedCount = sitesByKey.get(key)?.length ?? 0
     if (observedCount < rule.count) {
-      violations.push({
-        kind: "stale-allowlist-entry",
-        file: targetFile,
-        line: 1,
-        key,
-        detail:
-          `Stale BOT_WAKE_SITE_ALLOWLIST entry "${key}": expected ${rule.count} site(s), `
-          + `observed ${observedCount}.`,
-      })
+      push(
+        "stale-allowlist-entry", targetFile, 1, key,
+        `Stale BOT_WAKE_SITE_ALLOWLIST entry "${key}": expected ${rule.count}, observed ${observedCount}.`,
+      )
     }
   }
 
   for (const rule of gateRules) {
     if (options?.singleFileOverride && rule.file !== options.singleFileOverride.file) continue
     let parsed = parsedByFile.get(rule.file)
-    if (!parsed) {
-      const fullPath = resolve(root, rule.file)
-      if (existsSync(fullPath)) {
-        const sf = ts.createSourceFile(
-          rule.file,
-          readFileSync(fullPath, "utf8"),
-          ts.ScriptTarget.Latest,
-          true,
-          ts.ScriptKind.TS,
-        )
-        parsed = { sf, aliases: collectImportAliases(sf) }
-        parsedByFile.set(rule.file, parsed)
-      }
+    if (!parsed && existsSync(resolve(root, rule.file))) {
+      const src = readFileSync(resolve(root, rule.file), "utf8")
+      const sf = ts.createSourceFile(rule.file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+      parsed = { sf, aliases: collectImportAliases(sf) }
+      parsedByFile.set(rule.file, parsed)
     }
     const fnNode = parsed ? findNamedFunctionNode(parsed.sf, rule.fnName) : null
     if (!parsed || !fnNode) {
-      violations.push({
-        kind: "missing-gate-function",
-        file: rule.file,
-        line: 1,
-        key: `${rule.file}#${rule.fnName}`,
-        detail: `Required Bot wake/typing guard function "${rule.fnName}" not found in ${rule.file}.`,
-      })
+      push(
+        "missing-gate-function", rule.file, 1, `${rule.file}#${rule.fnName}`,
+        `Required Bot wake/typing guard function "${rule.fnName}" not found in ${rule.file}.`,
+      )
       continue
     }
     for (const guard of rule.requiredGuards) {
       if (!astSatisfiesGuard(fnNode, null, guard, parsed.aliases)) {
-        violations.push({
-          kind: "missing-wake-guard",
-          file: rule.file,
-          line: lineOf(parsed.sf, fnNode),
-          key: `${rule.file}#${rule.fnName}`,
-          detail:
-            `Gate function "${rule.fnName}" in ${rule.file} is missing required guard: `
-            + `${formatGuardRequirement(guard)}.`,
-        })
+        push(
+          "missing-wake-guard", rule.file, lineOf(parsed.sf, fnNode), `${rule.file}#${rule.fnName}`,
+          `Gate function "${rule.fnName}" in ${rule.file} is missing required guard "${guard}".`,
+        )
       }
     }
   }

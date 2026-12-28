@@ -767,7 +767,10 @@
       "file": "scripts/ci/contracts/bot-wake-contract.test.ts",
       "prefixes": [
         "src/api/src/",
-        "src/ws-do/src/"
+        "src/ws-do/src/",
+        "src/shared/src/community/",
+        "src/shared/src/db/queries/community/",
+        "src/queue-worker/src/"
       ]
     },
     {
