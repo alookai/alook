@@ -13,7 +13,7 @@ import { recordAnalyticsEvent } from "../services/analytics"
 import { syncOwnerScheduleAlarm } from "../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../services/db"
 import { withIdempotency } from "../services/idempotency"
-import { resolveMessageRefForBot } from "../services/resolve-ref"
+import { resolveMessageTarget } from "../services/resolve-ref"
 import {
   buildScheduleOccurrences,
   hydrateScheduleEvents,
@@ -43,6 +43,51 @@ const serverReadOnlyResponse = () =>
     { error: formatAccessDeniedError("server_read_only", "forbidden") },
     { status: 403 },
   )
+
+async function resolveScheduleSourceMessageRef(
+  db: ReturnType<typeof getPrimaryDb>,
+  botUserId: string,
+  refParts: { channelRef: string; seq: number },
+): Promise<
+  | { ok: true; messageId: string; channelId: string }
+  | { ok: false; response: Response }
+> {
+  const resolved = await resolveMessageTarget(
+    db,
+    botUserId,
+    { ref: refParts.channelRef },
+    "bot",
+    "communicate",
+  )
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      response: Response.json({ error: resolved.error }, { status: resolved.status }),
+    }
+  }
+  const { access } = resolved.value
+  if (
+    access.channel.archived
+    || (access.surface === "channel" && access.parentChannel?.archived)
+  ) {
+    return {
+      ok: false,
+      response: Response.json({ error: "channel is archived" }, { status: 403 }),
+    }
+  }
+  const message = await queries.communityMessage.getMessageIdentityByChannelAndSeq(
+    db,
+    { channelId: resolved.value.target.channelId },
+    refParts.seq,
+  )
+  if (!message) {
+    return {
+      ok: false,
+      response: Response.json({ error: "message not found" }, { status: 404 }),
+    }
+  }
+  return { ok: true, messageId: message.id, channelId: message.channelId }
+}
 
 async function requireScheduleEventCreator(
   db: ReturnType<typeof getPrimaryDb>,
@@ -232,21 +277,8 @@ export const scheduleRoutes = new Hono<AppEnv>()
         }
 
         const db = getPrimaryDb(c.env.DB)
-        const resolvedMessage = await resolveMessageRefForBot(
-          db,
-          bot.userId,
-          { channel: refParts.channelRef, seq: refParts.seq },
-          { requireSurfaceAccess: true },
-        )
-        if (!resolvedMessage.ok) {
-          return Response.json(
-            { error: resolvedMessage.error },
-            { status: resolvedMessage.status },
-          )
-        }
-        if (resolvedMessage.writeBlockedReason === "server_read_only") {
-          return serverReadOnlyResponse()
-        }
+        const resolvedMessage = await resolveScheduleSourceMessageRef(db, bot.userId, refParts)
+        if (!resolvedMessage.ok) return resolvedMessage.response
 
         const startedAt = Date.now()
         const created = await withD1Retry(
@@ -385,21 +417,8 @@ export const scheduleRoutes = new Hono<AppEnv>()
           400,
         )
       }
-      const resolvedMessage = await resolveMessageRefForBot(
-        db,
-        bot.userId,
-        { channel: refParts.channelRef, seq: refParts.seq },
-        { requireSurfaceAccess: true },
-      )
-      if (!resolvedMessage.ok) {
-        return Response.json(
-          { error: resolvedMessage.error },
-          { status: resolvedMessage.status },
-        )
-      }
-      if (resolvedMessage.writeBlockedReason === "server_read_only") {
-        return serverReadOnlyResponse()
-      }
+      const resolvedMessage = await resolveScheduleSourceMessageRef(db, bot.userId, refParts)
+      if (!resolvedMessage.ok) return resolvedMessage.response
       sourceMessageId = resolvedMessage.messageId
       sourceChannelId = resolvedMessage.channelId
     }
@@ -452,19 +471,26 @@ export const scheduleRoutes = new Hono<AppEnv>()
     return c.json({ event }, 200)
   })
   .delete("/events/:id", requireCommunityActor(), async (c) => {
-    const gate = requireBotActor(c.get("actor")!)
-    if (!gate.ok) return gate.response
-    const bot = gate.bot
-
+    const actor = c.get("actor")!
     const eventId = c.req.param("id")?.trim()
     if (!eventId) return c.json({ error: "missing event id" }, 400)
 
     const db = getPrimaryDb(c.env.DB)
-    const ownerUserId = bot.ownerUserId
-    const ownership = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "delete")
-    if (!ownership.ok) return ownership.response
+    let ownerUserId: string
+    let createdByUserId: string | undefined
+    if (actor.kind === "human") {
+      ownerUserId = actor.userId
+    } else {
+      const gate = requireBotActor(actor)
+      if (!gate.ok) return gate.response
+      const bot = gate.bot
+      ownerUserId = bot.ownerUserId
+      createdByUserId = bot.userId
+      const ownership = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "delete")
+      if (!ownership.ok) return ownership.response
+    }
     const deleted = await withD1Retry(
-      () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId, bot.userId),
+      () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId, createdByUserId),
       { route: "schedule:delete" },
     )
     if (!deleted) return c.json({ error: "schedule event not found" }, 404)

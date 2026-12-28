@@ -1294,4 +1294,162 @@ describe("Page ownership, bindings, and public share", () => {
     expect(channels.sort()).toEqual(["ch-owner-direct", "public"]);
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
+
+  it("blocks interactive page delegation on archived channels/parents and creator-bot wakes on read-only/muted/unfriended surfaces", async () => {
+    const now = "2026-12-29T00:00:00.000Z";
+    const appPage = await resource("pg-wake-guard");
+    const docArchive = await createAttachment(store.db, {
+      uploaderId: "bot",
+      r2Key: "attachments/doc-wake-guard.md",
+      filename: "doc.md",
+      contentType: "text/markdown",
+      size: 64,
+    });
+    const docPage = await createPage(store.db, {
+      id: "doc-wake-guard", artifactId: "art_doc_wg", archiveAttachmentId: docArchive.id,
+      ownerUserId: "owner", botId: "bot", type: "docs", title: "Doc Guard", createdAt: now,
+    });
+
+    store.sqlite.exec(`
+      UPDATE community_server_member SET hide_my_bots = 0
+        WHERE server_id = 'server' AND user_id IN ('owner', 'bot');
+      INSERT INTO community_channel (
+        id, server_id, name, type, posting_policy, bot_default_permission,
+        archived, default_notification_level, creator_id, created_at
+      ) VALUES
+        ('ch-wg-arch', 'server', 'arch', 'text', 'everyone', 'write', 1, NULL, 'owner', '${now}'),
+        ('ch-wg-arch-p', 'server', 'arch-p', 'text', 'everyone', 'write', 1, NULL, 'owner', '${now}'),
+        ('ch-wg-ro-bot', 'server', 'ro-bot', 'text', 'everyone', 'read', 0, NULL, 'owner', '${now}'),
+        ('ch-wg-pr', 'server', 'pr', 'text', 'everyone', 'write', 0, NULL, 'owner', '${now}'),
+        ('ch-wg-adm', 'server', 'adm', 'text', 'admins_only', 'write', 0, NULL, 'owner', '${now}'),
+        ('ch-wg-def-none', 'server', 'def-none', 'text', 'everyone', 'write', 0, 'nothing', 'owner', '${now}'),
+        ('ch-wg-p-none', 'server', 'p-none', 'text', 'everyone', 'write', 0, 'nothing', 'owner', '${now}'),
+        ('ch-wg-dm-nf', NULL, '', 'dm', 'everyone', 'write', 0, NULL, 'owner', '${now}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm-wg-pr', 'ch-wg-pr', 'bot', 'perm_read', '${now}'),
+        ('cm-wg-adm-r', 'ch-wg-adm', 'reader', 'poster', '${now}'),
+        ('cm-wg-dm-1', 'ch-wg-dm-nf', 'bot', 'access', '${now}'),
+        ('cm-wg-dm-2', 'ch-wg-dm-nf', 'reader', 'access', '${now}');
+      INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+        ('m-wg-arch', 'ch-wg-arch', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-arch-p', 'ch-wg-arch-p', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-ro-bot', 'ch-wg-ro-bot', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-pr', 'ch-wg-pr', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-adm', 'ch-wg-adm', 'owner', 'p', 'default', 1, '${now}'),
+        ('m-wg-def-none', 'ch-wg-def-none', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-p-none', 'ch-wg-p-none', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-dm-nf', 'ch-wg-dm-nf', 'bot', 'p', 'default', 1, '${now}');
+      INSERT INTO community_channel (
+        id, server_id, parent_channel_id, parent_message_id, name, type,
+        archived, default_notification_level, creator_id, created_at
+      ) VALUES
+        ('th-wg-arch', 'server', 'ch-wg-arch-p', 'm-wg-arch-p', 'th-a', 'thread', 0, NULL, 'owner', '${now}'),
+        ('th-wg-p-none', 'server', 'ch-wg-p-none', 'm-wg-p-none', 'th-n', 'thread', 0, NULL, 'owner', '${now}');
+      INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
+        ('m-wg-th-arch', 'th-wg-arch', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-th-p-none', 'th-wg-p-none', 'bot', 'p', 'default', 1, '${now}');
+    `);
+    for (const [msgId, authorId] of [
+      ["public-message", "bot"],
+      ["m-wg-arch", "bot"],
+      ["m-wg-th-arch", "bot"],
+      ["m-wg-ro-bot", "bot"],
+      ["m-wg-pr", "bot"],
+      ["m-wg-adm", "owner"],
+      ["m-wg-def-none", "bot"],
+      ["m-wg-th-p-none", "bot"],
+      ["m-wg-dm-nf", "bot"],
+    ] as const) {
+      await pageBindingStatement(store.db, binding(appPage.id, msgId, authorId));
+    }
+    await pageBindingStatement(store.db, binding(docPage.id, "m-wg-arch", "bot"));
+    await pageBindingStatement(store.db, binding(docPage.id, "m-wg-th-arch", "bot"));
+
+    // 1. Archived channel & thread under archived parent: delegation blocks write + doc edit + viewer canWrite/canSend
+    for (const msgId of ["m-wg-arch", "m-wg-th-arch"]) {
+      const acc = await resolvePageInteractiveAccess(
+        store.db, appPage.id, { kind: "human", userId: "reader" }, msgId,
+      );
+      expect(acc?.canWrite).toBe(false);
+      expect(await resolvePageCreatorBot(store.db, acc!, "reader")).toBeNull();
+      const docAcc = await resolveDocAccess(
+        store.db, docPage.id, { kind: "human", userId: "reader" }, msgId,
+      );
+      expect(docAcc?.canEdit).toBe(false);
+    }
+    // Direct resolvePageCreatorBot with archived channel also fails closed
+    expect(await resolvePageCreatorBot(store.db, {
+      page: { botId: "bot", ownerUserId: "owner", type: "page" },
+      canWrite: true,
+      visibilityScopes: [],
+      writableChannels: [{
+        channelId: "ch-wg-arch",
+        scope: { kind: "server", serverId: "server", viewerId: "reader", revealToOwner: true },
+      }],
+    }, "reader")).toBeNull();
+    // Owner keeps write + send on own page even when linked to archived channel
+    const ownArch = await resolvePageInteractiveAccess(
+      store.db, appPage.id, { kind: "human", userId: "owner" }, "m-wg-arch",
+    );
+    expect(ownArch?.canWrite).toBe(true);
+    expect(await resolvePageCreatorBot(store.db, ownArch!, "owner")).toMatchObject({ id: "bot" });
+
+    // 2. Creator-bot write restrictions (channel_read_only, perm_read, admins_only, unfriended DM)
+    for (const msgId of ["m-wg-ro-bot", "m-wg-pr", "m-wg-adm", "m-wg-dm-nf"]) {
+      const acc = await resolvePageInteractiveAccess(
+        store.db, appPage.id, { kind: "human", userId: "reader" }, msgId,
+      );
+      expect(await resolvePageCreatorBot(store.db, acc!, "reader")).toBeNull();
+    }
+
+    // 3. server_read_only on bot blocks creator-bot wake while reader still has canWrite
+    const pubAcc = await resolvePageInteractiveAccess(
+      store.db, appPage.id, { kind: "human", userId: "reader" }, "public-message",
+    );
+    expect(pubAcc?.canWrite).toBe(true);
+    expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toMatchObject({ id: "bot" });
+    store.sqlite
+      .prepare("UPDATE community_server_member SET bot_access_mode = 'read_only' WHERE server_id = 'server' AND user_id = 'bot'")
+      .run();
+    expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toBeNull();
+    const stubPageHost = {
+      fetch: async () => Response.json({
+        directUrl: "https://alook.page/direct/wg",
+        contentOrigin: "https://alook.page",
+      }),
+    };
+    const roViewer = await issuePageViewer(
+      store.db, appPage.id, "reader", "https://alook.page", Date.now(), "public-message",
+      { serviceKey: "k".repeat(32), pageHost: stubPageHost },
+    );
+    expect(roViewer).toMatchObject({ canWrite: true, canSend: false, botName: null });
+    const archViewer = await issuePageViewer(
+      store.db, appPage.id, "reader", "https://alook.page", Date.now(), "m-wg-arch",
+      { serviceKey: "k".repeat(32), pageHost: stubPageHost },
+    );
+    expect(archViewer).toMatchObject({ canWrite: false, canSend: false, botName: null });
+    store.sqlite
+      .prepare("UPDATE community_server_member SET bot_access_mode = 'read_write' WHERE server_id = 'server' AND user_id = 'bot'")
+      .run();
+
+    // 4. Notification level = 'nothing' (channel default, parent default, user channel, user server)
+    for (const msgId of ["m-wg-def-none", "m-wg-th-p-none"]) {
+      const acc = await resolvePageInteractiveAccess(
+        store.db, appPage.id, { kind: "human", userId: "reader" }, msgId,
+      );
+      expect(acc?.canWrite).toBe(true);
+      expect(await resolvePageCreatorBot(store.db, acc!, "reader")).toBeNull();
+    }
+    store.sqlite.exec(`
+      INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level)
+      VALUES ('ns-wg-srv', 'bot', 'server', NULL, 'nothing');
+    `);
+    expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toBeNull();
+    // Channel-level 'mentions' overrides server-level 'nothing' -> allowed again
+    store.sqlite.exec(`
+      INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level)
+      VALUES ('ns-wg-ch', 'bot', NULL, 'public', 'mentions');
+    `);
+    expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toMatchObject({ id: "bot" });
+  });
 });

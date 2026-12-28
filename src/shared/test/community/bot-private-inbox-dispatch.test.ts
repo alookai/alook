@@ -1494,4 +1494,196 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
       },
     )
   })
+
+  it("blocks schedule wakes on server_read_only, channel_read_only, admins_only, archived, unfriended DM, and level=none without breaking webhooks or friend DMs", async () => {
+    sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1'").run()
+    seedUser("stranger_1", "Stranger", "3001", "stranger@test.local")
+    seedUser("friend_1", "Friend", "3002", "friend@test.local")
+    seedChannelWithMessage({
+      id: "ch_ro_def", serverId: "srv_1", name: "ro-def", type: "text",
+      msgId: "msg_ro_def", seq: 1, content: "ro def",
+    })
+    sqlite.prepare("UPDATE community_channel SET bot_default_permission = 'read' WHERE id = 'ch_ro_def'").run()
+    seedChannelWithMessage({
+      id: "ch_perm_read", serverId: "srv_1", name: "perm-read", type: "text",
+      msgId: "msg_perm_read", seq: 1, content: "perm read",
+    })
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('cm_pr_1', 'ch_perm_read', 'bot_1', 'perm_read', ?)",
+    ).run(NOW_ISO)
+    seedChannelWithMessage({
+      id: "ch_admins", serverId: "srv_1", name: "admins", type: "text",
+      msgId: "msg_admins", seq: 1, content: "admins",
+    })
+    sqlite.prepare("UPDATE community_channel SET posting_policy = 'admins_only' WHERE id = 'ch_admins'").run()
+    seedChannelWithMessage({
+      id: "ch_archived", serverId: "srv_1", name: "archived", type: "text",
+      msgId: "msg_archived", seq: 1, content: "arch",
+    })
+    sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = 'ch_archived'").run()
+    seedChannelWithMessage({
+      id: "ch_arch_parent", serverId: "srv_1", name: "arch-parent", type: "text",
+      msgId: "msg_arch_parent", seq: 1, content: "arch parent",
+    })
+    sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = 'ch_arch_parent'").run()
+    seedChannelWithMessage({
+      id: "th_arch_parent", serverId: "srv_1", name: "child", type: "thread",
+      parentChannelId: "ch_arch_parent", parentMessageId: "msg_arch_parent",
+      msgId: "msg_th_arch_parent", seq: 1, content: "child",
+    })
+    seedChannelWithMessage({
+      id: "ch_def_none", serverId: "srv_1", name: "def-none", type: "text",
+      msgId: "msg_def_none", seq: 1, content: "def none",
+    })
+    sqlite.prepare("UPDATE community_channel SET default_notification_level = 'nothing' WHERE id = 'ch_def_none'").run()
+    seedChannelWithMessage({
+      id: "th_def_none", serverId: "srv_1", name: "child-none", type: "thread",
+      parentChannelId: "ch_def_none", parentMessageId: "msg_def_none",
+      msgId: "msg_th_def_none", seq: 1, content: "child under default nothing",
+    })
+    seedChannelWithMessage({
+      id: "ch_dm_unfriended", type: "dm", members: ["bot_1", "stranger_1"],
+      msgId: "msg_dm_unfriended", seq: 1, content: "stranger dm",
+    })
+    seedChannelWithMessage({
+      id: "ch_dm_friend", type: "dm", members: ["bot_1", "friend_1"],
+      msgId: "msg_dm_friend", seq: 1, content: "friend dm",
+    })
+    sqlite.prepare(
+      "INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES ('fr_ok_1', 'friend_1', 'bot_1', 'accepted', ?, ?)",
+    ).run(NOW_ISO, NOW_ISO)
+
+    const fireOnce = async (sourceChannelId: string, sourceMessageId: string, startAtMs: number) => {
+      const ev = await createSchedule({
+        title: `Check ${sourceChannelId}`,
+        sourceChannelId,
+        sourceMessageId,
+        startAtMs,
+      })
+      const run = await communitySchedule.claimDueEventOccurrence(db, ev, startAtMs + 1_000)
+      const pending = await communityBotPrivateInbox.listPendingPrivateInboxEventsForBot(db, "bot_1", 50)
+      const inboxEv = pending.find((p) => p.sourceRefId === run!.id)!
+      const pushed: unknown[] = []
+      const res = await dispatchBotPrivateInboxEvent(db, async (_m, cmd) => {
+        pushed.push(cmd)
+        return { sent: 1 }
+      }, inboxEv)
+      return { res, pushed }
+    }
+
+    const baseMs = 1_700_000_500_000
+    // Blocked schedule surfaces: channel_read_only, perm_read, admins_only, archived, archived parent, default=none, unfriended DM
+    const blockedCases: Array<[string, string]> = [
+      ["ch_ro_def", "msg_ro_def"],
+      ["ch_perm_read", "msg_perm_read"],
+      ["ch_admins", "msg_admins"],
+      ["ch_archived", "msg_archived"],
+      ["th_arch_parent", "msg_th_arch_parent"],
+      ["ch_def_none", "msg_def_none"],
+      ["th_def_none", "msg_th_def_none"],
+      ["ch_dm_unfriended", "msg_dm_unfriended"],
+    ]
+    for (let i = 0; i < blockedCases.length; i++) {
+      const [chId, msgId] = blockedCases[i]!
+      const { res, pushed } = await fireOnce(chId, msgId, baseMs + i * 1_000)
+      expect(res.outcome, `expected blocked_access for ${chId}`).toBe("blocked_access")
+      expect(pushed).toHaveLength(0)
+    }
+
+    // Positive control: accepted friend DM dispatches normally
+    const friendRes = await fireOnce("ch_dm_friend", "msg_dm_friend", baseMs + 20_000)
+    expect(friendRes.res.outcome).toBe("dispatched")
+    expect(friendRes.pushed).toHaveLength(1)
+
+    // server_read_only blocks schedule on writable ch_1, while non-schedule webhook STILL dispatches
+    sqlite.prepare("UPDATE community_server_member SET bot_access_mode = 'read_only' WHERE server_id = 'srv_1' AND user_id = 'bot_1'").run()
+    const roSched = await fireOnce("ch_1", "msg_1", baseMs + 30_000)
+    expect(roSched.res.outcome).toBe("blocked_access")
+    expect(roSched.pushed).toHaveLength(0)
+    const wh = await createWebhook({ name: "RoHook", provider: "github", tokenHash: "tok_ro_wh" })
+    const whDel = await createDelivery(wh.id, {
+      externalDeliveryId: "ro_wh_1",
+      eventType: "push",
+      summary: "Hook under read_only",
+      promptText: "hook-ok",
+      nowMs: baseMs + 31_000,
+    })
+    const whRes = await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), whDel.delivery)
+    expect(whRes.outcome).toBe("dispatched")
+
+    // Restore read_write, then mute server with level='nothing' -> blocks schedule; channel 'mentions' overrides -> dispatches
+    sqlite.prepare("UPDATE community_server_member SET bot_access_mode = 'read_write' WHERE server_id = 'srv_1' AND user_id = 'bot_1'").run()
+    sqlite.prepare(
+      "INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES ('ns_sched_srv', 'bot_1', 'srv_1', NULL, 'nothing')",
+    ).run()
+    const mutedSched = await fireOnce("ch_1", "msg_1", baseMs + 40_000)
+    expect(mutedSched.res.outcome).toBe("blocked_access")
+    expect(mutedSched.pushed).toHaveLength(0)
+    sqlite.prepare(
+      "INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES ('ns_sched_ch', 'bot_1', NULL, 'ch_1', 'mentions')",
+    ).run()
+    const unmutedSched = await fireOnce("ch_1", "msg_1", baseMs + 50_000)
+    expect(unmutedSched.res.outcome).toBe("dispatched")
+    expect(unmutedSched.pushed).toHaveLength(1)
+  })
+
+  it("re-verifies queued interactive page private-inbox events against server_read_only, level=none, and archived", async () => {
+    seedUser("reader_1", "Reader", "3010", "reader@test.local")
+    sqlite.prepare("UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv_1'").run()
+    db.insert(communitySchema.communityServerMember).values({
+      serverId: "srv_1", userId: "reader_1", role: "member", joinedAt: NOW_ISO,
+    }).run()
+    const att = await communityAttachment.createAttachment(db, {
+      uploaderId: "bot_1",
+      r2Key: "attachments/p-reverify.tar.gz",
+      filename: "p.tar.gz",
+      contentType: "application/gzip",
+      size: 64,
+    })
+    await communityPage.createPage(db, {
+      id: "pg_reverify", artifactId: "art_rv", archiveAttachmentId: att.id,
+      ownerUserId: "owner_1", botId: "bot_1", type: "page", title: "Guard Page", createdAt: NOW_ISO,
+    })
+    await communityPage.pageBindingStatement(db, { id: "pg_reverify", messageId: "msg_1", authorId: "owner_1" })
+
+    const enqueuePageEv = async (dedupeKey: string) =>
+      (await communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
+        ownerUserId: "owner_1",
+        botUserId: "bot_1",
+        sourceKind: "page",
+        sourceId: "pg_reverify",
+        sourceRefId: "msg_1",
+        dedupeKey,
+        senderId: "reader_1",
+        senderLabel: "@Reader#3010",
+        chatLabel: "Guard Page",
+        eventType: "page.send",
+        summary: "ping",
+        promptText: "wake",
+        status: "pending",
+      })).event
+
+    // Positive control: active writable channel dispatches the queued page event
+    const okEv = await enqueuePageEv("pg-ok-1")
+    expect((await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), okEv)).outcome).toBe("dispatched")
+
+    // server_read_only blocks queued page event
+    sqlite.prepare("UPDATE community_server_member SET bot_access_mode = 'read_only' WHERE server_id = 'srv_1' AND user_id = 'bot_1'").run()
+    const roEv = await enqueuePageEv("pg-ro-1")
+    expect((await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), roEv)).outcome).toBe("blocked_access")
+    sqlite.prepare("UPDATE community_server_member SET bot_access_mode = 'read_write' WHERE server_id = 'srv_1' AND user_id = 'bot_1'").run()
+
+    // level='nothing' blocks queued page event
+    sqlite.prepare(
+      "INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES ('ns_pg_1', 'bot_1', NULL, 'ch_1', 'nothing')",
+    ).run()
+    const mutedEv = await enqueuePageEv("pg-muted-1")
+    expect((await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), mutedEv)).outcome).toBe("blocked_access")
+    sqlite.prepare("DELETE FROM community_notification_setting WHERE id = 'ns_pg_1'").run()
+
+    // archived channel blocks queued page event
+    sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = 'ch_1'").run()
+    const archEv = await enqueuePageEv("pg-arch-1")
+    expect((await dispatchBotPrivateInboxEvent(db, async () => ({ sent: 1 }), archEv)).outcome).toBe("blocked_access")
+  })
 })
