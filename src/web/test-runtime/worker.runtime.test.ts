@@ -210,4 +210,70 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(forbidden.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin")
     expect((await worker.fetch(new Request(`https://alook.ai${signed}`, { method: "POST" }))).status).toBe(405)
   })
+
+  it("blocks direct external requests to /__badge-edge-cache paths with 404 no-store", async () => {
+    for (const blockedUrl of [
+      "https://alook.ai/__badge-edge-cache",
+      "https://alook.ai/__badge-edge-cache/v1?l=Alook&r=Join%20us",
+    ]) {
+      const blocked = await worker.fetch(new Request(blockedUrl))
+      expect(blocked.status).toBe(404)
+      expect(blocked.headers.get("Cache-Control")).toBe("no-store")
+    }
+  })
+
+  it("serves /badge SVG with canonical PoP cache, in-isolate LRU, 304, HEAD, and 400/404/405 in workerd", async () => {
+    const first = await worker.fetch(new Request("https://alook.ai/badge/Alook/Join%20us"))
+    expect(first.status).toBe(200)
+    expect(first.headers.get("Content-Type")).toBe("image/svg+xml; charset=utf-8")
+    expect(first.headers.get("Server-Timing")).toBe("badge-cache;desc=miss")
+    expect(first.headers.get("Cross-Origin-Resource-Policy")).toBe("cross-origin")
+    expect(first.headers.get("Content-Security-Policy")).toBe(
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    )
+    expect(first.headers.get("CDN-Cache-Control")).toBe(
+      "public, max-age=604800, stale-while-revalidate=86400",
+    )
+    const svg = await first.text()
+    expect(svg).toContain('aria-label="Alook: Join us"')
+    expect(svg).toContain('<image x="5" y="3" width="14" height="14" href="data:image/png;base64,')
+    const etag = first.headers.get("ETag")!
+    expect(etag).toMatch(/^"v1-[0-9a-f]{16}"$/)
+
+    const cacheUrl = "https://alook.ai/__badge-edge-cache/v1?l=Alook&r=Join%20us"
+    await vi.waitFor(async () => {
+      const defaultCache = (caches as CacheStorage & { default: Cache }).default
+      const cached = await defaultCache.match(new Request(cacheUrl))
+      expect(cached?.status).toBe(200)
+      expect(cached?.headers.get("ETag")).toBe(etag)
+      expect(cached?.headers.get("CDN-Cache-Control")).toBe(
+        "public, max-age=604800, stale-while-revalidate=86400",
+      )
+      await cached?.body?.cancel()
+    })
+
+    const aliasHit = await worker.fetch(new Request("https://alook.ai/badge?utm=readme"))
+    expect(aliasHit.status).toBe(200)
+    expect(aliasHit.headers.get("Server-Timing")).toBe("badge-cache;desc=mem-hit")
+    expect(aliasHit.headers.get("ETag")).toBe(etag)
+    expect(await aliasHit.text()).toBe(svg)
+
+    const notMod = await worker.fetch(
+      new Request("https://alook.ai/badge/Join%20us", { headers: { "If-None-Match": etag } }),
+    )
+    expect(notMod.status).toBe(304)
+    expect(notMod.headers.get("Server-Timing")).toBe("badge-cache;desc=mem-hit")
+    expect(await notMod.text()).toBe("")
+
+    const headRes = await worker.fetch(
+      new Request("https://alook.ai/badge", { method: "HEAD" }),
+    )
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get("Content-Length")).toBe(first.headers.get("Content-Length"))
+    expect(await headRes.text()).toBe("")
+
+    expect((await worker.fetch(new Request("https://alook.ai/badge/a/b/c"))).status).toBe(404)
+    expect((await worker.fetch(new Request("https://alook.ai/badge/%ZZ"))).status).toBe(400)
+    expect((await worker.fetch(new Request("https://alook.ai/badge", { method: "POST" }))).status).toBe(405)
+  })
 })

@@ -1,4 +1,9 @@
 import { MEDIA_EDGE_PATH_PREFIX, WS_UPGRADE_AUTH_HEADER } from "@alook/shared/constants/community"
+import {
+  BADGE_CACHE_PATH_PREFIX,
+  BADGE_PATH_PREFIX,
+  handleBadgeEdgeRequest,
+} from "./badge-edge"
 import { requestBlogDiscoveryManifest, type BlogDiscoveryRpc } from "./blog-worker-client"
 import { isCommunityApplicationPath } from "./community/navigation/application-route"
 import { handleMediaEdgeRequest } from "./media-edge"
@@ -217,6 +222,17 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
 
       if (url.pathname.startsWith(MEDIA_EDGE_PATH_PREFIX)) {
         return await handleMediaEdgeRequest(sanitized, env, ctx)
+      }
+
+      if (
+        url.pathname === BADGE_CACHE_PATH_PREFIX
+        || url.pathname.startsWith(`${BADGE_CACHE_PATH_PREFIX}/`)
+      ) {
+        return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } })
+      }
+
+      if (url.pathname === BADGE_PATH_PREFIX || url.pathname.startsWith(`${BADGE_PATH_PREFIX}/`)) {
+        return await handleBadgeEdgeRequest(sanitized, ctx)
       }
 
       if (isBlogWorkerPath(url.pathname) && env.BLOG_WORKER) {
