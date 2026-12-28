@@ -336,6 +336,12 @@
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:backfillSchedulePrivateInboxEventsBatch:values:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:buildSoftDeleteBotScheduleAndInboxStatements:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:buildSoftDeleteBotScheduleAndInboxStatements:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:enqueuePrivateInboxEvent:values:1"
   },
   {
@@ -607,6 +613,12 @@
   },
   {
     "key": "src/shared/src/db/queries/community/friendship.ts:sendRequest:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/group-dm.ts:buildSoftDeleteBotGroupDmMemberStatement:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/group-dm.ts:buildSoftDeleteBotGroupDmMemberStatement:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/group-dm.ts:hydrateGroupDmSummaries:inArray:1"

@@ -32,17 +32,30 @@ export function parseCommunityUserCardRead(value: unknown, userId: string, viewe
 }
 export type CommunityUserCardRead = z.infer<typeof CommunityUserCardReadSchema>
 
-export const CommunityServerMemberReadSchema = CommunityResourceProfileSchema.pick({ name: true, discriminator: true, avatar: true, avatarVersion: true, statusEmoji: true, statusText: true }).required().extend({
+export const CommunityServerMemberReadSchema = CommunityResourceProfileSchema.pick({
+  name: true,
+  discriminator: true,
+  avatar: true,
+  avatarVersion: true,
+  statusEmoji: true,
+  statusText: true,
+}).required().extend({
   id: CommunityServerMembershipResourceSchema.shape.memberId,
   userId: CommunityResourceProfileSchema.shape.id,
   role: z.enum(ROLES),
   status: z.enum(["online", "offline"]),
   sub: z.string(),
+  kind: CommunityResourceProfileSchema.shape.kind,
   isBot: z.literal(true).optional(),
   ownerUserId: CommunityResourceProfileSchema.shape.id.optional(),
   addRestrictedReason: z.literal("owner_not_in_channel").optional(),
 }).superRefine((row, ctx) => {
-  if ((row.isBot === true) !== (row.ownerUserId !== undefined)) ctx.addIssue({ code: "custom", message: "Member owner metadata mismatch" })
+  if ((row.isBot === true) !== (row.ownerUserId !== undefined)) {
+    ctx.addIssue({ code: "custom", message: "Member owner metadata mismatch" })
+  }
+  if (row.isBot === true && row.kind === "human") {
+    ctx.addIssue({ code: "custom", message: "Member kind metadata mismatch" })
+  }
 })
 const page = z.object({
   viewerId: CommunityResourceProfileSchema.shape.id,

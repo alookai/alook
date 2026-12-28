@@ -1,5 +1,19 @@
-import { canonicalCommunityUserImage, formatHandle, isReservedServerName, isUniqueConstraintError, makeRuntimeConfig, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, resolveModelConfig, ROLES, slugify, WS_EVENTS, type CommunityMemberJoin, type ServerSetupCreatedResult } from "@alook/shared"
+import {
+  formatHandle,
+  isReservedServerName,
+  isUniqueConstraintError,
+  makeRuntimeConfig,
+  MAX_SERVER_DESCRIPTION_LENGTH,
+  MAX_SERVER_NAME_LENGTH,
+  resolveModelConfig,
+  ROLES,
+  slugify,
+  WS_EVENTS,
+  type CommunityMemberJoin,
+  type ServerSetupCreatedResult,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { projectMemberJoinMember } from "./actor-egress"
 import { pushBotEventToMachine } from "./bot-push"
 import { broadcastToUserSafe, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"
 import { generateApiId } from "./member-dto"
@@ -85,20 +99,17 @@ export async function createServerForUser(
     type: WS_EVENTS.MEMBER_JOIN,
     serverId: server.id,
     online: true,
-    member: {
+    member: projectMemberJoinMember({
       id: ownerMember.id,
       userId: deps.userId,
       name: ownerMember.userName,
       discriminator: ownerMember.userDiscriminator,
-      avatar: canonicalCommunityUserImage(
-        ownerMember.userId,
-        ownerMember.userImage,
-        ownerMember.userAvatarVersion,
-      ),
+      image: ownerMember.userImage,
       avatarVersion: ownerMember.userAvatarVersion,
       role: ROLES.OWNER,
       joinedAt: ownerMember.joinedAt,
-    },
+      isBot: false,
+    }),
   })
 
   return Response.json({ server }, { status: 201 })
@@ -130,16 +141,18 @@ export async function ensureBotServerMember(
       type: WS_EVENTS.MEMBER_JOIN,
       serverId: input.serverId,
       online,
-      member: {
+      member: projectMemberJoinMember({
         id: row.id,
         userId: row.userId,
         name: input.bot.name,
         discriminator: input.bot.discriminator,
-        avatar: canonicalCommunityUserImage(input.bot.id, input.bot.image, input.bot.avatarVersion),
+        image: input.bot.image,
         avatarVersion: input.bot.avatarVersion,
         role,
         joinedAt: row.joinedAt,
-      },
+        isBot: true,
+        ownerHideMyBots: row.hideMyBots,
+      }),
     }
     void fanOutToServerMembers(deps, input.serverId, memberEvent)
   }
@@ -206,16 +219,18 @@ export async function completeServerSetupApproval(
           type: WS_EVENTS.MEMBER_JOIN,
           serverId: created.id,
           online: member.userId === ownerId ? true : onlineBotUserIds.has(member.userId),
-          member: {
+          member: projectMemberJoinMember({
             id: member.id,
             userId: member.userId,
             name: member.name,
             discriminator: member.discriminator,
-            avatar: canonicalCommunityUserImage(member.userId, member.image, member.avatarVersion),
+            image: member.image,
             avatarVersion: member.avatarVersion,
             role: member.role,
             joinedAt: member.joinedAt,
-          },
+            isBot: member.userId !== ownerId,
+            ownerHideMyBots: true,
+          }),
         }),
     ),
     () => broadcastToUserSafe(deps, ownerId, { type: WS_EVENTS.SERVER_RAIL_CHANGED }),

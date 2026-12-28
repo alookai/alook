@@ -5,9 +5,12 @@ import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/media-cleanup"
 import {
+  buildBotSoftDeleteFanoutTasks,
+  fanOutBotActivationFollowUpdates,
   fanOutBotIdentityUpdate,
   fanOutBotPresenceUpdate,
   fanOutBotProfileUpdate,
+  snapshotBotSoftDeleteTargets,
 } from "../../services/bot-fanout"
 import {
   createBotForUser,
@@ -23,9 +26,7 @@ import {
 import { BULK_BROADCAST_MAX_ACTIVE } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
-  broadcastDeliveriesSafe,
   broadcastToUserSafe,
-  fanOutToServerMembers,
 } from "../../services/fanout"
 import { fetchOwnedBotRuntime } from "../../services/presence"
 import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
@@ -359,6 +360,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       }
     }
 
+    let modelConfigBroadcasted = false
     if (restartChanged && before.machineId && before.runtime && targetRuntime) {
       const persisted = await persistRuntimeConfig(
         "bot_runtime_switch_persist_failed",
@@ -366,6 +368,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       )
       if (!persisted.ok) return persisted.response
       runtimeConfigRevision = persisted.revision
+      modelConfigBroadcasted = true
       void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
         type: WS_EVENTS.BOT_MODEL_CHANGED,
         botId: id,
@@ -420,6 +423,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       )
       if (!persisted.ok) return persisted.response
       runtimeConfigRevision = persisted.revision
+      modelConfigBroadcasted = true
+      void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: id,
+        runtimeConfigRevision,
+      })
       if (!botOnline) {
         return buildBotResponse(storedModel, {
           applied: false,
@@ -446,6 +455,14 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       application = applied ? "next_turn" : "saved_not_applied"
     }
 
+    if (allowRemoteMachinesChanged && !modelConfigBroadcasted) {
+      void broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: id,
+        runtimeConfigRevision,
+      })
+    }
+
     return buildBotResponse(nextModel !== undefined ? nextModel : (before.modelName ?? null), {
       applied,
       deliveryError,
@@ -458,10 +475,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const { bot: before, botId: id, db } = ctx
     const authUser = c.get("humanAuth")!
 
-    const [priorMemberships, priorFollows] = await Promise.all([
-      queries.communityBot.listBotServerMemberships(db, id, authUser.userId),
-      queries.communityBot.listBotChannelFollowTargets(db, id, authUser.userId),
-    ])
+    const deleteSnapshot = await snapshotBotSoftDeleteTargets(db, id, authUser.userId)
 
     const executionCtx = tryGetExecutionCtx(c)
     if (!executionCtx) {
@@ -486,32 +500,11 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     })
 
     const fanoutDeps = makeFanoutDeps(c, db)
-    const followUpdatedAt = new Date().toISOString()
-    const ownerDeliveries = [
-      { userId: authUser.userId, event: { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [id] } },
-      ...priorFollows.map((follow) => ({
-        userId: authUser.userId,
-        event: {
-          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-          channelId: follow.channelId,
-          serverId: follow.serverId,
-          botId: id,
-          state: "unfollowed" as const,
-          updatedAt: followUpdatedAt,
-        },
-      })),
-    ]
-    const fanoutTasks: Array<() => Promise<unknown>> = [
-      () => broadcastDeliveriesSafe(fanoutDeps, ownerDeliveries),
-      ...priorMemberships.map(
-        (serverId) => () =>
-          fanOutToServerMembers(fanoutDeps, serverId, {
-            type: WS_EVENTS.MEMBER_LEAVE,
-            serverId,
-            userId: id,
-          }),
-      ),
-    ]
+    const fanoutTasks = buildBotSoftDeleteFanoutTasks(fanoutDeps, {
+      botId: id,
+      ownerId: authUser.userId,
+      snapshot: deleteSnapshot,
+    })
     if (fanoutTasks.length > 0) {
       const fanoutWork = runBoundedTasks(fanoutTasks, DELETE_FANOUT_MAX_ACTIVE)
       try {
@@ -597,6 +590,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
                 })
               }
             }
+            await fanOutBotActivationFollowUpdates(fanoutDeps, {
+              bot: result.bot,
+              active: true,
+            })
           } catch (err) {
             log.warn("bot_activation_post_commit_delivery_failed", {
               botId: result.bot.id,
@@ -618,6 +615,10 @@ export const botsCoreRoutes = new Hono<AppEnv>()
             type: WS_EVENTS.BOT_RUNTIME_UPDATE,
             bots: [],
             removedBotIds: [result.bot.id],
+          })
+          await fanOutBotActivationFollowUpdates(fanoutDeps, {
+            bot: result.bot,
+            active: false,
           })
         }
       }

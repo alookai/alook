@@ -37,6 +37,7 @@ const q = vi.hoisted(() => ({
     softDeleteBot: vi.fn(),
     listBotServerMemberships: vi.fn(),
     listBotChannelFollowTargets: vi.fn(),
+    listBotScheduleEventIds: vi.fn(),
     setBotActive: vi.fn(),
     getBotWakeContext: vi.fn(),
   },
@@ -54,6 +55,10 @@ const q = vi.hoisted(() => ({
   communityFriendship: {
     ensureNewSiblingBotFriendships: vi.fn(),
     getFriendUserIds: vi.fn(),
+    listDirectPresencePeersForUsers: vi.fn(),
+  },
+  communityGroupDm: {
+    listGroupDmChannelIdsForUser: vi.fn(),
   },
   communityDm: {
     createOrGetDM: vi.fn(),
@@ -92,6 +97,9 @@ describe("community bots core routes", () => {
     q.communityBot.getBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
     q.communityMember.getCoMemberUserIds.mockResolvedValue(["peer-1"])
     q.communityFriendship.getFriendUserIds.mockResolvedValue([])
+    q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValue(new Map())
+    q.communityGroupDm.listGroupDmChannelIdsForUser.mockResolvedValue([])
+    q.communityBot.listBotScheduleEventIds.mockResolvedValue([])
     q.communityDm.listDmPeerUserIds.mockResolvedValue([])
     q.communityDm.listGroupDmPeerUserIds.mockResolvedValue([])
     q.communityMember.listMemberUserIds.mockResolvedValue(["owner-1"])
@@ -480,6 +488,21 @@ describe("community bots core routes", () => {
     q.communityBot.listBotChannelFollowTargets.mockResolvedValue([
       { channelId: "ch-1", serverId: "srv-1" },
     ])
+    q.communityBot.listBotScheduleEventIds.mockResolvedValue(["sch-1", "sch-2"])
+    q.communityGroupDm.listGroupDmChannelIdsForUser.mockResolvedValue(["gdm-1"])
+    q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValue(
+      new Map([
+        [
+          "bot-1",
+          {
+            friendIds: ["peer-1"],
+            dmPeerIds: [],
+            groupDmPeerIds: ["peer-2"],
+            allPeerIds: ["peer-1", "peer-2"],
+          },
+        ],
+      ]),
+    )
     q.communityBot.softDeleteBot.mockResolvedValue(true)
 
     const noCtx = await req.human("DELETE", "/api/community/bots/bot-1")
@@ -498,12 +521,42 @@ describe("community bots core routes", () => {
       "bot-avatar/bot-1/objects/a1",
       "bot-avatar/bot-1",
     ])
-    // 1 batched /broadcast/community/deliveries (owner runtime + follow) + 3 server MEMBER_LEAVE fanouts + 1 machine bot:removed push
-    expect(wsFetch).toHaveBeenCalledTimes(5)
     const wsRequests = wsFetch.mock.calls.map(([input, init]) => ({
       url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
       body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
     }))
+    const syncAlarmCalls = wsRequests.filter((entry) => entry.url.includes("/owner-schedule/owner-1/sync-alarm"))
+    expect(syncAlarmCalls).toHaveLength(1)
+    expect(syncAlarmCalls[0]?.body).toEqual({
+      ownerUserId: "owner-1",
+      eventId: "sch-1",
+      eventIds: ["sch-1", "sch-2"],
+      reason: "deleted",
+    })
+    const presenceCalls = wsRequests.filter(
+      (entry) => entry.body?.message?.type === WS_EVENTS.PRESENCE_UPDATE,
+    )
+    expect(presenceCalls).toHaveLength(1)
+    expect(presenceCalls[0]?.body).toMatchObject({
+      userIds: expect.arrayContaining(["peer-1", "peer-2", "owner-1"]),
+      message: expect.objectContaining({
+        type: WS_EVENTS.PRESENCE_UPDATE,
+        userId: "bot-1",
+        online: false,
+      }),
+    })
+    const groupLeaveCalls = wsRequests.filter(
+      (entry) => entry.body?.message?.type === WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+    )
+    expect(groupLeaveCalls).toHaveLength(1)
+    expect(groupLeaveCalls[0]?.body?.message).toMatchObject({
+      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+      channelId: "gdm-1",
+      serverId: null,
+      userId: "bot-1",
+      relation: "access",
+      present: false,
+    })
     const deliveriesCalls = wsRequests.filter((entry) => entry.url.endsWith("/broadcast/community/deliveries"))
     expect(deliveriesCalls).toHaveLength(1)
     expect(deliveriesCalls[0]?.body).toEqual({
@@ -967,5 +1020,203 @@ describe("community bots core routes", () => {
       env: makeEnv(wsFetch),
     })
     expect(unsupportedEffortRes.status).toBe(400)
+  })
+
+  it("emits BOT_FOLLOW_UPDATE on PATCH /bots/:id/active deactivate and activate", async () => {
+    const botRow = {
+      id: "bot-1",
+      ownerUserId: "owner-1",
+      name: "Alpha",
+      discriminator: "1234",
+      description: "Helper",
+      image: "/api/community/bots/bot-1/avatar",
+      avatarVersion: 2,
+      machineId: "mach-1",
+      runtime: "claude",
+    }
+    q.user.getUserPublic.mockResolvedValue({ id: "owner-1", name: "Alice", discriminator: "0001" })
+    q.communityMachine.isBotOnline.mockResolvedValue(true)
+    q.communityBot.listBotChannelFollowTargets.mockResolvedValue([
+      { channelId: "ch-1", serverId: "srv-1" },
+      { channelId: "dm-1", serverId: null },
+    ])
+
+    const captured: Array<Record<string, unknown>> = []
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") captured.push(JSON.parse(init.body) as Record<string, unknown>)
+      return Response.json({ sent: 1 })
+    })
+
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: { ...botRow, isActive: false },
+    })
+    const offRes = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: false },
+      env: makeEnv(wsFetch),
+    })
+    expect(offRes.status).toBe(200)
+    const offDeliveries = captured.flatMap((b) => (Array.isArray(b.deliveries) ? b.deliveries : []))
+    expect(offDeliveries).toEqual([
+      {
+        userId: "owner-1",
+        event: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "ch-1",
+          serverId: "srv-1",
+          botId: "bot-1",
+          state: "unfollowed",
+        }),
+      },
+      {
+        userId: "owner-1",
+        event: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "dm-1",
+          serverId: null,
+          botId: "bot-1",
+          state: "unfollowed",
+        }),
+      },
+    ])
+
+    captured.length = 0
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: { ...botRow, isActive: true },
+    })
+    const onRes = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: true },
+      env: makeEnv(wsFetch),
+    })
+    expect(onRes.status).toBe(200)
+    const onDeliveries = captured.flatMap((b) => (Array.isArray(b.deliveries) ? b.deliveries : []))
+    expect(onDeliveries).toEqual([
+      {
+        userId: "owner-1",
+        event: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "ch-1",
+          serverId: "srv-1",
+          botId: "bot-1",
+          state: "following",
+          bot: {
+            name: "Alpha",
+            discriminator: "1234",
+            avatar: "/api/community/users/bot-1/avatar?v=2",
+          },
+        }),
+      },
+      {
+        userId: "owner-1",
+        event: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "dm-1",
+          serverId: null,
+          botId: "bot-1",
+          state: "following",
+        }),
+      },
+    ])
+
+    // Post-commit D1 read error in follow fan-out never fails PATCH /bots/:id/active with HTTP 500
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: { ...botRow, isActive: false },
+    })
+    q.communityBot.listBotChannelFollowTargets.mockRejectedValueOnce(new Error("d1 transient"))
+    const resilientOff = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: false },
+      env: makeEnv(wsFetch),
+    })
+    expect(resilientOff.status).toBe(200)
+  })
+
+  it(
+    "broadcasts BOT_MODEL_CHANGED when PATCH /bots/:id changes only reasoningEffort or allowRemoteMachines",
+    async () => {
+    const baseBot = {
+      id: "bot-1",
+      ownerUserId: "owner-1",
+      name: "Alpha",
+      discriminator: "1234",
+      description: "Helper",
+      image: null,
+      avatarVersion: 0,
+      avatarObjectKey: null,
+      machineId: "mach-1",
+      runtime: "claude",
+      modelName: "claude-opus-4-6",
+      reasoningEffort: "medium",
+      runtimeConfigRevision: 3,
+      isActive: true,
+      allowRemoteMachines: true,
+    }
+    q.communityBot.getBotOwnedBy.mockResolvedValue(baseBot)
+    q.communityBot.updateBot.mockResolvedValue({
+      name: "Alpha",
+      discriminator: "1234",
+      description: "Helper",
+      image: null,
+      avatarVersion: 0,
+      previousImage: null,
+      previousAvatarObjectKey: null,
+    })
+    q.communityBot.getMachineForOwner.mockResolvedValue({
+      id: "mach-1",
+      availableRuntimes: [
+        {
+          id: "claude",
+          status: "healthy",
+          reasoning: {
+            updateMode: "restart",
+            models: [
+              {
+                id: "claude-opus-4-6",
+                supportedReasoningEfforts: [{ value: "medium" }, { value: "high" }],
+              },
+            ],
+          },
+        },
+      ],
+    })
+    q.communityBot.updateBotRuntimeConfig.mockResolvedValue({ runtimeConfigRevision: 4 })
+    q.communityBot.updateBotAllowRemoteMachines.mockResolvedValue(true)
+
+    const events: Array<Record<string, unknown>> = []
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") events.push(JSON.parse(init.body) as Record<string, unknown>)
+      return Response.json({ sent: 1 })
+    })
+
+    // 1. reasoningEffort-only change while bot is offline
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(false)
+    const effortOfflineRes = await req.human("PATCH", "/api/community/bots/bot-1", {
+      body: { reasoningEffort: "high" },
+      env: makeEnv(wsFetch),
+    })
+    expect(effortOfflineRes.status).toBe(200)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: "bot-1",
+        runtimeConfigRevision: 4,
+      }),
+    )
+
+    // 2. allowRemoteMachines-only change
+    events.length = 0
+    const remoteRes = await req.human("PATCH", "/api/community/bots/bot-1", {
+      body: { allowRemoteMachines: false },
+      env: makeEnv(wsFetch),
+    })
+    expect(remoteRes.status).toBe(200)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_MODEL_CHANGED,
+        botId: "bot-1",
+        runtimeConfigRevision: 3,
+      }),
+    )
   })
 })

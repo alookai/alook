@@ -199,6 +199,7 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     { type: "community:friend.reject", friendshipId: "f_1" },
     { type: "community:friend.remove", friendshipId: "f_1" },
     { type: "community:friend.block", userId: "u_a" },
+    { type: "community:friend.unblock", userId: "u_a" },
   ])("$type invalidates Friends and reconciles canonical attention once", async (event) => {
     await mountHook()
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
@@ -481,5 +482,81 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       if (childLease) releaseInboxReadReservationSurface(childLease)
       vi.useRealTimers()
     }
+  })
+
+  it("invalidates message mark queries on community:message_mark.changed", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:message_mark.changed",
+      messageId: "m_mark_1",
+      channelId: "ch_1",
+      marked: true,
+    }))
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.messageMarked("m_mark_1"),
+      exact: true,
+      refetchType: "active",
+    })
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.inboxMarked(),
+      exact: true,
+      refetchType: "active",
+    })
+  })
+
+  it("un-revokes blocked 1:1 DM on friend.unblock while preserving mutual-block revocation", async () => {
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    ingestDms(registry, {
+      conversations: [
+        dmListRowFixture({
+          id: "dm_u_a",
+          userId: "u_a",
+          name: "Alice",
+          discriminator: "0001",
+          avatar: "A",
+          avatarVersion: 0,
+          status: "offline",
+          preview: "hello",
+        }, "u_me"),
+      ],
+    })
+    await mountHook({ viewerUserId: "u_me" })
+
+    // 1. Peer blocks viewer -> DM revoked; peer unblocks viewer -> DM un-revoked.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.block",
+      userId: "u_a",
+    }))
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.unblock",
+      userId: "u_a",
+    }))
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(false)
+
+    // 2. Mutual block: viewer blocks u_a; peer unblocks viewer -> DM stays revoked and blocked row stays.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.block",
+      userId: "u_a",
+      blockedByViewer: true,
+    }))
+    expect(registry.collections.friendships.has("blocked:u_a")).toBe(true)
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.unblock",
+      userId: "u_a",
+    }))
+    expect(registry.collections.friendships.has("blocked:u_a")).toBe(true)
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+
+    // 3. Viewer unblocks u_a from another tab -> blocked row removed and DM un-revoked.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.unblock",
+      userId: "u_a",
+      unblockedByViewer: true,
+    }))
+    expect(registry.collections.friendships.has("blocked:u_a")).toBe(false)
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(false)
   })
 })

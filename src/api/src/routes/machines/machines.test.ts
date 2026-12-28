@@ -35,6 +35,9 @@ const m = vi.hoisted(() => ({
   getBotOwnedBy: vi.fn(),
   listBotServerMemberships: vi.fn(),
   listBotChannelFollowTargets: vi.fn(),
+  listBotScheduleEventIds: vi.fn(),
+  listGroupDmChannelIdsForUser: vi.fn(),
+  listDirectPresencePeersForUsers: vi.fn(),
   softDeleteBot: vi.fn(),
   revokeCredentialsForMachine: vi.fn(),
   revokeRunnerKeysForMachine: vi.fn(),
@@ -70,8 +73,15 @@ vi.mock("@alook/shared/db", () =>
       getBotOwnedBy: m.getBotOwnedBy,
       listBotServerMemberships: m.listBotServerMemberships,
       listBotChannelFollowTargets: m.listBotChannelFollowTargets,
+      listBotScheduleEventIds: m.listBotScheduleEventIds,
       softDeleteBot: m.softDeleteBot,
       listBotsForMachine: m.listBotsForMachine,
+    },
+    communityGroupDm: {
+      listGroupDmChannelIdsForUser: m.listGroupDmChannelIdsForUser,
+    },
+    communityFriendship: {
+      listDirectPresencePeersForUsers: m.listDirectPresencePeersForUsers,
     },
     communityMember: { listMemberUserIds: m.listMemberUserIds },
     communityMembersResolver: {
@@ -224,6 +234,11 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     m.getBotOwnedBy.mockResolvedValueOnce({ id: "b1", avatarObjectKey: "bot-avatar/b1/objects/obj1" })
     m.listBotServerMemberships.mockResolvedValueOnce(["s1"])
     m.listBotChannelFollowTargets.mockResolvedValueOnce([{ channelId: "ch1", serverId: "s1" }])
+    m.listBotScheduleEventIds.mockResolvedValueOnce(["sch_m1"])
+    m.listGroupDmChannelIdsForUser.mockResolvedValueOnce(["gdm_m1"])
+    m.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([["b1", { friendIds: ["u_peer"], dmPeerIds: [], groupDmPeerIds: [], allPeerIds: ["u_peer"] }]]),
+    )
     m.softDeleteBot.mockResolvedValueOnce(true)
     m.revokeCredentialsForMachine.mockResolvedValueOnce({ doNames: ["do_1"] })
     m.revokeRunnerKeysForMachine.mockResolvedValueOnce(undefined)
@@ -239,11 +254,37 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(waitUntilSpy).toHaveBeenCalled()
     await exec.flush()
     expect(mediaDelete).toHaveBeenCalledWith(["bot-avatar/b1/objects/obj1", "bot-avatar/b1"])
-    const broadcastBodies = wsFetch.mock.calls
-      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
-      .filter(Boolean)
-    expect(broadcastBodies).toContainEqual(
+    const wsRequests = wsFetch.mock.calls.map(([input, init]) => ({
+      url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    }))
+    const deliveryEvents = wsRequests
+      .flatMap((entry) => (Array.isArray(entry.body?.deliveries) ? entry.body.deliveries : []))
+      .map((d: { event?: unknown }) => d.event)
+    expect(deliveryEvents).toContainEqual(
       expect.objectContaining({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: ["b1"] }),
+    )
+    expect(wsRequests).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/owner-schedule/u_owner/sync-alarm"),
+        body: { ownerUserId: "u_owner", eventId: "sch_m1", reason: "deleted" },
+      }),
+    )
+    expect(wsRequests.map((entry) => entry.body)).toContainEqual(
+      expect.objectContaining({
+        userIds: expect.arrayContaining(["u_peer", "u_owner"]),
+        message: expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: "b1", online: false }),
+      }),
+    )
+    expect(wsRequests.map((entry) => entry.body?.message)).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+        channelId: "gdm_m1",
+        serverId: null,
+        userId: "b1",
+        relation: "access",
+        present: false,
+      }),
     )
   })
 
@@ -381,6 +422,9 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
       { channelId: "ch1", serverId: "s1" },
       { channelId: "ch2", serverId: "s2" },
     ])
+    m.listBotScheduleEventIds.mockResolvedValueOnce([])
+    m.listGroupDmChannelIdsForUser.mockResolvedValueOnce([])
+    m.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
     m.softDeleteBot.mockResolvedValueOnce(true)
     m.revokeCredentialsForMachine.mockResolvedValueOnce({ doNames })
     m.revokeRunnerKeysForMachine.mockResolvedValueOnce(undefined)

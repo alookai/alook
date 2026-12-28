@@ -67,6 +67,7 @@ vi.mock("./social-events", () => ({
   handleFriendEvent: handlers.handleFriendEvent,
   handleInboxChanged: handlers.handleInboxChanged,
   handleMentionCreate: handlers.handleMentionCreate,
+  handleMessageMarkChanged: handlers.handleMessageMarkChanged,
   handleReadStateAdvanced: handlers.handleReadStateAdvanced,
   handleUnreadBump: handlers.handleUnreadBump,
 }))
@@ -104,7 +105,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(63)
+    expect(eventTypes).toHaveLength(65)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -140,6 +141,7 @@ describe("community WebSocket registry", () => {
     "community:friend.reject",
     "community:friend.remove",
     "community:friend.block",
+    "community:friend.unblock",
   ] as const)("assigns %s to Friends and Inbox reconnect reconciliation", (type) => {
     expect(communityWsRegistry[type].reconnectPolicies).toEqual(["friends", "inbox-dms"])
   })
@@ -154,6 +156,8 @@ describe("community WebSocket registry", () => {
     ["community:channel.poster.change", "handleChannelPosterChange"],
     ["community:channel.permission.change", "handleChannelPermissionChange"],
     ["community:friend.accept", "handleFriendEvent"],
+    ["community:friend.unblock", "handleFriendEvent"],
+    ["community:message_mark.changed", "handleMessageMarkChanged"],
     ["community:presence.update", "handlePresenceUpdate"],
     ["community:machine.created", "handleMachineCreated"],
     ["community:machine.update_status", "handleMachineUpdateStatus"],

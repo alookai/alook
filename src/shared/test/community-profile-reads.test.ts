@@ -45,6 +45,33 @@ describe("named complete and subset profile reads", () => {
     if (defect === "oversized") input.limit = 0
     expect(() => parseCommunityServerMembersRead(input, "server", "viewer", false)).toThrow()
   })
+  it("supports visible bot kind for non-owned bots while rejecting contradictory kind/isBot metadata", () => {
+    const otherVisibleBot = { ...member, id: "m-other-bot", userId: "bot-other", kind: "bot" as const }
+    const ownVisibleBot = {
+      ...member,
+      id: "m-own-bot",
+      userId: "bot-own",
+      kind: "bot" as const,
+      isBot: true as const,
+      ownerUserId: "viewer",
+    }
+    const parsed = parseCommunityServerMembersRead(
+      { ...page, members: [otherVisibleBot, ownVisibleBot], total: 2 },
+      "server",
+      "viewer",
+      false,
+    )
+    expect(parsed.members.map((row) => ({ userId: row.userId, kind: row.kind, isBot: row.isBot }))).toEqual([
+      { userId: "bot-other", kind: "bot", isBot: undefined },
+      { userId: "bot-own", kind: "bot", isBot: true },
+    ])
+    const contradictory = {
+      ...page,
+      members: [{ ...ownVisibleBot, kind: "human" as const }],
+      total: 1,
+    }
+    expect(() => parseCommunityServerMembersRead(contradictory, "server", "viewer", false)).toThrow()
+  })
 })
 
 it("keeps bot catalog identity summaries distinct from valid partial command fields", async () => {

@@ -422,6 +422,8 @@ export type {
   CommunityFriendReject,
   CommunityFriendRemove,
   CommunityFriendBlock,
+  CommunityFriendUnblock,
+  CommunityMessageMarkChanged,
   FriendApprovalPayload,
   CommunityPresenceUpdate,
   CommunityPresenceSnapshot,

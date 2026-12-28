@@ -528,13 +528,36 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
     // Wrong digest leaves row unchanged
     expect(
-      await updateEmailSendApprovalDmCardStatus(batchableDb, "owner_1", "bot_1", createdCard.messageId, "emap_sql_1", "b".repeat(64), "approved"),
-    ).toBe(false)
+      await updateEmailSendApprovalDmCardStatus(
+        batchableDb,
+        "owner_1",
+        "bot_1",
+        createdCard.messageId,
+        "emap_sql_1",
+        "b".repeat(64),
+        "approved",
+      ),
+    ).toBeNull()
 
     // Matching approvalId + digest updates status and records sentMessageId
-    expect(
-      await updateEmailSendApprovalDmCardStatus(batchableDb, "owner_1", "bot_1", createdCard.messageId, "emap_sql_1", digest, "approved", "<m1@example.test>"),
-    ).toBe(true)
+    const updatedCard = await updateEmailSendApprovalDmCardStatus(
+      batchableDb,
+      "owner_1",
+      "bot_1",
+      createdCard.messageId,
+      "emap_sql_1",
+      digest,
+      "approved",
+      "<m1@example.test>",
+    )
+    expect(updatedCard).toMatchObject({
+      channelId: createdCard.channelId,
+      embed: {
+        approvalId: "emap_sql_1",
+        status: "approved",
+        sentMessageId: "<m1@example.test>",
+      },
+    })
 
     const updatedRow = sqlite
       .prepare("SELECT embeds FROM community_message WHERE id = ?")

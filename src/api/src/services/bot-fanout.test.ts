@@ -4,17 +4,40 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   broadcastToUsers: vi.fn(async () => undefined),
   broadcastSplitBotProfileUpdate: vi.fn(async () => undefined),
+  broadcastDeliveriesSafe: vi.fn(async () => undefined),
+  buildBotFollowUpdateEvent: vi.fn((args: unknown) => args),
+  fanOutToChannel: vi.fn(async () => undefined),
+  fanOutToServerMembers: vi.fn(async () => undefined),
+  fanOutToUsers: vi.fn(async () => undefined),
   listMemberUserIds: vi.fn<() => Promise<string[]>>(),
   getFriendUserIds: vi.fn<() => Promise<string[]>>(),
   getVisibleBotCoMemberUserIds: vi.fn<() => Promise<string[]>>(),
+  listBotChannelFollowTargets: vi.fn<() => Promise<Array<{ channelId: string; serverId: string | null }>>>(),
+  syncOwnerScheduleAlarm: vi.fn(async () => undefined),
+  getUserInternal: vi.fn(),
+  getProfile: vi.fn(),
+  isBotHidden: vi.fn(),
 }))
 
 vi.mock("./broadcast", () => ({
   broadcastToUsers: mocks.broadcastToUsers,
 }))
 
+vi.mock("./actor-egress", () => ({
+  createActorEgress: () => ({ isBotHidden: mocks.isBotHidden }),
+}))
+
+vi.mock("./daemon-im-audit", () => ({
+  syncOwnerScheduleAlarm: mocks.syncOwnerScheduleAlarm,
+}))
+
 vi.mock("./fanout", () => ({
+  broadcastDeliveriesSafe: mocks.broadcastDeliveriesSafe,
   broadcastSplitBotProfileUpdate: mocks.broadcastSplitBotProfileUpdate,
+  buildBotFollowUpdateEvent: mocks.buildBotFollowUpdateEvent,
+  fanOutToChannel: mocks.fanOutToChannel,
+  fanOutToServerMembers: mocks.fanOutToServerMembers,
+  fanOutToUsers: mocks.fanOutToUsers,
   getProfileAudience: vi.fn(async () => []),
   trackLifetime: vi.fn(),
 }))
@@ -22,9 +45,18 @@ vi.mock("./fanout", () => ({
 vi.mock("@alook/shared/db", () => ({
   withD1Retry: async <T,>(fn: () => Promise<T>) => fn(),
   queries: {
+    user: {
+      getUserInternal: mocks.getUserInternal,
+    },
+    communityUserProfile: {
+      getProfile: mocks.getProfile,
+    },
     communityMember: {
       listMemberUserIds: mocks.listMemberUserIds,
       getVisibleBotCoMemberUserIds: mocks.getVisibleBotCoMemberUserIds,
+    },
+    communityBot: {
+      listBotChannelFollowTargets: mocks.listBotChannelFollowTargets,
     },
     communityFriendship: {
       getFriendUserIds: mocks.getFriendUserIds,
@@ -32,7 +64,12 @@ vi.mock("@alook/shared/db", () => ({
   },
 }))
 
-import { fanOutServerBotVisibilityToggle } from "./bot-fanout"
+import {
+  buildBotSoftDeleteFanoutTasks,
+  fanOutBotActivationFollowUpdates,
+  fanOutMaskedBotProfileToViewerIfHidden,
+  fanOutServerBotVisibilityToggle,
+} from "./bot-fanout"
 
 const sampleBot = {
   id: "bot_1",
@@ -119,5 +156,83 @@ describe("fanOutServerBotVisibilityToggle", () => {
       hiddenOnly: [],
     })
     expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
+  })
+
+  it("fanOutMaskedBotProfileToViewerIfHidden skips non-bots/owners and swallows lookup errors safely", async () => {
+    mocks.getUserInternal.mockResolvedValueOnce(null)
+    await fanOutMaskedBotProfileToViewerIfHidden(deps, "u_viewer", "bot_missing")
+    expect(mocks.isBotHidden).not.toHaveBeenCalled()
+
+    await fanOutMaskedBotProfileToViewerIfHidden(deps, "u_owner", {
+      id: "bot_1",
+      name: "Helper",
+      discriminator: "0001",
+      isBot: true,
+      ownerUserId: "u_owner",
+    })
+    expect(mocks.isBotHidden).not.toHaveBeenCalled()
+
+    mocks.isBotHidden.mockRejectedValueOnce(new Error("boom"))
+    await expect(
+      fanOutMaskedBotProfileToViewerIfHidden(deps, "u_viewer", {
+        id: "bot_1",
+        name: "Helper",
+        discriminator: "0001",
+        isBot: true,
+        ownerUserId: "u_owner",
+      }),
+    ).resolves.toBeUndefined()
+  })
+
+  it("buildBotSoftDeleteFanoutTasks skips OwnerScheduleDO sync when bot had 0 schedules", async () => {
+    const emptyTasks = buildBotSoftDeleteFanoutTasks(deps, {
+      botId: "bot_1",
+      ownerId: "u_owner",
+      snapshot: {
+        priorMemberships: [],
+        priorFollows: [],
+        priorGroupDmChannelIds: [],
+        priorDirectPeers: [],
+        priorScheduleEventIds: [],
+      },
+    })
+    for (const task of emptyTasks) await task()
+    expect(mocks.syncOwnerScheduleAlarm).not.toHaveBeenCalled()
+
+    const scheduledTasks = buildBotSoftDeleteFanoutTasks(deps, {
+      botId: "bot_1",
+      ownerId: "u_owner",
+      snapshot: {
+        priorMemberships: [],
+        priorFollows: [],
+        priorGroupDmChannelIds: [],
+        priorDirectPeers: [],
+        priorScheduleEventIds: ["sch_1", "sch_2"],
+      },
+    })
+    for (const task of scheduledTasks) await task()
+    expect(mocks.syncOwnerScheduleAlarm).toHaveBeenCalledWith(deps.env, "u_owner", {
+      eventId: "sch_1",
+      eventIds: ["sch_1", "sch_2"],
+      reason: "deleted",
+    })
+  })
+
+  it("fanOutBotActivationFollowUpdates catches transient D1 errors without throwing", async () => {
+    mocks.listBotChannelFollowTargets.mockRejectedValueOnce(new Error("d1 timeout"))
+    await expect(
+      fanOutBotActivationFollowUpdates(deps, {
+        bot: {
+          id: "bot_1",
+          name: "Helper",
+          discriminator: "0001",
+          image: null,
+          avatarVersion: 1,
+          ownerUserId: "u_owner",
+        },
+        active: false,
+      }),
+    ).resolves.toBeUndefined()
+    expect(mocks.broadcastDeliveriesSafe).not.toHaveBeenCalled()
   })
 })

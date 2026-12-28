@@ -419,7 +419,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
       removedUserIds: [userId, ...botIdsToCascade],
       railChangedUserId: actor.kind === "human" ? userId : undefined,
       removedBotFollows: removed.removedBotFollows ?? [],
-      removedMarks: actor.kind === "human" ? [] : (removed.removedMarks ?? []),
+      removedMarks: removed.removedMarks ?? [],
     })
 
     return c.body(null, 204)

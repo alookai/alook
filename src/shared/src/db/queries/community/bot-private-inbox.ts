@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, ne, sql } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, ne, sql, type SQLWrapper } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { runBatchDynamic } from "../../batch"
 import { chunk, maxRowsPerInsert } from "../chunk"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
+import { communityScheduleEvent } from "../../community-schedule-schema"
 import type {
   BotPrivateInboxDirection,
   BotPrivateInboxSourceKind,
@@ -486,4 +487,46 @@ export async function listPendingPrivateInboxEventsForBots(
     out.set(uniqueBotIds[i]!, rows.map(mapInboxRow))
   }
   return out
+}
+
+export async function listBotScheduleEventIds(
+  db: Database,
+  botId: string,
+  ownerId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: communityScheduleEvent.id })
+    .from(communityScheduleEvent)
+    .where(
+      and(
+        eq(communityScheduleEvent.createdByUserId, botId),
+        sql`+${communityScheduleEvent.ownerUserId} = ${ownerId}`,
+      ),
+    )
+  return rows.map((row) => row.id)
+}
+
+export function buildSoftDeleteBotScheduleAndInboxStatements(
+  db: Database,
+  ownerId: string,
+  ownerScopedIds: SQLWrapper,
+) {
+  return [
+    db
+      .delete(communityScheduleEvent)
+      .where(
+        and(
+          sql`+${communityScheduleEvent.ownerUserId} = ${ownerId}`,
+          inArray(communityScheduleEvent.createdByUserId, ownerScopedIds),
+        ),
+      ),
+    db
+      .delete(communityBotPrivateInbox)
+      .where(
+        and(
+          sql`+${communityBotPrivateInbox.ownerUserId} = ${ownerId}`,
+          inArray(communityBotPrivateInbox.botUserId, ownerScopedIds),
+        ),
+      ),
+  ] as const
 }

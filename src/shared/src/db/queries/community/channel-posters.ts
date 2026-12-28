@@ -14,6 +14,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
+import { effectiveBotFlagSql } from "./channel-readable-sql";
 
 export type ChannelScopeDescriptor = {
   id: string;
@@ -118,6 +119,7 @@ export async function listChannelRelationMembers(
     input.relations.length === 1
       ? eq(communityChannelMember.relation, input.relations[0]!)
       : inArray(communityChannelMember.relation, [...input.relations]);
+  const ownerMember = alias(communityServerMember, input.aliasName);
   return db
     .select({
       userId: communityChannelMember.userId,
@@ -130,12 +132,22 @@ export async function listChannelRelationMembers(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
-      ownerHideMyBots: communityServerMember.hideMyBots,
+      ownerHideMyBots: effectiveBotFlagSql(
+        ownerMember.id,
+        communityServerMember.hideMyBots,
+      ).as("effective_hide_my_bots"),
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
     .crossJoin(communityServerMember)
     .crossJoin(user)
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
     .where(
       and(
         eq(communityChannelMember.channelId, input.channelId),

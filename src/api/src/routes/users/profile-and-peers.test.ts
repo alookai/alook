@@ -573,4 +573,39 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     expect(pulledBytes).toBeLessThanOrEqual(MAX_SERVER_RAIL_REQUEST_BYTES + chunkSize)
     expect(q.communityServerRail.applyServerRailProjection).not.toHaveBeenCalled()
   })
+
+  it("broadcasts FRIEND_UNBLOCK to both sides on POST /users/:userId/unblock only when a block existed", async () => {
+    const wsPayloads: Array<Record<string, unknown>> = []
+    const env = makeApiEnv(SECRET, {
+      wsFetch: vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+        if (typeof init?.body === "string") wsPayloads.push(JSON.parse(init.body) as Record<string, unknown>)
+        return Response.json({ sent: 1 })
+      }),
+    })
+
+    q.communityFriendship.unblock.mockResolvedValueOnce({ id: "blk_1" })
+    const res = await req.human("POST", "/api/community/users/u_target/unblock", { env })
+    expect(res.status).toBe(200)
+    const deliveries = wsPayloads.flatMap((p) => (Array.isArray(p.deliveries) ? p.deliveries : []))
+    expect(deliveries).toEqual([
+      {
+        userId: "u_target",
+        event: expect.objectContaining({ type: WS_EVENTS.FRIEND_UNBLOCK, userId: "u_alice" }),
+      },
+      {
+        userId: "u_alice",
+        event: expect.objectContaining({
+          type: WS_EVENTS.FRIEND_UNBLOCK,
+          userId: "u_target",
+          unblockedByViewer: true,
+        }),
+      },
+    ])
+
+    wsPayloads.length = 0
+    q.communityFriendship.unblock.mockResolvedValueOnce(null)
+    const noopRes = await req.human("POST", "/api/community/users/u_target/unblock", { env })
+    expect(noopRes.status).toBe(200)
+    expect(wsPayloads).toEqual([])
+  })
 })

@@ -3,14 +3,15 @@ import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
+import {
+  buildBotSoftDeleteFanoutTasks,
+  snapshotBotSoftDeleteTargets,
+} from "../../services/bot-fanout"
 import { fanOutRemoteLocalClonesTeardown } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
 import { parseDevWsPort } from "../../services/ws-do-client"
-import {
-  broadcastToUserSafe,
-  fanOutToServerMembers,
-} from "../../services/fanout"
+import { broadcastToUserSafe } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
 import {
   readCommunityMachineList,
@@ -151,7 +152,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
 
     const fanoutDeps = makeFanoutDeps(c, db)
     const cascadeFanoutDeps = { db, env: c.env }
-    const fanoutTasks: Array<() => Promise<void>> = []
+    const fanoutTasks: Array<() => Promise<unknown>> = []
     const avatarKeys: string[] = []
     const deletedBotIds: string[] = []
     let cascadeCompleted = false
@@ -159,10 +160,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       for (const bot of bots) {
         const before = await queries.communityBot.getBotOwnedBy(db, bot.id, human.userId)
         if (!before) continue
-        const [priorMemberships, priorFollows] = await Promise.all([
-          queries.communityBot.listBotServerMemberships(db, bot.id, human.userId),
-          queries.communityBot.listBotChannelFollowTargets(db, bot.id, human.userId),
-        ])
+        const deleteSnapshot = await snapshotBotSoftDeleteTargets(db, bot.id, human.userId)
         const deleted = await queries.communityBot.softDeleteBot(db, bot.id, human.userId)
         if (!deleted) continue
         deletedBotIds.push(bot.id)
@@ -175,35 +173,13 @@ export const machineCoreRoutes = new Hono<AppEnv>()
           avatarKeys.push(before.avatarObjectKey)
         }
         avatarKeys.push(buildBotAvatarKey(bot.id))
-        fanoutTasks.push(() =>
-          broadcastToUserSafe({ env: c.env }, human.userId, {
-            type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-            bots: [],
-            removedBotIds: [bot.id],
+        fanoutTasks.push(
+          ...buildBotSoftDeleteFanoutTasks(cascadeFanoutDeps, {
+            botId: bot.id,
+            ownerId: human.userId,
+            snapshot: deleteSnapshot,
           }),
         )
-        for (const serverId of priorMemberships) {
-          fanoutTasks.push(() =>
-            fanOutToServerMembers(cascadeFanoutDeps, serverId, {
-              type: WS_EVENTS.MEMBER_LEAVE,
-              serverId,
-              userId: bot.id,
-            }),
-          )
-        }
-        const followUpdatedAt = new Date().toISOString()
-        for (const follow of priorFollows) {
-          fanoutTasks.push(() =>
-            broadcastToUserSafe({ env: c.env }, human.userId, {
-              type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-              channelId: follow.channelId,
-              serverId: follow.serverId,
-              botId: bot.id,
-              state: "unfollowed",
-              updatedAt: followUpdatedAt,
-            }),
-          )
-        }
       }
       cascadeCompleted = true
     } finally {

@@ -2,6 +2,7 @@ import { CommunityAgentFriendRequestSchema, isBlocked, parseNameAndTag, WS_EVENT
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { fanOutMaskedBotProfileToViewerIfHidden } from "../../services/bot-fanout"
 import type { ApiBroadcastDeps } from "../../services/broadcast"
 import { getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
@@ -265,6 +266,13 @@ async function handleBotFriendRemove(
     ) {
       void broadcastToUserSafe(broadcastDeps, targetInternal.ownerUserId, removeEvent)
     }
+    if (previousStatus === "accepted" && targetInternal.isBot !== true) {
+      void fanOutMaskedBotProfileToViewerIfHidden(
+        { ...broadcastDeps, db },
+        target.id,
+        bot.userId,
+      )
+    }
   }
 
   return Response.json({
@@ -290,14 +298,15 @@ async function handleHumanFriendRemove(
   const isParticipant =
     friendship.requesterId === actor.userId || friendship.addresseeId === actor.userId
 
+  let acceptedPeer: Awaited<ReturnType<typeof queries.user.getUserInternal>> | null = null
   if (friendship.status === "accepted") {
     if (!isParticipant) {
       return Response.json({ error: "not a participant in this friendship" }, { status: 403 })
     }
     const otherUserId =
       friendship.requesterId === actor.userId ? friendship.addresseeId : friendship.requesterId
-    const otherUser = await queries.user.getUserInternal(db, otherUserId)
-    if (otherUser?.isBot && otherUser.ownerUserId === actor.userId) {
+    acceptedPeer = await queries.user.getUserInternal(db, otherUserId)
+    if (acceptedPeer?.isBot && acceptedPeer.ownerUserId === actor.userId) {
       return Response.json({ error: "cannot remove household bot friendship" }, { status: 403 })
     }
   } else if (friendship.status === "pending") {
@@ -324,10 +333,19 @@ async function handleHumanFriendRemove(
   await queries.communityFriendship.removeFriend(db, id)
   const otherUserId =
     friendship.requesterId === actor.userId ? friendship.addresseeId : friendship.requesterId
-  void broadcastToUserSafe(broadcastDeps, otherUserId, {
+  const removeEvent = {
     type: WS_EVENTS.FRIEND_REMOVE,
     friendshipId: id,
-  })
+  }
+  void broadcastToUserSafe(broadcastDeps, otherUserId, removeEvent)
+  void broadcastToUserSafe(broadcastDeps, actor.userId, removeEvent)
+  if (acceptedPeer?.isBot === true) {
+    void fanOutMaskedBotProfileToViewerIfHidden(
+      { ...broadcastDeps, db },
+      actor.userId,
+      acceptedPeer,
+    )
+  }
   return new Response(null, { status: 204 })
 }
 
@@ -424,10 +442,12 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
     const broadcastDeps = makeBroadcastDeps(c)
     const otherUserId =
       friendship.requesterId === authUser.userId ? friendship.addresseeId : friendship.requesterId
-    void broadcastToUserSafe(broadcastDeps, otherUserId, {
+    const rejectEvent = {
       type: WS_EVENTS.FRIEND_REJECT,
       friendshipId: id,
-    })
+    }
+    void broadcastToUserSafe(broadcastDeps, otherUserId, rejectEvent)
+    void broadcastToUserSafe(broadcastDeps, authUser.userId, rejectEvent)
     for (const b of broadcasts) void broadcastToUserSafe(broadcastDeps, b.userId, b.event)
 
     return c.json({ ok: true }, 200)

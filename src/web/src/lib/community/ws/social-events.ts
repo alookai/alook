@@ -3,6 +3,8 @@ import {
   isMobile,
   type CommunityFriendAccept,
   type CommunityFriendBlock,
+  type CommunityFriendUnblock,
+  type CommunityMessageMarkChanged,
   type CommunityFriendReject,
   type CommunityFriendRemove,
   type CommunityFriendRequest,
@@ -185,6 +187,7 @@ type FriendEvent =
   | CommunityFriendReject
   | CommunityFriendRemove
   | CommunityFriendBlock
+  | CommunityFriendUnblock
 
 export function handleFriendEvent(
   event: FriendEvent,
@@ -203,7 +206,32 @@ export function handleFriendEvent(
     const registry = getCommunityDbRegistry(queryClient)
     if (registry) applyCommunityDmBlockAccess(registry, event.userId, true)
     removeDmReactionDetails(queryClient)
+  } else if (event.type === "community:friend.unblock") {
+    const registry = getCommunityDbRegistry(queryClient)
+    if (
+      registry
+      && (event.unblockedByViewer === true
+        || !registry.collections.friendships.has(`blocked:${event.userId}`))
+    ) {
+      applyCommunityDmBlockAccess(registry, event.userId, false)
+    }
   }
+}
+
+export function handleMessageMarkChanged(
+  event: CommunityMessageMarkChanged,
+  { queryClient }: SocialEventContext,
+) {
+  void queryClient.invalidateQueries({
+    queryKey: communityKeys.messageMarked(event.messageId),
+    exact: true,
+    refetchType: "active",
+  })
+  void queryClient.invalidateQueries({
+    queryKey: communityKeys.inboxMarked(),
+    exact: true,
+    refetchType: "active",
+  })
 }
 
 export function handleMentionCreate(

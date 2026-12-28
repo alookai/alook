@@ -204,6 +204,17 @@ export function projectCommunityWsEventToDb(
       removeSettledCommunityFriendCommands(queryClient, retired)
       return
     }
+    case "community:friend.unblock": {
+      recordEventWrites(registry, "friendships", [`user:${event.userId}`])
+      if (event.unblockedByViewer === true) {
+        deleteRows(
+          registry,
+          "friendships",
+          (row) => row.userId === event.userId && row.kind === "blocked",
+        )
+      }
+      return
+    }
     case "community:message.create": {
       const projected = projectCommunityMessageCreate(event.message, event.channelId, contract)
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
@@ -230,13 +241,33 @@ export function projectCommunityWsEventToDb(
         ...(event.serverSetup !== undefined ? { serverSetup: event.serverSetup } : {}),
         ...(event.botTrigger !== undefined ? { botTrigger: event.botTrigger } : {}),
       }
+      const nextEmailApproval = event.emailSendApproval
+      const fields = [
+        ...Object.keys(changes),
+        ...(nextEmailApproval !== undefined ? ["embeds"] : []),
+      ]
       patchRows(
         registry,
         "messages",
-        (row) => row.channelId === event.channelId ? { ...row, ...changes } : row,
+        (row) => {
+          if (row.channelId !== event.channelId) return row
+          if (nextEmailApproval === undefined) return { ...row, ...changes }
+          const existing = Array.isArray(row.embeds) ? row.embeds : []
+          const isApproval = (item: unknown) =>
+            Boolean(
+              item
+              && typeof item === "object"
+              && (item as { kind?: unknown }).kind === "email_send_approval"
+              && (item as { approvalId?: unknown }).approvalId === nextEmailApproval.approvalId,
+            )
+          const embeds = existing.some(isApproval)
+            ? existing.map((item) => (isApproval(item) ? nextEmailApproval : item))
+            : [...existing, nextEmailApproval]
+          return { ...row, ...changes, embeds }
+        },
         (row) => row.id === event.messageId && row.channelId === event.channelId,
         [event.messageId],
-        Object.keys(changes),
+        fields,
       )
       return
     }
