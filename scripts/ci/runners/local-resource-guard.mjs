@@ -39,7 +39,11 @@ function parsePositiveMbEnv(raw, fallbackBytes) {
 function parseDarwinMemory(execSyncFn, fallbackFree) {
   let availableBytes = fallbackFree()
   try {
-    const vmStat = execSyncFn("vm_stat", [], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+    const vmStat = execSyncFn("vm_stat", [], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    })
     const pageSizeMatch = vmStat.match(/page size of (\d+) bytes/i)
     if (pageSizeMatch) {
       const pageSize = Number(pageSizeMatch[1])
@@ -53,9 +57,12 @@ function parseDarwinMemory(execSyncFn, fallbackFree) {
     const swapRaw = execSyncFn("sysctl", ["-n", "vm.swapusage"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
     })
-    const match = swapRaw.match(/used\s*=\s*(\d+(?:\.\d+)?)\s*([BKMG])/i)
-    if (match) swapUsedBytes = Math.round(Number(match[1]) * SIZE_UNIT_MULTIPLIERS[match[2].toUpperCase()])
+    const match = swapRaw.match(/used\s*=\s*(\d+(?:[.,]\d+)?)\s*([BKMG])/i)
+    if (match) {
+      swapUsedBytes = Math.round(Number(match[1].replace(",", ".")) * SIZE_UNIT_MULTIPLIERS[match[2].toUpperCase()])
+    }
   } catch {}
   return { availableBytes, swapUsedBytes }
 }

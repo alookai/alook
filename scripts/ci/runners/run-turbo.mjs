@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isLocalGuardActive, resolveLocalCheckSlots, withLocalCheckSlot } from "./local-resource-guard.mjs"
+import { isLocalGuardActive, isMainEntry, resolveLocalCheckSlots, withLocalCheckSlot } from "./local-resource-guard.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
@@ -144,7 +144,7 @@ export async function runCli(argv = process.argv.slice(2), options = {}) {
   else process.exitCode = result.status ?? 1
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMainEntry(import.meta.url)) {
   runCli().catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
     process.exitCode = 1

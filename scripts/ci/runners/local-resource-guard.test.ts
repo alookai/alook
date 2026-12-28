@@ -442,6 +442,31 @@ describe("local-resource-guard", () => {
       availableBytes: 4000 * 16384,
       swapUsedBytes: Math.round(6.5 * GIB),
     })
+    expect(darwinExec).toHaveBeenNthCalledWith(1, "vm_stat", [], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    })
+    expect(darwinExec).toHaveBeenNthCalledWith(2, "sysctl", ["-n", "vm.swapusage"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    })
+
+    const darwinCommaLocale = probeLocalMemoryPressure({
+      platform: "darwin",
+      execFileSync: (cmd: string) =>
+        cmd === "vm_stat"
+          ? "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100.\n"
+          : "total = 8192,00M  used = 5117,56M  free = 3074,44M  (encrypted)",
+      freemem: () => 512 * MIB,
+      totalmem: () => 18 * GIB,
+    })
+    expect(darwinCommaLocale).toEqual({
+      totalBytes: 18 * GIB,
+      availableBytes: 100 * 16384,
+      swapUsedBytes: Math.round(5117.56 * MIB),
+    })
 
     const darwinFail = probeLocalMemoryPressure({
       platform: "darwin",
