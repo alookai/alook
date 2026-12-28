@@ -1,5 +1,5 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -164,21 +164,38 @@ describe("community/messages core, channel messages, batch, and forward routes",
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     q.communityMessageDelete.softDeleteMessage.mockResolvedValue({
       deleted: true,
+      deletedAt: "2026-01-01T00:01:00.000Z",
       orphanedR2Keys: ["att/msg_1/file.png"],
       readStateRevisions: [],
       deletedThreadId: null,
+      unfollowedBots: [{ botId: "bot_1", ownerUserId: "human_1" }],
     })
 
+    const wsPayloads: Array<Record<string, unknown>> = []
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") wsPayloads.push(JSON.parse(init.body) as Record<string, unknown>)
+      return Response.json({ ok: true, sent: 1 })
+    })
     const r2Delete = vi.fn(async () => undefined)
     const exec = makeExecutionCtx()
     const res = await req.human("DELETE", "/api/community/messages/msg_1", {
-      env: makeEnv({ r2Delete }),
+      env: makeEnv({ r2Delete, wsFetch }),
       execCtx: exec.ctx,
     })
     await exec.flush()
     expect(res.status).toBe(204)
     expect(q.communityMessageDelete.softDeleteMessage).toHaveBeenCalledOnce()
     expect(r2Delete).toHaveBeenCalledWith(["att/msg_1/file.png"])
+    expect(wsPayloads).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: "ch_1",
+        serverId: "srv_1",
+        botId: "bot_1",
+        state: "unfollowed",
+        updatedAt: "2026-01-01T00:01:00.000Z",
+      }),
+    )
   })
 
   it("returns 204 without waiting on pending side-thread cascade broadcast while registering it in waitUntil", async () => {

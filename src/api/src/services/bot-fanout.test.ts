@@ -212,12 +212,13 @@ describe("fanOutServerBotVisibilityToggle", () => {
     })
     for (const task of emptyTasks) await task()
     expect(mocks.syncOwnerScheduleAlarm).not.toHaveBeenCalled()
+    expect(mocks.syncServerRoomPresence).not.toHaveBeenCalled()
 
     const scheduledTasks = buildBotSoftDeleteFanoutTasks(deps, {
       botId: "bot_1",
       ownerId: "u_owner",
       snapshot: {
-        priorMemberships: [],
+        priorMemberships: ["srv_1", "srv_2"],
         priorFollows: [],
         priorGroupDmChannelIds: [],
         priorDirectPeers: [],
@@ -230,6 +231,12 @@ describe("fanOutServerBotVisibilityToggle", () => {
       eventIds: ["sch_1", "sch_2"],
       reason: "deleted",
     })
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(
+      deps.env,
+      ["srv_1", "srv_2"],
+      ["bot_1"],
+      false,
+    )
   })
 
   it("fanOutBotActivationFollowUpdates catches transient D1 errors without throwing", async () => {

@@ -364,4 +364,73 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     expect(delFirst.deleted).toBe(true)
     expect(delFirst.lastMessageAt).toBeNull()
   })
+
+  it("prunes community_bot_channel_follow only when deleting a bot's last following mark in channel", async () => {
+    const store = createMigratedDb()
+    handles.push(store)
+    const { sqlite, db } = store
+
+    const t1 = "2026-08-24T01:00:00.000Z"
+    const t2 = "2026-08-24T01:01:00.000Z"
+
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('u_owner', 'o@example.com', 'Owner', '0001', 0, NULL),
+        ('bot_one', 'b1@bots.test', 'BotOne', '1001', 1, 'u_owner'),
+        ('bot_two', 'b2@bots.test', 'BotTwo', '1002', 1, 'u_owner'),
+        ('bot_forum', 'bf@bots.test', 'BotForum', '1003', 1, 'u_owner');
+      INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator)
+      VALUES ('s1', 'srv', '', 'u_owner', '${t1}', '0001');
+      INSERT INTO community_channel (
+        id, server_id, name, type, message_count, last_message_at, created_at
+      ) VALUES
+        ('c1', 's1', 'general', 'text', 2, '${t2}', '${t1}'),
+        ('f1', 's1', 'forum', 'forum', 1, '${t1}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m1', 'u_owner', 'first', 'default', '${t1}', 'c1', 1),
+        ('m2', 'u_owner', 'second', 'default', '${t2}', 'c1', 2),
+        ('f_open', 'u_owner', 'opener', 'default', '${t1}', 'f1', 1);
+      INSERT INTO community_channel (
+        id, server_id, name, type, parent_channel_id, parent_message_id,
+        message_count, last_message_at, created_at
+      ) VALUES ('f_th', 's1', 'post', 'thread', 'f1', 'f_open', 1, '${t2}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq)
+      VALUES ('f_rep', 'u_owner', 'reply', 'default', '${t2}', 'f_th', 1);
+      INSERT INTO community_message_mark (id, user_id, channel_id, message_id, following, created_at) VALUES
+        ('mk_b1_m1', 'bot_one', 'c1', 'm1', 1, '${t1}'),
+        ('mk_b2_m1', 'bot_two', 'c1', 'm1', 1, '${t1}'),
+        ('mk_b2_m2', 'bot_two', 'c1', 'm2', 1, '${t2}'),
+        ('mk_bf_open', 'bot_forum', 'f1', 'f_open', 1, '${t1}'),
+        ('mk_bf_rep', 'bot_forum', 'f_th', 'f_rep', 1, '${t2}');
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at) VALUES
+        ('bot_one', 'c1', 's1', '${t1}', '${t1}'),
+        ('bot_two', 'c1', 's1', '${t1}', '${t1}'),
+        ('bot_forum', 'f_th', 's1', '${t1}', '${t1}');
+    `)
+
+    // Deleting m1 removes bot_one's ONLY following mark (pruned) while bot_two still has m2 (preserved).
+    const res1 = await softDeleteMessage(db as never, { messageId: "m1", channelId: "c1" })
+    expect(res1.deleted).toBe(true)
+    expect(res1.unfollowedBots).toEqual([{ botId: "bot_one", ownerUserId: "u_owner" }])
+    const followsAfter1 = sqlite
+      .prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'c1' ORDER BY bot_id")
+      .all()
+    expect(followsAfter1).toEqual([{ bot_id: "bot_two" }])
+
+    // Deleting m2 removes bot_two's last following mark -> pruned now too.
+    const res2 = await softDeleteMessage(db as never, { messageId: "m2", channelId: "c1" })
+    expect(res2.deleted).toBe(true)
+    expect(res2.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'c1'").all(),
+    ).toEqual([])
+
+    // Deleting f_rep in forum thread preserves bot_forum follow because bot_forum still marks f_open.
+    const resForum = await softDeleteMessage(db as never, { messageId: "f_rep", channelId: "f_th" })
+    expect(resForum.deleted).toBe(true)
+    expect(resForum.unfollowedBots).toEqual([])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'f_th'").all(),
+    ).toEqual([{ bot_id: "bot_forum" }])
+  })
 })

@@ -2,9 +2,11 @@ import { queries, type Database } from "@alook/shared/db"
 import { WS_EVENTS, type BillingSubscription, type ResolvedProductPlan } from "@alook/shared"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
+import { fanOutBotActivationFollowUpdates, fanOutBotsPresenceUpdate } from "../bot-fanout"
 import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "../bot-push"
-import { broadcastToUser, broadcastToUsers } from "../broadcast"
+import { broadcastToUserSafe, fanOutStatusUpdate } from "../fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../machine-disconnect"
+import { offlineMachineOwnedBotRuntime } from "../presence"
 import { getCatalog } from "./catalog"
 import { ApiBillingError, assertStripeMode, stripeId } from "./client"
 
@@ -12,40 +14,6 @@ type Catalog = Awaited<ReturnType<typeof getCatalog>>
 export type ApiBillingReconcileResult = "applied" | "verified_already_applied" | "ignored"
 
 const terminal = new Set(["canceled", "unpaid", "incomplete_expired"])
-
-async function fanOutPresenceUpdate(
-  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL">,
-  db: Database,
-  userId: string,
-  online: boolean,
-  ownerUserId?: string | null,
-): Promise<void> {
-  try {
-    const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
-      queries.communityMember.getVisibleBotCoMemberUserIds(db, userId),
-      queries.communityFriendship.getFriendUserIds(db, userId),
-      queries.communityDm.listDmPeerUserIds(db, userId),
-      queries.communityDm.listGroupDmPeerUserIds(db, userId),
-    ])
-    const audience = [
-      ...new Set([
-        userId,
-        ...coMembers,
-        ...friends,
-        ...dmPeers,
-        ...groupDmPeers,
-        ...(ownerUserId ? [ownerUserId] : []),
-      ]),
-    ]
-    await broadcastToUsers({ env }, audience, {
-      type: WS_EVENTS.PRESENCE_UPDATE,
-      userId,
-      online,
-    })
-  } catch {
-    // Best-effort post-commit presence broadcast.
-  }
-}
 
 export async function currentSubscription(
   stripe: Stripe,
@@ -232,14 +200,40 @@ async function notifyDeactivated(
   ownerId: string,
   ids: string[],
 ) {
+  const fanoutDeps = { env, db }
   for (const id of ids) {
     try {
       const bot = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
       if (!bot || bot.isActive) continue
-      if (bot.machineId) await pushBotEventToMachine(env, bot.machineId, { type: "bot:removed", botId: id })
-      await fanOutRemoteLocalClonesTeardown(env, db, ownerId, id, bot.machineId, { includeHostMachine: false })
-      const current = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
-      if (current && !current.isActive) await fanOutPresenceUpdate(env, db, id, false, ownerId)
+      if (bot.machineId) {
+        await pushBotEventToMachine(env, bot.machineId, { type: "bot:removed", botId: id })
+      }
+      const cleared = await queries.communityMachine.clearBotActivityPresetOnDeactivate(db, id)
+      await fanOutRemoteLocalClonesTeardown(env, db, ownerId, id, bot.machineId, {
+        includeHostMachine: false,
+      })
+      const isStillInactive = async () => {
+        const current = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
+        return Boolean(current && !current.isActive)
+      }
+      if (!(await isStillInactive())) continue
+      await Promise.all([
+        cleared.length > 0
+          ? fanOutStatusUpdate(fanoutDeps, id, null, null, ownerId)
+          : Promise.resolve(),
+        fanOutBotsPresenceUpdate(fanoutDeps, [id], false, ownerId, {
+          shouldBroadcast: isStillInactive,
+        }),
+        broadcastToUserSafe(fanoutDeps, ownerId, {
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [],
+          removedBotIds: [id],
+        }),
+        fanOutBotActivationFollowUpdates(fanoutDeps, {
+          bot: { ...bot, ownerUserId: bot.ownerUserId ?? ownerId },
+          active: false,
+        }),
+      ])
     } catch {
       console.warn("billing_post_commit_notification_failed", { botId: id })
     }
@@ -256,22 +250,39 @@ async function notifyDisconnectedMachines(
     [...new Set(machines.flatMap((machine) => (machine.doName ? [machine.doName] : [])))],
   )
   const unique = new Map(machines.map((machine) => [machine.machineId, machine]))
+  const fanoutDeps = { env, db }
   for (const { machineId, userId } of unique.values()) {
     try {
       const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
       if (!machine || machine.status !== "offline") continue
-      await broadcastToUser({ env }, userId, {
-        type: WS_EVENTS.MACHINE_STATUS,
-        machineId,
-        status: "offline",
-        lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
-      })
-      const bots = await queries.communityBot.listBotsBoundToMachine(db, machineId, userId)
-      for (const bot of bots) {
+      const [clearedBots, bots] = await Promise.all([
+        queries.communityMachine.clearBotActivityPresetsOnDisconnect(db, machineId),
+        queries.communityBot.listBotsBoundToMachine(db, machineId, userId),
+      ])
+      const isStillOffline = async () => {
         const current = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
-        if (current?.status !== "offline") break
-        await fanOutPresenceUpdate(env, db, bot.id, false, userId)
+        return current?.status === "offline"
       }
+      if (!(await isStillOffline())) continue
+      await Promise.all([
+        offlineMachineOwnedBotRuntime(env, userId, machineId),
+        broadcastToUserSafe(fanoutDeps, userId, {
+          type: WS_EVENTS.MACHINE_STATUS,
+          machineId,
+          status: "offline",
+          lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
+        }),
+        ...clearedBots.map(({ botUserId }) =>
+          fanOutStatusUpdate(fanoutDeps, botUserId, null, null, userId),
+        ),
+        fanOutBotsPresenceUpdate(
+          fanoutDeps,
+          bots.map((bot) => bot.id),
+          false,
+          userId,
+          { shouldBroadcast: isStillOffline },
+        ),
+      ])
     } catch {
       console.warn("billing_post_commit_machine_notification_failed", { machineId })
     }

@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, notExists, notInArray, sql, type S
 import {
   accountChannelCursor,
   communityAttachment,
+  communityBotChannelFollow,
   communityBotTaskEvent,
   communityChannel,
   communityMention,
@@ -40,7 +41,50 @@ export type SoftDeleteMessageResult = {
   deletedThreadId: string | null;
   readStateRevisions: AccountReadStateRevisionByUser[];
   orphanedR2Keys: string[];
+  unfollowedBots?: Array<{ botId: string; ownerUserId: string }>;
 };
+
+function buildPruneUnfollowedBotsStatement(
+  db: Database,
+  input: {
+    channelId: string;
+    followingBotIds: readonly string[];
+    forumOpenerMessageId: string | null;
+    messageDeletedGuard: SQLWrapper;
+  },
+) {
+  const followingBotIdsJson = JSON.stringify(input.followingBotIds);
+  return db
+    .delete(communityBotChannelFollow)
+    .where(and(
+      eq(communityBotChannelFollow.channelId, input.channelId),
+      sql`${communityBotChannelFollow.botId} IN (
+        SELECT value FROM json_each(${followingBotIdsJson})
+      )`,
+      input.messageDeletedGuard,
+      sql`${communityBotChannelFollow.botId} NOT IN (
+        SELECT user_id FROM community_message_mark
+        WHERE user_id IN (
+          SELECT value FROM json_each(${followingBotIdsJson})
+        )
+          AND following = 1
+          AND channel_id = ${input.channelId}
+      )`,
+      ...(input.forumOpenerMessageId
+        ? [
+            sql`${communityBotChannelFollow.botId} NOT IN (
+              SELECT user_id FROM community_message_mark
+              WHERE user_id IN (
+                SELECT value FROM json_each(${followingBotIdsJson})
+              )
+                AND message_id = ${input.forumOpenerMessageId}
+                AND following = 1
+            )`,
+          ]
+        : []),
+    ))
+    .returning({ botId: communityBotChannelFollow.botId });
+}
 
 export async function softDeleteMessage(
   db: Database,
@@ -78,7 +122,16 @@ async function softDeleteMessageAttempt(
       humanUserExistsCondition(db, communityQuestionTodo.userId),
     ));
 
-  const [impactedMentions, impactedTodos, rootAttachments, pinRows, childThreadRows, targetMsgRows] = await Promise.all([
+  const [
+    impactedMentions,
+    impactedTodos,
+    rootAttachments,
+    pinRows,
+    childThreadRows,
+    targetMsgRows,
+    followingMarkBotRows,
+    channelMetaRows,
+  ] = await Promise.all([
     rootMentionHumansQuery,
     rootTodoHumansQuery,
     db
@@ -119,7 +172,30 @@ async function softDeleteMessageAttempt(
         eq(communityMessage.channelId, input.channelId),
       ))
       .limit(1),
+    db
+      .select({
+        botId: communityMessageMark.userId,
+        ownerUserId: user.ownerUserId,
+      })
+      .from(communityMessageMark)
+      .innerJoin(user, eq(user.id, communityMessageMark.userId))
+      .where(and(
+        eq(communityMessageMark.messageId, input.messageId),
+        eq(communityMessageMark.following, 1),
+        eq(user.isBot, true),
+      )),
+    db
+      .select({ parentMessageId: communityChannel.parentMessageId })
+      .from(communityChannel)
+      .where(eq(communityChannel.id, input.channelId))
+      .limit(1),
   ]);
+  const ownerByFollowingBotId = new Map<string, string>();
+  for (const row of followingMarkBotRows) {
+    if (row.ownerUserId) ownerByFollowingBotId.set(row.botId, row.ownerUserId);
+  }
+  const followingBotIds = [...new Set(followingMarkBotRows.map((row) => row.botId))];
+  const forumOpenerMessageId = channelMetaRows[0]?.parentMessageId ?? null;
   const deletedReplyTarget = targetMsgRows[0]?.replyToId
     ? { authorId: targetMsgRows[0].authorId, replyToId: targetMsgRows[0].replyToId }
     : null;
@@ -457,6 +533,16 @@ async function softDeleteMessageAttempt(
       eq(communityBotTaskEvent.messageId, input.messageId),
       messageDeletedGuard,
     )),
+    ...(followingBotIds.length > 0
+      ? [
+          buildPruneUnfollowedBotsStatement(db, {
+            channelId: input.channelId,
+            followingBotIds,
+            forumOpenerMessageId,
+            messageDeletedGuard,
+          }),
+        ]
+      : []),
     ...(deletedReplyTarget
       ? [
           db
@@ -489,6 +575,7 @@ async function softDeleteMessageAttempt(
   const deleteChildThreadIndex = deleteChildThread ? baseOffset : -1;
   const channelUpdateIndex = deleteChildThread ? baseOffset + 1 : baseOffset;
   const softDeleteIndex = channelUpdateIndex + 1;
+  const pruneFollowIndex = followingBotIds.length > 0 ? softDeleteIndex + 7 : -1;
 
   const results = (await db.batch([
     ...(hasImpacted
@@ -514,6 +601,9 @@ async function softDeleteMessageAttempt(
   }>;
   const deletedThreadRows = deleteChildThreadIndex >= 0
     ? (results[deleteChildThreadIndex] as Array<{ id: string }>)
+    : [];
+  const prunedFollowRows = pruneFollowIndex >= 0
+    ? (results[pruneFollowIndex] as Array<{ botId: string }>)
     : [];
   const revisions = hasImpacted
     ? (results[revisionIndex] as Array<{ userId: string; revision: number }>)
@@ -542,6 +632,7 @@ async function softDeleteMessageAttempt(
       deletedThreadId: null,
       readStateRevisions: [],
       orphanedR2Keys: [],
+      unfollowedBots: [],
     };
   }
 
@@ -575,5 +666,9 @@ async function softDeleteMessageAttempt(
     deletedThreadId: deletedThreadRows[0]?.id ?? null,
     readStateRevisions: revisions,
     orphanedR2Keys,
+    unfollowedBots: prunedFollowRows.flatMap(({ botId }) => {
+      const ownerUserId = ownerByFollowingBotId.get(botId);
+      return ownerUserId ? [{ botId, ownerUserId }] : [];
+    }),
   };
 }

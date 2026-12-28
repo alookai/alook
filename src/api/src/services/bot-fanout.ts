@@ -377,6 +377,9 @@ export function buildBotSoftDeleteFanoutTasks(
           userId: botId,
         }),
     ),
+    ...(snapshot.priorMemberships.length > 0
+      ? [() => syncServerRoomPresence(deps.env, snapshot.priorMemberships, [botId], false)]
+      : []),
     ...snapshot.priorGroupDmChannelIds.map(
       (channelId) => () =>
         fanOutToChannel(deps, channelId, {

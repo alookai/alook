@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { makeMockDbServices, mockSharedDbQueries } from "./route-test-helpers"
 import type { ApiEnv } from "../types"
@@ -37,16 +37,27 @@ const q = vi.hoisted(() => ({
   communityMember: {
     getCoMemberUserIds: vi.fn(),
     getVisibleBotCoMemberUserIds: vi.fn(),
+    listServerIdsForUsers: vi.fn(),
+    listMemberUserIds: vi.fn(),
   },
   communityFriendship: {
     getFriendUserIds: vi.fn(),
+    listDirectPresencePeersForUsers: vi.fn(),
   },
   communityDm: {
     listDmPeerUserIds: vi.fn(),
     listGroupDmPeerUserIds: vi.fn(),
   },
+  communityMachine: {
+    clearBotActivityPresetOnDeactivate: vi.fn(),
+    clearBotActivityPresetsOnDisconnect: vi.fn(),
+    getMachineByIdForUser: vi.fn(),
+    listMachinesByUser: vi.fn(),
+  },
   communityBot: {
     getBotOwnedBy: vi.fn(),
+    listBotChannelFollowTargets: vi.fn(),
+    listBotsBoundToMachine: vi.fn(),
   },
 }))
 
@@ -260,23 +271,245 @@ describe("billing and stripe/webhook routes", () => {
     await expect(goodSigRes.json()).resolves.toEqual({ received: true })
   })
 
-  it("uses getVisibleBotCoMemberUserIds (never getCoMemberUserIds) when billing downgrade deactivates a bot", async () => {
-    const reconcileEnv = { ...env, WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ ok: true })) } as unknown as Fetcher } as ApiEnv
-    q.billing.getBilling.mockResolvedValueOnce({ userId: "u_owner", customerId: null, subscriptionId: null, subscription: null, checkoutAttempt: null })
-    q.billing.getEffectivePlan.mockResolvedValueOnce({ plan: { id: "pro", displayName: "Pro" }, isFounder: false })
+  it(
+    "runs canonical status/runtime/follow/ScopeRoom cleanup on downgrade deactivation and disconnect",
+    async () => {
+    const wsCalls: Array<{ url: string; body: Record<string, unknown> | null }> = []
+    const wsFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null
+      wsCalls.push({ url, body })
+      return Response.json({ ok: true, sent: 1 })
+    })
+    const reconcileEnv = { ...env, WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher } as ApiEnv
+
+    // 1. Bot deactivation (including hide_my_bots=1 server via ScopeRoom)
+    q.billing.getBilling.mockResolvedValueOnce({
+      userId: "u_owner",
+      customerId: null,
+      subscriptionId: null,
+      subscription: null,
+      checkoutAttempt: null,
+    })
+    q.billing.getEffectivePlan.mockResolvedValueOnce({
+      plan: { id: "pro", displayName: "Pro" },
+      isFounder: false,
+    })
     q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
     q.billing.listPrices.mockResolvedValueOnce([])
     q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
-    q.billing.applyBillingPlan.mockResolvedValueOnce({ applied: true, deactivatedBotIds: ["bot_hidden"], disconnectedMachines: [] })
-    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot_hidden", isActive: false, machineId: null })
-    q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce(["u_allowed_member"])
-    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce([])
+    q.billing.applyBillingPlan.mockResolvedValueOnce({
+      applied: true,
+      deactivatedBotIds: ["bot_hidden"],
+      disconnectedMachines: [{ machineId: "mach_1", userId: "u_owner", doName: "machine:mach_1" }],
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: "bot_hidden",
+      name: "StealthBot",
+      discriminator: "1234",
+      image: null,
+      avatarVersion: 1,
+      ownerUserId: "u_owner",
+      isActive: false,
+      machineId: "mach_host",
+    })
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([
+      { botUserId: "bot_hidden", statusEmoji: null, statusText: null },
+    ])
+    q.communityMachine.listMachinesByUser.mockResolvedValueOnce([])
+    q.communityBot.listBotChannelFollowTargets.mockResolvedValueOnce([
+      { channelId: "ch_1", serverId: "srv_hidden" },
+    ])
+    q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce([])
+    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_friend"])
+    q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityFriendship.listDirectPresencePeersForUsers
+      .mockResolvedValueOnce(
+        new Map([
+          [
+            "bot_hidden",
+            {
+              friendIds: ["u_friend"],
+              dmPeerIds: [],
+              groupDmPeerIds: [],
+              allPeerIds: ["u_friend"],
+            },
+          ],
+        ]),
+      )
+      .mockResolvedValueOnce(
+        new Map([
+          [
+            "bot_m1",
+            {
+              friendIds: ["u_friend"],
+              dmPeerIds: [],
+              groupDmPeerIds: [],
+              allPeerIds: ["u_friend"],
+            },
+          ],
+        ]),
+      )
+    q.communityMember.listServerIdsForUsers
+      .mockResolvedValueOnce(new Map([["bot_hidden", ["srv_hidden"]]]))
+      .mockResolvedValueOnce(new Map([["bot_m1", ["srv_hidden"]]]))
+
+    // 2. Disconnected machine cleanup mocks
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+      id: "mach_1",
+      status: "offline",
+      lastSeenAt: "2026-12-28T00:00:00.000Z",
+    })
+    q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+      { botUserId: "bot_m1", statusEmoji: null, statusText: null },
+    ])
+    q.communityBot.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "bot_m1" }])
+    q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce([])
+    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_friend"])
     q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
     q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce([])
 
     expect(await reconcileBilling({} as never, {} as never, reconcileEnv, "u_owner")).toBe("applied")
-    expect(q.communityMember.getVisibleBotCoMemberUserIds).toHaveBeenCalledWith(expect.anything(), "bot_hidden")
+
+    expect(q.communityMachine.clearBotActivityPresetOnDeactivate).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_hidden",
+    )
+    expect(q.communityMachine.clearBotActivityPresetsOnDisconnect).toHaveBeenCalledWith(
+      expect.anything(),
+      "mach_1",
+    )
     expect(q.communityMember.getCoMemberUserIds).not.toHaveBeenCalled()
+
+    // Deactivated bot: ScopeRoom offline presence + BOT_RUNTIME_UPDATE + BOT_FOLLOW_UPDATE + STATUS_UPDATE
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/presence/room-change"),
+        body: { serverIds: ["srv_hidden"], userId: "bot_hidden", online: false },
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [],
+          removedBotIds: ["bot_hidden"],
+        }),
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/broadcast/community/user/u:u_owner"),
+        body: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "ch_1",
+          serverId: "srv_hidden",
+          botId: "bot_hidden",
+          state: "unfollowed",
+        }),
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          message: expect.objectContaining({
+            type: WS_EVENTS.STATUS_UPDATE,
+            userId: "bot_hidden",
+            statusEmoji: null,
+            statusText: null,
+          }),
+        }),
+      }),
+    )
+
+    // Disconnected machine: offline_machine runtime + MACHINE_STATUS + STATUS_UPDATE + ScopeRoom offline
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/presence/owned-bot-runtime"),
+        body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "mach_1" } },
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          type: WS_EVENTS.MACHINE_STATUS,
+          machineId: "mach_1",
+          status: "offline",
+        }),
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          message: expect.objectContaining({
+            type: WS_EVENTS.STATUS_UPDATE,
+            userId: "bot_m1",
+            statusEmoji: null,
+            statusText: null,
+          }),
+        }),
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/presence/room-change"),
+        body: { serverIds: ["srv_hidden"], userId: "bot_m1", online: false },
+      }),
+    )
+
+    // Race guards: bot re-activated or machine reconnected mid-flight skips stale offline fanout
+    wsCalls.length = 0
+    q.billing.getBilling.mockResolvedValueOnce({
+      userId: "u_owner",
+      customerId: null,
+      subscriptionId: null,
+      subscription: null,
+      checkoutAttempt: null,
+    })
+    q.billing.getEffectivePlan.mockResolvedValueOnce({
+      plan: { id: "pro", displayName: "Pro" },
+      isFounder: false,
+    })
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
+    q.billing.listPrices.mockResolvedValueOnce([])
+    q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
+    q.billing.applyBillingPlan.mockResolvedValueOnce({
+      applied: true,
+      deactivatedBotIds: ["bot_reactivated"],
+      disconnectedMachines: [{ machineId: "mach_reconnected", userId: "u_owner", doName: null }],
+    })
+    q.communityBot.getBotOwnedBy
+      .mockResolvedValueOnce({
+        id: "bot_reactivated",
+        name: "B",
+        discriminator: "0001",
+        image: null,
+        avatarVersion: 1,
+        ownerUserId: "u_owner",
+        isActive: false,
+        machineId: null,
+      })
+      .mockResolvedValueOnce({
+        id: "bot_reactivated",
+        name: "B",
+        discriminator: "0001",
+        image: null,
+        avatarVersion: 1,
+        ownerUserId: "u_owner",
+        isActive: true,
+        machineId: null,
+      })
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([])
+    q.communityMachine.listMachinesByUser.mockResolvedValueOnce([])
+    q.communityMachine.getMachineByIdForUser
+      .mockResolvedValueOnce({ id: "mach_reconnected", status: "offline", lastSeenAt: null })
+      .mockResolvedValueOnce({ id: "mach_reconnected", status: "online", lastSeenAt: null })
+    q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([])
+    q.communityBot.listBotsBoundToMachine.mockResolvedValueOnce([])
+
+    expect(await reconcileBilling({} as never, {} as never, reconcileEnv, "u_owner")).toBe("applied")
+    expect(wsCalls).toEqual([])
   })
 
   it("emits checkout.start WAE operation event on success and sanitized failure", async () => {
