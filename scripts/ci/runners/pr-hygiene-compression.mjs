@@ -104,10 +104,7 @@ function scanRegexLiteralEnd(text, start, state) {
     if (ch === "\\") i += 1
     else if (inClass) inClass = ch !== "]"
     else if (ch === "[") {
-      if (i < state.failedBracketEnd || i >= state.lastBracket || state.lastBracket >= state.lastSlash) {
-        state.failedBracketEnd = Math.max(state.failedBracketEnd, state.lastBracket)
-        return -1
-      }
+      if (i < state.failedBracketEnd || i >= state.lastBracket) return -1
       inClass = true
     } else if (ch === "/") {
       let end = i + 1
@@ -378,12 +375,11 @@ function hasMultiPropObjectLiteral(code, match) {
   )).length >= 3)
 }
 
-function findSemiCompressionIssue(code, isJsx, match, checkRoot = false, ignoreBareQuote = false) {
+function findSemiCompressionIssue(code, isJsx, match, checkRoot = false) {
   if (!code.includes(";") || (!checkRoot && !code.includes("{"))) return null
   let issue = null
   walkBraceFrames(code, code, ";", match, (open) => braceHeaderKind(code, open, match), (spans, kind) => {
-    const items = !kind && ignoreBareQuote ? spans.filter(([s, e]) => e - s !== 1 || code[s] !== '"') : spans
-    if ((!kind && !checkRoot) || items.length < 2 || isTypeMemberList(items.map(([s, e]) => code.slice(s, e)))) {
+    if ((!kind && !checkRoot) || spans.length < 2 || isTypeMemberList(spans.map(([s, e]) => code.slice(s, e)))) {
       return false
     }
     const label = kind === "callback" ? " callback" : kind === "loop" ? " loop" : ""
@@ -473,7 +469,8 @@ export function findHorizontalCompressionIssue(filePath, lineContent, options) {
   }
   const opensTpl = initialState.templateStack.length === 0 && nextState.templateStack.length > 0
   const skipRoot = isJsx && /^<[A-Za-z]/.test(trimmed) && /<\/[A-Za-z]/.test(trimmed)
-  const semiIssue = findSemiCompressionIssue(code, isJsx, code.includes(";") ? getMap() : null, !skipRoot, opensTpl)
+  const semiCode = opensTpl && /^[)\],;.\s]*$/.test(effectiveCode.slice(tplStart + 1)) ? code.slice(0, -1) : code
+  const semiIssue = findSemiCompressionIssue(semiCode, isJsx, semiCode.includes(";") ? getMap() : null, !skipRoot)
   if (semiIssue) return semiIssue
   if (effectiveLen > MAX_LINE_LENGTH
     && /^\s*(?:export\s+)?(?:type|interface)\s+\w+[^{]*\{[^};]*;[^};]*;[^};]*;[^}]*\}\s*$/.test(code)) {
