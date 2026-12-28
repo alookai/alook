@@ -14,12 +14,12 @@
     "build": "wrangler deploy --dry-run --outdir dist"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.13.0",
-    "@cloudflare/workers-types": "^5.20261216.1",
+    "@cloudflare/vitest-plugin": "1.13.2",
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@types/node": "^25.9.4",
     "knip": "^6.32.2",
     "typescript": "^6.0.3",
     "vitest": "5.1.2",
-    "wrangler": "4.176.0"
+    "wrangler": "4.177.0"
   }
 }

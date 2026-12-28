@@ -76,7 +76,7 @@
     "turbo": "^2.11.17",
     "typescript": "^6.0.3",
     "vitest": "5.1.2",
-    "wrangler": "4.176.0"
+    "wrangler": "4.177.0"
   },
   "pnpm": {
     "overrides": {
