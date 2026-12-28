@@ -155,6 +155,32 @@ pub fn valid_uuid_v4(value: &str) -> bool {
     true
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub fn is_share_in_deep_link(url: &url::Url) -> bool {
+    if !url.scheme().eq_ignore_ascii_case("ai.alook") {
+        return false;
+    }
+    if !matches!(url.host_str(), Some(host) if host.eq_ignore_ascii_case("share-in")) {
+        return false;
+    }
+    if url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "" | "/")
+    {
+        return false;
+    }
+    let mut seen_id = false;
+    for (key, value) in url.query_pairs() {
+        if key != "id" || seen_id || !valid_uuid_v4(&value) {
+            return false;
+        }
+        seen_id = true;
+    }
+    true
+}
+
 pub fn valid_file_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128

@@ -7,6 +7,10 @@
 		<string>applinks:auth.alook.ai</string>
 		<string>webcredentials:auth.alook.ai</string>
 	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.ai.alook.ios</string>
+	</array>
 	<key>aps-environment</key>
 	<string>$(APS_ENVIRONMENT)</string>
 </dict>

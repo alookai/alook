@@ -253,9 +253,12 @@ describe("native OAuth mobile activation", () => {
     expect(iosProject).toContain("com.apple.developer.associated-domains:")
     expect(iosProject).toContain("applinks:auth.alook.ai")
     expect(iosProject).toContain("webcredentials:auth.alook.ai")
+    expect(iosProject).toContain("com.apple.security.application-groups:")
+    expect(iosProject).toContain("group.ai.alook.ios")
     expect(iosProject).toContain("AuthenticationServices.framework")
     expect(iosEntitlements).toContain("<string>applinks:auth.alook.ai</string>")
     expect(iosEntitlements).toContain("<string>webcredentials:auth.alook.ai</string>")
+    expect(iosEntitlements).toContain("<string>group.ai.alook.ios</string>")
     expect(mobileRelease).toContain('info["CFBundleURLTypes"] ==')
     expect(mobileRelease).toContain('"CFBundleURLName": "ai.alook.ios.ai.alook"')
     expect(mobileRelease).toContain("ai.alook")
@@ -377,6 +380,7 @@ describe("native OAuth mobile activation", () => {
         "applinks:auth.alook.ai",
         "webcredentials:auth.alook.ai",
       ],
+      "com.apple.security.application-groups": ["group.ai.alook.ios"],
       "aps-environment": "production",
     }
 

@@ -19,7 +19,17 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
     write("src/web/src/lib/changelog.json", "[]\n")
     for (const directory of [...roots, "src/videos/gtm"]) write(`${directory}/package.json`, JSON.stringify({ name: directory, version: directory === "src/shared" ? "0.1.9" : "0.0.2" }))
     write("src/desktop/src-tauri/tauri.conf.json", JSON.stringify({ version: "0.1.9" }))
-    write("src/desktop/src-tauri/gen/apple/project.yml", "settings:\n  CFBundleShortVersionString: 0.1.9\n")
+    write(
+      "src/desktop/src-tauri/gen/apple/project.yml",
+      [
+        "targets:",
+        "  alook-desktop_iOS:",
+        "    CFBundleShortVersionString: 0.1.9",
+        "  AlookShareExtension:",
+        "    CFBundleShortVersionString: 0.1.9",
+        "",
+      ].join("\n"),
+    )
     write("src/desktop/src-tauri/Cargo.toml", '[package]\nname = "alook-desktop"\nversion = "0.1.9"\n')
     write("src/desktop/src-tauri/Cargo.lock", '[[package]]\nname = "alook-desktop"\nversion = "0.1.9"\n')
     write("src/desktop/.deploy-version", "keep-desktop\n")
@@ -55,9 +65,11 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
     }
     expect(existsSync(resolve(root, "src/release-host/.deploy-version"))).toBe(false)
     expect(JSON.parse(read("src/desktop/src-tauri/tauri.conf.json")).version).toBe("26.12.1601")
-    expect(read("src/desktop/src-tauri/gen/apple/project.yml")).toContain(
-      "CFBundleShortVersionString: 26.12.1601",
-    )
+    expect(
+      read("src/desktop/src-tauri/gen/apple/project.yml").match(
+        /CFBundleShortVersionString: 26\.12\.1601/g,
+      ),
+    ).toHaveLength(2)
     expect(read("src/desktop/.deploy-version")).toBe("keep-desktop\n")
     expect(read("src/desktop/.deploy-version-mobile")).toBe("keep-mobile\n")
     expect(read("src/web/wrangler.toml")).toBe('name = "alook-web"\n')

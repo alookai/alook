@@ -11,6 +11,7 @@ const validEntitlements = {
     "applinks:auth.alook.ai",
     "webcredentials:auth.alook.ai",
   ],
+  "com.apple.security.application-groups": ["group.ai.alook.ios"],
   "aps-environment": "$(APS_ENVIRONMENT)",
 }
 
@@ -42,10 +43,40 @@ const validSourceInfo = {
 const validPackagedInfo = {
   ...commonInfo,
   CFBundleIdentifier: "ai.alook.ios",
+  CFBundleShortVersionString: "0.1.127",
   CFBundleURLTypes: [
     {
       CFBundleURLName: "ai.alook.ios.ai.alook",
       CFBundleURLSchemes: ["ai.alook"],
+    },
+  ],
+}
+
+const validShareExtInfo = {
+  CFBundleIdentifier: "ai.alook.ios.share-extension",
+  CFBundleShortVersionString: "0.1.127",
+  CFBundleVersion: "1",
+  NSExtension: {
+    NSExtensionPointIdentifier: "com.apple.share-services",
+    NSExtensionPrincipalClass: "ShareViewController",
+    NSExtensionAttributes: {
+      NSExtensionActivationRule: {
+        NSExtensionActivationSupportsText: true,
+        NSExtensionActivationSupportsWebURLWithMaxCount: 1,
+        NSExtensionActivationSupportsImageWithMaxCount: 10,
+      },
+    },
+  },
+}
+
+const validShareExtPrivacy = {
+  NSPrivacyTracking: false,
+  NSPrivacyTrackingDomains: [],
+  NSPrivacyCollectedDataTypes: [],
+  NSPrivacyAccessedAPITypes: [
+    {
+      NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp",
+      NSPrivacyAccessedAPITypeReasons: ["C617.1"],
     },
   ],
 }
@@ -79,6 +110,8 @@ function runVerifier(
   sourceInfo: Record<string, unknown>,
   packagedInfo: Record<string, unknown>,
   privacyManifest: PrivacyManifestFixture = { kind: "plist", data: validPrivacyManifest },
+  shareExtInfo: PrivacyManifestFixture = { kind: "plist", data: validShareExtInfo },
+  shareExtPrivacy: PrivacyManifestFixture = { kind: "plist", data: validShareExtPrivacy },
 ) {
   const root = mkdtempSync(resolve(tmpdir(), "alook-ios-unsigned-verify-"))
   const entitlementsPath = resolve(root, "alook-desktop_iOS.entitlements")
@@ -96,12 +129,24 @@ with open(sys.argv[1], "wb") as f:
 with open(sys.argv[2], "wb") as f:
     plistlib.dump(json.loads(sys.argv[5]), f)
 privacy = json.loads(sys.argv[7])
+ext_info = json.loads(sys.argv[8])
+ext_privacy = json.loads(sys.argv[9])
 with zipfile.ZipFile(sys.argv[3], "w") as zf:
     zf.writestr("Payload/Alook.app/Info.plist", plistlib.dumps(json.loads(sys.argv[6]), fmt=plistlib.FMT_BINARY))
     if privacy["kind"] == "plist":
         zf.writestr("Payload/Alook.app/PrivacyInfo.xcprivacy", plistlib.dumps(privacy["data"], fmt=plistlib.FMT_XML))
     elif privacy["kind"] == "raw":
         zf.writestr("Payload/Alook.app/PrivacyInfo.xcprivacy", privacy["bytes"].encode("utf-8"))
+    if ext_info["kind"] == "plist":
+        zf.writestr(
+            "Payload/Alook.app/PlugIns/AlookShareExtension.appex/Info.plist",
+            plistlib.dumps(ext_info["data"], fmt=plistlib.FMT_BINARY),
+        )
+    if ext_privacy["kind"] == "plist":
+        zf.writestr(
+            "Payload/Alook.app/PlugIns/AlookShareExtension.appex/PrivacyInfo.xcprivacy",
+            plistlib.dumps(ext_privacy["data"], fmt=plistlib.FMT_XML),
+        )
 `,
         entitlementsPath,
         sourceInfoPath,
@@ -110,6 +155,8 @@ with zipfile.ZipFile(sys.argv[3], "w") as zf:
         JSON.stringify(sourceInfo),
         JSON.stringify(packagedInfo),
         JSON.stringify(privacyManifest),
+        JSON.stringify(shareExtInfo),
+        JSON.stringify(shareExtPrivacy),
       ],
       { encoding: "utf8", timeout: 10_000 },
     )
@@ -245,5 +292,76 @@ describe("verify-ios-unsigned-build.py", () => {
     })
     expect(missingCrash.status).not.toBe(0)
     expect(missingCrash.stderr).toContain("Actual packaged PrivacyInfo.xcprivacy:")
+  })
+
+  it("fails when App Group entitlement or Share Extension parity is missing or invalid", () => {
+    const missingAppGroup = runVerifier(
+      { ...validEntitlements, "com.apple.security.application-groups": [] },
+      validSourceInfo,
+      validPackagedInfo,
+    )
+    expect(missingAppGroup.status).not.toBe(0)
+    expect(missingAppGroup.stderr).toContain("Actual entitlements:")
+
+    const missingExtension = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "missing" },
+    )
+    expect(missingExtension.status).not.toBe(0)
+    expect(missingExtension.stderr).toContain("AlookShareExtension.appex/Info.plist")
+
+    const truePredicate = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      {
+        kind: "plist",
+        data: {
+          ...validShareExtInfo,
+          NSExtension: {
+            ...validShareExtInfo.NSExtension,
+            NSExtensionAttributes: { NSExtensionActivationRule: "TRUEPREDICATE" },
+          },
+        },
+      },
+    )
+    expect(truePredicate.status).not.toBe(0)
+    expect(truePredicate.stderr).toContain("Actual Share Extension Info.plist:")
+
+    const versionMismatch = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: { ...validShareExtInfo, CFBundleShortVersionString: "0.1.999" } },
+    )
+    expect(versionMismatch.status).not.toBe(0)
+    expect(versionMismatch.stderr).toContain("Actual Share Extension Info.plist:")
+
+    const extUsesUserDefaults = runVerifier(
+      validEntitlements,
+      validSourceInfo,
+      validPackagedInfo,
+      { kind: "plist", data: validPrivacyManifest },
+      { kind: "plist", data: validShareExtInfo },
+      {
+        kind: "plist",
+        data: {
+          ...validShareExtPrivacy,
+          NSPrivacyAccessedAPITypes: [
+            {
+              NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
+              NSPrivacyAccessedAPITypeReasons: ["CA92.1"],
+            },
+          ],
+        },
+      },
+    )
+    expect(extUsesUserDefaults.status).not.toBe(0)
+    expect(extUsesUserDefaults.stderr).toContain("Actual Share Extension PrivacyInfo.xcprivacy:")
   })
 })

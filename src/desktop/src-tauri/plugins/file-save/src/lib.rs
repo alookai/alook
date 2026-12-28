@@ -9,6 +9,30 @@ use tauri::{
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_file_save);
 
+#[cfg(target_os = "ios")]
+extern "C" {
+    fn alook_share_intake_app_group_dir(
+        buffer: *mut std::ffi::c_char,
+        capacity: usize,
+    ) -> usize;
+}
+
+#[cfg(target_os = "ios")]
+pub fn ios_app_group_share_intake_dir() -> Option<std::path::PathBuf> {
+    let mut buf = vec![0u8; 4096];
+    let written = unsafe {
+        alook_share_intake_app_group_dir(buf.as_mut_ptr().cast::<std::ffi::c_char>(), buf.len())
+    };
+    if written == 0 || written >= buf.len() {
+        return None;
+    }
+    let path = std::str::from_utf8(&buf[..written]).ok()?;
+    if path.is_empty() {
+        return None;
+    }
+    Some(std::path::PathBuf::from(path))
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {

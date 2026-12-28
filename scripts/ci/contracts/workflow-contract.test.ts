@@ -2580,13 +2580,21 @@ describe("Mobile release availability", () => {
     expect(desktopIosConfig.identifier).toBe("ai.alook.ios")
     expectContainsAll(iosProject, [
       "PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios",
+      "PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios.share-extension",
       "CODE_SIGN_STYLE: Manual",
       "CODE_SIGN_IDENTITY: Apple Distribution",
       "PROVISIONING_PROFILE_SPECIFIER: Alook iOS App Store Connect",
+      "PROVISIONING_PROFILE_SPECIFIER: Alook iOS Share Extension App Store Connect",
+      "group.ai.alook.ios",
       "iOS: 15.0",
       "ITSAppUsesNonExemptEncryption: false",
     ])
-    expectContainsNone(iosProject, ["PRODUCT_BUNDLE_IDENTIFIER: ai.alook.desktop", "iOS: 14.0", "${FORCE_COLOR}"])
+    expectContainsNone(iosProject, [
+      "PRODUCT_BUNDLE_IDENTIFIER: ai.alook.desktop",
+      "iOS: 14.0",
+      "${FORCE_COLOR}",
+      "TRUEPREDICATE",
+    ])
     expect(iosPodfile).toContain("platform :ios, '15.0'")
     expect(iosPodfile).not.toContain("platform :ios, '14.0'")
     expectContainsAll(iosExportOptions, [
@@ -2594,6 +2602,8 @@ describe("Mobile release availability", () => {
       "<string>manual</string>",
       "<key>ai.alook.ios</key>",
       "<string>Alook iOS App Store Connect</string>",
+      "<key>ai.alook.ios.share-extension</key>",
+      "<string>Alook iOS Share Extension App Store Connect</string>",
     ])
     expect(mobileReleaseWorkflow).toMatch(/^  workflow_dispatch:/m)
     expect(mobileReleaseWorkflow).toMatch(/^  push:/m)
@@ -2620,6 +2630,11 @@ describe("Mobile release availability", () => {
       "IOS_CERTIFICATE:",
       "IOS_CERTIFICATE_PASSWORD:",
       "IOS_MOBILE_PROVISION:",
+      "IOS_SHARE_EXTENSION_MOBILE_PROVISION:",
+      "AlookShareExtension/Info.plist",
+      "PlugIns/AlookShareExtension.appex",
+      "ai.alook.ios.share-extension",
+      "group.ai.alook.ios",
       "pnpm tauri ios init --ci --skip-targets-install",
       'security import "$certificate_path"',
       'install -m 600 "$profile_source"',

@@ -285,3 +285,30 @@ fn preserves_fresh_in_flight_staging_dir_and_purges_stale_or_invalid_manifests()
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn matches_only_valid_share_in_deep_links_without_oauth_collision() {
+    let valid_id = "22222222-2222-4222-8222-222222222222";
+    for raw in [
+        format!("ai.alook://share-in?id={valid_id}"),
+        "ai.alook://share-in".to_owned(),
+        "ai.alook://share-in/".to_owned(),
+    ] {
+        let parsed = url::Url::parse(&raw).unwrap();
+        assert!(is_share_in_deep_link(&parsed), "{raw}");
+    }
+
+    for raw in [
+        "ai.alook://auth/native/return?attempt=abc&code=def".to_owned(),
+        "https://example.com/share-in".to_owned(),
+        "ai.alook://share-in/extra".to_owned(),
+        "ai.alook://share-in?id=not-a-uuid".to_owned(),
+        format!("ai.alook://share-in?id={valid_id}&id={valid_id}"),
+        format!("ai.alook://share-in?id={valid_id}&extra=1"),
+        format!("ai.alook://share-in?id={valid_id}#frag"),
+        "ai.alook://user@share-in".to_owned(),
+    ] {
+        let parsed = url::Url::parse(&raw).unwrap();
+        assert!(!is_share_in_deep_link(&parsed), "{raw}");
+    }
+}

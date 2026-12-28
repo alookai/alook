@@ -68,6 +68,8 @@ targets:
         com.apple.developer.associated-domains:
           - applinks:auth.alook.ai
           - webcredentials:auth.alook.ai
+        com.apple.security.application-groups:
+          - group.ai.alook.ios
         aps-environment: $(APS_ENVIRONMENT)
     scheme:
       environmentVariables:
@@ -94,6 +96,9 @@ targets:
           PROVISIONING_PROFILE_SPECIFIER: Alook iOS App Store Connect
       groups: [app]
     dependencies:
+      - target: AlookShareExtension
+        embed: true
+        codeSign: true
       - framework: libapp.a
         embed: false
       - sdk: AuthenticationServices.framework
@@ -115,3 +120,53 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  AlookShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: AlookShareExtension/ShareViewController.swift
+      - path: AlookShareExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: ../../plugins/file-save/ios/Sources/ShareIntakeCore.swift
+    info:
+      path: AlookShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Alook
+        CFBundleShortVersionString: 0.1.127
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+    entitlements:
+      path: AlookShareExtension/AlookShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.ai.alook.ios
+    settings:
+      base:
+        PRODUCT_NAME: AlookShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios.share-extension
+        SWIFT_VERSION: "5.0"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      configs:
+        release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          DEVELOPMENT_TEAM: 5RF24VHDQB
+          PROVISIONING_PROFILE_SPECIFIER: Alook iOS Share Extension App Store Connect
+    dependencies:
+      - sdk: ImageIO.framework
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework

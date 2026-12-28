@@ -14,6 +14,8 @@
     <dict>
         <key>ai.alook.ios</key>
         <string>Alook iOS App Store Connect</string>
+        <key>ai.alook.ios.share-extension</key>
+        <string>Alook iOS Share Extension App Store Connect</string>
     </dict>
 </dict>
 </plist>

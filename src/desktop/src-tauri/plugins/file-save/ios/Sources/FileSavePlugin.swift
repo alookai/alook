@@ -239,6 +239,9 @@ final class FileSavePlugin: Plugin {
     let activeId = session?.attemptId
     queue.async {
       FileSaveShareCache.sweep(keepName: activeId)
+      if let intakeRoot = ShareIntakeCore.appGroupShareIntakeRootURL() {
+        ShareIntakeCore.sweep(rootURL: intakeRoot)
+      }
     }
   }
 
@@ -512,3 +515,18 @@ final class FileSavePlugin: Plugin {
 
 @_cdecl("init_plugin_file_save")
 func initPlugin() -> Plugin { FileSavePlugin() }
+
+@_cdecl("alook_share_intake_app_group_dir")
+public func alookShareIntakeAppGroupDir(
+  _ buffer: UnsafeMutablePointer<CChar>?,
+  _ capacity: Int
+) -> Int {
+  guard let url = ShareIntakeCore.appGroupShareIntakeRootURL() else { return 0 }
+  let utf8 = Array(url.path.utf8)
+  guard let buffer = buffer, capacity > utf8.count else { return 0 }
+  for index in 0..<utf8.count {
+    buffer[index] = CChar(bitPattern: utf8[index])
+  }
+  buffer[utf8.count] = 0
+  return utf8.count
+}
