@@ -9,6 +9,13 @@ import type {
   AlookStateUnreadEntry,
 } from "./state"
 import type { AlookStreamMessage } from "./stream"
+import {
+  isMemberBotLike, isOwnBotMember, isOwnBotProfile, isProfileBotLike, mapDictEntries, maskMemberToHuman,
+  maskNonServerBotsForUsers, maskResourceProfileToHuman, patchResourceProfile, patchUserSurfaces,
+  resolveChannelServerId, setKey, syncUserOnlineAndActivity,
+} from "./state-reducer-surfaces"
+
+export { maskNonServerBotsForUsers }
 
 type Dict<T> = Readonly<Record<string, T>>
 type Ev<K extends CommunityWsEvent["type"]> = Extract<CommunityWsEvent, { type: K }>
@@ -31,19 +38,10 @@ export const filterKeys = <T>(m: Dict<T>, valid: Dict<unknown>): Record<string, 
   Object.fromEntries(Object.entries(m).filter(([k]) => k in valid))
 export const sortChIds = (ids: readonly string[], ch: Dict<CommunityChannelResource>): string[] =>
   [...new Set(ids)].sort((a, b) => (ch[a]?.position ?? 0) - (ch[b]?.position ?? 0) || a.localeCompare(b))
-const setKey = <T>(m: Dict<T>, k: string, v: T): Record<string, T> => ({ ...m, [k]: v })
 const omitKey = <T>(m: Dict<T>, k: string) => Object.fromEntries(Object.entries(m).filter(([key]) => key !== k))
 const omitKeys = <T>(m: Dict<T>, removed: ReadonlySet<string>): Record<string, T> =>
   Object.fromEntries(Object.entries(m).filter(([key]) => !removed.has(key)))
 const patchKey = <T>(m: Dict<T>, k: string, p: Partial<T>) => (m[k] ? { ...m, [k]: { ...m[k]!, ...p } } : null)
-const mapDictEntries = <T>(m: Dict<T>, fn: (v: T, k: string) => T | null): Record<string, T> | null => {
-  let next: Record<string, T> | null = null
-  for (const [k, v] of Object.entries(m)) {
-    const updated = fn(v, k)
-    if (updated !== null) (next ??= { ...m })[k] = updated
-  }
-  return next
-}
 const bySeq = (a: CommunityMessageResource, b: CommunityMessageResource) => a.seq - b.seq || a.id.localeCompare(b.id)
 const removeBy = <T>(xs: readonly T[], p: (x: T) => boolean) => (xs.some(p) ? xs.filter((x) => !p(x)) : null)
 const replaceBy = <T>(xs: readonly T[], p: (x: T) => boolean, fn: (x: T) => T) =>
@@ -254,184 +252,6 @@ const patchBotIfChanged = (
     return bots
   }
   return patchKey(bots, botId, patch) ?? bots
-}
-
-const isMemberBotLike = (m: AlookStateServerMember): boolean =>
-  m.kind === "bot" || m.isBot === true || Boolean(m.ownerUserId) || Boolean(m.addRestrictedReason)
-
-const isProfileBotLike = (p: CommunityResourceProfile): boolean =>
-  p.kind === "bot" || Boolean(p.ownerUserId) || p.ownedByViewer === true || Boolean(p.botRuntime)
-
-const maskMemberToHuman = (m: AlookStateServerMember): AlookStateServerMember => {
-  const { isBot: _isBot, ownerUserId: _owner, addRestrictedReason: _restricted, ...rest } = m
-  return { ...rest, kind: "human", statusEmoji: null, statusText: null }
-}
-
-const maskResourceProfileToHuman = (p: CommunityResourceProfile): CommunityResourceProfile => ({
-  ...p,
-  aboutMe: "",
-  kind: "human",
-  ownerUserId: null,
-  ownerHandle: null,
-  ownedByViewer: false,
-  botRuntime: null,
-  statusEmoji: null,
-  statusText: null,
-})
-
-const patchResourceProfile = (
-  p: CommunityResourceProfile,
-  ev: Ev<"community:profile.update">,
-  options: { preserveOwnBot: boolean; allowBotPromotion: boolean },
-): CommunityResourceProfile => {
-  const publicFields = { name: ev.name, discriminator: ev.discriminator, bannerColor: ev.bannerColor }
-  if (ev.kind === "human") {
-    if (options.preserveOwnBot) return { ...p, ...publicFields, aboutMe: ev.aboutMe }
-    return isProfileBotLike(p)
-      ? { ...maskResourceProfileToHuman(p), ...publicFields, aboutMe: ev.aboutMe }
-      : { ...p, ...publicFields, aboutMe: ev.aboutMe, kind: "human" }
-  }
-  if (!options.allowBotPromotion && !isProfileBotLike(p)) {
-    return { ...p, ...publicFields }
-  }
-  return { ...p, ...publicFields, aboutMe: ev.aboutMe, kind: "bot", ownerUserId: ev.ownerUserId }
-}
-
-const isOwnBotMember = (s: AlookStateSnapshot, m: AlookStateServerMember): boolean =>
-  m.userId in s.bots || Boolean(s.me && m.ownerUserId === s.me.id)
-
-const isOwnBotProfile = (s: AlookStateSnapshot, p: CommunityResourceProfile): boolean =>
-  p.id in s.bots || p.ownedByViewer === true || Boolean(s.me && p.ownerUserId === s.me.id)
-
-type SurfacePatchOptions = {
-  member?: (m: AlookStateServerMember, serverId: string) => AlookStateServerMember | null
-  profile?: (
-    p: CommunityResourceProfile,
-    ctx: { surface: "channel" | "dm" | "friend"; channelId?: string },
-  ) => CommunityResourceProfile | null
-}
-
-const patchUserSurfaces = (
-  s: AlookStateSnapshot,
-  userId: string,
-  opts: SurfacePatchOptions,
-): AlookStateSnapshot => {
-  const nextMembersByServer = opts.member
-    ? mapDictEntries(s.membersByServer, (list, sid) => {
-        let changed = false
-        const next = list.map((m) => {
-          if (m.userId !== userId) return m
-          const updated = opts.member!(m, sid)
-          if (!updated || updated === m) return m
-          changed = true
-          return updated
-        })
-        return changed ? next : null
-      })
-    : null
-  const nextMessagesByChannel = opts.profile
-    ? mapDictEntries(s.messagesByChannel, (ch, chId) => {
-        const existing = ch.profiles[userId]
-        if (!existing) return null
-        const updated = opts.profile!(existing, { surface: "channel", channelId: chId })
-        if (!updated || updated === existing) return null
-        return { ...ch, profiles: setKey(ch.profiles, userId, updated) }
-      })
-    : null
-  let dmsChanged = false
-  const nextDms = opts.profile
-    ? s.dms.map((dm) => {
-        if ("kind" in dm) {
-          let previewChanged = false
-          const previews = dm.memberPreviews.map((p) => {
-            if (p.id !== userId) return p
-            const updated = opts.profile!(p, { surface: "dm", channelId: dm.id })
-            if (!updated || updated === p) return p
-            previewChanged = true
-            return updated
-          })
-          if (!previewChanged) return dm
-          dmsChanged = true
-          return { ...dm, memberPreviews: previews }
-        }
-        if (dm.profile.id !== userId) return dm
-        const updated = opts.profile!(dm.profile, { surface: "dm", channelId: dm.id })
-        if (!updated || updated === dm.profile) return dm
-        dmsChanged = true
-        return { ...dm, profile: updated }
-      })
-    : s.dms
-  const existingFriend = opts.profile ? s.friends.profiles[userId] : undefined
-  const updatedFriend = existingFriend && opts.profile
-    ? opts.profile(existingFriend, { surface: "friend" })
-    : null
-  const nextFriends = updatedFriend && updatedFriend !== existingFriend
-    ? { ...s.friends, profiles: setKey(s.friends.profiles, userId, updatedFriend) }
-    : null
-  if (!nextMembersByServer && !nextMessagesByChannel && !dmsChanged && !nextFriends) return s
-  return {
-    ...s,
-    ...(nextMembersByServer ? { membersByServer: nextMembersByServer } : {}),
-    ...(nextMessagesByChannel ? { messagesByChannel: nextMessagesByChannel } : {}),
-    ...(dmsChanged ? { dms: nextDms } : {}),
-    ...(nextFriends ? { friends: nextFriends } : {}),
-  }
-}
-
-export const maskNonServerBotsForUsers = (
-  s: AlookStateSnapshot,
-  userIds: Iterable<string>,
-): AlookStateSnapshot => {
-  let next = s
-  for (const userId of userIds) {
-    if (!userId || userId in next.bots || next.me?.id === userId) continue
-    next = patchUserSurfaces(next, userId, {
-      profile: (p, ctx) => {
-        const isDmSurface = ctx.surface === "dm"
-          || (ctx.surface === "channel" && resolveChannelServerId(next, ctx.channelId!) === null)
-        if (!isDmSurface || isOwnBotProfile(next, p)) return null
-        if (!isProfileBotLike(p) && !p.aboutMe && !p.statusEmoji && !p.statusText) return null
-        return maskResourceProfileToHuman(p)
-      },
-    })
-  }
-  return next
-}
-
-const syncUserOnlineAndActivity = (
-  s: AlookStateSnapshot,
-  userId: string,
-  online: boolean,
-  clearActiveStatus: boolean,
-): AlookStateSnapshot => {
-  const nextStatus = online ? "online" : "offline"
-  return patchUserSurfaces(s, userId, {
-    member: (m) => {
-      const clearActivity = clearActiveStatus && isBotActivityActive(m.statusEmoji, m.statusText)
-      if (m.status === nextStatus && !clearActivity) return null
-      return {
-        ...m,
-        status: nextStatus,
-        ...(clearActivity ? { statusEmoji: null, statusText: null } : {}),
-      }
-    },
-    profile: clearActiveStatus
-      ? (p) => (isBotActivityActive(p.statusEmoji, p.statusText)
-          ? { ...p, statusEmoji: null, statusText: null }
-          : null)
-      : undefined,
-  })
-}
-
-const resolveChannelServerId = (s: AlookStateSnapshot, chId: string): string | null | undefined => {
-  if (chId in s.channels) return s.channels[chId]!.serverId
-  if (s.dms.some((d) => d.id === chId)) return null
-  for (const [parentId, loaded] of Object.entries(s.messagesByChannel)) {
-    if (parentId === chId || !loaded.messages.some((m) => m.thread?.id === chId)) continue
-    if (parentId in s.channels) return s.channels[parentId]!.serverId
-    if (s.dms.some((d) => d.id === parentId)) return null
-  }
-  return undefined
 }
 
 const updatePresenceForUser = (

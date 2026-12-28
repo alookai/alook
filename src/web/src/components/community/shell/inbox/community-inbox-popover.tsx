@@ -876,10 +876,7 @@ function UnreadsTab({
                       return onSubmitTodo(todo, content, nonce)
                     }
                   : undefined}
-                onOpenProfile={onOpenProfile
-                  ? (name, event, discriminator, userId) =>
-                      onOpenProfile(name, event, discriminator, userId, todo.serverId ?? null)
-                  : undefined}
+                onOpenProfile={onOpenProfile && ((n, e, d, id) => onOpenProfile(n, e, d, id, todo.serverId ?? null))}
               />
             )}
           </InboxDeckCardScrollPreview>

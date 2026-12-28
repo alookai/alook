@@ -61,6 +61,7 @@ function evanDm(overrides: Partial<DM> = {}): DM {
   return {
     id: "dm_evan",
     userId: "bot_evan",
+    peerKind: "bot",
     name: "Evan You",
     discriminator: "6524",
     avatar: "E",
@@ -339,6 +340,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const otherBotDm: DM = {
       id: "dm_alli",
       userId: "bot_other",
+      peerKind: "bot",
       name: "Alli",
       discriminator: "6011",
       avatar: "A",
