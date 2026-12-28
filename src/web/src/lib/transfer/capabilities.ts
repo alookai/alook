@@ -12,6 +12,7 @@ export type TransferCapabilities = Readonly<{
   saveToFiles: boolean
   shareText: boolean
   shareFile: boolean
+  shareIn: boolean
   maxFileBytes: number
   maxCopyImageBytes: number
   nativeMobileTransfer: boolean
@@ -22,6 +23,7 @@ type NativeMobileCapabilitiesResponse = {
   saveVideoToPhotos?: unknown
   saveToFiles?: unknown
   shareOut?: unknown
+  shareIn?: unknown
   copyImage?: unknown
   maxFileBytes?: unknown
   maxCopyImageBytes?: unknown
@@ -35,6 +37,7 @@ const SERVER_CAPABILITIES: TransferCapabilities = Object.freeze({
   saveToFiles: true,
   shareText: false,
   shareFile: false,
+  shareIn: false,
   maxFileBytes: FILE_SAVE_MAX_BYTES,
   maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
   nativeMobileTransfer: false,
@@ -48,6 +51,7 @@ const DESKTOP_CAPABILITIES: TransferCapabilities = Object.freeze({
   saveToFiles: true,
   shareText: false,
   shareFile: false,
+  shareIn: false,
   maxFileBytes: FILE_SAVE_MAX_BYTES,
   maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
   nativeMobileTransfer: false,
@@ -61,6 +65,7 @@ const LEGACY_MOBILE_BASE: TransferCapabilities = Object.freeze({
   saveToFiles: true,
   shareText: false,
   shareFile: false,
+  shareIn: false,
   maxFileBytes: FILE_SAVE_MAX_BYTES,
   maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
   nativeMobileTransfer: false,
@@ -127,6 +132,7 @@ function computeWebCapabilities(): TransferCapabilities {
     saveToFiles: true,
     shareText,
     shareFile,
+    shareIn: false,
     maxFileBytes: FILE_SAVE_MAX_BYTES,
     maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
     nativeMobileTransfer: false,
@@ -168,6 +174,7 @@ function parseNativeMobileCapabilities(raw: unknown): TransferCapabilities | nul
     saveToFiles: value.saveToFiles,
     shareText: value.shareOut || canWebShareText(),
     shareFile: value.shareOut,
+    shareIn: value.shareIn === true,
     maxFileBytes,
     maxCopyImageBytes,
     nativeMobileTransfer: true,
@@ -249,7 +256,9 @@ export function resetTransferCapabilitiesForTest(): void {
   emitChange()
 }
 
-export function setTransferCapabilitiesOverrideForTest(caps: TransferCapabilities | null): void {
-  testOverride = caps ? Object.freeze({ ...caps }) : null
+export function setTransferCapabilitiesOverrideForTest(
+  caps: (Omit<TransferCapabilities, "shareIn"> & { shareIn?: boolean }) | null,
+): void {
+  testOverride = caps ? Object.freeze({ ...caps, shareIn: caps.shareIn ?? false }) : null
   emitChange()
 }

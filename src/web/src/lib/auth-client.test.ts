@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   clearDesktop: vi.fn(),
   clearMobile: vi.fn(),
   clearWeb: vi.fn(),
+  discardAllShareIn: vi.fn(),
   sessionViewer: vi.fn<() => string | null>(() => null),
 }))
 
@@ -38,6 +39,10 @@ vi.mock("@/lib/community/notifications/web-system-notification", () => ({
   clearWebSystemNotificationsForViewer: mocks.clearWeb,
 }))
 
+vi.mock("@/lib/community/share-in/mobile-share-in", () => ({
+  discardAllMobileShareIn: mocks.discardAllShareIn,
+}))
+
 vi.mock("@/lib/community/notifications/desktop-system-notification", () => ({
   clearDesktopSystemNotificationsForViewer: mocks.clearDesktop,
 }))
@@ -59,6 +64,7 @@ beforeEach(() => {
   mocks.clearDesktop.mockResolvedValue(undefined)
   mocks.clearMobile.mockResolvedValue(undefined)
   mocks.clearWeb.mockResolvedValue(undefined)
+  mocks.discardAllShareIn.mockResolvedValue(undefined)
   mocks.sessionViewer.mockReturnValue(null)
   mocks.readPending.mockReturnValue(null)
   mocks.underlyingSignOut.mockResolvedValue({ data: null, error: null })
@@ -77,6 +83,7 @@ describe("auth client sign out", () => {
     expect(calls).toEqual(["delete", "sign-out"])
     expect(mocks.suspend).toHaveBeenCalledOnce()
     expect(mocks.resume).not.toHaveBeenCalled()
+    expect(mocks.discardAllShareIn).toHaveBeenCalledOnce()
   })
 
   it("keeps logout best-effort when mobile cleanup is unavailable", async () => {

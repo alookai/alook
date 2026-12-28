@@ -1,0 +1,377 @@
+"use client"
+
+import { Fragment, useMemo } from "react"
+import {
+  Loader2,
+  MessageSquareLock,
+  MessagesSquare,
+  Search,
+  X,
+} from "@/components/icons/lucide"
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
+import { SidebarThreadBranch } from "@/components/community/channels/sidebar/forum-sidebar-thread-row"
+import { ServerIcon } from "@/components/community/server-icon"
+import { EmbeddedServerRailShell } from "@/components/community/shell/rail/embedded-server-rail-shell"
+import { RailIndicator } from "@/components/community/shell/rail/rail-indicator"
+import { IconButton } from "@/components/ui/icon-button"
+import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  buildForwardChannelGroups,
+  type ForwardChannelCategoryGroup,
+  type ForwardServerOption,
+  type ForwardTarget,
+} from "@/hooks/community/use-forward-picker"
+import {
+  ChannelPickerRow,
+  DmPickerRow,
+  ForumParentRow,
+  QuickPickPill,
+  QuickPickRow,
+  ThreadPickerRow,
+} from "./forward-picker-rows"
+
+export interface ConversationPickerViewData {
+  readonly loading: boolean
+  readonly quickPickTargets: readonly ForwardTarget[]
+  readonly dmTargets: readonly ForwardTarget[]
+  readonly servers: readonly ForwardServerOption[]
+  readonly activeServer: ForwardServerOption | undefined
+  readonly activeChannelGroups: readonly ForwardChannelCategoryGroup[]
+  readonly searchResults: readonly ForwardTarget[]
+  readonly isSearching: boolean
+}
+
+export interface ConversationPickerPreviewSource {
+  readonly quickPickTargets: readonly ForwardTarget[]
+  readonly dmTargets: readonly ForwardTarget[]
+  readonly servers: readonly ForwardServerOption[]
+  readonly channelsByServer: Readonly<Record<string, readonly ForwardTarget[]>>
+}
+
+export function buildPreviewConversationPickerData(
+  source: ConversationPickerPreviewSource,
+  query: string,
+  activeScope: "dms" | string,
+): ConversationPickerViewData {
+  const q = query.trim().toLowerCase()
+  const allTargets = [...source.dmTargets, ...Object.values(source.channelsByServer).flat()]
+  const searchResults = q
+    ? allTargets.filter((target) =>
+        target.label.toLowerCase().includes(q)
+        || (target.subtitle ?? "").toLowerCase().includes(q)
+        || (target.serverName ?? "").toLowerCase().includes(q)
+        || (target.parentChannelName ?? "").toLowerCase().includes(q),
+      )
+    : []
+  const isServerScope = activeScope !== "dms"
+  return {
+    loading: false,
+    quickPickTargets: source.quickPickTargets,
+    dmTargets: source.dmTargets,
+    servers: source.servers,
+    activeServer: isServerScope
+      ? source.servers.find((server) => server.id === activeScope)
+      : undefined,
+    activeChannelGroups: isServerScope
+      ? buildForwardChannelGroups(source.channelsByServer[activeScope] ?? [])
+      : [],
+    searchResults,
+    isSearching: q.length > 0,
+  }
+}
+
+export function ConversationPickerBody({
+  open,
+  picker,
+  query,
+  onQueryChange,
+  activeScope,
+  onActiveScopeChange,
+  isSelected,
+  onSelect,
+  multiSelect = false,
+  disabled = false,
+  slotPrefix,
+  searchTestId,
+  searchPlaceholder,
+  searchAriaLabel,
+  targetTestId,
+  quickPickTestId,
+  railDmsTestId,
+  railServerTestId,
+  emptySearchText,
+  emptyDmsText,
+  emptyChannelsText,
+}: {
+  open: boolean
+  picker: ConversationPickerViewData
+  query: string
+  onQueryChange: (value: string) => void
+  activeScope: "dms" | string
+  onActiveScopeChange: (scope: "dms" | string) => void
+  isSelected: (targetId: string) => boolean
+  onSelect: (target: ForwardTarget) => void
+  multiSelect?: boolean
+  disabled?: boolean
+  slotPrefix: "forward" | "share-in"
+  searchTestId: string
+  searchPlaceholder: string
+  searchAriaLabel: string
+  targetTestId: (id: string) => string
+  quickPickTestId: (id: string) => string
+  railDmsTestId: string
+  railServerTestId: (id: string) => string
+  emptySearchText: string
+  emptyDmsText: string
+  emptyChannelsText: string
+}) {
+  const activeTabKey = activeScope === "dms" ? "home" : activeScope
+  const orderedDms = useMemo(() => {
+    const pinned = picker.dmTargets.filter((dm) => Boolean(dm.pinnedAt))
+    const regular = picker.dmTargets.filter((dm) => !dm.pinnedAt)
+    return [...pinned, ...regular]
+  }, [picker.dmTargets])
+
+  return (
+    <>
+      <div className="flex shrink-0 flex-col gap-2.5 px-5 pt-2.5 pb-3">
+        <div className="relative flex items-center">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-3.5 size-4 text-muted-foreground"
+          />
+          <Input
+            data-testid={searchTestId}
+            value={query}
+            onChange={(event) => onQueryChange(event.target.value)}
+            placeholder={searchPlaceholder}
+            aria-label={searchAriaLabel}
+            disabled={disabled}
+            className="h-10 rounded-xl pr-9 pl-9.5 text-sm"
+          />
+          {query && (
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              tooltip="Clear search"
+              disabled={disabled}
+              onClick={() => onQueryChange("")}
+              className="absolute right-2 size-6 rounded-md text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden />
+            </IconButton>
+          )}
+        </div>
+
+        {!picker.isSearching && picker.quickPickTargets.length > 0 && (
+          <div data-slot={`${slotPrefix}-quick-pick`} className="flex flex-col gap-1.5">
+            <div className="text-xs font-medium text-muted-foreground">
+              Recent
+            </div>
+            <div
+              data-slot={`${slotPrefix}-quick-pick-rail`}
+              className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5 scrollbar-none"
+            >
+              {picker.quickPickTargets.map((target) => (
+                <QuickPickPill
+                  key={`quick-${target.id}`}
+                  target={target}
+                  selected={isSelected(target.id)}
+                  disabled={disabled}
+                  testId={quickPickTestId(target.id)}
+                  onSelect={onSelect}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <EmbeddedServerRailShell
+        servers={picker.servers}
+        activeKey={activeTabKey}
+        onSelectServer={onActiveScopeChange}
+        railHidden={picker.isSearching}
+        railLabel="Destination servers"
+        railSlot={`${slotPrefix}-server-rail`}
+        serverSlot={`${slotPrefix}-rail-server`}
+        serverTestId={railServerTestId}
+        layoutSeed={`${open ? "1" : "0"}:${picker.isSearching ? "s" : "b"}`}
+        className="mx-4"
+        topSlot={(
+          <>
+            <Tooltip>
+              <TooltipTrigger
+                render={(
+                  <div
+                    data-rail-active-tab-target={activeScope === "dms" ? "home" : undefined}
+                    className="group relative flex w-full justify-center"
+                  >
+                    <RailIndicator active={activeScope === "dms"} />
+                    <button
+                      type="button"
+                      aria-label="Direct Messages"
+                      aria-pressed={activeScope === "dms"}
+                      data-testid={railDmsTestId}
+                      onClick={() => onActiveScopeChange("dms")}
+                      className={[
+                        "group/alook grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl",
+                        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      ].join(" ")}
+                    >
+                      <AnimatedAlookLogo className="size-10" characterOnly />
+                    </button>
+                    <span
+                      aria-hidden="true"
+                      data-rail-active-tab-box=""
+                      className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2"
+                    />
+                  </div>
+                )}
+              />
+              <TooltipContent side="right" sideOffset={8}>Home · Direct Messages</TooltipContent>
+            </Tooltip>
+
+            {picker.servers.length > 0 && (
+              <Separator className="my-1 bg-border/50 data-horizontal:w-6" />
+            )}
+          </>
+        )}
+      >
+        {!picker.isSearching && activeScope !== "dms" && (
+          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/50 px-3">
+            {picker.activeServer && (
+              <ServerIcon
+                id={picker.activeServer.id}
+                name={picker.activeServer.name}
+                initial={picker.activeServer.initial}
+                icon={picker.activeServer.icon}
+                size={20}
+                className="shrink-0 rounded-md"
+              />
+            )}
+            <span className="truncate text-sm font-semibold text-foreground">
+              {picker.activeServer?.name ?? "Channels"}
+            </span>
+          </div>
+        )}
+
+        <ScrollArea
+          data-slot={`${slotPrefix}-target-list`}
+          className="min-h-0 flex-1"
+          contentClassName="flex flex-col gap-0.5 px-2 py-2.5"
+        >
+          {picker.isSearching ? (
+            picker.searchResults.length === 0 ? (
+              <div className="py-10 text-center text-sm text-muted-foreground">
+                <span>{emptySearchText}</span>
+              </div>
+            ) : (
+              picker.searchResults.map((target) => (
+                <QuickPickRow
+                  key={target.id}
+                  target={target}
+                  selected={isSelected(target.id)}
+                  multiSelect={multiSelect}
+                  disabled={disabled}
+                  testId={targetTestId(target.id)}
+                  onSelect={onSelect}
+                />
+              ))
+            )
+          ) : activeScope === "dms" ? (
+            picker.dmTargets.length === 0 ? (
+              <div className="py-10 text-center text-sm text-muted-foreground">
+                <span>{emptyDmsText}</span>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-0.5">
+                <div
+                  data-slot={`${slotPrefix}-category-header`}
+                  className="flex items-center px-2 py-1 text-xs font-semibold text-muted-foreground select-none"
+                >
+                  Direct Messages
+                </div>
+                {orderedDms.map((target) => (
+                  <DmPickerRow
+                    key={target.id}
+                    target={target}
+                    selected={isSelected(target.id)}
+                    multiSelect={multiSelect}
+                    disabled={disabled}
+                    testId={targetTestId(target.id)}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </div>
+            )
+          ) : picker.loading ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+              <span>Loading channels…</span>
+            </div>
+          ) : picker.activeChannelGroups.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted-foreground">
+              <span>{emptyChannelsText}</span>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {picker.activeChannelGroups.map((group) => (
+                <div key={group.key} className="flex flex-col gap-0.5">
+                  {group.name && (
+                    <div
+                      data-slot={`${slotPrefix}-category-header`}
+                      className="flex items-center gap-1 px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none"
+                    >
+                      {group.isPrivate ? (
+                        <MessageSquareLock className="size-3 shrink-0" aria-hidden />
+                      ) : (
+                        <MessagesSquare className="size-3 shrink-0" aria-hidden />
+                      )}
+                      <span className="truncate">{group.name}</span>
+                    </div>
+                  )}
+                  {group.channels.map((node) => (
+                    <Fragment key={node.id}>
+                      {node.kind === "forum" || !node.target ? (
+                        <ForumParentRow id={node.id} label={node.label} />
+                      ) : (
+                        <ChannelPickerRow
+                          target={node.target}
+                          selected={isSelected(node.target.id)}
+                          multiSelect={multiSelect}
+                          disabled={disabled}
+                          testId={targetTestId(node.target.id)}
+                          onSelect={onSelect}
+                        />
+                      )}
+                      {node.threads.length > 0 && (
+                        <SidebarThreadBranch count={node.threads.length}>
+                          {node.threads.map((thread) => (
+                            <ThreadPickerRow
+                              key={thread.id}
+                              target={thread}
+                              selected={isSelected(thread.id)}
+                              multiSelect={multiSelect}
+                              disabled={disabled}
+                              testId={targetTestId(thread.id)}
+                              onSelect={onSelect}
+                            />
+                          ))}
+                        </SidebarThreadBranch>
+                      )}
+                    </Fragment>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </ScrollArea>
+      </EmbeddedServerRailShell>
+    </>
+  )
+}

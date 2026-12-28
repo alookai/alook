@@ -3,7 +3,7 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ErrorInfo, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useSelector } from "@tanstack/react-store"
-import { isTauri } from "@alook/shared/mode"
+import { isMobile, isTauri } from "@alook/shared/mode"
 import {
   attachDocumentUpdateSignals,
   businessSchemaLifecycle,
@@ -18,8 +18,10 @@ import {
 } from "@/lib/business-schema-lifecycle"
 import {
   armPushActivationLock,
+  armShareInLock,
   isDocumentCleanForAutoUpdate,
   releasePushActivationLock,
+  releaseShareInLock,
 } from "@/lib/service-worker/auto-reload-guard"
 import {
   WORKER_VERSION_PROBE,
@@ -193,6 +195,7 @@ export function ServiceWorkerRegistration() {
 
     if (isBusinessRoute && isTauri()) {
       armPushActivationLock()
+      if (isMobile()) armShareInLock()
     }
 
     const onWaitingStateChange = () => {
@@ -617,7 +620,10 @@ export function ServiceWorkerRegistration() {
         }
         return
       }
-      if (isBusinessRoute && isTauri()) armPushActivationLock()
+      if (isBusinessRoute && isTauri()) {
+        armPushActivationLock()
+        if (isMobile()) armShareInLock()
+      }
       if (trackedRegistration) pokeWaitingWorker(trackedRegistration)
       check()
     }
@@ -634,7 +640,10 @@ export function ServiceWorkerRegistration() {
       nativeSuspended = false
       syncPeriodicCheck()
       if (isBusinessRoute) {
-        if (isTauri()) armPushActivationLock()
+        if (isTauri()) {
+          armPushActivationLock()
+          if (isMobile()) armShareInLock()
+        }
         notePageLifecycleResume()
       }
       if (trackedRegistration) pokeWaitingWorker(trackedRegistration)
@@ -653,6 +662,7 @@ export function ServiceWorkerRegistration() {
           nativeSuspended = false
           pageFrozen = false
           armPushActivationLock()
+          if (isMobile()) armShareInLock()
           noteNativeLifecycleState("resumed")
           if (trackedRegistration) pokeWaitingWorker(trackedRegistration)
           check()
@@ -688,6 +698,7 @@ export function ServiceWorkerRegistration() {
       clearInstallingListener()
       clearRegistrationListener()
       releasePushActivationLock()
+      releaseShareInLock()
       if (onWindowLoad) window.removeEventListener("load", onWindowLoad)
       clearPeriodicCheck()
       signals?.dispose()

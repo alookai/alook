@@ -29,13 +29,34 @@ function forwardRowInteractiveClass(selected: boolean, disabled: boolean): strin
       : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
 }
 
+function MultiSelectCheckbox({ selected }: { selected: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-slot="picker-row-checkbox"
+      className={cn(
+        "flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors duration-150",
+        selected
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-input bg-transparent",
+      )}
+    >
+      {selected ? <Check className="size-3" strokeWidth={3} /> : null}
+    </span>
+  )
+}
+
 export function QuickPickPill({
   target,
   selected,
+  disabled = false,
+  testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
+  disabled?: boolean
+  testId?: string
   onSelect: (target: ForwardTarget) => void
 }) {
   const isChannel = target.kind === "channel"
@@ -44,11 +65,12 @@ export function QuickPickPill({
   return (
     <button
       type="button"
+      disabled={disabled}
       aria-pressed={selected}
-      data-testid={`forward-quick-pick-${target.id}`}
+      data-testid={testId ?? `forward-quick-pick-${target.id}`}
       onClick={() => onSelect(target)}
       className={cn(
-        "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
         selected
           ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/35"
           : "border-border/80 bg-card text-foreground hover:border-foreground/25 hover:bg-accent/50",
@@ -125,14 +147,19 @@ export function QuickPickRow({
   target,
   selected,
   testId,
+  multiSelect = false,
+  disabled: forceDisabled = false,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
   testId: string
+  multiSelect?: boolean
+  disabled?: boolean
   onSelect: (target: ForwardTarget) => void
 }) {
-  const disabled = !target.canWrite
+  const readOnly = !target.canWrite
+  const disabled = readOnly || forceDisabled
   const isServerTarget = target.kind === "channel" || target.kind === "thread"
   const metaLabel = isServerTarget
     ? target.subtitle ?? target.serverName
@@ -143,6 +170,8 @@ export function QuickPickRow({
   return (
     <button
       type="button"
+      role={multiSelect ? "checkbox" : undefined}
+      aria-checked={multiSelect ? selected : undefined}
       disabled={disabled}
       data-slot="forward-dm-row"
       data-testid={testId}
@@ -181,10 +210,12 @@ export function QuickPickRow({
         )}
       </span>
 
-      {disabled ? (
+      {readOnly ? (
         <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
           {target.readOnlyReason ?? "Read-only"}
         </Badge>
+      ) : multiSelect ? (
+        <MultiSelectCheckbox selected={selected} />
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
       ) : (
@@ -199,10 +230,16 @@ export function QuickPickRow({
 export function DmPickerRow({
   target,
   selected,
+  multiSelect = false,
+  disabled = false,
+  testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
+  multiSelect?: boolean
+  disabled?: boolean
+  testId?: string
   onSelect: (target: ForwardTarget) => void
 }) {
   const isGroup = target.kind === "group_dm"
@@ -211,12 +248,15 @@ export function DmPickerRow({
   return (
     <button
       type="button"
+      role={multiSelect ? "checkbox" : undefined}
+      aria-checked={multiSelect ? selected : undefined}
+      disabled={disabled}
       data-slot="forward-dm-row"
-      data-testid={`forward-target-${target.id}`}
+      data-testid={testId ?? `forward-target-${target.id}`}
       data-selected={selected ? "true" : undefined}
       onClick={() => onSelect(target)}
       className={cn(
-        "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
         selected
           ? "bg-sidebar-accent text-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
@@ -254,7 +294,11 @@ export function DmPickerRow({
         )}
       </div>
 
-      {selected && <Check className="size-4 shrink-0 text-primary" aria-hidden />}
+      {multiSelect ? (
+        <MultiSelectCheckbox selected={selected} />
+      ) : selected ? (
+        <Check className="size-4 shrink-0 text-primary" aria-hidden />
+      ) : null}
     </button>
   )
 }
@@ -262,20 +306,29 @@ export function DmPickerRow({
 export function ChannelPickerRow({
   target,
   selected,
+  multiSelect = false,
+  disabled: forceDisabled = false,
+  testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
+  multiSelect?: boolean
+  disabled?: boolean
+  testId?: string
   onSelect: (target: ForwardTarget) => void
 }) {
-  const disabled = !target.canWrite
+  const readOnly = !target.canWrite
+  const disabled = readOnly || forceDisabled
 
   return (
     <button
       type="button"
+      role={multiSelect ? "checkbox" : undefined}
+      aria-checked={multiSelect ? selected : undefined}
       disabled={disabled}
       data-slot="forward-channel-row"
-      data-testid={`forward-target-${target.id}`}
+      data-testid={testId ?? `forward-target-${target.id}`}
       data-active={selected ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       onClick={() => onSelect(target)}
@@ -290,10 +343,12 @@ export function ChannelPickerRow({
       <span className="min-w-0 flex-1 truncate font-semibold">
         {target.label}
       </span>
-      {disabled ? (
+      {readOnly ? (
         <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
           {target.readOnlyReason ?? "Read-only"}
         </Badge>
+      ) : multiSelect ? (
+        <MultiSelectCheckbox selected={selected} />
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
       ) : null}
@@ -321,22 +376,31 @@ export function ForumParentRow({ id, label }: { id: string; label: string }) {
 export function ThreadPickerRow({
   target,
   selected,
+  multiSelect = false,
+  disabled: forceDisabled = false,
+  testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
+  multiSelect?: boolean
+  disabled?: boolean
+  testId?: string
   onSelect: (target: ForwardTarget) => void
 }) {
-  const disabled = !target.canWrite
+  const readOnly = !target.canWrite
+  const disabled = readOnly || forceDisabled
   const isPinned = Boolean(target.pinnedAt)
 
   return (
     <div className="relative" style={{ height: FORUM_SIDEBAR_ROW_HEIGHT }}>
       <button
         type="button"
+        role={multiSelect ? "checkbox" : undefined}
+        aria-checked={multiSelect ? selected : undefined}
         disabled={disabled}
         data-slot="forward-thread-row"
-        data-testid={`forward-target-${target.id}`}
+        data-testid={testId ?? `forward-target-${target.id}`}
         data-active={selected ? "true" : undefined}
         data-selected={selected ? "true" : undefined}
         data-pinned={isPinned ? "true" : undefined}
@@ -356,10 +420,12 @@ export function ThreadPickerRow({
             className="size-3 shrink-0 text-primary/80"
           />
         )}
-        {disabled ? (
+        {readOnly ? (
           <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
             {target.readOnlyReason ?? "Read-only"}
           </Badge>
+        ) : multiSelect ? (
+          <MultiSelectCheckbox selected={selected} />
         ) : selected ? (
           <Check className="size-3.5 shrink-0 text-primary" aria-hidden />
         ) : null}
