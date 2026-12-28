@@ -3,6 +3,7 @@ import { WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type 
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
 import {
+  enqueueMachineRuntimeTask,
   isMachineSocketOpen,
   persistMachinePendingSync,
   type ConnectionState,
@@ -161,7 +162,8 @@ export async function flushPendingClearedStatuses(
   ownerUserId: string,
   opts: {
     shouldContinue: () => boolean
-    shouldSkipBot?: (botId: string) => boolean
+    dropBotIds?: ReadonlySet<string>
+    deferBotIds?: ReadonlySet<string>
     extraUpdates?: ReadonlyArray<{ botUserId: string; statusEmoji: string | null; statusText: string | null }>
     fallbackBotIds?: readonly string[]
   },
@@ -170,13 +172,13 @@ export async function flushPendingClearedStatuses(
   const extraUpdates = opts.extraUpdates ?? []
   const extraIds = new Set(extraUpdates.map((entry) => entry.botUserId))
   const pendingToBroadcast: string[] = []
-  let skippedAny = false
+  let droppedAny = false
   if (sync) {
     for (const botId of [...sync.pendingClearedStatusBotIds]) {
-      if (opts.shouldSkipBot?.(botId)) {
+      if (opts.dropBotIds?.has(botId)) {
         sync.pendingClearedStatusBotIds.delete(botId)
-        skippedAny = true
-      } else if (!extraIds.has(botId)) {
+        droppedAny = true
+      } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {
         pendingToBroadcast.push(botId)
       }
     }
@@ -216,7 +218,7 @@ export async function flushPendingClearedStatuses(
     }
   }
   if (sync && opts.shouldContinue()) {
-    let changed = skippedAny
+    let changed = droppedAny
     if (ok) {
       for (const { botUserId } of statusUpdates) {
         if (sync.pendingClearedStatusBotIds.delete(botUserId)) changed = true
@@ -234,14 +236,20 @@ export async function flushPendingMachineOnlineSync(
   lastSeenAt: string,
   shouldContinue: () => boolean,
   forceOnlineBroadcast = false,
+  opts?: { serializeClearedStatusFlush?: boolean },
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
   if (sync && sync.pendingClearedStatusBotIds.size > 0 && shouldContinue()) {
-    await flushPendingClearedStatuses(context, userId, {
-      shouldContinue,
-      shouldSkipBot: (botId) =>
-        (sync.latestActivitySeqByBotId.get(botId) ?? 0) > sync.pendingClearedStatusSeq,
-    })
+    const flushCleared = async () => {
+      if (shouldContinue() && sync.pendingClearedStatusBotIds.size > 0) {
+        await flushPendingClearedStatuses(context, userId, { shouldContinue })
+      }
+    }
+    if (opts?.serializeClearedStatusFlush) {
+      await enqueueMachineRuntimeTask(sync, "frameQueue", flushCleared)
+    } else {
+      await flushCleared()
+    }
   }
   if (forceOnlineBroadcast || sync?.pendingOnlinePresenceBroadcast) {
     const published = await publishMachinePresence(

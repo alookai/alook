@@ -282,8 +282,6 @@ async function runMarkIdentityOffline(
     )
     if (clearedBots.length > 0 && sync) {
       if (isForceClosed()) return true
-      sync.pendingClearedStatusSeq =
-        offlineSeq > 0 ? Math.max(sync.pendingClearedStatusSeq, offlineSeq) : sync.ingressSeq
       for (const { botUserId } of clearedBots) {
         addPendingClearedStatusBotId(sync, botUserId)
       }
@@ -595,6 +593,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             lastSeenAt,
             stillLive,
             heartbeat.priorStatus === "offline",
+            { serializeClearedStatusFlush: true },
           )
           if (isForceClosed()) return
           if (published) {

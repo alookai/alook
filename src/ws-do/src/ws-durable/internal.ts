@@ -92,7 +92,6 @@ export interface MachineRuntimeSyncState {
   pendingOwnedBotRuntimeSync: boolean
   pendingOfflineLastSeenAt: string | null
   pendingClearedStatusBotIds: Set<string>
-  pendingClearedStatusSeq: number
   offlineRetryCount: number
   firstReadySeqBySocket: WeakMap<WebSocket, number>
   latestActivitySeqByBotId: Map<string, number>
@@ -115,7 +114,6 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     pendingOwnedBotRuntimeSync: false,
     pendingOfflineLastSeenAt: null,
     pendingClearedStatusBotIds: new Set(),
-    pendingClearedStatusSeq: 0,
     offlineRetryCount: 0,
     firstReadySeqBySocket: new WeakMap(),
     latestActivitySeqByBotId: new Map(),
@@ -226,7 +224,6 @@ export function clearMachinePendingSync(context: WsDurableContext): Promise<void
   sync.pendingOwnedBotRuntimeSync = false
   sync.pendingOfflineLastSeenAt = null
   sync.pendingClearedStatusBotIds.clear()
-  sync.pendingClearedStatusSeq = 0
   sync.offlineRetryCount = 0
   return persistMachinePendingSync(context)
 }

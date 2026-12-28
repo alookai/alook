@@ -469,7 +469,6 @@ export async function handleReadyFrame(
       const reconcileRunningAgents = supersededActivityBotIds.size > 0
         ? [...new Set([...ready.runningAgents, ...supersededActivityBotIds])]
         : ready.runningAgents
-      const liveStatusSet = new Set(reconcileRunningAgents)
       const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
         db,
         machine.id,
@@ -478,7 +477,8 @@ export async function handleReadyFrame(
       if (isForceClosed()) return true
       await flushPendingClearedStatuses(context, identity.userId, {
         shouldContinue: () => !isForceClosed(),
-        shouldSkipBot: (botId) => liveStatusSet.has(botId),
+        dropBotIds: new Set(ready.runningAgents),
+        deferBotIds: supersededActivityBotIds,
         extraUpdates: activityChanges,
       })
     }

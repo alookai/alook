@@ -546,6 +546,158 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
   })
 
   it(
+    "serializes alarm cleared-status flush on frameQueue and retains deferred activity bots on DB failure",
+    async () => {
+    vi.useFakeTimers()
+    const startMs = Date.UTC(2026, 11, 28, 18, 15, 0)
+    vi.setSystemTime(startMs)
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+    mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+    mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+    mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+
+    // (a) Disconnect clears bot-1 + fails broadcast -> reconnect ready defers queued agent_activity(bot-1)
+    //     without pre-deleting it -> queued agent_activity hits DB.batch failure -> alarm MUST broadcast
+    //     STATUS_UPDATE(bot-1, null, null) and then delete machine_pending_sync from disk!
+    {
+      const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("hash-r2-p11a", true)
+      const ws2 = createMachineSocket({
+        userId: "u_1",
+        machineId: "cm_1",
+        controlHeartbeat: true,
+        lastHeartbeatAckAt: startMs,
+      })
+      let releaseUpsert!: () => void
+      mockMarkMachineOffline.mockReset()
+      mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-28T18:14:50.000Z" }))
+      mockClearBotActivityPresetsOnDisconnect.mockReset()
+      mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+        { botUserId: "bot-1", statusEmoji: null, statusText: null },
+      ])
+      mockStubFetch.mockImplementationOnce(async () => new Response("unavailable", { status: 503 }))
+      mockListBotsForMachine.mockResolvedValue([
+        { id: "bot-1", name: "Bot One", discriminator: "0001", description: "" },
+      ])
+      setLiveSockets([])
+      await durable.webSocketClose(ws1 as unknown as WebSocket, 1006, "drop", false)
+      expect(store.get("machine_pending_sync")).toEqual(expect.objectContaining({
+        clearedStatusBotIds: ["bot-1"],
+      }))
+
+      // Reconnect: ws2 ready pauses in upsert so agent_activity(bot-1, running) queues right behind it.
+      mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+      mockUpsertMachineByMachineId.mockReset()
+      mockUpsertMachineByMachineId.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          releaseUpsert = () => resolve(raceReadyResult({
+            priorStatus: "offline",
+            machine: {
+              id: "cm_1",
+              userId: "u_1",
+              status: "online",
+              lastSeenAt: "2026-12-28T18:15:00.000Z",
+              daemonVersion: "0.2.0",
+            },
+          }))
+        }),
+      )
+      mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+      mockD1Batch.mockRejectedValueOnce(new Error("D1 batch failure"))
+      setLiveSockets([ws2])
+      const readyPromise = sendWsJson(durable, ws2, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(releaseUpsert).toBeTypeOf("function"))
+
+      // Queue agent_activity behind ready; DB.batch will fail when it runs.
+      const actPromise = sendWsJson(durable, ws2, {
+        type: "agent_activity",
+        agentId: "bot-1",
+        state: "running",
+      })
+      releaseUpsert()
+      await Promise.all([readyPromise, actPromise])
+
+      // Ready deferred bot-1 without deleting it, and failed DB.batch kept bot-1 latched on disk!
+      expect(store.get("machine_pending_sync")).toEqual({ clearedStatusBotIds: ["bot-1"] })
+
+      // Next alarm MUST broadcast STATUS_UPDATE(bot-1, null, null) and clear disk key!
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:15:30.000Z" },
+        priorStatus: "online",
+      }))
+      mockStubFetch.mockClear()
+      await durable.alarm()
+
+      const alarmStatus = (await readStubFetchBodies<{
+        type?: string
+        userId?: string
+        statusEmoji?: string | null
+        statusText?: string | null
+      }>()).filter((b) => b.type === "community:status.update" && b.userId === "bot-1")
+      expect(alarmStatus).toContainEqual(expect.objectContaining({
+        type: "community:status.update",
+        userId: "bot-1",
+        statusEmoji: null,
+        statusText: null,
+      }))
+      expect(store.has("machine_pending_sync")).toBe(false)
+    }
+
+    // (b) agent_activity(running) queued ahead of handleMachineAlarm() on frameQueue succeeds in D1 ->
+    //     removes bot-2 from pendingClearedStatusBotIds -> alarm's queued flush emits 0 null/null clears!
+    {
+      const { durable, store, getWebSockets } = createMachineDO({ credentialHash: "hash-r2-p11b" }, { handle: true })
+      store.set("machine_pending_sync", { clearedStatusBotIds: ["bot-2"] })
+      const ws = createMachineSocket({
+        userId: "u_1",
+        machineId: "cm_1",
+        controlHeartbeat: true,
+        lastHeartbeatAckAt: startMs,
+      })
+      getWebSockets.mockReturnValue([ws])
+      let releaseBatch!: () => void
+      mockD1Batch.mockImplementationOnce(
+        (statements: unknown[]) => new Promise((resolve) => {
+          releaseBatch = () => resolve(statements.map(() => ({ success: true, meta: { changes: 1 } })))
+        }),
+      )
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:16:00.000Z" },
+        priorStatus: "online",
+      }))
+      mockStubFetch.mockClear()
+
+      const actPromise = sendWsJson(durable, ws, {
+        type: "agent_activity",
+        agentId: "bot-2",
+        state: "running",
+      })
+      await vi.waitFor(() => expect(releaseBatch).toBeTypeOf("function"))
+
+      // Alarm starts while agent_activity is mid-D1-batch on frameQueue.
+      const alarmPromise = durable.alarm()
+      await Promise.resolve()
+      await Promise.resolve()
+      releaseBatch()
+      await Promise.all([actPromise, alarmPromise])
+
+      const nullClears = (await readStubFetchBodies<{
+        type?: string
+        userId?: string
+        statusEmoji?: string | null
+        statusText?: string | null
+      }>()).filter(
+        (b) => b.type === "community:status.update"
+          && b.userId === "bot-2"
+          && b.statusEmoji === null
+          && b.statusText === null,
+      )
+      expect(nullClears).toHaveLength(0)
+      expect(store.has("machine_pending_sync")).toBe(false)
+    }
+  })
+
+  it(
     "wipes ghost clones/context on back-to-back ready#2 and preserves live post-connect/post-hibernation activity",
     async () => {
     vi.useFakeTimers()
