@@ -11,6 +11,7 @@ import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
+import { discardAllMobileShareIn } from "@/lib/community/share-in/mobile-share-in"
 import { clearNativeSystemNotificationsForViewer } from "./use-native-system-notifications"
 
 export function useAccountSignOut() {
@@ -42,6 +43,7 @@ export function useAccountSignOut() {
         if (registry.accountId) {
           void clearNativeSystemNotificationsForViewer(registry.accountId)
         }
+        void discardAllMobileShareIn().catch(() => undefined)
       }
       retireCommunityAccount(registry)
       await registry.retireDisk().catch((error: unknown) => {

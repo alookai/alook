@@ -67,6 +67,9 @@
       "channel_switch",
       "server_switch"
     ],
+    "overlay:src/web/src/components/community/shell/share-in-target-picker-dialog.tsx": [
+      "mobile_viewport"
+    ],
     "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
       "settings_modal"
     ],
@@ -155,6 +158,9 @@
     ],
     "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "[data-testid=\"community-server-rail-offline-machines-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/share-in-target-picker-dialog.tsx": [
+      "[data-testid=\"community-share-in-dialog\"]"
     ],
     "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
       "[data-testid=\"community-settings-shell\"]"

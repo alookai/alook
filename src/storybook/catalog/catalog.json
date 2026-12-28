@@ -4487,6 +4487,25 @@
       "reason": "The authored story directly mounts MemesPopoverContent with MSW-backed local meme fixtures."
     },
     {
+      "source": "src/web/src/components/community/messages/conversation-picker-body.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConversationPickerBody"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forward-picker-dialog",
+          "region": "Shared Search, Recent QuickPick strip, EmbeddedServerRailShell, and scrollable target list used by ForwardMessageDialog and ShareInTargetPickerDialog"
+        },
+        {
+          "story": "web-business-share-in-target-picker--mobile-multi-photo",
+          "region": "Multi-select mode of ConversationPickerBody inside ShareInTargetPickerDialog"
+        }
+      ],
+      "reason": "Extracted shared target picker body rendered directly by ForwardMessageDialog and ShareInTargetPickerDialog stories."
+    },
+    {
       "source": "src/web/src/components/community/messages/decision-card.tsx",
       "application": "Web",
       "candidates": [
@@ -4563,6 +4582,7 @@
         "ChannelPickerRow",
         "DmPickerRow",
         "ForumParentRow",
+        "MultiSelectCheckbox",
         "QuickPickLeading",
         "QuickPickPill",
         "QuickPickRow",
@@ -7717,12 +7737,36 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/share-in-target-picker-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "LiveShareInTargetPickerDialog",
+        "PreviewShareInTargetPickerDialog",
+        "ShareInPreviewStrip",
+        "ShareInTargetPickerDialog",
+        "ShareInTargetPickerView"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-share-in-target-picker--mobile-multi-photo",
+          "region": "ShareInTargetPickerDialog with multi-select targets, image thumbnails, optional message input, and Send button"
+        },
+        {
+          "story": "web-business-share-in-target-picker--desktop-link-and-file",
+          "region": "ShareInTargetPickerDialog with link and file preview chips, multi-selected targets, and optional message"
+        }
+      ],
+      "reason": "The authored stories mount ShareInTargetPickerDialog directly in preview mode."
+    },
+    {
       "source": "src/web/src/components/community/shell/shell-frame-overlays.tsx",
       "application": "Web",
       "candidates": [
         "AttachmentPreviewSheet",
         "ForwardedMessagesSheet",
         "ImageCropDialog",
+        "ShareInTargetPickerDialog",
         "ShellFrameOverlays"
       ],
       "kind": "composition",
@@ -14724,6 +14768,18 @@
       "title": "Web/Business/Share card",
       "name": "Rich Blocks Card",
       "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-in-target-picker--mobile-multi-photo",
+      "title": "Web/Business/Share In Target Picker",
+      "name": "Mobile Multi Photo",
+      "source": "src/storybook/stories/business/share-in-target-picker.stories.tsx"
+    },
+    {
+      "id": "web-business-share-in-target-picker--desktop-link-and-file",
+      "title": "Web/Business/Share In Target Picker",
+      "name": "Desktop Link And File",
+      "source": "src/storybook/stories/business/share-in-target-picker.stories.tsx"
     },
     {
       "id": "web-business-shell-details--user-bar-inbox-extension",

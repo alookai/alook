@@ -442,6 +442,11 @@ export async function runMobileViewportNavigation({
           await page.keyboard?.press('Escape')
         }
       }
+
+      const shareInDialog = page.locator('[data-testid="community-share-in-dialog"]').first()
+      if (await shareInDialog.count()) {
+        await shareInDialog.waitFor({ state: 'visible', timeout: 5000 })
+      }
     }
   } finally {
     if (hasCdpSend) {

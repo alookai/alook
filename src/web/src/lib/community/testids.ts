@@ -708,4 +708,10 @@ export const tid = {
   machineMobileShareLink: "community-machine-mobile-share-link",
   machinePairMobileGuide: "community-machine-pair-mobile-guide",
   machinePairMobileExpand: "community-machine-pair-mobile-expand",
+  shareInDialog: "community-share-in-dialog",
+  shareInSearchInput: "community-share-in-search-input",
+  shareInPayloadSummary: "community-share-in-payload-summary",
+  shareInMessageInput: "community-share-in-message-input",
+  shareInSend: "community-share-in-send",
+  shareInTarget: (id: string) => `community-share-in-target-${id}`,
 } as const

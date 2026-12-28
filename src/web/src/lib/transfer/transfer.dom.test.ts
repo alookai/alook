@@ -127,7 +127,7 @@ describe("transfer capabilities & legacy backward compatibility", () => {
 
   it("probes mobile_transfer_capabilities on new mobile binaries", async () => {
     const invoke = vi.fn(async (cmd: string) => {
-      if (cmd === "mobile_transfer_capabilities") return makeNativeCapabilities()
+      if (cmd === "mobile_transfer_capabilities") return { ...makeNativeCapabilities(), shareIn: true }
       throw new Error(`unexpected ${cmd}`)
     })
     installTauri(invoke, "iPhone")
@@ -139,6 +139,7 @@ describe("transfer capabilities & legacy backward compatibility", () => {
     expect(caps.saveToFiles).toBe(true)
     expect(caps.shareText).toBe(true)
     expect(caps.shareFile).toBe(true)
+    expect(caps.shareIn).toBe(true)
     expect(caps.copyImage).toBe(true)
     expect(invoke).toHaveBeenCalledTimes(1)
   })
@@ -156,6 +157,7 @@ describe("transfer capabilities & legacy backward compatibility", () => {
     expect(caps.saveToFiles).toBe(true)
     expect(caps.shareText).toBe(false)
     expect(caps.shareFile).toBe(false)
+    expect(caps.shareIn).toBe(false)
   })
 
   it("returns referentially stable snapshots for legacy mobile with Web Share", () => {
