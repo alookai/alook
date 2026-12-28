@@ -25,9 +25,9 @@ function toAnalyticsOutcome(outcome: AlarmOutcome): "ok" | "cancelled" | "error"
     case "dispatched":
       return "ok"
     case "skipped":
+    case "pending":
       return "cancelled"
     case "blocked_access":
-    case "pending":
     case "error":
       return "error"
     default:

@@ -286,23 +286,40 @@ describe("OwnerScheduleDurableObject", () => {
       writeDataPoint.mockClear()
       const cSkip = makeClaimed("skip")
       const cIgnored = makeClaimed("ign")
-      const cErr = makeClaimed("err")
+      const cPending = makeClaimed("pend")
+      const cBlocked = makeClaimed("blk")
+      const cUnmatched = makeClaimed("err")
       cSkip.inboxEvent!.status = "dispatched" as never
-      mocks.listDueEventsForOwner.mockResolvedValueOnce([cSkip.event, cIgnored.event, cErr.event] as never)
-      mocks.claimDueEventOccurrences.mockResolvedValueOnce([cSkip, cIgnored, cErr])
+      mocks.listDueEventsForOwner.mockResolvedValueOnce([
+        cSkip.event,
+        cIgnored.event,
+        cPending.event,
+        cBlocked.event,
+        cUnmatched.event,
+      ] as never)
+      mocks.claimDueEventOccurrences.mockResolvedValueOnce([cSkip, cIgnored, cPending, cBlocked, cUnmatched])
       mocks.dispatchBotPrivateInboxEventsBatch.mockImplementationOnce(
         async (_db, _push, events = [], opts) => {
           const cb = opts as { onEventOutcome?: (ev: { id: string }, outcome: string) => void } | undefined
           cb?.onEventOutcome?.(events[0]!, "ignored")
-          cb?.onEventOutcome?.(events[1]!, "blocked_access")
-          return { attempted: 1, dispatched: 0, blocked: 1, dispatchedBotIds: [] }
+          cb?.onEventOutcome?.(events[1]!, "pending")
+          cb?.onEventOutcome?.(events[2]!, "blocked_access")
+          return { attempted: 3, dispatched: 0, blocked: 1, dispatchedBotIds: [] }
         },
       )
       await obj.alarm()
       expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
         ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "skipped", "cancelled", "", ""],
         ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "skipped", "cancelled", "", ""],
+        [
+          "operation", "schedule.alarm_fire", "owner-1", "api", "server",
+          wsDoPkg.version, "schedule", "pending", "cancelled", "", "",
+        ],
         ["operation", "schedule.alarm_fire", "owner-1", "api", "server", wsDoPkg.version, "schedule", "blocked_access", "error", "blocked_access", ""],
+        [
+          "operation", "schedule.alarm_fire", "owner-1", "api", "server",
+          wsDoPkg.version, "schedule", "error", "error", "error", "",
+        ],
       ])
     } finally {
       mocks.claimDueEventOccurrences.mockReset()

@@ -712,4 +712,89 @@ describe("createAlookStream", () => {
     expect(ws2.closeCalls).toHaveLength(0)
     stream.close()
   })
+
+  it("uses 4.5s reconnect timeout with immediate first retry and clears sleep-jump timeouts", async () => {
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    try {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+      const finishes: Array<{ generation: number; outcome: string; errorCode?: string }> = []
+      const onClear = vi.fn()
+      const ctrl = createWebWsController({
+        transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
+        WebSocket: FakeSocket,
+        resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+        onConnectAttemptFinish: (info) => finishes.push(info),
+        onConnectAttemptClear: onClear,
+      })
+
+      // Initial connect uses full 10s connectTimeoutMs, then authenticates.
+      ctrl.start()
+      await flush()
+      const ws1 = FakeSocket.instances[0]!
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(ws1.closeCalls).toHaveLength(0)
+      ws1.emitAuthOk()
+      expect(finishes).toEqual([{ generation: 1, outcome: "ok" }])
+
+      // First reconnect attempt times out at 4.5s and re-dials immediately (0ms backoff).
+      ctrl.reconnect({ resetBackoff: true })
+      await flush()
+      const ws2 = FakeSocket.instances[1]!
+      expect(ctrl.getStatus().isAwaitingAuth).toBe(true)
+      await vi.advanceTimersByTimeAsync(4_499)
+      expect(ws2.closeCalls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      await flush()
+      expect(ws2.closeCalls).toHaveLength(1)
+      expect(finishes.at(-1)).toEqual({ generation: 2, outcome: "timeout", errorCode: "connect_timeout" })
+      expect(FakeSocket.instances).toHaveLength(3)
+
+      // Second consecutive reconnect attempt uses full 10s connectTimeoutMs and waits in backoff.
+      const ws3 = FakeSocket.instances[2]!
+      await vi.advanceTimersByTimeAsync(4_500)
+      expect(ws3.closeCalls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(5_500)
+      await flush()
+      expect(ws3.closeCalls).toHaveLength(1)
+      expect(finishes.at(-1)).toEqual({ generation: 3, outcome: "timeout", errorCode: "connect_timeout" })
+      expect(FakeSocket.instances).toHaveLength(3)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await flush()
+      expect(FakeSocket.instances).toHaveLength(4)
+
+      // OS sleep jump during connect timer clears telemetry and re-dials immediately without connect_timeout.
+      const ws4 = FakeSocket.instances[3]!
+      const finishCountBeforeSleep = finishes.length
+      onClear.mockClear()
+      const realDateNow = Date.now()
+      vi.setSystemTime(realDateNow + 35_000)
+      await vi.advanceTimersByTimeAsync(10_000)
+      await flush()
+      expect(ws4.closeCalls).toHaveLength(1)
+      expect(onClear).toHaveBeenCalledTimes(1)
+      expect(finishes).toHaveLength(finishCountBeforeSleep)
+      expect(FakeSocket.instances).toHaveLength(5)
+      ctrl.close()
+
+      // WebSocket constructor throw increments reconnectAttempt and reports ws_create_failed.
+      const errFinishes: Array<{ outcome: string; errorCode?: string }> = []
+      const ThrowingWs = class {
+        constructor() {
+          throw new Error("ws create failed")
+        }
+      } as unknown as typeof FakeSocket
+      const brokenCtrl = createWebWsController({
+        transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
+        WebSocket: ThrowingWs,
+        resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+        onConnectAttemptFinish: (info) => errFinishes.push(info),
+      })
+      brokenCtrl.start()
+      await flush()
+      expect(errFinishes).toEqual([{ generation: 1, outcome: "error", errorCode: "ws_create_failed" }])
+      brokenCtrl.close()
+    } finally {
+      randomSpy.mockRestore()
+    }
+  })
 })
