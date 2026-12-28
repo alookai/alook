@@ -161,7 +161,7 @@ export const ALOOK_DOC_GUIDE_CONTENT = [
   "",
   "If your owner wants to do something that Alook does not support, you may submit product feedback with `$ALOOK_CLI platform feedback --stdin`. If your owner asks you to send feedback, submit it through this command. Describe what they want to do and what is missing or not working.",
   "",
-  "## External triggers for yourself",
+  "## Triggers for yourself",
   "",
   "Use `$ALOOK_CLI platform trigger` to inspect your own external webhooks (e.g. GitHub, Sentry, Stripe), IM channels (Telegram, Feishu, Slack, WeChat), and owner email (Gmail), or to submit owner-approved change requests for yourself. Once Gmail is connected, use `$ALOOK_CLI mail` (`accounts|list|read|draft|send`) or `message send --external-ref <ext_gm_...>` to read, draft, or send policy-gated emails (`$ALOOK_CLI mail -h`).",
   "",
@@ -204,6 +204,23 @@ export const ALOOK_DOC_GUIDE_CONTENT = [
   '$ALOOK_CLI platform trigger --allow-sender tg:123456 --id bwh_456 --reason "Owner confirmed this Telegram user"',
   '$ALOOK_CLI platform trigger --allow-sender alice@example.com --id bwh_789 --reason "Owner confirmed this email sender"',
   '$ALOOK_CLI platform trigger --delete --id bwh_123 --reason "Owner no longer needs this webhook"',
+  "```",
+  "",
+  "### Local script triggers (fallback when no built-in provider fits)",
+  "",
+  "- **When to use**: always check `$ALOOK_CLI platform trigger --providers` first and use a built-in cloud "
+    + "webhook, IM, or Gmail trigger whenever supported. Use `$ALOOK_CLI platform trigger local` only when no "
+    + "built-in provider fits (local files/logs/processes, internal/custom APIs, or custom polling). Main bot "
+    + "only (no cloud DM approval card; confirm with your owner before enabling a recurring watcher).",
+  "",
+  "```bash",
+  "# Inspect script contract & limits, dry-run a .ts watcher, then register & manage it",
+  "$ALOOK_CLI platform trigger local create -h",
+  "$ALOOK_CLI platform trigger local test --file ./watch.ts",
+  '$ALOOK_CLI platform trigger local create --name "Disk Watcher" --interval 5m --file ./watch.ts --start',
+  "$ALOOK_CLI platform trigger local status",
+  "$ALOOK_CLI platform trigger local stop <triggerId>",
+  "$ALOOK_CLI platform trigger local delete <triggerId>",
   "```",
   "",
 ].join("\n");

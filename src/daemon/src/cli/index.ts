@@ -57,7 +57,30 @@ export {
   type LocalPageCoverCapturer,
 };
 
-function buildProgram(stdin: CliInputStream): Command {
+function isPlatformTriggerLocalInvocation(argv: readonly string[]): boolean {
+  let i = argv[0] === "help" ? 1 : 0;
+  const skipAgent = () => {
+    while (i < argv.length) {
+      if (argv[i] === "--agent") {
+        i += 2;
+        continue;
+      }
+      if (argv[i]!.startsWith("--agent=")) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
+  };
+  skipAgent();
+  if (argv[i++] !== "platform") return false;
+  skipAgent();
+  if (argv[i++] !== "trigger") return false;
+  skipAgent();
+  return argv[i] === "local";
+}
+
+async function buildProgram(stdin: CliInputStream, argv: readonly string[]): Promise<Command> {
   const program = new Command("alook")
     .description(
       'Alook agent CLI — prints one JSON line {"success":{...}} or {"error":"...","hint":"..."} (run `<cmd> -h` or `<cmd> <subcmd> -h` for flags, schemas, limits, and examples)',
@@ -70,15 +93,26 @@ function buildProgram(stdin: CliInputStream): Command {
     })
     .option("--agent <id>", "agent identity (or ALOOK_AGENT_ID env)");
 
-  registerPlatformCommands(program, getApi, printEnvelope, async (stdinOpts) => {
-    const { BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared");
-    return readLiteralInput({
-      command: stdinOpts?.command ?? "platform feedback",
-      stdinSelected: true,
-      stdin,
-      maxBytes: stdinOpts?.maxBytes ?? BOT_FEEDBACK_MAX_BYTES,
-    });
-  });
+  await registerPlatformCommands(
+    program,
+    getApi,
+    printEnvelope,
+    async (stdinOpts) => {
+      const { BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared");
+      return readLiteralInput({
+        command: stdinOpts?.command ?? "platform feedback",
+        stdinSelected: true,
+        stdin,
+        maxBytes: stdinOpts?.maxBytes ?? BOT_FEEDBACK_MAX_BYTES,
+      });
+    },
+    isPlatformTriggerLocalInvocation(argv)
+      ? async (triggerCmd) => {
+        const { registerLocalTriggerCommands } = await import("./cli-local-trigger-commands.js");
+        registerLocalTriggerCommands(triggerCmd, stdin);
+      }
+      : undefined,
+  );
   registerScheduleCommands(program, getApi, printEnvelope);
   registerUseCommands(program, printEnvelope);
   registerPiiCommands(program, printEnvelope);
@@ -96,7 +130,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
 export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promise<number> {
   const stdin = io.stdin ?? (process.stdin as CliInputStream);
-  const program = buildProgram(stdin);
+  const program = await buildProgram(stdin, argv);
   let internalExitCode = 0;
   try {
     await program.parseAsync(argv, { from: "user" });
@@ -145,7 +179,7 @@ function getHelpText(program: Command, argv: string[]): string {
   let cmd: Command = program;
   for (const arg of pathArgs) {
     if (arg.startsWith("-")) continue;
-    const sub = cmd.commands.find((c) => c.name() === arg);
+    const sub = cmd.commands.find((c) => c.name() === arg || c.aliases().includes(arg));
     if (sub) cmd = sub;
     else break;
   }

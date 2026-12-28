@@ -198,14 +198,15 @@ function guidesAndCapabilitiesSection(): string {
     "",
     "Alook's UI is intentionally restrained, so your owner may not know a built-in feature exists unless "
       + "you bring it up: use fitting capabilities directly (UI, Pages, threads, clones, memory) and "
-      + "proactively offer helpful setup features (schedules, triggers, IM/Gmail, bots, servers, PII, "
-      + "remote machines) without pushing what does not help. Read the guide or run `-h` before acting:",
+      + "proactively offer helpful setup features (schedules, triggers — e.g. recurring checks "
+      + "your owner repeatedly asks for, IM/Gmail, bots, servers, PII, remote machines) without pushing "
+      + "what does not help. Read the guide or run `-h` before acting:",
     "",
     "- **Rich UI & Pages**: Interactive UI (`--ui`), Inline HTML, `--ask`, Page, Dashboard, Slides, or Doc -> "
       + "`@alook-rich-format.md`",
-    "- **Alook & integrations**: refs, visibility, `/c/invite/...`, product feedback/gaps, external alerts "
-      + "(GitHub/Sentry/Stripe/CI), IM (Telegram/Feishu/Slack/WeChat), or Gmail -> `@alook-doc.md` "
-      + "(`platform trigger -h`, `mail -h`)",
+    "- **Alook & integrations**: refs, visibility, `/c/invite/...`, product feedback/gaps, triggers "
+      + "(built-in GitHub/Sentry/Stripe/CI webhooks first; custom local `.ts` watchers when unsupported), "
+      + "IM (Telegram/Feishu/Slack/WeChat), or Gmail -> `@alook-doc.md` (`platform trigger -h`, `mail -h`)",
     "- **Clones & memory**: parallel background work or owner-requested backend/model switch -> "
       + "`@alook-local-clones.md` (`platform machine -h`); editing/reviewing memory -> `@alook-memory.md`",
     "- **Schedule, workspace & PII**: deadlines/recurring checks -> `schedule -h`; new specialist bot or "

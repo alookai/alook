@@ -6012,3 +6012,91 @@ describe("account switch rollover integration", () => {
     });
   });
 });
+
+describe("local triggers daemon lifecycle wiring", () => {
+  it(
+    "resumes enabled triggers on boot, delivers cold wake, disarms self-sleep, and cleans up on stop/remove/delete",
+    { timeout: 20_000 },
+    async () => {
+    const { LocalTriggerManager } = await import("../triggers/manager.js");
+    const root = makeTempWorkdir("daemon-local-triggers-", "bot_lt_a", "bot_lt_b");
+    const seedMgr = new LocalTriggerManager({
+      stateRootDir: root,
+      workdirFor: (id) => join(root, id),
+      deliverWake: () => true,
+      now: () => Date.now() - 120_000,
+    });
+    seedMgr.add("bot_lt_a", {
+      name: "boot-overdue",
+      intervalSec: 60,
+      source: 'export default () => ({ fire: true, prompt: "overdue-boot-wake" });',
+      start: true,
+    });
+    seedMgr.add("bot_lt_b", {
+      name: "delete-me",
+      intervalSec: 60,
+      source: "export default () => null;",
+      start: true,
+    });
+    await seedMgr.stopAll();
+
+    const sleepTimers: Array<{ callback: () => void; cancelled: boolean; handle: ReturnType<typeof setTimeout> }> = [];
+    const selfSleepClock = {
+      setTimer: (callback: () => void) => {
+        const handle = { unref() {} } as ReturnType<typeof setTimeout>;
+        sleepTimers.push({ callback, cancelled: false, handle });
+        return handle;
+      },
+      clearTimer: (handle: ReturnType<typeof setTimeout>) => {
+        const t = sleepTimers.find((c) => c.handle === handle);
+        if (t) t.cancelled = true;
+      },
+    };
+    const onSelfSleep = vi.fn();
+    const wakes: string[] = [];
+
+    await withDaemon({
+      machineKey: "cmk_local_triggers",
+      workingDirectoryBase: root,
+      daemonDir: root,
+      onSelfSleep,
+      selfSleepClock,
+      fetch: {
+        runnerKey: "runner_lt",
+        bots: [
+          botMeta("bot_lt_a", { name: "LtA", discriminator: "7101" }),
+          botMeta("bot_lt_b", { name: "LtB", discriminator: "7102" }),
+        ],
+        follows: {},
+      },
+      sessionOpts: { onStart: (input) => wakes.push(input.text) },
+    }, async ({ sessions, stopBot, send }) => {
+      // Cold bot wakes from overdue resumed trigger + self-sleep timer is disarmed while triggers are active
+      await vi.waitFor(() => expect(wakes).toHaveLength(1), { timeout: 10_000 });
+      expect(wakes[0]).toContain("[Local Trigger: boot-overdue");
+      expect(wakes[0]).toContain("overdue-boot-wake");
+      expect(sleepTimers.every((t) => t.cancelled)).toBe(true);
+
+      // End bot turn so only active local triggers keep self-sleep suspended
+      await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+      expect(sleepTimers.every((t) => t.cancelled)).toBe(true);
+
+      // agent:stop stops bot_lt_a triggers (keeps files on disk); bot:removed (non-deleted) keeps files too
+      stopBot("bot_lt_a");
+      await drainEventTasks();
+      expect(existsSync(join(root, "bot_lt_a", "local-triggers", "registry.json"))).toBe(true);
+
+      send({ type: "bot:removed", botId: "bot_lt_a", reason: "unassigned" });
+      await drainEventTasks();
+      expect(existsSync(join(root, "bot_lt_a", "local-triggers", "registry.json"))).toBe(true);
+
+      // bot:removed with reason === "deleted" purges bot_lt_b local-triggers dir AND re-arms self-sleep!
+      send({ type: "bot:removed", botId: "bot_lt_b", reason: "deleted" });
+      await vi.waitFor(() => {
+        expect(existsSync(join(root, "bot_lt_b", "local-triggers"))).toBe(false);
+      });
+      await vi.waitFor(() => expect(sleepTimers.some((t) => !t.cancelled)).toBe(true));
+    });
+  });
+});

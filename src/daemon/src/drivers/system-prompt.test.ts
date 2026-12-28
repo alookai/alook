@@ -245,8 +245,9 @@ describe("buildCliSystemPrompt", () => {
     expect(guidesSection).toContain(
       "Alook's UI is intentionally restrained, so your owner may not know a built-in feature exists unless "
         + "you bring it up: use fitting capabilities directly (UI, Pages, threads, clones, memory) and "
-        + "proactively offer helpful setup features (schedules, triggers, IM/Gmail, bots, servers, PII, "
-        + "remote machines) without pushing what does not help. Read the guide or run `-h` before acting:",
+        + "proactively offer helpful setup features (schedules, triggers — e.g. recurring checks "
+        + "your owner repeatedly asks for, IM/Gmail, bots, servers, PII, remote machines) without pushing "
+        + "what does not help. Read the guide or run `-h` before acting:",
     );
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("parallel background work or owner-requested backend/model switch");
@@ -365,6 +366,9 @@ describe("buildCliSystemPrompt", () => {
       "local.memoryCommit:POST", "local.pii:GET", "local.pii:POST",
       "local.clones.create:POST", "local.clones.deleted:GET", "local.clones.recover:POST", "local.clones.delete:DELETE",
       "local.mail.accounts:GET", "local.mail.messages:GET", "local.mail.message:GET", "local.mail.drafts:POST", "local.mail.send:POST",
+      "local.triggers.list:GET", "local.triggers.add:POST", "local.triggers.testDraft:POST",
+      "local.triggers.detail:GET", "local.triggers.update:PATCH", "local.triggers.delete:DELETE",
+      "local.triggers.start:POST", "local.triggers.stop:POST", "local.triggers.test:POST",
       "machines.discoverModels:POST", "messages.externalSend:POST", "messages.forward:POST",
       "channels.attachments.download:POST", "channels.members:DELETE", "channels.participants.self:DELETE",
       "users.inbox.snapshot:GET", "users.inbox.snapshot:POST", "users.profile:GET", "users.profile:PATCH", "users.avatar:POST",
@@ -388,5 +392,20 @@ describe("buildCliSystemPrompt", () => {
       "channels.messages.send:send", "channels.attachments.upload:send", "channels.rename:rename",
       "messages.properties:property", "users.inbox.ack:ack", "schedule.events.collection:schedule",
     ]);
+  });
+
+  it("discovers local triggers under platform trigger -h (built-in first, proactive) within AGENTS.md cap", () => {
+    const prompt = buildCliSystemPrompt({ agentName: "Elwira", agentHandle: "@Elwira#8700", ownerHandle: "@gus#1813" });
+    expect(Buffer.byteLength(prompt, "utf8")).toBeLessThanOrEqual(14_280);
+    // CLI commands line stays unified under `platform machine|bot|server|trigger|feedback` (no top-level local-trigger)
+    const cliSection = prompt.slice(prompt.indexOf("## CLI commands"), prompt.indexOf("## Guides & capabilities"));
+    expect(cliSection).toContain("`platform machine|bot|server|trigger|feedback`");
+    expect(cliSection).not.toContain("local-trigger");
+    // Guides & capabilities surfaces proactive trigger offer + built-in-first under platform trigger -h
+    const guidesSection = prompt.slice(prompt.indexOf("## Guides & capabilities"));
+    expect(guidesSection).toContain("triggers — e.g. recurring checks your owner repeatedly asks for");
+    expect(guidesSection).toContain("built-in GitHub/Sentry/Stripe/CI webhooks first");
+    expect(guidesSection).toContain("custom local `.ts` watchers when unsupported");
+    expect(guidesSection).toContain("`platform trigger -h`");
   });
 });

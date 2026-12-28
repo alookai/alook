@@ -150,4 +150,25 @@ describe("DaemonSelfSleepScheduler", () => {
     timers[1]?.callback();
     expect(onSleep).toHaveBeenCalledOnce();
   });
+
+  it("suspends self-sleep while active local triggers exist and re-arms once stopped", () => {
+    const { clock, timers } = manualClock();
+    const onSleep = vi.fn();
+    const scheduler = new DaemonSelfSleepScheduler({ clock, onSleep });
+
+    scheduler.start();
+    expect(timers).toHaveLength(1);
+    scheduler.setHasActiveLocalTriggers(true);
+    expect(timers[0]?.cancelled).toBe(true);
+    scheduler.observeMessage();
+    expect(timers).toHaveLength(1);
+    timers[0]?.callback();
+    expect(onSleep).not.toHaveBeenCalled();
+
+    scheduler.setHasActiveLocalTriggers(false);
+    expect(timers).toHaveLength(2);
+    expect(timers[1]?.delayMs).toBe(DAEMON_SELF_SLEEP_TIMEOUT_MS);
+    timers[1]?.callback();
+    expect(onSleep).toHaveBeenCalledOnce();
+  });
 });

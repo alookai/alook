@@ -5,6 +5,7 @@ import {
   LOCAL_MAIL_PATH,
   LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
+  LOCAL_TRIGGERS_PATH,
 } from "./local-paths.js";
 
 export const communityProxyRoutes = {
@@ -33,6 +34,7 @@ type LocalHandlerId =
   | "clonesChat"
   | "computerLocal"
   | "mailLocal"
+  | "triggersLocal"
   | "localExternalSend"
   | "machineInfo"
   | "machineModels"
@@ -215,8 +217,19 @@ function localMailRoute(
   );
 }
 
+function localTriggerRoute(
+  id: string, method: "GET" | "POST" | "PATCH" | "DELETE", suffix: string, withId = false,
+): ProxyRouteSpec {
+  return localRoute(
+    id, [method], new RegExp(`^${LOCAL_TRIGGERS_RE}${suffix}$`), "triggersLocal",
+    method === "GET" ? "read" : "send", withId ? { params: decodeTriggerId } : undefined,
+  );
+}
+
 const LOCAL_CLONES_RE = escapeRegExp(LOCAL_CLONES_PATH);
+const LOCAL_TRIGGERS_RE = escapeRegExp(LOCAL_TRIGGERS_PATH);
 const decodeHandle = (match: RegExpExecArray) => ({ handle: decodeSegment(match[1]!) });
+const decodeTriggerId = (match: RegExpExecArray) => ({ id: decodeSegment(match[1]!) });
 const decodeChannelId = (match: RegExpExecArray) => ({ channelId: decodeSegment(match[1]!) });
 const getReadElseSend = (method: string) => (method === "GET" ? "read" : "send");
 const nonGetMainOnly = (method: string) => method !== "GET";
@@ -283,6 +296,15 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   }),
   localMailRoute("local.mail.drafts", "POST", "/drafts", { auditOperation: "send" }),
   localMailRoute("local.mail.send", "POST", "/send", { auditOperation: "send" }),
+  localTriggerRoute("local.triggers.list", "GET", ""),
+  localTriggerRoute("local.triggers.add", "POST", ""),
+  localTriggerRoute("local.triggers.testDraft", "POST", "/test"),
+  localTriggerRoute("local.triggers.detail", "GET", "/([^/]+)", true),
+  localTriggerRoute("local.triggers.update", "PATCH", "/([^/]+)", true),
+  localTriggerRoute("local.triggers.delete", "DELETE", "/([^/]+)", true),
+  localTriggerRoute("local.triggers.start", "POST", "/([^/]+)/start", true),
+  localTriggerRoute("local.triggers.stop", "POST", "/([^/]+)/stop", true),
+  localTriggerRoute("local.triggers.test", "POST", "/([^/]+)/test", true),
   deniedRoute("local.deniedFallback", /^\/__alook\/local(?:\/|$)/, 404, "not_found", "unknown local route"),
 
   // ── Explicitly denied `/api/community/*` routes ────────────────────────
@@ -605,6 +627,7 @@ const MAIN_ONLY_ROUTE_IDS = new Set([
 export function isMainOnlyRoute(spec: ProxyRouteSpec, method: string): boolean {
   if (spec.mainOnly?.(method) || MAIN_ONLY_ROUTE_IDS.has(spec.id)) return true;
   return spec.id.startsWith("local.mail.")
+    || spec.id.startsWith("local.triggers.")
     || spec.id.startsWith("users.notifications.")
     || spec.id.startsWith("friends.")
     || spec.id.startsWith("bots.me.webhooks.");

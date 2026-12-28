@@ -19,6 +19,7 @@ export class DaemonSelfSleepScheduler {
   private readonly clock: DaemonSelfSleepClock;
   private readonly workingAgents = new Set<string>();
   private hasActiveSchedules = false;
+  private hasActiveLocalTriggers = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
   private started = false;
@@ -54,15 +55,19 @@ export class DaemonSelfSleepScheduler {
   }
 
   setHasActiveSchedules(active: boolean): void {
-    if (this.stopped) return;
-    if (this.hasActiveSchedules === active) return;
-    this.hasActiveSchedules = active;
+    this.updateBlocker("hasActiveSchedules", active);
+  }
+
+  setHasActiveLocalTriggers(active: boolean): void {
+    this.updateBlocker("hasActiveLocalTriggers", active);
+  }
+
+  private updateBlocker(key: "hasActiveSchedules" | "hasActiveLocalTriggers", active: boolean): void {
+    if (this.stopped || this[key] === active) return;
+    this[key] = active;
     if (!this.started) return;
-    if (active) {
-      this.cancel();
-    } else if (!this.isSuspended()) {
-      this.arm();
-    }
+    if (active) this.cancel();
+    else if (!this.isSuspended()) this.arm();
   }
 
   stop(): void {
@@ -70,11 +75,12 @@ export class DaemonSelfSleepScheduler {
     this.stopped = true;
     this.workingAgents.clear();
     this.hasActiveSchedules = false;
+    this.hasActiveLocalTriggers = false;
     this.cancel();
   }
 
   private isSuspended(): boolean {
-    return this.workingAgents.size > 0 || this.hasActiveSchedules;
+    return this.workingAgents.size > 0 || this.hasActiveSchedules || this.hasActiveLocalTriggers;
   }
 
   private arm(): void {

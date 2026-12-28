@@ -12,6 +12,7 @@ export {
   type RuntimeInfo,
 } from "./discovery.js";
 export { PiiRunner, compilePiiSource } from "./pii/evaluator.js";
+export type { LocalTriggerContext, LocalTriggerResult } from "./triggers/types.js";
 export {
   decodeRasterImage,
   encodeRasterJpeg,

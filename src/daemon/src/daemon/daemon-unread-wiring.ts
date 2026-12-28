@@ -45,6 +45,7 @@ import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
+import type { LocalTriggerManager } from "../triggers/manager.js";
 
 type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
 
@@ -56,6 +57,7 @@ export interface DaemonLocalServicesDeps {
   installSource?: DaemonInstallSource;
   localMachineService: LocalMachineService;
   localClones?: LocalCloneRuntime;
+  localTriggers?: LocalTriggerManager;
   localPiiStore: PiiStore;
   imConnectorManager: ImConnectorManager;
   localFollowService: LocalChannelFollowService;
@@ -87,6 +89,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
     ...(deps.installSource ? { installSource: deps.installSource } : {}),
     machine: deps.localMachineService,
     ...(deps.localClones ? { clones: deps.localClones } : {}),
+    ...(deps.localTriggers ? { localTriggers: deps.localTriggers } : {}),
     pii: deps.localPiiStore,
     im: {
       sendExternalReply: ({ agentId, externalRef, text, attachments }) =>

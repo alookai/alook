@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { LOCAL_CLONES_PATH } from "../credentials/local-paths.js";
 import { resolveTargetArg } from "./cli-runtime.js";
-import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
+import { requestLocalProxyJson } from "./proxy-env.js";
 
 export function registerCloneCommands(program: Command, output: (value: { success: unknown }) => void) {
   const clone = program
@@ -33,50 +33,23 @@ export function registerCloneCommands(program: Command, output: (value: { succes
   const parseHandleArg = (handleParts: string[], flagHandle: string | undefined, subcommand: string): string =>
     resolveTargetArg(normalizeHandle(handleParts.join(" ")), normalizeHandle(flagHandle), "--handle", `clone ${subcommand}`);
 
-  const requestJson = async (
+  const requestJson = (
     endpointPath: string,
     method: "GET" | "POST" | "DELETE",
     body?: unknown,
-  ): Promise<unknown> => {
-    const proxyEnv = resolveProxyEnv();
-    if (!proxyEnv) throw new Error("clone commands require the running bot's local daemon proxy");
-    const response = await fetch(`${proxyEnv.baseUrl}${endpointPath}`, {
-      method,
-      headers: proxyAuthHeaders(
-        proxyEnv.voucher,
-        body === undefined ? undefined : { "content-type": "application/json" },
-      ),
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(35_000),
-    });
-    const text = await response.text();
-    let parsed: unknown;
-    try {
-      parsed = text.length > 0 ? JSON.parse(text) : undefined;
-    } catch {
-      throw new Error(`clone ${method.toLowerCase()} returned non-JSON (${response.status})`);
-    }
-    if (!response.ok) {
-      const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null;
-      const msg = typeof obj?.error === "string"
-        ? obj.error
-        : `clone ${method.toLowerCase()} failed (${response.status})`;
-      const code = typeof obj?.code === "string" ? obj.code : undefined;
-      const hint = typeof obj?.hint === "string" ? obj.hint : undefined;
-      const platformDetails: Record<string, unknown> = {};
-      if (obj?.availableBackends !== undefined) platformDetails.availableBackends = obj.availableBackends;
-      if (obj?.lastError !== undefined) platformDetails.lastError = obj.lastError;
-      throw Object.assign(
-        new Error(msg),
-        code ? { code } : {},
-        hint ? { hint } : {},
-        Object.keys(platformDetails).length > 0 ? { platformDetails } : {},
-      );
-    }
-    return parsed;
-  };
+  ): Promise<unknown> => requestLocalProxyJson({
+    commandLabel: "clone",
+    endpointPath,
+    method,
+    body,
+    timeoutMs: 35_000,
+    extractDetails: (obj) => {
+      const details: Record<string, unknown> = {};
+      if (obj.availableBackends !== undefined) details.availableBackends = obj.availableBackends;
+      if (obj.lastError !== undefined) details.lastError = obj.lastError;
+      return details;
+    },
+  });
 
   const list = clone
     .command("list")

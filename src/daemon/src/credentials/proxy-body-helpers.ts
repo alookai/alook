@@ -197,6 +197,28 @@ export async function readBoundedRawBody(req: http.IncomingMessage, maxBytes: nu
   return { ok: true, body: Buffer.concat(chunks, bytes) };
 }
 
+export type BoundedJsonObjectResult =
+  | { ok: true; value: Record<string, unknown> }
+  | { ok: false; reason: "too_large" | "aborted" | "empty" | "invalid_json" | "not_object" };
+
+export async function readBoundedJsonObject(
+  req: http.IncomingMessage,
+  maxBytes: number,
+  allowEmpty = false,
+): Promise<BoundedJsonObjectResult> {
+  const raw = await readBoundedRawBody(req, maxBytes);
+  if (!raw.ok) return raw;
+  if (raw.body.byteLength === 0) return allowEmpty ? { ok: true, value: {} } : { ok: false, reason: "empty" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8").decode(raw.body));
+  } catch {
+    return { ok: false, reason: "invalid_json" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, reason: "not_object" };
+  return { ok: true, value: parsed as Record<string, unknown> };
+}
+
 export async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
   const raw = await readBoundedRawBody(req, maxBytes);
   if (!raw.ok || raw.body.byteLength === 0) return null;
