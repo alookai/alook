@@ -311,83 +311,59 @@ function hasOwnRunningAnimation(node: Element, subtree = false): boolean {
   }
 }
 
-function collectRunningAnimationSets(root: HTMLElement): {
-  targets: Set<Element>
-  svgWithAnimatedDescendant: Set<Element>
-} | null {
-  if (typeof document === "undefined" || typeof document.getAnimations !== "function") {
-    return null
-  }
-  const targets = new Set<Element>()
-  const svgWithAnimatedDescendant = new Set<Element>()
-  try {
-    for (const anim of document.getAnimations()) {
-      if (anim.playState !== "running") continue
-      const target = (anim.effect as KeyframeEffect | null)?.target
-      if (!(target instanceof Element)) continue
-      targets.add(target)
-      for (let cur: Element | null = target.parentElement; cur; cur = cur.parentElement) {
-        if (cur instanceof SVGElement) svgWithAnimatedDescendant.add(cur)
-        if (cur === root || cur === document.body || cur === document.documentElement) break
-      }
-    }
-  } catch {
-    return null
-  }
-  return { targets, svgWithAnimatedDescendant }
+type VisibleCandidate = {
+  el: Element
+  style: CSSStyleDeclaration
+  isSvgGroup: boolean
+  opacity: number
 }
 
-function hasElementRunningAnimation(
-  el: Element,
-  root: HTMLElement | undefined,
-  ownCache: Map<Element, boolean>,
-  ancestorCache: Map<Element, boolean>,
-  docAnims: { targets: Set<Element>; svgWithAnimatedDescendant: Set<Element> } | null,
-): boolean {
-  if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
-  const checkOwn = (node: Element): boolean => {
-    const cached = ownCache.get(node)
-    if (cached !== undefined) return cached
-    const hasMockedGetter = Object.prototype.hasOwnProperty.call(node, "getAnimations")
-    const running = docAnims && !hasMockedGetter
-      ? docAnims.targets.has(node)
-      : hasOwnRunningAnimation(node)
-    ownCache.set(node, running)
-    return running
+function createRunningAnimationChecker(root: HTMLElement, hasMockedGetAnimations: boolean): (el: Element) => boolean {
+  let targets: Set<Element> | null = null
+  const svgWithDescendant = new Set<Element>()
+  if (typeof document !== "undefined" && typeof document.getAnimations === "function") {
+    try {
+      targets = new Set<Element>()
+      for (const anim of document.getAnimations()) {
+        if (anim.playState !== "running") continue
+        const target = (anim.effect as KeyframeEffect | null)?.target
+        if (!(target instanceof Element)) continue
+        targets.add(target)
+        for (let cur = target.parentElement; cur; cur = cur.parentElement) {
+          if (cur instanceof SVGElement) svgWithDescendant.add(cur)
+          if (cur === root || cur === document.body || cur === document.documentElement) break
+        }
+      }
+    } catch {
+      targets = null
+    }
   }
-  const hasAncestorAnim = (node: Element): boolean => {
+  const ancestorCache = new Map<Element, boolean>()
+  const hasOwn = (node: Element): boolean =>
+    targets && !Object.prototype.hasOwnProperty.call(node, "getAnimations")
+      ? targets.has(node)
+      : hasOwnRunningAnimation(node)
+  const hasAncestor = (node: Element | null): boolean => {
+    if (!node) return false
     const cached = ancestorCache.get(node)
     if (cached !== undefined) return cached
-    const chain: Element[] = []
-    let found = false
-    for (let cur: Element | null = node; cur; cur = cur.parentElement) {
-      const hit = ancestorCache.get(cur)
-      if (hit !== undefined) {
-        found = hit
-        break
-      }
-      chain.push(cur)
-      if (checkOwn(cur)) {
-        found = true
-        break
-      }
-      if (cur === root || cur === document.body || cur === document.documentElement) break
-    }
-    for (const item of chain) ancestorCache.set(item, found)
+    const stop = node === root || node === document.body || node === document.documentElement
+    const found = hasOwn(node) || (!stop && hasAncestor(node.parentElement))
+    ancestorCache.set(node, found)
     return found
   }
-  if (hasAncestorAnim(el)) return true
-  if (el instanceof SVGElement) {
-    if (docAnims && !Object.prototype.hasOwnProperty.call(el, "getAnimations")) {
-      if (docAnims.svgWithAnimatedDescendant.has(el)) return true
-    } else {
-      if (hasOwnRunningAnimation(el, true)) return true
-      for (const desc of el.querySelectorAll("*")) {
-        if (checkOwn(desc)) return true
-      }
+  return (el: Element): boolean => {
+    if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
+    if (hasAncestor(el)) return true
+    if (!(el instanceof SVGElement)) return false
+    if (targets && svgWithDescendant.has(el)) return true
+    if (targets && !hasMockedGetAnimations) return false
+    if (hasOwnRunningAnimation(el, true)) return true
+    for (const desc of el.querySelectorAll("*")) {
+      if (hasOwn(desc)) return true
     }
+    return false
   }
-  return false
 }
 
 function isAllowedDarkNeonGlow(el: Element): boolean {
@@ -411,60 +387,48 @@ function isLiveTimeDrivenElement(el: Element): boolean {
   return false
 }
 
-function collectVisibleCandidateStyles(root: HTMLElement): Array<{
-  el: Element
-  style: CSSStyleDeclaration
-  isSvgGroup: boolean
-  opacity: number
-}> {
-  const collected: Array<{
-    el: Element
-    style: CSSStyleDeclaration
-    isSvgGroup: boolean
-    opacity: number
-  }> = []
+function collectVisibleCandidateStyles(root: HTMLElement): {
+  candidates: VisibleCandidate[]
+  hasMockedGetAnimations: boolean
+} {
+  const candidates: VisibleCandidate[] = []
   const seen = new Set<Element>()
-  const visitSubtree = (container: Element) => {
-    const visitNode = (el: Element): boolean => {
-      if (seen.has(el) || !el.isConnected) return false
-      if (el.hasAttribute("data-alook-parity-probe") || el.hasAttribute(PARITY_TRANSITION_FREEZE_ATTR)) {
-        return false
-      }
-      const isSvg = el instanceof SVGElement
-      const tag = el.tagName.toUpperCase()
-      const style = window.getComputedStyle(el)
-      if (style.display === "none") return false
-      const opacity = Number.parseFloat(style.opacity) || 0
-      const isSvgGroup = isSvg && tag === "G"
-      if (!isSvgGroup && opacity === 0) return false
-      seen.add(el)
-      if (style.visibility !== "hidden") {
-        const shouldRecord = isSvg
-          ? tag === "G" || tag === "SVG" || !SKIPPED_SVG_TAGS.has(tag)
-          : !SKIPPED_HTML_TAGS.has(el.tagName)
-        if (shouldRecord) {
-          collected.push({ el, style, isSvgGroup, opacity })
-        }
-      }
-      return true
+  let hasMockedGetAnimations = false
+  const visitNode = (el: Element): boolean => {
+    if (seen.has(el) || !el.isConnected) return false
+    if (el.hasAttribute("data-alook-parity-probe") || el.hasAttribute(PARITY_TRANSITION_FREEZE_ATTR)) return false
+    const isSvg = el instanceof SVGElement
+    const tag = el.tagName.toUpperCase()
+    const style = window.getComputedStyle(el)
+    if (style.display === "none") return false
+    const opacity = Number.parseFloat(style.opacity) || 0
+    const isSvgGroup = isSvg && tag === "G"
+    if (!isSvgGroup && opacity === 0) return false
+    seen.add(el)
+    if (!hasMockedGetAnimations && Object.prototype.hasOwnProperty.call(el, "getAnimations")) {
+      hasMockedGetAnimations = true
     }
-
+    if (style.visibility !== "hidden") {
+      const shouldRecord = isSvg
+        ? tag === "G" || tag === "SVG" || !SKIPPED_SVG_TAGS.has(tag)
+        : !SKIPPED_HTML_TAGS.has(el.tagName)
+      if (shouldRecord) candidates.push({ el, style, isSvgGroup, opacity })
+    }
+    return true
+  }
+  const visitSubtree = (container: Element) => {
     if (!visitNode(container)) return
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, {
-      acceptNode(node) {
-        return visitNode(node as Element) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT
-      },
+      acceptNode: (node) => (visitNode(node as Element) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT),
     })
     walker.nextNode()
   }
 
   visitSubtree(root)
   for (const portal of document.body.querySelectorAll(PORTAL_SELECTORS)) {
-    if (!root.contains(portal)) {
-      visitSubtree(portal)
-    }
+    if (!root.contains(portal)) visitSubtree(portal)
   }
-  return collected
+  return { candidates, hasMockedGetAnimations }
 }
 
 function isElementVisibleForParity(el: Element, style: CSSStyleDeclaration): boolean {
@@ -483,11 +447,9 @@ export function captureThemeParitySnapshot(
   root: HTMLElement,
   surface: HTMLElement = root.querySelector<HTMLElement>("[data-storybook-product-surface]") ?? document.documentElement,
 ): ThemeParitySnapshot {
-  const candidates = collectVisibleCandidateStyles(root)
+  const { candidates, hasMockedGetAnimations } = collectVisibleCandidateStyles(root)
   const elements = new Map<Element, ElementThemeSnapshot>()
-  const ownAnimCache = new Map<Element, boolean>()
-  const ancestorAnimCache = new Map<Element, boolean>()
-  const docAnims = collectRunningAnimationSets(root)
+  const hasRunningAnimation = createRunningAnimationChecker(root, hasMockedGetAnimations)
 
   for (const { el, style, isSvgGroup, opacity } of candidates) {
     const rect = el.getBoundingClientRect()
@@ -505,9 +467,7 @@ export function captureThemeParitySnapshot(
       selector: describeElement(el),
       visible: true,
       isSvgGroup,
-      hasRunningAnimation:
-        isLiveTimeDrivenElement(el)
-        || hasElementRunningAnimation(el, root, ownAnimCache, ancestorAnimCache, docAnims),
+      hasRunningAnimation: isLiveTimeDrivenElement(el) || hasRunningAnimation(el),
       isScrollbarPart,
       allowDarkNeonGlow: isAllowedDarkNeonGlow(el),
       borderWidths: [

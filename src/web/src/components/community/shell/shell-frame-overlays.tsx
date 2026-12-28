@@ -175,6 +175,7 @@ export function ShellFrameOverlays({
       <Dialog
         open={controller.editingProfile}
         onOpenChange={controller.onUserSettingsOpenChange}
+        // /c locks viewport scroll in CSS; trap-focus avoids Base UI's html/body MutationObserver on theme switch.
         modal={breakpoint === "mobile" || "trap-focus"}
       >
         <DialogContent
