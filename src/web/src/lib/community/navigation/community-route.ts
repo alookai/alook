@@ -331,7 +331,9 @@ export function advanceCommunityCommittedFrame(
   href: string,
 ): CommunityCommittedFrame {
   const next = normalizeCommunityHref(href)
-  if (current.leafKey === next.leafKey) return current
+  if (current.leafKey === next.leafKey) {
+    return current.href === next.href ? current : { ...next, revision: current.revision }
+  }
   return { ...next, revision: current.revision + 1 }
 }
 

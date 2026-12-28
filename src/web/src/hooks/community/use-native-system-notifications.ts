@@ -250,6 +250,8 @@ export function useNativeSystemNotificationConversationDismissal(
     frame.pathname, navigation.publishedHref, navigation.navigationPending, captureIntent, onlineAccount, registry])
 }
 
+const MAX_PENDING_DISMISSAL_DRAIN = 16
+
 function dismissPendingNativeSystemNotification(
   platform: "desktop" | "mobile",
   viewerUserId: string,
@@ -258,15 +260,39 @@ function dismissPendingNativeSystemNotification(
   dismiss: (notificationId: string) => Promise<void>,
   client: QueryClient,
   original: ActiveViewGuard,
+  remaining = MAX_PENDING_DISMISSAL_DRAIN,
 ) {
   const notificationId = dismissal.peek(platform, viewerUserId, pathname)
   if (!notificationId) return
-  const key = ["community", "native-notification-dismiss", platform, viewerUserId, pathname, notificationId]
+  const key = [
+    "community",
+    "native-notification-dismiss",
+    platform,
+    viewerUserId,
+    pathname,
+    notificationId,
+  ]
   if (client.getMutationCache().findAll({ mutationKey: key, status: "pending" }).length) return
+  let completed = false
   void nativeCommand(client, key, original, async () => {
     await dismiss(notificationId)
     original()
-    dismissal.complete(platform, viewerUserId, pathname, notificationId)
+    completed = dismissal.complete(platform, viewerUserId, pathname, notificationId)
+  }).then(() => {
+    if (!completed || remaining <= 1) return
+    original()
+    if (dismissal.peek(platform, viewerUserId, pathname)) {
+      dismissPendingNativeSystemNotification(
+        platform,
+        viewerUserId,
+        pathname,
+        dismissal,
+        dismiss,
+        client,
+        original,
+        remaining - 1,
+      )
+    }
   }).catch(() => undefined)
 }
 
@@ -425,13 +451,23 @@ export function useNativeSystemNotifications(
     const dismissPending = () => {
       try { original() } catch { return }
       const { frame: actualFrame, navigation: currentNavigation } = currentRoute.current
-      if (currentNavigation.navigationPending
-        || normalizeCommunityHref(currentNavigation.publishedHref).href !== actualFrame.href) return
+      if (
+        currentNavigation.navigationPending
+        || normalizeCommunityHref(currentNavigation.publishedHref).pathname !== actualFrame.pathname
+      ) {
+        return
+      }
       releasePushActivationLock()
       if (!platform) return
-      dismissPendingNativeSystemNotification(platform, viewerUserId, actualFrame.pathname,
-        dismissal, platform === "desktop" ? dismissDesktopSystemNotification : dismissMobileSystemNotification,
-        client, original)
+      dismissPendingNativeSystemNotification(
+        platform,
+        viewerUserId,
+        actualFrame.pathname,
+        dismissal,
+        platform === "desktop" ? dismissDesktopSystemNotification : dismissMobileSystemNotification,
+        client,
+        original,
+      )
     }
     committedDismissal.current = dismissPending
     const releaseDismissal = () => {
@@ -514,7 +550,20 @@ export function useNativeSystemNotifications(
       expectedViewerUserId: viewerUserId,
       resolveHref: (activation) => {
         original()
-        return cachedConversationNavigationHref(client, viewerUserId, activation.targetId, activation.seq ?? null)
+        if (typeof activation.serverId === "string") {
+          return systemNotificationHref({
+            kind: "server",
+            serverId: activation.serverId,
+            channelId: activation.targetId,
+            seq: activation.seq ?? null,
+          })
+        }
+        return cachedConversationNavigationHref(
+          client,
+          viewerUserId,
+          activation.targetId,
+          activation.seq ?? null,
+        )
       },
       queueDismiss: (notificationId, href, targetId) => {
         original(); dismissal.queue("mobile", viewerUserId, notificationId, normalizeCommunityHref(href).pathname, targetId)

@@ -326,6 +326,24 @@ describe("community route", () => {
   it("advances frame revision only from a different structural commit marker", () => {
     const c1 = { ...normalizeCommunityHref("/c/channels/s1/c1"), revision: 4 }
     expect(advanceCommunityCommittedFrame(c1, "/c/channels/s1/c1")).toBe(c1)
+
+    const withSeq = advanceCommunityCommittedFrame(c1, "/c/channels/s1/c1?seq=42")
+    expect(withSeq).toEqual({
+      ...normalizeCommunityHref("/c/channels/s1/c1?seq=42"),
+      revision: 4,
+    })
+    expect(isStructuralFrameCommit({
+      committedFrame: withSeq,
+      targetHref: "/c/channels/s1/c1?seq=42",
+      baselineRevision: 4,
+    })).toBe(false)
+
+    const stripped = advanceCommunityCommittedFrame(withSeq, "/c/channels/s1/c1")
+    expect(stripped).toEqual({
+      ...normalizeCommunityHref("/c/channels/s1/c1"),
+      revision: 4,
+    })
+
     expect(advanceCommunityCommittedFrame(c1, "/c/channels/s1/c2")).toEqual({
       ...normalizeCommunityHref("/c/channels/s1/c2"),
       revision: 5,

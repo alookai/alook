@@ -11,6 +11,7 @@ import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
+import { clearNativeSystemNotificationsForViewer } from "./use-native-system-notifications"
 
 export function useAccountSignOut() {
   const queryClient = useQueryClient()
@@ -38,6 +39,9 @@ export function useAccountSignOut() {
       } else {
         suspendMobileSystemNotificationRegistration()
         queuePendingMobileSystemNotificationUnregistration()
+        if (registry.accountId) {
+          void clearNativeSystemNotificationsForViewer(registry.accountId)
+        }
       }
       retireCommunityAccount(registry)
       await registry.retireDisk().catch((error: unknown) => {
