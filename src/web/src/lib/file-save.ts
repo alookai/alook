@@ -4,7 +4,9 @@ import { ApiError, UnauthorizedError } from "./errors"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./session-account"
 
 export const FILE_SAVE_CHUNK_BYTES = 65_536
+export const FILE_SAVE_MAX_CHUNK_BYTES = 512 * 1024
 export const FILE_SAVE_MAX_BYTES = 100 * 1024 * 1024
+const ENCODE_CHUNK_SLICE_BYTES = 8 * 1024
 export type MobileFileSaveAction = "save_to_photos" | "save_to_files" | "share_out"
 type FileSaveErrorCode = "busy" | "permission_denied" | "unsupported_media" | "unavailable" | "invalid_request"
 export type FileSaveResult =
@@ -176,8 +178,29 @@ function fileSaveMime(value: string, fallbackMime?: string, name?: string): stri
 
 function encodeChunk(bytes: Uint8Array): string {
   let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
+  for (let offset = 0; offset < bytes.byteLength; offset += ENCODE_CHUNK_SLICE_BYTES) {
+    const end = Math.min(offset + ENCODE_CHUNK_SLICE_BYTES, bytes.byteLength)
+    binary += String.fromCharCode(...bytes.subarray(offset, end))
+  }
   return btoa(binary)
+}
+
+function resolveNativeChunkBytes(maxChunkBytes: unknown): number {
+  if (typeof maxChunkBytes !== "number" || !Number.isInteger(maxChunkBytes) || maxChunkBytes < 1) {
+    return FILE_SAVE_CHUNK_BYTES
+  }
+  return Math.min(maxChunkBytes, FILE_SAVE_MAX_CHUNK_BYTES)
+}
+
+function concatPendingParts(parts: readonly Uint8Array[], totalBytes: number): Uint8Array {
+  if (parts.length === 1) return parts[0]!
+  const combined = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const part of parts) {
+    combined.set(part, offset)
+    offset += part.byteLength
+  }
+  return combined
 }
 
 function abortIfNeeded(signal?: AbortSignal): void {
@@ -265,33 +288,60 @@ async function nativeSave(
   signal?.addEventListener("abort", onAbort, { once: true })
   try {
     abortIfNeeded(signal)
-    const begin = await tauriInvoke<{ attemptId: string }>("file_save_begin", {
+    const begin = await tauriInvoke<{ attemptId: string; maxChunkBytes?: unknown }>("file_save_begin", {
       payload: { attemptId, name: source.name, mime: source.mime, size: source.exactSize },
     })
     begun = true
     if (begin.attemptId !== attemptId) throw new Error("Mismatched save attempt")
+    const chunkBytes = resolveNativeChunkBytes(begin.maxChunkBytes)
     abortIfNeeded(signal)
+    const sendPart = async (part: Uint8Array) => {
+      abortIfNeeded(signal)
+      const next = bytes + part.byteLength
+      if (!Number.isSafeInteger(next) || next > FILE_SAVE_MAX_BYTES) throw new Error("File too large")
+      if (source.exactSize !== null && next > source.exactSize) throw new Error("Length mismatch")
+      const receipt = await tauriInvoke<{
+        attemptId: string
+        bytes: number
+        sequence: number
+      }>("file_save_write_chunk", {
+        payload: { attemptId, sequence, offset: bytes, data: encodeChunk(part) },
+      })
+      abortIfNeeded(signal)
+      if (receipt.attemptId !== attemptId || receipt.bytes !== next || receipt.sequence !== sequence + 1) {
+        throw new Error("Mismatched write receipt")
+      }
+      bytes = next
+      sequence += 1
+    }
+    let pendingParts: Uint8Array[] = []
+    let pendingBytes = 0
+    const flushPending = async () => {
+      if (pendingBytes === 0) return
+      const combined = concatPendingParts(pendingParts, pendingBytes)
+      pendingParts = []
+      pendingBytes = 0
+      await sendPart(combined)
+    }
     for (;;) {
       const chunk = await reader.read()
       abortIfNeeded(signal)
       if (chunk.done) break
-      for (let offset = 0; offset < chunk.value.byteLength; offset += FILE_SAVE_CHUNK_BYTES) {
-        abortIfNeeded(signal)
-        const part = chunk.value.subarray(offset, offset + FILE_SAVE_CHUNK_BYTES)
-        const next = bytes + part.byteLength
-        if (!Number.isSafeInteger(next) || next > FILE_SAVE_MAX_BYTES) throw new Error("File too large")
-        if (source.exactSize !== null && next > source.exactSize) throw new Error("Length mismatch")
-        const receipt = await tauriInvoke<{ attemptId: string; bytes: number; sequence: number }>("file_save_write_chunk", {
-          payload: { attemptId, sequence, offset: bytes, data: encodeChunk(part) },
-        })
-        abortIfNeeded(signal)
-        if (receipt.attemptId !== attemptId || receipt.bytes !== next || receipt.sequence !== sequence + 1) {
-          throw new Error("Mismatched write receipt")
+      let offset = 0
+      while (offset < chunk.value.byteLength) {
+        if (pendingBytes === 0 && chunk.value.byteLength - offset >= chunkBytes) {
+          await sendPart(chunk.value.subarray(offset, offset + chunkBytes))
+          offset += chunkBytes
+          continue
         }
-        bytes = next
-        sequence += 1
+        const take = Math.min(chunkBytes - pendingBytes, chunk.value.byteLength - offset)
+        pendingParts.push(chunk.value.subarray(offset, offset + take))
+        pendingBytes += take
+        offset += take
+        if (pendingBytes === chunkBytes) await flushPending()
       }
     }
+    await flushPending()
     if (source.exactSize !== null && bytes !== source.exactSize) throw new Error("Length mismatch")
     if (source.minSize !== null && bytes < source.minSize) throw new Error("Length mismatch")
     abortIfNeeded(signal)

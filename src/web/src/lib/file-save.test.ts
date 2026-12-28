@@ -5,6 +5,7 @@ import {
   fileSaveMessage,
   fileSaveName,
   FILE_SAVE_CHUNK_BYTES,
+  FILE_SAVE_MAX_CHUNK_BYTES,
   FILE_SAVE_MAX_BYTES,
 } from "./file-save"
 import { UnauthorizedError } from "./errors"
@@ -420,5 +421,121 @@ describe("product file save", () => {
     })))
     const downloaded = await downloadUrl("/api/pic", "pic.png", { mobileAction: "share_out" })
     expect(downloaded.status).toBe("saved")
+  })
+
+  it("coalesces stream chunks up to negotiated 512 KiB maxChunkBytes serially with exact binary fidelity", async () => {
+    bridge.native = true
+    let bytes = 0
+    let inFlight = 0
+    let maxConcurrent = 0
+    const decodedChunks: Uint8Array[] = []
+    bridge.invoke.mockImplementation(async (command, { payload } = {}) => {
+      if (command === "file_save_begin") {
+        return { attemptId: id, bytes: 0, sequence: 0, maxChunkBytes: FILE_SAVE_MAX_CHUNK_BYTES }
+      }
+      if (command === "file_save_write_chunk") {
+        inFlight += 1
+        maxConcurrent = Math.max(maxConcurrent, inFlight)
+        await Promise.resolve()
+        const raw = Uint8Array.from(atob(payload.data), (ch) => ch.charCodeAt(0))
+        decodedChunks.push(raw)
+        bytes += raw.byteLength
+        inFlight -= 1
+        return { attemptId: id, bytes, sequence: payload.sequence + 1 }
+      }
+      if (command === "file_save_commit") {
+        return {
+          attemptId: id,
+          bytes,
+          name: "card.png",
+          mime: "image/png",
+          sha256: "a".repeat(64),
+          destination: "desktop",
+          status: "saved",
+        }
+      }
+    })
+
+    const totalSize = 750 * 1024
+    const expected = new Uint8Array(totalSize)
+    for (let i = 0; i < totalSize; i += 1) expected[i] = i % 251
+    const chunkedResponse = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let offset = 0; offset < expected.byteLength; offset += 65_536) {
+          controller.enqueue(expected.subarray(offset, offset + 65_536))
+        }
+        controller.close()
+      },
+    }), { status: 200, headers: { "content-type": "image/png", "content-length": String(totalSize) } })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(chunkedResponse))
+
+    const result = await downloadUrl("/api/card.png", "card.png")
+    expect(result).toEqual(expect.objectContaining({ status: "saved", bytes: totalSize }))
+    expect(maxConcurrent).toBe(1)
+    expect(decodedChunks.map((part) => part.byteLength)).toEqual([
+      FILE_SAVE_MAX_CHUNK_BYTES,
+      totalSize - FILE_SAVE_MAX_CHUNK_BYTES,
+    ])
+    const reassembled = new Uint8Array(totalSize)
+    let cursor = 0
+    for (const part of decodedChunks) {
+      reassembled.set(part, cursor)
+      cursor += part.byteLength
+    }
+    expect(reassembled).toEqual(expected)
+  })
+
+  it("clamps oversized maxChunkBytes to 512 KiB and falls back to 64 KiB for invalid receipts", async () => {
+    const runWithBeginMax = async (maxChunkBytes: unknown, size: number) => {
+      bridge.native = true
+      bridge.invoke.mockReset()
+      let bytes = 0
+      const sizes: number[] = []
+      bridge.invoke.mockImplementation(async (command, { payload } = {}) => {
+        if (command === "file_save_begin") {
+          return maxChunkBytes === undefined ? { attemptId: id } : { attemptId: id, maxChunkBytes }
+        }
+        if (command === "file_save_write_chunk") {
+          const len = atob(payload.data).length
+          sizes.push(len)
+          bytes += len
+          return { attemptId: id, bytes, sequence: payload.sequence + 1 }
+        }
+        if (command === "file_save_commit") {
+          return {
+            attemptId: id,
+            bytes,
+            name: "sample.bin",
+            mime: "application/octet-stream",
+            sha256: "a".repeat(64),
+            destination: "desktop",
+            status: "saved",
+          }
+        }
+      })
+      const payload = new Uint8Array(size).fill(42)
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(payload)
+          controller.close()
+        },
+      })
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(stream, {
+        status: 200,
+        headers: { "content-type": "application/octet-stream", "content-length": String(size) },
+      })))
+      const res = await downloadUrl("/api/sample.bin", "sample.bin")
+      expect(res.status).toBe("saved")
+      return sizes
+    }
+
+    expect(await runWithBeginMax(1_048_576, FILE_SAVE_MAX_CHUNK_BYTES + 128)).toEqual([
+      FILE_SAVE_MAX_CHUNK_BYTES,
+      128,
+    ])
+    expect(await runWithBeginMax(0, FILE_SAVE_CHUNK_BYTES + 10)).toEqual([FILE_SAVE_CHUNK_BYTES, 10])
+    expect(await runWithBeginMax(-16, FILE_SAVE_CHUNK_BYTES + 10)).toEqual([FILE_SAVE_CHUNK_BYTES, 10])
+    expect(await runWithBeginMax(Number.NaN, FILE_SAVE_CHUNK_BYTES + 10)).toEqual([FILE_SAVE_CHUNK_BYTES, 10])
+    expect(await runWithBeginMax("524288", FILE_SAVE_CHUNK_BYTES + 10)).toEqual([FILE_SAVE_CHUNK_BYTES, 10])
   })
 })

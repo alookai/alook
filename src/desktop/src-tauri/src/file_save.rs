@@ -12,7 +12,7 @@ use std::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-pub const CHUNK_BYTES: usize = 65_536;
+pub const CHUNK_BYTES: usize = 512 * 1024;
 pub const MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -150,6 +150,8 @@ pub struct Ack {
     pub attempt_id: String,
     pub bytes: u64,
     pub sequence: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_chunk_bytes: Option<usize>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -274,6 +276,15 @@ impl Transfer {
             attempt_id: self.metadata.attempt_id.clone(),
             bytes: self.bytes,
             sequence: self.sequence,
+            max_chunk_bytes: None,
+        }
+    }
+    pub fn begin_ack(&self) -> Ack {
+        Ack {
+            attempt_id: self.metadata.attempt_id.clone(),
+            bytes: self.bytes,
+            sequence: self.sequence,
+            max_chunk_bytes: Some(CHUNK_BYTES),
         }
     }
     pub fn write(&mut self, chunk: Chunk) -> Result<Ack, String> {
@@ -510,6 +521,30 @@ mod tests {
         )
         .unwrap();
         drop(ok);
+        fs::remove_dir(root).unwrap();
+    }
+    #[test]
+    fn begin_ack_advertises_512k_chunk_limit_and_accepts_legacy_and_full_chunks() {
+        assert_eq!(CHUNK_BYTES, 512 * 1024);
+        let legacy_len = 65_536usize;
+        let mut t = transfer(Some((legacy_len + CHUNK_BYTES) as u64));
+        let begin_ack = t.begin_ack();
+        assert_eq!(begin_ack.max_chunk_bytes, Some(CHUNK_BYTES));
+        let begin_json = serde_json::to_value(&begin_ack).unwrap();
+        assert_eq!(begin_json["maxChunkBytes"], CHUNK_BYTES);
+
+        let legacy_ack = t.write(chunk(&t, &vec![0x11; legacy_len])).unwrap();
+        assert_eq!(legacy_ack.bytes, legacy_len as u64);
+        assert_eq!(legacy_ack.max_chunk_bytes, None);
+        assert!(serde_json::to_value(&legacy_ack)
+            .unwrap()
+            .get("maxChunkBytes")
+            .is_none());
+
+        let full_ack = t.write(chunk(&t, &vec![0x22; CHUNK_BYTES])).unwrap();
+        assert_eq!(full_ack.bytes, (legacy_len + CHUNK_BYTES) as u64);
+        let root = t.path.parent().unwrap().to_owned();
+        drop(t);
         fs::remove_dir(root).unwrap();
     }
 }

@@ -1,12 +1,9 @@
-import {
-  createContext,
-  destroyContext,
-  domToForeignObjectSvg,
-  type Options as ModernScreenshotOptions,
-} from "modern-screenshot"
+import { domToBlob, type Options as ModernScreenshotOptions } from "modern-screenshot"
 import { renderFaceSvg } from "@/lib/avatar/face"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import { BRAND_CJK_FONT_FAMILY, matchesUnicodeRange } from "@/lib/brand-cjk-font"
+import { resolveCachedBaseFontCss, resolveCachedWoff2DataUrl } from "./share-image-font-cache"
+import { rasterizeWebKitSingleSvg } from "./share-image-webkit-raster"
 import { syncShareStickerFrame } from "./share-sticker-frame"
 
 const SHARE_IMAGE_ASSET_TIMEOUT_MS = 15_000
@@ -452,14 +449,19 @@ async function embedMatchedBrandCjkFonts(
   const rules = collectBrandCjkFontRules(doc, codePoints)
   if (rules.length === 0) return []
   const embedded = await Promise.all(rules.map(async (rule) => {
-    const response = await fetchAsset(rule.url, { credentials: "omit", cache: "force-cache", signal })
-    throwIfAborted(signal)
-    if (!response.ok) return ""
-    const buffer = await response.arrayBuffer()
-    throwIfAborted(signal)
-    const dataUrl = await blobToDataUrl(new Blob([buffer], { type: "font/woff2" }), signal)
+    const dataUrl = await resolveCachedWoff2DataUrl(rule.url, async () => {
+      const response = await fetchAsset(rule.url, { credentials: "omit", cache: "force-cache", signal })
+      throwIfAborted(signal)
+      if (!response.ok) return ""
+      const buffer = await response.arrayBuffer()
+      throwIfAborted(signal)
+      return blobToDataUrl(new Blob([buffer], { type: "font/woff2" }), signal)
+    })
+    if (!dataUrl) return ""
     const rangeDecl = rule.unicodeRange ? `;unicode-range:${rule.unicodeRange}` : ""
-    return `@font-face{font-family:${JSON.stringify(BRAND_CJK_FONT_FAMILY)};font-style:${rule.style};font-weight:${rule.weight};font-display:swap;src:url(${dataUrl}) format("woff2")${rangeDecl}}`
+    const family = JSON.stringify(BRAND_CJK_FONT_FAMILY)
+    return `@font-face{font-family:${family};font-style:${rule.style};font-weight:${rule.weight};`
+      + `font-display:swap;src:url(${dataUrl}) format("woff2")${rangeDecl}}`
   }))
   return embedded.filter(Boolean)
 }
@@ -493,18 +495,7 @@ async function extractFontEmbedCSS(
   }
 
   try {
-    const context = await createContext(card, {
-      autoDestruct: false,
-      fetch: { bypassingCache: false },
-      filter: (node) => !(node instanceof Element && node.tagName === "IMG"),
-    })
-    let baseCss = ""
-    try {
-      await domToForeignObjectSvg(context)
-      baseCss = [...context.fontCssTexts.values()].join("\n")
-    } finally {
-      destroyContext(context)
-    }
+    const baseCss = await resolveCachedBaseFontCss(card)
     const cjkCss = await embedMatchedBrandCjkFonts(card.ownerDocument, cjkCodePoints, fetchAsset, signal)
     return [baseCss, ...cjkCss].filter(Boolean).join("\n")
   } finally {
@@ -1339,6 +1330,12 @@ export async function capturePreparedShareImage(
         : options.maxBytes !== undefined
           ? SHARE_IMAGE_STEP_DOWN_SCALES
           : [SHARE_IMAGE_PIXEL_RATIO]
+      if (isWebKit && rasterize === domToBlob) {
+        return await rasterizeWebKitSingleSvg(card, {
+          width: frozen.width, height: frozen.height, scales, backgroundColor,
+          fontEmbedCSS, timeoutMs, maxBytes: options.maxBytes, signal,
+        })
+      }
       const buildOptions = (scale: number): ModernScreenshotOptions => ({
         width: frozen.width,
         height: frozen.height,

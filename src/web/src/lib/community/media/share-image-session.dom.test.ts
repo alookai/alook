@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act } from "@/test/react-dom-harness"
-import { createContext, destroyContext, domToForeignObjectSvg } from "modern-screenshot"
+import { createContext, destroyContext, domToBlob, domToForeignObjectSvg, loadMedia } from "modern-screenshot"
+import {
+  clearShareImageFontCachesForTest,
+  resolveCachedWoff2DataUrl,
+  SHARE_IMAGE_WOFF2_CACHE_MAX,
+} from "./share-image-font-cache"
 import {
   capturePreparedShareImage,
   prepareShareImageSession,
@@ -11,7 +16,9 @@ const FONT_CSS = "@font-face{font-family:Brand;src:url(data:font/woff2;base64,AA
 vi.mock("modern-screenshot", () => ({
   createContext: vi.fn(),
   destroyContext: vi.fn(),
+  domToBlob: vi.fn(),
   domToForeignObjectSvg: vi.fn(),
+  loadMedia: vi.fn(),
 }))
 
 class DecodableImage {
@@ -171,6 +178,7 @@ function cellContentNodes(element: Element): unknown[] {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  clearShareImageFontCachesForTest()
   vi.mocked(createContext).mockImplementation(async () => ({
     fontCssTexts: new Map([["brand", FONT_CSS]]),
   }) as unknown as Awaited<ReturnType<typeof createContext>>)
@@ -1764,8 +1772,121 @@ describe("capturePreparedShareImage", () => {
       expect(cjkSession.fontEmbedCSS).toContain("font-weight:400 700")
       expect(cjkSession.fontEmbedCSS).toContain("data:font/woff2;base64,AQIDBA==")
       expect(cjkSession.fontEmbedCSS).not.toContain("ma-shan-zheng-119")
+
+      // Repeat open hits both the base font CSS cache and the bounded .woff2 cache.
+      const repeatSource = sourceCard(
+        '<span style=\'font-family:"Brand", "Ma Shan Zheng", cursive\'>\u798f Repeat</span>',
+      )
+      const repeatBrand = repeatSource.querySelector<HTMLElement>("[data-share-brand]")!
+      repeatBrand.style.fontFamily = '"Brand", "Ma Shan Zheng", cursive'
+      const repeatSession = await prepareShareImageSession(repeatSource, {
+        fetchAsset,
+        waitForPaint: async () => undefined,
+      })
+      expect(fetchAsset).toHaveBeenCalledTimes(1)
+      expect(createContext).toHaveBeenCalledTimes(1)
+      expect(repeatSession.fontEmbedCSS).toBe(cjkSession.fontEmbedCSS)
     } finally {
       styleEl.remove()
     }
+  })
+
+  it("evicts oldest .woff2 font cache entries past the 64-entry bound", async () => {
+    const loader = vi.fn(async (url: string) => `data:font/woff2;base64,${url}`)
+    for (let i = 0; i < SHARE_IMAGE_WOFF2_CACHE_MAX + 1; i += 1) {
+      await resolveCachedWoff2DataUrl(`https://alook.ai/font-${i}.woff2`, () => loader(`f${i}`))
+    }
+    expect(loader).toHaveBeenCalledTimes(SHARE_IMAGE_WOFF2_CACHE_MAX + 1)
+    // Entry 1 is still cached; entry 0 was evicted.
+    await resolveCachedWoff2DataUrl("https://alook.ai/font-1.woff2", () => loader("f1-again"))
+    expect(loader).toHaveBeenCalledTimes(SHARE_IMAGE_WOFF2_CACHE_MAX + 1)
+    await resolveCachedWoff2DataUrl("https://alook.ai/font-0.woff2", () => loader("f0-again"))
+    expect(loader).toHaveBeenCalledTimes(SHARE_IMAGE_WOFF2_CACHE_MAX + 2)
+  })
+})
+
+describe("capturePreparedShareImage WebKit single-SVG rasterizer", () => {
+  const webkitUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+
+  beforeEach(() => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(webkitUserAgent)
+  })
+
+  function installCanvasMock(blobs: (Blob | null)[]) {
+    const drawCalls: Array<[number, number]> = []
+    const fillRectCalls: Array<[number, number]> = []
+    const toBlob = vi.fn((cb: BlobCallback) => {
+      cb(blobs.shift() ?? null)
+    })
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+      return {
+        fillStyle: "",
+        fillRect: (_x: number, _y: number, w: number, h: number) => fillRectCalls.push([w, h]),
+        drawImage: (_img: unknown, _x: number, _y: number, w: number, h: number) => drawCalls.push([w, h]),
+      } as unknown as CanvasRenderingContext2D
+    } as unknown as HTMLCanvasElement["getContext"])
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+      toBlob as unknown as HTMLCanvasElement["toBlob"],
+    )
+    return { drawCalls, fillRectCalls, toBlob }
+  }
+
+  it("builds one SVG, warms without PNG encode, and reuses SVG across scale steps", async () => {
+    const loadedImage = new DecodableImage() as unknown as HTMLImageElement
+    vi.mocked(loadMedia).mockResolvedValue(loadedImage)
+    const oversize2x = { type: "image/png", size: 12 * 1024 * 1024 } as Blob
+    const fitting15x = { type: "image/png", size: 4 * 1024 * 1024 } as Blob
+    const { drawCalls, fillRectCalls, toBlob } = installCanvasMock([oversize2x, fitting15x])
+    const preview = sourceCard('<img src="data:image/png;base64,AQID"><span>CJK \u798f</span>')
+
+    const result = await capturePreparedShareImage(preview, FONT_CSS, domToBlob, {
+      maxBytes: 10 * 1024 * 1024,
+    })
+
+    expect(result).toBe(fitting15x)
+    expect(createContext).toHaveBeenCalledTimes(1)
+    expect(domToForeignObjectSvg).toHaveBeenCalledTimes(1)
+    expect(destroyContext).toHaveBeenCalledTimes(1)
+    expect(loadMedia).toHaveBeenCalledTimes(1)
+    expect(String(vi.mocked(loadMedia).mock.calls[0]![0])).toMatch(/^data:image\/svg\+xml;charset=utf-8,/)
+    expect(toBlob).toHaveBeenCalledTimes(2)
+    expect(drawCalls).toEqual([[640, 360], [640, 360], [480, 270]])
+    expect(fillRectCalls.length).toBe(3)
+    expect(document.querySelector("[data-share-detached-tree]")).toBeNull()
+  })
+
+  it("falls back to setTimeout when requestAnimationFrame is unavailable and rejects null toBlob", async () => {
+    vi.stubGlobal("requestAnimationFrame", undefined)
+    const loadedImage = new DecodableImage() as unknown as HTMLImageElement
+    vi.mocked(loadMedia).mockResolvedValue(loadedImage)
+    const oversize = { type: "image/png", size: 20 * 1024 * 1024 } as Blob
+    installCanvasMock([oversize, oversize, oversize])
+    const returned = await capturePreparedShareImage(sourceCard("<span>oversize</span>"), FONT_CSS, domToBlob, {
+      maxBytes: 1024,
+    })
+    expect(returned).toBe(oversize)
+
+    installCanvasMock([null])
+    await expect(capturePreparedShareImage(sourceCard("<span>fallback</span>"), FONT_CSS, domToBlob))
+      .rejects.toMatchObject({ stage: "rasterize", cause: { message: "Rasterizer returned no image" } })
+    expect(destroyContext).toHaveBeenCalledTimes(2)
+  })
+
+  it("aborts cleanly during WebKit single-SVG warmup without calling toBlob", async () => {
+    const controller = new AbortController()
+    const loadedImage = new DecodableImage() as unknown as HTMLImageElement
+    vi.mocked(loadMedia).mockResolvedValue(loadedImage)
+    const { toBlob } = installCanvasMock([new Blob(["png"], { type: "image/png" })])
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => {
+      controller.abort()
+      return 1
+    }))
+
+    await expect(capturePreparedShareImage(sourceCard("<span>abort</span>"), FONT_CSS, domToBlob, {
+      signal: controller.signal,
+    })).rejects.toMatchObject({ name: "AbortError" })
+    expect(toBlob).not.toHaveBeenCalled()
+    expect(destroyContext).toHaveBeenCalledTimes(1)
+    expect(document.querySelector("[data-share-detached-tree]")).toBeNull()
   })
 })
