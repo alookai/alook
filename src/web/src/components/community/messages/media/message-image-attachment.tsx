@@ -22,6 +22,7 @@ export function MessageImageAttachment({
   onReady,
   testId,
   contextMenuDisabled,
+  compact,
 }: {
   attachment: Extract<Attachment, { kind: "image" }>
   sourceKey?: string
@@ -29,6 +30,7 @@ export function MessageImageAttachment({
   onReady?: () => void
   testId: string
   contextMenuDisabled?: boolean
+  compact?: boolean
 }) {
   const download = useFileDownload(attachment)
   const transfer = useMediaTransfer({
@@ -69,7 +71,12 @@ export function MessageImageAttachment({
         "block max-w-full",
         isSticker
           ? "rounded-none border-0 bg-transparent"
-          : "rounded-lg border border-border [--attachment-image-max-height:200px] transition-colors hover:border-primary/40 sm:[--attachment-image-max-height:240px]",
+          : cn(
+              "rounded-lg border border-border transition-colors hover:border-primary/40",
+              compact
+                ? "[--attachment-image-max-height:120px] sm:[--attachment-image-max-height:140px]"
+                : "[--attachment-image-max-height:200px] sm:[--attachment-image-max-height:240px]",
+            ),
       )}
       frameStyle={frameStyle}
       imageClassName={cn(

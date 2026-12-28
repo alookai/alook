@@ -7,6 +7,7 @@ import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { MessageChainFoldRow } from "@/components/community/messages/message-chain-fold-row"
+import { ImageLightbox } from "@/components/community/messages/media/image-lightbox"
 import { Composer } from "@/components/community/messages/composer/composer"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
 import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
@@ -15,7 +16,7 @@ import { AppSurface } from "@/components/ui/app-surface"
 import { DEMO_CHANNELS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { flattenMessageItems, type FlatItem } from "@/lib/community/messages/message-list-items"
 import { tid } from "@/lib/community/testids"
-import type { Msg } from "@/lib/community/models/message"
+import type { Attachment, FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 
 const VIEWER_ID = "demo-gus"
@@ -30,13 +31,104 @@ const AUTHORS: Record<string, string> = {
   "demo-gus": "Gus", "demo-tracy": "Tracy", "demo-alli": "Alli", "demo-claudette": "Claudette", "demo-maya": "Maya",
 }
 
-function storyMsg(id: string, seq: number, authorId: string, sec: number, content: string, reply?: Msg): Msg {
+function storyMsg(
+  id: string,
+  seq: number,
+  authorId: string,
+  sec: number,
+  content: string,
+  reply?: Msg,
+  attachments?: Attachment[],
+): Msg {
   return {
     id, type: "chat", seq, authorId, authorName: AUTHORS[authorId] ?? "Member", content,
     createdAt: new Date(Date.UTC(2026, 11, 22, 10, 12, 0) + sec * 1000).toISOString(),
     ...(reply ? { replyTo: { id: reply.id, authorId: reply.authorId, authorName: reply.authorName ?? "Unknown", text: reply.content ?? "" } } : {}),
+    ...(attachments ? { attachments } : {}),
   }
 }
+
+function imgAttachment(id: string, name: string, url: string, width: number, height: number): Attachment {
+  return { kind: "image", id, name, url, thumbnailUrl: url, width, height, contentType: "image/webp" }
+}
+
+function fileAttachment(id: string, name: string, size: string, contentType: string): FileAttachment {
+  return { kind: "file", id, name, url: `/files/${name}`, size, contentType }
+}
+
+const ATT_C1_ROOT = storyMsg("att-c1-root", 1, VIEWER_ID, 0, "Check the schedule layout before today's cut.")
+const ATT_C1_S1 = storyMsg(
+  "att-c1-s1", 2, "demo-alli", 16,
+  "Captured desktop layout with recurring runs enabled.", ATT_C1_ROOT,
+  [imgAttachment("att-solo-1", "schedules-desktop.webp", "/landing/posters/schedules.webp", 1120, 660)],
+)
+const ATT_C1_S2 = storyMsg(
+  "att-c1-s2", 3, "demo-claudette", 32,
+  "Checked focus rings and spacing across the panel.", ATT_C1_S1,
+)
+const ATT_C1_END = storyMsg("att-c1-end", 4, "demo-alli", 48, "Schedule view verified — ready to ship.", ATT_C1_S2)
+
+const ATT_C2_ROOT = storyMsg("att-c2-root", 5, "demo-tracy", 72, "Share desktop, mobile & profile captures?")
+const ATT_C2_S1 = storyMsg(
+  "att-c2-s1", 6, "demo-alli", 88,
+  "Uploading desktop server view and mobile portrait shot.", ATT_C2_ROOT,
+  [
+    imgAttachment("att-stk-1", "server-desktop.webp", "/landing/posters/server.webp", 1120, 660),
+    imgAttachment("att-stk-2", "mobile-portrait.webp", "/landing/posters/mobile.webp", 390, 788),
+  ],
+)
+const ATT_C2_S2 = storyMsg(
+  "att-c2-s2", 7, "demo-maya", 104,
+  "Added profile card and continuity captures.", ATT_C2_S1,
+  [
+    imgAttachment("att-stk-3", "profile-square.webp", "/landing/posters/profile.webp", 600, 616),
+    imgAttachment("att-stk-4", "continuity-motion.webp", "/landing/posters/continuity.webp", 1120, 660),
+  ],
+)
+const ATT_C2_END = storyMsg("att-c2-end", 8, "demo-tracy", 120, "All 4 captures pass with 0px overflow.", ATT_C2_S2)
+
+const ATT_C3_ROOT = storyMsg("att-c3-root", 9, VIEWER_ID, 148, "Drop the checklist and Q4 spec files.")
+const ATT_C3_S1 = storyMsg(
+  "att-c3-s1", 10, "demo-claudette", 164,
+  "Attached the updated Markdown checklist and migration notes.", ATT_C3_ROOT,
+  [
+    fileAttachment("att-file-1", "release-checklist.md", "18 KB", "text/markdown"),
+    fileAttachment("att-file-2", "api-migration-notes.md", "12 KB", "text/markdown"),
+  ],
+)
+const ATT_C3_S2 = storyMsg(
+  "att-c3-s2", 11, "demo-maya", 180,
+  "Uploaded the exported Q4 design spec PDF and perf baseline.", ATT_C3_S1,
+  [
+    fileAttachment("att-file-3", "q4-design-spec.pdf", "2.4 MB", "application/pdf"),
+    fileAttachment("att-file-4", "perf-baseline.csv", "64 KB", "text/csv"),
+  ],
+)
+const ATT_C3_END = storyMsg("att-c3-end", 12, "demo-claudette", 196, "All 4 docs ready for review above.", ATT_C3_S2)
+
+const ATT_C4_ROOT = storyMsg("att-c4-root", 13, "demo-tracy", 224, "Bundle the QA captures and audit report.")
+const ATT_C4_S1 = storyMsg(
+  "att-c4-s1", 14, "demo-alli", 240,
+  "Attached machine, automation, and chat dark captures.", ATT_C4_ROOT,
+  [
+    imgAttachment("att-mix-1", "machine-view.webp", "/landing/posters/machine.webp", 1120, 660),
+    imgAttachment("att-mix-2", "automation-dark.webp", "/landing/posters/automation-dark.webp", 1120, 660),
+    imgAttachment("att-mix-3", "chat-apps-dark.webp", "/landing/posters/chat-apps-dark.webp", 1120, 660),
+  ],
+)
+const ATT_C4_S2 = storyMsg(
+  "att-c4-s2", 15, "demo-claudette", 256,
+  "Added the QA regression summary report.", ATT_C4_S1,
+  [fileAttachment("att-mix-4", "qa-regression-report.md", "42 KB", "text/markdown")],
+)
+const ATT_C4_END = storyMsg("att-c4-end", 16, "demo-alli", 272, "Captures and audit report attached above.", ATT_C4_S2)
+
+const FOLDED_ATTACHMENTS_ALL: Msg[] = [
+  ATT_C1_ROOT, ATT_C1_S1, ATT_C1_S2, ATT_C1_END,
+  ATT_C2_ROOT, ATT_C2_S1, ATT_C2_S2, ATT_C2_END,
+  ATT_C3_ROOT, ATT_C3_S1, ATT_C3_S2, ATT_C3_END,
+  ATT_C4_ROOT, ATT_C4_S1, ATT_C4_S2, ATT_C4_END,
+]
 
 // Plain non-replyTo messages from humans & bots — must NEVER fold.
 const P1 = storyMsg("plain-1", 1, "demo-tracy", 0, "Design QA starts at 3pm today.")
@@ -67,12 +159,29 @@ const S5 = storyMsg("split-s5", 7, "demo-tracy", 86, "Double-checked Dark mode i
 const S6 = storyMsg("split-s6", 8, "demo-alli", 100, "Inbox cards are wired with 32px avatar alignment and clean Light & Dark rails.", S5)
 const MID_THREAD_VIEWER_SPLIT: Msg[] = [S0, S1, S2, S3, SV, S4, S5, S6]
 
+type ChannelPaneProps = {
+  paneId: string
+  channelId: string
+  messages: Msg[]
+  label?: string
+  isMobile?: boolean
+  defaultExpandIndex?: number
+  compactHero?: boolean
+  className?: string
+}
+
 function ChannelPane({
-  paneId, channelId, messages, label, isMobile = false, defaultExpandIndex, className,
-}: {
-  paneId: string; channelId: string; messages: Msg[]; label?: string; isMobile?: boolean; defaultExpandIndex?: number; className?: string
-}) {
+  paneId,
+  channelId,
+  messages,
+  label,
+  isMobile = false,
+  defaultExpandIndex,
+  compactHero = false,
+  className,
+}: ChannelPaneProps) {
   const paneRef = useRef<HTMLDivElement | null>(null)
+  const [previewImage, setPreviewImage] = useState<ImagePreview | null>(null)
   useEffect(() => {
     if (defaultExpandIndex === undefined) return
     let cancelled = false
@@ -105,8 +214,11 @@ function ChannelPane({
                 channel="design-review"
                 messages={messages}
                 viewerUserId={VIEWER_ID}
+                hero={compactHero ? <div className="h-1" /> : undefined}
                 historyStartKnown
                 onOpenThread={fn()}
+                onPreviewImage={setPreviewImage}
+                onPreviewAttachment={fn()}
                 onReply={fn()}
                 onCopy={fn()}
               />
@@ -117,6 +229,7 @@ function ChannelPane({
           </ConversationFooterSlotProvider>
         </div>
       </AppSurface>
+      <ImageLightbox image={previewImage} onClose={() => setPreviewImage(null)} />
     </div>
   )
 }
@@ -282,4 +395,58 @@ export const MidThreadHumanSplit: Story = {
       />
     </div>
   ),
+}
+
+function FoldAttachmentsScene({
+  isMobile = false,
+  paneKey,
+}: {
+  isMobile?: boolean
+  paneKey: string
+}) {
+  return (
+    <div
+      className={
+        isMobile
+          ? "flex h-screen w-full overflow-hidden bg-background"
+          : "flex h-screen w-full gap-2.5 overflow-hidden bg-(--app-frame) p-2.5"
+      }
+    >
+      <ChannelPane
+        paneId={`fold-attachments-${paneKey}`}
+        channelId={`story-fold-attachments-${paneKey}${isMobile ? "-mobile" : ""}`}
+        messages={FOLDED_ATTACHMENTS_ALL}
+        label={isMobile ? undefined : "Collapsed chains surface native image stacks & file cards"}
+        compactHero
+        isMobile={isMobile}
+      />
+      {!isMobile ? (
+        <ChannelPane
+          paneId={`fold-attachments-${paneKey}-expanded`}
+          channelId={`story-fold-attachments-${paneKey}-expanded`}
+          messages={FOLDED_ATTACHMENTS_ALL}
+          defaultExpandIndex={1}
+          label="Expanded chain returns attachments to original messages"
+          compactHero
+          className="hidden min-h-0 min-w-0 flex-1 flex-col gap-1.5 sm:flex"
+        />
+      ) : null}
+    </div>
+  )
+}
+
+export const FoldedAttachmentsLight: Story = {
+  args: STORY_ARGS,
+  render: () => <FoldAttachmentsScene paneKey="light" />,
+}
+
+export const FoldedAttachmentsDark: Story = {
+  args: STORY_ARGS,
+  globals: { theme: "dark" },
+  render: () => <FoldAttachmentsScene paneKey="dark" />,
+}
+
+export const FoldedAttachmentsMobile: Story = {
+  args: STORY_ARGS,
+  render: () => <FoldAttachmentsScene paneKey="mobile" isMobile />,
 }

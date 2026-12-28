@@ -235,6 +235,7 @@ export function MessageImageStack({
   items,
   selectMode,
   interactionMode = "auto",
+  className,
   onPreviewImage,
   onImageLoad,
 }: {
@@ -242,6 +243,7 @@ export function MessageImageStack({
   items: readonly VisibleImageEntry[]
   selectMode?: boolean
   interactionMode?: "auto" | "touch"
+  className?: string
   onPreviewImage?: (image: ImagePreview) => void
   onImageLoad?: () => void
 }) {
@@ -599,7 +601,7 @@ export function MessageImageStack({
         containerRef.current = node
         if (!node) detachDragBlurGuard()
       }}
-      className="w-full pt-1.5 [--image-stack-height:140px] sm:[--image-stack-height:160px]"
+      className={cn("w-full pt-1.5 [--image-stack-height:140px] sm:[--image-stack-height:160px]", className)}
       style={{ paddingBottom: bottomOverhang.css }}
     >
       <div

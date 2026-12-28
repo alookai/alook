@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { FlatItem } from "@/lib/community/messages/message-list-items"
+import type { FlatItem, MessageChainFoldAttachment } from "@/lib/community/messages/message-list-items"
+import {
+  isFlatItemLayoutEquivalent,
+  summarizeFoldedAttachments,
+} from "@/lib/community/messages/message-list-height-key"
 import {
   clearMessageListHeightCache,
   estimateFlatItemSize,
@@ -760,5 +764,96 @@ describe("message-list-height-cache", () => {
     expect(estimateFlatItemSize(foldWithReply, 0, 1)).toBe(54 + 12)
     expect(estimateFlatItemSize(foldWithoutReply, 390, 1)).toBe(28 + 12)
     expect(estimateFlatItemSize(foldWithoutReply, 640, 1)).toBe(28 + 12)
+  })
+
+  it("summarizes, fingerprints, compares, and estimates folded attachment shelves deterministically", () => {
+    const soloImg: MessageChainFoldAttachment = {
+      messageId: "m1",
+      index: 0,
+      attachment: { kind: "image", id: "i1", name: "wide.webp", url: "/wide.webp", width: 1120, height: 660 },
+    }
+    const unknownDimsImg: MessageChainFoldAttachment = {
+      messageId: "m1",
+      index: 0,
+      attachment: { kind: "image", id: "i0", name: "nodim.webp", url: "/nodim.webp" },
+    }
+    const secondImg: MessageChainFoldAttachment = {
+      messageId: "m2",
+      index: 0,
+      attachment: { kind: "image", id: "i2", name: "mob.webp", url: "/mob.webp", width: 390, height: 788 },
+    }
+    const makeFile = (n: number): MessageChainFoldAttachment => ({
+      messageId: `m${n}`,
+      index: n,
+      attachment: { kind: "file", id: `f${n}`, name: `doc-${n}.md`, url: `/doc-${n}.md`, size: "10 KB" },
+    })
+
+    expect(summarizeFoldedAttachments(undefined)).toEqual({
+      imageCount: 0,
+      firstImageWidth: undefined,
+      firstImageHeight: undefined,
+      fileCount: 0,
+    })
+    expect(summarizeFoldedAttachments([soloImg, secondImg, makeFile(1)])).toEqual({
+      imageCount: 2,
+      firstImageWidth: 1120,
+      firstImageHeight: 660,
+      fileCount: 1,
+    })
+
+    const baseFold: Extract<FlatItem, { kind: "message_chain_fold" }> = {
+      kind: "message_chain_fold",
+      key: "message-chain-fold:m1",
+      groupId: "m1",
+      count: 2,
+      expanded: false,
+      memberIds: ["m1", "m2"],
+      hiddenMessageIds: ["m1", "m2"],
+      participants: [{ id: "bot-1", name: "Bot" }],
+      replyTo: { id: "root", authorName: "Gus", text: "Hello" },
+      paddingTop: 8,
+      paddingBottom: 8,
+    }
+    const foldSolo = { ...baseFold, foldedAttachments: [soloImg] }
+    const foldUnknownSolo = { ...baseFold, foldedAttachments: [unknownDimsImg] }
+    const foldStack = { ...baseFold, foldedAttachments: [soloImg, secondImg] }
+    const foldTwoFiles = { ...baseFold, foldedAttachments: [makeFile(1), makeFile(2)] }
+    const foldFourFiles = {
+      ...baseFold,
+      foldedAttachments: [makeFile(1), makeFile(2), makeFile(3), makeFile(4)],
+    }
+    const foldMixed = { ...baseFold, foldedAttachments: [soloImg, secondImg, makeFile(1)] }
+    const foldExpanded = { ...foldMixed, expanded: true, paddingBottom: 4 }
+
+    expect(resolveItemHeightFingerprint(foldSolo)).toBe("mcf:0:2:1:1:a=1:1120x660:0")
+    expect(resolveItemHeightFingerprint(foldUnknownSolo)).toBe("mcf:0:2:1:1:a=1:0x0:0")
+    expect(resolveItemHeightFingerprint(foldStack)).toBe("mcf:0:2:1:1:a=2:0")
+    expect(resolveItemHeightFingerprint(foldTwoFiles)).toBe("mcf:0:2:1:1:a=0:2")
+    expect(resolveItemHeightFingerprint(foldFourFiles)).toBe("mcf:0:2:1:1:a=0:3+")
+    expect(resolveItemHeightFingerprint(foldMixed)).toBe("mcf:0:2:1:1:a=2:1")
+    expect(resolveItemHeightFingerprint(foldExpanded)).toBe("mcf:1:2:1:1")
+
+    const foldOneFile = { ...baseFold, foldedAttachments: [makeFile(1)] }
+    const foldImgAndFile = { ...baseFold, foldedAttachments: [soloImg, makeFile(1)] }
+
+    expect(isFlatItemLayoutEquivalent(foldSolo, { ...foldSolo })).toBe(true)
+    expect(isFlatItemLayoutEquivalent(foldSolo, foldStack)).toBe(false)
+    // Same-length shape transitions must invalidate layout equivalence.
+    expect(isFlatItemLayoutEquivalent(foldOneFile, foldSolo)).toBe(false)
+    expect(isFlatItemLayoutEquivalent(foldUnknownSolo, foldSolo)).toBe(false)
+    expect(isFlatItemLayoutEquivalent(foldImgAndFile, foldStack)).toBe(false)
+    expect(isFlatItemLayoutEquivalent(foldImgAndFile, foldTwoFiles)).toBe(false)
+
+    // Desktop (640px) vs mobile (390px) deterministic heights.
+    expect(estimateFlatItemSize(foldSolo, 640, 1)).toBe(54 + 6 + 140 + 16)
+    expect(estimateFlatItemSize(foldSolo, 390, 1)).toBe(56 + 8 + 120 + 16)
+    expect(estimateFlatItemSize({ ...foldSolo, replyTo: undefined }, 390, 1)).toBe(28 + 6 + 120 + 16)
+    expect(estimateFlatItemSize(foldUnknownSolo, 640, 1)).toBe(54 + 6 + 140 + 16)
+    expect(estimateFlatItemSize(foldStack, 640, 1)).toBe(54 + 6 + 162 + 16)
+    expect(estimateFlatItemSize(foldStack, 390, 1)).toBe(56 + 8 + 144 + 16)
+    expect(estimateFlatItemSize(foldTwoFiles, 640, 1)).toBe(54 + 6 + 56 * 2 + 6 + 16)
+    expect(estimateFlatItemSize(foldFourFiles, 640, 1)).toBe(54 + 6 + 56 * 3 + 12 + 28 + 16)
+    expect(estimateFlatItemSize(foldMixed, 640, 1)).toBe(54 + 6 + 162 + 6 + 56 + 16)
+    expect(estimateFlatItemSize(foldExpanded, 640, 1)).toBe(54 + 12)
   })
 })

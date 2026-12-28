@@ -1,8 +1,10 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, renderHook, screen } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
-import type { Msg } from "@/lib/community/models/message"
+import type { FileAttachment, Msg } from "@/lib/community/models/message"
+import type { MessageChainFoldAttachment } from "@/lib/community/messages/message-list-items"
 import { MessageChainFoldRow } from "./message-chain-fold-row"
 import { renderMessageListRow } from "./list/message-list-row"
 import { useMessageListController, type MessageListController } from "./list/message-list-controller"
@@ -71,6 +73,7 @@ describe("MessageChainFoldRow", () => {
 
     const quote = container.querySelector('[data-slot="message-chain-reply-quote"]') as HTMLButtonElement
     expect(quote.tagName).toBe("BUTTON")
+    expect(quote.className).toContain("focus-visible:ring-inset")
     fireEvent.click(quote)
     expect(onJumpTo).toHaveBeenCalledWith("a1")
 
@@ -387,6 +390,417 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     view.rerender(<MessageChainFoldRow {...makeProps({ memberIds: ["m1", "m2", "m9"], expanded: true })} />)
     fireEvent.click(view.container.querySelector(`[data-testid="${tid.messageChainFold}"]`)!)
     expect(onToggleGroup).toHaveBeenCalledWith("g-1", ["m1", "m2", "m9"])
+    view.unmount()
+  })
+
+  it("surfaces folded images via MessageImageAttachment and MessageImageStack and hides shelf on expand", () => {
+    const onToggleGroup = vi.fn()
+    const onPreviewImage = vi.fn()
+    const img1: MessageChainFoldAttachment = {
+      messageId: "m1",
+      index: 0,
+      attachment: {
+        kind: "image",
+        id: "img-1",
+        name: "solo.webp",
+        url: "/solo.webp",
+        thumbnailUrl: "/solo-thumb.webp",
+        width: 1120,
+        height: 660,
+      },
+    }
+    const img2: MessageChainFoldAttachment = {
+      messageId: "m2",
+      index: 0,
+      attachment: {
+        kind: "image",
+        id: "img-2",
+        name: "second.webp",
+        url: "/second.webp",
+        width: 390,
+        height: 788,
+      },
+    }
+
+    // 1 solo image renders MessageImageAttachment and opens lightbox without expanding fold.
+    const view = renderCommunity(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[img1]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-stack-state]')).toBeNull()
+    const soloBtn = view.container.querySelector<HTMLButtonElement>('button[aria-label="Open solo.webp"]')!
+    fireEvent.click(soloBtn)
+    expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({
+      key: "m1:0",
+      attachmentId: "img-1",
+      originalUrl: "/solo.webp",
+      thumbnailUrl: "/solo-thumb.webp",
+      name: "solo.webp",
+    }))
+    expect(onToggleGroup).not.toHaveBeenCalled()
+
+    // >= 2 images renders native MessageImageStack spanning all folded images chronologically.
+    onPreviewImage.mockClear()
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[img1, img2]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    const stack = view.container.querySelector('[data-stack-state]')
+    expect(stack).not.toBeNull()
+    const stackCardBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-stack-card-slot="0"] button[aria-label="Open solo.webp"]',
+    )!
+    fireEvent.click(stackCardBtn)
+    expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({
+      key: "fold:m1:0",
+      originalUrl: "/solo.webp",
+      images: [
+        expect.objectContaining({ key: "fold:m1:0", originalUrl: "/solo.webp" }),
+        expect.objectContaining({ key: "fold:m1:1", originalUrl: "/second.webp" }),
+      ],
+    }))
+    expect(onToggleGroup).not.toHaveBeenCalled()
+
+    // Expanding hides the collapsed shelf completely so attachments return to original messages with 0 duplicates.
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={true}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[img1, img2]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).toBeNull()
+
+    // Re-collapsing restores the shelf.
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[img1, img2]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    expect(view.container.querySelector('[data-stack-state]')).not.toBeNull()
+    view.unmount()
+  })
+
+  it("surfaces folded file AttachmentCards, caps at 3 with +N more files, and memoizes foldedAttachments", () => {
+    const onToggleGroup = vi.fn()
+    const onPreviewAttachment = vi.fn()
+    const makeFileEntry = (n: number): MessageChainFoldAttachment => ({
+      messageId: `m${n}`,
+      index: 0,
+      attachment: {
+        kind: "file",
+        id: `f-${n}`,
+        name: `report-${n}.md`,
+        url: `/files/report-${n}.md`,
+        size: `${n * 10} KB`,
+        contentType: "text/markdown",
+      } satisfies FileAttachment,
+    })
+
+    const fourFiles = [makeFileEntry(1), makeFileEntry(2), makeFileEntry(3), makeFileEntry(4)]
+    const view = renderCommunity(
+      <MessageChainFoldRow
+        count={4}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={fourFiles}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    const fileButtons = view.container.querySelectorAll('[data-slot="message-chain-fold-files"] > button')
+    // 3 AttachmentCards + 1 "+1 more file" button.
+    expect(fileButtons).toHaveLength(4)
+    expect(view.container.querySelector('[data-testid="community-attachment-card-report-1.md"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-testid="community-attachment-card-report-4.md"]')).toBeNull()
+
+    // Clicking AttachmentCard previews directly without expanding the fold.
+    fireEvent.click(screen.getByTestId(tid.attachmentCard("report-1.md")))
+    expect(onPreviewAttachment).toHaveBeenCalledWith(fourFiles[0]!.attachment)
+    expect(onToggleGroup).not.toHaveBeenCalled()
+
+    // Clicking "+1 more file" expands the fold and keeps its focus ring inset + 44px mobile hit target.
+    const moreBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="message-chain-fold-more-files"]')!
+    expect(moreBtn.textContent).toBe("+1 more file")
+    expect(moreBtn.className).toContain("focus-visible:ring-inset")
+    expect(moreBtn.className).toContain("before:-top-1")
+    expect(moreBtn.className).toContain("before:-bottom-3")
+    const foldToggle = screen.getByTestId(tid.messageChainFold)
+    expect(foldToggle.className).toContain("before:-top-2.5")
+    expect(foldToggle.className).toContain("before:-bottom-1.5")
+    fireEvent.click(moreBtn)
+    expect(onToggleGroup).toHaveBeenCalledWith("m1", ["m1", "m2", "m3", "m4"])
+
+    // Plural "+2 more files" and memo comparator rerender check.
+    const fiveFiles = [...fourFiles, makeFileEntry(5)]
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={fiveFiles}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="message-chain-fold-more-files"]')?.textContent)
+      .toBe("+2 more files")
+
+    // Fresh identical foldedAttachments array bails out via memo (both same-ref and equal-value).
+    const firstCardBefore = screen.getByTestId(tid.attachmentCard("report-1.md"))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={fiveFiles.map((e) => ({ ...e }))}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).toBe(firstCardBefore)
+
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={fiveFiles.map((e) => ({ ...e, attachment: { ...e.attachment } }))}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).toBe(firstCardBefore)
+
+    // Hydrating metadata (size, id, contentType, sizeBytes) with identical url/name must rerender.
+    const hydratedSize = fiveFiles.map((e, i) => (
+      i === 0 ? { ...e, attachment: { ...e.attachment, size: "99 KB" } } : e
+    ))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={hydratedSize}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md")).textContent).toContain("99 KB")
+
+    const hydratedMeta = hydratedSize.map((e, i) => (
+      i === 0
+        ? { ...e, attachment: { ...e.attachment, id: "f-1-hydrated", contentType: "text/plain", sizeBytes: 1024 } }
+        : e
+    ))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={hydratedMeta}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).not.toBe(firstCardBefore)
+
+    const renamed = hydratedMeta.map((e, i) => (
+      i === 0 ? { ...e, attachment: { ...e.attachment, name: "renamed.md" } } : e
+    ))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={renamed}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("renamed.md"))).toBeTruthy()
+    view.unmount()
+  })
+
+  it("re-renders solo image on width/height hydration, respects selectMode, and works without onPreviewImage", () => {
+    const onToggleGroup = vi.fn()
+    const baseImg: MessageChainFoldAttachment = {
+      messageId: "m1",
+      index: 0,
+      attachment: { kind: "image", id: "i-1", name: "shot.webp", url: "/shot.webp" },
+    }
+    const view = renderCommunity(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[baseImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+      />,
+    )
+    // Without onPreviewImage, no interactive open button is attached.
+    expect(view.container.querySelector('button[aria-label="Open shot.webp"]')).toBeNull()
+    const imgEl = view.container.querySelector<HTMLImageElement>('img[alt="shot.webp"]')!
+    expect(imgEl.getAttribute("width")).toBeNull()
+
+    // Hydrating width & height forces memo rerender with updated dimensions.
+    const hydratedImg: MessageChainFoldAttachment = {
+      ...baseImg,
+      attachment: { ...baseImg.attachment, width: 1200, height: 675 },
+    }
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[hydratedImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+      />,
+    )
+    expect(view.container.querySelector<HTMLImageElement>('img[alt="shot.webp"]')?.getAttribute("width")).toBe("1200")
+
+    // Enabling selectMode suppresses solo image preview trigger and disables swipe-ignore on stacks.
+    const onPreviewImage = vi.fn()
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        selectMode={true}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[hydratedImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    expect(view.container.querySelector('button[aria-label="Open shot.webp"]')).toBeNull()
+
+    const secondImg: MessageChainFoldAttachment = {
+      messageId: "m2",
+      index: 0,
+      attachment: { kind: "image", id: "i-2", name: "shot-2.webp", url: "/shot-2.webp", width: 800, height: 600 },
+    }
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        selectMode={true}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[hydratedImg, secondImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    const stack = view.container.querySelector('[data-stack-state]')!
+    expect(stack.hasAttribute("data-base-ui-swipe-ignore")).toBe(false)
+    view.unmount()
+  })
+
+  it("forwards foldedAttachments and preview callbacks through renderMessageListRow", () => {
+    const onPreviewFoldedImage = vi.fn()
+    const onPreviewAttachment = vi.fn()
+    const controller = {
+      toggleMessageChainGroup: vi.fn(),
+      jumpTo: vi.fn(),
+    } as unknown as MessageListController
+    const props = {
+      channel: "design-review",
+      messages: [],
+      variant: "channel",
+      initialScrollReady: true,
+      hoverCapable: true,
+      onOpenThread: vi.fn(),
+      onPreviewFoldedImage,
+      onPreviewAttachment,
+    } as unknown as ResolvedMessageListProps
+
+    const fileAtt: FileAttachment = {
+      kind: "file",
+      id: "f-row",
+      name: "summary.md",
+      url: "/summary.md",
+      size: "6 KB",
+      contentType: "text/markdown",
+    }
+    const view = renderCommunity(renderMessageListRow(
+      {
+        kind: "message_chain_fold",
+        key: "message-chain-fold:r1",
+        groupId: "r1",
+        count: 2,
+        expanded: false,
+        memberIds: ["r1", "r2"],
+        hiddenMessageIds: ["r1", "r2"],
+        participants: [{ id: "u-a", name: "Alex" }],
+        foldedAttachments: [
+          {
+            messageId: "r1",
+            index: 0,
+            attachment: { kind: "image", name: "row.webp", url: "/row.webp", width: 800, height: 600 },
+          },
+          { messageId: "r2", index: 0, attachment: fileAtt },
+        ],
+        paddingTop: 8,
+        paddingBottom: 8,
+      },
+      props,
+      controller,
+    ))
+
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-label="Open row.webp"]')!)
+    expect(onPreviewFoldedImage).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByTestId(tid.attachmentCard("summary.md")))
+    expect(onPreviewAttachment).toHaveBeenCalledWith(fileAtt)
     view.unmount()
   })
 })

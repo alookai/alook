@@ -5474,6 +5474,7 @@
       "candidates": [
         "ChainParticipantAvatar",
         "ChainRootReplyHeader",
+        "FoldedAttachmentsShelf",
         "MessageChainFoldRow"
       ],
       "kind": "direct",
@@ -14146,6 +14147,24 @@
       "id": "web-business-message-chain-fold--mid-thread-human-split",
       "title": "Web/Business/Message chain fold",
       "name": "Mid Thread Human Split",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--folded-attachments-light",
+      "title": "Web/Business/Message chain fold",
+      "name": "Folded Attachments Light",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--folded-attachments-dark",
+      "title": "Web/Business/Message chain fold",
+      "name": "Folded Attachments Dark",
+      "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
+    },
+    {
+      "id": "web-business-message-chain-fold--folded-attachments-mobile",
+      "title": "Web/Business/Message chain fold",
+      "name": "Folded Attachments Mobile",
       "source": "src/storybook/stories/business/message-chain-fold.stories.tsx"
     },
     {

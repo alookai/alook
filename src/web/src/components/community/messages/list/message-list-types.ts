@@ -108,4 +108,5 @@ export type ResolvedMessageListProps = MessageListProps & {
   initialScrollReady: boolean
   hoverCapable: boolean
   replierUserIdsByMessageId?: ReadonlyMap<string, readonly string[]>
+  onPreviewFoldedImage?: (image: ImagePreview) => void
 }

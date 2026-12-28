@@ -611,4 +611,123 @@ describe("viewer-centric message chain folding", () => {
     expect(estimateFlatItemSize(withReply, 640, 1)).toBe(66)
     expect(estimateFlatItemSize(withoutReply, 640, 1)).toBe(40)
   })
+
+  it("collects folded images and non-image files chronologically while skipping stickers and embedded previews", () => {
+    const rootReply = { id: "fa-0", authorId: VIEWER_ID, authorName: "Viewer", text: "Share QA artifacts" }
+    const chain: Msg[] = [
+      msg({
+        id: "fa-0",
+        seq: 1,
+        authorId: VIEWER_ID,
+        authorName: "Viewer",
+        content: "Share QA artifacts",
+        createdAt: atSec(0),
+      }),
+      msg({
+        id: "fa-1",
+        seq: 2,
+        authorId: "member-a",
+        replyTo: rootReply,
+        content: "Here is the preview [alook-html-preview](html-1) and [alook-ui](ui-1)",
+        attachments: [
+          { kind: "image", id: "img-1", name: "first.png", url: "/first.png", width: 1200, height: 800 },
+          { kind: "image", id: "stk-1", name: "wave.webp", url: "/wave.webp", displayMode: "sticker" },
+          {
+            kind: "file", id: "html-1", name: "preview.html",
+            url: "/preview.html", size: "4 KB", contentType: "text/html",
+          },
+          {
+            kind: "file", id: "ui-1", name: "card.jsx",
+            url: "/card.jsx", size: "2 KB", contentType: "text/javascript",
+          },
+          {
+            kind: "file", id: "doc-1", name: "checklist.md",
+            url: "/checklist.md", size: "12 KB", contentType: "text/markdown",
+          },
+        ],
+        createdAt: atSec(10),
+      }),
+      msg({
+        id: "fa-2",
+        seq: 3,
+        authorId: "member-b",
+        replyTo: { id: "fa-1", authorId: "member-a", authorName: "Alex", text: "step 1" },
+        content: "Adding second capture and PDF.",
+        attachments: [
+          { kind: "image", id: "img-2", name: "second.png", url: "/second.png", width: 800, height: 600 },
+          {
+            kind: "file", id: "doc-2", name: "spec.pdf",
+            url: "/spec.pdf", size: "1.4 MB", contentType: "application/pdf",
+          },
+        ],
+        createdAt: atSec(20),
+      }),
+      msg({
+        id: "fa-3",
+        seq: 4,
+        authorId: "member-a",
+        replyTo: { id: "fa-2", authorId: "member-b", authorName: "Sam", text: "step 2" },
+        content: "All artifacts attached.",
+        createdAt: atSec(30),
+      }),
+    ]
+
+    const collapsed = foldItems(chain)
+    const fold = collapsed.find((i) => i.kind === "message_chain_fold")
+    expect(fold).toMatchObject({
+      kind: "message_chain_fold",
+      expanded: false,
+      paddingBottom: 8,
+    })
+    if (fold?.kind !== "message_chain_fold") throw new Error("expected fold item")
+    expect(fold.foldedAttachments?.map((entry) => ({
+      messageId: entry.messageId,
+      index: entry.index,
+      name: entry.attachment.name,
+      kind: entry.attachment.kind,
+    }))).toEqual([
+      { messageId: "fa-1", index: 0, name: "first.png", kind: "image" },
+      { messageId: "fa-1", index: 4, name: "checklist.md", kind: "file" },
+      { messageId: "fa-2", index: 0, name: "second.png", kind: "image" },
+      { messageId: "fa-2", index: 1, name: "spec.pdf", kind: "file" },
+    ])
+
+    // Expanding reverts paddingBottom to 4px and restores original messages with their attachments intact.
+    const expanded = foldItems(chain, { expandedGroups: new Set(["fa-1"]) })
+    const expandedFold = expanded.find((i) => i.kind === "message_chain_fold")
+    expect(expandedFold).toMatchObject({ expanded: true, paddingBottom: 4 })
+    const restoredIds = expanded.filter((i) => i.kind === "message").map((i) => i.m.id)
+    expect(restoredIds).toEqual(["fa-0", "fa-1", "fa-2", "fa-3"])
+
+    // Folded chain with only stickers or no attachments omits foldedAttachments and keeps paddingBottom=4.
+    const stickerOnlyChain: Msg[] = [
+      chain[0]!,
+      msg({
+        id: "st-1",
+        seq: 2,
+        authorId: "member-a",
+        replyTo: rootReply,
+        attachments: [{ kind: "image", id: "stk-only", name: "hi.webp", url: "/hi.webp", displayMode: "sticker" }],
+        createdAt: atSec(10),
+      }),
+      msg({
+        id: "st-2",
+        seq: 3,
+        authorId: "member-b",
+        replyTo: { id: "st-1", authorId: "member-a", authorName: "Alex", text: "st-1" },
+        createdAt: atSec(20),
+      }),
+      msg({
+        id: "st-3",
+        seq: 4,
+        authorId: "member-a",
+        replyTo: { id: "st-2", authorId: "member-b", authorName: "Sam", text: "st-2" },
+        createdAt: atSec(30),
+      }),
+    ]
+    const stickerFold = foldItems(stickerOnlyChain).find((i) => i.kind === "message_chain_fold")
+    expect(stickerFold).toMatchObject({ paddingBottom: 4 })
+    if (stickerFold?.kind !== "message_chain_fold") throw new Error("expected sticker fold item")
+    expect(stickerFold.foldedAttachments).toBeUndefined()
+  })
 })

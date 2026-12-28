@@ -249,6 +249,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     tasksByMessageId,
     onOpenTask,
     onPreviewImage: props.onPreviewImage ? previewImage : undefined,
+    onPreviewFoldedImage: props.onPreviewImage,
     messages: visibleMessages,
     variant,
     initialScrollReady,

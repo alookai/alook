@@ -6,8 +6,47 @@ import {
   MAX_GENUI_BYTES,
   MAX_HTML_PREVIEW_BYTES,
 } from "@alook/shared/html-preview-rules"
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem, type LeadingItemState } from "./message-list-items"
+import {
+  MESSAGE_ROW_VERTICAL_PADDING_PX,
+  type FlatItem,
+  type LeadingItemState,
+  type MessageChainFoldAttachment,
+} from "./message-list-items"
 import type { RenderMsg } from "../models/message"
+
+export const MAX_FOLDED_FILE_CARDS = 3
+
+export type FoldedAttachmentSummary = {
+  imageCount: number
+  firstImageWidth: number | undefined
+  firstImageHeight: number | undefined
+  fileCount: number
+}
+
+export function summarizeFoldedAttachments(
+  foldedAttachments: readonly MessageChainFoldAttachment[] | undefined,
+): FoldedAttachmentSummary {
+  if (!foldedAttachments?.length) {
+    return { imageCount: 0, firstImageWidth: undefined, firstImageHeight: undefined, fileCount: 0 }
+  }
+  let imageCount = 0
+  let firstImageWidth: number | undefined
+  let firstImageHeight: number | undefined
+  let fileCount = 0
+  for (let i = 0; i < foldedAttachments.length; i += 1) {
+    const att = foldedAttachments[i]!.attachment
+    if (att.kind === "image") {
+      imageCount += 1
+      if (imageCount === 1) {
+        firstImageWidth = att.width
+        firstImageHeight = att.height
+      }
+    } else {
+      fileCount += 1
+    }
+  }
+  return { imageCount, firstImageWidth, firstImageHeight, fileCount }
+}
 
 const CACHE_KEY_SEPARATOR = "\0"
 
@@ -265,7 +304,16 @@ export function resolveItemHeightFingerprint(item: FlatItem): string | null {
     return `bef:${item.expanded ? 1 : 0}:${item.collapseAll ? 1 : 0}:${item.count}:${item.dateRangeLabel ? 1 : 0}`
   }
   if (item.kind === "message_chain_fold") {
-    return `mcf:${item.expanded ? 1 : 0}:${item.count}:${item.participants.length}:${item.replyTo ? 1 : 0}`
+    if (item.expanded || !item.foldedAttachments?.length) {
+      return `mcf:${item.expanded ? 1 : 0}:${item.count}:${item.participants.length}:${item.replyTo ? 1 : 0}`
+    }
+    const summary = summarizeFoldedAttachments(item.foldedAttachments)
+    const imgSig = summary.imageCount === 1
+      ? `1:${summary.firstImageWidth ?? 0}x${summary.firstImageHeight ?? 0}`
+      : `${summary.imageCount > 1 ? 2 : 0}`
+    const cappedFiles = Math.min(MAX_FOLDED_FILE_CARDS, summary.fileCount)
+    const fileSig = `${cappedFiles}${summary.fileCount > MAX_FOLDED_FILE_CARDS ? "+" : ""}`
+    return `mcf:0:${item.count}:${item.participants.length}:${item.replyTo ? 1 : 0}:a=${imgSig}:${fileSig}`
   }
 
   const { m } = item
@@ -355,6 +403,7 @@ export function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): bool
     case "message_chain_fold":
       return next.kind === "message_chain_fold" && prev.count === next.count && prev.expanded === next.expanded
         && prev.participants.length === next.participants.length
+        && resolveItemHeightFingerprint(prev) === resolveItemHeightFingerprint(next)
         && prev.replyTo?.id === next.replyTo?.id && prev.replyTo?.text === next.replyTo?.text
         && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
   }
