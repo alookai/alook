@@ -1698,6 +1698,23 @@ describe("Turbo CI execution", () => {
         [44, 625, "19:00:00", "v0-rust-macos-pr-desktop-apple-Darwin-arm64-4fcb4bae-bbbb2222"],
         [45, 510, "18:00:00", "v0-rust-ios-pr-aarch64-desktop-ios-Darwin-arm64-4fcb4bae-cccc3333"],
         [46, 515, "19:00:00", "v0-rust-ios-pr-aarch64-desktop-ios-Darwin-arm64-4fcb4bae-dddd4444"],
+        [51, 308, "19:00:00", "playwright-chromium-Linux-X64-1.65.2"],
+        [52, 308, "17:00:00", "playwright-chromium-macOS-ARM64-1.65.1"],
+        [53, 95, "17:00:00", "playwright-webkit-Linux-X64-1.65.1"],
+        [54, 96, "19:00:00", "playwright-webkit-Linux-X64-1.65.2"],
+        [55, 4, "17:00:00", "pw-merge-cli-Linux-X64-1.65.1"],
+        [56, 4, "19:00:00", "pw-merge-cli-Linux-X64-1.65.2"],
+        [57, 10, "19:00:00", `d1-migrated-v1-Linux-X64-${hash64New}`],
+        [58, 1, "19:00:00", `ui-perf-seed-v2-Linux-X64-${hash64New}`],
+        [59, 4, "17:00:00", `ci-ts-Linux-X64-${hash64}`],
+        [60, 4, "19:00:00", `ci-ts-Linux-X64-${hash64New}`],
+        [61, 1, "17:00:00", `db-query-check-v1-Linux-${hash64}`],
+        [62, 1, "19:00:00", `db-query-check-v1-Linux-${hash64New}`],
+        [63, 180, "17:00:00", `node-cache-macOS-arm64-pnpm-${hash64}`],
+        [64, 181, "19:00:00", `node-cache-macOS-arm64-pnpm-${hash64New}`],
+        [65, 382, "19:00:00", "playwright-chromium-webkit-Linux-X64-1.65.2"],
+        [66, 35, "17:00:00", "bun-7/QmryP/e10nHn0ivgSAK3UdqOg="],
+        [67, 38, "19:00:00", "bun-1JxJYWZA6nckysAgA0k0YFuYi44="],
       ] as const).map(([id, size_in_bytes, time, key]) => ({
         id, size_in_bytes, created_at: `2026-12-16T${time}Z`, key,
       })),
@@ -1712,7 +1729,8 @@ describe("Turbo CI execution", () => {
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
     expect(prunedIds).toEqual([
-      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40, 42, 43, 45, 47, 49,
+      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 24, 25, 26, 29, 30, 32, 34, 36, 38, 40, 42, 43,
+      45, 47, 49, 53, 55, 59, 61, 63, 65,
     ])
   })
 
