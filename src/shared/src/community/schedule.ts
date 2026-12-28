@@ -16,7 +16,6 @@ export const SCHEDULE_MAX_OCCURRENCES_PER_EVENT = 200
 export const SCHEDULE_MAX_EVENTS_PER_OWNER = 200
 
 export const ScheduleRecurrenceFreqSchema = z.enum(["hourly", "daily", "weekly", "monthly"])
-export type ScheduleRecurrenceFreq = z.infer<typeof ScheduleRecurrenceFreqSchema>
 
 export const ScheduleRecurrenceSchema = z.strictObject({
   freq: ScheduleRecurrenceFreqSchema,

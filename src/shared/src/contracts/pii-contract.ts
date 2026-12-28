@@ -66,7 +66,6 @@ export const PiiLocalRequestSchema = z.discriminatedUnion("action", [
 export type PiiPlugin = z.infer<typeof PiiPluginSchema>;
 export type PiiSnapshot = z.infer<typeof PiiSnapshotSchema>;
 export type PiiOperation = z.infer<typeof PiiOperationSchema>;
-export type PiiRequest = z.infer<typeof PiiRequestSchema>;
 export type PiiCommand = z.infer<typeof PiiCommandSchema>;
 export type PiiResult = z.infer<typeof PiiResultSchema>;
 export type PiiResultFrame = z.infer<typeof PiiResultFrameSchema>;

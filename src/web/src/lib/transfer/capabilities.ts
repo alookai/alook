@@ -44,31 +44,13 @@ const SERVER_CAPABILITIES: TransferCapabilities = Object.freeze({
 })
 
 const DESKTOP_CAPABILITIES: TransferCapabilities = Object.freeze({
-  copyText: true,
+  ...SERVER_CAPABILITIES,
   copyImage: true,
-  saveImageToPhotos: false,
-  saveVideoToPhotos: false,
-  saveToFiles: true,
-  shareText: false,
-  shareFile: false,
-  shareIn: false,
-  maxFileBytes: FILE_SAVE_MAX_BYTES,
-  maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
-  nativeMobileTransfer: false,
 })
 
 const LEGACY_MOBILE_BASE: TransferCapabilities = Object.freeze({
-  copyText: true,
-  copyImage: true,
+  ...DESKTOP_CAPABILITIES,
   saveImageToPhotos: true,
-  saveVideoToPhotos: false,
-  saveToFiles: true,
-  shareText: false,
-  shareFile: false,
-  shareIn: false,
-  maxFileBytes: FILE_SAVE_MAX_BYTES,
-  maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
-  nativeMobileTransfer: false,
 })
 
 const LEGACY_MOBILE_WITH_WEB_SHARE: TransferCapabilities = Object.freeze({
@@ -125,17 +107,10 @@ function computeWebCapabilities(): TransferCapabilities {
     return cachedWebSnapshot
   }
   cachedWebSnapshot = Object.freeze({
-    copyText: true,
+    ...SERVER_CAPABILITIES,
     copyImage,
-    saveImageToPhotos: false,
-    saveVideoToPhotos: false,
-    saveToFiles: true,
     shareText,
     shareFile,
-    shareIn: false,
-    maxFileBytes: FILE_SAVE_MAX_BYTES,
-    maxCopyImageBytes: DESKTOP_CLIPBOARD_MAX_BYTES,
-    nativeMobileTransfer: false,
   })
   return cachedWebSnapshot
 }

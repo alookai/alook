@@ -31,6 +31,7 @@
 @source "../../../../src/components/layout/horizontal-overflow-rail.tsx";
 @source "../../../../src/components/layout/not-found-content.tsx";
 @source "../../../../src/components/layout/public-layout.tsx";
+@source "../../../../src/components/layout/typewriter-status-page.tsx";
 @source "../../../../src/components/runtime/analytics-consent.tsx";
 @source "../../../../src/components/runtime/business-schema-update-overlay.tsx";
 @source "../../../../src/components/runtime/service-worker-registration.tsx";

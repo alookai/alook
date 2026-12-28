@@ -99,6 +99,33 @@ function splitTopLevel(str, delimiter) {
   return parts
 }
 
+function findMatchingCloseBrace(clean, openBraceIdx, endIdx) {
+  let braceDepth = 1
+  let j = openBraceIdx + 1
+  let quote = null
+  while (j < endIdx && braceDepth > 0) {
+    const ch = clean[j]
+    if (quote) {
+      if (ch === '\\') {
+        j += 2
+        continue
+      }
+      if (ch === quote) quote = null
+      j += 1
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      j += 1
+      continue
+    }
+    if (ch === '{') braceDepth += 1
+    else if (ch === '}') braceDepth -= 1
+    j += 1
+  }
+  return j
+}
+
 export function parseCss(source) {
   const clean = stripCommentsPreservingLines(source)
   const rules = []
@@ -122,22 +149,7 @@ export function parseCss(source) {
       if (ch === '"' || ch === "'") { quote = ch; i += 1; continue }
       if (ch === '{') {
         const selector = clean.slice(stmtStart, i).trim().replace(/\s+/g, ' ')
-        let braceDepth = 1
-        let j = i + 1
-        let q2 = null
-        while (j < endIdx && braceDepth > 0) {
-          const c2 = clean[j]
-          if (q2) {
-            if (c2 === '\\') { j += 2; continue }
-            if (c2 === q2) q2 = null
-            j += 1
-            continue
-          }
-          if (c2 === '"' || c2 === "'") { q2 = c2; j += 1; continue }
-          if (c2 === '{') braceDepth += 1
-          else if (c2 === '}') braceDepth -= 1
-          j += 1
-        }
+        const j = findMatchingCloseBrace(clean, i, endIdx)
         const frameBodyStart = i + 1
         const frameBodyEnd = j - 1
         if (selector) {
@@ -189,22 +201,7 @@ export function parseCss(source) {
         const preludeOffset = stmtStart + preludeLeadingWs
         const line = lineNumberAt(clean, preludeOffset)
 
-        let braceDepth = 1
-        let j = i + 1
-        let q2 = null
-        while (j < endIdx && braceDepth > 0) {
-          const c2 = clean[j]
-          if (q2) {
-            if (c2 === '\\') { j += 2; continue }
-            if (c2 === q2) q2 = null
-            j += 1
-            continue
-          }
-          if (c2 === '"' || c2 === "'") { q2 = c2; j += 1; continue }
-          if (c2 === '{') braceDepth += 1
-          else if (c2 === '}') braceDepth -= 1
-          j += 1
-        }
+        const j = findMatchingCloseBrace(clean, i, endIdx)
         const bodyStart = i + 1
         const bodyEnd = j - 1
 

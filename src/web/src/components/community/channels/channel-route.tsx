@@ -465,6 +465,27 @@ function ChannelTargetPane({
     structuralHint: routeModel.skeletonSubtype,
   })
 
+  const commonSurfaceProps = {
+    channelId,
+    serverId,
+    channelName,
+    channelTitleState,
+    viewer: currentUser,
+    isPrivate,
+    isReadOnly: isReadOnlyChannel,
+    canManagePosters,
+    canShowLeaveChannel,
+    onLeaveChannel,
+    notificationLevel: (channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT,
+    onSetNotificationLevel: setNotificationLevel,
+    composerMembers,
+    composerMentionCandidates,
+    channelRefCandidates,
+    channelRefCandidateSource,
+    memberPanelProps: resolvedMemberPanelProps,
+    manageMembersDialog,
+    onOpenProfile: openProfile,
+  }
   const content = (() => {
     if (routeModel.metadataError) {
       return <ConversationResolutionErrorFrame source="channel_metadata" error={routeModel.metadataErrorDetail} retrying={routeModel.retryingMetadata} onRetry={() => { void routeModel.retryMetadata() }} />
@@ -480,15 +501,11 @@ function ChannelTargetPane({
         >
           {({ wrapHydrated }) => wrapHydrated(
             <QualifiedThreadSurface
-              channelId={channelId}
-              serverId={serverId}
+              {...commonSurfaceProps}
               serverParam={serverParam}
-              channelName={channelName}
-              channelTitleState={channelTitleState}
               onRetryTitle={forumTitleEnabled && channelTitleState === "unavailable"
                 ? () => { void forumPostOpener.refetch({ cancelRefetch: false }) } : undefined}
               retryingTitle={forumPostOpener.isFetching}
-              viewer={currentUser}
               canManagePins={canManageServer(myRole)}
               anchorSeq={anchorSeq}
               silentAnchorRestore={silentAnchorRestore}
@@ -498,25 +515,11 @@ function ChannelTargetPane({
               routeLifecycle={routeCommitted && routeModel.windowReady ? routeModel.routeLifecycle : "pending"}
               canRenameThread={canManageServer(myRole)}
               onNavigateParent={navigateParent}
-              isPrivate={isPrivate}
-              isReadOnly={isReadOnlyChannel}
               canPost={canPostInChannel && routeModel.archivedPostCanSend !== false}
-              canManagePosters={canManagePosters}
-              canShowLeaveChannel={canShowLeaveChannel}
-              onLeaveChannel={onLeaveChannel}
-              notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
               inheritedNotificationLevel={threadInheritedNotif.level}
               defaultNotificationHint={threadInheritedNotif.defaultHint}
-              onSetNotificationLevel={setNotificationLevel}
-              composerMembers={composerMembers}
-              composerMentionCandidates={composerMentionCandidates}
-              channelRefCandidates={channelRefCandidates}
-              channelRefCandidateSource={channelRefCandidateSource}
-              memberPanelProps={resolvedMemberPanelProps}
-              manageMembersDialog={manageMembersDialog}
               uiHandlers={uiHandlers}
               onOpenChild={onOpenChild}
-              onOpenProfile={openProfile}
               resolveUserName={resolveUserName}
               embedded
               deferColdSwitchMount={!preview && breakpoint === "desktop"}
@@ -535,39 +538,21 @@ function ChannelTargetPane({
           {({ suppressSuspenseFallback, settleOnError, wrapHydrated }) => (
             <CommunityChunkErrorBoundary resetKey={`${serverId}:${channelId}:forum`} onError={settleOnError}>
               <LazyForumChannelSurface
+                {...commonSurfaceProps}
                 loadControl={{ scope: channelId, onFailure: settleOnError, onSlow: settleOnError, wrapReady: wrapHydrated,
                   fallback: suppressSuspenseFallback ? null : <ForumSurfaceFallback /> }}
-                serverId={serverId}
-                channelId={channelId}
-                channelName={channelName}
-                channelTitleState={channelTitleState}
                 routeTag={searchParams.get("tag")}
                 onSelectTag={(tag) => {
                   const next = new URLSearchParams(searchParams)
                   next.set("tag", tag === "All" ? "" : tag)
                   navigationRef.current.replace(`${channelHref(serverParam, channelId)}?${next}`)
                 }}
-                viewer={currentUser}
                 viewerRole={myRole}
                 onNavigateParent={navigateServerRoot}
-                isPrivate={isPrivate}
-                isReadOnly={isReadOnlyChannel}
                 canPost={canPostInChannel}
-                canManagePosters={canManagePosters}
-                canShowLeaveChannel={canShowLeaveChannel}
-                onLeaveChannel={onLeaveChannel}
-                notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
                 inheritedNotificationLevel={channelInheritedNotif.level}
                 defaultNotificationHint={channelInheritedNotif.defaultHint}
-                onSetNotificationLevel={setNotificationLevel}
-                composerMembers={composerMembers}
-                composerMentionCandidates={composerMentionCandidates}
-                channelRefCandidates={channelRefCandidates}
-                channelRefCandidateSource={channelRefCandidateSource}
-                memberPanelProps={resolvedMemberPanelProps}
-                manageMembersDialog={manageMembersDialog}
                 onOpenPost={onOpenChild}
-                onOpenProfile={openProfile}
               />
             </CommunityChunkErrorBoundary>
           )}
@@ -583,35 +568,17 @@ function ChannelTargetPane({
       >
         {({ wrapHydrated }) => wrapHydrated(
           <TextChannelSurface
-            channelId={channelId}
-            serverId={serverId}
+            {...commonSurfaceProps}
             serverParam={serverParam}
-            channelName={channelName}
-            channelTitleState={channelTitleState}
-            viewer={currentUser}
             canManagePins={canManageServer(myRole)}
             anchorSeq={anchorSeq}
             silentAnchorRestore={silentAnchorRestore}
             onNavigateParent={navigateServerRoot}
-            isPrivate={isPrivate}
-            isReadOnly={isReadOnlyChannel}
             canPost={canPostInChannel}
-            canManagePosters={canManagePosters}
-            canShowLeaveChannel={canShowLeaveChannel}
-            onLeaveChannel={onLeaveChannel}
-            notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
             inheritedNotificationLevel={channelInheritedNotif.level}
             defaultNotificationHint={channelInheritedNotif.defaultHint}
-            onSetNotificationLevel={setNotificationLevel}
-            composerMembers={composerMembers}
-            composerMentionCandidates={composerMentionCandidates}
-            channelRefCandidates={channelRefCandidates}
-            channelRefCandidateSource={channelRefCandidateSource}
-            memberPanelProps={resolvedMemberPanelProps}
-            manageMembersDialog={manageMembersDialog}
             uiHandlers={uiHandlers}
             onOpenThread={onOpenChild}
-            onOpenProfile={openProfile}
             resolveUserName={resolveUserName}
             breakpoint={breakpoint}
             deferColdSwitchMount={!preview && breakpoint === "desktop"}

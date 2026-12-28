@@ -72,34 +72,46 @@ export function BotTriggerProviderChooser({
     </div>
   )
 
+  const renderProviderRow = (
+    provider: BotWebhookProvider,
+    { iconSize = "size-5", className = "" }: { iconSize?: string; className?: string } = {},
+  ) => {
+    const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+    const rowClassName = [
+      "h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5",
+      "text-left font-normal hover:bg-accent/50",
+      className,
+    ]
+      .filter(Boolean)
+      .join(" ")
+    return (
+      <Button
+        key={provider}
+        type="button"
+        variant="ghost"
+        disabled={disabled}
+        title={disabled ? disabledReason : undefined}
+        data-testid={tid.botWebhookProviderSelect(provider)}
+        onClick={() => onSelect(provider)}
+        className={rowClassName}
+      >
+        <WebhookProviderIcon provider={provider} className={`${iconSize} shrink-0`} />
+        <span className="min-w-0 flex-1 whitespace-normal">
+          <span className="block text-sm font-medium text-foreground">{meta.label}</span>
+          <span className="block text-xs text-muted-foreground">{meta.shortDescription}</span>
+        </span>
+      </Button>
+    )
+  }
+
   if (category === "email") {
     return (
       <section className="space-y-4">
         {header}
         <div className="space-y-2">
-          {EMAIL_PROVIDERS.map((provider) => {
-            const meta = BOT_WEBHOOK_PROVIDER_META[provider]
-            return (
-              <Button
-                key={provider}
-                type="button"
-                variant="ghost"
-                disabled={disabled}
-                title={disabled ? disabledReason : undefined}
-                data-testid={tid.botWebhookProviderSelect(provider)}
-                onClick={() => onSelect(provider)}
-                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal hover:bg-accent/50 disabled:opacity-60"
-              >
-                <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
-                <span className="min-w-0 flex-1 whitespace-normal">
-                  <span className="block text-sm font-medium text-foreground">{meta.label}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {meta.shortDescription}
-                  </span>
-                </span>
-              </Button>
-            )
-          })}
+          {EMAIL_PROVIDERS.map((provider) =>
+            renderProviderRow(provider, { className: "stagger-fade disabled:opacity-60" }),
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -130,33 +142,12 @@ export function BotTriggerProviderChooser({
       <section className="space-y-4">
         {header}
         <div className="space-y-2">
-          {IM_PROVIDERS.map((provider) => {
-            const meta = BOT_WEBHOOK_PROVIDER_META[provider]
-            return (
-              <Button
-                key={provider}
-                type="button"
-                variant="ghost"
-                disabled={disabled}
-                title={disabled ? disabledReason : undefined}
-                data-testid={tid.botWebhookProviderSelect(provider)}
-                onClick={() => onSelect(provider)}
-                className="stagger-fade h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal hover:bg-accent/50"
-              >
-                <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
-                <span className="min-w-0 flex-1 whitespace-normal">
-                  <span className="block text-sm font-medium text-foreground">{meta.label}</span>
-                  <span className="block text-xs text-muted-foreground">{meta.shortDescription}</span>
-                </span>
-              </Button>
-            )
-          })}
+          {IM_PROVIDERS.map((provider) => renderProviderRow(provider, { className: "stagger-fade" }))}
         </div>
       </section>
     )
   }
 
-  const genericMeta = BOT_WEBHOOK_PROVIDER_META.generic
   return (
     <section className="space-y-4">
       {header}
@@ -181,21 +172,7 @@ export function BotTriggerProviderChooser({
         })}
       </div>
 
-      <Button
-        type="button"
-        variant="ghost"
-        disabled={disabled}
-        title={disabled ? disabledReason : undefined}
-        data-testid={tid.botWebhookProviderSelect("generic")}
-        onClick={() => onSelect("generic")}
-        className="mt-2 h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5 text-left font-normal hover:bg-accent/50"
-      >
-        <WebhookProviderIcon provider="generic" className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 whitespace-normal">
-          <span className="block text-sm font-medium text-foreground">{genericMeta.label}</span>
-          <span className="block text-xs text-muted-foreground">{genericMeta.shortDescription}</span>
-        </span>
-      </Button>
+      {renderProviderRow("generic", { iconSize: "size-4", className: "mt-2" })}
     </section>
   )
 }

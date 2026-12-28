@@ -124,9 +124,6 @@ export const ServerSetupDecisionSchema = z.strictObject({
   decision: z.enum(["approve", "decline"]),
 })
 
-export type ServerSetupChannelInput = z.infer<typeof ServerSetupChannelInputSchema>
-export type ServerSetupCategoryInput = z.infer<typeof ServerSetupCategoryInputSchema>
-export type ServerSetupProposal = z.infer<typeof ServerSetupProposalSchema>
 export type ServerSetupSubmit = z.infer<typeof ServerSetupSubmitSchema>
 export type ServerSetupMemberPreview = z.infer<typeof ServerSetupMemberPreviewSchema>
 export type ServerSetupStoredSpec = z.infer<typeof ServerSetupStoredSpecSchema>

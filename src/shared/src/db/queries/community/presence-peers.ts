@@ -81,65 +81,15 @@ function buildFriendUserIdStatements(db: Database, uniqueIds: readonly string[])
   ] as const;
 }
 
-function buildDmPeerUserIdsQuery(db: Database, uniqueIds: readonly string[]) {
-  const self = alias(communityChannelMember, "identity_dm_self");
-  const peer = alias(communityChannelMember, "identity_dm_peer");
-  const blockOut = alias(communityFriendship, "identity_dm_block_out");
-  const blockIn = alias(communityFriendship, "identity_dm_block_in");
-  return db
-    .selectDistinct({
-      userId: sql<string>`${self.userId}`.as("user_id"),
-      peerId: sql<string>`${user.id}`.as("peer_id"),
-    })
-    .from(self)
-    .innerJoin(
-      communityChannel,
-      and(
-        eq(communityChannel.id, self.channelId),
-        eq(communityChannel.type, "dm"),
-      ),
-    )
-    .innerJoin(
-      peer,
-      and(
-        eq(peer.channelId, communityChannel.id),
-        ne(peer.userId, self.userId),
-        eq(peer.relation, "access"),
-      ),
-    )
-    .innerJoin(user, eq(user.id, peer.userId))
-    .leftJoin(
-      blockOut,
-      and(
-        eq(blockOut.requesterId, self.userId),
-        eq(blockOut.addresseeId, peer.userId),
-        eq(blockOut.status, "blocked"),
-      ),
-    )
-    .leftJoin(
-      blockIn,
-      and(
-        eq(blockIn.requesterId, peer.userId),
-        eq(blockIn.addresseeId, self.userId),
-        eq(blockIn.status, "blocked"),
-      ),
-    )
-    .where(and(
-      matchUserIds(db, self.userId, uniqueIds),
-      eq(self.relation, "access"),
-      isNull(user.deletedAt),
-      isNull(blockOut.id),
-      isNull(blockIn.id),
-    ));
-}
-
-function buildGroupDmPeerUserIdsQuery(
+function buildChannelPeerUserIdsQuery(
   db: Database,
   uniqueIds: readonly string[],
-  opts?: { excludeBlocked?: boolean },
+  channelType: "dm" | "group_dm",
+  excludeBlocked: boolean,
 ) {
-  const self = alias(communityChannelMember, "identity_group_dm_self");
-  const peer = alias(communityChannelMember, "identity_group_dm_peer");
+  const prefix = channelType === "dm" ? "identity_dm" : "identity_group_dm";
+  const self = alias(communityChannelMember, `${prefix}_self`);
+  const peer = alias(communityChannelMember, `${prefix}_peer`);
   const base = db
     .selectDistinct({
       userId: sql<string>`${self.userId}`.as("user_id"),
@@ -150,7 +100,7 @@ function buildGroupDmPeerUserIdsQuery(
       communityChannel,
       and(
         eq(communityChannel.id, self.channelId),
-        eq(communityChannel.type, "group_dm"),
+        eq(communityChannel.type, channelType),
       ),
     )
     .innerJoin(
@@ -162,15 +112,15 @@ function buildGroupDmPeerUserIdsQuery(
       ),
     )
     .innerJoin(user, eq(user.id, peer.userId));
-  if (!opts?.excludeBlocked) {
+  if (!excludeBlocked) {
     return base.where(and(
       matchUserIds(db, self.userId, uniqueIds),
       eq(self.relation, "access"),
       isNull(user.deletedAt),
     ));
   }
-  const blockOut = alias(communityFriendship, "identity_group_dm_block_out");
-  const blockIn = alias(communityFriendship, "identity_group_dm_block_in");
+  const blockOut = alias(communityFriendship, `${prefix}_block_out`);
+  const blockIn = alias(communityFriendship, `${prefix}_block_in`);
   return base
     .leftJoin(
       blockOut,
@@ -236,7 +186,7 @@ export async function getFriendUserIds(db: Database, userId: string): Promise<st
 }
 
 export async function listDmPeerUserIds(db: Database, userId: string): Promise<string[]> {
-  const rows = await buildDmPeerUserIdsQuery(db, [userId]);
+  const rows = await buildChannelPeerUserIdsQuery(db, [userId], "dm", true);
   return rows.map((row) => row.peerId);
 }
 
@@ -245,7 +195,7 @@ export async function listGroupDmPeerUserIds(
   userId: string,
   opts?: { excludeBlocked?: boolean },
 ): Promise<string[]> {
-  const rows = await buildGroupDmPeerUserIdsQuery(db, [userId], opts);
+  const rows = await buildChannelPeerUserIdsQuery(db, [userId], "group_dm", Boolean(opts?.excludeBlocked));
   return rows.map((row) => row.peerId);
 }
 
@@ -258,8 +208,8 @@ export async function listDirectPresencePeersForUsers(
   if (uniqueIds.length === 0) return result;
   const [asRequester, asAddressee, selfBotLinks, dmRows, groupDmRows] = await runBatch(db, [
     ...buildFriendUserIdStatements(db, uniqueIds),
-    buildDmPeerUserIdsQuery(db, uniqueIds),
-    buildGroupDmPeerUserIdsQuery(db, uniqueIds),
+    buildChannelPeerUserIdsQuery(db, uniqueIds, "dm", true),
+    buildChannelPeerUserIdsQuery(db, uniqueIds, "group_dm", false),
   ]);
   const friendSets = new Map<string, Set<string>>();
   addPeerRows(friendSets, asRequester);

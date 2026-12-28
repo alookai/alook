@@ -38,7 +38,6 @@ export const DailyUsageMetricSchema = safeToken.nullable();
 export type DailyUsageMetric = z.infer<typeof DailyUsageMetricSchema>;
 
 export const DailyActiveMsSchema = safeActiveMs.nullable();
-export type DailyActiveMs = z.infer<typeof DailyActiveMsSchema>;
 
 const DailyUsageMetricsSchema = z.object({
   input: DailyUsageMetricSchema,

@@ -11064,6 +11064,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/layout/typewriter-status-page.tsx",
+      "application": "Web",
+      "candidates": [
+        "TypewriterStatusPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--error",
+          "region": "Shared typewriter failure shell rendered by ErrorContent"
+        },
+        {
+          "story": "web-pages-public-pages--not-found",
+          "region": "Shared typewriter failure shell rendered by NotFoundContent"
+        }
+      ],
+      "reason": "Shared shell rendered by ErrorContent and NotFoundContent in public error stories."
+    },
+    {
       "source": "src/web/src/components/marketing/directory-shell.tsx",
       "application": "Web",
       "candidates": [
@@ -12277,15 +12296,12 @@
       "application": "Web",
       "candidates": [
         "SwipeBackdrop",
-        "SwipeClose",
         "SwipeContext",
-        "SwipeDescription",
         "SwipePopup",
         "SwipePopupElement",
         "SwipePortal",
         "SwipeRoot",
         "SwipeTitle",
-        "SwipeTrigger",
         "SwipeViewport",
         "SwipeViewportElement"
       ],

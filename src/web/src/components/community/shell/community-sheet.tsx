@@ -79,6 +79,21 @@ export function CommunitySheet({
     onClose,
   })
   const requestClose = React.useCallback(() => closeGuard.requestClose(), [closeGuard])
+  const contentProps = {
+    title,
+    description,
+    headerLeading,
+    headerSubbar,
+    footer,
+    bodyClassName,
+    bodyViewportClassName,
+    bodyScrollable,
+    bodyRef,
+    closeLabel,
+    contentTestId,
+    bodyTestId,
+    requestClose,
+  }
 
   return (
     <>
@@ -90,42 +105,11 @@ export function CommunitySheet({
         modal
       >
         {resizable ? (
-          <ResizableCommunitySheetContent
-            title={title}
-            description={description}
-            headerLeading={headerLeading}
-            headerSubbar={headerSubbar}
-            footer={footer}
-            bodyClassName={bodyClassName}
-            bodyViewportClassName={bodyViewportClassName}
-            bodyScrollable={bodyScrollable}
-            bodyRef={bodyRef}
-            desktopWidth={desktopWidth}
-            closeLabel={closeLabel}
-            contentTestId={contentTestId}
-            bodyTestId={bodyTestId}
-            requestClose={requestClose}
-          >
+          <ResizableCommunitySheetContent {...contentProps} desktopWidth={desktopWidth}>
             {children}
           </ResizableCommunitySheetContent>
         ) : (
-          <CommunitySheetContent
-            width={clampDesktopWidth(desktopWidth)}
-            maxWidth="80vw"
-            title={title}
-            description={description}
-            headerLeading={headerLeading}
-            headerSubbar={headerSubbar}
-            footer={footer}
-            bodyClassName={bodyClassName}
-            bodyViewportClassName={bodyViewportClassName}
-            bodyScrollable={bodyScrollable}
-            bodyRef={bodyRef}
-            closeLabel={closeLabel}
-            contentTestId={contentTestId}
-            bodyTestId={bodyTestId}
-            requestClose={requestClose}
-          >
+          <CommunitySheetContent {...contentProps} width={clampDesktopWidth(desktopWidth)} maxWidth="80vw">
             {children}
           </CommunitySheetContent>
         )}

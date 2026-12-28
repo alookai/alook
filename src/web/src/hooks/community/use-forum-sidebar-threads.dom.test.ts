@@ -1,7 +1,13 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, CommunityForumSidebarChannelSummarySchema } from "@alook/shared"
-import { messageSeedFixture } from "@/test/community-resource-fixtures"
-import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
-import { channelResourceFixture, messageResourceFixture, serverResourceFixture, fullResourceBundleFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
+import { BUSINESS_SCHEMA_VERSION, CommunityForumSidebarChannelSummarySchema } from "@alook/shared"
+import {
+  channelResourceFixture,
+  fullResourceBundleFixture,
+  messageResourceFixture,
+  messageSeedFixture,
+  serverDirectoryFixture,
+  serverRailResponseFixture,
+  serverResourceFixture,
+} from "@/test/community-resource-fixtures"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import { conversationEntryOptions } from "@/lib/community/navigation/conversation-entry"
@@ -12,7 +18,11 @@ import { renderToString } from "react-dom/server"
 import { dehydrate, hydrate, CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
-import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
+import {
+  createCommunityDbRegistry,
+  getCommunityDbRegistry,
+  registerCommunityDbRegistry,
+} from "@/lib/community-db/collections"
 import { CommunityDbProvider, useServerSidebarProjection, useServerTreeProjection } from "@/lib/community-db/projections"
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { tid } from "@/lib/community/testids"
@@ -37,7 +47,6 @@ import {
   setCanonicalCommunityChannelMembership,
 } from "@/lib/community-db/sync"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
-import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useChannelMetadata } from "./use-channel-metadata"
 import { buildChannelRouteModel } from "./use-channel-route-model"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
@@ -84,91 +93,61 @@ beforeEach(() => async () => {
   await act(async () => { await Promise.all(cleanups.splice(0).map((dispose) => dispose())) })
 })
 
-function envelope(overrides: { channels?: Array<Record<string, unknown> & { id: string }>; included?: { parentMessages: Array<Record<string, unknown> & { id: string }> } } = {}): SidebarThreadEnvelope {
-  const activityAt = new Date(Date.now() - 60_000).toISOString()
-  const scenario = {
-    channels: [{ categoryId: null, topic: "", position: 0, messageCount: 0, createdAt: "2026-10-01T00:00:00Z",
-      id: "post-1",
-      name: "fallback",
-      parentChannelId: "forum-1",
-      parentMessageId: "opener-1",
-      activityAt,
-      expiresAt: new Date(Date.parse(activityAt) + 72 * 60 * 60 * 1000).toISOString(),
-      unread: true,
-      serverId: "server-1",
-      type: "thread",
-      creatorId: "viewer",
-      archived: false,
-      lastMessageAt: activityAt,
-    }],
-    included: {
-      parentMessages: [{
-        id: "opener-1",
-        content: "Canonical title",
-        seq: 1,
-        channelId: "forum-1",
-        type: "chat",
-      }],
-    },
-    serverNow: new Date().toISOString(),
-    ...overrides,
-  }
-  const server = serverResourceFixture({ id: "server-1", ownerId: "viewer" })
-  const parents = [...new Set(scenario.channels.map(row => String(row.parentChannelId)))].map(id => channelResourceFixture({ id, serverId: server.id, type: "forum" }))
-  const channels = scenario.channels.map(row => channelResourceFixture({ ...Object.fromEntries(Object.entries(row).filter(([key]) => key in CommunityChannelResourceSchema.shape)), id: row.id, serverId: server.id, type: "thread" }))
-  const openers = scenario.included.parentMessages.map(row => messageResourceFixture({ ...row, id: row.id, channelId: String(row.channelId) }))
-  const summaries = scenario.channels.map(row => CommunityForumSidebarChannelSummarySchema.parse(Object.fromEntries(Object.entries(row).filter(([key]) => key in CommunityForumSidebarChannelSummarySchema.shape))))
-  return { schemaVersion: BUSINESS_SCHEMA_VERSION, serverId: server.id, channels: summaries, canonicalChannels: summaries,
-    retainedChannel: null, retainedDisposition: null, serverNow: scenario.serverNow, resources: fullResourceBundleFixture("viewer", [server], [...parents, ...channels], openers) }
+const EXPIRY_MS = 72 * 60 * 60 * 1000
 
+function useFakeClock(isoTime?: string) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
+  if (isoTime) vi.setSystemTime(new Date(isoTime))
 }
 
-function envelopeFor(ids: string[]): SidebarThreadEnvelope {
-  const activityAt = new Date(Date.now() - 60_000).toISOString()
-  return envelope({
-    channels: ids.map((id) => ({
-      id,
-      name: `fallback-${id}`,
-      parentChannelId: "forum-1",
-      parentMessageId: `opener-${id}`,
-      activityAt,
-      expiresAt: new Date(Date.parse(activityAt) + 72 * 60 * 60 * 1000).toISOString(),
-      unread: false,
-      serverId: "server-1",
-      type: "thread",
-      creatorId: "viewer",
-      archived: false,
-      lastMessageAt: activityAt,
-    })),
-    included: {
-      parentMessages: ids.map((id) => ({
-        id: `opener-${id}`,
-        content: `title-${id}`,
-        channelId: "forum-1",
-        type: "chat" as const,
-      })),
-    },
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
   })
+  return {
+    promise,
+    resolve,
+    reject,
+    resolveAct: (value: T) => act(async () => { resolve(value) }),
+  }
 }
 
-async function setup() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const registry = createCommunityDbRegistry(queryClient, "viewer")
-  await registry.preload()
-  const unregister = registerCommunityDbRegistry(registry)
-  cleanups.push(unregister, registry.cleanup.bind(registry))
-  ingestServers(registry, serverRailResponseFixture({
-    servers: [{
-      id: "server-1",
-      name: "Server",
-      initial: "S",
-      active: false,
-      unread: false,
-      mentions: 0,
-      ownerId: "viewer",
-    }],
-  }, (registry)!.accountId))
-  ingestServerDetail(registry, serverDirectoryFixture({
+const advanceClock = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const idsOf = (rows?: ReadonlyArray<{ id: string }>) => rows?.map((row) => row.id)
+const hasChannel = (queryClient: QueryClient, id: string) =>
+  getCanonicalCommunityChannels(queryClient).some((row) => row.id === id)
+const sidebarData = <T = unknown>(queryClient: QueryClient, serverId = "server-1") =>
+  queryClient.getQueryData<T>(communityKeys.forumSidebarThreads(serverId))
+const sidebarState = (queryClient: QueryClient, serverId = "server-1") =>
+  queryClient.getQueryState(communityKeys.forumSidebarThreads(serverId))
+const fetchCallUrl = (index: number) => new URL(String(apiFetchMock.mock.calls[index]![0]), "http://localhost")
+
+const mockStalledFetch = () => {
+  apiFetchMock.mockReturnValue(new Promise(() => {}))
+}
+
+function mockDeferredFetch(once = false) {
+  const deferred = createDeferred<SidebarThreadEnvelope>()
+  if (once) apiFetchMock.mockReturnValueOnce(deferred.promise)
+  else apiFetchMock.mockReturnValue(deferred.promise)
+  return deferred
+}
+
+function makeWrapper(queryClient: QueryClient, registry: ReturnType<typeof createCommunityDbRegistry>) {
+  return function SidebarTestWrapper({ children }: PropsWithChildren) {
+    return createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(CommunityDbProvider, { registry }, children),
+    )
+  }
+}
+
+function makeServerDirectory(overrides: Partial<Parameters<typeof serverDirectoryFixture>[0]> = {}) {
+  return serverDirectoryFixture({
     id: "server-1",
     name: "Server",
     discriminator: "0001",
@@ -178,21 +157,194 @@ async function setup() {
     categories: [{
       id: "cat-1",
       name: "Forums",
-      channels: [{
-        id: "forum-1",
-        name: "forum",
-        active: false,
-        unread: false,
-        type: "forum",
-      }],
+      channels: [{ id: "forum-1", name: "forum", active: false, unread: false, type: "forum" }],
     }],
-  }))
-  const wrapper = ({ children }: PropsWithChildren) => createElement(
-    QueryClientProvider,
-    { client: queryClient },
-    createElement(CommunityDbProvider, { registry }, children),
+    ...overrides,
+  })
+}
+
+function buildSidebarEnvelope(opts: {
+  serverId?: string
+  parents: Array<Parameters<typeof channelResourceFixture>[0]>
+  threads: Array<Parameters<typeof channelResourceFixture>[0] & { unread?: boolean }>
+  openers: Array<Parameters<typeof messageResourceFixture>[0]>
+  activityAt?: string
+}): SidebarThreadEnvelope {
+  const serverId = opts.serverId ?? "server-1"
+  const activityAt = opts.activityAt ?? new Date(Date.now() - 60_000).toISOString()
+  const expiresAt = new Date(Date.parse(activityAt) + EXPIRY_MS).toISOString()
+  const server = serverResourceFixture({ id: serverId, ownerId: "viewer" })
+  const parents = opts.parents.map((p) => channelResourceFixture({ serverId, ...p }))
+  const threads = opts.threads.map(({ unread: _unread, ...t }) =>
+    channelResourceFixture({
+      serverId, type: "thread", creatorId: "viewer", archived: false, lastMessageAt: activityAt, ...t,
+    }),
   )
-  return { queryClient, registry, wrapper }
+  const openers = opts.openers.map((o) => messageResourceFixture(o))
+  const summaries = threads.map((thread, idx) =>
+    CommunityForumSidebarChannelSummarySchema.parse({
+      id: thread.id,
+      name: thread.name,
+      serverId,
+      parentChannelId: thread.parentChannelId,
+      parentMessageId: thread.parentMessageId,
+      activityAt,
+      expiresAt,
+      unread: opts.threads[idx]?.unread ?? false,
+    }),
+  )
+  return {
+    schemaVersion: BUSINESS_SCHEMA_VERSION,
+    serverId,
+    channels: summaries,
+    canonicalChannels: summaries,
+    retainedChannel: null,
+    retainedDisposition: null,
+    serverNow: new Date().toISOString(),
+    resources: fullResourceBundleFixture("viewer", [server], [...parents, ...threads], openers),
+  }
+}
+
+function envelope(): SidebarThreadEnvelope {
+  return buildSidebarEnvelope({
+    parents: [{ id: "forum-1", type: "forum" }],
+    threads: [{
+      id: "post-1",
+      name: "fallback",
+      parentChannelId: "forum-1",
+      parentMessageId: "opener-1",
+      unread: true,
+    }],
+    openers: [{ id: "opener-1", content: "Canonical title", channelId: "forum-1" }],
+  })
+}
+
+function envelopeFor(ids: string[]): SidebarThreadEnvelope {
+  return buildSidebarEnvelope({
+    parents: ids.length > 0 ? [{ id: "forum-1", type: "forum" }] : [],
+    threads: ids.map((id) => ({
+      id,
+      name: `fallback-${id}`,
+      parentChannelId: "forum-1",
+      parentMessageId: `opener-${id}`,
+    })),
+    openers: ids.map((id) => ({ id: `opener-${id}`, content: `title-${id}`, channelId: "forum-1", type: "chat" })),
+  })
+}
+
+function retainedEnvelope(id: string, baseIds: string[] = []): SidebarThreadEnvelope {
+  const base = envelopeFor(baseIds)
+  const extra = envelopeFor([id])
+  const channels = baseIds.length === 0
+    ? extra.resources.channels
+    : [
+        ...base.resources.channels,
+        ...extra.resources.channels.filter((row) => !base.resources.channels.some((known) => known.id === row.id)),
+      ]
+  const messages = baseIds.length === 0
+    ? extra.resources.messages
+    : [...base.resources.messages, ...extra.resources.messages]
+  return {
+    ...base,
+    canonicalChannels: base.channels,
+    retainedChannel: extra.channels[0]!,
+    retainedDisposition: "eligible",
+    resources: fullResourceBundleFixture("viewer", base.resources.servers, channels, messages),
+  }
+}
+
+function negativeRetainedEnvelope(
+  disposition: "opener-archived" | "genuine-negative",
+  opts: { baseIds?: string[]; resources?: SidebarThreadEnvelope["resources"] } = {},
+): SidebarThreadEnvelope {
+  const base = envelopeFor(opts.baseIds ?? [])
+  return {
+    ...base,
+    canonicalChannels: base.channels,
+    retainedChannel: null,
+    retainedDisposition: disposition,
+    ...(opts.resources ? { resources: opts.resources } : {}),
+  }
+}
+
+const getMembership = (
+  registry: ReturnType<typeof createCommunityDbRegistry>,
+  channelId: string,
+  relation: "access" | "notify",
+  userId = "viewer",
+) => registry.collections.channelMemberships.get(`${channelId}:${userId}:${relation}`)
+
+async function emitChildUpdate(
+  queryClient: QueryClient,
+  changes: Record<string, unknown>,
+  channelId = "post-1",
+  parentChannelId = "forum-1",
+) {
+  await act(() => {
+    projectCommunityWsEventToDb(queryClient, {
+      type: "community:channel.child_update",
+      channelId,
+      parentChannelId,
+      changes,
+    })
+  })
+}
+
+const renderSidebar = (wrapper: ReturnType<typeof makeWrapper>, retainId: string | null = null) =>
+  renderHook(() => useForumSidebarThreads("server-1", retainId), { wrapper })
+
+const renderProjection = (wrapper: ReturnType<typeof makeWrapper>, retainId: string | null = null) =>
+  renderHook(
+    () => useServerSidebarProjection("server-1", retainId, Date.now(), undefined, false).projection,
+    { wrapper },
+  )
+
+function renderSidebarFrames<T>(
+  wrapper: ReturnType<typeof makeWrapper>,
+  select: (sidebar: ReturnType<typeof useForumSidebarThreads>) => T,
+) {
+  const frames: T[] = []
+  const view = renderHook(() => {
+    const sidebar = useForumSidebarThreads("server-1", null)
+    frames.push(select(sidebar))
+    return sidebar
+  }, { wrapper })
+  return { frames, view }
+}
+
+function expectSidebarPending(view: ReturnType<typeof render>, hiddenThreadIds: string[] = []) {
+  expect(view.getByTestId(tid.channelSidebarPending("server-1"))).toBeVisible()
+  expect(view.queryByTestId(tid.channelRow("forum-1"))).toBeNull()
+  for (const id of hiddenThreadIds) expect(view.queryByTestId(tid.forumSidebarThread(id))).toBeNull()
+}
+
+async function expectSidebarRevealed(view: ReturnType<typeof render>, threadIds: string[]) {
+  await waitFor(() => expect(view.queryByTestId(tid.channelSidebarPending("server-1"))).toBeNull())
+  expect(view.getByTestId(tid.channelRow("forum-1"))).toBeVisible()
+  for (const id of threadIds) expect(view.getByTestId(tid.forumSidebarThread(id))).toBeVisible()
+}
+
+async function setupBare(options?: Parameters<typeof createCommunityDbRegistry>[2], preload = true) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const registry = createCommunityDbRegistry(queryClient, "viewer", options)
+  if (preload) await registry.preload()
+  const unregister = registerCommunityDbRegistry(registry)
+  cleanups.push(unregister, registry.cleanup.bind(registry))
+  return { queryClient, registry, wrapper: makeWrapper(queryClient, registry) }
+}
+
+async function setup() {
+  const ctx = await setupBare()
+  ingestServers(
+    ctx.registry,
+    serverRailResponseFixture({
+      servers: [{
+        id: "server-1", name: "Server", initial: "S", active: false, unread: false, mentions: 0, ownerId: "viewer",
+      }],
+    }, ctx.registry.accountId),
+  )
+  ingestServerDetail(ctx.registry, makeServerDirectory())
+  return ctx
 }
 
 async function publish(queryClient: QueryClient, data = envelope(), completeWindow = false, serverId = "server-1") {
@@ -242,9 +394,7 @@ async function restorePersistedSidebar(queryClient: QueryClient) {
   await registry.preload()
   const unregister = registerCommunityDbRegistry(registry)
   cleanups.push(unregister, registry.cleanup.bind(registry), () => clearPersistedCache("viewer"))
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: restoredClient },
-    createElement(CommunityDbProvider, { registry }, children))
-  return { queryClient: restoredClient, registry, wrapper }
+  return { queryClient: restoredClient, registry, wrapper: makeWrapper(restoredClient, registry) }
 }
 
 function ProjectedSidebar() {
@@ -263,8 +413,7 @@ function ProjectedSidebar() {
 
 describe("forum sidebar canonical projection", () => {
   it("renders a new zero-reply thread above five older replies without replacing its null activity", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
-    vi.setSystemTime(new Date("2026-10-28T00:00:00.000Z"))
+    useFakeClock("2026-10-28T00:00:00.000Z")
     const { queryClient, registry, wrapper } = await setup()
     const previous = envelopeFor(["older-1", "older-2", "older-3", "older-4", "older-5"])
     previous.channels.forEach((_, index) => setActivity(previous, index, new Date(Date.now() - (index + 2) * 60_000).toISOString()))
@@ -277,7 +426,7 @@ describe("forum sidebar canonical projection", () => {
     zeroReply.messageCount = 0
     apiFetchMock.mockResolvedValue(response)
     const view = render(createElement(ProjectedSidebar), { wrapper })
-    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    await advanceClock(1)
     const rows = () => Array.from(view.container.querySelectorAll(`[data-testid^="${tid.forumSidebarThread("")}"]`)).map(row => row.getAttribute("data-testid"))
     expect(rows()).toEqual(["new", "older-1", "older-2", "older-3", "older-4"].map(tid.forumSidebarThread))
     expect(registry.collections.channels.get("new")?.lastMessageAt).toBeNull()
@@ -285,12 +434,12 @@ describe("forum sidebar canonical projection", () => {
       getCanonicalCommunityChannels(queryClient), getCanonicalCommunityChannelMemberships(queryClient),
       getCanonicalCommunityMessages(queryClient), "viewer", "server-1", retainId, now,
     ).threads
-    const expiry = Date.parse(zeroReply.createdAt) + 72 * 3600_000
+    const expiry = Date.parse(zeroReply.createdAt) + EXPIRY_MS
     expect(project(null, expiry - 1)[0]).toMatchObject({ id: "new", activityAt: zeroReply.createdAt, expiresAt: new Date(expiry).toISOString() })
     expect(project(null, expiry).some(row => row.id === "new")).toBe(false)
-    expect(project("new", expiry).map(row => row.id)).toEqual(["new"])
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
-    await act(async () => { await vi.advanceTimersByTimeAsync(expiry - Date.now() + 50) })
+    expect(idsOf(project("new", expiry))).toEqual(["new"])
+    mockStalledFetch()
+    await advanceClock(expiry - Date.now() + 50)
     expect(rows()).toEqual([])
     expect(registry.collections.channels.get("new")?.lastMessageAt).toBeNull()
     view.unmount()
@@ -312,9 +461,9 @@ describe("forum sidebar canonical projection", () => {
     apiFetchMock.mockResolvedValue(fresh)
     const result = await reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
     expect(result.removedIds).toEqual(["new-miss"])
-    expect(registry.collections.channelMemberships.get("new-miss:viewer:notify")).toBeUndefined()
-    expect(registry.collections.channelMemberships.get("old-miss:viewer:notify")).toBeDefined()
-    expect(registry.collections.channelMemberships.get("new-miss:viewer:access")).toBeDefined()
+    expect(getMembership(registry, "new-miss", "notify")).toBeUndefined()
+    expect(getMembership(registry, "old-miss", "notify")).toBeDefined()
+    expect(getMembership(registry, "new-miss", "access")).toBeDefined()
     expect(registry.collections.channels.get("new-miss")?.lastMessageAt).toBeNull()
   })
 
@@ -328,7 +477,7 @@ describe("forum sidebar canonical projection", () => {
   it("keeps visible posts through unrelated metadata admission and a same-window post switch", async () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelopeFor(["post-1", "post-2"]), true)
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
+    mockStalledFetch()
     const frames: string[][] = []
     const view = renderHook(({ retainId }: { retainId: string }) => {
       const sidebar = useForumSidebarThreads("server-1", retainId)
@@ -356,11 +505,11 @@ describe("forum sidebar canonical projection", () => {
 
   it.each(["metadata-first", "archive-first"] as const)("keeps a direct archived opener excluded after notify refresh with %s completion", async (order) => {
     const { queryClient, registry, wrapper } = await setup()
-    let resolveMetadata!: (value: unknown) => void
-    let resolveSidebar!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockImplementation((url: string) => url.startsWith("/api/community/channels/")
-      ? new Promise((resolve) => { resolveMetadata = resolve })
-      : new Promise<SidebarThreadEnvelope>((resolve) => { resolveSidebar = resolve }))
+    const metadataReq = createDeferred<unknown>()
+    const sidebarReq = createDeferred<SidebarThreadEnvelope>()
+    apiFetchMock.mockImplementation((url: string) =>
+      url.startsWith("/api/community/channels/") ? metadataReq.promise : sidebarReq.promise,
+    )
     const rendered = renderHook(() => ({
       metadata: useChannelMetadata("server-1", "post-1"),
       sidebar: useForumSidebarThreads("server-1", "post-1"),
@@ -379,46 +528,41 @@ describe("forum sidebar canonical projection", () => {
       lastMessageAt: activityAt,
       createdAt: activityAt,
     }
-    const negative: SidebarThreadEnvelope = {
-      ...envelopeFor(["post-2", "post-3", "post-4", "post-5", "post-6"]),
-      retainedChannel: null,
-      retainedDisposition: "opener-archived",
-    }
+    const negative = negativeRetainedEnvelope("opener-archived", {
+      baseIds: ["post-2", "post-3", "post-4", "post-5", "post-6"],
+    })
     if (order === "metadata-first") {
-      await act(async () => { resolveMetadata(conversationEntryFromChannel(metadata)) })
+      await metadataReq.resolveAct(conversationEntryFromChannel(metadata))
       await waitFor(() => expect(rendered.result.current.metadata.isVerified).toBe(true))
-      await act(async () => { resolveSidebar(negative) })
+      await sidebarReq.resolveAct(negative)
     } else {
-      await act(async () => { resolveSidebar(negative) })
+      await sidebarReq.resolveAct(negative)
       await waitFor(() => expect(rendered.result.current.sidebar.isSuccess).toBe(true))
       expect(registry.collections.channels.get("post-1")).toBeUndefined()
-      expect(registry.collections.channelMemberships.get("post-1:viewer:access")).toBeUndefined()
-      await act(async () => { resolveMetadata(conversationEntryFromChannel(metadata)) })
+      expect(getMembership(registry, "post-1", "access")).toBeUndefined()
+      await metadataReq.resolveAct(conversationEntryFromChannel(metadata))
     }
     await waitFor(() => expect(rendered.result.current.metadata.isVerified).toBe(true))
     await waitFor(() => expect(rendered.result.current.sidebar.isSuccess).toBe(true))
     await act(async () => {
       await publishCommunityLiveSnapshot(queryClient, {
-        snapshot: { kind: "server-detail", data: serverDirectoryFixture({
-          id: "server-1", name: "Server", discriminator: "0001", description: "",
-          icon: null, ownerId: "viewer", categories: [{
-            id: "cat-1", name: "Forums", channels: [{
-              id: "forum-1", name: "forum", active: false, unread: false, type: "forum",
-            }],
-          }],
-          forumUnreadState: { "forum-1": { baseUnread: false, childIds: ["post-1"] } },
-        }) },
+        snapshot: {
+          kind: "server-detail",
+          data: makeServerDirectory({
+            forumUnreadState: { "forum-1": { baseUnread: false, childIds: ["post-1"] } },
+          }),
+        },
         proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(queryClient), signal: undefined },
       })
     })
     const expected = ["post-6", "post-5", "post-4", "post-3", "post-2"]
-    await waitFor(() => expect(rendered.result.current.sidebar.threads.map(({ id }) => id)).toEqual(expected))
-    expect(getForumSidebarBase(queryClient, "server-1").threads.map(({ id }) => id)).toEqual(expected)
+    await waitFor(() => expect(idsOf(rendered.result.current.sidebar.threads)).toEqual(expected))
+    expect(idsOf(getForumSidebarBase(queryClient, "server-1").threads)).toEqual(expected)
     expect(registry.collections.channels.get("post-1")).toMatchObject({
       name: "Readable archived post", archived: false, pending: false, tags: ["archived"],
       parentChannelId: "forum-1", parentMessageId: "opener-1",
     })
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeUndefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeUndefined()
     expect(registry.runtime.ws.actions.isChannelAccessRevoked("post-1", "server-1")).toBe(false)
     expect(rendered.result.current.metadata.isVerified).toBe(true)
     expect(apiFetchMock).toHaveBeenCalledTimes(2)
@@ -428,92 +572,98 @@ describe("forum sidebar canonical projection", () => {
   it("clears only the reserved opener archive tag on a current eligible response", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
-    await act(() => {
-      projectCommunityWsEventToDb(queryClient, {
-        type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1",
-        changes: { tags: ["bug", "archived"] },
-      })
-    })
+    await emitChildUpdate(queryClient, { tags: ["bug", "archived"] })
     expect(getForumSidebarBase(queryClient, "server-1").threads).toEqual([])
     const eligible = envelope()
     eligible.retainedChannel = eligible.channels[0]
     eligible.retainedDisposition = "eligible"
     apiFetchMock.mockResolvedValue(eligible)
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
-    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id)).toEqual(["post-1"]))
+    const rendered = renderSidebar(wrapper, "post-1")
+    await waitFor(() => expect(idsOf(rendered.result.current.threads)).toEqual(["post-1"]))
     expect(registry.collections.channels.get("post-1")).toMatchObject({ tags: ["bug"], archived: false })
-    expect(getForumSidebarBase(queryClient, "server-1").threads.map(({ id }) => id)).toEqual(["post-1"])
+    expect(idsOf(getForumSidebarBase(queryClient, "server-1").threads)).toEqual(["post-1"])
     rendered.unmount()
   })
 
   it.each(["pending", "failed"].flatMap(refresh => [false, true].map(existing => [refresh, existing] as const)))("keeps late metadata unarchived after WS unarchive with %s Sidebar refresh and existing=%s", async (refresh, existing) => {
     const { queryClient, registry, wrapper } = await setup()
     if (existing) await publish(queryClient)
-    const negative = { ...envelopeFor([]), retainedChannel: null, retainedDisposition: "opener-archived" as const }
-    apiFetchMock.mockResolvedValueOnce(negative)
-    const sidebar = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    apiFetchMock.mockResolvedValueOnce(negativeRetainedEnvelope("opener-archived"))
+    const sidebar = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(sidebar.result.current.isSuccess).toBe(true))
-    expect(queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ window: { retained: { id: "post-1", disposition: "opener-archived" } } })
-    let resolveMetadata!: (value: ReturnType<typeof conversationEntryFromChannel>) => void
-    apiFetchMock.mockImplementation((path: string) => path.includes("/messages?entry=1&window=tail")
-      ? new Promise(resolve => { resolveMetadata = resolve })
-      : refresh === "failed" ? Promise.reject(new Error("Sidebar unavailable")) : new Promise(() => {}))
+    expect(sidebarData(queryClient)).toMatchObject({
+      window: { retained: { id: "post-1", disposition: "opener-archived" } },
+    })
+    const metadataReq = createDeferred<ReturnType<typeof conversationEntryFromChannel>>()
+    let metadataRequested = false
+    apiFetchMock.mockImplementation((path: string) => {
+      if (path.includes("/messages?entry=1&window=tail")) {
+        metadataRequested = true
+        return metadataReq.promise
+      }
+      return refresh === "failed" ? Promise.reject(new Error("Sidebar unavailable")) : new Promise(() => {})
+    })
     const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
     await act(async () => {
-      dispatchCommunityWsEvent({ type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1", changes: { tags: ["bug"] } }, {
-        contract: BUSINESS_SCHEMA_VERSION, deliveryMode: "single", queryClient, communityStore: registry.runtime.ui, wsStore: registry.runtime.ws,
-        sub: { channelId: "post-1" }, viewerUserIdRef: { current: "viewer" }, matchesFocus: event => event.channelId === "post-1",
-      })
-      expect(queryClient.getQueryState(communityKeys.forumSidebarThreads("server-1"))?.isInvalidated).toBe(true)
+      dispatchCommunityWsEvent(
+        {
+          type: "community:channel.child_update",
+          channelId: "post-1",
+          parentChannelId: "forum-1",
+          changes: { tags: ["bug"] },
+        },
+        {
+          contract: BUSINESS_SCHEMA_VERSION,
+          deliveryMode: "single",
+          queryClient,
+          communityStore: registry.runtime.ui,
+          wsStore: registry.runtime.ws,
+          sub: { channelId: "post-1" },
+          viewerUserIdRef: { current: "viewer" },
+          matchesFocus: (event) => event.channelId === "post-1",
+        },
+      )
+      expect(sidebarState(queryClient)?.isInvalidated).toBe(true)
     })
-    await waitFor(() => expect(queryClient.getQueryState(communityKeys.forumSidebarThreads("server-1"))?.isInvalidated).toBe(true))
+    await waitFor(() => expect(sidebarState(queryClient)?.isInvalidated).toBe(true))
     if (refresh === "failed") await waitFor(() => expect(sidebar.result.current.isError).toBe(true))
     const metadata = renderHook(() => useChannelMetadata("server-1", "post-1"), { wrapper })
-    await waitFor(() => expect(resolveMetadata).toBeTypeOf("function"))
-    await act(async () => { resolveMetadata(conversationEntryFromChannel(channelResourceFixture({ id: "post-1", serverId: "server-1", type: "thread",
-      parentChannelId: "forum-1", parentMessageId: "opener-1", name: "After unarchive read" }))) })
+    await waitFor(() => expect(metadataRequested).toBe(true))
+    await metadataReq.resolveAct(conversationEntryFromChannel(channelResourceFixture({
+      id: "post-1", serverId: "server-1", type: "thread",
+      parentChannelId: "forum-1", parentMessageId: "opener-1", name: "After unarchive read",
+    })))
     await waitFor(() => expect(registry.collections.channels.get("post-1")?.name).toBe("After unarchive read"))
     expect(registry.collections.channels.get("post-1")?.tags).not.toContain("archived")
     expect(metadata.result.current.canRead).toBe(true)
-    if (existing) {
-      expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeDefined()
-    } else {
-      expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeUndefined()
-    }
-    expect(queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ window: { retained: { disposition: "opener-archived" } } })
-    metadata.unmount(); sidebar.unmount()
+    if (existing) expect(getMembership(registry, "post-1", "notify")).toBeDefined()
+    else expect(getMembership(registry, "post-1", "notify")).toBeUndefined()
+    expect(sidebarData(queryClient)).toMatchObject({
+      window: { retained: { disposition: "opener-archived" } },
+    })
+    metadata.unmount()
+    sidebar.unmount()
   })
 
   it("preserves a newer WS opener archive against an older positive response and permits current unarchive", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
-    let resolveStale!: (value: SidebarThreadEnvelope) => void
     const eligible = envelope()
     eligible.retainedChannel = eligible.channels[0]
     eligible.retainedDisposition = "eligible"
-    apiFetchMock.mockReturnValueOnce(new Promise<SidebarThreadEnvelope>((resolve) => { resolveStale = resolve }))
-      .mockResolvedValue(eligible)
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    const staleReq = mockDeferredFetch(true)
+    apiFetchMock.mockResolvedValue(eligible)
+    const rendered = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(() => {
-      projectCommunityWsEventToDb(queryClient, {
-        type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1",
-        changes: { tags: ["bug", "archived"] },
-      })
-    })
-    await act(async () => { resolveStale(eligible) })
+    await emitChildUpdate(queryClient, { tags: ["bug", "archived"] })
+    await staleReq.resolveAct(eligible)
     await waitFor(() => expect(rendered.result.current.isSuccess).toBe(true))
     await waitFor(() => expect(rendered.result.current.threads).toEqual([]))
     expect(registry.collections.channels.get("post-1")?.tags).toEqual(["bug", "archived"])
     expect(getForumSidebarBase(queryClient, "server-1").threads).toEqual([])
-    await act(async () => {
-      projectCommunityWsEventToDb(queryClient, {
-        type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1",
-        changes: { tags: ["bug"] },
-      })
-      await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", false)
-    })
-    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id)).toEqual(["post-1"]))
+    await emitChildUpdate(queryClient, { tags: ["bug"] })
+    await act(async () => { await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", false) })
+    await waitFor(() => expect(idsOf(rendered.result.current.threads)).toEqual(["post-1"]))
     expect(registry.collections.channels.get("post-1")?.tags).toEqual(["bug"])
     expect(apiFetchMock).toHaveBeenCalledTimes(2)
     rendered.unmount()
@@ -522,25 +672,12 @@ describe("forum sidebar canonical projection", () => {
   it("publishes archive qualification without overwriting newer unrelated metadata", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
-    await act(() => {
-      projectCommunityWsEventToDb(queryClient, {
-        type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1",
-        changes: { tags: ["bug"] },
-      })
-    })
-    let resolveNegative!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>((resolve) => { resolveNegative = resolve }))
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    await emitChildUpdate(queryClient, { tags: ["bug"] })
+    const negativeReq = mockDeferredFetch()
+    const rendered = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(() => {
-      projectCommunityWsEventToDb(queryClient, {
-        type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1",
-        changes: { name: "Newer title" },
-      })
-    })
-    await act(async () => {
-      resolveNegative({ ...envelopeFor([]), retainedChannel: null, retainedDisposition: "opener-archived" })
-    })
+    await emitChildUpdate(queryClient, { name: "Newer title" })
+    await negativeReq.resolveAct(negativeRetainedEnvelope("opener-archived"))
     await waitFor(() => expect(rendered.result.current.isSuccess).toBe(true))
     await act(() => { setCanonicalCommunityChannelMembership(queryClient, "post-1", "notify", true) })
     await waitFor(() => expect(rendered.result.current.threads).toEqual([]))
@@ -553,33 +690,42 @@ describe("forum sidebar canonical projection", () => {
 
   it("includes a notified text reply in the shared sidebar after its message read", async () => {
     const { queryClient, registry, wrapper } = await setup()
-    await act(() => ingestServerDetail(registry, serverDirectoryFixture({
-      id: "server-1", name: "Server", discriminator: "0001", description: "", icon: null, ownerId: "viewer",
+    await act(() => ingestServerDetail(registry, makeServerDirectory({
       categories: [{ id: "cat-1", name: "Channels", channels: [
         { id: "forum-1", name: "forum", active: false, unread: false, type: "forum" },
         { id: "text-1", name: "text", active: false, unread: false, type: "text" },
       ] }],
     })))
     apiFetchMock.mockResolvedValue(envelope())
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
+    const rendered = renderSidebar(wrapper)
     await waitFor(() => expect(rendered.result.current.threads.map((row) => row.id)).toEqual(["post-1"]))
     await act(async () => {
-      await publishCommunityCreatedChannel(queryClient, channelResourceFixture({ id: "text-child", serverId: "server-1", type: "thread", parentChannelId: "text-1", parentMessageId: "text-opener", name: "Text reply" }), { token: captureCommunityLiveSnapshotToken(queryClient) })
-      ingestMessages(registry, "text-1", messageSeedFixture("text-1", [{ id: "text-opener", type: "chat", content: "Text reply opener", seq: 1,
-        thread: { id: "text-child", name: "Text reply", messageCount: 1, lastReplyAt: new Date().toISOString() } }]))
+      await publishCommunityCreatedChannel(
+        queryClient,
+        channelResourceFixture({
+          id: "text-child", serverId: "server-1", type: "thread",
+          parentChannelId: "text-1", parentMessageId: "text-opener", name: "Text reply",
+        }),
+        { token: captureCommunityLiveSnapshotToken(queryClient) },
+      )
+      ingestMessages(registry, "text-1", messageSeedFixture("text-1", [{
+        id: "text-opener", type: "chat", content: "Text reply opener", seq: 1,
+        thread: { id: "text-child", name: "Text reply", messageCount: 1, lastReplyAt: new Date().toISOString() },
+      }]))
       setCanonicalCommunityChannelMembership(queryClient, "text-child", "notify", true)
     })
-    await waitFor(() => expect(getCanonicalCommunityChannels(queryClient).some((row) => row.id === "text-child")).toBe(true))
-    expect(getCanonicalCommunityMessages(queryClient).find((row) => row.id === "text-opener")?.content).toBe("Text reply opener")
-    expect(rendered.result.current.threads.map((row) => ({ id: row.id, title: row.title }))).toEqual([
+    await waitFor(() => expect(hasChannel(queryClient, "text-child")).toBe(true))
+    expect(getCanonicalCommunityMessages(queryClient).find((row) => row.id === "text-opener")?.content)
+      .toBe("Text reply opener")
+    const expectedTitles = [
       { id: "post-1", title: "Canonical title" },
       { id: "text-child", title: "Text reply" },
-    ])
-    expect(getForumSidebarBase(queryClient, "server-1").threads.map((row) => ({ id: row.id, title: row.title }))).toEqual([
-      { id: "post-1", title: "Canonical title" },
-      { id: "text-child", title: "Text reply" },
-    ])
-    expect(registry.collections.channelMemberships.get("text-child:viewer:notify")).toBeDefined()
+    ]
+    const projectTitles = (rows: ReadonlyArray<{ id: string; title: string }>) =>
+      rows.map((row) => ({ id: row.id, title: row.title }))
+    expect(projectTitles(rendered.result.current.threads)).toEqual(expectedTitles)
+    expect(projectTitles(getForumSidebarBase(queryClient, "server-1").threads)).toEqual(expectedTitles)
+    expect(getMembership(registry, "text-child", "notify")).toBeDefined()
     rendered.unmount()
   })
   it("uses full current Sidebar access and opener while one protected metadata GET refreshes reading", async () => {
@@ -659,7 +805,7 @@ describe("forum sidebar canonical projection", () => {
     setActivity(response, 5, expired)
     await publishResourceSet(queryClient, response.resources)
     seedCommunityAttentionScope(queryClient, { channelId: "post-6", serverId: "server-1", parentChannelId: "forum-1" })
-    const rendered = renderHook(() => useServerSidebarProjection("server-1", "post-6", Date.now(), undefined, false).projection, { wrapper })
+    const rendered = renderProjection(wrapper, "post-6")
     await waitFor(() => expect(rendered.result.current?.threads).toHaveLength(5))
     expect(rendered.result.current).toMatchObject({
       threads: expect.arrayContaining([expect.objectContaining({ id: "post-6", unread: true })]),
@@ -679,15 +825,20 @@ describe("forum sidebar canonical projection", () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
     removeCanonicalCommunityChannelMembership(queryClient, "post-1", "notify")
-    registry.collections.channelMemberships.utils.writeUpsert({ id: "post-1:other:notify",
-      channelId: "post-1", userId: "other", relation: "notify", source: "explicit" })
+    registry.collections.channelMemberships.utils.writeUpsert({
+      id: "post-1:other:notify",
+      channelId: "post-1",
+      userId: "other",
+      relation: "notify",
+      source: "explicit",
+    })
     expect(getForumSidebarBase(queryClient, "server-1").threads).toEqual([])
-    const rendered = renderHook(() => useServerSidebarProjection("server-1", null, Date.now(), undefined, false).projection, { wrapper })
+    const rendered = renderProjection(wrapper)
     await waitFor(() => expect(rendered.result.current?.threads).toEqual([]))
     apiFetchMock.mockResolvedValue(envelopeFor([]))
     const result = await reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
     expect(result.removedIds).toEqual([])
-    expect(registry.collections.channelMemberships.get("post-1:other:notify")).toBeDefined()
+    expect(getMembership(registry, "post-1", "notify", "other")).toBeDefined()
     expect(registry.collections.channels.get("post-1")).not.toHaveProperty("unread")
     rendered.unmount()
   })
@@ -698,13 +849,20 @@ describe("forum sidebar canonical projection", () => {
     const data = envelopeFor(["0", "9", "A", "Z", "a", "z", "expired"])
     setActivity(data, 6, new Date(Date.now() - 73 * 60 * 60 * 1000).toISOString())
     await publishResourceSet(queryClient, data.resources)
-    const rendered = renderHook(() => useServerSidebarProjection("server-1", retainId, Date.now(), undefined, false).projection, { wrapper })
+    const rendered = renderProjection(wrapper, retainId)
     const expected = retainId === null ? ["z", "a", "Z", "A", "9"] : ["z", "a", "Z", "A", retainId]
     await waitFor(() => expect(rendered.result.current?.threads.map((row) => row.id)).toEqual(expected))
-    expect(getForumSidebarBase(queryClient, "server-1").threads.map((row) => row.id)).toEqual(["z", "a", "Z", "A", "9", "0", "expired"])
-    expect(projectForumSidebar(getCanonicalCommunityChannels(queryClient), getCanonicalCommunityChannelMemberships(queryClient),
-      getCanonicalCommunityMessages(queryClient), registry.accountId, "server-1", retainId, Date.now()).threads)
-      .toStrictEqual(rendered.result.current?.threads)
+    expect(getForumSidebarBase(queryClient, "server-1").threads.map((row) => row.id))
+      .toEqual(["z", "a", "Z", "A", "9", "0", "expired"])
+    expect(projectForumSidebar(
+      getCanonicalCommunityChannels(queryClient),
+      getCanonicalCommunityChannelMemberships(queryClient),
+      getCanonicalCommunityMessages(queryClient),
+      registry.accountId,
+      "server-1",
+      retainId,
+      Date.now(),
+    ).threads).toStrictEqual(rendered.result.current?.threads)
     rendered.unmount()
   })
 
@@ -712,12 +870,7 @@ describe("forum sidebar canonical projection", () => {
     const { queryClient, registry } = await setup()
     const now = Date.now()
     const stale = envelopeFor([
-      "post-archived",
-      "post-left",
-      "post-retained",
-      "Z-retained",
-      "post-expired",
-      "post-invalid",
+      "post-archived", "post-left", "post-retained", "Z-retained", "post-expired", "post-invalid",
     ])
     setActivity(stale, 0, new Date(now - 30_000).toISOString())
     setActivity(stale, 1, new Date(now - 40_000).toISOString())
@@ -736,30 +889,20 @@ describe("forum sidebar canonical projection", () => {
     expect(result.removedIds).toEqual(expect.arrayContaining(["post-archived", "post-left"]))
     expect(result.removedIds).not.toContain("post-expired")
     await waitFor(() => {
-      expect(registry.collections.channelMemberships.get("post-archived:viewer:notify"))
-        .toBeUndefined()
-      expect(registry.collections.channelMemberships.get("post-left:viewer:notify"))
-        .toBeUndefined()
+      expect(getMembership(registry, "post-archived", "notify")).toBeUndefined()
+      expect(getMembership(registry, "post-left", "notify")).toBeUndefined()
     })
-    expect(registry.collections.channelMemberships.get("post-retained:viewer:notify"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("Z-retained:viewer:notify"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("z-fresh:viewer:notify"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("post-archived:viewer:access"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("post-left:viewer:access"))
-      .toBeDefined()
+    expect(getMembership(registry, "post-retained", "notify")).toBeDefined()
+    expect(getMembership(registry, "Z-retained", "notify")).toBeDefined()
+    expect(getMembership(registry, "z-fresh", "notify")).toBeDefined()
+    expect(getMembership(registry, "post-archived", "access")).toBeDefined()
+    expect(getMembership(registry, "post-left", "access")).toBeDefined()
   })
 
   it("uses one authoritative reconnect fetch with an active base observer", async () => {
     const { queryClient, wrapper } = await setup()
     apiFetchMock.mockResolvedValue(envelope())
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", null),
-      { wrapper },
-    )
+    const rendered = renderSidebar(wrapper)
     await waitFor(() => expect(rendered.result.current.isSuccess).toBe(true))
     apiFetchMock.mockClear()
 
@@ -772,42 +915,24 @@ describe("forum sidebar canonical projection", () => {
   it("does not let an older reconnect response delete a newer WS notify membership", async () => {
     const { queryClient, registry } = await setup()
     await publish(queryClient, envelopeFor(["post-ws"]))
-    await act(() => { removeCanonicalCommunityChannelMembership(queryClient, "post-ws", "notify") });
-    let settle!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>((resolve) => {
-      settle = resolve
-    }))
+    await act(() => { removeCanonicalCommunityChannelMembership(queryClient, "post-ws", "notify") })
+    const req = mockDeferredFetch()
 
     const pending = reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    setCanonicalCommunityChannelMembership(
-      queryClient,
-      "post-ws",
-      "notify",
-      true,
-      { event: true },
-    )
-    settle(envelopeFor(["post-fresh"]))
+    setCanonicalCommunityChannelMembership(queryClient, "post-ws", "notify", true, { event: true })
+    req.resolve(envelopeFor(["post-fresh"]))
     await pending
 
-    expect(registry.collections.channelMemberships.get("post-ws:viewer:notify"))
-      .toBeDefined()
+    expect(getMembership(registry, "post-ws", "notify")).toBeDefined()
   })
 
   it("keeps warm DB rows visible while the HTTP transport is stalled", async () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelope(), true)
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
+    mockStalledFetch()
 
-    const frames: string[][] = []
-    const rendered = renderHook(
-      () => {
-        const sidebar = useForumSidebarThreads("server-1", null)
-        frames.push(sidebar.threads.map(({ id }) => id))
-        return sidebar
-      },
-      { wrapper },
-    )
+    const { frames, view: rendered } = renderSidebarFrames(wrapper, (s) => s.threads.map(({ id }) => id))
 
     expect(frames[0]).toEqual(["post-1"])
     expect(rendered.result.current.threads).toEqual([
@@ -822,19 +947,26 @@ describe("forum sidebar canonical projection", () => {
   it("projects complete first frames for remounted A to B to A cached servers", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient, envelope(), true)
-    ingestServerDetail(registry, serverDirectoryFixture({
-      id: "server-2", name: "Second", discriminator: "0002", description: "", icon: null, ownerId: "viewer",
-      categories: [{ id: "cat-2", name: "Second forums", channels: [{ id: "forum-2", name: "Second forum", type: "forum", active: false, unread: false }] }],
+    ingestServerDetail(registry, makeServerDirectory({
+      id: "server-2",
+      name: "Second",
+      discriminator: "0002",
+      categories: [{
+        id: "cat-2",
+        name: "Second forums",
+        channels: [{ id: "forum-2", name: "Second forum", type: "forum", active: false, unread: false }],
+      }],
     }))
-    const second = envelopeFor(["post-2"])
-    second.serverId = "server-2"
-    second.channels = second.channels.map(row => ({ ...row, serverId: "server-2", parentChannelId: "forum-2" }))
-    second.canonicalChannels = second.channels
-    second.resources = fullResourceBundleFixture("viewer", [serverResourceFixture({ id: "server-2" })],
-      second.resources.channels.map(row => ({ ...row, id: row.type === "forum" ? "forum-2" : row.id, serverId: "server-2", parentChannelId: row.type === "thread" ? "forum-2" : null })),
-      second.resources.messages.map(row => ({ ...row, channelId: "forum-2" })))
+    const second = buildSidebarEnvelope({
+      serverId: "server-2",
+      parents: [{ id: "forum-2", type: "forum" }],
+      threads: [{
+        id: "post-2", name: "fallback-post-2", parentChannelId: "forum-2", parentMessageId: "opener-post-2",
+      }],
+      openers: [{ id: "opener-post-2", channelId: "forum-2", content: "title-post-2", type: "chat" }],
+    })
     await publish(queryClient, second, true, "server-2")
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
+    mockStalledFetch()
     const frames: Array<{ serverId: string; ids: string[]; ready: boolean }> = []
     function Probe({ serverId }: { serverId: string }) {
       const sidebar = useForumSidebarThreads(serverId, null)
@@ -856,12 +988,7 @@ describe("forum sidebar canonical projection", () => {
     const { wrapper } = await setup()
     if (outcome === "empty") apiFetchMock.mockResolvedValue(envelopeFor([]))
     else apiFetchMock.mockRejectedValue(new Error("Forum read unavailable"))
-    const frames: boolean[] = []
-    const view = renderHook(() => {
-      const sidebar = useForumSidebarThreads("server-1", null)
-      frames.push(sidebar.projectionReady)
-      return sidebar
-    }, { wrapper })
+    const { frames, view } = renderSidebarFrames(wrapper, (s) => s.projectionReady)
     expect(frames[0]).toBe(false)
     await waitFor(() => expect(view.result.current.sidebar.status).toBe(outcome === "error" ? "error" : "ready"))
     expect(view.result.current.projectionReady).toBe(outcome !== "error")
@@ -871,28 +998,23 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("does not use a completed transport marker before canonical collections are ready", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    let release!: () => void
-    const registry = createCommunityDbRegistry(queryClient, "viewer", { waitForRestore: new Promise<void>((resolve) => { release = resolve }) })
-    const unregister = registerCommunityDbRegistry(registry)
-    cleanups.push(unregister, registry.cleanup.bind(registry))
+    const restore = createDeferred<void>()
+    const { queryClient, registry, wrapper } = await setupBare({ waitForRestore: restore.promise }, false)
     queryClient.setQueryData(communityKeys.forumSidebarThreads("server-1"), {
       threads: [], verifiedEpoch: 0, serverNow: new Date().toISOString(), serverClockOffsetMs: 0,
     })
-    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: queryClient },
-      createElement(CommunityDbProvider, { registry }, children))
     const view = renderHook(() => useForumSidebarThreads("server-1", null, false), { wrapper })
     try {
       expect(view.result.current.projectionReady).toBe(false)
       await act(async () => {
-        release()
+        restore.resolve()
         await registry.preload()
-        ingestServerDetail(registry, serverDirectoryFixture({ id: "server-1", name: "Server", discriminator: "0001", description: "", icon: null, ownerId: "viewer", categories: [] }))
+        ingestServerDetail(registry, makeServerDirectory({ categories: [] }))
       })
       await waitFor(() => expect(view.result.current.projectionReady).toBe(true))
       expect(view.result.current.threads).toEqual([])
     } finally {
-      release()
+      restore.resolve()
       view.unmount()
     }
   })
@@ -900,10 +1022,11 @@ describe("forum sidebar canonical projection", () => {
   it("keeps SSR and hydration consistent before projecting the mounted client clock", async () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelope(), true)
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
+    mockStalledFetch()
     function Probe() {
       const sidebar = useForumSidebarThreads("server-1", null)
-      return createElement("output", null, sidebar.projectionReady ? sidebar.threads.map(({ id }) => id).join(",") : "pending")
+      const text = sidebar.projectionReady ? sidebar.threads.map(({ id }) => id).join(",") : "pending"
+      return createElement("output", null, text)
     }
     const node = createElement(wrapper, {}, createElement(Probe))
     const html = renderToString(node)
@@ -927,57 +1050,33 @@ describe("forum sidebar canonical projection", () => {
 
   it("removes a restored notify row displaced by the fresh bounded window", async () => {
     const { queryClient, registry, wrapper } = await setup()
-    const restored = envelopeFor([
-      "post-6",
-      "post-5",
-      "post-4",
-      "post-3",
-      "post-2",
-    ])
+    const restored = envelopeFor(["post-6", "post-5", "post-4", "post-3", "post-2"])
     await publish(queryClient, restored)
-    const fresh = envelopeFor([
-      "post-5",
-      "post-4",
-      "post-3",
-      "post-2",
-      "post-1",
-    ])
+    const fresh = envelopeFor(["post-5", "post-4", "post-3", "post-2", "post-1"])
     fresh.channels.forEach((_, index) => setActivity(fresh, index, restored.channels[0]!.activityAt))
     apiFetchMock.mockResolvedValue({ ...fresh, canonicalChannels: fresh.channels })
 
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", null),
-      { wrapper },
-    )
+    const rendered = renderSidebar(wrapper)
 
     await waitFor(() => expect(rendered.result.current.isSuccess).toBe(true))
-    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id)).toEqual([
-      "post-5",
-      "post-4",
-      "post-3",
-      "post-2",
-      "post-1",
-    ]))
-    expect(registry.collections.channelMemberships.get("post-6:viewer:notify"))
-      .toBeUndefined()
-    expect(registry.collections.channelMemberships.get("post-6:viewer:access"))
-      .toBeDefined()
+    await waitFor(() =>
+      expect(rendered.result.current.threads.map(({ id }) => id)).toEqual([
+        "post-5", "post-4", "post-3", "post-2", "post-1",
+      ]),
+    )
+    expect(getMembership(registry, "post-6", "notify")).toBeUndefined()
+    expect(getMembership(registry, "post-6", "access")).toBeDefined()
     rendered.unmount()
   })
 
   it("keeps an unverified cold empty projection pending while HTTP is stalled", async () => {
     const { queryClient, wrapper } = await setup()
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
+    mockStalledFetch()
 
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", null),
-      { wrapper },
-    )
+    const rendered = renderSidebar(wrapper)
 
     await waitFor(() => expect(rendered.result.current.fetchStatus).toBe("fetching"))
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(rendered.result.current.threads).toEqual([])
     expect(rendered.result.current.projectionReady).toBe(false)
     rendered.unmount()
@@ -985,16 +1084,10 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("publishes the HTTP opener title from canonical rows", async () => {
-    const { queryClient, wrapper } = await setup()
+    const { wrapper } = await setup()
     apiFetchMock.mockResolvedValue(envelope())
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", null),
-      { wrapper },
-    )
-
-    await waitFor(() => expect(rendered.result.current.threads[0]?.title)
-      .toBe("Canonical title"))
-
+    const rendered = renderSidebar(wrapper)
+    await waitFor(() => expect(rendered.result.current.threads[0]?.title).toBe("Canonical title"))
   })
 
   it("rejects a legacy default opener before canonical publication", async () => {
@@ -1002,7 +1095,7 @@ describe("forum sidebar canonical projection", () => {
     const response = envelope()
     response.resources.messages[0]!.type = "default" as never
     apiFetchMock.mockResolvedValue(response)
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    const rendered = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(rendered.result.current.isError).toBe(true))
     expect(apiFetchMock).toHaveBeenCalledOnce()
     expect(getCanonicalCommunityMessages(queryClient)).toEqual([])
@@ -1012,48 +1105,42 @@ describe("forum sidebar canonical projection", () => {
   it("drives sidebar archive exclusion and reopen via canonical archived while preserving notify", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
-    const rendered = renderHook(
-      () => useServerSidebarProjection("server-1", null, Date.now(), undefined, false).projection,
-      { wrapper },
-    )
+    const rendered = renderProjection(wrapper)
     await waitFor(() => expect(rendered.result.current?.threads).toHaveLength(1))
 
-    await act(async () => {
-      await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", true)
-    })
+    await act(async () => { await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", true) })
     await waitFor(() => expect(rendered.result.current?.threads).toEqual([]))
     expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: true })
-    expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeDefined()
+    expect(getMembership(registry, "post-1", "access")).toBeDefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeDefined()
 
     // Base refetch while archived must not strip the preserved notify membership.
     apiFetchMock.mockResolvedValueOnce(envelopeFor([]))
     const reconciled = await reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
     expect(reconciled.removedIds).toEqual([])
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeDefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeDefined()
 
-    await act(async () => {
-      await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", false)
-    })
+    await act(async () => { await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", false) })
     await waitFor(() => expect(rendered.result.current?.threads).toHaveLength(1))
     expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: false })
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeDefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeDefined()
   })
 
   it("keeps window references and request metadata without duplicated entities under a DB provider", async () => {
     const { queryClient, wrapper } = await setup()
     apiFetchMock.mockResolvedValue(envelope())
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
+    const rendered = renderSidebar(wrapper)
 
-    await waitFor(() => expect(queryClient.getQueryData<{
-      threads: unknown[]
-      serverNow: string
-    }>(communityKeys.forumSidebarThreads("server-1")))
-      .toMatchObject({ threads: [], serverNow: expect.any(String), window: { version: BUSINESS_SCHEMA_VERSION, base: [{ id: "post-1", parentChannelId: "forum-1", parentMessageId: "opener-1" }] } }))
+    await waitFor(() =>
+      expect(sidebarData<{ threads: unknown[]; serverNow: string }>(queryClient)).toMatchObject({
+        threads: [],
+        serverNow: expect.any(String),
+        window: {
+          version: BUSINESS_SCHEMA_VERSION,
+          base: [{ id: "post-1", parentChannelId: "forum-1", parentMessageId: "opener-1" }],
+        },
+      }),
+    )
     rendered.unmount()
   })
 
@@ -1061,7 +1148,7 @@ describe("forum sidebar canonical projection", () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelope())
     seedCommunityAttentionScope(queryClient, { channelId: "post-1", serverId: "server-1", parentChannelId: "forum-1" })
-    const rendered = renderHook(() => useServerSidebarProjection("server-1", null, Date.now(), undefined, false).projection, { wrapper })
+    const rendered = renderProjection(wrapper)
     await waitFor(() => expect(rendered.result.current).toEqual({
       threads: [expect.objectContaining({ id: "post-1", unread: true })],
       parentUnread: { "forum-1": false },
@@ -1085,86 +1172,66 @@ describe("forum sidebar canonical projection", () => {
   })
 
   it("expires a canonical row 72h after its latest activity", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
-    vi.setSystemTime(new Date("2026-09-26T00:00:00.000Z"))
+    useFakeClock("2026-09-26T00:00:00.000Z")
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelopeFor(["post-1"]))
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
+    mockStalledFetch()
+    const rendered = renderSidebar(wrapper)
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(rendered.result.current.threads.map(({ id }) => id)).toEqual(["post-1"])
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync((72 * 60 * 60 * 1000) + 50)
-    })
+    await advanceClock(0)
+    expect(idsOf(rendered.result.current.threads)).toEqual(["post-1"])
+    await advanceClock(EXPIRY_MS + 50)
     expect(rendered.result.current.threads).toEqual([])
     rendered.unmount()
     await invalidateForumSidebarBaseExact(queryClient, "server-1")
   })
 
   it("keeps the server expiry deadline when a title update rebuilds the timer", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
-    vi.setSystemTime(new Date("2026-10-30T00:00:00.000Z"))
+    useFakeClock("2026-10-30T00:00:00.000Z")
     const { queryClient, wrapper } = await setup()
     const response = envelopeFor(["post-1"])
     const serverNow = Date.now() + 60 * 60 * 1000
     response.serverNow = new Date(serverNow).toISOString()
-    setActivity(response, 0, new Date(serverNow - 72 * 60 * 60 * 1000 + 60_000).toISOString())
+    setActivity(response, 0, new Date(serverNow - EXPIRY_MS + 60_000).toISOString())
     await publish(queryClient, response, true)
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    mockStalledFetch()
+    const rendered = renderSidebar(wrapper)
+    await advanceClock(30_000)
     await act(() => { patchForumSidebarTitleExact(queryClient, "server-1", "post-1", "Changed") })
     expect(rendered.result.current.threads[0]?.title).toBe("Changed")
-    await act(async () => { await vi.advanceTimersByTimeAsync(30_024) })
+    await advanceClock(30_024)
     expect(rendered.result.current.threads).toHaveLength(1)
-    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    await advanceClock(1)
     expect(rendered.result.current.threads).toEqual([])
-    expect(getCanonicalCommunityChannels(queryClient).some(({ id }) => id === "post-1")).toBe(true)
+    expect(hasChannel(queryClient, "post-1")).toBe(true)
     rendered.unmount()
     queryClient.clear()
   })
 
   it("deduplicates one cold request across a StrictMode-style remount", async () => {
-    const { wrapper, queryClient } = await setup()
-    let resolveRequest!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve }))
-    const first = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    const { wrapper } = await setup()
+    const req = mockDeferredFetch()
+    const first = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
     first.unmount()
-    const second = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    const second = renderSidebar(wrapper, "post-1")
     expect(apiFetchMock).toHaveBeenCalledOnce()
-    await act(async () => resolveRequest({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: envelopeFor(["post-1"]).channels[0],
-      retainedDisposition: "eligible",
-      resources: envelopeFor(["post-1"]).resources,
-    }))
+    await req.resolveAct(retainedEnvelope("post-1"))
     await waitFor(() => expect(second.result.current.threads[0]?.id).toBe("post-1"))
     second.unmount()
   })
 
   it("restarts a cold request when the retained route candidate changes", async () => {
     const { wrapper } = await setup()
-    let resolveSecond!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock
-      .mockReturnValueOnce(new Promise(() => {}))
-      .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
+    apiFetchMock.mockReturnValueOnce(new Promise(() => {}))
+    const secondReq = mockDeferredFetch(true)
     let retainId: string | null = null
     const rendered = renderHook(() => useForumSidebarThreads("server-1", retainId), { wrapper })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
     retainId = "post-b"
     rendered.rerender()
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2))
-    const retained = envelopeFor(["post-b"])
-    await act(async () => resolveSecond({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: retained.channels[0],
-      retainedDisposition: "eligible",
-      resources: retained.resources,
-    }))
+    await secondReq.resolveAct(retainedEnvelope("post-b"))
     await waitFor(() => expect(rendered.result.current.threads[0]?.id).toBe("post-b"))
     expect(apiFetchMock.mock.calls[1]?.[0]).toContain("retainId=post-b")
     rendered.unmount()
@@ -1172,15 +1239,14 @@ describe("forum sidebar canonical projection", () => {
 
   it("accepts an in-flight response across a transport-only reconnect", async () => {
     const { wrapper, queryClient } = await setup()
-    let resolveRequest!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve }))
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
+    const req = mockDeferredFetch()
+    const rendered = renderSidebar(wrapper)
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
     await act(() => {
       getCommunityDbRegistry(queryClient)!.runtime.ws.actions.markAccessDisconnected()
       getCommunityDbRegistry(queryClient)!.runtime.ws.actions.markAccessConnected()
     })
-    await act(async () => resolveRequest(envelopeFor(["post-1"])))
+    await req.resolveAct(envelopeFor(["post-1"]))
     await waitFor(() => expect(rendered.result.current.threads[0]?.id).toBe("post-1"))
     rendered.unmount()
   })
@@ -1189,28 +1255,18 @@ describe("forum sidebar canonical projection", () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelopeFor(["post-1", "post-2"]))
     const activityAt = new Date(Date.now() - 60_000).toISOString()
-    let resolveRequest!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve }))
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
+    const req = mockDeferredFetch()
+    const rendered = renderSidebar(wrapper)
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(() => { patchForumSidebarTitleExact(queryClient, "server-1", "post-1", "live title") });
-    await act(() => { patchForumSidebarActivityExact(
-      queryClient, "server-1", "post-1", "forum-1", activityAt,
-    ) });
-    await act(() => { patchForumSidebarActivityExact(
-      queryClient, "server-1", "missing", "forum-1", activityAt,
-    ) });
-    await act(() => { purgeCommunityChannel(getCommunityDbRegistry(queryClient)!, "post-2") });
-    await act(async () => resolveRequest(envelopeFor(["post-1", "post-2"])))
+    await act(() => { patchForumSidebarTitleExact(queryClient, "server-1", "post-1", "live title") })
+    await act(() => { patchForumSidebarActivityExact(queryClient, "server-1", "post-1", "forum-1", activityAt) })
+    await act(() => { patchForumSidebarActivityExact(queryClient, "server-1", "missing", "forum-1", activityAt) })
+    await act(() => { purgeCommunityChannel(getCommunityDbRegistry(queryClient)!, "post-2") })
+    await req.resolveAct(envelopeFor(["post-1", "post-2"]))
     await waitFor(() => expect(rendered.result.current.threads).toEqual([
-      expect.objectContaining({
-        id: "post-1",
-        title: "live title",
-        activityAt,
-      }),
+      expect.objectContaining({ id: "post-1", title: "live title", activityAt }),
     ]))
-    expect(getCanonicalCommunityChannels(queryClient).some(({ id }) => id === "post-2"))
-      .toBe(false)
+    expect(hasChannel(queryClient, "post-2")).toBe(false)
     rendered.unmount()
   })
 
@@ -1218,93 +1274,64 @@ describe("forum sidebar canonical projection", () => {
     const { queryClient, wrapper } = await setup()
     await publish(queryClient, envelopeFor(["post-1"]))
     const activityAt = new Date(Date.now() - 60_000).toISOString()
-    let resolveRequest!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve }))
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", "post-1"),
-      { wrapper },
-    )
+    const req = mockDeferredFetch()
+    const rendered = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(() => { patchForumSidebarActivityExact(
-      queryClient, "server-1", "post-1", "forum-1", activityAt,
-    ) });
-    const retained = envelopeFor(["post-1"])
-    await act(async () => resolveRequest({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: retained.channels[0],
-      retainedDisposition: "eligible",
-      resources: retained.resources,
-    }))
-    await waitFor(() => expect(rendered.result.current.threads[0]?.activityAt)
-      .toBe(activityAt))
+    await act(() => { patchForumSidebarActivityExact(queryClient, "server-1", "post-1", "forum-1", activityAt) })
+    await req.resolveAct(retainedEnvelope("post-1"))
+    await waitFor(() => expect(rendered.result.current.threads[0]?.activityAt).toBe(activityAt))
     rendered.unmount()
   })
 
   it("publishes a negative retained response without a matching projected thread", async () => {
     const { wrapper } = await setup()
-    const retained = envelopeFor(["post-1"])
-    apiFetchMock.mockResolvedValue({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: null,
-      retainedDisposition: "opener-archived",
-      resources: retained.resources,
-    })
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", "post-1"),
-      { wrapper },
+    apiFetchMock.mockResolvedValue(
+      negativeRetainedEnvelope("opener-archived", { resources: envelopeFor(["post-1"]).resources }),
     )
+    const rendered = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(rendered.result.current.isSuccess).toBe(true))
     expect(rendered.result.current.threads).toEqual([])
     rendered.unmount()
   })
 
   it("aborts an unobserved cold request after the StrictMode grace", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
+    useFakeClock()
     const { wrapper } = await setup()
     let requestSignal: AbortSignal | undefined
     apiFetchMock.mockImplementation((_url: string, init: RequestInit) => {
       requestSignal = init.signal as AbortSignal
       return new Promise(() => {})
     })
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", "post-1"),
-      { wrapper },
-    )
-    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const rendered = renderSidebar(wrapper, "post-1")
+    await advanceClock(0)
     expect(apiFetchMock).toHaveBeenCalledOnce()
     rendered.unmount()
-    await act(async () => { await vi.advanceTimersByTimeAsync(51) })
+    await advanceClock(51)
     expect(requestSignal?.aborted).toBe(true)
   })
 
   it("keeps invalid canonical activity literal and removes children by parent", async () => {
     const { queryClient } = await setup()
     await publish(queryClient)
-    await act(() => { patchForumSidebarTitleExact(queryClient, "server-1", "post-1", "updated title") });
+    await act(() => { patchForumSidebarTitleExact(queryClient, "server-1", "post-1", "updated title") })
     expect(getCanonicalCommunityMessages(queryClient).find(({ id }) => id === "opener-1")?.content)
       .toBe("updated title")
-    await act(() => { patchForumSidebarActivityExact(queryClient, "server-1", "post-1", "forum-1", "invalid") });
+    await act(() => { patchForumSidebarActivityExact(queryClient, "server-1", "post-1", "forum-1", "invalid") })
     expect(getForumSidebarBase(queryClient, "server-1").threads[0]?.expiresAt).toBe("invalid")
-    await act(() => { removeForumSidebarProjectionExact(queryClient, "server-1", "post-1") });
-    await act(() => { purgeCommunityChannel(getCommunityDbRegistry(queryClient)!, "forum-1") });
-    expect(getCanonicalCommunityChannels(queryClient).some(({ id }) => id === "post-1"))
-      .toBe(false)
+    await act(() => { removeForumSidebarProjectionExact(queryClient, "server-1", "post-1") })
+    await act(() => { purgeCommunityChannel(getCommunityDbRegistry(queryClient)!, "forum-1") })
+    expect(hasChannel(queryClient, "post-1")).toBe(false)
   })
 
   it("renders the Native canonical transport publication and schedules its next expiry", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] })
+    useFakeClock()
     const { queryClient, wrapper } = await setup()
     apiFetchMock.mockResolvedValue(envelopeFor(["post-1", "post-2"]))
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", null),
-      { wrapper },
-    )
-    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
-    expect(rendered.result.current.threads.map(({ id }) => id)).toEqual(["post-2", "post-1"])
+    const rendered = renderSidebar(wrapper)
+    await advanceClock(1)
+    expect(idsOf(rendered.result.current.threads)).toEqual(["post-2", "post-1"])
     expect(rendered.result.current.projectionReady).toBe(true)
-    await act(async () => { await vi.advanceTimersByTimeAsync(72 * 60 * 60 * 1000 - 60_000 + 25) })
+    await advanceClock(EXPIRY_MS - 60_000 + 25)
     expect(rendered.result.current.threads).toEqual([])
     expect(getCanonicalCommunityChannels(queryClient).filter(({ type }) => type === "thread")).toHaveLength(2)
     rendered.unmount()
@@ -1313,33 +1340,17 @@ describe("forum sidebar canonical projection", () => {
 
   it("does not let a stale retained response revive an archived row", async () => {
     const { queryClient, registry, wrapper } = await setup()
-    let resolveStale!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock
-      .mockReturnValueOnce(new Promise((resolve) => { resolveStale = resolve }))
-      .mockResolvedValueOnce({
-        ...envelopeFor([]),
-        canonicalChannels: [],
-        retainedChannel: null,
-        retainedDisposition: "opener-archived",
-      })
-    const rendered = renderHook(() => useForumSidebarThreads("server-1", "post-1"), { wrapper })
+    const staleReq = mockDeferredFetch(true)
+    apiFetchMock.mockResolvedValueOnce(negativeRetainedEnvelope("opener-archived"))
+    const rendered = renderSidebar(wrapper, "post-1")
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(async () => {
-      await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", true)
-    })
+    await act(async () => { await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", true) })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2))
-    const retained = envelopeFor(["post-1"])
-    await act(async () => resolveStale({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: retained.channels[0],
-      retainedDisposition: "eligible",
-      resources: retained.resources,
-    }))
+    await staleReq.resolveAct(retainedEnvelope("post-1"))
     await act(async () => Promise.resolve())
     expect(registry.collections.channels.get("post-1")).toBeUndefined()
-    expect(registry.collections.channelMemberships.get("post-1:viewer:access")).toBeUndefined()
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeUndefined()
+    expect(getMembership(registry, "post-1", "access")).toBeUndefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeUndefined()
     expect(rendered.result.current.threads).toEqual([])
     expect(getForumSidebarBase(queryClient, "server-1").threads).toEqual([])
     rendered.unmount()
@@ -1347,23 +1358,14 @@ describe("forum sidebar canonical projection", () => {
 
   it("does not revive a row when grant races archive and removal", async () => {
     const { queryClient } = await setup()
-    let resolveGrant!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise((resolve) => { resolveGrant = resolve }))
+    const grantReq = mockDeferredFetch()
     const grant = grantForumSidebarChild(queryClient, "server-1", "post-1").catch((error) => error)
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(() => { purgeCommunityChannel(getCommunityDbRegistry(queryClient)!, "post-1") });
+    await act(() => { purgeCommunityChannel(getCommunityDbRegistry(queryClient)!, "post-1") })
     await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", true)
-    const retained = envelopeFor(["post-1"])
-    resolveGrant({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: retained.channels[0],
-      retainedDisposition: "eligible",
-      resources: retained.resources,
-    })
+    grantReq.resolve(retainedEnvelope("post-1"))
     expect((await grant) instanceof CancelledError).toBe(true)
-    expect(getCanonicalCommunityChannels(queryClient).some(({ id }) => id === "post-1"))
-      .toBe(false)
+    expect(hasChannel(queryClient, "post-1")).toBe(false)
   })
 
   it("clears an in-flight removal delta when an unarchive wins", async () => {
@@ -1375,8 +1377,7 @@ describe("forum sidebar canonical projection", () => {
         { once: true },
       ),
     ))
-    const grant = grantForumSidebarChild(queryClient, "server-1", "post-1")
-      .catch(() => undefined)
+    const grant = grantForumSidebarChild(queryClient, "server-1", "post-1").catch(() => undefined)
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
 
     await reconcileForumSidebarArchiveTag(queryClient, "server-1", "post-1", false)
@@ -1386,86 +1387,48 @@ describe("forum sidebar canonical projection", () => {
   it("preserves notify on opener-archived negative retain and removes notify only on genuine-negative", async () => {
     const { queryClient, registry } = await setup()
     await publish(queryClient)
-    await publishCommunityForumSidebar(queryClient, {
-      serverId: "server-1",
-      resources: envelopeFor([]).resources,
-      channels: [],
-      openers: [],
-      negativeRetain: { id: "post-1", disposition: "opener-archived" },
-      proof: {
-        token: captureCommunityLiveSnapshotToken(queryClient),
-        signal: undefined,
-      },
-    })
-
+    const publishNeg = (disposition: "opener-archived" | "genuine-negative") =>
+      publishCommunityForumSidebar(queryClient, {
+        serverId: "server-1",
+        resources: envelopeFor([]).resources,
+        channels: [],
+        openers: [],
+        negativeRetain: { id: "post-1", disposition },
+        proof: { token: captureCommunityLiveSnapshotToken(queryClient), signal: undefined },
+      })
+    await publishNeg("opener-archived")
     expect(registry.collections.channels.get("post-1")).toMatchObject({ archived: false, tags: ["archived"] })
-    expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeDefined()
+    expect(getMembership(registry, "post-1", "access")).toBeDefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeDefined()
     expect(getForumSidebarBase(queryClient, "server-1").threads).toEqual([])
 
-    await publishCommunityForumSidebar(queryClient, {
-      serverId: "server-1",
-      resources: envelopeFor([]).resources,
-      channels: [],
-      openers: [],
-      negativeRetain: { id: "post-1", disposition: "genuine-negative" },
-      proof: {
-        token: captureCommunityLiveSnapshotToken(queryClient),
-        signal: undefined,
-      },
-    })
-    expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeUndefined()
+    await publishNeg("genuine-negative")
+    expect(getMembership(registry, "post-1", "access")).toBeDefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeUndefined()
   })
 
   it("clears hidden unread ownership when a canonical refetch removes participation", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
-    apiFetchMock.mockResolvedValue({
-      ...envelopeFor([]),
-      canonicalChannels: [],
-      retainedChannel: null,
-      retainedDisposition: "genuine-negative",
-    })
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", "post-1"),
-      { wrapper },
-    )
+    apiFetchMock.mockResolvedValue(negativeRetainedEnvelope("genuine-negative"))
+    const rendered = renderSidebar(wrapper, "post-1")
 
-    await waitFor(() => expect(rendered.result.current).toMatchObject({
-      threads: [],
-      parentUnread: {},
-    }))
+    await waitFor(() => expect(rendered.result.current).toMatchObject({ threads: [], parentUnread: {} }))
     expect(registry.collections.channels.get("post-1")).not.toHaveProperty("unread")
-    expect(registry.collections.channelMemberships.get("post-1:viewer:access"))
-      .toBeDefined()
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify"))
-      .toBeUndefined()
+    expect(getMembership(registry, "post-1", "access")).toBeDefined()
+    expect(getMembership(registry, "post-1", "notify")).toBeUndefined()
     rendered.unmount()
   })
 
   it("keeps cold hidden-child unread ownership in canonical rows without bubbling onto parent", async () => {
     const { queryClient, registry, wrapper } = await setup()
-    ingestServerDetail(registry, serverDirectoryFixture({
-      id: "server-1", name: "Server", discriminator: "0001", description: "",
-      icon: null, ownerId: "viewer", categories: [{
-        id: "cat-1", name: "Forums", channels: [{
-          id: "forum-1", name: "forum", active: false, unread: false, type: "forum",
-        }],
-      }],
-      forumUnreadState: {
-        "forum-1": { baseUnread: false, childIds: ["hidden-child"] },
-      },
+    ingestServerDetail(registry, makeServerDirectory({
+      forumUnreadState: { "forum-1": { baseUnread: false, childIds: ["hidden-child"] } },
     }))
-    seedCommunityAttentionScope(queryClient, { channelId: "hidden-child", serverId: "server-1", parentChannelId: "forum-1" })
-    const rendered = renderHook(
-      () => useServerSidebarProjection("server-1", null, Date.now(), undefined, false).projection,
-      { wrapper },
-    )
+    seedCommunityAttentionScope(queryClient, {
+      channelId: "hidden-child", serverId: "server-1", parentChannelId: "forum-1",
+    })
+    const rendered = renderProjection(wrapper)
     await waitFor(() => expect(rendered.result.current).toEqual({
       threads: [],
       parentUnread: { "forum-1": false },
@@ -1484,10 +1447,7 @@ describe("forum sidebar canonical projection", () => {
     await publish(queryClient)
     registry.collections.channelMemberships.utils.writeDelete("post-1:viewer:notify")
     seedCommunityAttentionScope(queryClient, { channelId: "post-1", serverId: "server-1", parentChannelId: "forum-1" })
-    const rendered = renderHook(
-      () => useServerSidebarProjection("server-1", null, Date.now(), undefined, false).projection,
-      { wrapper },
-    )
+    const rendered = renderProjection(wrapper)
     await waitFor(() => expect(rendered.result.current).toEqual({
       threads: [],
       parentUnread: { "forum-1": false },
@@ -1503,7 +1463,8 @@ describe("forum sidebar canonical projection", () => {
   it("uses exact scope attention beyond the bounded item window for thread dots", async () => {
     const { queryClient, registry, wrapper } = await setup()
     await publish(queryClient)
-    ingestAttentionSnapshot(registry, { included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+    ingestAttentionSnapshot(registry, {
+      included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
       resources: envelope().resources,
       scopes: [{
         scopeId: "post-1",
@@ -1520,10 +1481,7 @@ describe("forum sidebar canonical projection", () => {
       truncated: true,
     })
 
-    const rendered = renderHook(
-      () => useForumSidebarThreads("server-1", null),
-      { wrapper },
-    )
+    const rendered = renderSidebar(wrapper)
 
     await waitFor(() => expect(rendered.result.current).toMatchObject({
       threads: [expect.objectContaining({ id: "post-1", unread: true })],
@@ -1537,16 +1495,8 @@ describe("forum sidebar canonical projection", () => {
     const { queryClient } = await setup()
     await publish(queryClient, envelope(), true)
     const { queryClient: restoredClient, wrapper } = await restorePersistedSidebar(queryClient)
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
-    const frames: string[][] = []
-    const rendered = renderHook(
-      () => {
-        const sidebar = useForumSidebarThreads("server-1", null)
-        frames.push(sidebar.threads.map(({ id }) => id))
-        return sidebar
-      },
-      { wrapper },
-    )
+    mockStalledFetch()
+    const { frames, view: rendered } = renderSidebarFrames(wrapper, (s) => s.threads.map(({ id }) => id))
     expect(frames[0]).toEqual(["post-1"])
     expect(rendered.result.current.fetchStatus).toBe("fetching")
     const route = renderHook(() => useChannelMetadata("server-1", "post-1"), { wrapper })
@@ -1563,11 +1513,9 @@ describe("forum sidebar canonical projection", () => {
     for (const name of ["channels", "channelMemberships", "messages"] as const) {
       expect(restored.registry.hasRestoredCollection(name)).toBe(true)
     }
-    expect(restored.queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toBeUndefined()
-    let resolveForum!: (value: SidebarThreadEnvelope) => void
-    let rejectForum!: (error: Error) => void
+    expect(sidebarData(restored.queryClient)).toBeUndefined()
+    const forumReq = mockDeferredFetch()
     let settled = false
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>((resolve, reject) => { resolveForum = resolve; rejectForum = reject }))
     const view = render(createElement(ProjectedSidebar), { wrapper: restored.wrapper })
     try {
       await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
@@ -1575,8 +1523,8 @@ describe("forum sidebar canonical projection", () => {
       expect(view.queryByTestId(tid.channelRow("forum-1"))).toBeNull()
       await act(async () => {
         settled = true
-        if (outcome === "error") rejectForum(new Error("Forum unavailable"))
-        else resolveForum(outcome === "post" ? envelope() : envelopeFor([]))
+        if (outcome === "error") forumReq.reject(new Error("Forum unavailable"))
+        else forumReq.resolve(outcome === "post" ? envelope() : envelopeFor([]))
       })
       await waitFor(() => expect(view.queryByTestId(tid.channelSidebarPending("server-1"))).toBeNull())
       if (outcome === "error") {
@@ -1585,10 +1533,9 @@ describe("forum sidebar canonical projection", () => {
       } else expect(view.getByTestId(tid.channelRow("forum-1"))).toBeInTheDocument()
       if (outcome === "post") expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toBeInTheDocument()
       else expect(view.queryByTestId(tid.forumSidebarThread("post-1"))).toBeNull()
-      expect(restored.queryClient.getQueryState(communityKeys.forumSidebarThreads("server-1"))?.status)
-        .toBe(outcome === "error" ? "error" : "success")
+      expect(sidebarState(restored.queryClient)?.status).toBe(outcome === "error" ? "error" : "success")
     } finally {
-      if (!settled) await act(async () => { resolveForum(envelopeFor([])) })
+      if (!settled) await forumReq.resolveAct(envelopeFor([]))
       view.unmount()
     }
   })
@@ -1596,54 +1543,45 @@ describe("forum sidebar canonical projection", () => {
   it("reveals a completed empty warm read on the first remount frame", async () => {
     const { wrapper } = await setup()
     apiFetchMock.mockResolvedValue(envelopeFor([]))
-    const first = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper })
+    const first = renderSidebar(wrapper)
     await waitFor(() => expect(first.result.current.isSuccess).toBe(true))
     first.unmount()
     apiFetchMock.mockClear()
-    const frames: boolean[] = []
-    const second = renderHook(() => {
-      const forum = useForumSidebarThreads("server-1", null)
-      frames.push(forum.projectionReady)
-      return forum
-    }, { wrapper })
+    const { frames, view: second } = renderSidebarFrames(wrapper, (f) => f.projectionReady)
     expect(frames[0]).toBe(true)
     expect(second.result.current.threads).toEqual([])
     expect(apiFetchMock).not.toHaveBeenCalled()
     second.unmount()
   })
+
   it.each(["primary-first", "forum-first"])("reveals one complete target with %s source completion", async order => {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const registry = createCommunityDbRegistry(queryClient, "viewer")
-    await registry.preload()
-    const unregister = registerCommunityDbRegistry(registry)
-    cleanups.push(unregister, registry.cleanup.bind(registry))
-    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: queryClient }, createElement(CommunityDbProvider, { registry }, children))
-    let release!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>(resolve => { release = resolve }))
+    const { registry, wrapper } = await setupBare()
+    const forumReq = mockDeferredFetch()
     const view = render(createElement(ProjectedSidebar), { wrapper })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    const publishPrimary = () => ingestServerDetail(registry, serverDirectoryFixture({ id: "server-1", name: "Server", discriminator: "0001", description: "", icon: null, ownerId: "viewer",
-      categories: [{ id: "cat-1", name: "Forum", channels: [{ id: "forum-1", name: "Forum", type: "forum", active: false, unread: false }] }] }))
+    const publishPrimary = () => ingestServerDetail(registry, makeServerDirectory({
+      categories: [{
+        id: "cat-1",
+        name: "Forum",
+        channels: [{ id: "forum-1", name: "Forum", type: "forum", active: false, unread: false }],
+      }],
+    }))
     if (order === "primary-first") await act(publishPrimary)
-    else await act(async () => { release(envelope()) })
-    expect(view.getByTestId(tid.channelSidebarPending("server-1"))).toBeVisible()
-    expect(view.queryByTestId(tid.channelRow("forum-1"))).toBeNull()
-    expect(view.queryByTestId(tid.forumSidebarThread("post-1"))).toBeNull()
-    if (order === "primary-first") await act(async () => { release(envelope()) })
+    else await forumReq.resolveAct(envelope())
+    expectSidebarPending(view, ["post-1"])
+    if (order === "primary-first") await forumReq.resolveAct(envelope())
     else await act(publishPrimary)
-    await waitFor(() => expect(view.queryByTestId(tid.channelSidebarPending("server-1"))).toBeNull())
-    expect(view.getByTestId(tid.channelRow("forum-1"))).toBeVisible()
-    expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toBeVisible()
+    await expectSidebarRevealed(view, ["post-1"])
     view.unmount()
   })
 
   it("ends an incomplete successful response as one error and accepts an explicit retry", async () => {
     const owner = await setup()
     apiFetchMock.mockResolvedValue({ ...envelope(), included: { parentMessages: [] } })
-    const view = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper: owner.wrapper })
+    const view = renderSidebar(owner.wrapper)
     await waitFor(() => expect(view.result.current.sidebar.status).toBe("error"))
     expect(apiFetchMock).toHaveBeenCalledOnce()
-    expect(owner.queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toBeUndefined()
+    expect(sidebarData(owner.queryClient)).toBeUndefined()
     apiFetchMock.mockResolvedValue(envelope())
     await act(async () => { await view.result.current.refetch() })
     await waitFor(() => expect(view.result.current.sidebar.status).toBe("ready"))
@@ -1655,35 +1593,24 @@ describe("forum sidebar canonical projection", () => {
     const owner = await setup()
     await publish(owner.queryClient)
     const target = kind === "restored" ? await restorePersistedSidebar(owner.queryClient) : owner
-    let release!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>(resolve => { release = resolve }))
+    const forumReq = mockDeferredFetch()
     const view = render(createElement(ProjectedSidebar), { wrapper: target.wrapper })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    expect(view.getByTestId(tid.channelSidebarPending("server-1"))).toBeVisible()
-    expect(view.queryByTestId(tid.channelRow("forum-1"))).toBeNull()
-    expect(view.queryByTestId(tid.forumSidebarThread("post-1"))).toBeNull()
-    await act(async () => { release(envelopeFor(["post-1", "post-2"])) })
-    await waitFor(() => expect(view.queryByTestId(tid.channelSidebarPending("server-1"))).toBeNull())
-    expect(view.getByTestId(tid.channelRow("forum-1"))).toBeVisible()
-    expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toBeVisible()
-    expect(view.getByTestId(tid.forumSidebarThread("post-2"))).toBeVisible()
+    expectSidebarPending(view, ["post-1"])
+    await forumReq.resolveAct(envelopeFor(["post-1", "post-2"]))
+    await expectSidebarRevealed(view, ["post-1", "post-2"])
     view.unmount()
   })
 
   it("restores a completed empty window on its first frame while revalidating", async () => {
     const owner = await setup()
     apiFetchMock.mockResolvedValue(envelopeFor([]))
-    const first = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper: owner.wrapper })
+    const first = renderSidebar(owner.wrapper)
     await waitFor(() => expect(first.result.current.sidebar.status).toBe("ready"))
     first.unmount()
     const target = await restorePersistedSidebar(owner.queryClient)
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
-    const frames: string[] = []
-    const view = renderHook(() => {
-      const result = useForumSidebarThreads("server-1", null)
-      frames.push(result.sidebar.status)
-      return result
-    }, { wrapper: target.wrapper })
+    mockStalledFetch()
+    const { frames, view } = renderSidebarFrames(target.wrapper, (r) => r.sidebar.status)
     expect(frames[0]).toBe("ready")
     expect(view.result.current.threads).toEqual([])
     expect(view.result.current.fetchStatus).toBe("fetching")
@@ -1693,38 +1620,46 @@ describe("forum sidebar canonical projection", () => {
   it("persists the last successful window after a refresh failure without restoring error or access proof", async () => {
     const owner = await setup()
     apiFetchMock.mockResolvedValue(envelope())
-    const first = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper: owner.wrapper })
+    const first = renderSidebar(owner.wrapper)
     await waitFor(() => expect(first.result.current.sidebar.status).toBe("ready"))
     apiFetchMock.mockRejectedValue(new Error("Refresh unavailable"))
     await act(async () => { await first.result.current.refetch() })
-    expect(owner.queryClient.getQueryState(communityKeys.forumSidebarThreads("server-1"))?.status).toBe("error")
+    expect(sidebarState(owner.queryClient)?.status).toBe("error")
     await waitFor(() => expect(first.result.current.isError).toBe(true))
     expect(first.result.current.sidebar.status).toBe("ready")
     first.unmount()
     const target = await restorePersistedSidebar(owner.queryClient)
-    expect(target.queryClient.getQueryState(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ status: "success", error: null, data: { verifiedEpoch: -1, threads: [] } })
-    apiFetchMock.mockReturnValue(new Promise(() => {}))
-    const view = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper: target.wrapper })
+    expect(sidebarState(target.queryClient)).toMatchObject({
+      status: "success", error: null, data: { verifiedEpoch: -1, threads: [] },
+    })
+    mockStalledFetch()
+    const view = renderSidebar(target.wrapper)
     expect(view.result.current.sidebar.status).toBe("ready")
-    expect(view.result.current.threads.map(row => row.id)).toEqual(["post-1"])
+    expect(idsOf(view.result.current.threads)).toEqual(["post-1"])
     view.unmount()
   })
 
   it("rejects the window after the real message budget prunes its opener and starts a fresh read", async () => {
     const owner = await setup()
     await publish(owner.queryClient, envelope(), true)
-    ingestMessages(owner.registry, "forum-1", messageSeedFixture("forum-1", Array.from({ length: MAX_PERSISTED_MESSAGES_PER_SCOPE }, (_, index) => ({
-      id: `newer-${index}`, type: "chat" as const, content: "Newer", seq: index + 2, createdAt: new Date().toISOString(),
-    }))))
+    ingestMessages(owner.registry, "forum-1", messageSeedFixture("forum-1", Array.from(
+      { length: MAX_PERSISTED_MESSAGES_PER_SCOPE },
+      (_, index) => ({
+        id: `newer-${index}`,
+        type: "chat" as const,
+        content: "Newer",
+        seq: index + 2,
+        createdAt: new Date().toISOString(),
+      }),
+    )))
     const target = await restorePersistedSidebar(owner.queryClient)
     expect(target.registry.collections.messages.get("opener-1")).toBeUndefined()
-    expect(target.queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toBeUndefined()
-    let release!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>(resolve => { release = resolve }))
+    expect(sidebarData(target.queryClient)).toBeUndefined()
+    const forumReq = mockDeferredFetch()
     const view = render(createElement(ProjectedSidebar), { wrapper: target.wrapper })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
     expect(view.getByTestId(tid.channelSidebarPending("server-1"))).toBeVisible()
-    await act(async () => { release(envelope()) })
+    await forumReq.resolveAct(envelope())
     await waitFor(() => expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toBeVisible())
     view.unmount()
   })
@@ -1732,12 +1667,13 @@ describe("forum sidebar canonical projection", () => {
   it.each(["opener", "legacy-result"])("actively repairs a warm window after local %s loss without a retirement invalidation", async missing => {
     const owner = await setup()
     await publish(owner.queryClient, envelope(), true)
-    if (missing === "legacy-result") owner.queryClient.setQueryData(communityKeys.forumSidebarThreads("server-1"), {
-      threads: [], serverNow: new Date().toISOString(), serverClockOffsetMs: 0, verifiedEpoch: -1,
-    })
-    let release!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>(resolve => { release = resolve }))
-    const view = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper: owner.wrapper })
+    if (missing === "legacy-result") {
+      owner.queryClient.setQueryData(communityKeys.forumSidebarThreads("server-1"), {
+        threads: [], serverNow: new Date().toISOString(), serverClockOffsetMs: 0, verifiedEpoch: -1,
+      })
+    }
+    const forumReq = mockDeferredFetch()
+    const view = renderSidebar(owner.wrapper)
     if (missing === "opener") {
       expect(view.result.current.sidebar.status).toBe("ready")
       expect(apiFetchMock).not.toHaveBeenCalled()
@@ -1745,8 +1681,8 @@ describe("forum sidebar canonical projection", () => {
     }
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
     expect(view.result.current.sidebar.status).toBe("pending")
-    expect(new URL(String(apiFetchMock.mock.calls[0]![0]), "http://localhost").pathname).toBe("/api/community/servers/server-1/channels")
-    await act(async () => { release(envelope()) })
+    expect(fetchCallUrl(0).pathname).toBe("/api/community/servers/server-1/channels")
+    await forumReq.resolveAct(envelope())
     await waitFor(() => expect(view.result.current.sidebar.status).toBe("ready"))
     expect(view.result.current.threads[0]).toMatchObject({ id: "post-1", title: "Canonical title" })
     view.unmount()
@@ -1755,14 +1691,13 @@ describe("forum sidebar canonical projection", () => {
   it("actively rereads an Infinity window when a referenced canonical post retires", async () => {
     const owner = await setup()
     await publish(owner.queryClient, envelope(), true)
-    let release!: (value: SidebarThreadEnvelope) => void
-    apiFetchMock.mockReturnValue(new Promise<SidebarThreadEnvelope>(resolve => { release = resolve }))
-    const view = renderHook(() => useForumSidebarThreads("server-1", null), { wrapper: owner.wrapper })
+    const forumReq = mockDeferredFetch()
+    const view = renderSidebar(owner.wrapper)
     expect(view.result.current.sidebar.status).toBe("ready")
     expect(apiFetchMock).not.toHaveBeenCalled()
     await act(() => { purgeCommunityChannel(owner.registry, "post-1") })
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
-    await act(async () => { release(envelopeFor([])) })
+    await forumReq.resolveAct(envelopeFor([]))
     await waitFor(() => expect(view.result.current.sidebar.status).toBe("ready"))
     expect(view.result.current.threads).toEqual([])
     expect(owner.registry.collections.channels.has("post-1")).toBe(false)
@@ -1771,62 +1706,55 @@ describe("forum sidebar canonical projection", () => {
 
   it("records the same base owner for grant and reconnect while keeping retained separate", async () => {
     const { queryClient } = await setup()
-    const base = envelopeFor(["base-post"])
-    const extra = envelopeFor(["retained-post"])
-    apiFetchMock.mockResolvedValue({ ...base, canonicalChannels: base.channels, retainedChannel: extra.channels[0], retainedDisposition: "eligible",
-      resources: fullResourceBundleFixture("viewer", base.resources.servers,
-        [...base.resources.channels, ...extra.resources.channels.filter(row => !base.resources.channels.some(known => known.id === row.id))],
-        [...base.resources.messages, ...extra.resources.messages]) })
+    apiFetchMock.mockResolvedValue(retainedEnvelope("retained-post", ["base-post"]))
     await grantForumSidebarChild(queryClient, "server-1", "retained-post")
-    expect(queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ threads: [], window: {
-      base: [{ id: "base-post" }], retained: { id: "retained-post", disposition: "eligible", reference: { id: "retained-post" } },
-    } })
+    expect(sidebarData(queryClient)).toMatchObject({
+      threads: [],
+      window: {
+        base: [{ id: "base-post" }],
+        retained: { id: "retained-post", disposition: "eligible", reference: { id: "retained-post" } },
+      },
+    })
     apiFetchMock.mockResolvedValue(envelopeFor([]))
     await reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
-    expect(queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ threads: [], window: { base: [], retained: null } })
+    expect(sidebarData(queryClient)).toMatchObject({
+      threads: [], window: { base: [], retained: null },
+    })
   })
 
   it("normalizes renamed text-channel side thread names while keeping forum post opener titles", () => {
-    const activityAt = new Date(Date.now() - 60_000).toISOString()
-    const expiresAt = new Date(Date.parse(activityAt) + 72 * 60 * 60 * 1000).toISOString()
-    const server = serverResourceFixture({ id: "server-1", ownerId: "viewer" })
-    const parents = [
-      channelResourceFixture({ id: "text-public", serverId: server.id, type: "text", name: "general", categoryId: "cat-public" }),
-      channelResourceFixture({ id: "text-private", serverId: server.id, type: "text", name: "ops", categoryId: "cat-private" }),
-      channelResourceFixture({ id: "forum-1", serverId: server.id, type: "forum", name: "forum", categoryId: "cat-public" }),
-    ]
-    const threads = [
-      channelResourceFixture({ id: "thread-public", serverId: server.id, type: "thread", name: "renamed-public", parentChannelId: "text-public", parentMessageId: "opener-public", lastMessageAt: activityAt }),
-      channelResourceFixture({ id: "thread-private", serverId: server.id, type: "thread", name: "renamed-private", parentChannelId: "text-private", parentMessageId: "opener-private", lastMessageAt: activityAt }),
-      channelResourceFixture({ id: "thread-fallback", serverId: server.id, type: "thread", name: "", parentChannelId: "text-public", parentMessageId: "opener-fallback", lastMessageAt: activityAt }),
-      channelResourceFixture({ id: "post-1", serverId: server.id, type: "thread", name: "stale-forum-slug", parentChannelId: "forum-1", parentMessageId: "opener-forum", lastMessageAt: activityAt }),
-    ]
-    const openers = [
-      messageResourceFixture({ id: "opener-public", channelId: "text-public", content: "Original public message" }),
-      messageResourceFixture({ id: "opener-private", channelId: "text-private", content: "Original private message" }),
-      messageResourceFixture({ id: "opener-fallback", channelId: "text-public", content: "Empty-name fallback message" }),
-      messageResourceFixture({ id: "opener-forum", channelId: "forum-1", content: "Canonical forum post title" }),
-    ]
-    const summaries = threads.map((thread) => CommunityForumSidebarChannelSummarySchema.parse({
-      id: thread.id,
-      name: thread.name,
-      serverId: server.id,
-      parentChannelId: thread.parentChannelId,
-      parentMessageId: thread.parentMessageId,
-      activityAt,
-      expiresAt,
-      unread: false,
-    }))
-    const normalized = normalizeForumSidebarEnvelope({
-      schemaVersion: BUSINESS_SCHEMA_VERSION,
-      serverId: server.id,
-      channels: summaries,
-      canonicalChannels: summaries,
-      retainedChannel: null,
-      retainedDisposition: null,
-      serverNow: new Date().toISOString(),
-      resources: fullResourceBundleFixture("viewer", [server], [...parents, ...threads], openers),
-    }, null)
+    const normalized = normalizeForumSidebarEnvelope(
+      buildSidebarEnvelope({
+        parents: [
+          { id: "text-public", type: "text", name: "general", categoryId: "cat-public" },
+          { id: "text-private", type: "text", name: "ops", categoryId: "cat-private" },
+          { id: "forum-1", type: "forum", name: "forum", categoryId: "cat-public" },
+        ],
+        threads: [
+          {
+            id: "thread-public",
+            name: "renamed-public",
+            parentChannelId: "text-public",
+            parentMessageId: "opener-public",
+          },
+          {
+            id: "thread-private",
+            name: "renamed-private",
+            parentChannelId: "text-private",
+            parentMessageId: "opener-private",
+          },
+          { id: "thread-fallback", name: "", parentChannelId: "text-public", parentMessageId: "opener-fallback" },
+          { id: "post-1", name: "stale-forum-slug", parentChannelId: "forum-1", parentMessageId: "opener-forum" },
+        ],
+        openers: [
+          { id: "opener-public", channelId: "text-public", content: "Original public message" },
+          { id: "opener-private", channelId: "text-private", content: "Original private message" },
+          { id: "opener-fallback", channelId: "text-public", content: "Empty-name fallback message" },
+          { id: "opener-forum", channelId: "forum-1", content: "Canonical forum post title" },
+        ],
+      }),
+      null,
+    )
 
     const titleById = new Map(normalized.base.threads.map((thread) => [thread.id, thread.title]))
     expect(titleById.get("thread-public")).toBe("renamed-public")
@@ -1839,61 +1767,46 @@ describe("forum sidebar canonical projection", () => {
     const parentId = visibility === "public" ? "text-public" : "text-private"
     const threadId = visibility === "public" ? "thread-public" : "thread-private"
     const openerId = visibility === "public" ? "opener-public" : "opener-private"
-    const buildEnvelope = (threadName: string, openerContent: string, forumOpenerContent = "Forum opener title"): SidebarThreadEnvelope => {
-      const activityAt = new Date(Date.now() - 60_000).toISOString()
-      const expiresAt = new Date(Date.parse(activityAt) + 72 * 60 * 60 * 1000).toISOString()
-      const server = serverResourceFixture({ id: "server-1", ownerId: "viewer" })
-      const parents = [
-        channelResourceFixture({ id: parentId, serverId: server.id, type: "text", name: visibility === "public" ? "general" : "ops", categoryId: "cat-1" }),
-        channelResourceFixture({ id: "forum-1", serverId: server.id, type: "forum", name: "forum", categoryId: "cat-1" }),
-      ]
-      const threads = [
-        channelResourceFixture({ id: threadId, serverId: server.id, type: "thread", name: threadName, parentChannelId: parentId, parentMessageId: openerId, lastMessageAt: activityAt }),
-        channelResourceFixture({ id: "post-1", serverId: server.id, type: "thread", name: "stale-forum-slug", parentChannelId: "forum-1", parentMessageId: "opener-forum", lastMessageAt: activityAt }),
-      ]
-      const openers = [
-        messageResourceFixture({ id: openerId, channelId: parentId, content: openerContent }),
-        messageResourceFixture({ id: "opener-forum", channelId: "forum-1", content: forumOpenerContent }),
-      ]
-      const summaries = threads.map((thread) => CommunityForumSidebarChannelSummarySchema.parse({
-        id: thread.id,
-        name: thread.name,
-        serverId: server.id,
-        parentChannelId: thread.parentChannelId,
-        parentMessageId: thread.parentMessageId,
-        activityAt,
-        expiresAt,
-        unread: false,
-      }))
-      return {
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-        serverId: server.id,
-        channels: summaries,
-        canonicalChannels: summaries,
-        retainedChannel: null,
-        retainedDisposition: null,
-        serverNow: new Date().toISOString(),
-        resources: fullResourceBundleFixture("viewer", [server], [...parents, ...threads], openers),
-      }
-    }
-
-    const seedDirectory = (registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>) => ingestServerDetail(registry, serverDirectoryFixture({
-      id: "server-1",
-      name: "Server",
-      discriminator: "0001",
-      description: "",
-      icon: null,
-      ownerId: "viewer",
-      categories: [{
-        id: "cat-1",
-        name: visibility === "public" ? "Channels" : "Private",
-        private: visibility === "private",
-        channels: [
-          { id: parentId, name: visibility === "public" ? "general" : "ops", type: "text", active: false, unread: false },
-          { id: "forum-1", name: "forum", type: "forum", active: false, unread: false },
+    const parentName = visibility === "public" ? "general" : "ops"
+    const buildEnv = (threadName: string, openerContent: string, forumOpenerContent = "Forum opener title") =>
+      buildSidebarEnvelope({
+        parents: [
+          { id: parentId, type: "text", name: parentName, categoryId: "cat-1" },
+          { id: "forum-1", type: "forum", name: "forum", categoryId: "cat-1" },
         ],
-      }],
-    }))
+        threads: [
+          { id: threadId, name: threadName, parentChannelId: parentId, parentMessageId: openerId },
+          { id: "post-1", name: "stale-forum-slug", parentChannelId: "forum-1", parentMessageId: "opener-forum" },
+        ],
+        openers: [
+          { id: openerId, channelId: parentId, content: openerContent },
+          { id: "opener-forum", channelId: "forum-1", content: forumOpenerContent },
+        ],
+      })
+
+    const seedDirectory = (registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>) =>
+      ingestServerDetail(registry, makeServerDirectory({
+        categories: [{
+          id: "cat-1",
+          name: visibility === "public" ? "Channels" : "Private",
+          private: visibility === "private",
+          channels: [
+            { id: parentId, name: parentName, type: "text", active: false, unread: false },
+            { id: "forum-1", name: "forum", type: "forum", active: false, unread: false },
+          ],
+        }],
+      }))
+
+    const mockFetchFor = (threadName: string, openerContent: string, forumOpenerContent?: string) => {
+      apiFetchMock.mockImplementation((url: string) =>
+        url.includes(`/api/community/channels/${threadId}/messages`)
+          ? Promise.resolve(conversationEntryFromChannel(channelResourceFixture({
+              id: threadId, serverId: "server-1", type: "thread",
+              name: threadName, parentChannelId: parentId, parentMessageId: openerId,
+            })))
+          : Promise.resolve(buildEnv(threadName, openerContent, forumOpenerContent)),
+      )
+    }
 
     function SidebarAndThreadHeader({ targetThreadId }: { targetThreadId: string }) {
       const server = useServerTreeProjection("server-1")
@@ -1929,82 +1842,59 @@ describe("forum sidebar canonical projection", () => {
       )
     }
 
+    const expectTitles = (view: ReturnType<typeof render>, threadTitle: string, forumTitle?: string) => {
+      expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent(threadTitle)
+      expect(view.getByTestId("thread-header-title")).toHaveTextContent(threadTitle)
+      if (forumTitle) expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent(forumTitle)
+    }
+
     const owner = await setup()
     await act(() => seedDirectory(owner.registry))
-    apiFetchMock.mockImplementation((url: string) => {
-      if (url.includes(`/api/community/channels/${threadId}/messages`)) {
-        return Promise.resolve(conversationEntryFromChannel(channelResourceFixture({
-          id: threadId,
-          serverId: "server-1",
-          type: "thread",
-          name: "initial-thread-name",
-          parentChannelId: parentId,
-          parentMessageId: openerId,
-        })))
-      }
-      return Promise.resolve(buildEnvelope("initial-thread-name", "Original root message"))
-    })
+    mockFetchFor("initial-thread-name", "Original root message")
 
     const view = render(createElement(SidebarAndThreadHeader, { targetThreadId: threadId }), { wrapper: owner.wrapper })
-    await waitFor(() => expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("initial-thread-name"))
+    await waitFor(() =>
+      expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("initial-thread-name"),
+    )
     await waitFor(() => expect(view.getByTestId("thread-header-title")).toHaveTextContent("initial-thread-name"))
     expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Forum opener title")
 
     // Live rename via WS child_update updates sidebar row and thread header immediately
-    await act(() => {
-      projectCommunityWsEventToDb(owner.queryClient, {
-        type: "community:channel.child_update",
-        parentChannelId: parentId,
-        channelId: threadId,
-        changes: { name: "saved-thread-name" },
-      })
-    })
-    await waitFor(() => expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name"))
+    await emitChildUpdate(owner.queryClient, { name: "saved-thread-name" }, threadId, parentId)
+    await waitFor(() =>
+      expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name"),
+    )
     expect(view.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name")
 
     // Editing the opening message in another tab must not revert sidebar row or thread header
     await act(() => {
       patchCanonicalCommunityMessage(owner.queryClient, openerId, (row) => ({
-        ...row,
-        content: "Edited opening message from second tab",
+        ...row, content: "Edited opening message from second tab",
       }))
       patchCanonicalCommunityMessage(owner.queryClient, "opener-forum", (row) => ({
-        ...row,
-        content: "Edited forum opener title",
+        ...row, content: "Edited forum opener title",
       }))
     })
-    expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name")
-    expect(view.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name")
-    expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Edited forum opener title")
+    expectTitles(view, "saved-thread-name", "Edited forum opener title")
 
     // patchForumSidebarTitleExact updates channel.name for text parents without mutating opener content
-    await act(() => {
-      patchForumSidebarTitleExact(owner.queryClient, "server-1", threadId, "patched-thread-name")
-    })
-    expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("patched-thread-name")
-    expect(view.getByTestId("thread-header-title")).toHaveTextContent("patched-thread-name")
+    await act(() => { patchForumSidebarTitleExact(owner.queryClient, "server-1", threadId, "patched-thread-name") })
+    expectTitles(view, "patched-thread-name")
     expect(owner.registry.collections.messages.get(openerId)?.content).toBe("Edited opening message from second tab")
     view.unmount()
 
     // Reload: fresh session hydrating from server carrying the saved thread name + edited opening message
     const reloaded = await setup()
     await act(() => seedDirectory(reloaded.registry))
-    apiFetchMock.mockImplementation((url: string) => {
-      if (url.includes(`/api/community/channels/${threadId}/messages`)) {
-        return Promise.resolve(conversationEntryFromChannel(channelResourceFixture({
-          id: threadId,
-          serverId: "server-1",
-          type: "thread",
-          name: "saved-thread-name",
-          parentChannelId: parentId,
-          parentMessageId: openerId,
-        })))
-      }
-      return Promise.resolve(buildEnvelope("saved-thread-name", "Edited opening message from second tab", "Edited forum opener title"))
-    })
+    mockFetchFor("saved-thread-name", "Edited opening message from second tab", "Edited forum opener title")
 
-    const reloadedView = render(createElement(SidebarAndThreadHeader, { targetThreadId: threadId }), { wrapper: reloaded.wrapper })
-    await waitFor(() => expect(reloadedView.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name"))
+    const reloadedView = render(
+      createElement(SidebarAndThreadHeader, { targetThreadId: threadId }),
+      { wrapper: reloaded.wrapper },
+    )
+    await waitFor(() =>
+      expect(reloadedView.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name"),
+    )
     await waitFor(() => expect(reloadedView.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name"))
     expect(reloadedView.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Edited forum opener title")
     reloadedView.unmount()
@@ -2015,7 +1905,7 @@ describe("forum sidebar canonical projection", () => {
     apiFetchMock.mockResolvedValueOnce(envelopeFor(["post-1", "post-2"]))
     let retainId: string | null = null
     const rendered = renderHook(() => useForumSidebarThreads("server-1", retainId), { wrapper })
-    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id).sort()).toEqual(["post-1", "post-2"]))
+    await waitFor(() => expect(idsOf(rendered.result.current.threads)?.sort()).toEqual(["post-1", "post-2"]))
     expect(apiFetchMock).toHaveBeenCalledTimes(1)
 
     // Switching retainId to verified in-window threads and back to null must not trigger refetch.
@@ -2026,34 +1916,28 @@ describe("forum sidebar canonical projection", () => {
     }
     expect(apiFetchMock).toHaveBeenCalledTimes(1)
 
-    // Switching to an unknown / >72h thread must still verify with server and preserve negative-retain fail-closed semantics.
-    apiFetchMock.mockResolvedValueOnce({
-      ...envelopeFor(["post-1", "post-2"]),
-      retainedChannel: null,
-      retainedDisposition: "opener-archived",
-    })
+    // Switching to an unknown / >72h thread must verify with server and preserve negative-retain fail-closed semantics.
+    apiFetchMock.mockResolvedValueOnce(
+      negativeRetainedEnvelope("opener-archived", { baseIds: ["post-1", "post-2"] }),
+    )
     retainId = "post-archived-unknown"
     rendered.rerender()
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2))
-    expect(new URL(apiFetchMock.mock.calls[1]![0] as string, "http://localhost").searchParams.get("retainId")).toBe("post-archived-unknown")
+    expect(fetchCallUrl(1).searchParams.get("retainId")).toBe("post-archived-unknown")
     await waitFor(() => expect(rendered.result.current.isFetching).toBe(false))
     expect(rendered.result.current.threads.some(({ id }) => id === "post-archived-unknown")).toBe(false)
 
-    // If a previously verified in-window thread becomes archived in canonical DB, selecting it must still verify fail-closed.
+    // If a verified in-window thread becomes archived in canonical DB, selecting it must still verify fail-closed.
     await act(async () => {
       patchCanonicalCommunityChannel(queryClient, "post-1", (row) => ({ ...row, archived: true }), ["archived"])
     })
-    apiFetchMock.mockResolvedValueOnce({
-      ...envelopeFor(["post-2"]),
-      retainedChannel: null,
-      retainedDisposition: "genuine-negative",
-    })
+    apiFetchMock.mockResolvedValueOnce(negativeRetainedEnvelope("genuine-negative", { baseIds: ["post-2"] }))
     retainId = "post-1"
     rendered.rerender()
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(3))
-    expect(new URL(apiFetchMock.mock.calls[2]![0] as string, "http://localhost").searchParams.get("retainId")).toBe("post-1")
-    await waitFor(() => expect(rendered.result.current.threads.map(({ id }) => id)).toEqual(["post-2"]))
-    expect(registry.collections.channelMemberships.get("post-1:viewer:notify")).toBeUndefined()
+    expect(fetchCallUrl(2).searchParams.get("retainId")).toBe("post-1")
+    await waitFor(() => expect(idsOf(rendered.result.current.threads)).toEqual(["post-2"]))
+    expect(getMembership(registry, "post-1", "notify")).toBeUndefined()
     rendered.unmount()
   })
 

@@ -75,6 +75,88 @@ function createControllableMql(media: string, initialMatches = false): Controlla
   return mql
 }
 
+function makeViewTransition(overrides: Partial<ViewTransition> = {}): ViewTransition {
+  return {
+    ready: Promise.resolve(),
+    finished: Promise.resolve(),
+    updateCallbackDone: Promise.resolve(),
+    skipTransition: vi.fn(),
+    ...overrides,
+  } as unknown as ViewTransition
+}
+
+function setStartViewTransition(fn: ((cb: () => void) => ViewTransition) | undefined) {
+  Object.defineProperty(document, "startViewTransition", { configurable: true, value: fn })
+}
+
+function setReducedMotionMatchMedia(reduced = false) {
+  window.matchMedia = vi.fn((query: string) =>
+    createControllableMql(query, reduced && query === "(prefers-reduced-motion: reduce)"),
+  ) as unknown as typeof window.matchMedia
+}
+
+function installSystemMatchMedia(initialDark = false, reduced = false) {
+  const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, initialDark)
+  const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", reduced)
+  const baseMatchMedia = vi.fn((query: string) =>
+    query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
+  ) as unknown as typeof window.matchMedia
+  window.matchMedia = baseMatchMedia
+  return { colorMql, reducedMql, baseMatchMedia }
+}
+
+function installVtMocks(
+  onTransition: (cb: () => void) => ViewTransition = (cb) => {
+    cb()
+    return makeViewTransition()
+  },
+) {
+  const animateMock = vi.fn()
+  const startViewTransitionMock = vi.fn(onTransition)
+  setStartViewTransition(startViewTransitionMock)
+  Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+  return { animateMock, startViewTransitionMock }
+}
+
+function mockElementRect(el: HTMLElement, left: number, top: number, width: number, height: number) {
+  return vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  })
+}
+
+function installRafHarness() {
+  const rafCallbacks = new Map<number, FrameRequestCallback>()
+  let nextRafId = 1
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    const id = nextRafId++
+    rafCallbacks.set(id, cb)
+    return id
+  })
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    rafCallbacks.delete(id)
+  })
+  const flushNextRaf = () => {
+    const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
+    if (!entry) return
+    rafCallbacks.delete(entry[0])
+    entry[1](16)
+  }
+  const flushAllPendingRafs = () => {
+    const pending = [...rafCallbacks.entries()]
+    rafCallbacks.clear()
+    for (const [, cb] of pending) cb(16)
+  }
+  return { rafCallbacks, flushNextRaf, flushAllPendingRafs }
+}
+
 function resetRoot() {
   document.documentElement.classList.remove("light", "dark")
   document.documentElement.removeAttribute(THEME_MODE_ATTR)
@@ -107,10 +189,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  Object.defineProperty(document, "startViewTransition", {
-    configurable: true,
-    value: originalStartViewTransition,
-  })
+  setStartViewTransition(originalStartViewTransition)
   Object.defineProperty(document.documentElement, "animate", {
     configurable: true,
     value: originalAnimate,
@@ -136,9 +215,8 @@ describe("theme ripple core helper", () => {
     document.documentElement.setAttribute("data-tn-mode", "light")
     document.documentElement.style.backgroundColor = "rgb(250, 246, 238)"
 
-    const animateMock = vi.fn()
     let observedInCallback: Record<string, unknown> | null = null
-    const startViewTransitionMock = vi.fn((cb: () => void) => {
+    const { animateMock, startViewTransitionMock } = installVtMocks((cb) => {
       cb()
       observedInCallback = {
         hasDark: document.documentElement.classList.contains("dark"),
@@ -149,17 +227,9 @@ describe("theme ripple core helper", () => {
         inlineBg: document.documentElement.style.backgroundColor,
         switching: document.documentElement.getAttribute(THEME_SWITCHING_ATTR),
       }
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition
+      return makeViewTransition()
     })
-
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    setReducedMotionMatchMedia(false)
 
     const apply = vi.fn()
     runThemeRippleTransition({
@@ -208,10 +278,8 @@ describe("theme ripple core helper", () => {
 
   it("skips ripple for no-op mode, hidden tab, reduced motion, and missing startViewTransition", () => {
     const startViewTransitionMock = vi.fn()
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    window.matchMedia = vi.fn((query: string) =>
-      createControllableMql(query, query === "(prefers-reduced-motion: reduce)"),
-    ) as unknown as typeof window.matchMedia
+    setStartViewTransition(startViewTransitionMock)
+    setReducedMotionMatchMedia(true)
 
     // 1. No-op (nextMode === currentMode)
     const noopApply = vi.fn()
@@ -227,9 +295,7 @@ describe("theme ripple core helper", () => {
     expect(document.documentElement.classList.contains("dark")).toBe(true)
 
     // 3. Hidden tab (reduced motion off)
-    window.matchMedia = vi.fn((query: string) =>
-      createControllableMql(query, false),
-    ) as unknown as typeof window.matchMedia
+    setReducedMotionMatchMedia(false)
     mockVisibilityState("hidden")
     const hiddenApply = vi.fn()
     runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: hiddenApply })
@@ -239,7 +305,7 @@ describe("theme ripple core helper", () => {
 
     // 4. Missing startViewTransition
     mockVisibilityState("visible")
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: undefined })
+    setStartViewTransition(undefined)
     const unsupportedApply = vi.fn()
     runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: unsupportedApply })
     expect(unsupportedApply).toHaveBeenCalledTimes(1)
@@ -262,28 +328,8 @@ describe("theme ripple core helper", () => {
     const railHome = view.container.querySelector<HTMLElement>('[data-slot="server-rail-home"]')!
     const brandLogo = view.container.querySelector<HTMLElement>('[data-slot="brand-logo"]')!
 
-    vi.spyOn(railHome, "getBoundingClientRect").mockReturnValue({
-      left: 12,
-      top: 16,
-      width: 40,
-      height: 40,
-      right: 52,
-      bottom: 56,
-      x: 12,
-      y: 16,
-      toJSON: () => ({}),
-    })
-    vi.spyOn(brandLogo, "getBoundingClientRect").mockReturnValue({
-      left: 100,
-      top: 40,
-      width: 44,
-      height: 44,
-      right: 144,
-      bottom: 84,
-      x: 100,
-      y: 40,
-      toJSON: () => ({}),
-    })
+    mockElementRect(railHome, 12, 16, 40, 40)
+    mockElementRect(brandLogo, 100, 40, 44, 44)
 
     // Visible server-rail-home takes priority
     expect(resolveThemeRippleOrigin()).toEqual({ x: 32, y: 36 })
@@ -294,17 +340,7 @@ describe("theme ripple core helper", () => {
 
     // Off-screen rail also falls back to visible brand-logo
     railHome.style.visibility = "visible"
-    vi.spyOn(railHome, "getBoundingClientRect").mockReturnValue({
-      left: 12,
-      top: window.innerHeight + 200,
-      width: 40,
-      height: 40,
-      right: 52,
-      bottom: window.innerHeight + 240,
-      x: 12,
-      y: window.innerHeight + 200,
-      toJSON: () => ({}),
-    })
+    mockElementRect(railHome, 12, window.innerHeight + 200, 40, 40)
     expect(resolveThemeRippleOrigin()).toEqual({ x: 122, y: 62 })
 
     // Hidden brand-logo falls back to top-left (24, 24)
@@ -317,31 +353,19 @@ describe("theme ripple core helper", () => {
     let resolveFirstReady!: () => void
     const firstSkip = vi.fn()
     const secondSkip = vi.fn()
-    const animateMock = vi.fn()
     let callCount = 0
 
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        callCount += 1
-        cb()
-        if (callCount === 1) {
-          return {
-            ready: new Promise<void>((resolve) => { resolveFirstReady = resolve }),
-            finished: Promise.resolve(),
-            updateCallbackDone: Promise.resolve(),
-            skipTransition: firstSkip,
-          } as unknown as ViewTransition
-        }
-        return {
-          ready: Promise.resolve(),
-          finished: Promise.resolve(),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: secondSkip,
-        } as unknown as ViewTransition
-      }),
+    setReducedMotionMatchMedia(false)
+    const { animateMock } = installVtMocks((cb) => {
+      callCount += 1
+      cb()
+      if (callCount === 1) {
+        return makeViewTransition({
+          ready: new Promise<void>((resolve) => { resolveFirstReady = resolve }),
+          skipTransition: firstSkip,
+        })
+      }
+      return makeViewTransition({ skipTransition: secondSkip })
     })
 
     runThemeRippleTransition({ nextMode: "dark", currentMode: "light", origin: { x: 10, y: 10 }, apply: vi.fn() })
@@ -359,38 +383,16 @@ describe("theme ripple core helper", () => {
   })
 
   it("holds data-theme-switching across multiple rAFs while transition.finished is pending and clears on resolve, reject, or sync throw", async () => {
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 1
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextRafId++
-      rafCallbacks.set(id, cb)
-      return id
-    })
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id)
-    })
-    const flushAllPendingRafs = () => {
-      const pending = [...rafCallbacks.entries()]
-      rafCallbacks.clear()
-      for (const [, cb] of pending) cb(16)
-    }
-
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    const { rafCallbacks, flushAllPendingRafs } = installRafHarness()
+    setReducedMotionMatchMedia(false)
 
     // 1. Pre-existing pending double-rAF is cancelled by VT hold; guard stays true across 2+ rAFs and clears on resolve
     let resolveFinished!: () => void
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        cb()
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: vi.fn(),
-        } as unknown as ViewTransition
-      }),
+    installVtMocks((cb) => {
+      cb()
+      return makeViewTransition({
+        finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
+      })
     })
 
     triggerThemeSwitchTransitionGuard()
@@ -412,18 +414,12 @@ describe("theme ripple core helper", () => {
 
     // 2. Clears cleanly when transition.finished rejects (e.g. skipped transition)
     let rejectFinished!: (reason?: unknown) => void
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        cb()
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>((_resolve, reject) => { rejectFinished = reject }),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: vi.fn(),
-        } as unknown as ViewTransition
-      }),
-    })
+    setStartViewTransition(vi.fn((cb: () => void) => {
+      cb()
+      return makeViewTransition({
+        finished: new Promise<void>((_resolve, reject) => { rejectFinished = reject }),
+      })
+    }))
 
     runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() })
     expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
@@ -433,25 +429,19 @@ describe("theme ripple core helper", () => {
     })
 
     // 3. Clears cleanly when startViewTransition throws synchronously after running callback
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        cb()
-        throw new Error("startViewTransition post-callback failure")
-      }),
-    })
+    setStartViewTransition(vi.fn((cb: () => void) => {
+      cb()
+      throw new Error("startViewTransition post-callback failure")
+    }))
     expect(() =>
       runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() }),
     ).toThrow("startViewTransition post-callback failure")
     expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
 
     // 4. Clears cleanly when startViewTransition throws synchronously before running callback
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn(() => {
-        throw new Error("startViewTransition pre-callback failure")
-      }),
-    })
+    setStartViewTransition(vi.fn(() => {
+      throw new Error("startViewTransition pre-callback failure")
+    }))
     expect(() =>
       runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() }),
     ).toThrow("startViewTransition pre-callback failure")
@@ -466,31 +456,23 @@ describe("theme ripple core helper", () => {
     const secondSkip = vi.fn()
     let callCount = 0
 
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        callCount += 1
-        cb()
-        if (callCount === 1) {
-          return {
-            ready: Promise.resolve(),
-            finished: new Promise<void>((resolve, reject) => {
-              resolveFirstFinished = resolve
-              rejectFirstFinished = reject
-            }),
-            updateCallbackDone: Promise.resolve(),
-            skipTransition: firstSkip,
-          } as unknown as ViewTransition
-        }
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>((resolve) => { resolveSecondFinished = resolve }),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: secondSkip,
-        } as unknown as ViewTransition
-      }),
+    setReducedMotionMatchMedia(false)
+    installVtMocks((cb) => {
+      callCount += 1
+      cb()
+      if (callCount === 1) {
+        return makeViewTransition({
+          finished: new Promise<void>((resolve, reject) => {
+            resolveFirstFinished = resolve
+            rejectFirstFinished = reject
+          }),
+          skipTransition: firstSkip,
+        })
+      }
+      return makeViewTransition({
+        finished: new Promise<void>((resolve) => { resolveSecondFinished = resolve }),
+        skipTransition: secondSkip,
+      })
     })
 
     runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
@@ -531,22 +513,17 @@ describe("theme ripple core helper", () => {
 
     // Interrupting an active VT when VT #2 startViewTransition throws sync does not leak VT #1's guard
     callCount = 0
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        callCount += 1
-        if (callCount === 1) {
-          cb()
-          return {
-            ready: Promise.resolve(),
-            finished: new Promise<void>(() => {}),
-            updateCallbackDone: Promise.resolve(),
-            skipTransition: firstSkip,
-          } as unknown as ViewTransition
-        }
-        throw new Error("VT #2 sync throw")
-      }),
-    })
+    setStartViewTransition(vi.fn((cb: () => void) => {
+      callCount += 1
+      if (callCount === 1) {
+        cb()
+        return makeViewTransition({
+          finished: new Promise<void>(() => {}),
+          skipTransition: firstSkip,
+        })
+      }
+      throw new Error("VT #2 sync throw")
+    }))
     runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
     expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
     expect(() =>
@@ -556,40 +533,16 @@ describe("theme ripple core helper", () => {
   })
 
   it("hands off cleanly from an active VT to non-VT fallback double-rAF and ignores stale VT settle", async () => {
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 1
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextRafId++
-      rafCallbacks.set(id, cb)
-      return id
-    })
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id)
-    })
-    const flushNextRaf = () => {
-      const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
-      if (!entry) return
-      rafCallbacks.delete(entry[0])
-      entry[1](16)
-    }
-
+    const { rafCallbacks, flushNextRaf } = installRafHarness()
     let resolveFirstFinished!: () => void
     const firstSkip = vi.fn()
-    window.matchMedia = vi.fn(
-      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
-    ) as unknown as typeof window.matchMedia
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        cb()
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>((resolve) => { resolveFirstFinished = resolve }),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: firstSkip,
-        } as unknown as ViewTransition
-      }),
+    setReducedMotionMatchMedia(false)
+    installVtMocks((cb) => {
+      cb()
+      return makeViewTransition({
+        finished: new Promise<void>((resolve) => { resolveFirstFinished = resolve }),
+        skipTransition: firstSkip,
+      })
     })
 
     // Start VT #1
@@ -619,39 +572,14 @@ describe("theme ripple core helper", () => {
   })
 
   it("prevents competing double-rAF style switches from stripping an active VT hold and preserves double-rAF on non-VT fallback", async () => {
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 1
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      const id = nextRafId++
-      rafCallbacks.set(id, cb)
-      return id
-    })
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
-      rafCallbacks.delete(id)
-    })
-    const flushNextRaf = () => {
-      const entry = rafCallbacks.entries().next().value as [number, FrameRequestCallback] | undefined
-      if (!entry) return
-      rafCallbacks.delete(entry[0])
-      entry[1](16)
-    }
-
+    const { flushNextRaf } = installRafHarness()
     let resolveFinished!: () => void
-    window.matchMedia = vi.fn(
-      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
-    ) as unknown as typeof window.matchMedia
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        cb()
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: vi.fn(),
-        } as unknown as ViewTransition
-      }),
+    setReducedMotionMatchMedia(false)
+    installVtMocks((cb) => {
+      cb()
+      return makeViewTransition({
+        finished: new Promise<void>((resolve) => { resolveFinished = resolve }),
+      })
     })
 
     // Case A: Style/palette double-rAF completes mid-VT -> must NOT strip VT guard
@@ -679,9 +607,7 @@ describe("theme ripple core helper", () => {
     expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
 
     // Case C: Non-VT fallback (reduced motion) keeps double-rAF guard lifetime
-    window.matchMedia = vi.fn((query: string) =>
-      createControllableMql(query, query === "(prefers-reduced-motion: reduce)"),
-    ) as unknown as typeof window.matchMedia
+    setReducedMotionMatchMedia(true)
     runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
     expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
     flushNextRaf()
@@ -711,26 +637,15 @@ describe("theme ripple core helper", () => {
     expect(topEdge.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(250, 246, 238)")
 
     let capturedInVt: Record<string, string> | null = null
-    window.matchMedia = vi.fn(
-      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
-    ) as unknown as typeof window.matchMedia
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        cb()
-        capturedInVt = {
-          bodyEdge: document.body.style.getPropertyValue("--app-edge-fade-color"),
-          topEdge: topEdge.style.getPropertyValue("--app-edge-fade-color"),
-          meta: meta.content,
-        }
-        return {
-          ready: Promise.resolve(),
-          finished: Promise.resolve(),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: vi.fn(),
-        } as unknown as ViewTransition
-      }),
+    setReducedMotionMatchMedia(false)
+    installVtMocks((cb) => {
+      cb()
+      capturedInVt = {
+        bodyEdge: document.body.style.getPropertyValue("--app-edge-fade-color"),
+        topEdge: topEdge.style.getPropertyValue("--app-edge-fade-color"),
+        meta: meta.content,
+      }
+      return makeViewTransition()
     })
 
     act(() => {
@@ -750,9 +665,7 @@ describe("theme ripple core helper", () => {
     })
 
     // Non-VT reduced-motion fallback also updates edge-fade synchronously.
-    window.matchMedia = vi.fn((query: string) =>
-      createControllableMql(query, query === "(prefers-reduced-motion: reduce)"),
-    ) as unknown as typeof window.matchMedia
+    setReducedMotionMatchMedia(true)
     act(() => {
       runThemeRippleTransition({
         nextMode: "light",
@@ -776,21 +689,13 @@ describe("theme ripple core helper", () => {
     document.documentElement.classList.add("light")
     const queued: (() => void)[] = []
     const skipTransition = vi.fn()
-    window.matchMedia = vi.fn(
-      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
-    ) as unknown as typeof window.matchMedia
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: vi.fn((cb: () => void) => {
-        queued.push(cb)
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>(() => {}),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition,
-        } as unknown as ViewTransition
-      }),
+    setReducedMotionMatchMedia(false)
+    installVtMocks((cb) => {
+      queued.push(cb)
+      return makeViewTransition({
+        finished: new Promise<void>(() => {}),
+        skipTransition,
+      })
     })
 
     const darkApply = vi.fn()
@@ -814,24 +719,8 @@ describe("theme ripple core helper", () => {
 describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () => {
   it("runs click-origin and keyboard-center ripple on ThemeToggle and BrandLogo", async () => {
     await preloadThemeRipple()
-    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
-    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
-    window.matchMedia = vi.fn((query: string) =>
-      query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
-    ) as unknown as typeof window.matchMedia
-
-    const animateMock = vi.fn()
-    const startViewTransitionMock = vi.fn((cb: () => void) => {
-      cb()
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition
-    })
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
+    installSystemMatchMedia(false, false)
+    const { animateMock, startViewTransitionMock } = installVtMocks()
 
     const view = render(
       <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="light" enableSystem>
@@ -854,17 +743,7 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
     // 2. BrandLogo keyboard activation (clientX=0, clientY=0) -> light from button center
     const logoBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="brand-logo"]')!
     expect(logoBtn).toBeTruthy()
-    vi.spyOn(logoBtn, "getBoundingClientRect").mockReturnValue({
-      left: 40,
-      top: 50,
-      width: 44,
-      height: 44,
-      right: 84,
-      bottom: 94,
-      x: 40,
-      y: 50,
-      toJSON: () => ({}),
-    })
+    mockElementRect(logoBtn, 40, 50, 44, 44)
     animateMock.mockClear()
     startViewTransitionMock.mockClear()
     fireEvent.click(logoBtn, { clientX: 0, clientY: 0 })
@@ -879,26 +758,12 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
 
   it("defers next-themes matchMedia mutation into startViewTransition on OS change, supports addEventListener, and restores window.matchMedia on unmount", async () => {
     await preloadThemeRipple()
-    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
-    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
-    const baseMatchMedia = vi.fn((query: string) =>
-      query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
-    ) as unknown as typeof window.matchMedia
-    window.matchMedia = baseMatchMedia
-
+    const { colorMql, baseMatchMedia } = installSystemMatchMedia(false, false)
     let deferredCallback: (() => void) | null = null
-    const animateMock = vi.fn()
-    const startViewTransitionMock = vi.fn((cb: () => void) => {
+    const { animateMock, startViewTransitionMock } = installVtMocks((cb) => {
       deferredCallback = cb
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition
+      return makeViewTransition()
     })
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
 
     function ThemeInspector() {
       const { theme, resolvedTheme, setTheme } = useTheme()
@@ -920,17 +785,7 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
     )
 
     const railHome = view.container.querySelector<HTMLElement>('[data-slot="server-rail-home"]')!
-    vi.spyOn(railHome, "getBoundingClientRect").mockReturnValue({
-      left: 12,
-      top: 12,
-      width: 40,
-      height: 40,
-      right: 52,
-      bottom: 52,
-      x: 12,
-      y: 12,
-      toJSON: () => ({}),
-    })
+    mockElementRect(railHome, 12, 12, 40, 40)
 
     // Initial mount must NOT trigger a view transition
     expect(startViewTransitionMock).not.toHaveBeenCalled()
@@ -990,36 +845,15 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
 
   it("snapshots keyboard currentTarget center synchronously before async theme-ripple chunk load", async () => {
     vi.resetModules()
-    const animateMock = vi.fn()
-    const startViewTransitionMock = vi.fn((cb: () => void) => {
-      cb()
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition
-    })
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: animateMock })
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    const { animateMock } = installVtMocks()
+    setReducedMotionMatchMedia(false)
     document.documentElement.classList.add("light")
 
     try {
       const { toggleThemeRipple } = await import("@/hooks/use-reduced-motion")
       const setTheme = vi.fn()
       const button = document.createElement("button")
-      vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
-        left: 80,
-        top: 120,
-        width: 40,
-        height: 20,
-        right: 120,
-        bottom: 140,
-        x: 80,
-        y: 120,
-        toJSON: () => ({}),
-      })
+      mockElementRect(button, 80, 120, 40, 20)
 
       const syntheticEvent = {
         clientX: 0,
@@ -1061,23 +895,8 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
 
   it("wraps a singleton MediaQueryList at most once across repeated window.matchMedia calls", async () => {
     await preloadThemeRipple()
-    const singletonColorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
-    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
-    window.matchMedia = vi.fn((query: string) =>
-      query === THEME_SYSTEM_MEDIA_QUERY ? singletonColorMql : reducedMql,
-    ) as unknown as typeof window.matchMedia
-
-    const startViewTransitionMock = vi.fn((cb: () => void) => {
-      cb()
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition
-    })
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    const { colorMql: singletonColorMql } = installSystemMatchMedia(false, false)
+    const { startViewTransitionMock } = installVtMocks()
 
     const view = render(
       <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="system" enableSystem>
@@ -1163,25 +982,12 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
 
   it("activates OS auto-switch ripple cleanly when switching from explicit light to system after mount", async () => {
     await preloadThemeRipple()
-    const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
-    const reducedMql = createControllableMql("(prefers-reduced-motion: reduce)", false)
-    const baseMatchMedia = vi.fn((query: string) =>
-      query === THEME_SYSTEM_MEDIA_QUERY ? colorMql : reducedMql,
-    ) as unknown as typeof window.matchMedia
-    window.matchMedia = baseMatchMedia
-
+    const { colorMql, baseMatchMedia } = installSystemMatchMedia(false, false)
     let deferredCallback: (() => void) | null = null
-    const startViewTransitionMock = vi.fn((cb: () => void) => {
+    const { startViewTransitionMock } = installVtMocks((cb) => {
       deferredCallback = cb
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-        skipTransition: vi.fn(),
-      } as unknown as ViewTransition
+      return makeViewTransition()
     })
-    Object.defineProperty(document, "startViewTransition", { configurable: true, value: startViewTransitionMock })
-    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
 
     function Switcher() {
       const { theme, setTheme } = useTheme()

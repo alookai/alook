@@ -214,7 +214,6 @@ export const AlookPageViewerSchema = z.strictObject({
   botName: z.string().min(1).max(128).nullable().optional(),
 });
 
-export type AlookPageViewer = z.infer<typeof AlookPageViewerSchema>;
 
 export const PAGE_COVER_MAX_BYTES = 2 * 1024 * 1024;
 export function pageCoverContentType(bytes: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | null {

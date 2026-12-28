@@ -439,6 +439,7 @@ describe("theme pack architecture contract", () => {
       "src/web/src/components/home/landing-footer.tsx",
       "src/web/src/components/layout/error-content.tsx",
       "src/web/src/components/layout/not-found-content.tsx",
+      "src/web/src/components/layout/typewriter-status-page.tsx",
     ]
     for (const relPath of publicRootFiles) {
       const source = readFileSync(resolve(repoRoot, relPath), "utf8")

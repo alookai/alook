@@ -82,21 +82,202 @@ function makeWebhookRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
+function hmacSha256Hex(secret: string, data: string) {
+  return createHmac("sha256", secret).update(data, "utf8").digest("hex")
+}
+
+type WebhookPostOptions = {
+  token?: string
+  headers?: Record<string, string>
+  env?: ApiEnv
+  contentType?: string | null
+}
+
+function buildWebhookPostInit(
+  body: string | Record<string, unknown>,
+  opts: WebhookPostOptions = {},
+): RequestInit {
+  const rawBody = typeof body === "string" ? body : JSON.stringify(body)
+  const contentType = opts.contentType !== undefined
+    ? opts.contentType
+    : typeof body === "string" ? null : "application/json"
+  const headers: Record<string, string> = {
+    ...(contentType ? { "Content-Type": contentType } : {}),
+    ...opts.headers,
+  }
+  return Object.keys(headers).length > 0
+    ? { method: "POST", headers, body: rawBody }
+    : { method: "POST", body: rawBody }
+}
+
+const webhookUrl = (token = validToken) => `https://alook.ai/api/webhooks/bot/${token}`
+
+function postAppWebhook(body: string | Record<string, unknown>, opts: WebhookPostOptions = {}) {
+  return app.request(webhookUrl(opts.token), buildWebhookPostInit(body, opts), opts.env ?? env)
+}
+
+function postIngestWebhook(body: string | Record<string, unknown>, opts: WebhookPostOptions = {}) {
+  const token = opts.token ?? validToken
+  return ingestBotWebhook(new Request(webhookUrl(token), buildWebhookPostInit(body, opts)), opts.env ?? env, token)
+}
+
+type SignedProvider = "github" | "slack" | "linear" | "sentry" | "stripe"
+
+function signedHeaders(
+  provider: SignedProvider,
+  secret: string,
+  body: string,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const ts = String(Math.floor(Date.now() / 1000))
+  const sigHeaders: Record<string, string> =
+    provider === "github" ? { "X-Hub-Signature-256": `sha256=${hmacSha256Hex(secret, body)}` }
+    : provider === "linear" ? { "Linear-Signature": hmacSha256Hex(secret, body) }
+    : provider === "sentry" ? { "Sentry-Hook-Signature": hmacSha256Hex(secret, body) }
+    : provider === "stripe" ? { "Stripe-Signature": `t=${ts},v1=${hmacSha256Hex(secret, `${ts}.${body}`)}` }
+    : { "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": `v0=${hmacSha256Hex(secret, `v0:${ts}:${body}`)}` }
+  return { "Content-Type": "application/json", ...sigHeaders, ...extra }
+}
+
+function postSignedApp(
+  provider: SignedProvider,
+  secret: string,
+  body: string | Record<string, unknown>,
+  extraHeaders: Record<string, string> = {},
+) {
+  const rawBody = typeof body === "string" ? body : JSON.stringify(body)
+  return postAppWebhook(rawBody, { headers: signedHeaders(provider, secret, rawBody, extraHeaders) })
+}
+
+function mockWebhook(overrides: Record<string, unknown>, once = false) {
+  const row = makeWebhookRow(overrides)
+  if (once) mockGetBotWebhookByTokenHash.mockResolvedValueOnce(row)
+  else mockGetBotWebhookByTokenHash.mockResolvedValue(row)
+  return row
+}
+
+async function expectResJson(
+  res: Response,
+  status: number,
+  expected: unknown,
+  mode: "equal" | "matchObject" = "equal",
+) {
+  expect(res.status).toBe(status)
+  if (mode === "matchObject") await expect(res.json()).resolves.toMatchObject(expected as Record<string, unknown>)
+  else await expect(res.json()).resolves.toEqual(expected)
+}
+
+const expectDelivered = (res: Response, extra: Record<string, unknown> = {}) =>
+  expectResJson(res, 200, { ok: true, delivered: true, ...extra }, "matchObject")
+const expectIgnored = (res: Response, ignored: string, extra: Record<string, unknown> = {}) =>
+  expectResJson(res, 200, { ok: true, ignored, ...extra })
+const expectDuplicate = (res: Response, deliveryId: string) =>
+  expectResJson(res, 200, { ok: true, duplicate: true, deliveryId })
+
+function makeAnalyticsEnv() {
+  const writeDataPoint = vi.fn()
+  return {
+    writeDataPoint,
+    analyticsEnv: { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset },
+  }
+}
+
+function makeMediaEnv(
+  seed: number,
+  options: { r2Put?: ReturnType<typeof vi.fn>; extra?: Partial<ApiEnv> } = {},
+) {
+  const r2Put =
+    options.r2Put ??
+    vi.fn(async (_key: string, body: Uint8Array) => ({
+      size: body.byteLength,
+      checksums: { sha256: await crypto.subtle.digest("SHA-256", body as BufferSource) },
+    }))
+  return {
+    ...env,
+    ENCRYPTION_KEY: Buffer.alloc(32, seed).toString("base64"),
+    COMMUNITY_MEDIA: { put: r2Put } as unknown as R2Bucket,
+    ...options.extra,
+  } as ApiEnv
+}
+
+async function withMockedFetch<T>(run: () => Promise<T>): Promise<T> {
+  const origFetch = globalThis.fetch
+  try {
+    return await run()
+  } finally {
+    globalThis.fetch = origFetch
+  }
+}
+
+async function makeSlackImRow(
+  targetEnv: ApiEnv,
+  secret: string,
+  opts: { id: string; botToken: string; allowedSender: string },
+) {
+  return makeWebhookRow({
+    id: opts.id,
+    name: "Slack IM",
+    provider: "slack",
+    category: "im",
+    eventFilter: null,
+    signingSecretEnc: await encryptBotWebhookSecret(targetEnv, secret),
+    outboundCredsEnc: await encryptOutboundImCreds(targetEnv, { platform: "slack", botToken: opts.botToken }),
+    config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: [opts.allowedSender] },
+  })
+}
+
+function makeSlackFileEvent(opts: {
+  eventId: string
+  channel: string
+  user: string
+  ts: string
+  text: string
+  files: Array<{ id: string; name: string; mimetype: string; path: string; size?: number }>
+}) {
+  return JSON.stringify({
+    type: "event_callback",
+    event_id: opts.eventId,
+    event: {
+      type: "message",
+      channel: opts.channel,
+      channel_type: "im",
+      user: opts.user,
+      ts: opts.ts,
+      text: opts.text,
+      files: opts.files.map((f) => ({
+        id: f.id,
+        name: f.name,
+        mimetype: f.mimetype,
+        size: f.size ?? 2,
+        url_private_download: `https://files.slack.com/files-pri/T1/${f.path}`,
+      })),
+    },
+  })
+}
+
+function makeDeliveryResult(
+  input: { id?: string; webhookId?: string; status?: string; promptText?: string },
+  overrides: { inserted?: boolean; delivery?: Record<string, unknown> } = {},
+) {
+  return {
+    inserted: overrides.inserted ?? true,
+    delivery: {
+      id: input.id ?? "whd_test",
+      sourceId: input.webhookId,
+      status: input.status ?? "pending",
+      lastError: null,
+      createdAtMs: Date.now(),
+      ...overrides.delivery,
+    },
+  }
+}
+
 describe("POST /api/webhooks/bot/:token", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockCheckRateLimit.mockResolvedValue({ allowed: true })
     mockGetPrivateInboxEventByDedupeKey.mockResolvedValue(null)
-    mockCreateBotWebhookDelivery.mockImplementation(async (_db, input) => ({
-      inserted: true,
-      delivery: {
-        id: input.id ?? "whd_test",
-        sourceId: input.webhookId,
-        status: input.status ?? "pending",
-        lastError: null,
-        createdAtMs: Date.now(),
-      },
-    }))
+    mockCreateBotWebhookDelivery.mockImplementation(async (_db, input) => makeDeliveryResult(input))
     mockDispatchBotPrivateInboxEvent.mockResolvedValue({
       outcome: "dispatched",
       event: { id: "whd_test", status: "dispatched", lastError: null },
@@ -104,80 +285,42 @@ describe("POST /api/webhooks/bot/:token", () => {
   })
 
   it("rejects malformed tokens with 404, enforces rate limits with 429, and rejects oversized payloads with 413", async () => {
-    const badTokenRes = await app.request(
-      "https://alook.ai/api/webhooks/bot/invalid",
-      { method: "POST", body: "{}" },
-      env,
-    )
-    expect(badTokenRes.status).toBe(404)
+    expect((await postAppWebhook("{}", { token: "invalid" })).status).toBe(404)
 
     mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
-    const limitedRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      { method: "POST", body: "{}" },
-      env,
-    )
+    const limitedRes = await postAppWebhook("{}")
     expect(limitedRes.status).toBe(429)
     expect(limitedRes.headers.get("Retry-After")).toBe("42")
 
-    const hugeRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Length": String(1024 * 1024) },
-        body: "x",
-      },
-      env,
-    )
+    const hugeRes = await postAppWebhook("x", { headers: { "Content-Length": String(1024 * 1024) } })
     expect(hugeRes.status).toBe(413)
   })
 
   it("verifies GitHub HMAC-SHA256 signatures and dispatches deliveries", async () => {
     const signingSecret = "gh_secret_123"
-    const encSecret = await encryptBotWebhookSecret(env, signingSecret)
-    mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({ provider: "github", signingSecretEnc: encSecret }),
-    )
+    mockWebhook({ provider: "github", signingSecretEnc: await encryptBotWebhookSecret(env, signingSecret) })
 
     const payload = JSON.stringify({ action: "opened", repository: { full_name: "alookai/alook" } })
-    const badSig = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-GitHub-Event": "issues",
-          "X-Hub-Signature-256": "sha256=0000",
-        },
-        body: payload,
+    const badSig = await postAppWebhook(payload, {
+      headers: {
+        "Content-Type": "application/json",
+        "X-GitHub-Event": "issues",
+        "X-Hub-Signature-256": "sha256=0000",
       },
-      env,
-    )
+    })
     expect(badSig.status).toBe(401)
 
-    const goodMac = createHmac("sha256", signingSecret).update(payload, "utf8").digest("hex")
-    const goodRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-GitHub-Event": "issues",
-          "X-GitHub-Delivery": "deliv-1",
-          "X-Hub-Signature-256": `sha256=${goodMac}`,
-        },
-        body: payload,
-      },
-      env,
-    )
-    expect(goodRes.status).toBe(200)
-    await expect(goodRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
+    const goodRes = await postSignedApp("github", signingSecret, payload, {
+      "X-GitHub-Event": "issues",
+      "X-GitHub-Delivery": "deliv-1",
+    })
+    await expectDelivered(goodRes)
   })
 
   it("handles Telegram pairing codes and Slack url_verification challenges", async () => {
     const tgSecret = "tg_secret_xyz"
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({
+    mockWebhook(
+      {
         provider: "telegram",
         category: "im",
         signingSecretEnc: await encryptBotWebhookSecret(env, tgSecret),
@@ -188,80 +331,41 @@ describe("POST /api/webhooks/bot/:token", () => {
           pairingCode: "654321",
           pairingExpiresAtMs: Date.now() + 60_000,
         },
-      }),
+      },
+      true,
     )
 
-    const tgRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
+    const tgRes = await postAppWebhook(
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Telegram-Bot-Api-Secret-Token": tgSecret,
+        update_id: 99,
+        message: {
+          message_id: 1,
+          from: { id: 777, first_name: "Ada", is_bot: false },
+          chat: { id: 777, type: "private" },
+          text: "/pair 654321",
         },
-        body: JSON.stringify({
-          update_id: 99,
-          message: {
-            message_id: 1,
-            from: { id: 777, first_name: "Ada", is_bot: false },
-            chat: { id: 777, type: "private" },
-            text: "/pair 654321",
-          },
-        }),
       },
-      env,
+      { headers: { "X-Telegram-Bot-Api-Secret-Token": tgSecret } },
     )
-    expect(tgRes.status).toBe(200)
-    await expect(tgRes.json()).resolves.toEqual({ ok: true, paired: true, senderId: "777" })
+    await expectResJson(tgRes, 200, { ok: true, paired: true, senderId: "777" })
     expect(mockUpdateBotWebhook).toHaveBeenCalledTimes(1)
 
     const slackSecret = "slack_signing_secret"
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({
-        provider: "slack",
-        category: "im",
-        signingSecretEnc: await encryptBotWebhookSecret(env, slackSecret),
-      }),
+    mockWebhook(
+      { provider: "slack", category: "im", signingSecretEnc: await encryptBotWebhookSecret(env, slackSecret) },
+      true,
     )
     const slackBody = JSON.stringify({ type: "url_verification", challenge: "challenge_abc" })
-    const ts = String(Math.floor(Date.now() / 1000))
-    const slackSig = `v0=${createHmac("sha256", slackSecret).update(`v0:${ts}:${slackBody}`).digest("hex")}`
-    const slackRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Slack-Request-Timestamp": ts,
-          "X-Slack-Signature": slackSig,
-        },
-        body: slackBody,
-      },
-      env,
-    )
-    expect(slackRes.status).toBe(200)
-    await expect(slackRes.json()).resolves.toEqual({ challenge: "challenge_abc" })
+    await expectResJson(await postSignedApp("slack", slackSecret, slackBody), 200, { challenge: "challenge_abc" })
   })
 
   it("ignores disabled webhooks and returns 404 for daemon_poll webhooks", async () => {
-    const writeDataPoint = vi.fn()
-    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({ enabled: false }))
-    const disabledRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      { method: "POST", body: "{}" },
-      analyticsEnv,
-    )
-    expect(disabledRes.status).toBe(200)
-    await expect(disabledRes.json()).resolves.toEqual({ ok: true, ignored: "disabled" })
+    const { writeDataPoint, analyticsEnv } = makeAnalyticsEnv()
+    mockWebhook({ enabled: false }, true)
+    await expectIgnored(await postAppWebhook("{}", { env: analyticsEnv }), "disabled")
 
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({ transport: "daemon_poll" }))
-    const pollRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      { method: "POST", body: "{}" },
-      analyticsEnv,
-    )
-    expect(pollRes.status).toBe(404)
+    mockWebhook({ transport: "daemon_poll" }, true)
+    expect((await postAppWebhook("{}", { env: analyticsEnv })).status).toBe(404)
 
     const ingestCalls = writeDataPoint.mock.calls
       .map((call) => call[0].blobs)
@@ -273,68 +377,44 @@ describe("POST /api/webhooks/bot/:token", () => {
   })
 
   it("records webhook.ingest outcome=ok for 2xx and 404 (preserving http_404) and outcome=error for 401/429/503", async () => {
-    const writeDataPoint = vi.fn()
-    const analyticsEnv = { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset }
+    const { writeDataPoint, analyticsEnv } = makeAnalyticsEnv()
     const encSecret = await encryptBotWebhookSecret(analyticsEnv, "wh_outcome_secret")
 
     // 404 unknown/deleted webhook
     mockGetBotWebhookByTokenHash.mockResolvedValueOnce(null)
-    const notFoundRes = await ingestBotWebhook(
-      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: "{}" }),
-      analyticsEnv,
-      validToken,
-    )
-    expect(notFoundRes.status).toBe(404)
+    expect((await postIngestWebhook("{}", { env: analyticsEnv })).status).toBe(404)
 
     // 401 invalid signature
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({ provider: "github", signingSecretEnc: encSecret }),
-    )
-    const badSigRes = await ingestBotWebhook(
-      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-GitHub-Event": "issues", "X-Hub-Signature-256": "sha256=0000" },
-        body: "{}",
-      }),
-      analyticsEnv,
-      validToken,
-    )
+    mockWebhook({ provider: "github", signingSecretEnc: encSecret }, true)
+    const badSigRes = await postIngestWebhook("{}", {
+      env: analyticsEnv,
+      headers: {
+        "Content-Type": "application/json",
+        "X-GitHub-Event": "issues",
+        "X-Hub-Signature-256": "sha256=0000",
+      },
+    })
     expect(badSigRes.status).toBe(401)
 
     // 429 rate limited
     mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 30 })
-    const rateLimitedRes = await ingestBotWebhook(
-      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: "{}" }),
-      analyticsEnv,
-      validToken,
-    )
-    expect(rateLimitedRes.status).toBe(429)
+    expect((await postIngestWebhook("{}", { env: analyticsEnv })).status).toBe(429)
 
     // 503 missing signing secret on configured provider
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({ provider: "github", signingSecretEnc: null }),
-    )
-    const unconfiguredRes = await ingestBotWebhook(
-      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: "{}" }),
-      analyticsEnv,
-      validToken,
-    )
-    expect(unconfiguredRes.status).toBe(503)
+    mockWebhook({ provider: "github", signingSecretEnc: null }, true)
+    expect((await postIngestWebhook("{}", { env: analyticsEnv })).status).toBe(503)
 
     // 200 ok
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({ provider: "generic", signingSecretEnc: null }))
-    const okRes = await ingestBotWebhook(
-      new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "ping" }),
-      }),
-      analyticsEnv,
-      validToken,
-    )
-    expect(okRes.status).toBe(200)
+    mockWebhook({ provider: "generic", signingSecretEnc: null }, true)
+    expect((await postIngestWebhook({ event: "ping" }, { env: analyticsEnv })).status).toBe(200)
 
-    expect(writeDataPoint.mock.calls.map((c) => [c[0].blobs[1], c[0].blobs[6], c[0].blobs[8], c[0].blobs[9]])).toEqual([
+    const summary = writeDataPoint.mock.calls.map((c) => [
+      c[0].blobs[1],
+      c[0].blobs[6],
+      c[0].blobs[8],
+      c[0].blobs[9],
+    ])
+    expect(summary).toEqual([
       ["webhook.ingest", "unknown", "ok", "http_404"],
       ["webhook.ingest", "github", "error", "http_401"],
       ["webhook.ingest", "unknown", "error", "http_429"],
@@ -346,62 +426,48 @@ describe("POST /api/webhooks/bot/:token", () => {
   it("filters payloads across GitHub, Sentry, Stripe, Linear, and Generic (JSON + plain text) while letting GitHub ping bypass filters", async () => {
     const signingSecret = "wh_filter_secret_123"
     const encSecret = await encryptBotWebhookSecret(env, signingSecret)
+    const mockFiltered = (
+      provider: string,
+      rules: Array<Record<string, unknown>>,
+      extra: Record<string, unknown> = {},
+      once = false,
+    ) =>
+      mockWebhook(
+        {
+          provider,
+          signingSecretEnc: provider === "generic" ? null : encSecret,
+          payloadFilter: { match: "all", rules },
+          ...extra,
+        },
+        once,
+      )
 
     // 1. GitHub workflow_run filtered out ("Cache Cleanup") vs allowed ("CI Gate" failure) + ping bypass
-    const ghHook = makeWebhookRow({
-      provider: "github",
-      signingSecretEnc: encSecret,
-      eventFilter: ["workflow_run.completed"],
-      payloadFilter: {
-        match: "all",
-        rules: [
-          { path: "workflow_run.conclusion", op: "eq", value: "failure" },
-          { path: "workflow_run.name", op: "not_in", value: ["Cache Cleanup", "Auto-Tag"] },
-        ],
-      },
-      coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
-    })
-    mockGetBotWebhookByTokenHash.mockResolvedValue(ghHook)
-
-    const pingBody = JSON.stringify({ zen: "Keep it logically awesome." })
-    const pingMac = createHmac("sha256", signingSecret).update(pingBody, "utf8").digest("hex")
-    const pingRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
+    mockFiltered(
+      "github",
+      [
+        { path: "workflow_run.conclusion", op: "eq", value: "failure" },
+        { path: "workflow_run.name", op: "not_in", value: ["Cache Cleanup", "Auto-Tag"] },
+      ],
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-GitHub-Event": "ping",
-          "X-Hub-Signature-256": `sha256=${pingMac}`,
-        },
-        body: pingBody,
+        eventFilter: ["workflow_run.completed"],
+        coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
       },
-      env,
     )
-    expect(pingRes.status).toBe(200)
-    await expect(pingRes.json()).resolves.toEqual({ ok: true, event: "ping" })
 
-    const noisyBody = JSON.stringify({
-      action: "completed",
-      workflow_run: { name: "Cache Cleanup", conclusion: "failure" },
-    })
-    const noisyMac = createHmac("sha256", signingSecret).update(noisyBody, "utf8").digest("hex")
-    const noisyRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-GitHub-Event": "workflow_run",
-          "X-GitHub-Delivery": "gh-noisy",
-          "X-Hub-Signature-256": `sha256=${noisyMac}`,
-        },
-        body: noisyBody,
-      },
-      env,
+    await expectResJson(
+      await postSignedApp("github", signingSecret, { zen: "Keep it logically awesome." }, { "X-GitHub-Event": "ping" }),
+      200,
+      { ok: true, event: "ping" },
     )
-    expect(noisyRes.status).toBe(200)
-    await expect(noisyRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
+
+    const noisyRes = await postSignedApp(
+      "github",
+      signingSecret,
+      { action: "completed", workflow_run: { name: "Cache Cleanup", conclusion: "failure" } },
+      { "X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": "gh-noisy" },
+    )
+    await expectIgnored(noisyRes, "payload_filtered")
     expect(mockCreateBotWebhookDelivery).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -412,223 +478,82 @@ describe("POST /api/webhooks/bot/:token", () => {
     )
 
     // 2. Sentry payloadFilter
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({
-        provider: "sentry",
-        signingSecretEnc: encSecret,
-        payloadFilter: {
-          match: "all",
-          rules: [{ path: "data.issue.level", op: "in", value: ["error", "fatal"] }],
-        },
-      }),
+    mockFiltered("sentry", [{ path: "data.issue.level", op: "in", value: ["error", "fatal"] }], {}, true)
+    await expectIgnored(
+      await postSignedApp(
+        "sentry",
+        signingSecret,
+        { action: "created", data: { issue: { id: "42", level: "info", title: "Low priority notice" } } },
+        { "Sentry-Hook-Resource": "issue" },
+      ),
+      "payload_filtered",
     )
-    const sentryBody = JSON.stringify({
-      action: "created",
-      data: { issue: { id: "42", level: "info", title: "Low priority notice" } },
-    })
-    const sentrySig = createHmac("sha256", signingSecret).update(sentryBody, "utf8").digest("hex")
-    const sentryRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Sentry-Hook-Resource": "issue",
-          "Sentry-Hook-Signature": sentrySig,
-        },
-        body: sentryBody,
-      },
-      env,
-    )
-    expect(sentryRes.status).toBe(200)
-    await expect(sentryRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
 
     // 3. Stripe payloadFilter (livemode === true)
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({
-        provider: "stripe",
-        signingSecretEnc: encSecret,
-        payloadFilter: {
-          match: "all",
-          rules: [{ path: "livemode", op: "eq", value: true }],
-        },
+    mockFiltered("stripe", [{ path: "livemode", op: "eq", value: true }], {}, true)
+    await expectIgnored(
+      await postSignedApp("stripe", signingSecret, {
+        id: "evt_test_1",
+        type: "invoice.payment_failed",
+        livemode: false,
       }),
+      "payload_filtered",
     )
-    const stripeBody = JSON.stringify({ id: "evt_test_1", type: "invoice.payment_failed", livemode: false })
-    const stripeTs = String(Math.floor(Date.now() / 1000))
-    const stripeSig = createHmac("sha256", signingSecret)
-      .update(`${stripeTs}.${stripeBody}`, "utf8")
-      .digest("hex")
-    const stripeRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Stripe-Signature": `t=${stripeTs},v1=${stripeSig}`,
-        },
-        body: stripeBody,
-      },
-      env,
-    )
-    expect(stripeRes.status).toBe(200)
-    await expect(stripeRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
 
     // 4. Linear payloadFilter
-    mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
-      makeWebhookRow({
-        provider: "linear",
-        signingSecretEnc: encSecret,
-        payloadFilter: {
-          match: "all",
-          rules: [{ path: "data.priority", op: "eq", value: 1 }],
+    mockFiltered("linear", [{ path: "data.priority", op: "eq", value: 1 }], {}, true)
+    await expectDelivered(
+      await postSignedApp(
+        "linear",
+        signingSecret,
+        {
+          action: "create",
+          type: "Issue",
+          webhookTimestamp: Date.now(),
+          data: { id: "lin_1", title: "Urgent bug", priority: 1 },
         },
-      }),
+        { "Linear-Event": "Issue" },
+      ),
     )
-    const linearBody = JSON.stringify({
-      action: "create",
-      type: "Issue",
-      webhookTimestamp: Date.now(),
-      data: { id: "lin_1", title: "Urgent bug", priority: 1 },
-    })
-    const linearSig = createHmac("sha256", signingSecret).update(linearBody, "utf8").digest("hex")
-    const linearRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Linear-Event": "Issue",
-          "Linear-Signature": linearSig,
-        },
-        body: linearBody,
-      },
-      env,
-    )
-    expect(linearRes.status).toBe(200)
-    await expect(linearRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
 
     // 5. Generic JSON match + non-JSON plain text fail-closed
-    const genericHook = makeWebhookRow({
-      provider: "generic",
-      signingSecretEnc: null,
-      payloadFilter: {
-        match: "all",
-        rules: [{ path: "severity", op: "eq", value: "critical" }],
-      },
-    })
-    mockGetBotWebhookByTokenHash.mockResolvedValue(genericHook)
-
-    const genericMatchRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "alert", severity: "critical", title: "DB down" }),
-      },
-      env,
+    mockFiltered("generic", [{ path: "severity", op: "eq", value: "critical" }])
+    await expectDelivered(await postAppWebhook({ event: "alert", severity: "critical", title: "DB down" }))
+    await expectIgnored(
+      await postAppWebhook("critical server alert plain text", { contentType: "text/plain" }),
+      "payload_filtered",
     )
-    expect(genericMatchRes.status).toBe(200)
-    await expect(genericMatchRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
-
-    const plainTextRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: "critical server alert plain text",
-      },
-      env,
-    )
-    expect(plainTextRes.status).toBe(200)
-    await expect(plainTextRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
 
     // 6. Generic negative operators (neq, not_in, exists:false) fail closed on non-JSON and malformed JSON,
     //    while passing on valid JSON object `{}` with missing fields.
-    mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({
-        provider: "generic",
-        signingSecretEnc: null,
-        payloadFilter: {
-          match: "all",
-          rules: [
-            { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
-            { path: "workflow_run.name", op: "not_in", value: ["Auto-Tag"] },
-            { path: "debug", op: "exists", value: false },
-          ],
-        },
-      }),
-    )
-
-    const plainTextNegRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: "plain text spam",
-      },
-      env,
-    )
-    expect(plainTextNegRes.status).toBe(200)
-    await expect(plainTextNegRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
-
-    const malformedJsonNegRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{broken-json",
-      },
-      env,
-    )
-    expect(malformedJsonNegRes.status).toBe(200)
-    await expect(malformedJsonNegRes.json()).resolves.toEqual({ ok: true, ignored: "payload_filtered" })
-
-    const emptyObjNegRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      },
-      env,
-    )
-    expect(emptyObjNegRes.status).toBe(200)
-    await expect(emptyObjNegRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
+    mockFiltered("generic", [
+      { path: "workflow_run.name", op: "neq", value: "Cache Cleanup" },
+      { path: "workflow_run.name", op: "not_in", value: ["Auto-Tag"] },
+      { path: "debug", op: "exists", value: false },
+    ])
+    await expectIgnored(await postAppWebhook("plain text spam", { contentType: "text/plain" }), "payload_filtered")
+    await expectIgnored(await postAppWebhook("{broken-json", { contentType: "application/json" }), "payload_filtered")
+    await expectDelivered(await postAppWebhook("{}", { contentType: "application/json" }))
   })
 
   it("coalesces burst webhooks with immediate-first dispatch, 0 D1 writes on suppression, distinct-key isolation, and eventType fallback", async () => {
     const seenCoalesceKeys = new Set<string>()
     mockCheckRateLimit.mockImplementation(async (_env, name: string, key: string) => {
       if (name === "webhook:coalesce") {
-        if (seenCoalesceKeys.has(key)) {
-          return { allowed: false, retryAfterSec: 47 }
-        }
+        if (seenCoalesceKeys.has(key)) return { allowed: false, retryAfterSec: 47 }
         seenCoalesceKeys.add(key)
       }
       return { allowed: true }
     })
 
-    mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({
-        provider: "generic",
-        signingSecretEnc: null,
-        coalesce: { windowSec: 60, keyPath: "service" },
-      }),
-    )
+    mockWebhook({
+      provider: "generic",
+      signingSecretEnc: null,
+      coalesce: { windowSec: 60, keyPath: "service" },
+    })
 
     // 1st hit for service=api dispatches immediately
-    const firstRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "error", service: "api", message: "boom 1" }),
-      },
-      env,
-    )
-    expect(firstRes.status).toBe(200)
-    await expect(firstRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
+    await expectDelivered(await postAppWebhook({ event: "error", service: "api", message: "boom 1" }))
     expect(mockCreateBotWebhookDelivery).toHaveBeenCalledTimes(1)
     expect(mockCheckRateLimit).toHaveBeenCalledWith(
       env,
@@ -638,66 +563,26 @@ describe("POST /api/webhooks/bot/:token", () => {
     )
 
     // 2nd hit for same service=api is suppressed with 0 D1 delivery writes
-    const suppressedRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "error", service: "api", message: "boom 2" }),
-      },
-      env,
+    await expectIgnored(
+      await postAppWebhook({ event: "error", service: "api", message: "boom 2" }),
+      "coalesced",
+      { retryAfterSec: 47 },
     )
-    expect(suppressedRes.status).toBe(200)
-    await expect(suppressedRes.json()).resolves.toEqual({
-      ok: true,
-      ignored: "coalesced",
-      retryAfterSec: 47,
-    })
     expect(mockCreateBotWebhookDelivery).toHaveBeenCalledTimes(1)
 
     // Distinct keyPath value (service=billing) dispatches immediately
-    const distinctRes = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "error", service: "billing", message: "boom 3" }),
-      },
-      env,
-    )
-    expect(distinctRes.status).toBe(200)
-    await expect(distinctRes.json()).resolves.toMatchObject({ ok: true, delivered: true })
+    await expectDelivered(await postAppWebhook({ event: "error", service: "billing", message: "boom 3" }))
     expect(mockCreateBotWebhookDelivery).toHaveBeenCalledTimes(2)
 
     // Missing keyPath falls back to per-eventType coalescing
-    const fallback1 = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "disk_full", host: "n1" }),
-      },
-      env,
-    )
-    expect(fallback1.status).toBe(200)
-    await expect(fallback1.json()).resolves.toMatchObject({ ok: true, delivered: true })
+    await expectDelivered(await postAppWebhook({ event: "disk_full", host: "n1" }))
     expect(mockCreateBotWebhookDelivery).toHaveBeenCalledTimes(3)
 
-    const fallback2 = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: "disk_full", host: "n2" }),
-      },
-      env,
+    await expectIgnored(
+      await postAppWebhook({ event: "disk_full", host: "n2" }),
+      "coalesced",
+      { retryAfterSec: 47 },
     )
-    expect(fallback2.status).toBe(200)
-    await expect(fallback2.json()).resolves.toEqual({
-      ok: true,
-      ignored: "coalesced",
-      retryAfterSec: 47,
-    })
     expect(mockCreateBotWebhookDelivery).toHaveBeenCalledTimes(3)
   })
 
@@ -708,15 +593,11 @@ describe("POST /api/webhooks/bot/:token", () => {
       return { allowed: false, retryAfterSec: 42 }
     })
 
-    const ipLimitedRes = await ingestBotWebhook(
-      new Request("https://alook.ai/api/webhooks/bot/bwh_randomtoken1234567890", {
-        method: "POST",
-        headers: { "cf-connecting-ip": "198.51.100.77" },
-        body: "{}",
-      }),
-      feishuEnv,
-      "bwh_randomtoken1234567890",
-    )
+    const ipLimitedRes = await postIngestWebhook("{}", {
+      token: "bwh_randomtoken1234567890",
+      env: feishuEnv,
+      headers: { "cf-connecting-ip": "198.51.100.77" },
+    })
     expect(ipLimitedRes.status).toBe(429)
     expect(ipLimitedRes.headers.get("Retry-After")).toBe("42")
     expect(mockCheckRateLimit).toHaveBeenCalledTimes(1)
@@ -726,23 +607,28 @@ describe("POST /api/webhooks/bot/:token", () => {
     const encryptKey = "feishu-encrypt-secret-key"
     const encryptBytes = (plaintext: Buffer) => {
       const iv = Buffer.alloc(16, 7)
-      const cipher = createCipheriv("aes-256-cbc", createHash("sha256").update(encryptKey, "utf8").digest(), iv)
+      const key = createHash("sha256").update(encryptKey, "utf8").digest()
+      const cipher = createCipheriv("aes-256-cbc", key, iv)
       return Buffer.concat([iv, cipher.update(plaintext), cipher.final()]).toString("base64")
     }
     const postFeishu = (encrypt: string) =>
-      ingestBotWebhook(
-        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, { method: "POST", body: JSON.stringify({ encrypt }) }),
-        feishuEnv,
-        validToken,
-      )
+      postIngestWebhook(JSON.stringify({ encrypt }), { env: feishuEnv })
     const outboundCredsEnc = await encryptOutboundImCreds(feishuEnv, {
-      platform: "feishu", appId: "cli_123", appSecret: "app_sec", verificationToken: "vt_123", encryptKey,
+      platform: "feishu",
+      appId: "cli_123",
+      appSecret: "app_sec",
+      verificationToken: "vt_123",
+      encryptKey,
     })
-    const baseWebhook = makeWebhookRow({
-      id: "wh_fs_1", name: "Feishu", provider: "feishu", category: "im", outboundCredsEnc,
-      config: { ...DEFAULT_BOT_IM_CONFIG }, eventFilter: null,
+    const baseWebhook = mockWebhook({
+      id: "wh_fs_1",
+      name: "Feishu",
+      provider: "feishu",
+      category: "im",
+      outboundCredsEnc,
+      config: { ...DEFAULT_BOT_IM_CONFIG },
+      eventFilter: null,
     })
-    mockGetBotWebhookByTokenHash.mockResolvedValue(baseWebhook)
 
     for (const encrypt of [
       Buffer.alloc(32, 0xaa).toString("base64"),
@@ -750,9 +636,7 @@ describe("POST /api/webhooks/bot/:token", () => {
       encryptBytes(Buffer.from(JSON.stringify({ type: "event_callback" }))),
       encryptBytes(Buffer.from(JSON.stringify({ type: "url_verification", token: "wrong", challenge: "c1" }))),
     ]) {
-      const res = await postFeishu(encrypt)
-      expect(res.status).toBe(401)
-      await expect(res.json()).resolves.toEqual({ error: "invalid webhook request" })
+      await expectResJson(await postFeishu(encrypt), 401, { error: "invalid webhook request" })
     }
 
     mockGetBotWebhookByTokenHash.mockResolvedValueOnce({
@@ -769,14 +653,9 @@ describe("POST /api/webhooks/bot/:token", () => {
     mockCheckRateLimit.mockClear()
     mockGetBotWebhookByTokenHash.mockResolvedValueOnce(null)
     const missingToken = "bwh_" + "z".repeat(32)
-    const res = await ingestBotWebhook(
-      new Request(`https://alook.ai/api/webhooks/bot/${missingToken}`, {
-        method: "POST",
-        headers: { "CF-Connecting-IP": "203.0.113.10", "Content-Type": "application/json" },
-        body: JSON.stringify({ hello: "world" }),
-      }),
-      env,
-      missingToken,
+    const res = await postIngestWebhook(
+      { hello: "world" },
+      { token: missingToken, headers: { "CF-Connecting-IP": "203.0.113.10" } },
     )
     expect(res.status).toBe(404)
     expect(mockCheckRateLimit).toHaveBeenCalledTimes(1)
@@ -786,76 +665,57 @@ describe("POST /api/webhooks/bot/:token", () => {
   })
 
   it("emits webhook.ingest internal_error telemetry and rethrows when an unexpected error occurs", async () => {
-    const writeDataPoint = vi.fn()
+    const { writeDataPoint, analyticsEnv } = makeAnalyticsEnv()
     mockGetBotWebhookByTokenHash.mockRejectedValueOnce(new Error("d1_unavailable"))
-    await expect(
-      ingestBotWebhook(
-        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ hello: "world" }),
-        }),
-        { ...env, ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset },
-        validToken,
-      ),
-    ).rejects.toThrow("d1_unavailable")
+    await expect(postIngestWebhook({ hello: "world" }, { env: analyticsEnv })).rejects.toThrow("d1_unavailable")
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: ["operation", "webhook.ingest", "", "api", "server", expect.any(String), "unknown", "", "error", "internal_error", ""],
+      blobs: [
+        "operation", "webhook.ingest", "", "api", "server",
+        expect.any(String), "unknown", "", "error", "internal_error", "",
+      ],
     }))
   })
 
   it("bound-parallelizes inbound Slack/Feishu multi-attachment ingest with order preservation, failure isolation, and CACHE_KV pre-warm guard", async () => {
-    const makeMediaEnv = (seed: number, extra: Partial<ApiEnv> = {}) => ({
-      ...env,
-      ENCRYPTION_KEY: Buffer.alloc(32, seed).toString("base64"),
-      COMMUNITY_MEDIA: {
-        put: vi.fn(async (_key: string, body: Uint8Array) => ({
-          size: body.byteLength,
-          checksums: { sha256: await crypto.subtle.digest("SHA-256", body as BufferSource) },
-        })),
-      } as unknown as R2Bucket,
-      ...extra,
-    }) as ApiEnv
     let attSeq = 0
-    mockCreateAttachment.mockImplementation(async (_db: unknown, d: { filename: string; contentType: string; size: number }) => ({
-      id: `att_in_${++attSeq}`, filename: d.filename, contentType: d.contentType, size: d.size,
-    }))
+    mockCreateAttachment.mockImplementation(
+      async (_db: unknown, d: { filename: string; contentType: string; size: number }) => ({
+        id: `att_in_${++attSeq}`,
+        filename: d.filename,
+        contentType: d.contentType,
+        size: d.size,
+      }),
+    )
     let lastPrompt = ""
     mockCreateBotWebhookDelivery.mockImplementation(async (_db: unknown, input: { promptText: string }) => {
       lastPrompt = input.promptText
-      return {
-        inserted: true,
+      return makeDeliveryResult(input, {
         delivery: {
-          id: "whd_in_1", webhookId: "wh_in", ownerUserId: "owner_1", botUserId: "bot_1",
-          externalDeliveryId: "ev_in", eventType: "im.message", summary: "files",
-          promptText: input.promptText, status: "pending", lastError: null,
-          createdAtMs: Date.now(), updatedAtMs: Date.now(),
+          id: "whd_in_1",
+          webhookId: "wh_in",
+          ownerUserId: "owner_1",
+          botUserId: "bot_1",
+          externalDeliveryId: "ev_in",
+          eventType: "im.message",
+          summary: "files",
+          promptText: input.promptText,
+          updatedAtMs: Date.now(),
         },
-      }
+      })
     })
-    const postWebhook = (body: string, targetEnv: ApiEnv, headers: Record<string, string> = {}) =>
-      ingestBotWebhook(
-        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...headers },
-          body,
-        }),
-        targetEnv,
-        validToken,
-      )
 
     const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
-    const origFetch = globalThis.fetch
-    try {
+    await withMockedFetch(async () => {
       // 1. Slack: out-of-order downloads preserve order and isolate a 404 middle file
       const slackSecret = "slack-signing-secret-test"
       const slackEnv = makeMediaEnv(5)
-      mockGetBotWebhookByTokenHash.mockResolvedValueOnce(makeWebhookRow({
-        id: "wh_sl_in", name: "Slack IM", provider: "slack", category: "im", eventFilter: null,
-        signingSecretEnc: await encryptBotWebhookSecret(slackEnv, slackSecret),
-        outboundCredsEnc: await encryptOutboundImCreds(slackEnv, { platform: "slack", botToken: "xoxb-inbound-test" }),
-        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["U_SENDER"] },
-      }))
+      mockGetBotWebhookByTokenHash.mockResolvedValueOnce(
+        await makeSlackImRow(slackEnv, slackSecret, {
+          id: "wh_sl_in",
+          botToken: "xoxb-inbound-test",
+          allowedSender: "U_SENDER",
+        }),
+      )
       let active = 0
       let peak = 0
       globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
@@ -865,27 +725,30 @@ describe("POST /api/webhooks/bot/:token", () => {
         try {
           await delay(s.includes("file_0") ? 30 : s.includes("file_1") ? 5 : 10)
           if (s.includes("file_1")) return new Response("not found", { status: 404 })
-          return new Response(new Uint8Array([10, 20]), { status: 200, headers: { "content-type": s.includes("file_2") ? "image/png" : "text/plain" } })
+          const contentType = s.includes("file_2") ? "image/png" : "text/plain"
+          return new Response(new Uint8Array([10, 20]), { status: 200, headers: { "content-type": contentType } })
         } finally {
           active -= 1
         }
       }) as unknown as typeof fetch
 
-      const slackBody = JSON.stringify({
-        type: "event_callback",
-        event_id: "EvMultiAtt1",
-        event: {
-          type: "message", channel: "D12345", channel_type: "im", user: "U_SENDER", ts: "1700000000.000100", text: "check",
-          files: [
-            { id: "F0", name: "first.txt", mimetype: "text/plain", size: 2, url_private_download: "https://files.slack.com/files-pri/T1/file_0.txt" },
-            { id: "F1", name: "broken.txt", mimetype: "text/plain", size: 2, url_private_download: "https://files.slack.com/files-pri/T1/file_1.txt" },
-            { id: "F2", name: "third.png", mimetype: "image/png", size: 2, url_private_download: "https://files.slack.com/files-pri/T1/file_2.png" },
-          ],
-        },
+      const slackBody = makeSlackFileEvent({
+        eventId: "EvMultiAtt1",
+        channel: "D12345",
+        user: "U_SENDER",
+        ts: "1700000000.000100",
+        text: "check",
+        files: [
+          { id: "F0", name: "first.txt", mimetype: "text/plain", path: "file_0.txt" },
+          { id: "F1", name: "broken.txt", mimetype: "text/plain", path: "file_1.txt" },
+          { id: "F2", name: "third.png", mimetype: "image/png", path: "file_2.png" },
+        ],
       })
-      const ts = String(Math.floor(Date.now() / 1000))
-      const sig = `v0=${createHmac("sha256", slackSecret).update(`v0:${ts}:${slackBody}`, "utf8").digest("hex")}`
-      expect((await postWebhook(slackBody, slackEnv, { "x-slack-request-timestamp": ts, "x-slack-signature": sig })).status).toBe(200)
+      const slackRes = await postIngestWebhook(slackBody, {
+        env: slackEnv,
+        headers: signedHeaders("slack", slackSecret, slackBody),
+      })
+      expect(slackRes.status).toBe(200)
       expect(peak).toBeGreaterThan(1)
       expect(lastPrompt.indexOf("first.txt")).toBeGreaterThan(-1)
       expect(lastPrompt.indexOf("third.png")).toBeGreaterThan(lastPrompt.indexOf("first.txt"))
@@ -901,394 +764,239 @@ describe("POST /api/webhooks/bot/:token", () => {
         senderId: "U_SENDER",
       })
 
-      // 2. Feishu: CACHE_KV auth failure short-circuits (1 auth call); missing CACHE_KV skips pre-warm (3 auth calls, not 4)
+      // 2. Feishu: CACHE_KV auth failure short-circuits (1 auth call);
+      //    missing CACHE_KV skips pre-warm (3 auth calls, not 4)
       const baseFsEnv = makeMediaEnv(7)
       const fsRow = makeWebhookRow({
-        id: "wh_fs_in", name: "Feishu IM", provider: "feishu", category: "im", signingSecretEnc: null, eventFilter: null,
-        outboundCredsEnc: await encryptOutboundImCreds(baseFsEnv, { platform: "feishu", appId: "cli_1", appSecret: "sec_1", verificationToken: "vt_1" }),
+        id: "wh_fs_in",
+        name: "Feishu IM",
+        provider: "feishu",
+        category: "im",
+        signingSecretEnc: null,
+        eventFilter: null,
+        outboundCredsEnc: await encryptOutboundImCreds(baseFsEnv, {
+          platform: "feishu",
+          appId: "cli_1",
+          appSecret: "sec_1",
+          verificationToken: "vt_1",
+        }),
         config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["ou_sender"] },
       })
-      const fsBody = (eventId: string) => JSON.stringify({
-        schema: "2.0",
-        header: { event_id: eventId, event_type: "im.message.receive_v1", token: "vt_1" },
-        event: {
-          sender: { sender_type: "user", sender_id: { open_id: "ou_sender" } },
-          message: {
-            message_id: `om_${eventId}`, chat_id: "oc_1", chat_type: "p2p", message_type: "post",
-            content: JSON.stringify({ title: "Imgs", content: [[{ tag: "img", image_key: "i1" }, { tag: "img", image_key: "i2" }, { tag: "img", image_key: "i3" }]] }),
+      const fsBody = (eventId: string) =>
+        JSON.stringify({
+          schema: "2.0",
+          header: { event_id: eventId, event_type: "im.message.receive_v1", token: "vt_1" },
+          event: {
+            sender: { sender_type: "user", sender_id: { open_id: "ou_sender" } },
+            message: {
+              message_id: `om_${eventId}`,
+              chat_id: "oc_1",
+              chat_type: "p2p",
+              message_type: "post",
+              content: JSON.stringify({
+                title: "Imgs",
+                content: [
+                  [
+                    { tag: "img", image_key: "i1" },
+                    { tag: "img", image_key: "i2" },
+                    { tag: "img", image_key: "i3" },
+                  ],
+                ],
+              }),
+            },
           },
-        },
-      })
+        })
 
-      let authCalls = 0
-      globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
-        if (String(url).includes("tenant_access_token")) {
-          authCalls += 1
-          return Response.json({ code: 99991663, msg: "bad secret" }, { status: 400 })
-        }
-        return new Response(new Uint8Array([1]), { status: 200 })
-      }) as unknown as typeof fetch
+      const mockFeishuFetch = (authRes: () => Response, mediaRes: () => Response) => {
+        let authCalls = 0
+        globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
+          if (String(url).includes("tenant_access_token")) {
+            authCalls += 1
+            return authRes()
+          }
+          return mediaRes()
+        }) as unknown as typeof fetch
+        return () => authCalls
+      }
+
+      const failAuthCalls = mockFeishuFetch(
+        () => Response.json({ code: 99991663, msg: "bad secret" }, { status: 400 }),
+        () => new Response(new Uint8Array([1]), { status: 200 }),
+      )
       mockGetBotWebhookByTokenHash.mockResolvedValueOnce(fsRow)
       const kvEnv = makeMediaEnv(7, {
-        CACHE_KV: { get: async () => null, put: async () => {}, delete: async () => {} } as unknown as KVNamespace,
+        extra: {
+          CACHE_KV: { get: async () => null, put: async () => {}, delete: async () => {} } as unknown as KVNamespace,
+        },
       })
-      expect((await postWebhook(fsBody("ev_fs_fail"), kvEnv)).status).toBe(200)
-      expect(authCalls).toBe(1)
+      const failRes = await postIngestWebhook(fsBody("ev_fs_fail"), { env: kvEnv, contentType: "application/json" })
+      expect(failRes.status).toBe(200)
+      expect(failAuthCalls()).toBe(1)
 
-      authCalls = 0
-      globalThis.fetch = vi.fn(async (url: string | URL | Request) => {
-        if (String(url).includes("tenant_access_token")) {
-          authCalls += 1
-          return Response.json({ code: 0, tenant_access_token: "tok_nokv", expire: 7200 })
-        }
-        return new Response(new Uint8Array([1, 2]), { status: 200, headers: { "content-type": "image/png" } })
-      }) as unknown as typeof fetch
+      const nokvAuthCalls = mockFeishuFetch(
+        () => Response.json({ code: 0, tenant_access_token: "tok_nokv", expire: 7200 }),
+        () => new Response(new Uint8Array([1, 2]), { status: 200, headers: { "content-type": "image/png" } }),
+      )
       mockGetBotWebhookByTokenHash.mockResolvedValueOnce(fsRow)
-      expect((await postWebhook(fsBody("ev_fs_nokv"), baseFsEnv)).status).toBe(200)
-      expect(authCalls).toBe(3)
-    } finally {
-      globalThis.fetch = origFetch
-    }
+      const nokvRes = await postIngestWebhook(fsBody("ev_fs_nokv"), { env: baseFsEnv, contentType: "application/json" })
+      expect(nokvRes.status).toBe(200)
+      expect(nokvAuthCalls()).toBe(3)
+    })
   })
 
   it(
     "hardens Linear timestamp/type, GitHub form payload validation, and body-hash dedup",
     async () => {
-    const signingSecret = "wh_replay_hardening_secret"
-    const encSecret = await encryptBotWebhookSecret(env, signingSecret)
-    const signHex = (body: string) => createHmac("sha256", signingSecret).update(body, "utf8").digest("hex")
+      const signingSecret = "wh_replay_hardening_secret"
+      const encSecret = await encryptBotWebhookSecret(env, signingSecret)
 
-    // 1. Linear: reject missing/stale/future webhookTimestamp; derive eventType from signed body
-    mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({
-        provider: "linear",
-        signingSecretEnc: encSecret,
-        eventFilter: ["issue.create"],
-      }),
-    )
-    const nowMs = Date.now()
-    for (const badBody of [
-      JSON.stringify({ action: "create", type: "Issue", data: { id: "l0" } }),
-      JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: nowMs - 301_000, data: { id: "l1" } }),
-      JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: nowMs + 301_000, data: { id: "l2" } }),
-      JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: "not-a-number", data: { id: "l3" } }),
-    ]) {
-      const res = await app.request(
-        `https://alook.ai/api/webhooks/bot/${validToken}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Linear-Event": "Issue",
-            "Linear-Signature": signHex(badBody),
-          },
-          body: badBody,
-        },
-        env,
-      )
-      expect(res.status, badBody).toBe(401)
-    }
-
-    // Unsigned Linear-Event: Issue header MUST NOT bypass eventFilter when signed body has no type or a different type
-    for (const spoofedBody of [
-      JSON.stringify({ action: "create", webhookTimestamp: nowMs, data: { id: "l_notype" } }),
-      JSON.stringify({ action: "create", type: "Comment", webhookTimestamp: nowMs, data: { id: "l_comment" } }),
-    ]) {
-      const res = await app.request(
-        `https://alook.ai/api/webhooks/bot/${validToken}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Linear-Event": "Issue",
-            "Linear-Signature": signHex(spoofedBody),
-          },
-          body: spoofedBody,
-        },
-        env,
-      )
-      expect(res.status).toBe(200)
-      await expect(res.json()).resolves.toEqual({ ok: true, ignored: "event_filtered" })
-    }
-
-    // Signed body type: "Issue" passes even if unsigned Linear-Event header lies
-    const validLinearBody = JSON.stringify({
-      action: "create",
-      type: "Issue",
-      webhookTimestamp: nowMs,
-      data: { id: "l_ok", title: "Real issue" },
-    })
-    const seenKeys = new Set<string>()
-    mockCreateBotWebhookDelivery.mockImplementation(async (_db, input) => {
-      const key = input.externalDeliveryId as string | null
-      const dup = key !== null && seenKeys.has(key)
-      if (key !== null) seenKeys.add(key)
-      return {
-        inserted: !dup,
-        delivery: {
-          id: "whd_dedup",
-          sourceId: input.webhookId,
-          status: dup ? "dispatched" : (input.status ?? "pending"),
-          lastError: null,
-          createdAtMs: Date.now(),
-        },
+      // 1. Linear: reject missing/stale/future webhookTimestamp; derive eventType from signed body
+      mockWebhook({ provider: "linear", signingSecretEnc: encSecret, eventFilter: ["issue.create"] })
+      const nowMs = Date.now()
+      for (const badBody of [
+        JSON.stringify({ action: "create", type: "Issue", data: { id: "l0" } }),
+        JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: nowMs - 301_000, data: { id: "l1" } }),
+        JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: nowMs + 301_000, data: { id: "l2" } }),
+        JSON.stringify({ action: "create", type: "Issue", webhookTimestamp: "not-a-number", data: { id: "l3" } }),
+      ]) {
+        const res = await postSignedApp("linear", signingSecret, badBody, { "Linear-Event": "Issue" })
+        expect(res.status, badBody).toBe(401)
       }
-    })
-    const linearOk = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Linear-Event": "Comment",
-          "Linear-Delivery": "lin-deliv-1",
-          "Linear-Signature": signHex(validLinearBody),
-        },
-        body: validLinearBody,
-      },
-      env,
-    )
-    expect(linearOk.status).toBe(200)
-    await expect(linearOk.json()).resolves.toMatchObject({ ok: true, delivered: true })
 
-    // Replaying exact signed Linear body with rotated Linear-Delivery header MUST dedup via deterministic body hash
-    const linearReplay = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Linear-Event": "Issue",
-          "Linear-Delivery": "lin-deliv-rotated-2",
-          "Linear-Signature": signHex(validLinearBody),
-        },
-        body: validLinearBody,
-      },
-      env,
-    )
-    expect(linearReplay.status).toBe(200)
-    await expect(linearReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
+      // Unsigned Linear-Event: Issue header MUST NOT bypass eventFilter when signed body has no/other type
+      for (const spoofedBody of [
+        JSON.stringify({ action: "create", webhookTimestamp: nowMs, data: { id: "l_notype" } }),
+        JSON.stringify({ action: "create", type: "Comment", webhookTimestamp: nowMs, data: { id: "l_comment" } }),
+      ]) {
+        await expectIgnored(
+          await postSignedApp("linear", signingSecret, spoofedBody, { "Linear-Event": "Issue" }),
+          "event_filtered",
+        )
+      }
 
-    // 2. GitHub: reject form-urlencoded missing/empty payload (prevent Content-Type downgrade to {}),
-    //    and dedup replays despite rotated or omitted X-GitHub-Delivery
-    mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({ provider: "github", signingSecretEnc: encSecret }),
-    )
-    const rawJsonBody = JSON.stringify({ action: "opened", issue: { number: 7 } })
-    const smuggledJsonBody = JSON.stringify({
-      action: "created",
-      comment: { body: `pwn &payload=${encodeURIComponent(rawJsonBody)}& end` },
-    })
-    const trailingParamFormBody = `payload=${encodeURIComponent(rawJsonBody)}&extra=1`
-    for (const badFormBody of [
-      rawJsonBody,
-      smuggledJsonBody,
-      trailingParamFormBody,
-      "foo=bar",
-      "payload=",
-      "payload=%20%20",
-    ]) {
-      const res = await app.request(
-        `https://alook.ai/api/webhooks/bot/${validToken}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "X-GitHub-Event": "issues",
-            "X-Hub-Signature-256": `sha256=${signHex(badFormBody)}`,
-          },
-          body: badFormBody,
-        },
-        env,
+      // Signed body type: "Issue" passes even if unsigned Linear-Event header lies
+      const validLinearBody = JSON.stringify({
+        action: "create",
+        type: "Issue",
+        webhookTimestamp: nowMs,
+        data: { id: "l_ok", title: "Real issue" },
+      })
+      const seenKeys = new Set<string>()
+      mockCreateBotWebhookDelivery.mockImplementation(async (_db, input) => {
+        const key = input.externalDeliveryId as string | null
+        const dup = key !== null && seenKeys.has(key)
+        if (key !== null) seenKeys.add(key)
+        return makeDeliveryResult(input, {
+          inserted: !dup,
+          delivery: { id: "whd_dedup", status: dup ? "dispatched" : (input.status ?? "pending") },
+        })
+      })
+      const expectFirstThenDup = async (
+        provider: SignedProvider,
+        body: string,
+        firstHeaders: Record<string, string>,
+        replayHeaders: Record<string, string>,
+      ) => {
+        await expectDelivered(await postSignedApp(provider, signingSecret, body, firstHeaders))
+        await expectDuplicate(await postSignedApp(provider, signingSecret, body, replayHeaders), "whd_dedup")
+      }
+      await expectFirstThenDup(
+        "linear",
+        validLinearBody,
+        { "Linear-Event": "Comment", "Linear-Delivery": "lin-deliv-1" },
+        { "Linear-Event": "Issue", "Linear-Delivery": "lin-deliv-rotated-2" },
       )
-      expect(res.status, badFormBody).toBe(400)
-    }
 
-    const validFormBody = `payload=${encodeURIComponent(rawJsonBody)}`
-    const ghFirst = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "X-GitHub-Event": "issues",
-          "X-GitHub-Delivery": "gh-1",
-          "X-Hub-Signature-256": `sha256=${signHex(validFormBody)}`,
-        },
-        body: validFormBody,
-      },
-      env,
-    )
-    expect(ghFirst.status).toBe(200)
-    await expect(ghFirst.json()).resolves.toMatchObject({ ok: true, delivered: true })
+      // 2. GitHub: reject form-urlencoded missing/empty payload (prevent Content-Type downgrade to {}),
+      //    and dedup replays despite rotated or omitted X-GitHub-Delivery
+      mockWebhook({ provider: "github", signingSecretEnc: encSecret })
+      const rawJsonBody = JSON.stringify({ action: "opened", issue: { number: 7 } })
+      const smuggledJsonBody = JSON.stringify({
+        action: "created",
+        comment: { body: `pwn &payload=${encodeURIComponent(rawJsonBody)}& end` },
+      })
+      const trailingParamFormBody = `payload=${encodeURIComponent(rawJsonBody)}&extra=1`
+      const formHeaders = { "Content-Type": "application/x-www-form-urlencoded", "X-GitHub-Event": "issues" }
+      for (const badFormBody of [
+        rawJsonBody, smuggledJsonBody, trailingParamFormBody, "foo=bar", "payload=", "payload=%20%20",
+      ]) {
+        const res = await postSignedApp("github", signingSecret, badFormBody, formHeaders)
+        expect(res.status, badFormBody).toBe(400)
+      }
 
-    const ghReplay = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "X-GitHub-Event": "issues",
-          "X-GitHub-Delivery": "gh-rotated-2",
-          "X-Hub-Signature-256": `sha256=${signHex(validFormBody)}`,
-        },
-        body: validFormBody,
-      },
-      env,
-    )
-    expect(ghReplay.status).toBe(200)
-    await expect(ghReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
+      const validFormBody = `payload=${encodeURIComponent(rawJsonBody)}`
+      await expectFirstThenDup(
+        "github",
+        validFormBody,
+        { ...formHeaders, "X-GitHub-Delivery": "gh-1" },
+        { ...formHeaders, "X-GitHub-Delivery": "gh-rotated-2" },
+      )
 
-    // 3. Sentry: dedup replays despite rotated/omitted Request-ID header
-    mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({ provider: "sentry", signingSecretEnc: encSecret }),
-    )
-    const sentryBody = JSON.stringify({ action: "created", data: { issue: { id: "s_1", title: "Boom" } } })
-    const sentryFirst = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Sentry-Hook-Resource": "issue",
-          "Request-ID": "req-1",
-          "Sentry-Hook-Signature": signHex(sentryBody),
-        },
-        body: sentryBody,
-      },
-      env,
-    )
-    expect(sentryFirst.status).toBe(200)
-    await expect(sentryFirst.json()).resolves.toMatchObject({ ok: true, delivered: true })
-
-    const sentryReplay = await app.request(
-      `https://alook.ai/api/webhooks/bot/${validToken}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Sentry-Hook-Resource": "issue",
-          "Request-ID": "req-rotated-2",
-          "Sentry-Hook-Signature": signHex(sentryBody),
-        },
-        body: sentryBody,
-      },
-      env,
-    )
-    expect(sentryReplay.status).toBe(200)
-    await expect(sentryReplay.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_dedup" })
-  })
+      // 3. Sentry: dedup replays despite rotated/omitted Request-ID header
+      mockWebhook({ provider: "sentry", signingSecretEnc: encSecret })
+      const sentryBody = JSON.stringify({ action: "created", data: { issue: { id: "s_1", title: "Boom" } } })
+      await expectFirstThenDup(
+        "sentry",
+        sentryBody,
+        { "Sentry-Hook-Resource": "issue", "Request-ID": "req-1" },
+        { "Sentry-Hook-Resource": "issue", "Request-ID": "req-rotated-2" },
+      )
+    },
+  )
 
   it("skips cloud IM media ingestion before fetching or writing R2/D1 when dedupeKey already exists", async () => {
     const slackSecret = "slack-replay-media-secret"
     const r2Put = vi.fn()
-    const mediaEnv = {
-      ...env,
-      ENCRYPTION_KEY: Buffer.alloc(32, 11).toString("base64"),
-      COMMUNITY_MEDIA: { put: r2Put } as unknown as R2Bucket,
-    } as ApiEnv
+    const mediaEnv = makeMediaEnv(11, { r2Put })
     mockGetBotWebhookByTokenHash.mockResolvedValue(
-      makeWebhookRow({
+      await makeSlackImRow(mediaEnv, slackSecret, {
         id: "wh_sl_replay",
-        name: "Slack IM",
-        provider: "slack",
-        category: "im",
-        eventFilter: null,
-        signingSecretEnc: await encryptBotWebhookSecret(mediaEnv, slackSecret),
-        outboundCredsEnc: await encryptOutboundImCreds(mediaEnv, { platform: "slack", botToken: "xoxb-replay-test" }),
-        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "allowlist", allowedSenders: ["U_ALLOWED"] },
+        botToken: "xoxb-replay-test",
+        allowedSender: "U_ALLOWED",
       }),
     )
 
     const fetchSpy = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }))
-    const origFetch = globalThis.fetch
-    globalThis.fetch = fetchSpy as unknown as typeof fetch
-    try {
-      const slackBody = JSON.stringify({
-        type: "event_callback",
-        event_id: "EvReplayMedia1",
-        event: {
-          type: "message",
-          channel: "D123",
-          channel_type: "im",
-          user: "U_ALLOWED",
-          ts: "1700000000.000200",
-          text: "photo",
-          files: [
-            {
-              id: "F_REPLAY",
-              name: "big.png",
-              mimetype: "image/png",
-              size: 1024,
-              url_private_download: "https://files.slack.com/files-pri/T1/big.png",
-            },
-          ],
-        },
-      })
-      const ts = String(Math.floor(Date.now() / 1000))
-      const sig = `v0=${createHmac("sha256", slackSecret).update(`v0:${ts}:${slackBody}`, "utf8").digest("hex")}`
-
-      // 1) Existing dispatched delivery -> return duplicate=true with 0 external fetches, 0 R2 puts, 0 D1 writes.
-      mockGetPrivateInboxEventByDedupeKey.mockResolvedValueOnce({
-        id: "whd_existing_disp",
-        sourceKind: "webhook",
-        sourceId: "wh_sl_replay",
-        status: "dispatched",
-        createdAtMs: Date.now() - 5_000,
-      })
-      const dupRes = await ingestBotWebhook(
-        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-slack-request-timestamp": ts,
-            "x-slack-signature": sig,
-          },
-          body: slackBody,
-        }),
-        mediaEnv,
-        validToken,
-      )
-      expect(dupRes.status).toBe(200)
-      await expect(dupRes.json()).resolves.toEqual({ ok: true, duplicate: true, deliveryId: "whd_existing_disp" })
+    const expectNoSideEffects = () => {
       expect(fetchSpy).not.toHaveBeenCalled()
       expect(r2Put).not.toHaveBeenCalled()
       expect(mockCreateAttachment).not.toHaveBeenCalled()
       expect(mockCreateBotWebhookDelivery).not.toHaveBeenCalled()
+    }
+    const existingEvent = (id: string, status: string, ageMs: number) => ({
+      id,
+      sourceKind: "webhook",
+      sourceId: "wh_sl_replay",
+      status,
+      createdAtMs: Date.now() - ageMs,
+    })
+    await withMockedFetch(async () => {
+      globalThis.fetch = fetchSpy as unknown as typeof fetch
+      const slackBody = makeSlackFileEvent({
+        eventId: "EvReplayMedia1",
+        channel: "D123",
+        user: "U_ALLOWED",
+        ts: "1700000000.000200",
+        text: "photo",
+        files: [{ id: "F_REPLAY", name: "big.png", mimetype: "image/png", path: "big.png", size: 1024 }],
+      })
+      const headers = signedHeaders("slack", slackSecret, slackBody)
+
+      // 1) Existing dispatched delivery -> return duplicate=true with 0 external fetches, 0 R2 puts, 0 D1 writes.
+      mockGetPrivateInboxEventByDedupeKey.mockResolvedValueOnce(existingEvent("whd_existing_disp", "dispatched", 5_000))
+      await expectDuplicate(await postIngestWebhook(slackBody, { env: mediaEnv, headers }), "whd_existing_disp")
+      expectNoSideEffects()
 
       // 2) Existing pending delivery -> re-dispatch existing row with 0 duplicate media downloads/uploads.
-      mockGetPrivateInboxEventByDedupeKey.mockResolvedValueOnce({
-        id: "whd_existing_pend",
-        sourceKind: "webhook",
-        sourceId: "wh_sl_replay",
-        status: "pending",
-        createdAtMs: Date.now() - 60_000,
-      })
+      mockGetPrivateInboxEventByDedupeKey.mockResolvedValueOnce(existingEvent("whd_existing_pend", "pending", 60_000))
       mockDispatchBotPrivateInboxEvent.mockResolvedValueOnce({
         outcome: "dispatched",
         event: { id: "whd_existing_pend", status: "dispatched", lastError: null },
       })
-      const retryRes = await ingestBotWebhook(
-        new Request(`https://alook.ai/api/webhooks/bot/${validToken}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-slack-request-timestamp": ts,
-            "x-slack-signature": sig,
-          },
-          body: slackBody,
-        }),
-        mediaEnv,
-        validToken,
-      )
-      expect(retryRes.status).toBe(200)
-      await expect(retryRes.json()).resolves.toMatchObject({ ok: true, delivered: true, deliveryId: "whd_existing_pend" })
-      expect(fetchSpy).not.toHaveBeenCalled()
-      expect(r2Put).not.toHaveBeenCalled()
-      expect(mockCreateAttachment).not.toHaveBeenCalled()
-      expect(mockCreateBotWebhookDelivery).not.toHaveBeenCalled()
-    } finally {
-      globalThis.fetch = origFetch
-    }
+      await expectDelivered(await postIngestWebhook(slackBody, { env: mediaEnv, headers }), {
+        deliveryId: "whd_existing_pend",
+      })
+      expectNoSideEffects()
+    })
   })
 })

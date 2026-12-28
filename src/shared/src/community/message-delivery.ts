@@ -31,7 +31,6 @@ export type MessageDeliveryBatch = {
   parentProjectionUserIds?: string[];
 };
 
-export type MessageDeliveryPartial = { failedUserIds: string[] };
 
 const target = z.string().refine(isValidCommunityUserTarget);
 const targetList = z.array(target).max(MESSAGE_DELIVERY_MAX_USERS);

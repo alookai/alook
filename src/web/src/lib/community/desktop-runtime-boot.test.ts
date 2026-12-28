@@ -47,8 +47,153 @@ class StubChannel<T = unknown> {
   onmessage: (payload: T) => void = () => {}
 }
 
+type BootSnapshotOverrides = {
+  downloadedBytes?: number
+  totalBytes?: number | null
+  currentAsset?: string | null
+  errorMessage?: string | null
+  retryable?: boolean
+}
+
+const RETRYABLE_CONN_ERROR = {
+  phase: "error",
+  retryable: true,
+  errorMessage: "Check your connection and try again.",
+} as const
+
+function bootSnapshot(phase: string, overrides: BootSnapshotOverrides = {}) {
+  return {
+    phase,
+    downloadedBytes: 0,
+    totalBytes: null,
+    currentAsset: null,
+    errorMessage: null,
+    retryable: false,
+    ...overrides,
+  }
+}
+
+function downloadingSnapshot(
+  downloadedBytes: number,
+  totalBytes: number | null,
+  currentAsset: string | null = null,
+) {
+  return bootSnapshot("downloading", { downloadedBytes, totalBytes, currentAsset })
+}
+
+async function flushMicrotasks() {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+function mockBootInvoke(handlers: {
+  listen?: () => unknown
+  retry?: () => unknown
+  status?: () => unknown
+  unlisten?: () => unknown
+  strict?: boolean
+}) {
+  mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
+    if (cmd === "desktop_runtime_boot_listen" && handlers.listen) return handlers.listen()
+    if (cmd === "desktop_runtime_boot_retry" && handlers.retry) return handlers.retry()
+    if (cmd === "desktop_runtime_boot_status" && handlers.status) return handlers.status()
+    if (cmd === "desktop_runtime_boot_unlisten") return handlers.unlisten?.()
+    if (handlers.strict) throw new Error(`unexpected ${cmd}`)
+    return undefined
+  })
+}
+
+const bootPhase = () => getDesktopRuntimeBootSnapshot().phase
+
+async function subscribeAndAdvance(ms = 0) {
+  const unsub = subscribeDesktopRuntimeBoot(() => {})
+  await vi.advanceTimersByTimeAsync(ms)
+  return unsub
+}
+
+function mockListenWithDeferredRetry(registrationId: number, snapshot: ReturnType<typeof bootSnapshot>) {
+  const resolvers: Array<(value: unknown) => void> = []
+  let retryInvokes = 0
+  mockBootInvoke({
+    listen: () => ({ registrationId, snapshot }),
+    retry: () => {
+      retryInvokes += 1
+      return new Promise((resolve) => {
+        resolvers.push(resolve)
+      })
+    },
+  })
+  return { resolvers, getRetryInvokes: () => retryInvokes }
+}
+
+function expectNativeBootFailedEvent(
+  events: Array<Record<string, unknown>>,
+  code: string,
+  state: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+) {
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      kind: "native_boot_failed",
+      code,
+      ...extra,
+      state: expect.objectContaining(state),
+    }),
+  )
+}
+
+function stubBeaconCollector(userAgent = "Mozilla/5.0") {
+  const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
+  vi.stubGlobal("navigator", { onLine: true, userAgent, sendBeacon })
+  const readPayloads = () =>
+    Promise.all(
+      sendBeacon.mock.calls.map(async (call) => {
+        const text = await (call[1] as Blob).text()
+        return { text, json: JSON.parse(text) as { events: Array<Record<string, unknown>> } }
+      }),
+    )
+  const readEvents = async () => (await readPayloads()).flatMap((p) => p.json.events)
+  return { sendBeacon, readPayloads, readEvents }
+}
+
 describe("desktop-runtime-boot store", () => {
   const createdChannels: StubChannel[] = []
+
+  function stubTauriWindow(options?: {
+    appVersion?: string
+    channel?: boolean
+    channels?: StubChannel[]
+    nativeRuntime?: Record<string, unknown>
+    tauri?: Record<string, unknown>
+  }) {
+    const targetChannels = options?.channels ?? createdChannels
+    const tauri = options?.tauri ?? {
+      core: (options?.channel ?? true)
+        ? {
+            Channel: class extends StubChannel {
+              constructor() {
+                super()
+                targetChannels.push(this)
+              }
+            },
+          }
+        : {},
+    }
+    const nativeRuntime =
+      options?.nativeRuntime ??
+      (options?.appVersion ? { platform: "macos", appVersion: options.appVersion } : undefined)
+    vi.stubGlobal("window", {
+      location: { hostname: "alook.ai", pathname: "/c" },
+      ...(nativeRuntime ? { __ALOOK_NATIVE_RUNTIME__: nativeRuntime } : {}),
+      __TAURI__: tauri,
+    })
+  }
+
+  async function subscribeBoot(listener = () => {}) {
+    const unsubscribe = subscribeDesktopRuntimeBoot(listener)
+    await flushMicrotasks()
+    return unsubscribe
+  }
 
   beforeEach(() => {
     mocks.isTauri = true
@@ -57,19 +202,7 @@ describe("desktop-runtime-boot store", () => {
     createdChannels.length = 0
     resetClientErrorTelemetryForTests()
     resetDesktopRuntimeBootForTest()
-    vi.stubGlobal("window", {
-      location: { hostname: "alook.ai", pathname: "/c" },
-      __TAURI__: {
-        core: {
-          Channel: class extends StubChannel {
-            constructor() {
-              super()
-              createdChannels.push(this)
-            }
-          },
-        },
-      },
-    })
+    stubTauriWindow()
   })
 
   afterEach(() => {
@@ -85,7 +218,7 @@ describe("desktop-runtime-boot store", () => {
     expect(formatBootByteProgress(0, null)).toBe("")
     expect(formatBootByteProgress(90_000_000, 50_000_000)).toBe("47.7 MB / 47.7 MB")
 
-    // Strictly monotonic scale across all boot phases: checking -> downloading (4..72%) -> verifying (76%) -> starting (80..95%, strictly < 100%) -> ready (100%).
+    // Strictly monotonic scale: checking -> downloading (4..72%) -> verifying (76%) -> starting (80..95%) -> ready.
     const sequence = [
       resolveBootProgressScale("checking", 0, 100),
       resolveBootProgressScale("downloading", 0, 100),
@@ -112,58 +245,33 @@ describe("desktop-runtime-boot store", () => {
     expect(resolveBootProgressScale("starting", 100, 100, 600_000)).toBeLessThan(1)
     expect(resolveBootProgressScale("ready", 100, 100)).toBe(1)
 
-    expect(resolveBootCopy({ phase: "checking", checkingRevealed: false })).toEqual({
-      title: null,
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "checking", checkingRevealed: true })).toEqual({
-      title: "Preparing Alook…",
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "downloading" })).toEqual({
-      title: "Downloading components…",
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "verifying" })).toEqual({
-      title: "Verifying installation…",
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "starting" })).toEqual({
-      title: "Starting up…",
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "starting", startingStage: "start_local", startingElapsedMs: 0 })).toEqual({
-      title: "Starting up…",
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "starting", startingStage: "start_local", startingElapsedMs: 2_499 })).toEqual({
-      title: "Starting up…",
-      detail: null,
-    })
-    expect(resolveBootCopy({ phase: "starting", startingStage: "start_local", startingElapsedMs: 2_500 })).toEqual({
-      title: "Starting up…",
-      detail: "Connecting to Alook…",
-    })
-    expect(resolveBootCopy({ phase: "starting", startingStage: "auto_pair", startingElapsedMs: 0 })).toEqual({
-      title: "Starting up…",
-      detail: "Setting up this computer…",
-    })
-    expect(resolveBootCopy({ phase: "starting", startingStage: "auto_pair", startingElapsedMs: 3_000 })).toEqual({
-      title: "Starting up…",
-      detail: "Checking installed tools…",
-    })
-    expect(resolveBootCopy({ phase: "starting", startingStage: "auto_pair", startingElapsedMs: 10_000 })).toEqual({
-      title: "Starting up…",
-      detail: "Almost ready — first-time setup can take a moment.",
-    })
-    expect(resolveBootCopy({ phase: "error", offline: true })).toEqual({
-      title: "Couldn’t finish setup.",
-      detail: "You’re offline. Reconnect and try again.",
-    })
-    expect(resolveBootCopy({ phase: "error", offline: false })).toEqual({
-      title: "Couldn’t finish setup.",
-      detail: "Check your connection and try again.",
-    })
+    const expectBootCopy = (
+      input: Parameters<typeof resolveBootCopy>[0],
+      title: string | null,
+      detail: string | null = null,
+    ) => {
+      expect(resolveBootCopy(input)).toEqual({ title, detail })
+    }
+    const expectStartingCopy = (
+      startingStage: "start_local" | "auto_pair",
+      startingElapsedMs: number,
+      detail: string | null = null,
+    ) => expectBootCopy({ phase: "starting", startingStage, startingElapsedMs }, "Starting up…", detail)
+
+    expectBootCopy({ phase: "checking", checkingRevealed: false }, null)
+    expectBootCopy({ phase: "checking", checkingRevealed: true }, "Preparing Alook…")
+    expectBootCopy({ phase: "downloading" }, "Downloading components…")
+    expectBootCopy({ phase: "verifying" }, "Verifying installation…")
+    expectBootCopy({ phase: "starting" }, "Starting up…")
+    expectStartingCopy("start_local", 0)
+    expectStartingCopy("start_local", 2_499)
+    expectStartingCopy("start_local", 2_500, "Connecting to Alook…")
+    expectStartingCopy("auto_pair", 0, "Setting up this computer…")
+    expectStartingCopy("auto_pair", 3_000, "Checking installed tools…")
+    expectStartingCopy("auto_pair", 10_000, "Almost ready — first-time setup can take a moment.")
+    const FAILED = "Couldn’t finish setup."
+    expectBootCopy({ phase: "error", offline: true }, FAILED, "You’re offline. Reconnect and try again.")
+    expectBootCopy({ phase: "error", offline: false }, FAILED, "Check your connection and try again.")
 
     expect(shouldShowBootProgressShimmer({ phase: "verifying" })).toBe(true)
     expect(shouldShowBootProgressShimmer({ phase: "starting" })).toBe(true)
@@ -175,40 +283,16 @@ describe("desktop-runtime-boot store", () => {
   })
 
   it("subscribes via Tauri Channel, collapses stray native starting to ready, streams updates, retries, and unlistens", async () => {
-    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
-        return {
-          registrationId: 17,
-          snapshot: {
-            phase: "downloading",
-            downloadedBytes: 10_000_000,
-            totalBytes: 50_000_000,
-            currentAsset: "runtime",
-            errorMessage: null,
-            retryable: false,
-          },
-        }
-      }
-      if (cmd === "desktop_runtime_boot_retry") {
-        return {
-          phase: "checking",
-          downloadedBytes: 0,
-          totalBytes: null,
-          currentAsset: null,
-          errorMessage: null,
-          retryable: false,
-        }
-      }
-      if (cmd === "desktop_runtime_boot_unlisten") {
-        return undefined
-      }
-      throw new Error(`unexpected ${cmd}`)
+    mockBootInvoke({
+      strict: true,
+      listen: () => ({
+        registrationId: 17,
+        snapshot: downloadingSnapshot(10_000_000, 50_000_000, "runtime"),
+      }),
+      retry: () => bootSnapshot("checking"),
     })
 
-    const listener = vi.fn()
-    const unsubscribe = subscribeDesktopRuntimeBoot(listener)
-    await Promise.resolve()
-    await Promise.resolve()
+    const unsubscribe = await subscribeBoot(vi.fn())
 
     expect(createdChannels).toHaveLength(1)
     expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
@@ -220,27 +304,23 @@ describe("desktop-runtime-boot store", () => {
     // Any stray native "starting" payload collapses safely to "ready" so Web localStage never hangs.
     expect(normalizeBootSnapshot({ phase: "starting" }).phase).toBe("ready")
 
-    createdChannels[0]!.onmessage({
-      phase: "error",
-      downloadedBytes: 10_000_000,
-      totalBytes: 50_000_000,
-      currentAsset: "runtime",
-      errorMessage: "Check your connection and try again.",
-      retryable: true,
-    })
-    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
-      phase: "error",
-      retryable: true,
-    })
+    createdChannels[0]!.onmessage(
+      bootSnapshot("error", {
+        downloadedBytes: 10_000_000,
+        totalBytes: 50_000_000,
+        currentAsset: "runtime",
+        errorMessage: "Check your connection and try again.",
+        retryable: true,
+      }),
+    )
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({ phase: "error", retryable: true })
 
     const retried = await retryDesktopRuntimeBootNative()
     expect(retried.phase).toBe("checking")
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
 
     unsubscribe()
-    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_unlisten", {
-      registrationId: 17,
-    })
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_unlisten", { registrationId: 17 })
   })
 
   it("fails open to incompatible shell on non-desktop or outdated native binary, and fails closed on corrupt snapshots", async () => {
@@ -250,92 +330,46 @@ describe("desktop-runtime-boot store", () => {
 
     mocks.isDesktop = true
     mocks.tauriInvoke.mockRejectedValue(new Error("Command desktop_runtime_boot_listen not found"))
-    const unsub = subscribeDesktopRuntimeBoot(() => {})
-    await Promise.resolve()
-    await Promise.resolve()
+    const unsub = await subscribeBoot()
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
     expect(isDesktopRuntimeBootShellIncompatible()).toBe(true)
     unsub()
 
     // Corrupt / malformed / unknown snapshots must NEVER silently normalize into ready!
-    expect(normalizeBootSnapshot(null)).toMatchObject({ phase: "error", retryable: true })
-    expect(normalizeBootSnapshot("bad")).toMatchObject({ phase: "error", retryable: true })
-    expect(normalizeBootSnapshot([])).toMatchObject({ phase: "error", retryable: true })
-    expect(normalizeBootSnapshot({})).toMatchObject({ phase: "error", retryable: true })
-    expect(normalizeBootSnapshot({ phase: "unknown_phase" })).toMatchObject({ phase: "error", retryable: true })
+    for (const bad of [null, "bad", [], {}, { phase: "unknown_phase" }]) {
+      expect(normalizeBootSnapshot(bad)).toMatchObject({ phase: "error", retryable: true })
+    }
   })
 
   it("transitions synchronously to checking on retry, preserves newer channel updates, and falls back to error on invoke failure", async () => {
-    let resolveRetry: ((value: unknown) => void) | null = null
-    mocks.tauriInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
-        return Promise.resolve({
-          registrationId: 21,
-          snapshot: {
-            phase: "ready",
-            downloadedBytes: 0,
-            totalBytes: null,
-            currentAsset: null,
-            errorMessage: null,
-            retryable: false,
-          },
-        })
-      }
-      if (cmd === "desktop_runtime_boot_retry") {
-        return new Promise((resolve) => {
-          resolveRetry = resolve
-        })
-      }
-      return Promise.resolve(undefined)
-    })
+    const { resolvers } = mockListenWithDeferredRetry(21, bootSnapshot("ready"))
 
-    const listener = vi.fn()
-    const unsubscribe = subscribeDesktopRuntimeBoot(listener)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
+    const unsubscribe = await subscribeBoot(vi.fn())
+    expect(bootPhase()).toBe("ready")
 
     // Calling retry must synchronously leave "ready" -> "checking" BEFORE the invoke resolves.
     const retryPromise = retryDesktopRuntimeBootNative()
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("checking")
+    expect(bootPhase()).toBe("checking")
     expect(mocks.tauriInvoke).toHaveBeenCalledWith("desktop_runtime_boot_retry")
 
     // If the channel advances to downloading before the invoke returns checking, do not regress.
-    createdChannels[0]!.onmessage({
-      phase: "downloading",
-      downloadedBytes: 4_000_000,
-      totalBytes: 20_000_000,
-      currentAsset: "runtime",
-      errorMessage: null,
-      retryable: false,
-    })
-    resolveRetry!({
-      phase: "checking",
-      downloadedBytes: 0,
-      totalBytes: null,
-      currentAsset: null,
-      errorMessage: null,
-      retryable: false,
-    })
+    createdChannels[0]!.onmessage(downloadingSnapshot(4_000_000, 20_000_000, "runtime"))
+    resolvers[0]!(bootSnapshot("checking"))
     const settled = await retryPromise
     expect(settled.phase).toBe("downloading")
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+    expect(bootPhase()).toBe("downloading")
 
     // When retry invoke rejects with a non-outdated error, fall back to a retryable error snapshot.
     mocks.tauriInvoke.mockRejectedValueOnce(new Error("transport closed"))
     const failed = await retryDesktopRuntimeBootNative()
-    expect(failed).toMatchObject({
-      phase: "error",
-      retryable: true,
-      errorMessage: "Check your connection and try again.",
-    })
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
+    expect(failed).toMatchObject(RETRYABLE_CONN_ERROR)
+    expect(bootPhase()).toBe("error")
 
     // When retry invoke rejects with an outdated native error, fail open cleanly to ready.
     mocks.tauriInvoke.mockRejectedValueOnce(new Error("Command desktop_runtime_boot_retry not found"))
     const outdated = await retryDesktopRuntimeBootNative()
     expect(outdated.phase).toBe("ready")
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
+    expect(bootPhase()).toBe("ready")
 
     unsubscribe()
   })
@@ -343,41 +377,25 @@ describe("desktop-runtime-boot store", () => {
   it("polls status until terminal when listen degrades and rejects stale registration snapshots overwriting terminal state", async () => {
     // 1) Stale desktop_runtime_boot_listen registration snapshot must NOT overwrite a newer terminal channel state.
     let resolveListen!: (value: unknown) => void
-    mocks.tauriInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
-        return new Promise((resolve) => {
-          resolveListen = resolve
-        })
-      }
-      return Promise.resolve(undefined)
+    mockBootInvoke({
+      listen: () => new Promise((resolve) => {
+        resolveListen = resolve
+      }),
     })
 
     const unsub1 = subscribeDesktopRuntimeBoot(() => {})
     expect(createdChannels).toHaveLength(1)
-    createdChannels[0]!.onmessage({
-      phase: "ready",
-      downloadedBytes: 50_000_000,
-      totalBytes: 50_000_000,
-      currentAsset: null,
-      errorMessage: null,
-      retryable: false,
-    })
+    createdChannels[0]!.onmessage(
+      bootSnapshot("ready", { downloadedBytes: 50_000_000, totalBytes: 50_000_000 }),
+    )
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
 
     // Late registration response carrying an older "downloading" snapshot is ignored.
     resolveListen({
       registrationId: 31,
-      snapshot: {
-        phase: "downloading",
-        downloadedBytes: 5_000_000,
-        totalBytes: 50_000_000,
-        currentAsset: "runtime",
-        errorMessage: null,
-        retryable: false,
-      },
+      snapshot: downloadingSnapshot(5_000_000, 50_000_000, "runtime"),
     })
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushMicrotasks()
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
     unsub1()
 
@@ -385,61 +403,28 @@ describe("desktop-runtime-boot store", () => {
     resetDesktopRuntimeBootForTest()
     vi.useFakeTimers()
     let statusCalls = 0
-    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
+    mockBootInvoke({
+      listen: () => {
         throw new Error("channel registration failed")
-      }
-      if (cmd === "desktop_runtime_boot_status") {
+      },
+      status: () => {
         statusCalls += 1
-        if (statusCalls === 1) {
-          return {
-            phase: "downloading",
-            downloadedBytes: 15_000_000,
-            totalBytes: 50_000_000,
-            currentAsset: "runtime",
-            errorMessage: null,
-            retryable: false,
-          }
-        }
-        if (statusCalls === 2) {
-          // Simulate mirror fallback byte drop -> store keeps monotonic high-water mark (15M).
-          return {
-            phase: "downloading",
-            downloadedBytes: 3_000_000,
-            totalBytes: 50_000_000,
-            currentAsset: "runtime",
-            errorMessage: null,
-            retryable: false,
-          }
-        }
-        return {
-          phase: "ready",
-          downloadedBytes: 50_000_000,
-          totalBytes: 50_000_000,
-          currentAsset: null,
-          errorMessage: null,
-          retryable: false,
-        }
-      }
-      return undefined
+        if (statusCalls === 1) return downloadingSnapshot(15_000_000, 50_000_000, "runtime")
+        // Simulate mirror fallback byte drop -> store keeps monotonic high-water mark (15M).
+        if (statusCalls === 2) return downloadingSnapshot(3_000_000, 50_000_000, "runtime")
+        return bootSnapshot("ready", { downloadedBytes: 50_000_000, totalBytes: 50_000_000 })
+      },
     })
 
-    const unsub2 = subscribeDesktopRuntimeBoot(() => {})
-    await vi.advanceTimersByTimeAsync(0)
-    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
-      phase: "downloading",
-      downloadedBytes: 15_000_000,
-    })
+    const unsub2 = await subscribeAndAdvance(0)
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({ phase: "downloading", downloadedBytes: 15_000_000 })
 
     await vi.advanceTimersByTimeAsync(250)
     // Monotonic high-water mark prevents mirror fallback from jumping progress backward.
-    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
-      phase: "downloading",
-      downloadedBytes: 15_000_000,
-    })
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({ phase: "downloading", downloadedBytes: 15_000_000 })
 
     await vi.advanceTimersByTimeAsync(250)
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
+    expect(bootPhase()).toBe("ready")
     const terminalCalls = statusCalls
     await vi.advanceTimersByTimeAsync(1_000)
     // Polling stops immediately once terminal.
@@ -451,83 +436,47 @@ describe("desktop-runtime-boot store", () => {
     vi.useFakeTimers()
 
     // 1) Silent Channel drop while in downloading -> watchdog settles to retryable error after 120s.
-    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
-        return {
-          registrationId: 41,
-          snapshot: {
-            phase: "downloading",
-            downloadedBytes: 12_000_000,
-            totalBytes: 50_000_000,
-            currentAsset: "runtime",
-            errorMessage: null,
-            retryable: false,
-          },
-        }
-      }
-      return undefined
+    mockBootInvoke({
+      listen: () => ({
+        registrationId: 41,
+        snapshot: downloadingSnapshot(12_000_000, 50_000_000, "runtime"),
+      }),
     })
 
-    const unsubDrop = subscribeDesktopRuntimeBoot(() => {})
-    await vi.advanceTimersByTimeAsync(0)
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+    const unsubDrop = await subscribeAndAdvance(0)
+    expect(bootPhase()).toBe("downloading")
 
     await vi.advanceTimersByTimeAsync(119_000)
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+    expect(bootPhase()).toBe("downloading")
 
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
-      phase: "error",
-      retryable: true,
-      errorMessage: "Check your connection and try again.",
-    })
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject(RETRYABLE_CONN_ERROR)
     unsubDrop()
 
     // 2) Hung desktop_runtime_boot_status invoke when Channel is absent -> watchdog settles after 120s.
     resetDesktopRuntimeBootForTest()
-    vi.stubGlobal("window", { location: { hostname: "alook.ai", pathname: "/c" }, __TAURI__: {} })
-    mocks.tauriInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "desktop_runtime_boot_status") {
-        return new Promise(() => {})
-      }
-      return Promise.resolve(undefined)
-    })
+    stubTauriWindow({ tauri: {} })
+    mockBootInvoke({ status: () => new Promise(() => {}) })
 
-    const unsubHung = subscribeDesktopRuntimeBoot(() => {})
-    await vi.advanceTimersByTimeAsync(0)
-    expect(getDesktopRuntimeBootSnapshot().phase).toBe("checking")
+    const unsubHung = await subscribeAndAdvance(0)
+    expect(bootPhase()).toBe("checking")
 
     await vi.advanceTimersByTimeAsync(120_000)
-    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
-      phase: "error",
-      retryable: true,
-      errorMessage: "Check your connection and try again.",
-    })
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject(RETRYABLE_CONN_ERROR)
     unsubHung()
   })
 
   it("degrades cleanly to ready on non-IPC window.__TAURI__ stub without blocking /c", async () => {
-    vi.stubGlobal("window", { location: { hostname: "alook.ai", pathname: "/c" }, __TAURI__: {} })
+    stubTauriWindow({ tauri: {} })
     mocks.tauriInvoke.mockRejectedValue(new Error("window.__TAURI__.core.invoke not available"))
 
-    const unsub = subscribeDesktopRuntimeBoot(() => {})
-    await Promise.resolve()
-    await Promise.resolve()
-
+    const unsub = await subscribeBoot()
     expect(getDesktopRuntimeBootSnapshot().phase).toBe("ready")
     unsub()
   })
 
   it("excludes global breadcrumbs from boot client-errors reports so synthetic PII never leaks", async () => {
-    const sentBlobs: Blob[] = []
-    vi.stubGlobal("navigator", {
-      userAgent: "AlookDesktop/0.1.115",
-      onLine: true,
-      sendBeacon: (_url: string, data: BodyInit | null | undefined) => {
-        if (data instanceof Blob) sentBlobs.push(data)
-        return true
-      },
-    })
+    const { sendBeacon, readPayloads } = stubBeaconCollector("AlookDesktop/0.1.115")
 
     // Seed synthetic PII path & token into global breadcrumbs before emitting a boot error.
     recordClientErrorBreadcrumb("/Users/alice/secret/cmk_SECRET_123")
@@ -539,32 +488,19 @@ describe("desktop-runtime-boot store", () => {
       force: true,
     })
     expect(emitted).toBe(true)
-    expect(sentBlobs).toHaveLength(1)
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
 
-    const rawBody = await sentBlobs[0]!.text()
-    const parsed = JSON.parse(rawBody) as {
-      events: Array<{ code?: string; kind?: string; breadcrumbs?: string[] }>
-    }
+    const [{ text: rawBody, json: parsed }] = await readPayloads()
     expect(parsed.events[0]?.kind).toBe("native_boot_failed")
     expect(parsed.events[0]?.code).toBe("native_boot_failed")
     expect(parsed.events[0]?.breadcrumbs ?? []).toEqual([])
-    expect(rawBody).not.toContain("alice")
-    expect(rawBody).not.toContain("Users")
-    expect(rawBody).not.toContain("cmk_")
-    expect(rawBody).not.toContain("SECRET_123")
-    expect(rawBody).not.toContain("secret")
+    for (const token of ["alice", "Users", "cmk_", "SECRET_123", "secret"]) {
+      expect(rawBody).not.toContain(token)
+    }
   })
 
   it("emits ONE unified low-severity boot_timing event with pure numeric/enum bootTotalMs + bootKind + daemon receipt fields and zero breadcrumbs or PII", async () => {
-    const sentBlobs: Blob[] = []
-    vi.stubGlobal("navigator", {
-      userAgent: "AlookDesktop/0.1.115",
-      onLine: true,
-      sendBeacon: (_url: string, data: BodyInit | null | undefined) => {
-        if (data instanceof Blob) sentBlobs.push(data)
-        return true
-      },
-    })
+    const { sendBeacon, readPayloads } = stubBeaconCollector("AlookDesktop/0.1.115")
 
     recordClientErrorBreadcrumb("C:\\Users\\alice\\cmt_SECRET_999")
 
@@ -581,18 +517,9 @@ describe("desktop-runtime-boot store", () => {
       },
     })
     expect(emitted).toBe(true)
-    expect(sentBlobs).toHaveLength(1)
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
 
-    const rawBody = await sentBlobs[0]!.text()
-    const parsed = JSON.parse(rawBody) as {
-      events: Array<{
-        kind?: string
-        code?: string
-        boundary?: string
-        breadcrumbs?: string[]
-        state?: Record<string, unknown>
-      }>
-    }
+    const [{ text: rawBody, json: parsed }] = await readPayloads()
     expect(parsed.events[0]).toMatchObject({
       kind: "boot_timing",
       code: "first_pair",
@@ -609,140 +536,87 @@ describe("desktop-runtime-boot store", () => {
         slowestProbeMs: 490,
       },
     })
-    expect(rawBody).not.toContain("alice")
-    expect(rawBody).not.toContain("C:\\")
-    expect(rawBody).not.toContain("cmt_")
-    expect(rawBody).not.toContain("SECRET_999")
+    for (const token of ["alice", "C:\\", "cmt_", "SECRET_999"]) {
+      expect(rawBody).not.toContain(token)
+    }
   })
 
   it("P1-3: coalesces concurrent retryDesktopRuntimeBootNative() calls without resetting downloading progress or invoking dual native retries", async () => {
-    let resolveRetry: ((value: unknown) => void) | null = null
-    let retryInvokes = 0
-    mocks.tauriInvoke.mockImplementation((cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
-        return Promise.resolve({
-          registrationId: 31,
-          snapshot: { phase: "error", downloadedBytes: 0, totalBytes: null, errorMessage: "Network lost", retryable: true },
-        })
-      }
-      if (cmd === "desktop_runtime_boot_retry") {
-        retryInvokes += 1
-        return new Promise((resolve) => {
-          resolveRetry = resolve
-        })
-      }
-      return Promise.resolve(undefined)
-    })
+    const { resolvers, getRetryInvokes } = mockListenWithDeferredRetry(
+      31,
+      bootSnapshot("error", { errorMessage: "Network lost", retryable: true }),
+    )
 
-    const unsub = subscribeDesktopRuntimeBoot(() => {})
-    await Promise.resolve()
-    await Promise.resolve()
+    const unsub = await subscribeBoot()
 
     const first = retryDesktopRuntimeBootNative()
     // Progress starts streaming over the channel while the retry IPC is still in flight.
-    createdChannels[0]!.onmessage({
-      phase: "downloading",
-      downloadedBytes: 8_000_000,
-      totalBytes: 20_000_000,
-      errorMessage: null,
-      retryable: false,
-    })
+    createdChannels[0]!.onmessage(downloadingSnapshot(8_000_000, 20_000_000))
     // Concurrent double-click / online event MUST coalesce without resetting progress back to checking (0%)!
     const second = retryDesktopRuntimeBootNative()
     expect(second).toBe(first)
-    expect(retryInvokes).toBe(1)
+    expect(getRetryInvokes()).toBe(1)
     expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
       phase: "downloading",
       downloadedBytes: 8_000_000,
       totalBytes: 20_000_000,
     })
 
-    resolveRetry!({ phase: "checking", downloadedBytes: 0, totalBytes: null, errorMessage: null, retryable: false })
+    resolvers[0]!(bootSnapshot("checking"))
     const [res1, res2] = await Promise.all([first, second])
     expect(res1.phase).toBe("downloading")
     expect(res2.phase).toBe("downloading")
-    expect(retryInvokes).toBe(1)
+    expect(getRetryInvokes()).toBe(1)
     unsub()
   })
 
   it("R2 P1 #2: clears retryInFlight on 120s watchdog timeout so subsequent retries run cleanly and late hung settlements are ignored", async () => {
     vi.useFakeTimers()
-    try {
-      const resolvers: Array<(value: unknown) => void> = []
-      let retryInvokes = 0
-      mocks.tauriInvoke.mockImplementation((cmd: string) => {
-        if (cmd === "desktop_runtime_boot_listen") {
-          return Promise.resolve({
-            registrationId: 41,
-            snapshot: { phase: "error", downloadedBytes: 0, totalBytes: null, errorMessage: "Network lost", retryable: true },
-          })
-        }
-        if (cmd === "desktop_runtime_boot_retry") {
-          retryInvokes += 1
-          return new Promise((resolve) => {
-            resolvers.push(resolve)
-          })
-        }
-        return Promise.resolve(undefined)
-      })
+    const { resolvers, getRetryInvokes } = mockListenWithDeferredRetry(
+      41,
+      bootSnapshot("error", { errorMessage: "Network lost", retryable: true }),
+    )
 
-      const unsub = subscribeDesktopRuntimeBoot(() => {})
-      await Promise.resolve()
-      await Promise.resolve()
+    const unsub = await subscribeBoot()
 
-      // First retry hangs until 120s watchdog fires -> transitions to error and clears retryInFlight!
-      const hungRetry = retryDesktopRuntimeBootNative()
-      expect(retryInvokes).toBe(1)
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("checking")
+    // First retry hangs until 120s watchdog fires -> transitions to error and clears retryInFlight!
+    const hungRetry = retryDesktopRuntimeBootNative()
+    expect(getRetryInvokes()).toBe(1)
+    expect(bootPhase()).toBe("checking")
 
-      await vi.advanceTimersByTimeAsync(120_000)
-      expect(getDesktopRuntimeBootSnapshot()).toMatchObject({ phase: "error", retryable: true })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({ phase: "error", retryable: true })
 
-      // Second retry MUST NOT coalesce onto the hung promise; it must invoke a fresh native retry.
-      const freshRetry = retryDesktopRuntimeBootNative()
-      expect(freshRetry).not.toBe(hungRetry)
-      expect(retryInvokes).toBe(2)
+    // Second retry MUST NOT coalesce onto the hung promise; it must invoke a fresh native retry.
+    const freshRetry = retryDesktopRuntimeBootNative()
+    expect(freshRetry).not.toBe(hungRetry)
+    expect(getRetryInvokes()).toBe(2)
 
-      // Advance fresh retry to downloading via channel, then settle the old hung retry late -> MUST be ignored!
-      createdChannels[0]!.onmessage({
-        phase: "downloading",
-        downloadedBytes: 5_000_000,
-        totalBytes: 10_000_000,
-        errorMessage: null,
-        retryable: false,
-      })
-      resolvers[0]!({ phase: "error", downloadedBytes: 0, totalBytes: null, errorMessage: "Stale error", retryable: true })
-      await hungRetry
-      expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
-        phase: "downloading",
-        downloadedBytes: 5_000_000,
-        totalBytes: 10_000_000,
-      })
+    // Advance fresh retry to downloading via channel, then settle the old hung retry late -> MUST be ignored!
+    createdChannels[0]!.onmessage(downloadingSnapshot(5_000_000, 10_000_000))
+    resolvers[0]!(bootSnapshot("error", { errorMessage: "Stale error", retryable: true }))
+    await hungRetry
+    expect(getDesktopRuntimeBootSnapshot()).toMatchObject({
+      phase: "downloading",
+      downloadedBytes: 5_000_000,
+      totalBytes: 10_000_000,
+    })
 
-      resolvers[1]!({ phase: "ready", downloadedBytes: 10_000_000, totalBytes: 10_000_000, errorMessage: null, retryable: false })
-      await freshRetry
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
-      unsub()
-    } finally {
-      vi.useRealTimers()
-    }
+    resolvers[1]!(bootSnapshot("ready", { downloadedBytes: 10_000_000, totalBytes: 10_000_000 }))
+    await freshRetry
+    expect(bootPhase()).toBe("downloading")
+    unsub()
   })
 
   it("reads shellVersion synchronously from __ALOOK_NATIVE_RUNTIME__, falls back once to __TAURI__.app.getVersion(), and merges it into boot telemetry", async () => {
-    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
-    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
+    const { readPayloads } = stubBeaconCollector()
 
     // 1) Sync injected descriptor path
-    vi.stubGlobal("window", {
-      location: { hostname: "alook.ai", pathname: "/c" },
-      __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.116" },
-      __TAURI__: { app: { getVersion: vi.fn(async () => "0.1.999") } },
-    })
+    const unusedGetVersion = vi.fn(async () => "0.1.999")
+    stubTauriWindow({ appVersion: "0.1.116", tauri: { app: { getVersion: unusedGetVersion } } })
     expect(getCachedDesktopShellVersion()).toBe("0.1.116")
     primeDesktopShellVersion()
-    expect(
-      (window as unknown as { __TAURI__: { app: { getVersion: ReturnType<typeof vi.fn> } } }).__TAURI__.app.getVersion,
-    ).not.toHaveBeenCalled()
+    expect(unusedGetVersion).not.toHaveBeenCalled()
 
     expect(
       reportDesktopBootClientError("Desktop runtime boot retry", {
@@ -751,70 +625,59 @@ describe("desktop-runtime-boot store", () => {
         force: true,
       }),
     ).toBe(true)
-    const syncBlob = sendBeacon.mock.calls.at(-1)?.[1] as Blob
-    const syncJson = JSON.parse(await syncBlob.text()) as { events: Array<{ state?: Record<string, unknown> }> }
-    expect(syncJson.events[0]?.state?.shellVersion).toBe("0.1.116")
+    const payloads = await readPayloads()
+    const lastState = payloads.at(-1)?.json.events[0]?.state as Record<string, unknown> | undefined
+    expect(lastState?.shellVersion).toBe("0.1.116")
 
     // 2) Async fallback when descriptor appVersion is absent (older shell)
     resetDesktopRuntimeBootForTest()
     const getVersion = vi.fn(async () => "0.1.114")
-    vi.stubGlobal("window", {
-      location: { hostname: "alook.ai", pathname: "/c" },
-      __ALOOK_NATIVE_RUNTIME__: { platform: "macos" },
-      __TAURI__: { app: { getVersion } },
-    })
+    stubTauriWindow({ nativeRuntime: { platform: "macos" }, tauri: { app: { getVersion } } })
     expect(getCachedDesktopShellVersion()).toBeUndefined()
     primeDesktopShellVersion()
     primeDesktopShellVersion()
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushMicrotasks()
     expect(getVersion).toHaveBeenCalledTimes(1)
     expect(getCachedDesktopShellVersion()).toBe("0.1.114")
 
     // 3) ACL rejection on getVersion() is swallowed silently
     resetDesktopRuntimeBootForTest()
-    vi.stubGlobal("window", {
-      location: { hostname: "alook.ai", pathname: "/c" },
-      __TAURI__: { app: { getVersion: vi.fn(async () => { throw new Error("not allowed by ACL") }) } },
+    stubTauriWindow({
+      tauri: {
+        app: {
+          getVersion: vi.fn(async () => {
+            throw new Error("not allowed by ACL")
+          }),
+        },
+      },
     })
     primeDesktopShellVersion()
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushMicrotasks()
     expect(getCachedDesktopShellVersion()).toBeUndefined()
   })
 
   it("classifies boot IPC errors cleanly, emits zero-PII native_boot_failed events, and clears lastBootIpcFailureReason on ready", async () => {
-    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_listen not allowed by ACL"))).toBe("ipc_acl_denied")
+    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_listen not allowed by ACL"))).toBe(
+      "ipc_acl_denied",
+    )
     expect(classifyBootIpcError("Command not allowed on any window")).toBe("ipc_acl_denied")
-    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_status not found"))).toBe("ipc_command_not_found")
+    expect(classifyBootIpcError(new Error("Command desktop_runtime_boot_status not found"))).toBe(
+      "ipc_command_not_found",
+    )
     expect(classifyBootIpcError(new Error("IPC request timed out"))).toBe("ipc_timeout")
-    expect(classifyBootIpcError(new Error("Transport broke at /Users/alice/secret token=cmt_123456"))).toBe("ipc_unknown")
+    expect(classifyBootIpcError(new Error("Transport broke at /Users/alice/secret token=cmt_123456"))).toBe(
+      "ipc_unknown",
+    )
 
-    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
-    vi.stubGlobal("navigator", { onLine: true, userAgent: "Mozilla/5.0", sendBeacon })
-    vi.stubGlobal("window", {
-      location: { hostname: "alook.ai", pathname: "/c" },
-      __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.116" },
-      __TAURI__: {
-        core: {
-          Channel: class extends StubChannel {
-            constructor() {
-              super()
-              createdChannels.push(this)
-            }
-          },
-        },
-      },
-    })
-
-    mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "desktop_runtime_boot_listen") {
+    const { sendBeacon, readPayloads } = stubBeaconCollector()
+    stubTauriWindow({ appVersion: "0.1.116" })
+    mockBootInvoke({
+      listen: () => {
         throw new Error("Unexpected IPC failure at /Users/alice/private/path secret=cmk_99999")
-      }
-      if (cmd === "desktop_runtime_boot_status") {
+      },
+      status: () => {
         throw new Error("Status request timed out while reading /Users/alice/file")
-      }
-      return undefined
+      },
     })
 
     const unsub = subscribeDesktopRuntimeBoot(() => {})
@@ -822,51 +685,27 @@ describe("desktop-runtime-boot store", () => {
 
     expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
     expect(sendBeacon.mock.calls.length).toBeGreaterThanOrEqual(2)
-    const payloads = await Promise.all(
-      sendBeacon.mock.calls.map(async (call) => {
-        const text = await (call[1] as Blob).text()
-        return { text, json: JSON.parse(text) as { events: Array<Record<string, unknown>> } }
-      }),
-    )
+    const payloads = await readPayloads()
     for (const payload of payloads) {
       expect(payload.text).not.toContain("/Users/alice")
       expect(payload.text).not.toContain("cmk_99999")
     }
     const events = payloads.flatMap((p) => p.json.events)
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: "native_boot_failed",
-        boundary: "desktop_runtime_boot",
-        code: "ipc_unknown",
-        message: "Desktop runtime boot IPC failed",
-        breadcrumbs: [],
-        stack: [],
-        state: expect.objectContaining({
-          shellVersion: "0.1.116",
-          ipcFailureReason: "ipc_unknown",
-        }),
-      }),
+    expectNativeBootFailedEvent(
+      events,
+      "ipc_unknown",
+      { shellVersion: "0.1.116", ipcFailureReason: "ipc_unknown" },
+      { boundary: "desktop_runtime_boot", message: "Desktop runtime boot IPC failed", breadcrumbs: [], stack: [] },
     )
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: "native_boot_failed",
-        boundary: "desktop_runtime_boot",
-        code: "ipc_timeout",
-        state: expect.objectContaining({
-          shellVersion: "0.1.116",
-          ipcFailureReason: "ipc_timeout",
-        }),
-      }),
+    expectNativeBootFailedEvent(
+      events,
+      "ipc_timeout",
+      { shellVersion: "0.1.116", ipcFailureReason: "ipc_timeout" },
+      { boundary: "desktop_runtime_boot" },
     )
 
     // Transitioning to ready clears lastBootIpcFailureReason.
-    mocks.tauriInvoke.mockResolvedValueOnce({
-      phase: "ready",
-      downloadedBytes: 0,
-      totalBytes: null,
-      errorMessage: null,
-      retryable: false,
-    })
+    mocks.tauriInvoke.mockResolvedValueOnce(bootSnapshot("ready"))
     await retryDesktopRuntimeBootNative()
     expect(getLastDesktopBootIpcFailureReason()).toBeNull()
     unsub()
@@ -890,19 +729,40 @@ describe("desktop-runtime-boot store", () => {
       }),
     )
 
-    vi.stubGlobal("window", Object.assign(windowEvents, {
-      location: { href: "https://alook.ai/c/channels/s1/c1", origin: "https://alook.ai", replace, reload },
-      history: { state: null, replaceState: vi.fn() },
-    }))
+    const stubServiceWorker = (waiting?: { postMessage: ReturnType<typeof vi.fn> }) => {
+      vi.stubGlobal("navigator", {
+        get onLine() { return onLine },
+        serviceWorker: {
+          getRegistration: vi.fn(async () => (waiting ? { waiting, unregister } : { unregister })),
+          register,
+        },
+      })
+    }
+    const resetReloadState = () => {
+      resetDesktopRuntimeBootForTest()
+      resetBusinessSchemaLifecycleForTests()
+      storage.clear()
+    }
+    const expectShortCircuitNoFetch = async (enter: () => void, exit: () => void) => {
+      enter()
+      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+      exit()
+    }
+
+    vi.stubGlobal(
+      "window",
+      Object.assign(windowEvents, {
+        location: { href: "https://alook.ai/c/channels/s1/c1", origin: "https://alook.ai", replace, reload },
+        history: { state: null, replaceState: vi.fn() },
+      }),
+    )
     vi.stubGlobal("sessionStorage", {
       getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => { storage.set(key, value) },
-      removeItem: (key: string) => { storage.delete(key) },
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
     })
-    vi.stubGlobal("navigator", {
-      get onLine() { return onLine },
-      serviceWorker: { getRegistration: vi.fn(async () => ({ unregister })), register },
-    })
+    stubServiceWorker()
     vi.stubGlobal("fetch", fetchMock)
 
     try {
@@ -913,20 +773,12 @@ describe("desktop-runtime-boot store", () => {
 
       // 2) Offline / frozen / suspended short-circuit without fetching
       fetchMock.mockClear()
-      onLine = false
-      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
-      expect(fetchMock).not.toHaveBeenCalled()
-      onLine = true
-
-      notePageLifecycleFreeze()
-      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
-      expect(fetchMock).not.toHaveBeenCalled()
-      notePageLifecycleResume()
-
-      noteNativeLifecycleState("suspended")
-      expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(false)
-      expect(fetchMock).not.toHaveBeenCalled()
-      noteNativeLifecycleState("resumed")
+      await expectShortCircuitNoFetch(() => { onLine = false }, () => { onLine = true })
+      await expectShortCircuitNoFetch(notePageLifecycleFreeze, notePageLifecycleResume)
+      await expectShortCircuitNoFetch(
+        () => noteNativeLifecycleState("suspended"),
+        () => noteNativeLifecycleState("resumed"),
+      )
 
       // 3) Newer buildId triggers reloadForLatestDocument once; second call for same target is blocked
       liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: "build-self-heal-next" }
@@ -940,19 +792,11 @@ describe("desktop-runtime-boot store", () => {
       expect(replace).not.toHaveBeenCalled()
 
       // 4) Waiting SW on same buildId sends SKIP_WAITING and reloads once, then blocks loop
-      resetDesktopRuntimeBootForTest()
-      resetBusinessSchemaLifecycleForTests()
-      storage.clear()
+      resetReloadState()
       reload.mockClear()
       liveReply = { schemaVersion: BUSINESS_SCHEMA_VERSION, buildId: WEB_BUILD_ID }
       const postMessage = vi.fn()
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: {
-          getRegistration: vi.fn(async () => ({ waiting: { postMessage }, unregister })),
-          register,
-        },
-      })
+      stubServiceWorker({ postMessage })
       expect(await reloadIfNewerDocumentAvailable(2_000)).toBe(true)
       expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" })
       expect(reload).toHaveBeenCalledTimes(1)
@@ -965,151 +809,90 @@ describe("desktop-runtime-boot store", () => {
       expect(reload).not.toHaveBeenCalled()
 
       // 5) Hanging /version.json respects 2s bounded timeout and returns false cleanly
-      resetDesktopRuntimeBootForTest()
-      resetBusinessSchemaLifecycleForTests()
-      storage.clear()
-      vi.stubGlobal("navigator", {
-        onLine: true,
-        serviceWorker: {
-          getRegistration: vi.fn(async () => ({ unregister })),
-          register,
-        },
-      })
+      resetReloadState()
+      stubServiceWorker()
       fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}))
       const pending = reloadIfNewerDocumentAvailable(5_000)
       await vi.advanceTimersByTimeAsync(2_000)
       expect(await pending).toBe(false)
     } finally {
       resetBusinessSchemaLifecycleForTests()
-      vi.useRealTimers()
     }
   })
 
   it("distinguishes ipc_watchdog_timeout vs ipc_poll_timeout (N-1 safe ipcFailureReason) and resets poll inactivity timer on byte progress up to 1260s cap", async () => {
     vi.useFakeTimers()
-    const sendBeacon = vi.fn((_url: string, _data?: BodyInit | null) => true)
-    try {
-      // 1) Channel watchdog timeout emits ipc_watchdog_timeout + stallStage=boot_watchdog + elapsedMs while keeping ipcFailureReason=ipc_timeout.
-      resetDesktopRuntimeBootForTest()
-      vi.stubGlobal("navigator", { onLine: true, sendBeacon })
-      const channels: StubChannel[] = []
-      vi.stubGlobal("window", {
-        location: { hostname: "alook.ai", pathname: "/c" },
-        __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.120" },
-        __TAURI__: {
-          core: {
-            Channel: class extends StubChannel {
-              constructor() {
-                super()
-                channels.push(this)
-              }
-            },
-          },
-        },
-      })
-      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-        if (cmd === "desktop_runtime_boot_listen") {
-          return {
-            registrationId: 1,
-            snapshot: { phase: "downloading", downloadedBytes: 100, totalBytes: 1000, errorMessage: null, retryable: false },
-          }
-        }
-        return undefined
-      })
+    const { sendBeacon, readEvents } = stubBeaconCollector()
 
-      const unsub1 = subscribeDesktopRuntimeBoot(() => {})
-      await vi.advanceTimersByTimeAsync(0)
-      sendBeacon.mockClear()
-      await vi.advanceTimersByTimeAsync(120_000)
+    // 1) Channel watchdog timeout emits ipc_watchdog_timeout + stallStage=boot_watchdog + elapsedMs.
+    resetDesktopRuntimeBootForTest()
+    const channels: StubChannel[] = []
+    stubTauriWindow({ appVersion: "0.1.120", channels })
+    mockBootInvoke({
+      listen: () => ({ registrationId: 1, snapshot: downloadingSnapshot(100, 1_000) }),
+    })
 
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
-      expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
-      const wdPayloads = await Promise.all(
-        sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }),
-      )
-      expect(wdPayloads.flatMap((p) => p.events)).toContainEqual(
-        expect.objectContaining({
-          kind: "native_boot_failed",
-          code: "ipc_watchdog_timeout",
-          message: "Desktop runtime boot watchdog timed out",
-          state: expect.objectContaining({
-            ipcFailureReason: "ipc_timeout",
-            stallStage: "boot_watchdog",
-            elapsedMs: 120_000,
-          }),
-        }),
-      )
-      unsub1()
+    const unsub1 = await subscribeAndAdvance(0)
+    sendBeacon.mockClear()
+    await vi.advanceTimersByTimeAsync(120_000)
 
-      // 2) Status polling resets its 120s inactivity timer when downloadedBytes advances past 120s, then fires ipc_poll_timeout after 120s of inactivity.
-      resetDesktopRuntimeBootForTest()
-      sendBeacon.mockClear()
-      vi.stubGlobal("window", {
-        location: { hostname: "alook.ai", pathname: "/c" },
-        __ALOOK_NATIVE_RUNTIME__: { platform: "macos", appVersion: "0.1.120" },
-        __TAURI__: { core: {} },
-      })
-      let polledBytes = 100
-      let freezeAt = 160_000
-      const startMs = Date.now()
-      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-        if (cmd === "desktop_runtime_boot_status") {
-          if (Date.now() - startMs < freezeAt) polledBytes += 10
-          return { phase: "downloading", downloadedBytes: polledBytes, totalBytes: 10_000_000, errorMessage: null, retryable: false }
-        }
-        return undefined
-      })
+    expect(bootPhase()).toBe("error")
+    expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+    expectNativeBootFailedEvent(
+      await readEvents(),
+      "ipc_watchdog_timeout",
+      { ipcFailureReason: "ipc_timeout", stallStage: "boot_watchdog", elapsedMs: 120_000 },
+      { message: "Desktop runtime boot watchdog timed out" },
+    )
+    unsub1()
 
-      const unsub2 = subscribeDesktopRuntimeBoot(() => {})
-      await vi.advanceTimersByTimeAsync(160_000)
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
+    // 2) Status polling resets its 120s inactivity timer on byte progress, then fires ipc_poll_timeout.
+    resetDesktopRuntimeBootForTest()
+    sendBeacon.mockClear()
+    stubTauriWindow({ appVersion: "0.1.120", channel: false })
+    let polledBytes = 100
+    let freezeAt = 160_000
+    const startMs = Date.now()
+    mockBootInvoke({
+      status: () => {
+        if (Date.now() - startMs < freezeAt) polledBytes += 10
+        return downloadingSnapshot(polledBytes, 10_000_000)
+      },
+    })
 
-      await vi.advanceTimersByTimeAsync(119_500)
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
-      expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+    const unsub2 = await subscribeAndAdvance(160_000)
+    expect(bootPhase()).toBe("downloading")
 
-      const pollPayloads = await Promise.all(
-        sendBeacon.mock.calls.map(async (call) => JSON.parse(await (call[1] as Blob).text()) as { events: Array<Record<string, unknown>> }),
-      )
-      expect(pollPayloads.flatMap((p) => p.events)).toContainEqual(
-        expect.objectContaining({
-          kind: "native_boot_failed",
-          code: "ipc_poll_timeout",
-          message: "Desktop runtime boot status poll timed out",
-          state: expect.objectContaining({
-            ipcFailureReason: "ipc_timeout",
-            stallStage: "boot_status_poll",
-            elapsedMs: expect.any(Number),
-          }),
-        }),
-      )
-      unsub2()
+    await vi.advanceTimersByTimeAsync(119_500)
+    expect(bootPhase()).toBe("downloading")
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(bootPhase()).toBe("error")
+    expect(getLastDesktopBootIpcFailureReason()).toBe("ipc_timeout")
+    expectNativeBootFailedEvent(
+      await readEvents(),
+      "ipc_poll_timeout",
+      { ipcFailureReason: "ipc_timeout", stallStage: "boot_status_poll", elapsedMs: expect.any(Number) },
+      { message: "Desktop runtime boot status poll timed out" },
+    )
+    unsub2()
 
-      // 3) Overall 1260s wall cap terminates polling even when bytes continuously advance.
-      resetDesktopRuntimeBootForTest()
-      sendBeacon.mockClear()
-      polledBytes = 100
-      freezeAt = 2_000_000
-      const wallStart = Date.now()
-      mocks.tauriInvoke.mockImplementation(async (cmd: string) => {
-        if (cmd === "desktop_runtime_boot_status") {
-          polledBytes += 50
-          return { phase: "downloading", downloadedBytes: polledBytes, totalBytes: 999_999_999, errorMessage: null, retryable: false }
-        }
-        return undefined
-      })
-      const unsub3 = subscribeDesktopRuntimeBoot(() => {})
-      await vi.advanceTimersByTimeAsync(1_259_500)
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("downloading")
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(getDesktopRuntimeBootSnapshot().phase).toBe("error")
-      expect(Date.now() - wallStart).toBeGreaterThanOrEqual(1_260_000)
-      unsub3()
-    } finally {
-      resetDesktopRuntimeBootForTest()
-      vi.useRealTimers()
-    }
+    // 3) Overall 1260s wall cap terminates polling even when bytes continuously advance.
+    resetDesktopRuntimeBootForTest()
+    sendBeacon.mockClear()
+    polledBytes = 100
+    freezeAt = 2_000_000
+    const wallStart = Date.now()
+    mockBootInvoke({
+      status: () => {
+        polledBytes += 50
+        return downloadingSnapshot(polledBytes, 999_999_999)
+      },
+    })
+    const unsub3 = await subscribeAndAdvance(1_259_500)
+    expect(bootPhase()).toBe("downloading")
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(bootPhase()).toBe("error")
+    expect(Date.now() - wallStart).toBeGreaterThanOrEqual(1_260_000)
+    unsub3()
   })
 })
