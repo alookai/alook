@@ -785,11 +785,11 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const desktopContent = bob.page.getByTestId(tid.userBarExtension)
     await expect(desktopContent).toBeVisible()
     await expect.poll(async () => (await desktopContent.boundingBox())?.width ?? 0)
-      .toBeCloseTo(456, 0)
+      .toBeCloseTo(584, 0)
     const desktopBox = await desktopContent.boundingBox()
     const desktopBaseBox = await bob.page.locator("[data-slot='community-user-bar-base']").boundingBox()
     expect(desktopBaseBox).not.toBeNull()
-    expect(desktopBox!.width).toBeCloseTo(456, 0)
+    expect(desktopBox!.width).toBeCloseTo(584, 0)
     expect(desktopBox!.y + desktopBox!.height).toBeLessThan(desktopBaseBox!.y)
     await expect(desktopContent).toHaveAttribute("data-presentation", "popup")
     await expect(bob.page.getByTestId(tid.inboxMobileBackdrop)).toHaveCount(0)
@@ -803,6 +803,74 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     expect(writes.writes).toEqual([])
     expect(nonPresenceCommunityEvents(ws.frames.slice(wsBefore))).toEqual([])
     writes.stop()
+
+    // Desktop rear-card hover keeps .deckSlot stationary while lifting only the inner visual child,
+    // flank/lower-corner clicks advance cards, and outside clicks still dismiss Inbox cleanly.
+    const deckScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
+    await waitForElementMotion(deckScroll)
+    const outsideX = desktopBox!.x + desktopBox!.width + 80
+    const outsideY = desktopBox!.y + desktopBox!.height * 0.5
+    await bob.page.mouse.move(outsideX, outsideY)
+    const deckViewport = deckScroll.locator("[data-deck-phase]")
+    await expect(deckViewport).not.toHaveAttribute("data-deck-hover")
+    const slot0Box = await deckScroll.locator('[data-deck-slot="0"]').boundingBox()
+    const slot1 = deckScroll.locator('[data-deck-slot="1"]')
+    const visual1 = slot1.locator(":scope > div").first()
+    const slot1Before = await slot1.boundingBox()
+    const visual1Before = await visual1.boundingBox()
+    expect(slot0Box).not.toBeNull()
+    expect(slot1Before).not.toBeNull()
+    expect(visual1Before).not.toBeNull()
+
+    await slot1.evaluate((el) => {
+      const counts = { enters: 0, leaves: 0 }
+      const onEnter = () => { counts.enters += 1 }
+      const onLeave = () => { counts.leaves += 1 }
+      el.addEventListener("pointerenter", onEnter)
+      el.addEventListener("pointerleave", onLeave)
+      const host = el as HTMLElement & {
+        __hoverProbe?: { counts: typeof counts; stop: () => void }
+      }
+      host.__hoverProbe = {
+        counts,
+        stop: () => {
+          el.removeEventListener("pointerenter", onEnter)
+          el.removeEventListener("pointerleave", onLeave)
+        },
+      }
+    })
+    // Hover 4px above slot +1's bottom visual edge on the exposed flank (the classic jitter boundary).
+    await bob.page.mouse.move(slot0Box!.x + slot0Box!.width + 18, slot1Before!.y + slot1Before!.height - 4)
+    await expect(deckViewport).toHaveAttribute("data-deck-hover", "next")
+    await expect.poll(async () => (await visual1.boundingBox())?.y ?? Infinity)
+      .toBeLessThan(visual1Before!.y - 3)
+    await waitForElementMotion(visual1)
+    const slot1After = await slot1.boundingBox()
+    const hoverCounts = await slot1.evaluate((el) => {
+      const probe = (el as HTMLElement & {
+        __hoverProbe?: { counts: { enters: number; leaves: number }; stop: () => void }
+      }).__hoverProbe
+      probe?.stop()
+      return probe?.counts ?? { enters: 0, leaves: 0 }
+    })
+    expect(hoverCounts).toEqual({ enters: 1, leaves: 0 })
+    expect(slot1After!.x).toBeCloseTo(slot1Before!.x, 1)
+    expect(slot1After!.y).toBeCloseTo(slot1Before!.y, 1)
+    expect(slot1After!.width).toBeCloseTo(slot1Before!.width, 1)
+    expect(slot1After!.height).toBeCloseTo(slot1Before!.height, 1)
+
+    // Clicking the exposed lower-right and lower-left flanks below the top h-7 strip steps next & prev.
+    const deckDots = deckScroll.getByTestId(tid.inboxDeckDots)
+    await expect(deckDots).toHaveAttribute("aria-label", /^Marked card 1 of /)
+    await bob.page.mouse.click(slot0Box!.x + slot0Box!.width + 20, slot0Box!.y + slot0Box!.height - 16)
+    await expect(deckDots).toHaveAttribute("aria-label", /^Marked card 2 of /)
+    await expect(deckViewport).toHaveAttribute("data-deck-phase", "idle")
+    await bob.page.mouse.click(slot0Box!.x - 20, slot0Box!.y + slot0Box!.height - 16)
+    await expect(deckDots).toHaveAttribute("aria-label", /^Marked card 1 of /)
+
+    // Clicking outside the widened 584px popover cleanly dismisses Inbox.
+    await bob.page.mouse.click(outsideX, outsideY)
+    await expect(bob.page.getByTestId(tid.userBarExtension)).toHaveCount(0)
   })
 
   test("keeps expanded-viewport Inbox above the native keyboard without jumping and preserves Sonner toast surface on press", async ({ caseActors }, testInfo) => {

@@ -12,6 +12,7 @@ import {
   useInboxOutsideDismiss,
 } from "@/hooks/community/use-inbox-outside-dismiss"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
+import { cn } from "@/lib/utils"
 import inboxStyles from "../inbox/community-inbox-popover.module.css"
 
 export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
@@ -125,7 +126,11 @@ export function UserBarPopover({ open = true, anchor, children, inbox, modeKey, 
             role="presentation"
             data-alook-userbar-popover=""
             data-inbox={displayed.inbox ? "true" : undefined}
-            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] overflow-visible border-0 bg-transparent p-0 shadow-none ${displayed.inbox ? "pointer-events-none w-[28.5rem]" : "w-80 origin-bottom-left"}`}
+            className={cn(
+              "relative max-w-[calc(var(--app-safe-width)-1rem)] overflow-visible",
+              "border-0 bg-transparent p-0 shadow-none",
+              displayed.inbox ? "pointer-events-none w-146" : "w-80 origin-bottom-left",
+            )}
             initialFocus={() => cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false}
             finalFocus={false}
           >

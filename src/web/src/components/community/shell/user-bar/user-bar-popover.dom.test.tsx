@@ -44,6 +44,19 @@ describe("UserBarPopover", () => {
       sticky: true,
       collisionAvoidance: { side: "shift", align: "shift", fallbackAxisSide: "none" },
     }))
+    const inboxPopup = document.querySelector("[data-testid='inbox-body']")?.parentElement?.parentElement
+    expect(inboxPopup?.className).toContain("w-146")
+    expect(inboxPopup?.className).toContain("pointer-events-none")
+
+    const profileView = render(
+      <UserBarPopover anchor={anchor} onDismiss={vi.fn()} onEscape={vi.fn()}>
+        <div data-testid="profile-body">Profile</div>
+      </UserBarPopover>,
+    )
+    const profilePopup = profileView.getByTestId("profile-body").parentElement?.parentElement
+    expect(profilePopup?.className).toContain("w-80")
+    expect(profilePopup?.className).not.toContain("w-146")
+    profileView.unmount()
   })
 
   it("cancels outside-press only for interactive User Bar buttons and dismisses on blank User Bar space", () => {
