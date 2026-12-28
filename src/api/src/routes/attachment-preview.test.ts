@@ -32,7 +32,7 @@ vi.mock("@alook/shared/db", () =>
 
 import worker from "../index"
 import { app } from "../app"
-import { signHtmlPreviewToken } from "../services/html-preview-token"
+import { handleHtmlPreviewHost, signHtmlPreviewToken } from "../services/html-preview-token"
 
 const SECRET = "preview-test-secret-at-least-16-chars"
 const PREVIEW_SHIM_URL = "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=1"
@@ -602,6 +602,14 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(loopbackRes.headers.get("Content-Security-Policy")).toContain(
       "frame-ancestors http://localhost:3000 http://127.0.0.1:3000",
     )
+
+    const unknownHostUrl = new URL("https://unknown.example/_sandbox")
+    const unknownHostRes = await handleHtmlPreviewHost(
+      new Request(unknownHostUrl, { headers: IFRAME_CROSS_SITE }),
+      unknownHostUrl,
+      makeEnv(),
+    )
+    expect(unknownHostRes.status).toBe(404)
 
     expect(mocks.getReadableAttachmentById).not.toHaveBeenCalled()
     expect(mocks.r2Get).not.toHaveBeenCalled()

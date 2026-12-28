@@ -1077,6 +1077,10 @@ describe("HTML preview full message compositions", () => {
     frameMessage(frame, { type: "alook-html-render-error", error: "Use content height" })
     expect(view.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/preview-token"))).toBe(false)
+    fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(file.url, expect.objectContaining({ credentials: "include" }))
+    })
     view.unmount()
 
     // Rolling deploy N -> N+1 fallback when /_sandbox loads without emitting alook-html-shell-ready

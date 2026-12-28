@@ -935,6 +935,19 @@ describe("generated HTML bootstrap", () => {
       { frameAncestors: ["https://alook.ai"] },
     )
     expect(docBlocked.status).toBe(403)
+    const headBlocked = serveHtmlPreviewSandboxShell(
+      {
+        method: "HEAD",
+        headers: new Headers({
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "none",
+        }),
+      },
+      { frameAncestors: ["https://alook.ai"] },
+    )
+    expect(headBlocked.status).toBe(403)
+    expect(await headBlocked.text()).toBe("")
 
     const iframeHeaders = new Headers({
       "sec-fetch-dest": "iframe",
@@ -1048,6 +1061,8 @@ describe("generated HTML bootstrap", () => {
     expect(resolveHtmlPreviewSandboxOrigin("http://localhost:3000")).toBe("http://preview.alook.page.localhost:3000")
     expect(resolveHtmlPreviewSandboxOrigin("http://127.0.0.1:4100")).toBe("http://preview.alook.page.localhost:4100")
     expect(resolveHtmlPreviewSandboxOrigin("https://selfhosted.example")).toBeNull()
+    expect(resolveHtmlPreviewSandboxOrigin("http://selfhosted.example")).toBeNull()
+    expect(resolveHtmlPreviewSandboxOrigin("not-a-valid-origin")).toBeNull()
     expect(buildHtmlPreviewSandboxUrl("/api/community/channels/c1/attachments/a1", "1.2.3", "https://alook.ai"))
       .toBe("https://preview.alook.page/_sandbox?v=1.2.3")
     expect(buildHtmlPreviewSandboxUrl("/preview/demo.html", "1.2.3", "https://alook.ai")).toBeNull()
@@ -1059,6 +1074,8 @@ describe("generated HTML bootstrap", () => {
       expect(await fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).toBe("<p>raw</p>")
       fetchSpy.mockResolvedValueOnce(new Response("   ", { status: 200 }))
       await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("Invalid HTML")
+      fetchSpy.mockResolvedValueOnce(new Response(new Uint8Array(MAX_HTML_PREVIEW_BYTES + 1), { status: 200 }))
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
       fetchSpy.mockResolvedValueOnce(new Response("nope", { status: 404 }))
       await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("404")
     } finally {

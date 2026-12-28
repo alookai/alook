@@ -40,7 +40,9 @@ describe("HtmlAttachmentPreview IndexedDB source cache", () => {
       () => {},
     )
     const rawHtml = "<!doctype html><html><body><p>Persisted HTML</p></body></html>"
-    const fetchMock = vi.fn(async () => new Response(rawHtml, { status: 200, headers: { "Content-Type": "text/html" } }))
+    const fetchMock = vi.fn(async () => (
+      new Response(rawHtml, { status: 200, headers: { "Content-Type": "text/html" } })
+    ))
     vi.stubGlobal("fetch", fetchMock)
 
     try {
