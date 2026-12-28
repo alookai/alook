@@ -1277,12 +1277,11 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
 
         // Preview / Storybook profiles must NEVER trigger HTTP channel title hydration.
         channelGetSpy.mockClear()
+        const previewProfiles = new Map([
+          ["bot_side", { id: "bot_side", name: "SideBot", kind: "bot" as const, ownerUserId: "u_me" }],
+        ])
         const previewWrapper = ({ children }: { children?: ReactNode }) =>
-          createElement(
-            CommunityPreviewProfileOwner,
-            { profiles: new Map([["bot_side", { id: "bot_side", name: "SideBot", kind: "bot", ownerUserId: "u_me" }]]) },
-            wrapper({ children }),
-          )
+          createElement(CommunityPreviewProfileOwner, { profiles: previewProfiles }, wrapper({ children }))
         const previewHook = renderHook(() => useBotWorkingBadgeState("bot_side"), { wrapper: previewWrapper })
         await Promise.resolve()
         expect(channelGetSpy).not.toHaveBeenCalled()
