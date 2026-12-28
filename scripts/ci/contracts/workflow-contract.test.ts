@@ -2561,7 +2561,16 @@ describe("Desktop image clipboard", () => {
           "allow-mobile-share-out-text",
         ],
       }),
+      expect.objectContaining({
+        identifier: "mobile-share-in-dev",
+        local: true,
+        windows: ["main"],
+        platforms: ["android", "iOS"],
+        remote: { urls: ["http://localhost:3000"] },
+        permissions: ["mobile-share-in"],
+      }),
     ])
+    expect(desktopConfig.app.security.capabilities).toContain("mobile-share-in-mobile")
   })
 })
 

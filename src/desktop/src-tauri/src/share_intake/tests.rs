@@ -79,8 +79,8 @@ fn validates_uuid_v4_staged_names_urls_and_mimes() {
     assert!(!valid_staged_name("../item-0.bin"));
 
     assert_eq!(
-        normalize_optional_url(Some("https://alook.ai/c/1".into())).unwrap(),
-        Some("https://alook.ai/c/1".into())
+        normalize_optional_url(Some("https://example.com/c/1".into())).unwrap(),
+        Some("https://example.com/c/1".into())
     );
     assert!(normalize_optional_url(Some("javascript:alert(1)".into())).is_err());
     assert!(normalize_optional_url(Some("file:///etc/passwd".into())).is_err());
@@ -115,7 +115,7 @@ fn peeks_oldest_valid_batch_reads_chunks_and_cleans_up() {
             "batchId": older_id,
             "receivedAtMs": now - 10_000,
             "text": "Hello",
-            "url": "https://alook.ai/docs",
+            "url": "https://example.com/docs",
             "files": [{
                 "fileId": "item-0",
                 "stagedName": "item-0.bin",
@@ -144,7 +144,7 @@ fn peeks_oldest_valid_batch_reads_chunks_and_cleans_up() {
     assert!(!root.join(expired_id).exists());
     assert_eq!(batch.batch_id, older_id);
     assert_eq!(batch.text.as_deref(), Some("Hello"));
-    assert_eq!(batch.url.as_deref(), Some("https://alook.ai/docs"));
+    assert_eq!(batch.url.as_deref(), Some("https://example.com/docs"));
     assert_eq!(batch.truncated_file_count, Some(2));
     assert_eq!(batch.files.len(), 1);
     assert_eq!(batch.files[0].name, "photo.png");
