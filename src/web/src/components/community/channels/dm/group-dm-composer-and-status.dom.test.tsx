@@ -192,7 +192,7 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
       members: [
         { id: "u_me", userId: "u_me" },
         { id: "u_alice", userId: "u_alice" },
-        { id: "u_bot", userId: "u_bot" },
+        { id: "u_bot", userId: "u_bot", isBot: true },
       ],
       observed: true,
     })

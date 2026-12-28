@@ -118,12 +118,19 @@ function runDedupedForegroundTask(
   )
 }
 
-function scheduleActiveBotTaskDetailRefreshes(queryClient: QueryClient) {
+function reconcileBotTaskDetailQueries(
+  queryClient: QueryClient,
+  options?: { markInactiveStale?: boolean },
+) {
   for (const query of queryClient.getQueryCache().getAll()) {
-    if (query.getObserversCount() === 0) continue
     const key = query.queryKey
-    if (key[0] === "community" && key[1] === "bot-tasks" && key.length === 3 && typeof key[2] === "string") {
+    if (key[0] !== "community" || key[1] !== "bot-tasks" || key.length !== 3 || typeof key[2] !== "string") {
+      continue
+    }
+    if (query.getObserversCount() > 0) {
       scheduleBotTaskDetailNewestRefresh(queryClient, key[2])
+    } else if (options?.markInactiveStale) {
+      void invalidateQueryKey(queryClient, key, "none", true)
     }
   }
 }
@@ -504,7 +511,7 @@ export async function reconcileActiveBotTaskAndMarkQueries(queryClient: QueryCli
       ),
     )
   }
-  scheduleActiveBotTaskDetailRefreshes(queryClient)
+  reconcileBotTaskDetailQueries(queryClient)
   for (const query of queryClient.getQueryCache().getAll()) {
     if (query.getObserversCount() === 0) continue
     const key = query.queryKey
@@ -827,7 +834,7 @@ function policyExecutors(
       await reuseOrRunForegroundTask(queryClient, "bot-tasks", "bot-tasks", () =>
         invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true, false),
       )
-      scheduleActiveBotTaskDetailRefreshes(queryClient)
+      reconcileBotTaskDetailQueries(queryClient, { markInactiveStale: true })
     },
     "schedule": () => invalidateQueryKey(queryClient, communityKeys.schedule(), "active"),
   }

@@ -1341,7 +1341,13 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       await reconcileCommunityWsReconnect(client, 0, { excludePolicies: onlyBotTasks })
       expect(tasksFetches).toBe(2)
 
-      // 3. After disconnect clears completed runs, reconnect policy refreshes exact botTasks + schedules detail.
+      // 3. After disconnect clears completed runs, reconnect policy refreshes exact botTasks + schedules detail,
+      // and marks inactive cached botTaskDetail stale without refetching.
+      const inactiveDetailKey = communityKeys.botTaskDetail("msg_recon_inactive")
+      client.setQueryData(inactiveDetailKey, {
+        pages: [{ task: { messageId: "msg_recon_inactive" }, replies: [], events: [] }],
+        pageParams: [null],
+      })
       noteCommunityWsDisconnect(client)
       await reconcileCommunityWsReconnect(client, 0, { excludePolicies: onlyBotTasks })
       await vi.waitFor(() => {
@@ -1349,6 +1355,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
         expect(detailFetches).toBeGreaterThanOrEqual(3)
       })
       expect(detailAborted).toBe(false)
+      expect(client.getQueryState(inactiveDetailKey)?.isInvalidated).toBe(true)
     } finally {
       unsubTasks()
       unsubDetail()
