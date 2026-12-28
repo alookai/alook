@@ -160,6 +160,7 @@ function resolveInternalFile(webSrcRoot: string, fromFile: string, specifier: st
     `${base}.tsx`,
     `${base}.js`,
     `${base}.mjs`,
+    `${base}.json`,
     resolve(base, "index.ts"),
     resolve(base, "index.tsx"),
   ]
@@ -236,8 +237,10 @@ function scanStaticGraph(
 
   function traceChain(node: string, leaf?: string, useClientChain = false): string {
     const chain = leaf ? [leaf] : []
+    const visitedChain = new Set<string>()
     let cursor: string | undefined = node
-    while (cursor) {
+    while (cursor && !visitedChain.has(cursor)) {
+      visitedChain.add(cursor)
       chain.push(toPosix(relative(webSrcRoot, cursor)))
       cursor = useClientChain ? (clientParent.get(cursor) ?? parent.get(cursor)) : parent.get(cursor)
     }
@@ -348,5 +351,27 @@ describe("landing page static bundle isolation contract", () => {
       .map((f) => toPosix(relative(WEB_SRC_ROOT, f)))
       .filter((rel) => rel.startsWith("lib/community/messages/"))
     expect(leakedMsgModules).toContain("lib/community/messages/composer-draft.ts")
+
+    // Verify Server <-> Client import cycles terminate cleanly in traceChain and extensionless .json imports resolve.
+    const cycleServer = resolve(WEB_SRC_ROOT, "app/(home)/page.tsx")
+    const cycleClient = resolve(WEB_SRC_ROOT, "components/home/landing-page.tsx")
+    const cycleGraph = scanStaticGraph(
+      WEB_SRC_ROOT,
+      [cycleServer],
+      new Map([
+        [cycleServer, 'import { C } from "@/components/home/landing-page"\nexport default C\n'],
+        [
+          cycleClient,
+          '"use client"\nimport S from "@/app/(home)/page"\n'
+            + 'import data from "@/lib/changelog-summary.json"\nexport const C = [S, data]\n',
+        ],
+      ]),
+    )
+    expect(cycleGraph.traceChain(cycleClient, "lib/changelog-summary.json", true)).toBe(
+      "app/(home)/page.tsx -> components/home/landing-page.tsx -> lib/changelog-summary.json",
+    )
+    expect(resolveInternalFile(WEB_SRC_ROOT, cycleClient, "@/lib/changelog-summary.json")).toBe(changelogJson)
+    const extlessJson = resolveInternalFile(WEB_SRC_ROOT, cycleClient, "@/lib/changelog-summary")
+    expect(extlessJson).toBe(resolve(WEB_SRC_ROOT, "lib/changelog-summary.ts"))
   })
 })

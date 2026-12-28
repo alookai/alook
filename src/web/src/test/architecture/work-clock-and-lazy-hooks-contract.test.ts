@@ -268,6 +268,64 @@ function localVarWritesHaveFailureReset(
   return rhsExprs.length > 0 && rhsExprs.every((rhs) => hasExprFailureReset(rhs, varName))
 }
 
+function awaitsAnyTarget(node: ts.Node, targetNames: ReadonlySet<string>): boolean {
+  let found = false
+  const containsIdent = (n: ts.Node): boolean => {
+    if (ts.isIdentifier(n) && targetNames.has(n.text)) return true
+    return ts.forEachChild(n, containsIdent) ?? false
+  }
+  const visit = (n: ts.Node): void => {
+    if (found) return
+    if (n !== node && ts.isFunctionLike(n)) return
+    if (ts.isAwaitExpression(n) && containsIdent(n.expression)) {
+      found = true
+      return
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  return found
+}
+
+function stmtHasChainedReset(stmt: ts.Node, varName: string, targetNames: ReadonlySet<string>): boolean {
+  let found = false
+  const visit = (n: ts.Node): void => {
+    if (found) return
+    if (ts.isFunctionLike(n)) return
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      const target = unwrapTsExpression(n.expression.expression)
+      if (ts.isIdentifier(target) && targetNames.has(target.text) && hasPromiseChainReset(n, varName)) {
+        found = true
+        return
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(stmt)
+  return found
+}
+
+function findEnclosingStatementList(
+  node: ts.Node,
+): { statements: ts.NodeArray<ts.Statement>; index: number } | null {
+  let cur: ts.Node | undefined = node
+  while (cur?.parent) {
+    const parent: ts.Node = cur.parent
+    if (
+      ts.isBlock(parent)
+      || ts.isSourceFile(parent)
+      || ts.isCaseClause(parent)
+      || ts.isDefaultClause(parent)
+    ) {
+      const index = parent.statements.indexOf(cur as ts.Statement)
+      if (index >= 0) return { statements: parent.statements, index }
+    }
+    if (ts.isFunctionLike(parent)) return null
+    cur = parent
+  }
+  return null
+}
+
 function writeHasFailureReset(write: ts.BinaryExpression, varName: string): boolean {
   if (hasExprFailureReset(write.right, varName)) return true
   let cur: ts.Node | undefined = write.parent
@@ -301,29 +359,25 @@ function writeHasFailureReset(write: ts.BinaryExpression, varName: string): bool
   ) {
     return true
   }
-  let foundInScope = false
-  const scanScope = (n: ts.Node): void => {
-    if (foundInScope) return
-    if (n !== enclosingScope && ts.isFunctionLike(n)) return
-    if (ts.isTryStatement(n) && n.pos >= write.end) {
-      if (containsNullishReset(n.catchClause, varName) || containsNullishReset(n.finallyBlock, varName)) {
-        foundInScope = true
-        return
-      }
+  const targetNames = new Set<string>([varName])
+  if (ts.isIdentifier(rhs)) targetNames.add(rhs.text)
+  const blockCtx = findEnclosingStatementList(write)
+  if (!blockCtx) return false
+  const writeStmt = blockCtx.statements[blockCtx.index]!
+  if (stmtHasChainedReset(writeStmt, varName, targetNames)) return true
+  for (let i = blockCtx.index + 1; i < blockCtx.statements.length; i += 1) {
+    const stmt = blockCtx.statements[i]!
+    if (
+      ts.isTryStatement(stmt)
+      && (containsNullishReset(stmt.catchClause, varName) || containsNullishReset(stmt.finallyBlock, varName))
+      && awaitsAnyTarget(stmt.tryBlock, targetNames)
+    ) {
+      return true
     }
-    if (ts.isCallExpression(n) && n.pos >= write.pos && ts.isPropertyAccessExpression(n.expression)) {
-      const target = unwrapTsExpression(n.expression.expression)
-      const matchesTarget = ts.isIdentifier(target)
-        && (target.text === varName || (ts.isIdentifier(rhs) && target.text === rhs.text))
-      if (matchesTarget && hasPromiseChainReset(n, varName)) {
-        foundInScope = true
-        return
-      }
-    }
-    ts.forEachChild(n, scanScope)
+    if (stmtHasChainedReset(stmt, varName, targetNames)) return true
+    if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) break
   }
-  scanScope(enclosingScope)
-  return foundInScope
+  return false
 }
 
 function findPoisonableModulePromiseCaches(sf: ts.SourceFile): string[] {
@@ -488,6 +542,8 @@ describe("work clock-skew & reconnect static AST contracts", () => {
       "let assertedCache = null as Promise<string> | null",
       "let unannotatedLoader = null",
       "let localIndir: Promise<string> | null = null",
+      "let siblingBranch: Promise<string> | null = null",
+      "let unrelatedTry: Promise<string> | null = null",
       "export function loadOr() { return (orPromise ||= import('./a').then((m) => m.default)) }",
       "export function loadMulti1() {",
       "  return (multiPromise ??= import('./a').catch((e) => { multiPromise = null; throw e }))",
@@ -500,14 +556,25 @@ describe("work clock-skew & reconnect static AST contracts", () => {
       "export function loadAsserted() { return (assertedCache ??= init()) }",
       "export function loadUnannotated() { return (unannotatedLoader ??= import('./c')) }",
       "export function loadLocalBad() { const pending = import('./d'); localIndir = pending; return pending }",
+      "export async function loadSibling(flag: boolean) {",
+      "  if (flag) { return (siblingBranch ??= import('./e')) }",
+      "  try { return await import('./other') } catch (e) { siblingBranch = null; throw e }",
+      "}",
+      "export async function loadUnrelatedTry() {",
+      "  unrelatedTry ??= import('./f')",
+      "  try { await otherWork() } catch (e) { unrelatedTry = null; throw e }",
+      "  return unrelatedTry",
+      "}",
     ].join("\n"))
     expect(findPoisonableModulePromiseCaches(bad)).toEqual([
-      "let orPromise (decl line 1) write at line 7 caches a Promise without clearing on failure",
-      "let multiPromise (decl line 2) write at line 11 caches a Promise without clearing on failure",
-      "let resolveOnlyPromise (decl line 3) write at line 13 caches a Promise without clearing on failure",
-      "let assertedCache (decl line 4) write at line 16 caches a Promise without clearing on failure",
-      "let unannotatedLoader (decl line 5) write at line 17 caches a Promise without clearing on failure",
-      "let localIndir (decl line 6) write at line 18 caches a Promise without clearing on failure",
+      "let orPromise (decl line 1) write at line 9 caches a Promise without clearing on failure",
+      "let multiPromise (decl line 2) write at line 13 caches a Promise without clearing on failure",
+      "let resolveOnlyPromise (decl line 3) write at line 15 caches a Promise without clearing on failure",
+      "let assertedCache (decl line 4) write at line 18 caches a Promise without clearing on failure",
+      "let unannotatedLoader (decl line 5) write at line 19 caches a Promise without clearing on failure",
+      "let localIndir (decl line 6) write at line 20 caches a Promise without clearing on failure",
+      "let siblingBranch (decl line 7) write at line 22 caches a Promise without clearing on failure",
+      "let unrelatedTry (decl line 8) write at line 26 caches a Promise without clearing on failure",
     ])
 
     const good = parseTsFixture([
