@@ -364,6 +364,9 @@ export async function handleCommunityMachineClose(
   state: CommunityMachineConnectionState,
   closingSocket: WebSocket,
 ): Promise<void> {
+  if (context.machineRuntimeSync?.latestReadySocket === closingSocket) {
+    context.machineRuntimeSync.latestReadySocket = null
+  }
   context.log.debug("community machine websocket closed", { machineId: state.machineId, userId: state.userId })
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   if (!identity) {

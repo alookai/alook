@@ -1743,6 +1743,7 @@ describe("WebSocketDurableObject", () => {
 
         setLiveSockets([ws0, ws1])
         const p0 = sendWsJson(durable, ws0, readyPayload)
+        await vi.waitFor(() => expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1))
         const p1 = sendWsJson(durable, ws1, readyPayload)
         setLiveSockets([ws0, ws1, ws2])
         const p2 = sendWsJson(durable, ws2, readyPayload)
@@ -1757,6 +1758,11 @@ describe("WebSocketDurableObject", () => {
         await Promise.all([p0, p1, p2, pClose2])
 
         expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
+        expect(mockReconcileBotActivityFromRunningAgents).toHaveBeenCalledWith(
+          expect.anything(),
+          "cm_1",
+          expect.any(Array),
+        )
         const broadcasts = await readStubFetchBodies<{ type?: string; machine?: { status?: string } }>(
           "/community-broadcast",
         )
@@ -1764,6 +1770,66 @@ describe("WebSocketDurableObject", () => {
           (b.type === "community:machine.updated" && b.machine?.status === "online")
           || b.type === "community:machine.status",
         )).toBe(true)
+        const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
+        expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
+
+        vi.advanceTimersByTime(20_000)
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+        await durable.alarm()
+        expect(ws1.close).not.toHaveBeenCalled()
+      }
+
+      // 1b. Pre-D1 queued while ws2 stays OPEN/live during ws1's ready1: ws1 MUST still commit D1
+      //     and stamp controlHeartbeat: true so it survives the 20s alarm even if ws2 closes right after.
+      {
+        const { durable, ws: ws0, setLiveSockets } = setupReadyRace("epoch-pred1-live-ws2", true)
+        const ws1 = createMachineSocket()
+        ws1.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+          connectedAt: startMs,
+        })
+        const ws2 = createMachineSocket()
+        let releaseGate!: () => void
+        const gateReady0 = new Promise<unknown>((resolve) => {
+          releaseGate = () => resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        })
+        mockUpsertMachineByMachineId.mockReset()
+        mockUpsertMachineByMachineId
+          .mockReturnValueOnce(gateReady0)
+          .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+        mockStubFetch.mockClear()
+
+        setLiveSockets([ws0, ws1])
+        const p0 = sendWsJson(durable, ws0, readyPayload)
+        await vi.waitFor(() => expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1))
+        const p1 = sendWsJson(durable, ws1, readyPayload)
+        setLiveSockets([ws0, ws1, ws2])
+        const p2 = sendWsJson(durable, ws2, readyPayload)
+
+        // Close ws2 right after ws1 writes controlHeartbeat (while ws2 stayed OPEN through ws1 pre-D1).
+        const origAttach = ws1.serializeAttachment.bind(ws1)
+        ws1.serializeAttachment = vi.fn((next: unknown) => {
+          origAttach(next)
+          if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
+            queueMicrotask(() => {
+              ws2.readyState = WebSocket.CLOSED
+              setLiveSockets([ws1])
+            })
+          }
+        })
+        ws0.readyState = WebSocket.CLOSED
+        setLiveSockets([ws1, ws2])
+        releaseGate()
+        await Promise.all([p0, p1, p2])
+
+        expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
+        expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
         const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
         expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
 

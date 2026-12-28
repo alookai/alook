@@ -233,12 +233,19 @@ export async function handleReadyFrame(
   }
   const isOfflineSuperseded = (): boolean =>
     Boolean(sync && readySeq > 0 && sync.latestOfflineSeq > readySeq && !isThisSocketLive())
+  const hasSameSocketNewerReady = (): boolean =>
+    Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq && sync.latestReadySocket === ws)
   const hasLiveNewerReady = (): boolean => {
     if (!sync || readySeq <= 0 || sync.latestReadySeq <= readySeq) return false
     const latest = sync.latestReadySocket
     if (!latest || !isSocketLive(latest)) return false
     return latest === ws || context.ctx.getWebSockets().includes(latest)
   }
+  const isSupersededBeforeD1 = (): boolean =>
+    isOfflineSuperseded()
+    || !isThisSocketLive()
+    || hasSameSocketNewerReady()
+    || (hasLiveNewerReady() && !context.ctx.getWebSockets().includes(ws))
   const isSuperseded = (): boolean => isOfflineSuperseded() || hasLiveNewerReady()
   const abortIfOfflineSuperseded = async (): Promise<boolean> => {
     if (!isOfflineSuperseded()) return false
@@ -249,7 +256,7 @@ export async function handleReadyFrame(
     }
     return true
   }
-  if (isSuperseded()) return true
+  if (isSupersededBeforeD1()) return true
   try {
     const hostname = ready.hostname ?? ""
     const platform = ready.platform ?? ""
@@ -275,7 +282,7 @@ export async function handleReadyFrame(
     const db = createDb(context.env.DB)
     const result = await withD1Retry(
       async () => {
-        if (isSuperseded()) return { type: "superseded" as const }
+        if (isSupersededBeforeD1()) return { type: "superseded" as const }
         return queries.communityMachineSession.transitionMachineSessionEpoch(db, {
           type: "ready",
           epoch: identity,
@@ -376,7 +383,7 @@ export async function handleReadyFrame(
     }
 
     if (await abortIfOfflineSuperseded()) return true
-    const supersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
+    const supersededByNewerReady = hasLiveNewerReady()
     const supersededActivityBotIds = new Set<string>()
     if (sync && readySeq > 0) {
       for (const [botId, seq] of sync.latestActivitySeqByBotId) {
