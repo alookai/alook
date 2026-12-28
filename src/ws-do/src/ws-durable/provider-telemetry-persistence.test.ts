@@ -61,7 +61,8 @@ describe("provider telemetry persistence SQL", () => {
     sqlite.exec(`
       CREATE TABLE community_bot_binding (
         user_id TEXT PRIMARY KEY NOT NULL,
-        machine_id TEXT NOT NULL
+        machine_id TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1
       );
       CREATE TABLE community_user_profile (
         user_id TEXT PRIMARY KEY NOT NULL,
@@ -87,6 +88,7 @@ describe("provider telemetry persistence SQL", () => {
       CREATE TABLE community_machine (
         id TEXT PRIMARY KEY NOT NULL,
         user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'online',
         time_zone TEXT
       );
       CREATE TABLE community_machine_backend_quota (
@@ -427,5 +429,32 @@ describe("provider telemetry persistence SQL", () => {
     });
     expect(afterBackward[28]?.limits[0]?.usedPercent).toBe(77);
     expect(afterBackward[29]).toEqual(afterSameDay[29]);
+  });
+
+  it("guards prepareActivityProfileUpsert with is_active = 1 and machine status = online", () => {
+    const activeRes = run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", "⚡", "Working"));
+    expect(activeRes.changes).toBe(1);
+    expect(sqlite.prepare(
+      "SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = 'bot_1'",
+    ).get()).toEqual({ status_emoji: "⚡", status_text: "Working" });
+
+    sqlite.prepare("UPDATE community_machine SET status = 'offline' WHERE id = ?").run("machine_1");
+    sqlite.prepare(
+      "UPDATE community_user_profile SET status_emoji = NULL, status_text = '' WHERE user_id = ?",
+    ).run("bot_1");
+    const offlineRes = run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", "⚡", "Working"));
+    expect(offlineRes.changes).toBe(0);
+    expect(sqlite.prepare(
+      "SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = 'bot_1'",
+    ).get()).toEqual({ status_emoji: null, status_text: "" });
+
+    sqlite.prepare("UPDATE community_machine SET status = 'online' WHERE id = ?").run("machine_1");
+    sqlite.prepare("UPDATE community_bot_binding SET is_active = 0 WHERE user_id = ?").run("bot_1");
+
+    const inactiveRes = run(prepareActivityProfileUpsert(db, "machine_1", "bot_1", "⚡", "Working"));
+    expect(inactiveRes.changes).toBe(0);
+    expect(sqlite.prepare(
+      "SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = 'bot_1'",
+    ).get()).toEqual({ status_emoji: null, status_text: "" });
   });
 });

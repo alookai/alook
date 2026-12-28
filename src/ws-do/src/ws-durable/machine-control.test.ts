@@ -5,10 +5,17 @@ import {
   CFResponse,
   cleanupHarness,
   createDO,
+  mockClearBotActivityPresetsOnDisconnect,
   mockFindCredentialByHash,
+  mockGetBotBinding,
+  mockGetFriendUserIds,
   mockGetMachineByIdForUser,
+  mockGetProfile,
   mockHashCredential,
+  mockListBotsForMachine,
+  mockListServerIdsForUser,
   mockStubFetch,
+  readStubFetchCalls,
   resetHarness,
   createMachineDO,
   createMachineSocket,
@@ -710,6 +717,73 @@ describe("on-demand model discovery dispatch", () => {
       code: "AUTH_REJECTED",
       reason: "machine_deleted",
       deletedBotIds: ["bot_a", "bot_b"],
+    }))
+  })
+
+  it("invalidates telemetryCache on /push bot:added so disable -> re-enable within 30s keeps bot online", async () => {
+    const { durable, store, getWebSockets } = createDO()
+    const socket = createMockWebSocket()
+    socket.serializeAttachment({
+      type: "community-machine",
+      authenticated: true,
+      machineId: "cm_1",
+      userId: "u_1",
+    })
+    getWebSockets.mockReturnValue([socket])
+    store.set("community-machine-identity", {
+      userId: "u_1",
+      machineId: "cm_1",
+      credentialHash: "hash-live",
+    })
+    store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+    // 1. Bot is disabled: agent_activity(idle) caches isActive: false for 30s.
+    mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "codex-cli", isActive: false } as never)
+    mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+    await durable.webSocketMessage(
+      socket as never,
+      JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "idle" }),
+    )
+    expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+
+    // 2. Within 30s, bot is re-enabled via /push bot:added -> must invalidate telemetryCache!
+    const pushResp = await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "bot:added",
+        botId: "bot_1",
+        name: "Helper",
+        discriminator: "0001",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+      }),
+    }))
+    expect(pushResp.status).toBe(200)
+
+    // 3. Daemon sends agent_activity(running) -> must re-read D1 (isActive: true) and emit upsert_bot(online: true).
+    mockStubFetch.mockClear()
+    mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "codex-cli", isActive: true } as never)
+    mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+    await durable.webSocketMessage(
+      socket as never,
+      JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" }),
+    )
+    expect(mockGetBotBinding).toHaveBeenCalledTimes(2)
+    const runtimeCalls = await readStubFetchCalls<{
+      op?: string
+      botId?: string
+      online?: boolean
+      state?: string
+    }>("/owned-bot-runtime")
+    expect(runtimeCalls).toContainEqual(expect.objectContaining({
+      targetUserId: "u_1",
+      body: expect.objectContaining({
+        op: "upsert_bot",
+        botId: "bot_1",
+        online: true,
+        state: "working",
+      }),
     }))
   })
 })

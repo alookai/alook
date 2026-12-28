@@ -80,6 +80,11 @@ export class MachineTelemetryCache {
   private readonly botBindingsWithOwner = new Map<string, TtlEntry<BotBindingWithOwnerResult>>()
   private readonly botProfiles = new Map<string, TtlEntry<BotProfileResult>>()
   private readonly botRuntimeFingerprints = new Map<string, TtlEntry<CachedBotRuntimeFingerprint>>()
+  private readonly agentGenerations = new Map<string, number>()
+  private readonly agentLifecycleGenerations = new Map<string, number>()
+  private invalidationSeq = 0
+  private clearSeq = 0
+  private lifecycleClearSeq = 0
   private readonly readTtlMs: number
   private readonly cloneTtlMs: number
   private readonly maxEntries: number
@@ -147,13 +152,33 @@ export class MachineTelemetryCache {
     return this.machineTimeZones.get(machineId)
   }
 
+  getAgentGeneration(agentId: string): number {
+    return Math.max(this.clearSeq, this.agentGenerations.get(agentId) ?? 0)
+  }
+
+  getAgentLifecycleGeneration(agentId: string): number {
+    return Math.max(this.lifecycleClearSeq, this.agentLifecycleGenerations.get(agentId) ?? 0)
+  }
+
   getBotBinding(machineId: string, agentId: string, nowMs = Date.now()): BotBindingResult | undefined {
     const entry = getUnexpiredEntry(this.botBindings, `${machineId}\u0000${agentId}`, nowMs)
     return entry.hit ? entry.value : undefined
   }
 
-  setBotBinding(machineId: string, agentId: string, value: BotBindingResult, nowMs = Date.now()): void {
-    setBoundedMapEntry(this.botBindings, `${machineId}\u0000${agentId}`, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
+  setBotBinding(
+    machineId: string,
+    agentId: string,
+    value: BotBindingResult,
+    nowMs = Date.now(),
+    expectedGeneration?: number,
+  ): void {
+    if (expectedGeneration !== undefined && this.getAgentGeneration(agentId) !== expectedGeneration) return
+    setBoundedMapEntry(
+      this.botBindings,
+      `${machineId}\u0000${agentId}`,
+      { value, expiresAt: nowMs + this.readTtlMs },
+      this.maxEntries,
+    )
     if (value.machineTimeZone) {
       setBoundedMapEntry(this.machineTimeZones, machineId, value.machineTimeZone, this.maxEntries)
     }
@@ -191,7 +216,13 @@ export class MachineTelemetryCache {
     return getUnexpiredEntry(this.botProfiles, agentId, nowMs)
   }
 
-  setBotProfile(agentId: string, value: BotProfileResult, nowMs = Date.now()): void {
+  setBotProfile(
+    agentId: string,
+    value: BotProfileResult,
+    nowMs = Date.now(),
+    expectedGeneration?: number,
+  ): void {
+    if (expectedGeneration !== undefined && this.getAgentGeneration(agentId) !== expectedGeneration) return
     setBoundedMapEntry(this.botProfiles, agentId, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
   }
 
@@ -261,7 +292,23 @@ export class MachineTelemetryCache {
     }
   }
 
-  invalidateAgent(agentId: string): void {
+  private bumpGeneration(map: Map<string, number>, agentId: string, nextSeq: number): boolean {
+    if (map.size >= this.maxEntries && !map.has(agentId)) {
+      map.clear()
+      return true
+    }
+    map.set(agentId, nextSeq)
+    return false
+  }
+
+  invalidateAgent(agentId: string, options?: { lifecycle?: boolean }): void {
+    const nextSeq = ++this.invalidationSeq
+    if (this.bumpGeneration(this.agentGenerations, agentId, nextSeq)) {
+      this.clearSeq = nextSeq
+    }
+    if (options?.lifecycle && this.bumpGeneration(this.agentLifecycleGenerations, agentId, nextSeq)) {
+      this.lifecycleClearSeq = nextSeq
+    }
     this.modelObservations.delete(agentId)
     this.botProfiles.delete(agentId)
     const suffix = `\u0000${agentId}`
@@ -284,6 +331,11 @@ export class MachineTelemetryCache {
   }
 
   clear(): void {
+    const nextSeq = ++this.invalidationSeq
+    this.clearSeq = nextSeq
+    this.lifecycleClearSeq = nextSeq
+    this.agentGenerations.clear()
+    this.agentLifecycleGenerations.clear()
     this.modelObservations.clear()
     this.usageFingerprints.clear()
     this.usagePrunedDay.clear()

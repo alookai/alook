@@ -924,13 +924,10 @@ export type HostCommand =
   | { type: "machine:update" }
   | { type: "machine:stop" }
   // ─── Bot lifecycle events (server → daemon) ────────────────────────────
-  // Colon-namespaced to match the agent:* naming convention. Delivered to
-  // the specific machine's daemon connection via the WS DO. On the daemon,
-  // these mutate the in-memory `botsById` cache and trigger `manager.stop`
-  // when a running bot's config changes.
   | ({ type: "bot:added" | "bot:updated" } & BotLifecycleProfileFields)
   | { type: "bot:removed"; botId: AgentId; reason?: "deleted" }
   | { type: "sidechat:deleted"; botId: AgentId; channelId: ChannelId }
+  | { type: "sidechat:renamed"; botId: AgentId; channelId: ChannelId; name: string }
   | DiagnosticCollectCommand | RemoteClonesHostCommand | MachineAccountsManageCommand;
 
 /**
@@ -1106,6 +1103,7 @@ export interface HostControlChannel {
     ready: HostReady;
     sessions: AgentSessionReport[];
     activities: HostAgentActivity[] | Promise<HostAgentActivity[]>;
+    onActivitySent?: (activity: HostAgentActivity) => void;
   }): void;
 }
 
@@ -1601,17 +1599,19 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bot:updated"), ...botProfileFields }),
   z.object({ type: z.literal("bot:removed"), botId: z.string().min(1), reason: z.literal("deleted").optional() }),
   z.object({ type: z.literal("sidechat:deleted"), botId: z.string().min(1), channelId: z.string().min(1) }),
+  z.object({
+    type: z.literal("sidechat:renamed"),
+    botId: z.string().min(1),
+    channelId: z.string().min(1),
+    name: z.string().min(1),
+  }),
   DiagnosticCollectCommandSchema,
   ...RemoteClonesHostCommandSchema.options,
 ]);
 
-// Z2 — type↔schema lockstep. The `[T] extends [U]` tuple-wrap defeats union
-// distribution so the WHOLE `HostCommand` union must be assignable to the
-// schema's inferred type in one shot: a future `HostCommand` arm not added to
-// the union above fails to compile (the mirror of #4's capability-completeness
-// guard). Direction is `HostCommand extends infer` (not the reverse) because
-// the `z.unknown()` blobs make `infer` strictly WIDER than `HostCommand` —
-// `RuntimeConfig`/`UnreadNotice` are assignable to `unknown`, never the reverse.
+// Z2 — type↔schema lockstep: tuple-wrap defeats union distribution so the whole
+// `HostCommand` union must be assignable to `HostCommandSchema`'s inferred type
+// (direction is `HostCommand extends infer` because `z.unknown()` blobs are wider).
 type HostCommandSchemaCoversType =
   [HostCommand] extends [z.infer<typeof HostCommandSchema>] ? true : never;
 const hostCommandSchemaCoversType: HostCommandSchemaCoversType = true;

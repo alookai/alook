@@ -799,6 +799,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     const commandHandlers: Array<(cmd: unknown) => unknown> = [];
     const deleteClone = vi.fn(async () => ({ deleted: true }));
     const removePendingOwnerDmDelete = vi.fn();
+    const syncOwnerDmThreadTitle = vi.fn(() => true);
     const findByOwnerDmChannelId = vi.fn((botId: string, channelId: string) => {
       if (botId === "bot-1" && channelId === "ch_active") {
         return { record: { handle: "Bot#0001#1111" }, deleted: false };
@@ -846,6 +847,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         runtime: {
           store: { findByOwnerDmChannelId, removePendingOwnerDmDelete },
           deleteClone,
+          syncOwnerDmThreadTitle,
         },
       }) as never,
       invalidateAgentUnreadBoundary: vi.fn(),
@@ -884,9 +886,20 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       "failed to soft-delete clone on sidechat deletion",
       expect.objectContaining({ botId: "bot-1", channelId: "ch_err", handle: "Bot#0001#3333" }),
     ));
+
+    // sidechat:renamed syncs Owner DM thread title into local clone store/AGENTS.md
+    expect(dispatch({
+      type: "sidechat:renamed",
+      botId: "bot-1",
+      channelId: "ch_active",
+      name: "Renamed",
+    })).toBeDefined();
+    expect(syncOwnerDmThreadTitle).toHaveBeenCalledExactlyOnceWith("bot-1", "ch_active", "Renamed");
   });
 
-  it("wires activeMainAgentIds into AgentRouter buildReady().runningMainAgents", () => {
+  it("wires activeMainAgentIds into AgentRouter buildReady().runningMainAgents", async () => {
+    let resyncProvider: (() => { onActivitySent?: (activity: unknown) => void }) | null = null;
+    const markActivityReported = vi.fn();
     const router = createDaemonRouter({
       opts: {
         runtimeReport: [{ id: "claude", status: "healthy" }],
@@ -896,20 +909,31 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         osRelease: "24",
         daemonVersion: "0.1.95",
       },
-      manager: {} as never,
-      channel: {} as never,
+      manager: { liveSessionReports: () => [] } as never,
+      channel: {
+        onCommand: () => {},
+        onResync: (provider: () => { onActivitySent?: (activity: unknown) => void }) => {
+          resyncProvider = provider;
+        },
+        reportReady: async () => {},
+      } as never,
       machineService: { listRuntimes: () => [{ id: "claude", status: "healthy" }] } as never,
       telemetry: {
         dailyTokenUsage: { timeZone: "UTC" },
         providerQuotaSnapshots: () => [],
         activeAgentIds: () => ["bot-main", "bot-clone-only"],
         activeMainAgentIds: () => ["bot-main"],
+        markActivityReported,
         resyncActivities: async () => [],
       } as never,
       botSync: { ensureBotEnrolled: vi.fn() } as never,
       appendRecentContext: async (prompt) => prompt,
       log: { child: () => ({ warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() }) } as never,
     });
+    await router.start();
+    const snap = resyncProvider!();
+    snap.onActivitySent?.({ agentId: "bot-main", state: "running" });
+    expect(markActivityReported).toHaveBeenCalledWith({ agentId: "bot-main", state: "running" });
 
     const ready = router.buildReady();
     expect(ready.runningAgents).toEqual(["bot-main", "bot-clone-only"]);

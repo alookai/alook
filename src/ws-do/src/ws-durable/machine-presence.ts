@@ -96,11 +96,14 @@ async function publishBotPresenceBatch(
 }
 
 export async function publishMachinePresence(
-  context: WsDurableContext, userId: string,
+  context: WsDurableContext,
+  userId: string,
   payload: CommunityMachineStatus | CommunityMachineUpdated,
   machineOnlineTransition = false,
   prefetchedBots?: ReadonlyArray<{ id: string }>,
+  shouldContinue?: () => boolean,
 ): Promise<void> {
+  if (shouldContinue && !shouldContinue()) return
   // Presence effects require the same admitted event as private owner delivery.
   const normalized = validateCommunityWsEvent(payload)
   if (!normalized.ok) {
@@ -115,6 +118,7 @@ export async function publishMachinePresence(
       ? { machineId: event.machine.id, online: event.machine.status === "online" }
       : null
   if (!status) return
+  if (shouldContinue && !shouldContinue()) return
   if (!status.online) {
     context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
     await notifyUserOwnedBotRuntime(context, userId, {
@@ -123,7 +127,25 @@ export async function publishMachinePresence(
     })
   }
   try {
-    const bots = prefetchedBots ?? await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
+    const bots = prefetchedBots
+      ?? await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
+    if (shouldContinue && !shouldContinue()) return
+    if (event.type === WS_EVENTS.MACHINE_STATUS && status.online) {
+      context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
+      await notifyUserOwnedBotRuntime(context, userId, {
+        op: "replace_machine",
+        machineId: status.machineId,
+        bots: bots.map((bot) => ({
+          botId: bot.id,
+          online: true,
+          state: "idle",
+          preserveExistingClones: true,
+          preserveExistingContextUsage: true,
+          preserveOnlineState: true,
+        })),
+      })
+      if (shouldContinue && !shouldContinue()) return
+    }
     if (bots.length === 0) return
     await publishBotPresenceBatch(context, bots.map((bot) => bot.id), status.online)
   } catch (err) {

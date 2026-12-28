@@ -315,15 +315,21 @@ type ReconciledBotActivityResult = Array<{
 
 async function resetStaleBotActivityPresets<TEmoji extends string | null, TText extends string | null>(
   db: Database,
-  machineId: string,
+  scope: { machineId: string } | { botId: string },
   opts: {
     activeOnly: boolean;
     requireOfflineMachine?: boolean;
+    requireInactiveBot?: boolean;
     skipUserIds?: ReadonlySet<string>;
     targetEmoji: TEmoji;
     targetText: TText;
   },
 ): Promise<Array<{ botUserId: string; statusEmoji: TEmoji; statusText: TText }> & { nonRunningBotIds?: string[] }> {
+  const scopeWhere = "botId" in scope
+    ? eq(communityBotBinding.userId, scope.botId)
+    : opts.activeOnly
+      ? and(eq(communityBotBinding.machineId, scope.machineId), eq(communityBotBinding.isActive, true))
+      : eq(communityBotBinding.machineId, scope.machineId);
   const rows = await db
     .select({
       userId: communityBotBinding.userId,
@@ -332,9 +338,7 @@ async function resetStaleBotActivityPresets<TEmoji extends string | null, TText 
     })
     .from(communityBotBinding)
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
-    .where(opts.activeOnly
-      ? and(eq(communityBotBinding.machineId, machineId), eq(communityBotBinding.isActive, true))
-      : eq(communityBotBinding.machineId, machineId));
+    .where(scopeWhere);
   const nonRunningBotIds = rows.filter((r) => !opts.skipUserIds?.has(r.userId)).map((r) => r.userId);
   const attachNonRunning = <T extends Array<{ botUserId: string; statusEmoji: TEmoji; statusText: TText }>>(arr: T) => {
     Object.defineProperty(arr, "nonRunningBotIds", { value: nonRunningBotIds, enumerable: false });
@@ -372,14 +376,25 @@ async function resetStaleBotActivityPresets<TEmoji extends string | null, TText 
             eq(staleStatuses.statusText, communityUserProfile.statusText),
           )),
       ),
-      ...(opts.requireOfflineMachine
+      ...(opts.requireOfflineMachine && "machineId" in scope
         ? [exists(
             db
               .select({ one: sql<number>`1` })
               .from(communityMachine)
               .where(and(
-                eq(communityMachine.id, machineId),
+                eq(communityMachine.id, scope.machineId),
                 eq(communityMachine.status, "offline"),
+              )),
+          )]
+        : []),
+      ...(opts.requireInactiveBot && "botId" in scope
+        ? [exists(
+            db
+              .select({ one: sql<number>`1` })
+              .from(communityBotBinding)
+              .where(and(
+                eq(communityBotBinding.userId, scope.botId),
+                eq(communityBotBinding.isActive, false),
               )),
           )]
         : []),
@@ -399,7 +414,7 @@ export async function reconcileBotActivityFromRunningAgents(
   runningAgentIds: string[],
 ): Promise<ReconciledBotActivityResult> {
   const idle = BOT_ACTIVITY_PRESETS.idle;
-  return resetStaleBotActivityPresets(db, machineId, {
+  return resetStaleBotActivityPresets(db, { machineId }, {
     activeOnly: true,
     skipUserIds: new Set(runningAgentIds),
     targetEmoji: idle.emoji,
@@ -411,9 +426,21 @@ export async function clearBotActivityPresetsOnDisconnect(
   db: Database,
   machineId: string,
 ): Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>> {
-  return resetStaleBotActivityPresets(db, machineId, {
+  return resetStaleBotActivityPresets(db, { machineId }, {
     activeOnly: false,
     requireOfflineMachine: true,
+    targetEmoji: null,
+    targetText: null,
+  });
+}
+
+export async function clearBotActivityPresetOnDeactivate(
+  db: Database,
+  botId: string,
+): Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>> {
+  return resetStaleBotActivityPresets(db, { botId }, {
+    activeOnly: false,
+    requireInactiveBot: true,
     targetEmoji: null,
     targetText: null,
   });

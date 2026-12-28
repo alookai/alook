@@ -1,8 +1,14 @@
 import { createDb, queries, readOrStale } from "@alook/shared/db"
 import { isValidCommunityUserTarget } from "@alook/shared"
+import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import type { RouterContext } from "../router-context"
 import { settleInBatches } from "../settle-in-batches"
 import { checkBatchPresenceTargetsWithRelay, serverRoomDoName } from "../ws-durable/scope-room"
+import {
+  MAX_PRESENCE_BATCH_USER_IDS,
+  parsePresenceUserIds,
+  postRoomPresenceChangePayload,
+} from "../ws-durable/room-presence-broadcast"
 
 const presenceBatchSize = 40
 const MAX_PRESENCE_IDS = 1000
@@ -80,17 +86,41 @@ async function handleServerPresence({ request, env, traceId, log }: RouterContex
 }
 
 async function handleOwnedBotRuntime({ request, env, traceId, log }: RouterContext): Promise<Response> {
-  let ownerUserId: unknown
+  let body: unknown
   try {
-    ownerUserId = ((await request.json()) as { ownerUserId?: unknown })?.ownerUserId
+    body = await request.json()
   } catch {
     return new Response("invalid json", { status: 400 })
   }
+  const raw = body && typeof body === "object" && !Array.isArray(body)
+    ? body as { ownerUserId?: unknown; mutation?: unknown }
+    : null
+  const ownerUserId = raw?.ownerUserId
   if (!isValidCommunityUserTarget(ownerUserId)) return new Response("invalid ownerUserId", { status: 400 })
+  let mutationBody: string | undefined
+  if (raw?.mutation !== undefined) {
+    const m = raw.mutation && typeof raw.mutation === "object" && !Array.isArray(raw.mutation)
+      ? raw.mutation as { op?: unknown; machineId?: unknown }
+      : null
+    if (m?.op !== "offline_machine" || !isValidCommunityUserTarget(m.machineId)) {
+      return new Response("invalid mutation", { status: 400 })
+    }
+    mutationBody = JSON.stringify({ op: "offline_machine", machineId: m.machineId })
+  }
   const reqLog = log.child({ traceId, ownerUserId })
   const userStub = env.WS_DO.get(env.WS_DO.idFromName("user:" + ownerUserId))
   try {
-    const resp = await userStub.fetch(new Request("http://internal/owned-bot-runtime", { method: "POST" }))
+    const reqInit: RequestInit = mutationBody !== undefined
+      ? {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            [INTERNAL_USER_TARGET_HEADER]: ownerUserId,
+          },
+          body: mutationBody,
+        }
+      : { method: "POST" }
+    const resp = await userStub.fetch(new Request("http://internal/owned-bot-runtime", reqInit))
     if (!resp.ok) {
       reqLog.warn("owned_bot_runtime_do_non_ok", { status: resp.status })
       void resp.body?.cancel()
@@ -141,10 +171,52 @@ async function handleDesktopActivePresence({ request, env, traceId, log }: Route
   return Response.json({ activeUserIds })
 }
 
+async function handleRoomPresenceChange(ctx: RouterContext): Promise<Response> {
+  let body: unknown
+  try {
+    body = await ctx.request.json()
+  } catch {
+    return new Response("invalid json", { status: 400 })
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return new Response("invalid room presence payload", { status: 400 })
+  }
+  const raw = body as {
+    serverIds?: unknown
+    userId?: unknown
+    userIds?: unknown
+    online?: unknown
+  }
+  const userIds = parsePresenceUserIds(raw)
+  if (
+    !Array.isArray(raw.serverIds)
+    || raw.serverIds.length === 0
+    || raw.serverIds.length > MAX_PRESENCE_BATCH_USER_IDS
+    || !raw.serverIds.every((id) => isValidCommunityUserTarget(id))
+    || !userIds
+    || typeof raw.online !== "boolean"
+  ) {
+    return new Response("invalid room presence payload", { status: 400 })
+  }
+  const uniqueServerIds = [...new Set(raw.serverIds)]
+  const payload = userIds.length === 1
+    ? { userId: userIds[0]!, online: raw.online }
+    : { userIds, online: raw.online }
+  await settleInBatches(
+    uniqueServerIds,
+    (serverId) => postRoomPresenceChangePayload(ctx, serverId, payload),
+    presenceBatchSize,
+  )
+  return Response.json({ ok: true, servers: uniqueServerIds.length })
+}
+
 export async function handleBatchPresence(ctx: RouterContext): Promise<Response | null> {
   const { request, env, url, traceId, log } = ctx
   if (url.pathname === "/presence/server" && request.method === "POST") {
     return handleServerPresence(ctx)
+  }
+  if (url.pathname === "/presence/room-change" && request.method === "POST") {
+    return handleRoomPresenceChange(ctx)
   }
   if (url.pathname === "/presence/owned-bot-runtime" && request.method === "POST") {
     return handleOwnedBotRuntime(ctx)

@@ -1,8 +1,9 @@
-import { createLogger, WS_EVENTS } from "@alook/shared"
+import { createLogger, mapWithConcurrency, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
-import { broadcastToUsers } from "./broadcast"
+import { broadcastToUsers, type ApiCommunityUserDelivery } from "./broadcast"
 import { syncOwnerScheduleAlarm } from "./daemon-im-audit"
+import { syncServerRoomPresence } from "./presence"
 import {
   broadcastDeliveriesSafe,
   broadcastSplitBotProfileUpdate,
@@ -145,23 +146,102 @@ export async function fanOutServerBotVisibilityToggle(
   }
 }
 
+const BOT_PRESENCE_ROOM_CONCURRENCY = 4
+
+export async function fanOutBotsPresenceUpdate(
+  deps: ApiFanoutDeps,
+  botIds: readonly string[],
+  online: boolean,
+  ownerUserId?: string | null,
+  options?: { readonly shouldBroadcast?: () => Promise<boolean> },
+): Promise<void> {
+  const uniqueBotIds = [...new Set(botIds.filter(Boolean))]
+  if (uniqueBotIds.length === 0) return
+  try {
+    const [peersByBot, serversByBot] = await Promise.all([
+      withD1Retry(
+        () => queries.communityFriendship.listDirectPresencePeersForUsers(deps.db, uniqueBotIds),
+        { route: "bot-fanout:presence-direct-peers" },
+      ),
+      withD1Retry(
+        () => queries.communityMember.listServerIdsForUsers(deps.db, uniqueBotIds),
+        { route: "bot-fanout:presence-servers" },
+      ),
+    ])
+    if (options?.shouldBroadcast && !(await options.shouldBroadcast())) return
+
+    if (uniqueBotIds.length === 1) {
+      const userId = uniqueBotIds[0]!
+      const directPeers = [
+        ...new Set([
+          ...(peersByBot.get(userId)?.allPeerIds ?? []),
+          ...(ownerUserId ? [ownerUserId] : []),
+        ]),
+      ]
+      const serverIds = serversByBot.get(userId) ?? []
+      await Promise.all([
+        directPeers.length > 0
+          ? broadcastToUsers(deps, directPeers, {
+              type: WS_EVENTS.PRESENCE_UPDATE,
+              userId,
+              online,
+            })
+          : Promise.resolve(),
+        serverIds.length > 0
+          ? syncServerRoomPresence(deps.env, serverIds, [userId], online)
+          : Promise.resolve(),
+      ])
+      return
+    }
+
+    const deliveries: ApiCommunityUserDelivery[] = []
+    const botsByServer = new Map<string, string[]>()
+    for (const botId of uniqueBotIds) {
+      const directPeers = [
+        ...new Set([
+          ...(peersByBot.get(botId)?.allPeerIds ?? []),
+          ...(ownerUserId ? [ownerUserId] : []),
+        ]),
+      ]
+      for (const peerId of directPeers) {
+        deliveries.push({
+          userId: peerId,
+          event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: botId, online },
+        })
+      }
+      for (const serverId of serversByBot.get(botId) ?? []) {
+        const list = botsByServer.get(serverId)
+        if (list) list.push(botId)
+        else botsByServer.set(serverId, [botId])
+      }
+    }
+    await Promise.all([
+      deliveries.length > 0 ? broadcastDeliveriesSafe(deps, deliveries) : Promise.resolve(),
+      botsByServer.size > 0
+        ? mapWithConcurrency(
+            [...botsByServer.entries()],
+            BOT_PRESENCE_ROOM_CONCURRENCY,
+            ([serverId, serverBotIds]) =>
+              syncServerRoomPresence(deps.env, [serverId], serverBotIds, online),
+          )
+        : Promise.resolve(),
+    ])
+  } catch (err) {
+    log.warn("fanout_bot_presence_update_failed", {
+      botCount: uniqueBotIds.length,
+      online,
+      err: String(err),
+    })
+  }
+}
+
 export async function fanOutBotPresenceUpdate(
   deps: ApiFanoutDeps,
   userId: string,
   online: boolean,
   ownerUserId?: string | null,
 ): Promise<void> {
-  try {
-    const audience = await getProfileAudience(deps.db, userId, ownerUserId, "bot-fanout")
-    if (audience.length === 0) return
-    await broadcastToUsers(deps, audience, {
-      type: WS_EVENTS.PRESENCE_UPDATE,
-      userId,
-      online,
-    })
-  } catch (err) {
-    log.warn("fanout_bot_presence_update_failed", { userId, online, err: String(err) })
-  }
+  await fanOutBotsPresenceUpdate(deps, [userId], online, ownerUserId)
 }
 
 export function fanOutMaskedBotProfileToViewerIfHidden(

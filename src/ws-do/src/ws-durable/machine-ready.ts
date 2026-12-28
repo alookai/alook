@@ -88,7 +88,9 @@ async function recoverClosedReady(
     return
   }
   try {
-    const flipped = await markIdentityOffline(context, identity, "close")
+    const flipped = await markIdentityOffline(context, identity, "close", undefined, {
+      serializeOnFrameQueue: false,
+    })
     if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
       await clearLocalMachineLifecycle(context)
     }
@@ -202,6 +204,7 @@ export async function handleReadyFrame(
     return true
   }
   const sync = context.machineRuntimeSync
+  let needsOnlinePresenceBroadcast = false
   const isSuperseded = (): boolean =>
     Boolean(sync && readySeq > 0 && (sync.latestOfflineSeq > readySeq || sync.latestReadySeq > readySeq))
   const abortIfOfflineSuperseded = async (): Promise<boolean> => {
@@ -209,6 +212,9 @@ export async function handleReadyFrame(
     if (!(await isReadyEpochStillLive(context, identity))) {
       await recoverClosedReady(context, identity)
     } else {
+      if (needsOnlinePresenceBroadcast) {
+        sync.pendingOnlinePresenceBroadcast = true
+      }
       await scheduleHeartbeatAlarm(context)
     }
     return true
@@ -273,8 +279,11 @@ export async function handleReadyFrame(
       }
       return true
     }
+    if (sync) sync.pendingOfflineLastSeenAt = null
+    needsOnlinePresenceBroadcast =
+      result.priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
     if (isSuperseded()) {
-      if (result.priorStatus !== "online" && sync) {
+      if (needsOnlinePresenceBroadcast && sync) {
         sync.pendingOnlinePresenceBroadcast = true
       }
       if (!(await abortIfOfflineSuperseded()) && !(await isReadyEpochStillLive(context, identity))) {
@@ -287,7 +296,7 @@ export async function handleReadyFrame(
       return true
     }
     writeSocketAttachment(true)
-    const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
+    const { machine, priorAvailableRuntimes, priorDaemonVersion } = result
     if (timeZone) {
       context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZone)
     }
@@ -430,7 +439,7 @@ export async function handleReadyFrame(
 
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])
     const nextCanonical = canonicalRuntimes(availableRuntimes)
-    const becameOnline = priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
+    const becameOnline = needsOnlinePresenceBroadcast || Boolean(sync?.pendingOnlinePresenceBroadcast)
     const shouldBroadcastPresence =
       becameOnline || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion
     // Runtime status/lastError drift is machine metadata drift and must reach
@@ -440,6 +449,7 @@ export async function handleReadyFrame(
         type: WS_EVENTS.MACHINE_UPDATED,
         machine: summary,
       }, becameOnline, boundBots)
+      needsOnlinePresenceBroadcast = false
       if (sync?.pendingOnlinePresenceBroadcast) {
         sync.pendingOnlinePresenceBroadcast = false
       }

@@ -815,4 +815,108 @@ describe("community/channels core & presence routes", () => {
     expect(botRes.status).toBe(204)
     expect(botCalls.some((c) => c.url.includes("/community-machine/by-id/"))).toBe(false)
   })
+
+  it("PATCH /api/community/channels/:id pushes sidechat:renamed for human DM threads only", async () => {
+    const dmThreadCtx = () => makeAccessCtx(
+      {
+        id: "thr_dm_1",
+        serverId: null,
+        name: "Old Title",
+        type: "thread",
+        parentChannelId: "dm_owner_bot",
+        archived: 0,
+      },
+      { id: "dm_owner_bot", serverId: null, name: "DM", type: "dm", parentChannelId: null, archived: 0 },
+      { isPrivate: true, isChannelMember: true, isCreator: true },
+    )
+    q.communityChannel.updateChannel.mockResolvedValue({
+      id: "thr_dm_1",
+      serverId: null,
+      name: "New Title",
+      type: "thread",
+      parentChannelId: "dm_owner_bot",
+    })
+
+    // 1. Human owner renames owner-bot DM sidechat -> pushes sidechat:renamed to ownedBot.machineId
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockResolvedValueOnce({ otherUserId: "bot_1" })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({ id: "bot_1", isActive: true, machineId: "cm_1" })
+    const wsCalls: Array<{ url: string; body: unknown }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      wsCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return Response.json({ sent: 1 })
+    })
+    const humanRes = await req.human("PATCH", "/api/community/channels/thr_dm_1", {
+      body: { name: "New Title" },
+      env: makeEnv(wsFetch),
+    })
+    expect(humanRes.status).toBe(200)
+    expect(wsCalls).toContainEqual({
+      url: expect.stringContaining("/community-machine/by-id/cm_1/push"),
+      body: { type: "sidechat:renamed", botId: "bot_1", channelId: "thr_dm_1", name: "New Title" },
+    })
+
+    // 2. Human-to-human DM sidechat (no owned bot or missing dmPeer) does NOT push sidechat:renamed
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockResolvedValueOnce({ otherUserId: "human_2" })
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
+    const humanDmCalls: Array<{ url: string }> = []
+    const humanDmFetch = vi.fn(async (input: string | URL | Request) => {
+      humanDmCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+      })
+      return Response.json({ sent: 1 })
+    })
+    const humanDmRes = await req.human("PATCH", "/api/community/channels/thr_dm_1", {
+      body: { name: "New Title" },
+      env: makeEnv(humanDmFetch),
+    })
+    expect(humanDmRes.status).toBe(200)
+    expect(humanDmCalls.some((c) => c.url.includes("/community-machine/by-id/"))).toBe(false)
+
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockResolvedValueOnce(null)
+    const missingPeerRes = await req.human("PATCH", "/api/community/channels/thr_dm_1", {
+      body: { name: "New Title" },
+      env: makeEnv(humanDmFetch),
+    })
+    expect(missingPeerRes.status).toBe(200)
+    expect(humanDmCalls.some((c) => c.url.includes("/community-machine/by-id/"))).toBe(false)
+
+    // 3. Bot actor renaming its own DM sidechat does NOT echo sidechat:renamed back to machine
+    mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_dm_1" })
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(
+      makeRunnerKeyAuth({ userId: "human_1", agentId: "bot_1", machineId: "cm_1" }),
+    )
+    const botCalls: Array<{ url: string }> = []
+    const botFetch = vi.fn(async (input: string | URL | Request) => {
+      botCalls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url,
+      })
+      return Response.json({ sent: 1 })
+    })
+    const botRes = await req.bot(
+      "PATCH",
+      "/api/community/channels/resolve?ref=%2F.dm%2Fhuman_1%230001%2F%231",
+      {
+        body: { name: "New Title" },
+        env: makeEnv(botFetch),
+      },
+    )
+    expect(botRes.status).toBe(200)
+    expect(botCalls.some((c) => c.url.includes("/community-machine/by-id/"))).toBe(false)
+
+    // 4. Transient D1 error on best-effort sidechat:renamed lookup never turns committed rename into 500
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(dmThreadCtx())
+    q.communityDm.getDMPeer.mockRejectedValueOnce(new Error("d1_dm_peer_transient"))
+    const resilientRenameRes = await req.human("PATCH", "/api/community/channels/thr_dm_1", {
+      body: { name: "New Title" },
+      env: makeEnv(humanDmFetch),
+    })
+    expect(resilientRenameRes.status).toBe(200)
+  })
 })

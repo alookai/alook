@@ -299,7 +299,7 @@ export async function fanOutBatchToRecipientsWithRelay(
 }
 
 export async function postRoomPresenceChangePayload(
-  context: WsDurableContext,
+  context: Pick<WsDurableContext, "env" | "log">,
   serverId: string,
   payload: { userId: string; online: boolean } | { userIds: readonly string[]; online: boolean },
 ): Promise<"ok" | "bad-request" | "failed"> {

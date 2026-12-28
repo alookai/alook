@@ -43,6 +43,7 @@ import { BULK_BROADCAST_MAX_ACTIVE } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastToUserSafe,
+  fanOutStatusUpdate,
 } from "../../services/fanout"
 import { fetchOwnedBotRuntime } from "../../services/presence"
 import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
@@ -623,6 +624,30 @@ export const botsCoreRoutes = new Hono<AppEnv>()
               type: "bot:removed",
               botId: result.bot.id,
             })
+          }
+          let statusCleared = false
+          try {
+            const cleared = await withD1Retry(
+              () => queries.communityMachine.clearBotActivityPresetOnDeactivate(db, result.bot.id),
+              { route: "bots-core:deactivate-preset-clear" },
+            )
+            statusCleared = cleared.length > 0
+          } catch (err) {
+            log.warn("bot_deactivate_preset_clear_failed", {
+              botId: result.bot.id,
+              err: String(err),
+            })
+          }
+          if (statusCleared) {
+            await fanOutStatusUpdate(
+              fanoutDeps,
+              result.bot.id,
+              null,
+              null,
+              result.bot.ownerUserId,
+            )
+          }
+          if (result.bot.machineId) {
             await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
           }
           await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, result.bot.id, result.bot.machineId, {

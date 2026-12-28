@@ -518,11 +518,19 @@ describe("WebSocketDurableObject", () => {
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:owner-1")
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:viewer-1")
 
-      const requests = await readStubFetchCalls<{ events?: Array<{ userId?: string; online?: boolean }>; userId?: string }>()
-      // 1 owner notify (/community-broadcast) + 1 coalesced /community-broadcast-batch for shared viewer-1.
-      expect(requests).toHaveLength(2)
-      const ownerNotify = requests.find((r) => r.targetUserId === "owner-1")
+      const requests = await readStubFetchCalls<{
+        op?: string
+        events?: Array<{ userId?: string; online?: boolean }>
+        userId?: string
+      }>()
+      // 1 owner notify (/community-broadcast) + 1 replace_machine (/owned-bot-runtime) + 1 viewer batch.
+      expect(requests).toHaveLength(3)
+      const ownerNotify = requests.find(
+        (r) => r.targetUserId === "owner-1" && r.url === "http://internal/community-broadcast",
+      )
       expect(ownerNotify?.url).toBe("http://internal/community-broadcast")
+      const runtimeRecover = requests.find((r) => r.url === "http://internal/owned-bot-runtime")
+      expect(runtimeRecover?.body.op).toBe("replace_machine")
       const viewerBatch = requests.find((r) => r.targetUserId === "viewer-1")
       expect(viewerBatch?.url).toBe("http://internal/community-broadcast-batch")
       expect(viewerBatch?.body.events).toEqual([
@@ -582,14 +590,31 @@ describe("WebSocketDurableObject", () => {
       expect(requests.some((r) => r.rawBody.includes('"userId":"bot-1"') && r.rawBody.includes('"online":false'))).toBe(true)
     })
 
-    it("a machine bound to zero bots triggers no extra broadcast beyond the owner notify", async () => {
+    it("prunes orphaned owned-bot-runtime on 0-bot online status without bot presence fanout", async () => {
       const { context } = createPresenceDomain()
       mockListBotsForMachine.mockResolvedValue([])
       mockStubFetch.mockClear()
 
       await publishMachinePresence(context, "owner-1", machineStatus("online"))
 
-      expect(mockStubFetch).toHaveBeenCalledTimes(1)
+      const calls = await readStubFetchCalls()
+      expect(calls).toHaveLength(2)
+      expect(calls.some((r) => r.url === "http://internal/community-broadcast")).toBe(true)
+      const runtimeRecover = calls.find((r) => r.url === "http://internal/owned-bot-runtime")
+      expect(runtimeRecover?.body).toEqual({ op: "replace_machine", machineId: "m1", bots: [] })
+
+      // If shouldContinue flips false while replace_machine is in flight, skip bot presence fanout.
+      mockListBotsForMachine.mockResolvedValue([botOne])
+      mockListServerIdsForUser.mockResolvedValue(["srv-1"])
+      mockStubFetch.mockClear()
+      let allow = true
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (req.url === "http://internal/owned-bot-runtime") allow = false
+        return new Response("ok")
+      })
+      await publishMachinePresence(context, "owner-1", machineStatus("online"), false, undefined, () => allow)
+      const abortedCalls = await readStubFetchCalls()
+      expect(abortedCalls.some((r) => r.url === "http://internal/room/presence-change")).toBe(false)
     })
 
     it("does not call listBotsForMachine for a payload that isn't a community:machine.status transition", async () => {

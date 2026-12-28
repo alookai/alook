@@ -9,7 +9,13 @@ const mocks = vi.hoisted(() => ({
   fanOutToChannel: vi.fn(async () => undefined),
   fanOutToServerMembers: vi.fn(async () => undefined),
   fanOutToUsers: vi.fn(async () => undefined),
+  getProfileAudience: vi.fn<() => Promise<string[]>>(async () => []),
+  syncServerRoomPresence: vi.fn(async () => undefined),
   listMemberUserIds: vi.fn<() => Promise<string[]>>(),
+  listServerIdsForUsers: vi.fn<() => Promise<Map<string, string[]>>>(async () => new Map()),
+  listDirectPresencePeersForUsers: vi.fn<
+    () => Promise<Map<string, { allPeerIds: string[] }>>
+  >(async () => new Map()),
   getFriendUserIds: vi.fn<() => Promise<string[]>>(),
   getVisibleBotCoMemberUserIds: vi.fn<() => Promise<string[]>>(),
   listBotChannelFollowTargets: vi.fn<() => Promise<Array<{ channelId: string; serverId: string | null }>>>(),
@@ -31,6 +37,10 @@ vi.mock("./daemon-im-audit", () => ({
   syncOwnerScheduleAlarm: mocks.syncOwnerScheduleAlarm,
 }))
 
+vi.mock("./presence", () => ({
+  syncServerRoomPresence: mocks.syncServerRoomPresence,
+}))
+
 vi.mock("./fanout", () => ({
   broadcastDeliveriesSafe: mocks.broadcastDeliveriesSafe,
   broadcastSplitBotProfileUpdate: mocks.broadcastSplitBotProfileUpdate,
@@ -38,7 +48,7 @@ vi.mock("./fanout", () => ({
   fanOutToChannel: mocks.fanOutToChannel,
   fanOutToServerMembers: mocks.fanOutToServerMembers,
   fanOutToUsers: mocks.fanOutToUsers,
-  getProfileAudience: vi.fn(async () => []),
+  getProfileAudience: mocks.getProfileAudience,
   trackLifetime: vi.fn(),
 }))
 
@@ -53,6 +63,7 @@ vi.mock("@alook/shared/db", () => ({
     },
     communityMember: {
       listMemberUserIds: mocks.listMemberUserIds,
+      listServerIdsForUsers: mocks.listServerIdsForUsers,
       getVisibleBotCoMemberUserIds: mocks.getVisibleBotCoMemberUserIds,
     },
     communityBot: {
@@ -60,6 +71,7 @@ vi.mock("@alook/shared/db", () => ({
     },
     communityFriendship: {
       getFriendUserIds: mocks.getFriendUserIds,
+      listDirectPresencePeersForUsers: mocks.listDirectPresencePeersForUsers,
     },
   },
 }))
@@ -67,6 +79,8 @@ vi.mock("@alook/shared/db", () => ({
 import {
   buildBotSoftDeleteFanoutTasks,
   fanOutBotActivationFollowUpdates,
+  fanOutBotPresenceUpdate,
+  fanOutBotsPresenceUpdate,
   fanOutMaskedBotProfileToViewerIfHidden,
   fanOutServerBotVisibilityToggle,
 } from "./bot-fanout"
@@ -234,5 +248,123 @@ describe("fanOutServerBotVisibilityToggle", () => {
       }),
     ).resolves.toBeUndefined()
     expect(mocks.broadcastDeliveriesSafe).not.toHaveBeenCalled()
+  })
+})
+
+describe("fanOutBotPresenceUpdate", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("fans out PRESENCE_UPDATE only to direct peers and syncs Server Room DOs", async () => {
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([["bot_1", { allPeerIds: ["u_owner", "u_peer"] }]]),
+    )
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map([["bot_1", ["srv_1", "srv_2"]]]))
+
+    await fanOutBotPresenceUpdate(deps, "bot_1", true, "u_owner")
+
+    expect(mocks.getProfileAudience).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(deps, ["u_owner", "u_peer"], {
+      type: WS_EVENTS.PRESENCE_UPDATE,
+      userId: "bot_1",
+      online: true,
+    })
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(
+      deps.env,
+      ["srv_1", "srv_2"],
+      ["bot_1"],
+      true,
+    )
+
+    vi.clearAllMocks()
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map([["bot_1", ["srv_1"]]]))
+
+    await fanOutBotPresenceUpdate(deps, "bot_1", false, null)
+
+    expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(
+      deps.env,
+      ["srv_1"],
+      ["bot_1"],
+      false,
+    )
+
+    vi.clearAllMocks()
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map())
+
+    await fanOutBotPresenceUpdate(deps, "bot_1", false, "u_owner")
+
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(deps, ["u_owner"], {
+      type: WS_EVENTS.PRESENCE_UPDATE,
+      userId: "bot_1",
+      online: false,
+    })
+    expect(mocks.syncServerRoomPresence).not.toHaveBeenCalled()
+  })
+
+  it("batches multi-bot deliveries + grouped room syncs, respects shouldBroadcast, and catches errors", async () => {
+    await fanOutBotsPresenceUpdate(deps, ["", ""], false, "u_owner")
+    expect(mocks.listDirectPresencePeersForUsers).not.toHaveBeenCalled()
+
+    // Duplicate + empty botIds deduplicate cleanly to the single-bot path.
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([["bot_1", { allPeerIds: ["u_peer"] }]]),
+    )
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map([["bot_1", ["srv_1"]]]))
+    await fanOutBotsPresenceUpdate(deps, ["bot_1", "", "bot_1"], true, "u_owner")
+    expect(mocks.listDirectPresencePeersForUsers).toHaveBeenCalledWith(deps.db, ["bot_1"])
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(deps, ["u_peer", "u_owner"], {
+      type: WS_EVENTS.PRESENCE_UPDATE,
+      userId: "bot_1",
+      online: true,
+    })
+    vi.clearAllMocks()
+
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([
+        ["bot_1", { allPeerIds: ["u_peer"] }],
+        ["bot_2", { allPeerIds: [] }],
+      ]),
+    )
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(
+      new Map([
+        ["bot_1", ["srv_1", "srv_2"]],
+        ["bot_2", ["srv_1"]],
+      ]),
+    )
+    await fanOutBotsPresenceUpdate(deps, ["bot_1", "bot_2"], false, "u_owner")
+    expect(mocks.broadcastDeliveriesSafe).toHaveBeenCalledWith(deps, [
+      { userId: "u_peer", event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: "bot_1", online: false } },
+      { userId: "u_owner", event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: "bot_1", online: false } },
+      { userId: "u_owner", event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: "bot_2", online: false } },
+    ])
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(deps.env, ["srv_1"], ["bot_1", "bot_2"], false)
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(deps.env, ["srv_2"], ["bot_1"], false)
+
+    // Multi-bot with zero peers and zero servers skips both deliveries and room sync
+    vi.clearAllMocks()
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map())
+    await fanOutBotsPresenceUpdate(deps, ["bot_1", "bot_2"], false, null)
+    expect(mocks.broadcastDeliveriesSafe).not.toHaveBeenCalled()
+    expect(mocks.syncServerRoomPresence).not.toHaveBeenCalled()
+
+    // shouldBroadcast returning false aborts before sending any broadcast or room sync
+    vi.clearAllMocks()
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map([["bot_1", ["srv_1"]]]))
+    await fanOutBotsPresenceUpdate(deps, ["bot_1"], false, "u_owner", {
+      shouldBroadcast: async () => false,
+    })
+    expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
+    expect(mocks.syncServerRoomPresence).not.toHaveBeenCalled()
+
+    // Lookup failure logs warning without throwing
+    vi.clearAllMocks()
+    mocks.listDirectPresencePeersForUsers.mockRejectedValueOnce(new Error("d1 timeout"))
+    await expect(fanOutBotsPresenceUpdate(deps, ["bot_1"], false, "u_owner")).resolves.toBeUndefined()
   })
 })
