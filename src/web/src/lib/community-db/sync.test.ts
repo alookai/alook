@@ -7,7 +7,7 @@ import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { projectHomeRailAttention } from "@/lib/community/channels/forum-sidebar"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
-import { notifyManager, QueryClient } from "@tanstack/react-query"
+import { notifyManager, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
@@ -3489,5 +3489,51 @@ describe("revision tracking and typing membership lookup", () => {
     expect(db.collections.profiles.get("bot_keep_friend")?.kind).toBe("bot")
     invSpy.mockRestore()
     retireSpy.mockRestore()
+  })
+
+  it(
+    "R6-R2 P1-3: purgeCommunityServer downgrades message-seen bot with historical DM & NO serverMemberships row",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    seedServers(db, [railServer({ id: "s1", name: "S1" })])
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "dm_hist", serverId: null, type: "dm", name: "DM" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("dm_hist", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_hist", "bot_no_mem_row", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [{
+      id: "bot_no_mem_row", name: "GhostBot", discriminator: "0009", avatar: null, avatarVersion: 0,
+      aboutMe: "hidden bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      kind: "bot", ownerUserId: "u_bob",
+    }])
+    db.runtime.ws.actions.setBotActivity("bot_no_mem_row", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_activity_only", "⚡", "Working")
+    const activeCardKey = communityKeys.profile("bot_no_mem_row")
+    db.queryClient.setQueryData(activeCardKey, {
+      id: "bot_no_mem_row", name: "GhostBot", discriminator: "0009", image: null, avatarVersion: 0,
+      aboutMe: "hidden bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot", ownedByViewer: false,
+    })
+    const cardObs = new QueryObserver(db.queryClient, { queryKey: activeCardKey, staleTime: Infinity, enabled: true })
+    const unsubCard = cardObs.subscribe(() => undefined)
+    try {
+      // No (s1, bot_no_mem_row) serverMemberships row exists — only historical DM keeps profile alive through GC.
+      expect(db.collections.serverMemberships.has(serverMembershipKey("s1", "bot_no_mem_row"))).toBe(false)
+      purgeCommunityServer(db, "s1")
+
+      expect(db.collections.profiles.get("bot_no_mem_row")).toMatchObject({
+        kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+      })
+      expect(db.runtime.ws.get().botActivityById.get("bot_no_mem_row")).toBeNull()
+      expect(db.runtime.ws.get().botActivityById.get("bot_activity_only")).toBeNull()
+      expect(db.queryClient.getQueryData(activeCardKey)).toMatchObject({
+        kind: "human", aboutMe: "", statusEmoji: null, statusText: null,
+      })
+    } finally {
+      unsubCard()
+    }
   })
 })

@@ -424,18 +424,16 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
   }, [channelMemberships, channels, registry?.accountId])
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
   const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds]), true, ["by-ids", stablePeerUserIds.join("\0")]).data
-  const acceptedFriendships = useCollectionQuery(
-    "friendships",
-    ({ row }) => eq(row.kind, "accepted"),
-    true,
-    ["accepted"],
-  ).data
+  const friendships = useFriendshipRows()
   const livePresence = useDmLivePresence(registry, includePresence && !previewProfiles, stablePeerUserIds)
   const attention = useDmAttentionScopes()
   return useMemo(() => {
     const viewerId = registry?.accountId
     if (!viewerId || !channels || !channelMemberships || (!profiles && !previewProfiles)) return undefined
-    const acceptedFriendIds = new Set((acceptedFriendships ?? []).map((row) => row.userId))
+    const blockedIds = new Set(friendships.filter((row) => row.kind === "blocked").map((row) => row.userId))
+    const acceptedFriendIds = new Set(
+      friendships.filter((row) => row.kind === "accepted" && !blockedIds.has(row.userId)).map((row) => row.userId),
+    )
     const isDmVisibleBot = (raw: CommunityProfile | undefined) =>
       raw?.kind === "bot" && (isViewerOwnedBotProfile(raw, viewerId) || acceptedFriendIds.has(raw.id))
     const peerByChannelId = new Map<string, string>()
@@ -524,7 +522,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
           ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
         }]
       }))
-  }, [attention, registry, channels, channelMemberships, profiles, previewProfiles, acceptedFriendships, livePresence])
+  }, [attention, registry, channels, channelMemberships, profiles, previewProfiles, friendships, livePresence])
 }
 
 export function useRouteChannelProjection(channelId: string | null) {

@@ -341,4 +341,52 @@ describe("optional persistence read qualification", () => {
     const restored = await restoreSavedOwner(source)
     expect(restored.client.getQueryData(rosterKey)).toBeUndefined()
   })
+
+  it(
+    "R6-R2 P2-1: directoryWindowComplete validates Group DM (serverId=null) channel-members id and visibility scopes",
+    () => {
+    const mkWin = (memberId: string) => readDirectoryWindow(communityKeys.channelMembers("gdm_1", "access"), {
+      serverId: null,
+      relation: "access",
+      members: [{ id: memberId, userId: "bot_1", isBot: true }],
+      creatorIds: [],
+      observed: true,
+    })!
+    const rows = {
+      servers: [],
+      channels: [{
+        ...channelResourceFixture({ id: "gdm_1", serverId: null, type: "group_dm", parentChannelId: null }),
+        pending: false, muted: false, tags: [],
+      }],
+      serverMemberships: [],
+      channelMemberships: [
+        {
+          id: "gdm_1:viewer:access", channelId: "gdm_1", userId: "viewer",
+          relation: "access" as const, source: "explicit" as const,
+        },
+        {
+          id: "gdm_1:bot_1:access", channelId: "gdm_1", userId: "bot_1",
+          relation: "access" as const, source: "explicit" as const,
+        },
+      ],
+      profiles: [profileResourceFixture({ id: "bot_1", kind: "bot" })],
+    } as Parameters<typeof directoryWindowComplete>[1]
+
+    expect(directoryWindowComplete(mkWin("bot_1"), rows, "viewer")).toBe(true)
+    expect(directoryWindowComplete(mkWin("m_wrong"), rows, "viewer")).toBe(false)
+    expect(directoryWindowComplete(
+      mkWin("bot_1"),
+      rows,
+      "viewer",
+      new Set([auxiliaryWindowScopeKey({ kind: "user-visibility", id: "bot_1" })]),
+    )).toBe(false)
+    expect(directoryWindowComplete(
+      mkWin("bot_1"),
+      rows,
+      "viewer",
+      new Set([auxiliaryWindowScopeKey({
+        kind: "channel-member", channelId: "gdm_1", userId: "bot_1", relation: "access",
+      })]),
+    )).toBe(false)
+  })
 })

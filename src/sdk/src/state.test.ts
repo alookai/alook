@@ -1969,10 +1969,13 @@ describe("applyStreamEvent reducer", () => {
         channels: { c1: fx.ch1, dm_ext: { ...fx.dmCh, id: "dm_ext" }, gdm_ext: { ...fx.gdmCh, id: "gdm_ext" } },
         bots: { b1: fx.bot },
         friends: {
-          accepted: [{ id: "fr_ext", userId: "b_ext", sub: "" }],
+          accepted: [
+            { id: "fr_ext", userId: "b_ext", sub: "" },
+            { id: "fr_own", userId: "b1", sub: "" },
+          ],
           pending: [],
           blocked: [],
-          profiles: { b_ext: botVisible },
+          profiles: { b_ext: botVisible, b1: ownBotProf },
         },
         dms: [
           { ...fx.dm, id: "dm_ext", userId: "b_ext", profile: botVisible },
@@ -2008,11 +2011,18 @@ describe("applyStreamEvent reducer", () => {
         kind: "bot", aboutMe: "Thread bio", ownerUserId: "u_bob",
       })
 
-      // 2. B-P1-6: friend.remove immediately masks b_ext on DM, Group DM, DM channel & DM side thread,
-      // requests refresh: "friends", leaves shared server s1 intact, and never masks own bot b1.
+      // 2. B-P1-6 & R2 P1-2: friend.remove immediately masks b_ext on DM, Group DM, DM channel, DM side thread,
+      // AND s.friends.profiles[b_ext], requests refresh: "friends", leaves shared server s1 & own bot b1 intact.
       const remRes = apply(afterThreadPromote, { type: "community:friend.remove", friendshipId: "fr_ext" })
       expect(remRes.refresh).toBe("friends")
-      expect(remRes.state.friends.accepted).toEqual([])
+      expect(remRes.state.friends.accepted.map((f) => f.userId)).toEqual(["b1"])
+      expect(remRes.state.friends.profiles.b_ext).toMatchObject({
+        kind: "human", aboutMe: "", ownerUserId: null, ownerHandle: null,
+        ownedByViewer: false, botRuntime: null, statusEmoji: null, statusText: null,
+      })
+      expect(remRes.state.friends.profiles.b1).toMatchObject({
+        kind: "bot", ownerUserId: "u1", ownedByViewer: true, statusEmoji: "⚡", statusText: "Working",
+      })
       const dmAfterRem = remRes.state.dms[0]!
       expect("kind" in dmAfterRem ? null : dmAfterRem.profile).toMatchObject({
         kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
@@ -2030,28 +2040,91 @@ describe("applyStreamEvent reducer", () => {
       expect(remRes.state.membersByServer.s1?.[0]?.kind).toBe("bot")
       expect(remRes.state.messagesByChannel.c1?.profiles.b_ext?.kind).toBe("bot")
 
-      // 3. B-P1-6: friend.block masks non-own bot and spares own bot.
+      // 3. B-P1-6 & R2 P1-2: friend.block synchronously masks s.friends.profiles[b_ext] and spares own bot b1.
       const blkRes = apply(afterThreadPromote, { type: "community:friend.block", userId: "b_ext" })
       expect(blkRes.refresh).toBe("friends")
+      expect(blkRes.state.friends.profiles.b_ext).toMatchObject({
+        kind: "human", aboutMe: "", ownerUserId: null, botRuntime: null, statusEmoji: null, statusText: null,
+      })
       expect(blkRes.state.messagesByChannel.dm_ext?.profiles.b_ext?.kind).toBe("human")
       expect(blkRes.state.messagesByChannel.c1?.profiles.b_ext?.kind).toBe("bot")
       const ownBlkRes = apply(afterThreadPromote, { type: "community:friend.block", userId: "b1" })
+      expect(ownBlkRes.state.friends.profiles.b1?.kind).toBe("bot")
       expect(ownBlkRes.state.messagesByChannel.dm_ext?.profiles.b1?.kind).toBe("bot")
 
-      // 4. B-P1-6: runRefresh("friends") fallback masks bots dropped from accepted or added to blocked.
-      let dropped = false
+      // 3b. R2 P1-1: friend.remove & friend.block on a human with aboutMe + custom status MUST preserve them!
+      const humanRich: CommunityResourceProfile = {
+        ...mkProfile("u_human", "Alice"),
+        kind: "human",
+        aboutMe: "Human bio stays",
+        statusEmoji: "☕",
+        statusText: "Coffee break",
+      }
+      const parentHumanDmMsg = {
+        ...mkMsg("m_hdm_p", "dm_human", 1),
+        thread: { id: "th_human", name: "Human thread", messageCount: 1, participants: [] },
+      }
+      const sHuman: AlookStateSnapshot = {
+        ...s0,
+        channels: { ...s0.channels, dm_human: { ...fx.dmCh, id: "dm_human" } },
+        friends: {
+          accepted: [{ id: "fr_human", userId: "u_human", sub: "" }],
+          pending: [],
+          blocked: [],
+          profiles: { u_human: humanRich },
+        },
+        dms: [
+          { ...fx.dm, id: "dm_human", userId: "u_human", profile: humanRich },
+          { ...fx.gdm, id: "gdm_ext", memberPreviews: [humanRich, ownBotProf] },
+        ],
+        messagesByChannel: {
+          dm_human: msgPage([parentHumanDmMsg], { u_human: humanRich }),
+          th_human: msgPage([mkMsg("m_hth", "th_human", 1)], { u_human: humanRich }),
+        },
+      }
+      for (const ev of [
+        { type: "community:friend.remove", friendshipId: "fr_human" },
+        { type: "community:friend.block", userId: "u_human" },
+      ]) {
+        const res = apply(sHuman, ev).state
+        const dmH = res.dms[0]!
+        expect("kind" in dmH ? null : dmH.profile).toMatchObject({
+          aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
+        })
+        const gdmH = res.dms[1]!
+        expect("kind" in gdmH ? gdmH.memberPreviews[0] : null).toMatchObject({
+          aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
+        })
+        expect(res.messagesByChannel.dm_human?.profiles.u_human).toMatchObject({
+          aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
+        })
+        expect(res.messagesByChannel.th_human?.profiles.u_human).toMatchObject({
+          aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
+        })
+        expect(res.friends.profiles.u_human).toMatchObject({
+          aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
+        })
+      }
+
+      // 4. B-P1-6, R2 P1-1 & R2 P2-2: runRefresh("friends") masks non-owned DM bots absent from authoritative
+      // accepted (even when cold-started without prevAccepted), while preserving humans and accepted/own bots.
       const { fetcher } = createMockFetch({
         "/api/community/users/me/dms": () => jsonRes({
-          conversations: [{ ...fx.dm, id: "dm_ext", userId: "b_ext", profile: botVisible }],
+          conversations: [
+            { ...fx.dm, id: "dm_ext", userId: "b_ext", profile: botVisible },
+            { ...fx.dm, id: "dm_human", userId: "u_human", profile: humanRich },
+            { ...fx.dm, id: "dm_own", userId: "b1", profile: ownBotProf },
+            { ...fx.gdm, id: "gdm_mix", memberPreviews: [botVisible, humanRich, ownBotProf] },
+          ],
         }),
         "/api/community/friends/accepted": () => jsonRes({
           contractVersion: C,
-          friends: dropped ? [] : [{ id: "fr_ext", userId: "b_ext", sub: "" }],
-          resources: { ...fx.bundle, profiles: dropped ? [] : [botVisible] },
+          friends: [],
+          resources: { ...fx.bundle, profiles: [] },
         }),
         "/api/community/friends/blocked": () => jsonRes({
           contractVersion: C,
-          blocked: dropped ? [{ id: "blk_1", userId: "b_ext", sub: "" }] : [],
+          blocked: [],
           resources: { ...fx.bundle, profiles: [] },
         }),
       })
@@ -2059,17 +2132,28 @@ describe("applyStreamEvent reducer", () => {
       try {
         await live.start()
         await flush()
-        const dmBefore = live.getSnapshot().dms[0]!
-        expect("kind" in dmBefore ? null : dmBefore.profile.kind).toBe("bot")
-        dropped = true
         const ws = FakeSocket.instances.at(-1)!
         ws.emitAuthOk()
         ws.emitEvent({ type: "community:friend.unblock", userId: "other" })
         await flush()
         await flush()
-        const dmAfter = live.getSnapshot().dms[0]!
-        expect("kind" in dmAfter ? null : dmAfter.profile).toMatchObject({
-          kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null,
+        const snap = live.getSnapshot()
+        const dmBot = snap.dms.find((d) => d.id === "dm_ext")!
+        expect("kind" in dmBot ? null : dmBot.profile).toMatchObject({
+          kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+        })
+        const dmHuman = snap.dms.find((d) => d.id === "dm_human")!
+        expect("kind" in dmHuman ? null : dmHuman.profile).toMatchObject({
+          kind: "human", aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
+        })
+        const dmOwn = snap.dms.find((d) => d.id === "dm_own")!
+        expect("kind" in dmOwn ? null : dmOwn.profile).toMatchObject({
+          kind: "bot", ownerUserId: "u1", aboutMe: "own bio",
+        })
+        const gdmMix = snap.dms.find((d) => d.id === "gdm_mix")!
+        expect("kind" in gdmMix ? gdmMix.memberPreviews[0] : null).toMatchObject({ kind: "human", aboutMe: "" })
+        expect("kind" in gdmMix ? gdmMix.memberPreviews[1] : null).toMatchObject({
+          kind: "human", aboutMe: "Human bio stays", statusEmoji: "☕", statusText: "Coffee break",
         })
       } finally {
         live.close()

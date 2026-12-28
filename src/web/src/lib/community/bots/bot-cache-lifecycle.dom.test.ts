@@ -898,4 +898,94 @@ describe("bot-cache-lifecycle SSOT", () => {
       client.clear()
     },
   )
+
+  it(
+    "R6-R2 P1-4: reconcileNonServerFriendBotVisibility downgrades non-shared bot & preserves shared-server bot/humans",
+    async () => {
+      const owner = await createCommunityQueryOwner("u_viewer")
+      const { client, registry } = owner
+      const retireSpy = vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+      await writeCommunityCollectionChanges(registry, "channels", [
+        canonicalChannelRow(channelResourceFixture({ id: "ch_gdm", serverId: null, name: "g", type: "group_dm" })),
+      ])
+      await writeCommunityCollectionChanges(registry, "profiles", [
+        {
+          id: "bot_unshared", name: "UnsharedBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+          aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", ownerUserId: "u_bob",
+        },
+        {
+          id: "bot_shared", name: "SharedBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+          aboutMe: "shared bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", ownerUserId: "u_bob",
+        },
+        {
+          id: "u_human", name: "Alice", discriminator: "0003", avatar: null, avatarVersion: 0,
+          aboutMe: "human bio", bannerColor: null, statusEmoji: "☕", statusText: "Coffee",
+          kind: "human", ownerUserId: null,
+        },
+      ])
+      await writeCommunityCollectionChanges(registry, "serverMemberships", [{
+        id: serverMembershipKey("srv_2", "bot_shared"),
+        serverId: "srv_2", userId: "bot_shared", memberId: "m_s2", role: "member", viewer: false,
+      }])
+      client.setQueryData(communityKeys.members("srv_2"), {
+        pages: [{ members: [{ userId: "bot_shared", isBot: true }] }],
+      })
+      const gdmMembersKey = communityKeys.channelMembers("ch_gdm")
+      client.setQueryData(gdmMembersKey, {
+        serverId: null,
+        members: [{ userId: "u_human", isBot: false, statusEmoji: "☕", statusText: "Coffee" }],
+      })
+      registry.runtime.ws.actions.setBotActivity("bot_unshared", "⚡", "Working")
+      registry.runtime.ws.actions.setBotActivity("bot_shared", "⚡", "Working")
+
+      const unsharedCardKey = communityKeys.profile("bot_unshared")
+      const sharedCardKey = communityKeys.profile("bot_shared")
+      const mkCard = (id: string) => ({
+        id, name: id, discriminator: "0001", image: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        mutualServers: 0, kind: "bot" as const, ownedByViewer: false,
+      })
+      client.setQueryData(unsharedCardKey, mkCard("bot_unshared"))
+      client.setQueryData(sharedCardKey, mkCard("bot_shared"))
+      const obsUnshared = new QueryObserver(client, { queryKey: unsharedCardKey, staleTime: Infinity, enabled: true })
+      const obsShared = new QueryObserver(client, { queryKey: sharedCardKey, staleTime: Infinity, enabled: true })
+      const unsub1 = obsUnshared.subscribe(() => undefined)
+      const unsub2 = obsShared.subscribe(() => undefined)
+      try {
+        // 1. Non-shared bot downgraded globally + activity cleared + active card synchronously masked.
+        reconcileNonServerFriendBotVisibility(registry, "bot_unshared", "hide")
+        expect(registry.collections.profiles.get("bot_unshared")).toMatchObject({
+          kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+        })
+        expect(registry.runtime.ws.get().botActivityById.get("bot_unshared")).toBeNull()
+        expect(client.getQueryData(unsharedCardKey)).toMatchObject({
+          kind: "human", aboutMe: "", statusEmoji: null, statusText: null,
+        })
+
+        // 2. Shared-server visible bot keeps global profile kind="bot" + botActivityById intact.
+        reconcileNonServerFriendBotVisibility(registry, "bot_shared", "hide")
+        expect(registry.collections.profiles.get("bot_shared")?.kind).toBe("bot")
+        expect(registry.runtime.ws.get().botActivityById.get("bot_shared")).toEqual({
+          statusEmoji: "⚡", statusText: "Working",
+        })
+        expect(client.getQueryData(sharedCardKey)).toMatchObject({ kind: "bot" })
+
+        // 3. Human friend keeps Group DM custom status and canonical profile untouched.
+        reconcileNonServerFriendBotVisibility(registry, "u_human", "hide")
+        expect(registry.collections.profiles.get("u_human")).toMatchObject({
+          kind: "human", aboutMe: "human bio", statusEmoji: "☕", statusText: "Coffee",
+        })
+        expect(
+          (client.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmMembersKey))?.members[0],
+        ).toEqual({ userId: "u_human", isBot: false, statusEmoji: "☕", statusText: "Coffee" })
+      } finally {
+        unsub1()
+        unsub2()
+        retireSpy.mockRestore()
+        client.clear()
+      }
+    },
+  )
 })

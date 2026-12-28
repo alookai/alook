@@ -149,6 +149,14 @@ export const patchUserSurfaces = (
   }
 }
 
+export const isDirectProfileSurface = (
+  s: AlookStateSnapshot,
+  ctx: { surface: "channel" | "dm" | "friend"; channelId?: string },
+): boolean =>
+  ctx.surface === "dm"
+  || ctx.surface === "friend"
+  || (ctx.surface === "channel" && resolveChannelServerId(s, ctx.channelId!) === null)
+
 export const maskNonServerBotsForUsers = (
   s: AlookStateSnapshot,
   userIds: Iterable<string>,
@@ -158,15 +166,31 @@ export const maskNonServerBotsForUsers = (
     if (!userId || userId in next.bots || next.me?.id === userId) continue
     next = patchUserSurfaces(next, userId, {
       profile: (p, ctx) => {
-        const isDmSurface = ctx.surface === "dm"
-          || (ctx.surface === "channel" && resolveChannelServerId(next, ctx.channelId!) === null)
-        if (!isDmSurface || isOwnBotProfile(next, p)) return null
-        if (!isProfileBotLike(p) && !p.aboutMe && !p.statusEmoji && !p.statusText) return null
+        if (!isDirectProfileSurface(next, ctx) || isOwnBotProfile(next, p) || !isProfileBotLike(p)) return null
         return maskResourceProfileToHuman(p)
       },
     })
   }
   return next
+}
+
+export const maskNonServerBotsOutsideAccepted = (
+  s: AlookStateSnapshot,
+  acceptedIds: ReadonlySet<string>,
+): AlookStateSnapshot => {
+  const candidates = new Set<string>()
+  const add = (p: CommunityResourceProfile) => {
+    if (!acceptedIds.has(p.id) && isProfileBotLike(p)) candidates.add(p.id)
+  }
+  for (const p of Object.values(s.friends.profiles)) add(p)
+  for (const dm of s.dms) {
+    if ("kind" in dm) dm.memberPreviews.forEach(add)
+    else add(dm.profile)
+  }
+  for (const [chId, ch] of Object.entries(s.messagesByChannel)) {
+    if (resolveChannelServerId(s, chId) === null) Object.values(ch.profiles).forEach(add)
+  }
+  return candidates.size > 0 ? maskNonServerBotsForUsers(s, candidates) : s
 }
 
 export const syncUserOnlineAndActivity = (

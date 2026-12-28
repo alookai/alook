@@ -15,8 +15,8 @@ import type { AlookScheduleDomain } from "./domains/schedule"
 import type { AlookServerRecord, AlookServersDomain, ServerMembersListQuery } from "./domains/servers"
 import { isAbortError } from "./errors"
 import {
-  applyAttentionSnapshot, applyStreamEvent, byId, createEmptyStateSnapshot, filterKeys, maskNonServerBotsForUsers,
-  mergeMessagesPage, sortChIds, type StateRefreshHint,
+  applyAttentionSnapshot, applyStreamEvent, byId, createEmptyStateSnapshot, filterKeys,
+  maskNonServerBotsOutsideAccepted, mergeMessagesPage, sortChIds, type StateRefreshHint,
 } from "./state-reducer"
 import type { AlookClientStreamOptions, AlookStream, AlookStreamMessage, AlookStreamPhase } from "./stream"
 import { isPromiseLike } from "./stream-frame"
@@ -249,17 +249,9 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     }
     if (hint === "friends") {
       if (!includeFriends) return
-      const prevAccepted = snapshot.friends.accepted
-      const prevBlockedIds = new Set(snapshot.friends.blocked.map((b) => b.userId))
       const { friends, presence } = await fetchFriends(signal, snapshot.friends)
-      const nextAcceptedIds = new Set(friends.accepted.map((f) => f.userId))
-      const lostIds = new Set<string>()
-      for (const f of [...prevAccepted, ...snapshot.friends.accepted]) {
-        if (!nextAcceptedIds.has(f.userId)) lostIds.add(f.userId)
-      }
-      for (const b of friends.blocked) {
-        if (!prevBlockedIds.has(b.userId)) lostIds.add(b.userId)
-      }
+      const blockedIds = new Set(friends.blocked.map((b) => b.userId))
+      const acceptedIds = new Set(friends.accepted.filter((f) => !blockedIds.has(f.userId)).map((f) => f.userId))
       let nextPres = snapshot.presence
       if (presence && !presence.stale) {
         const online = new Set(snapshot.presence.onlineUserIds)
@@ -267,7 +259,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         for (const uid of presence.online) online.add(uid)
         nextPres = { ...snapshot.presence, onlineUserIds: [...online] }
       }
-      const nextSnap = maskNonServerBotsForUsers({ ...snapshot, friends, presence: nextPres }, lostIds)
+      const nextSnap = maskNonServerBotsOutsideAccepted({ ...snapshot, friends, presence: nextPres }, acceptedIds)
       return commit(g, nextSnap)
     }
     if (hint === "marks") {

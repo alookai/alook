@@ -10,12 +10,12 @@ import type {
 } from "./state"
 import type { AlookStreamMessage } from "./stream"
 import {
-  isMemberBotLike, isOwnBotMember, isOwnBotProfile, isProfileBotLike, mapDictEntries, maskMemberToHuman,
-  maskNonServerBotsForUsers, maskResourceProfileToHuman, patchResourceProfile, patchUserSurfaces,
-  resolveChannelServerId, setKey, syncUserOnlineAndActivity,
+  isDirectProfileSurface, isMemberBotLike, isOwnBotMember, isOwnBotProfile, isProfileBotLike, mapDictEntries,
+  maskMemberToHuman, maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted, maskResourceProfileToHuman,
+  patchResourceProfile, patchUserSurfaces, resolveChannelServerId, setKey, syncUserOnlineAndActivity,
 } from "./state-reducer-surfaces"
 
-export { maskNonServerBotsForUsers }
+export { maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted }
 
 type Dict<T> = Readonly<Record<string, T>>
 type Ev<K extends CommunityWsEvent["type"]> = Extract<CommunityWsEvent, { type: K }>
@@ -353,6 +353,49 @@ const applyBotRuntimeEntries = (
   return needsRefresh ? { state: nextState, refresh: "bots" } : nextState
 }
 
+const removeFriendAndMask = (
+  s: AlookStateSnapshot,
+  match: (f: { id: string; userId: string }) => boolean,
+  userId?: string,
+): HandlerResult => {
+  const targetUserId = userId
+    ?? s.friends.accepted.find(match)?.userId
+    ?? s.friends.pending.find(match)?.userId
+  const accepted = removeBy(s.friends.accepted, match)
+  const pending = removeBy(s.friends.pending, match)
+  const base = accepted || pending
+    ? {
+        ...s,
+        friends: {
+          ...s.friends,
+          accepted: accepted ?? s.friends.accepted,
+          pending: pending ?? s.friends.pending,
+        },
+      }
+    : s
+  return {
+    state: targetUserId ? maskNonServerBotsForUsers(base, [targetUserId]) : base,
+    refresh: "friends",
+  }
+}
+
+const resolveSnapshotStatus = <T extends { statusEmoji?: string | null; statusText?: string | null }>(
+  cur: T,
+  canShowBot: boolean,
+  statusEntry: { statusEmoji: string | null; statusText: string | null } | undefined,
+  clearWhenMissing: boolean,
+): { statusEmoji: T["statusEmoji"]; statusText: T["statusText"] } => {
+  if (statusEntry) {
+    return canShowBot
+      ? { statusEmoji: statusEntry.statusEmoji, statusText: statusEntry.statusText }
+      : { statusEmoji: cur.statusEmoji, statusText: cur.statusText }
+  }
+  if (clearWhenMissing && isBotActivityActive(cur.statusEmoji, cur.statusText)) {
+    return { statusEmoji: null, statusText: null }
+  }
+  return { statusEmoji: cur.statusEmoji, statusText: cur.statusText }
+}
+
 const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>> = {
   "community:inbox.changed": "inbox", "community:server_rail.changed": "servers",
   "community:channel.reorder": "servers", "community:category.create": "servers",
@@ -514,40 +557,8 @@ const HANDLERS: Handlers = {
       },
     }
   },
-  "community:friend.remove": (s, ev) => {
-    const targetUserId = s.friends.accepted.find((f) => f.id === ev.friendshipId)?.userId
-      ?? s.friends.pending.find((f) => f.id === ev.friendshipId)?.userId
-    const accepted = removeBy(s.friends.accepted, (f) => f.id === ev.friendshipId)
-    const pending = removeBy(s.friends.pending, (f) => f.id === ev.friendshipId)
-    let next = accepted || pending
-      ? {
-          ...s,
-          friends: {
-            ...s.friends,
-            accepted: accepted ?? s.friends.accepted,
-            pending: pending ?? s.friends.pending,
-          },
-        }
-      : s
-    if (targetUserId) next = maskNonServerBotsForUsers(next, [targetUserId])
-    return { state: next, refresh: "friends" }
-  },
-  "community:friend.block": (s, ev) => {
-    const accepted = removeBy(s.friends.accepted, (f) => f.userId === ev.userId)
-    const pending = removeBy(s.friends.pending, (f) => f.userId === ev.userId)
-    let next = accepted || pending
-      ? {
-          ...s,
-          friends: {
-            ...s.friends,
-            accepted: accepted ?? s.friends.accepted,
-            pending: pending ?? s.friends.pending,
-          },
-        }
-      : s
-    next = maskNonServerBotsForUsers(next, [ev.userId])
-    return { state: next, refresh: "friends" }
-  },
+  "community:friend.remove": (s, ev) => removeFriendAndMask(s, (f) => f.id === ev.friendshipId),
+  "community:friend.block": (s, ev) => removeFriendAndMask(s, (f) => f.userId === ev.userId, ev.userId),
   "community:member.update": (s, ev) => {
     if (Object.keys(ev.changes).length === 0 && ev.userId) {
       const uid = ev.userId
@@ -635,49 +646,29 @@ const HANDLERS: Handlers = {
           const nextStatus = inServerScope || hasPresenceAuthority
             ? (isOnline ? "online" : "offline")
             : m.status
-          const canShowBot = isOwnBotMember(next, m) || isMemberBotLike(m)
-          let statusEmoji = m.statusEmoji
-          let statusText = m.statusText
-          if (statusEntry) {
-            if (canShowBot) {
-              statusEmoji = statusEntry.statusEmoji
-              statusText = statusEntry.statusText
-            }
-          } else if (
-            isBotActivityActive(m.statusEmoji, m.statusText)
-            && ((!isOnline && (inServerScope || hasPresenceAuthority))
-              || (statusById !== null && (inServerScope || (!ev.serverId && !isDirectScope))))
-          ) {
-            statusEmoji = null
-            statusText = null
-          }
+          const clearWhenMissing = (!isOnline && (inServerScope || hasPresenceAuthority))
+            || (statusById !== null && (inServerScope || (!ev.serverId && !isDirectScope)))
+          const { statusEmoji, statusText } = resolveSnapshotStatus(
+            m,
+            isOwnBotMember(next, m) || isMemberBotLike(m),
+            statusEntry,
+            clearWhenMissing,
+          )
           if (m.status === nextStatus && m.statusEmoji === statusEmoji && m.statusText === statusText) return null
           return { ...m, status: nextStatus, statusEmoji, statusText }
         },
         profile: (p, ctx) => {
-          const canShowBot = isOwnBotProfile(next, p) || isProfileBotLike(p)
           const inProfileScope = ev.serverId
             ? ctx.surface === "channel" && resolveChannelServerId(next, ctx.channelId!) === ev.serverId
-            : isDirectScope
-              ? ctx.surface === "dm"
-                || ctx.surface === "friend"
-                || (ctx.surface === "channel" && resolveChannelServerId(next, ctx.channelId!) === null)
-              : true
-          let statusEmoji = p.statusEmoji
-          let statusText = p.statusText
-          if (statusEntry) {
-            if (canShowBot) {
-              statusEmoji = statusEntry.statusEmoji
-              statusText = statusEntry.statusText
-            }
-          } else if (
-            isBotActivityActive(p.statusEmoji, p.statusText)
-            && ((!isOnline && (hasPresenceAuthority || inProfileScope))
-              || (statusById !== null && inProfileScope))
-          ) {
-            statusEmoji = null
-            statusText = null
-          }
+            : isDirectScope ? isDirectProfileSurface(next, ctx) : true
+          const clearWhenMissing = (!isOnline && (hasPresenceAuthority || inProfileScope))
+            || (statusById !== null && inProfileScope)
+          const { statusEmoji, statusText } = resolveSnapshotStatus(
+            p,
+            isOwnBotProfile(next, p) || isProfileBotLike(p),
+            statusEntry,
+            clearWhenMissing,
+          )
           if (p.statusEmoji === statusEmoji && p.statusText === statusText) return null
           return { ...p, statusEmoji, statusText }
         },

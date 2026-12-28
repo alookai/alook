@@ -1810,12 +1810,13 @@ describe("community DB projections", () => {
       [
         canonicalChannelRow(channelResourceFixture({ id: "dm_stranger", serverId: null, type: "dm", name: "DM" })),
         canonicalChannelRow(channelResourceFixture({ id: "dm_friend", serverId: null, type: "dm", name: "DM" })),
+        canonicalChannelRow(channelResourceFixture({ id: "dm_blocked", serverId: null, type: "dm", name: "DM" })),
         canonicalChannelRow(channelResourceFixture({ id: "dm_own", serverId: null, type: "dm", name: "DM" })),
         {
           ...canonicalChannelRow(channelResourceFixture({
             id: "gdm_mix", serverId: null, type: "group_dm", name: "Group",
           })),
-          memberPreviewIds: ["bot_stranger", "bot_friend", "bot_own"],
+          memberPreviewIds: ["bot_stranger", "bot_friend", "bot_blocked", "bot_own"],
         },
       ],
       (r) => r.id,
@@ -1828,6 +1829,8 @@ describe("community DB projections", () => {
         canonicalChannelMembershipRow("dm_stranger", "bot_stranger", "access", { source: "explicit" }),
         canonicalChannelMembershipRow("dm_friend", "viewer", "access", { source: "explicit" }),
         canonicalChannelMembershipRow("dm_friend", "bot_friend", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_blocked", "viewer", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_blocked", "bot_blocked", "access", { source: "explicit" }),
         canonicalChannelMembershipRow("dm_own", "viewer", "access", { source: "explicit" }),
         canonicalChannelMembershipRow("dm_own", "bot_own", "access", { source: "explicit" }),
         canonicalChannelMembershipRow("gdm_mix", "viewer", "access", { source: "explicit" }),
@@ -1847,6 +1850,10 @@ describe("community DB projections", () => {
           aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_other",
         },
         {
+          id: "bot_blocked", name: "BlockedBot", discriminator: "0004", avatar: null, avatarVersion: 0,
+          aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_other",
+        },
+        {
           id: "bot_own", name: "OwnBot", discriminator: "0003", avatar: null, avatarVersion: 0,
           aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "viewer",
         },
@@ -1856,18 +1863,24 @@ describe("community DB projections", () => {
     await writeCommunityCollectionRows(
       h.registry,
       "friendships",
-      [{ id: "fr_bot_friend", userId: "bot_friend", kind: "accepted" }],
+      [
+        { id: "fr_bot_friend", userId: "bot_friend", kind: "accepted" },
+        { id: "fr_bot_blocked", userId: "bot_blocked", kind: "accepted" },
+        { id: "blocked:bot_blocked", userId: "bot_blocked", kind: "blocked" },
+      ],
       (r) => r.id,
     )
     const view = h.renderHook(() => useDmProjection())
-    await waitFor(() => expect(view.result.current?.length).toBe(4))
+    await waitFor(() => expect(view.result.current?.length).toBe(5))
     const byId = new Map((view.result.current ?? []).map((dm) => [dm.id, dm]))
     expect(byId.get("dm_stranger")?.peerKind).toBe("human")
     expect(byId.get("dm_friend")?.peerKind).toBe("bot")
+    expect(byId.get("dm_blocked")?.peerKind).toBe("human")
     expect(byId.get("dm_own")?.peerKind).toBe("bot")
     expect(byId.get("gdm_mix")?.memberPreviews?.map((p) => [p.id, p.kind])).toEqual([
       ["bot_stranger", "human"],
       ["bot_friend", "bot"],
+      ["bot_blocked", "human"],
       ["bot_own", "bot"],
     ])
   })

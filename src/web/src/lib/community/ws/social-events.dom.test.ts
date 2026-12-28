@@ -549,7 +549,15 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     })
     await mountHook({ viewerUserId: "u_me" })
 
-    // 1. Peer blocks viewer -> DM revoked; peer unblocks viewer -> DM un-revoked.
+    // 1. Peer blocks viewer -> DM revoked, retireAuxiliaryDisk fires exactly once, and non-shared bot downgraded.
+    const retireSpy = vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+    registry.collections.friendships.utils.writeUpsert({ id: "fr_u_a", userId: "u_a", kind: "accepted" })
+    registry.collections.profiles.utils.writeUpsert({
+      id: "u_a", name: "BotA", discriminator: "0001", avatar: "A", avatarVersion: 0,
+      aboutMe: "bot bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      kind: "bot", ownerUserId: "u_other",
+    })
+    getCapturedRuntime().ws.actions.setBotActivity("u_a", "⚡", "Working")
     const gdmKey = communityKeys.channelMembers("gdm_block_test")
     capturedQueryClient.setQueryData(gdmKey, {
       serverId: null,
@@ -559,6 +567,16 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       type: "community:friend.block",
       userId: "u_a",
     }))
+    const visibilityCalls = retireSpy.mock.calls.filter(([scopes]) =>
+      [...scopes].some((s) => s.kind === "user-visibility" && s.id === "u_a"),
+    )
+    expect(visibilityCalls).toHaveLength(1)
+    expect(registry.collections.friendships.has("fr_u_a")).toBe(false)
+    expect(registry.collections.profiles.get("u_a")).toMatchObject({
+      kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+    })
+    expect(getCapturedRuntime().ws.get().botActivityById.get("u_a")).toBeNull()
+    retireSpy.mockRestore()
     expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
     expect(
       (capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],

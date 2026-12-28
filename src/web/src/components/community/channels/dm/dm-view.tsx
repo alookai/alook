@@ -205,13 +205,14 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     const known = dms.find(candidate => candidate.id === dmId && candidate.userId === peerId)
     if (known) return known
     const profile = readCommunityProfile(peerProfile ? { ...peerProfile, name: peerProfile.name ?? "Direct message" } : { id: peerId, name: "Direct message" }, peerId)
-    const peerIsFriend = friends.some((f) => (f.userId ?? f.id) === peerId)
+    const peerIsBlocked = blocked.some((b) => (b.userId ?? b.id) === peerId)
+    const peerIsFriend = !peerIsBlocked && friends.some((f) => (f.userId ?? f.id) === peerId)
     const peerKind: "bot" | "human" =
       peerProfile?.kind === "bot" && (isViewerOwnedBotProfile(peerProfile, currentUser.id) || peerIsFriend)
         ? "bot"
         : "human"
     return { ...profile, id: dmId, userId: peerId, peerKind, status: profile.presence, preview: "" }
-  }, [currentUser.id, dms, dmId, friends, isGroupDm, peerId, peerProfile])
+  }, [blocked, currentUser.id, dms, dmId, friends, isGroupDm, peerId, peerProfile])
 
   const readDenied = metadata.denied || (!isGroupDm && metadata.denialCode === "blocked")
   const group = useGroupDmView({
