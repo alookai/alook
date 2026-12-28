@@ -7,6 +7,8 @@ it("bounds local reader output and cleans its exact process after failures", asy
   await expect(readLocalCommand("alook-nonexistent-data-reader", [])).rejects.toThrow("failed");
 });
 it("contains a hung local reader and returns successful output", async () => {
-  await expect(readLocalCommand(process.execPath, ["-e", "setInterval(()=>{},1000)"])).rejects.toThrow("timed out");
+  await expect(
+    readLocalCommand(process.execPath, ["-e", "setInterval(()=>{},1000)"], 256 * 1024, 1_000),
+  ).rejects.toThrow("timed out");
   await expect(readLocalCommand(process.execPath, ["-e", "process.stdout.write('[]')"])).resolves.toBe("[]");
 });

@@ -1,7 +1,11 @@
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { messageModelObservation } from "../../internal/model-observation.js";
-import { killProcessTree, spawnAgentProcess } from "../../internal/kill-tree.js";
+import {
+  killProcessTree,
+  spawnAgentProcess,
+  supervisedProcessTimeoutMs,
+} from "../../internal/kill-tree.js";
 import { scrubbedProbeEnv } from "../../internal/probe.js";
 import { readPiSdkVersion, resolvePiSdkEntryPath } from "./paths.js";
 
@@ -210,7 +214,10 @@ export class PiDriver implements BackendAdapter {
     }
     if (!includeModels) return { status: "healthy" as const, version };
     if (!this.loadSdk) {
-      const reasoning = await probePiModelsInSubprocess(resolvePiSdkEntryPath(), PI_MODEL_PROBE_TIMEOUT_MS);
+      const reasoning = await probePiModelsInSubprocess(
+        resolvePiSdkEntryPath(),
+        supervisedProcessTimeoutMs(PI_MODEL_PROBE_TIMEOUT_MS),
+      );
       return { status: "healthy" as const, version, reasoning };
     }
     let timer: ReturnType<typeof setTimeout> | undefined;

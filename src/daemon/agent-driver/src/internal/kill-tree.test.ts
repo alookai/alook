@@ -1,11 +1,28 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { buildWindowsSupervisorBaseEnv, spawnAgentProcess, killProcessTree, isAlive } from "./kill-tree.js";
+import {
+  buildWindowsSupervisorBaseEnv,
+  isAlive,
+  killProcessTree,
+  resolveWindowsJobAssemblyPath,
+  spawnAgentProcess,
+  supervisedProcessTimeoutMs,
+} from "./kill-tree.js";
+import { copyWindowsEnvironment, WINDOWS_JOB_BOOTSTRAP } from "./windows-job-supervisor.js";
 
 /**
  * These tests spawn real child processes rather than mocking
@@ -806,11 +823,199 @@ describe("spawnAgentProcess", () => {
         SystemRoot: "C:\\Windows", PATH: "C:\\Windows\\System32",
         ALOOK_MACHINE_KEY: "cmk_win", ALOOK_DATA_DIR: "C:\\alook", ALOOK_PROXY_TOKEN_FILE: "C:\\voucher",
         npm_config_package: "@alook/daemon@latest", NODE_OPTIONS: "--require=evil.js",
-        ALOOK_WINDOWS_JOB_PAYLOAD: "stale",
+        ALOOK_WINDOWS_JOB_PAYLOAD: "stale", ALOOK_WINDOWS_JOB_ASSEMBLY: "D:\\stale\\job.dll",
       });
       expect(winSupervisor).toEqual({ SystemRoot: "C:\\Windows", PATH: "C:\\Windows\\System32", CI: "1" });
     } finally {
       vi.unstubAllEnvs();
     }
   });
+
+  it("computes platform-aware supervised process timeouts with a 30s Windows floor", () => {
+    expect(supervisedProcessTimeoutMs(3_000, "win32")).toBe(30_000);
+    expect(supervisedProcessTimeoutMs(5_000, "win32")).toBe(30_000);
+    expect(supervisedProcessTimeoutMs(15_000, "win32")).toBe(30_000);
+    expect(supervisedProcessTimeoutMs(45_000, "win32")).toBe(45_000);
+    expect(supervisedProcessTimeoutMs(5_000, "darwin")).toBe(5_000);
+    expect(supervisedProcessTimeoutMs(15_000, "linux")).toBe(15_000);
+  });
+
+  it("keeps WINDOWS_JOB_BOOTSTRAP well below Win32 CreateProcessW command-line limits", () => {
+    expect(WINDOWS_JOB_BOOTSTRAP.length).toBeLessThan(20_000);
+    expect(copyWindowsEnvironment({ KEPT: "1", OMITTED: undefined })).toEqual({ KEPT: "1" });
+    expect(() => copyWindowsEnvironment({ BAD: "has\0nul" })).toThrow("null bytes");
+  });
+
+  it("resolves a user-private content-addressed Windows job assembly cache path", () => {
+    const fromLocalAppData = resolveWindowsJobAssemblyPath(
+      { LocalAppData: "D:\\LocalData" },
+      "x64",
+    );
+    expect(fromLocalAppData).toMatch(
+      /^D:\\LocalData\\alook\\cache\\win-job\\alook-agent-job-[0-9a-f]{16}-x64\.dll$/,
+    );
+
+    const fromUserProfile = resolveWindowsJobAssemblyPath(
+      { LOCALAPPDATA: "\\\\smb-host\\share", UserProfile: "D:\\Profiles\\dev" },
+      "arm64",
+    );
+    expect(fromUserProfile).toMatch(
+      /^D:\\Profiles\\dev\\AppData\\Local\\alook\\cache\\win-job\\alook-agent-job-[0-9a-f]{16}-arm64\.dll$/,
+    );
+    expect(fromLocalAppData?.slice(-28, -12)).not.toBe(fromUserProfile?.slice(-30, -14));
+
+    expect(resolveWindowsJobAssemblyPath({}, "x64")).toBeUndefined();
+    expect(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: "D:\\Local\\..\\Temp" }, "x64")).toBeUndefined();
+    expect(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: "relative\\dir" }, "x64")).toBeUndefined();
+    expect(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: "/tmp/posix" }, "x64")).toBeUndefined();
+    expect(
+      resolveWindowsJobAssemblyPath({ LOCALAPPDATA: "D:\\bad\0path", USERPROFILE: "D:\\bad\npath" }, "x64"),
+    ).toBeUndefined();
+
+    const sanitizedArch = resolveWindowsJobAssemblyPath({ LOCALAPPDATA: "D:\\Local" }, "///");
+    expect(sanitizedArch).toMatch(
+      /^D:\\Local\\alook\\cache\\win-job\\alook-agent-job-[0-9a-f]{16}-unknown\.dll$/,
+    );
+  });
+
+  it("passes the scrubbed Windows supervisor assembly cache path on win32", async () => {
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    vi.stubEnv("LOCALAPPDATA", "D:\\LocalAppData");
+    vi.stubEnv("SystemRoot", "C:\\Windows");
+    const fakeProc = Object.assign(new (await import("node:events")).EventEmitter(), {
+      pid: 42_123,
+      stdin: null,
+      stdout: null,
+      stderr: null,
+      kill: vi.fn(() => true),
+    });
+    const mockSpawn = vi.fn(() => fakeProc);
+    try {
+      vi.resetModules();
+      vi.doMock("child_process", async () => ({
+        ...(await vi.importActual<typeof import("child_process")>("child_process")),
+        spawn: mockSpawn,
+      }));
+      const winModule = await import("./kill-tree.js");
+      winModule.spawnAgentProcess("D:\\bin\\agy.exe", ["acp", "--help"], {
+        cwd: "D:\\work",
+        env: { PATH: "D:\\bin", ALOOK_WINDOWS_JOB_ASSEMBLY: "D:\\attacker\\evil.dll" },
+        shell: false,
+        stdin: "ignore",
+      });
+      expect(mockSpawn).toHaveBeenCalledOnce();
+      const [command, args, opts] = mockSpawn.mock.calls[0] as unknown as [
+        string,
+        string[],
+        { env: NodeJS.ProcessEnv },
+      ];
+      expect(command).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+      expect((args[args.length - 1] ?? "").length).toBeLessThan(20_000);
+      expect(opts.env.ALOOK_WINDOWS_JOB_ASSEMBLY).toMatch(
+        /^D:\\LocalAppData\\alook\\cache\\win-job\\alook-agent-job-[0-9a-f]{16}-[A-Za-z0-9_-]+\.dll$/,
+      );
+      fakeProc.emit("close", 0, null);
+    } finally {
+      vi.doUnmock("child_process");
+      vi.resetModules();
+      vi.unstubAllEnvs();
+      platformSpy.mockRestore();
+    }
+  });
+
+  const runWinSupervisorEcho = (token: string) => new Promise<string>((resolve, reject) => {
+    const proc = ownProcess(spawnAgentProcess(
+      process.execPath,
+      ["-e", `process.stdout.write(${JSON.stringify(token)})`],
+      { cwd: tmpdir(), env: process.env, stdin: "ignore" },
+    ));
+    let out = "";
+    proc.stdout?.on("data", (d) => { out += String(d); });
+    proc.once("error", reject);
+    proc.once("close", (code) => code === 0 ? resolve(out) : reject(new Error(`exit ${code}`)));
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "caches and reuses the compiled Windows job assembly and replaces a locked corrupt cache file",
+    async () => {
+      const cacheRoot = mkdtempSync(join(tmpdir(), "agent-driver-win-cache-"));
+      tempDirs.push(cacheRoot);
+      const prevLocalAppData = process.env.LOCALAPPDATA;
+      try {
+        process.env.LOCALAPPDATA = cacheRoot;
+        const expectedPath = resolveWindowsJobAssemblyPath({ LOCALAPPDATA: cacheRoot })!;
+        expect(await runWinSupervisorEcho("cold-run")).toBe("cold-run");
+        expect(existsSync(expectedPath)).toBe(true);
+        const firstMtimeMs = statSync(expectedPath).mtimeMs;
+
+        expect(await runWinSupervisorEcho("warm-run")).toBe("warm-run");
+        expect(statSync(expectedPath).mtimeMs).toBe(firstMtimeMs);
+
+        writeFileSync(expectedPath, "corrupted-pe-bytes");
+        const locker = spawn(
+          "powershell.exe",
+          [
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            [
+              "$share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete",
+              "$s = New-Object IO.FileStream($env:LOCK_PATH, 'Open', 'Read', $share)",
+              "Write-Output 'LOCKED'",
+              "Start-Sleep -Seconds 20",
+              "$s.Dispose()",
+            ].join("\n"),
+          ],
+          { env: { ...process.env, LOCK_PATH: expectedPath }, stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
+        );
+        ownProcess(locker);
+        await new Promise<void>((resolve, reject) => {
+          locker.once("error", reject);
+          locker.stdout!.once("data", () => resolve());
+          locker.once("exit", () => reject(new Error("locker exited early")));
+        });
+        try {
+          expect(await runWinSupervisorEcho("healed-locked-run")).toBe("healed-locked-run");
+          expect(statSync(expectedPath).size).toBeGreaterThan(1_024);
+        } finally {
+          if (locker.pid && isAlive(locker.pid)) await killProcessTree(locker.pid, { graceMs: 100 });
+        }
+      } finally {
+        if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = prevLocalAppData;
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "rejects NTFS junctions and untrusted-writable ACLs on the Windows job assembly cache",
+    async () => {
+      const prevLocalAppData = process.env.LOCALAPPDATA;
+      try {
+        const junctionRoot = mkdtempSync(join(tmpdir(), "agent-driver-win-junction-"));
+        const junctionTarget = mkdtempSync(join(tmpdir(), "agent-driver-win-target-"));
+        tempDirs.push(junctionRoot, junctionTarget);
+        mkdirSync(join(junctionRoot, "alook", "cache"), { recursive: true });
+        symlinkSync(junctionTarget, join(junctionRoot, "alook", "cache", "win-job"), "junction");
+        process.env.LOCALAPPDATA = junctionRoot;
+        expect(await runWinSupervisorEcho("junction-fallback")).toBe("junction-fallback");
+        expect(existsSync(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: junctionRoot })!)).toBe(false);
+
+        const aclRoot = mkdtempSync(join(tmpdir(), "agent-driver-win-acl-"));
+        tempDirs.push(aclRoot);
+        const aclDir = join(aclRoot, "alook", "cache", "win-job");
+        mkdirSync(aclDir, { recursive: true });
+        execFileSync("icacls.exe", [aclDir, "/grant", "*S-1-5-32-545:(OI)(CI)M"], { windowsHide: true });
+        process.env.LOCALAPPDATA = aclRoot;
+        expect(await runWinSupervisorEcho("acl-fallback")).toBe("acl-fallback");
+        expect(existsSync(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: aclRoot })!)).toBe(false);
+      } finally {
+        if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = prevLocalAppData;
+      }
+    },
+    60_000,
+  );
 });

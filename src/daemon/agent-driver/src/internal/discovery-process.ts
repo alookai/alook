@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import type { SpawnedProcessHandle } from "./adapter.js";
-import { killProcessTree, spawnAgentProcess } from "./kill-tree.js";
+import { killProcessTree, spawnAgentProcess, supervisedProcessTimeoutMs } from "./kill-tree.js";
 import { resolveSpawnSpec, scrubbedProbeEnv } from "./probe.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "./utils.js";
 
@@ -216,6 +216,8 @@ interface AcpProbeProcessOptions<Result> {
   readonly onFinally?: () => void;
 }
 
+const ACP_PROBE_DEFAULT_TIMEOUT_MS = 15_000;
+
 export async function runAcpProbeProcess<Result>(options: AcpProbeProcessOptions<Result>): Promise<Result> {
   const deps = options.deps ?? {};
   const cwd = deps.cwd ?? process.cwd();
@@ -254,7 +256,8 @@ export async function runAcpProbeProcess<Result>(options: AcpProbeProcessOptions
     return await runBoundedDiscoveryProcess<Result>({
       process: processHandle,
       label: options.label,
-      timeoutMs: deps.timeoutMs ?? options.defaultTimeoutMs ?? 15_000,
+      timeoutMs:
+        deps.timeoutMs ?? supervisedProcessTimeoutMs(options.defaultTimeoutMs ?? ACP_PROBE_DEFAULT_TIMEOUT_MS),
       outputMaxBytes: deps.outputMaxBytes ?? options.defaultOutputMaxBytes ?? 1024 * 1024,
       cleanup: deps.cleanup,
       exitEvent: "exit",

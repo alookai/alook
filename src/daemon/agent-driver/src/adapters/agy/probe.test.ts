@@ -2,7 +2,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agySpawnSpec, parseAgyAcpModelCatalog, probeAgy } from "./probe.js";
+import {
+  agySpawnSpec,
+  parseAgyAcpModelCatalog,
+  probeAgy,
+} from "./probe.js";
 import { createAgentDriverSdk } from "../../index.js";
 
 const directories: string[] = [];
@@ -13,7 +17,10 @@ function writeFakeAgy(file: string, options: {
   version?: string;
   serverVersion?: string;
   help?: string;
+  helpExitCode?: number;
+  helpDelayMs?: number;
   hangHelp?: boolean;
+  hangInitialize?: boolean;
   callsFile?: string;
   envFile?: string;
   geminiDirFile?: string;
@@ -40,8 +47,15 @@ if (process.argv.includes('--version')) {
   process.exit(0);
 }
 if (process.argv.includes('--help')) {
-  process.stderr.write(${JSON.stringify(options.help ?? "ACP --process-per-session --stdio")});
-  ${options.hangHelp ? "setInterval(() => {}, 1000);" : ""}
+  const finishHelp = () => {
+    process.stderr.write(${JSON.stringify(options.help ?? "ACP --process-per-session --stdio")});
+    ${options.hangHelp
+      ? "setInterval(() => {}, 1000);"
+      : `process.exitCode = ${JSON.stringify(options.helpExitCode ?? 0)};`}
+  };
+  const delayMs = ${JSON.stringify(options.helpDelayMs ?? 0)};
+  if (delayMs > 0) setTimeout(finishHelp, delayMs);
+  else finishHelp();
 } else if (process.argv[2] === 'acp') {
   const dirIndex = process.argv.indexOf('--gemini-dir');
   if (geminiDirFile && dirIndex !== -1) fs.appendFileSync(geminiDirFile, (process.argv[dirIndex + 1] || '') + '\\n');
@@ -51,6 +65,7 @@ if (process.argv.includes('--help')) {
     const msg = JSON.parse(line);
     if (msg.method === 'initialize') {
       if (clientInfoFile) fs.writeFileSync(clientInfoFile, JSON.stringify(msg.params?.clientInfo ?? null));
+      if (${JSON.stringify(Boolean(options.hangInitialize))}) return;
       send({
         id: msg.id,
         result: {
@@ -181,15 +196,38 @@ describe("official agy entry", () => {
 
     for (const oldVersion of ["1.3.4", "1.4.12", "1.5.0"]) {
       writeFakeAgy(file, { version: oldVersion });
-      expect(await probeAgy(file)).toEqual({ status: "unhealthy", version: oldVersion, lastError: "agy_version_unsupported" });
+      expect(await probeAgy(file)).toEqual({
+        status: "unhealthy",
+        version: oldVersion,
+        lastError: "agy_version_unsupported",
+      });
     }
 
     writeFakeAgy(file, { version: "1.5.1", help: "ordinary CLI" });
     expect(await probeAgy(file)).toMatchObject({ status: "unhealthy", lastError: "agy_acp_incompatible" });
+    writeFakeAgy(file, { version: "1.5.1", help: "boom", helpExitCode: 2 });
+    expect(await probeAgy(file)).toMatchObject({
+      status: "unhealthy",
+      version: "1.5.1",
+      lastError: "agy_acp_probe_failed",
+    });
     writeFakeAgy(file, { version: "1.5.1", help: "x".repeat(65537) });
-    expect(await probeAgy(file)).toMatchObject({ status: "unhealthy", lastError: "agy_acp_probe_failed" });
+    expect(await probeAgy(file)).toMatchObject({
+      status: "unhealthy",
+      version: "1.5.1",
+      lastError: "agy_acp_output_limit",
+    });
     writeFakeAgy(file, { version: "1.5.1", help: "", hangHelp: true });
-    expect(await probeAgy(file)).toMatchObject({ status: "unhealthy", lastError: "agy_acp_probe_failed" });
+    expect(await probeAgy(file, false, { helpTimeoutMs: 250 })).toMatchObject({
+      status: "unhealthy",
+      version: "1.5.1",
+      lastError: "agy_acp_probe_timeout",
+    });
+    writeFakeAgy(file, { version: "1.5.1", helpDelayMs: 120 });
+    expect(await probeAgy(file, false, { helpTimeoutMs: 2_000 })).toEqual({
+      status: "healthy",
+      version: "1.5.1",
+    });
     expect(await probeAgy(join(directory(), "missing"))).toMatchObject({ status: "unhealthy" });
   });
 });
@@ -342,6 +380,13 @@ describe("AGY pure ACP model catalog", () => {
 
     writeFakeAgy(command, { version: "1.5.17", serverVersion: "1.5.0" });
     expect(await sdk.probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_version_unsupported" } });
+
+    writeFakeAgy(command, { version: "1.5.17", hangInitialize: true });
+    expect(await probeAgy(command, true, { modelTimeoutMs: 250 })).toMatchObject({
+      status: "unhealthy",
+      version: "1.5.17",
+      lastError: "agy_acp_probe_timeout",
+    });
   });
 
   it.skipIf(process.platform === "win32")("retries ACP model catalog probe once on transient empty catalog and cleans up both isolated temp dirs", async () => {

@@ -565,7 +565,7 @@ export function extractWindowsShimTargets(
   return [...out];
 }
 
-function readEnvValueCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
+export function readEnvValueCaseInsensitive(env: NodeJS.ProcessEnv, name: string): string | undefined {
   const upper = name.toUpperCase();
   for (const [key, value] of Object.entries(env)) {
     if (key.toUpperCase() === upper && value?.trim()) return value.trim();
