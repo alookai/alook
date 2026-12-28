@@ -28,6 +28,10 @@ import {
   type ThemeMode,
   type ThemePackId,
 } from "./registry"
+import {
+  isThemeViewTransitionActive,
+  onThemeColorCacheInvalidated,
+} from "./registry-core"
 import { useThemePack } from "./theme-context"
 import {
   PortalContainerScopeProvider,
@@ -784,6 +788,18 @@ export function useThemeScope(): ActiveThemeScope {
 
 export { usePortalContainer }
 
+const MAX_VERIFIED_SIDEBAR_SEAM_CACHE_SIZE = 32
+const verifiedSidebarSeamColors = new Map<string, { sidebarBg: string; edgeColor: string }>()
+let sidebarSeamInvalidatorRegistered = false
+
+function ensureSidebarSeamInvalidatorRegistered(): void {
+  if (sidebarSeamInvalidatorRegistered) return
+  sidebarSeamInvalidatorRegistered = true
+  onThemeColorCacheInvalidated(() => {
+    verifiedSidebarSeamColors.clear()
+  })
+}
+
 export function useSyncShellActiveSidebarSeam({
   shellRootRef,
   surfaceRef,
@@ -796,23 +812,51 @@ export function useSyncShellActiveSidebarSeam({
   revisionKey: string
 }) {
   useLayoutEffect(() => {
+    ensureSidebarSeamInvalidatorRegistered()
     const shellRoot = shellRootRef.current
     if (!shellRoot) return
     if (!active) {
-      shellRoot.style.removeProperty("--shell-active-sidebar-bg")
-      shellRoot.style.removeProperty("--shell-active-sidebar-edge")
+      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")) {
+        shellRoot.style.removeProperty("--shell-active-sidebar-bg")
+      }
+      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")) {
+        shellRoot.style.removeProperty("--shell-active-sidebar-edge")
+      }
       return
     }
     const surface = surfaceRef.current
     if (!surface) return
-    const computed = getComputedStyle(surface)
-    const sidebarBg = computed.getPropertyValue("--sidebar").trim()
-    const edgeColor = computed.getPropertyValue("--shell-edge-color").trim()
-      || computed.getPropertyValue("--border").trim()
-    if (sidebarBg) shellRoot.style.setProperty("--shell-active-sidebar-bg", sidebarBg)
-    else shellRoot.style.removeProperty("--shell-active-sidebar-bg")
-    if (edgeColor) shellRoot.style.setProperty("--shell-active-sidebar-edge", edgeColor)
-    else shellRoot.style.removeProperty("--shell-active-sidebar-edge")
+    const cached = isThemeViewTransitionActive()
+      ? verifiedSidebarSeamColors.get(revisionKey)
+      : undefined
+    let sidebarBg = cached?.sidebarBg ?? ""
+    let edgeColor = cached?.edgeColor ?? ""
+    if (!cached) {
+      const computed = getComputedStyle(surface)
+      sidebarBg = computed.getPropertyValue("--sidebar").trim()
+      edgeColor = computed.getPropertyValue("--shell-edge-color").trim()
+        || computed.getPropertyValue("--border").trim()
+      if (sidebarBg || edgeColor) {
+        if (verifiedSidebarSeamColors.size >= MAX_VERIFIED_SIDEBAR_SEAM_CACHE_SIZE) {
+          verifiedSidebarSeamColors.clear()
+        }
+        verifiedSidebarSeamColors.set(revisionKey, { sidebarBg, edgeColor })
+      }
+    }
+    if (sidebarBg) {
+      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-bg") !== sidebarBg) {
+        shellRoot.style.setProperty("--shell-active-sidebar-bg", sidebarBg)
+      }
+    } else if (shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")) {
+      shellRoot.style.removeProperty("--shell-active-sidebar-bg")
+    }
+    if (edgeColor) {
+      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-edge") !== edgeColor) {
+        shellRoot.style.setProperty("--shell-active-sidebar-edge", edgeColor)
+      }
+    } else if (shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")) {
+      shellRoot.style.removeProperty("--shell-active-sidebar-edge")
+    }
     return () => {
       shellRoot.style.removeProperty("--shell-active-sidebar-bg")
       shellRoot.style.removeProperty("--shell-active-sidebar-edge")

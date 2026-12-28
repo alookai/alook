@@ -10,6 +10,11 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SwipePortal, SwipeRoot } from "@/components/ui/swipe-container"
 import { THEME_PACK_ATTR } from "./registry"
+import { invalidateThemeColorCache } from "./registry-core"
+import {
+  holdThemeSwitchGuardForTransition,
+  releaseThemeSwitchGuardForTransition,
+} from "./theme-switch-guard"
 import {
   DEFAULT_THEME_PACK_BODY_CLASS,
   getLoadedThemePackBodyClass,
@@ -537,6 +542,73 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
       <SeamHarness shellMode="dark" contentMode="dark" sidebarBg="#0b0907" />,
     )
     expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#0b0907")
+  })
+
+  it("reuses verified sidebar seam cache during active view transitions and refreshes on cache invalidation", () => {
+    function SeamCacheHarness({
+      revisionKey,
+      sidebarBg,
+      edgeColor,
+    }: {
+      revisionKey: string
+      sidebarBg: string
+      edgeColor: string
+    }) {
+      const shellRootRef = useRef<HTMLDivElement>(null)
+      const surfaceRef = useRef<HTMLDivElement>(null)
+      useSyncShellActiveSidebarSeam({
+        shellRootRef,
+        surfaceRef,
+        active: true,
+        revisionKey,
+      })
+      return (
+        <div ref={shellRootRef} data-testid="seam-cache-root">
+          <div
+            ref={surfaceRef}
+            data-testid="seam-cache-surface"
+            style={{
+              ["--sidebar" as string]: sidebarBg,
+              ["--shell-edge-color" as string]: edgeColor,
+            }}
+          />
+        </div>
+      )
+    }
+
+    invalidateThemeColorCache()
+    const styleSpy = vi.spyOn(window, "getComputedStyle")
+    const view = render(
+      <SeamCacheHarness revisionKey="seam:light" sidebarBg="#faf6ee" edgeColor="#e2d9c8" />,
+    )
+    const root = screen.getByTestId("seam-cache-root")
+    expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#faf6ee")
+    expect(root.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("#e2d9c8")
+
+    view.rerender(
+      <SeamCacheHarness revisionKey="seam:dark" sidebarBg="#0b0907" edgeColor="#1f1b18" />,
+    )
+    expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#0b0907")
+
+    styleSpy.mockClear()
+    holdThemeSwitchGuardForTransition(99)
+    try {
+      view.rerender(
+        <SeamCacheHarness revisionKey="seam:light" sidebarBg="#faf6ee" edgeColor="#e2d9c8" />,
+      )
+      expect(styleSpy).not.toHaveBeenCalled()
+      expect(root.style.getPropertyValue("--shell-active-sidebar-bg")).toBe("#faf6ee")
+      expect(root.style.getPropertyValue("--shell-active-sidebar-edge")).toBe("#e2d9c8")
+
+      invalidateThemeColorCache()
+      view.rerender(
+        <SeamCacheHarness revisionKey="seam:dark" sidebarBg="#0b0907" edgeColor="#1f1b18" />,
+      )
+      expect(styleSpy).toHaveBeenCalled()
+    } finally {
+      releaseThemeSwitchGuardForTransition(99)
+      styleSpy.mockRestore()
+    }
   })
 
   it("reuses the parent portal host when nested ThemeScopeProviders share the same scopeId", () => {

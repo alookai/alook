@@ -4,7 +4,6 @@ import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, waitFor } from "@/test/react-dom-harness"
 import { desktopOnboardingCompletedKey } from "@/lib/community/desktop-onboarding"
-import { webDesktopDownloadPromptDismissedKey } from "@/lib/community/web-desktop-download-prompt"
 import { writeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 
@@ -26,6 +25,8 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
 vi.mock("./shell-overlays-bundle", () => ({
   ShareInTargetPickerDialog: host("share-in-dialog"),
   DesktopOnboardingPrompt: host("desktop-onboarding-prompt"),
+}))
+vi.mock("./web-desktop-download-dialog", () => ({
   WebDesktopDownloadPrompt: host("web-desktop-download-prompt"),
 }))
 
@@ -315,7 +316,7 @@ describe("ShellFrameOverlays", () => {
     }
   })
 
-  it("lazily gates WebDesktopDownloadPrompt and DesktopOnboardingPrompt on eligibility", async () => {
+  it("lazily gates DesktopOnboardingPrompt on desktop eligibility without touching web boot bundle", async () => {
     gateEnv.registry = {
       accountId: "u-gate",
       isOnlineAccount: () => true,
@@ -323,25 +324,12 @@ describe("ShellFrameOverlays", () => {
     }
     const gateController = makeController({ currentUser: { id: "u-gate", name: "Gate", avatar: "G" } })
 
-    // Web dismissed -> neither onboarding chunk mounts
-    writeNavigationMemory(webDesktopDownloadPromptDismissedKey("u-gate"), "1")
-    const dismissedView = render(createElement(ShellFrameOverlays, {
+    // Web -> never mounts lazy DesktopOnboardingPrompt chunk
+    const webView = render(createElement(ShellFrameOverlays, {
       controller: gateController,
       breakpoint: "desktop",
     }))
-    expect(dismissedView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(0)
-    expect(dismissedView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
-    dismissedView.unmount()
-
-    // Web eligible -> mounts WebDesktopDownloadPrompt lazily (and not DesktopOnboardingPrompt)
-    const webEligibleController = makeController({ currentUser: { id: "u-web-new", name: "Web", avatar: "W" } })
-    const webView = render(createElement(ShellFrameOverlays, {
-      controller: webEligibleController,
-      breakpoint: "desktop",
-    }))
-    await waitFor(() => {
-      expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
-    })
+    expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
     expect(webView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
     webView.unmount()
 
@@ -363,7 +351,6 @@ describe("ShellFrameOverlays", () => {
     await waitFor(() => {
       expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(1)
     })
-    expect(newDeskView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(0)
     newDeskView.unmount()
   })
 })

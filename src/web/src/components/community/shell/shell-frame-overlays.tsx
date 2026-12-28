@@ -11,12 +11,12 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useMobileShareInGate } from "@/hooks/community/use-mobile-share-in-gate"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
-import { useWebDesktopDownloadPromptDismissed } from "@/lib/community/web-desktop-download-prompt"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
+import { WebDesktopDownloadPrompt } from "./web-desktop-download-dialog"
 import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
 import { LazyProfileCard as ProfileCard } from "../social/profile-card-lazy"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
@@ -41,53 +41,32 @@ const ShareInTargetPickerDialog = createPreloadableLazy(
 const LazyDesktopOnboardingPrompt = createPreloadableLazy(
   () => import("./shell-overlays-bundle").then((m) => m.DesktopOnboardingPrompt),
 ).Component
-const LazyWebDesktopDownloadPrompt = createPreloadableLazy(
-  () => import("./shell-overlays-bundle").then((m) => m.WebDesktopDownloadPrompt),
-).Component
 
-function LazyOnboardingPrompts({
+function LazyDesktopOnboardingGate({
   accountId,
-  breakpoint,
   hasActiveShellOverlay,
 }: {
   accountId: string
-  breakpoint: Breakpoint
   hasActiveShellOverlay: boolean
 }) {
   const hydratedClient = useHydratedClient()
   const isPreview = useCommunityPreviewNavigation()
   const registry = useOptionalCommunityDbRegistry()
   const desktopCompleted = useDesktopOnboardingCompleted(accountId)
-  const webDismissed = useWebDesktopDownloadPromptDismissed(accountId)
   const [desktopActivatedFor, setDesktopActivatedFor] = useState<string | null>(null)
-  const [webActivatedFor, setWebActivatedFor] = useState<string | null>(null)
 
   if (!hydratedClient || isPreview || !registry) return null
 
-  const tauri = isTauri()
-  const showDesktop = tauri && isDesktop() && (!desktopCompleted || desktopActivatedFor === accountId)
-  const showWeb = !tauri && (!webDismissed || webActivatedFor === accountId)
+  const showDesktop = isTauri() && isDesktop() && (!desktopCompleted || desktopActivatedFor === accountId)
   if (showDesktop && desktopActivatedFor !== accountId) setDesktopActivatedFor(accountId)
-  if (showWeb && webActivatedFor !== accountId) setWebActivatedFor(accountId)
 
+  if (!showDesktop) return null
   return (
-    <>
-      {showWeb && (
-        <LazyWebDesktopDownloadPrompt
-          loadControl={{ active: true }}
-          accountId={accountId}
-          breakpoint={breakpoint}
-          hasActiveShellOverlay={hasActiveShellOverlay}
-        />
-      )}
-      {showDesktop && (
-        <LazyDesktopOnboardingPrompt
-          loadControl={{ active: true }}
-          accountId={accountId}
-          hasActiveShellOverlay={hasActiveShellOverlay}
-        />
-      )}
-    </>
+    <LazyDesktopOnboardingPrompt
+      loadControl={{ active: true }}
+      accountId={accountId}
+      hasActiveShellOverlay={hasActiveShellOverlay}
+    />
   )
 }
 
@@ -246,9 +225,13 @@ export function ShellFrameOverlays({
         />
       )}
       <QuickSwitcherDialog onOpenChange={setQuickSwitcherOpen} />
-      <LazyOnboardingPrompts
+      <WebDesktopDownloadPrompt
         accountId={currentUser.id}
         breakpoint={breakpoint}
+        hasActiveShellOverlay={hasActiveShellOverlay}
+      />
+      <LazyDesktopOnboardingGate
+        accountId={currentUser.id}
         hasActiveShellOverlay={hasActiveShellOverlay}
       />
     </>

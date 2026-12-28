@@ -7,6 +7,7 @@ import {
   measureCommunityVirtualizerElementWithStatus,
   observeCommunityVirtualizerRect,
   observeCommunityVirtualizerRectFromResizeObserver,
+  scrollCommunityVirtualizerElement,
 } from "./virtualizer-react-options"
 
 function makeElement(offsetHeight: number, index = 0): HTMLElement {
@@ -192,5 +193,30 @@ describe("observeCommunityVirtualizerRect", () => {
       fallbackCb,
     )?.()
     expect(fallbackCb).toHaveBeenCalledWith({ width: 280, height: 720 })
+  })
+
+  it("skips no-op initial scrollTo(0) at top and forwards real scrolls in scrollCommunityVirtualizerElement", () => {
+    const scrollTo = vi.fn()
+    const scrollEl = { scrollTo } as unknown as HTMLDivElement
+    scrollCommunityVirtualizerElement(0, {}, {
+      scrollElement: scrollEl,
+      scrollOffset: null,
+      options: { horizontal: false },
+    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>)
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    scrollCommunityVirtualizerElement(0, {}, {
+      scrollElement: scrollEl,
+      scrollOffset: 0,
+      options: { horizontal: false },
+    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>)
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    scrollCommunityVirtualizerElement(120, {}, {
+      scrollElement: scrollEl,
+      scrollOffset: 0,
+      options: { horizontal: false },
+    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>)
+    expect(scrollTo).toHaveBeenCalledOnce()
   })
 })

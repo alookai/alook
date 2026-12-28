@@ -177,32 +177,19 @@ describe("ForumView scroll anchoring", () => {
     expect(heading.getAttribute("aria-label")).toBe(name)
   })
 
-  it("stages overscan on mount, uses ResizeObserver rect observer, and skips scrollToIndex at offset 0", () => {
-    const rafQueue: FrameRequestCallback[] = []
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafQueue.push(cb)
-      return rafQueue.length
-    })
-    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+  it("uses guarded rect observer, no-op initial scrollToFn, and skips scrollToIndex at offset 0", () => {
     root.scrollTop = 0
     scrollToIndex.mockClear()
     const manyPosts = Array.from({ length: 20 }, (_, i) => post(`p${i + 1}`))
-    try {
-      const view = render(createElement(ForumView, props(manyPosts)))
-      expect((lastVirtualizerOptions?.observeElementRect as { name?: string })?.name).toBe(
-        "observeCommunityVirtualizerRectFromResizeObserver",
-      )
-      expect(lastVirtualizerOptions?.overscan).toBe(2)
-      expect(scrollToIndex).not.toHaveBeenCalled()
-
-      act(() => {
-        for (const cb of rafQueue.splice(0)) cb(16)
-      })
-      expect(lastVirtualizerOptions?.overscan).toBe(8)
-      view.unmount()
-    } finally {
-      rafSpy.mockRestore()
-      cancelSpy.mockRestore()
-    }
+    const view = render(createElement(ForumView, props(manyPosts)))
+    expect((lastVirtualizerOptions?.observeElementRect as { name?: string })?.name).toBe(
+      "observeCommunityVirtualizerRect",
+    )
+    expect((lastVirtualizerOptions?.scrollToFn as { name?: string })?.name).toBe(
+      "scrollCommunityVirtualizerElement",
+    )
+    expect(lastVirtualizerOptions?.overscan).toBe(8)
+    expect(scrollToIndex).not.toHaveBeenCalled()
+    view.unmount()
   })
 })

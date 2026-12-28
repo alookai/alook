@@ -5632,8 +5632,12 @@
       "source": "src/web/src/components/community/messages/message-rich-blocks-lazy.tsx",
       "application": "Web",
       "candidates": [
+        "LazyBotApprovalCard",
+        "LazyBotCreationRequestCard",
         "LazyBotTriggerRequestCard",
-        "LazyEmailSendApprovalCard"
+        "LazyDecisionCard",
+        "LazyEmailSendApprovalCard",
+        "LazyServerSetupRequestCard"
       ],
       "kind": "nonvisual",
       "examples": [],
@@ -6422,7 +6426,10 @@
       "source": "src/web/src/components/community/settings/appearance-settings.tsx",
       "application": "Web",
       "candidates": [
-        "AppearanceSettings"
+        "AppearancePaletteSection",
+        "AppearanceSettings",
+        "AppearanceSettingsForm",
+        "AppearanceThemeModeSection"
       ],
       "kind": "composition",
       "examples": [
@@ -6826,6 +6833,7 @@
       "candidates": [
         "CommunityPanel",
         "CommunityPanelSheet",
+        "LazyMemberList",
         "ThreadListSkeleton"
       ],
       "kind": "composition",
@@ -7391,6 +7399,7 @@
         "HighlightMatch",
         "QuickSwitcherDialogContent",
         "QuickSwitcherLeading",
+        "QuickSwitcherOptionRow",
         "QuickSwitcherPalette",
         "QuickSwitcherPaletteBody",
         "QuickSwitcherRowMeta"
@@ -7507,7 +7516,8 @@
       "source": "src/web/src/components/community/shell/rail/gentle-reminders-rail-alert.tsx",
       "application": "Web",
       "candidates": [
-        "GentleRemindersRailAlert"
+        "GentleRemindersRailAlert",
+        "LazyMachineQuotaCard"
       ],
       "kind": "environment",
       "examples": [],
@@ -7796,6 +7806,8 @@
         "AttachmentPreviewSheet",
         "ForwardedMessagesSheet",
         "ImageCropDialog",
+        "LazyDesktopOnboardingGate",
+        "LazyDesktopOnboardingPrompt",
         "ShareInTargetPickerDialog",
         "ShellFrameOverlays"
       ],
@@ -12355,6 +12367,7 @@
       "source": "src/web/src/components/ui/tabs.tsx",
       "application": "Web",
       "candidates": [
+        "MemoizedTabsIndicator",
         "Tabs",
         "TabsContent",
         "TabsCount",

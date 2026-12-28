@@ -6,8 +6,8 @@ import { ListChevronsUpDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  observeCommunityVirtualizerRectFromResizeObserver,
-  useStagedVirtualizerOverscan,
+  observeCommunityVirtualizerRect,
+  scrollCommunityVirtualizerElement,
 } from "@/hooks/community/virtualizer-react-options"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
 import { MESSAGE_ROWS_ATTR } from "@/lib/community/navigation/conversation-dom-contract"
@@ -23,7 +23,6 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 
-const INITIAL_OVERSCAN = 2
 const OVERSCAN = 8
 const FORUM_LIST_SPACING_CLASS = "p-0"
 type Props = {
@@ -143,7 +142,6 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     setPositionReady(true)
   }, [])
   const getItemKey = useCallback((index: number) => posts[index]?.id ?? index, [posts])
-  const overscan = useStagedVirtualizerOverscan(INITIAL_OVERSCAN, OVERSCAN)
   const initializePosition = useCallback((native: Virtualizer<HTMLDivElement, Element>) => {
     const current = postsRef.current
     if (initialized.current || !current.length || native.options.count !== current.length
@@ -159,7 +157,8 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     directDomUpdatesMode: "position",
     count: posts.length,
     getScrollElement: () => scrollRef.current,
-    observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
+    observeElementRect: observeCommunityVirtualizerRect,
+    scrollToFn: scrollCommunityVirtualizerElement,
     estimateSize: () => 128,
     measureElement: (element, entry, instance) => {
       const index = instance.indexFromElement(element)
@@ -180,7 +179,7 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
       return cached && cached > 0 ? cached : instance.options.estimateSize(index)
     },
     getItemKey,
-    overscan,
+    overscan: OVERSCAN,
     initialRect: { width: 0, height: 800 },
     onChange: native => { initializePosition(native); inspectPosition(native) },
   })

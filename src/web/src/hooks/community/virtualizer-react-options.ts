@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
-import { measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
+import { elementScroll, measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
 
 export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
   useFlushSync: false,
@@ -145,22 +145,19 @@ export function useDeferredVirtualizerScrollElement<T extends Element>(
 }
 
 /**
- * Starts a virtualizer at a smaller initial overscan on Frame 1 so mount work
- * stays bounded, then warms to the steady overscan on the next animation frame.
+ * On initial mount, Virtualizer._willUpdate calls _scrollToOffset(0) on a fresh
+ * scroll container already at top (scrollOffset null/0). Skip that no-op scrollTo(0)
+ * to avoid a ~16-20ms forced UpdateLayoutTree + Layout during channel/sheet open.
  */
-export function useStagedVirtualizerOverscan(
-  initialOverscan: number,
-  settledOverscan: number,
-): number {
-  const [overscan, setOverscan] = useState(() => (
-    typeof requestAnimationFrame === "function" ? initialOverscan : settledOverscan
-  ))
-  useEffect(() => {
-    if (overscan >= settledOverscan || typeof requestAnimationFrame !== "function") return
-    const rafId = requestAnimationFrame(() => setOverscan(settledOverscan))
-    return () => cancelAnimationFrame(rafId)
-  }, [overscan, settledOverscan])
-  return overscan
+export function scrollCommunityVirtualizerElement<TScrollElement extends Element, TItemElement extends Element>(
+  offset: number,
+  options: { adjustments?: number; behavior?: ScrollBehavior },
+  instance: Virtualizer<TScrollElement, TItemElement>,
+): void {
+  if (offset === 0 && !options.adjustments && (instance.scrollOffset === null || instance.scrollOffset === 0)) {
+    return
+  }
+  elementScroll(offset, options, instance)
 }
 
 /**

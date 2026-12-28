@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext } from "react"
+import { createContext, memo, useContext } from "react"
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -43,6 +43,10 @@ const tabsListVariants = cva(
   }
 )
 
+const MemoizedTabsIndicator = memo(function MemoizedTabsIndicator() {
+  return <TabsPrimitive.Indicator data-slot="tabs-indicator" className="pointer-events-none z-0 hidden" />
+})
+
 function TabsList({
   className,
   size = "default",
@@ -62,9 +66,7 @@ function TabsList({
     >
       {/* Render the sliding indicator before tab triggers so natural paint order
           always keeps the indicator beneath tab labels across compositors. */}
-      {!deferIndicator && (
-        <TabsPrimitive.Indicator data-slot="tabs-indicator" className="pointer-events-none z-0 hidden" />
-      )}
+      {!deferIndicator && <MemoizedTabsIndicator />}
       {children}
     </TabsPrimitive.List>
   )
