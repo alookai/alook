@@ -1,6 +1,7 @@
-import { createElement } from "react"
+import { createElement, useContext } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { render, waitFor } from "@/test/react-dom-harness"
+import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 
 function DrawerPanel({ label }: {
@@ -11,7 +12,8 @@ function DrawerPanel({ label }: {
   focusOnOpen?: boolean
   onInitialFocus?: () => void
 }) {
-  return createElement("div", null, label)
+  const staggered = useContext(InboxDeckStaggerContext)
+  return createElement("div", { "data-staggered": String(staggered) }, label)
 }
 
 function installNativeKeyboard(packet: unknown) {
@@ -99,6 +101,23 @@ describe("UserBarExtensionDrawer keyboard GPU layer", () => {
     expect(viewport?.hasAttribute("data-alook-kb-gpu-layer")).toBe(false)
     expect(viewport?.className).not.toContain("alook-kb-gpu-layer")
 
+    view.unmount()
+  })
+
+  it("provides InboxDeckStaggerContext only when active extension is inbox", () => {
+    const view = render(
+      <UserBarExtensionDrawer onDismiss={vi.fn()} userBarHeightCss="60px">
+        <DrawerPanel active="inbox" label="Inbox" />
+      </UserBarExtensionDrawer>,
+    )
+    expect(view.getByText("Inbox")).toHaveAttribute("data-staggered", "true")
+
+    view.rerender(
+      <UserBarExtensionDrawer onDismiss={vi.fn()} userBarHeightCss="60px">
+        <DrawerPanel active="profile" label="Profile" />
+      </UserBarExtensionDrawer>,
+    )
+    expect(view.getByText("Profile")).toHaveAttribute("data-staggered", "false")
     view.unmount()
   })
 })

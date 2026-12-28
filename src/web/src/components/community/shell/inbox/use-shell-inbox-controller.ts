@@ -24,7 +24,13 @@ import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import { useInboxWarmup } from "@/hooks/community/use-inbox-warmup"
-import { preloadInboxPopover } from "./community-inbox-popover-lazy"
+import { isInboxPopoverLoaded, preloadInboxPopover } from "./community-inbox-popover-lazy"
+import {
+  beginInboxOpenTelemetry,
+  cancelInboxOpenTelemetry,
+  useInboxOpenTelemetryLifecycle,
+  type InboxOpenSurface,
+} from "@/lib/community/inbox/inbox-open-telemetry-state"
 import { selectInboxWarmupTargets } from "./inbox-unread-deck-entries"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
@@ -78,6 +84,7 @@ type Options = {
   dismissNativeConversation?: RequestNativeConversationDismissal
   onCloseExtension?: () => void
   deferJumpNavigation?: boolean
+  openSurface?: InboxOpenSurface
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
@@ -158,6 +165,7 @@ export function useShellInboxController({
   dismissNativeConversation,
   onCloseExtension,
   deferJumpNavigation = false,
+  openSurface = "desktop",
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
@@ -811,11 +819,18 @@ export function useShellInboxController({
   const inboxOnOpenChange = inbox.onOpenChange
   const handleOpenChange = useCallback((open: boolean) => {
     if (open) {
+      if (!inboxRef.current.open) {
+        beginInboxOpenTelemetry(openSurface, !isInboxPopoverLoaded())
+      }
       cancelDeferredJump({ rollback: true })
       setActiveTab("unreads")
+    } else {
+      cancelInboxOpenTelemetry()
     }
     inboxOnOpenChange(open)
-  }, [cancelDeferredJump, inboxOnOpenChange, setActiveTab])
+  }, [cancelDeferredJump, inboxOnOpenChange, inboxRef, openSurface, setActiveTab])
+
+  useInboxOpenTelemetryLifecycle()
 
   const warmupTargets = useMemo(
     () => selectInboxWarmupTargets({ todos, dms: unreadDms, servers: unreadFeed }),

@@ -5,7 +5,13 @@ import {
 } from '../lib.mjs'
 import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
 import { communityHeaders, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
-import { analyzeThemeSwitchFloor } from './journey-floor-analyzers.mjs'
+import {
+  analyzeInboxToggleFloor,
+  analyzeThemeSwitchFloor,
+  INBOX_ERROR_SELECTOR,
+  startDomSelectorObserver,
+  stopDomSelectorObserver,
+} from './journey-floor-analyzers.mjs'
 import { waitForPainted, withAlookCdpTrace } from './shell-and-channel-probes.mjs'
 
 export const HOME_MODULE_ROUTE_PATHS = [
@@ -796,6 +802,60 @@ export async function runMobileViewportNavigation({
       const shareInDialog = page.locator('[data-testid="community-share-in-dialog"]').first()
       if (await shareInDialog.count()) {
         await shareInDialog.waitFor({ state: 'visible', timeout: 5000 })
+      }
+
+      // Trace mobile Inbox drawer open/close from the mobile list surface (4x CPU throttled).
+      await backBtn.click()
+      await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
+      await settleFramesFn(page, 2)
+      const mobileInboxBtn = page.locator('[data-testid="community-inbox-trigger"]:visible').first()
+      if (await mobileInboxBtn.count()) {
+        const mobileTabList = page.locator('[data-testid="community-inbox-tab-list"]')
+        const ensureMobileInboxClosed = async () => {
+          if (await mobileTabList.isVisible?.().catch(() => false)) {
+            await page.keyboard?.press('Escape')
+            await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+            await settleFramesFn(page, 2)
+          }
+        }
+        const { result: drawerFloor, analysis: drawerAnalysis } = await withCdpTraceFn(
+          cdp,
+          page,
+          'mobile_inbox_drawer_open',
+          async () => {
+            const canObserve = typeof page.evaluate === 'function'
+            if (canObserve) {
+              await startDomSelectorObserver(page, 'mobile-inbox-error', INBOX_ERROR_SELECTOR)
+            }
+            let loadErrorCount = 0
+            try {
+              await mobileInboxBtn.click()
+              await mobileTabList.waitFor({ state: 'visible', timeout: 8000 })
+              await settleFramesFn(page, 2)
+              await page.keyboard?.press('Escape')
+              await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+              await settleFramesFn(page, 2)
+            } finally {
+              if (canObserve) {
+                loadErrorCount = await stopDomSelectorObserver(page, 'mobile-inbox-error')
+              }
+            }
+            return analyzeInboxToggleFloor({
+              scenario: 'mobile_inbox_drawer_open',
+              loadErrorCount,
+              skeletonCount: 0,
+              attentionRequests: [],
+              messageRequests: [],
+            })
+          },
+          { beforeRetry: ensureMobileInboxClosed },
+        )
+        if (drawerFloor && typeof drawerFloor === 'object' && Array.isArray(drawerFloor.hazards)) {
+          drawerAnalysis.inboxFloor = drawerFloor
+          drawerAnalysis.hazards.push(...drawerFloor.hazards)
+        }
+        scenarioTraces.push(drawerAnalysis)
+        await ensureMobileInboxClosed()
       }
     }
   } finally {

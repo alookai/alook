@@ -17,6 +17,7 @@ type MessagesTransportPage = WireMessagesPage & {
 
 export type MessagesTransportOptions = {
   queryClient?: QueryClient
+  analyticsSurface?: string
 }
 
 export function buildMessagesQuery(
@@ -40,9 +41,10 @@ async function fetchMessagesTransport(
   tag: string | null | undefined,
   signal: AbortSignal | undefined,
   token: ReturnType<typeof captureCommunityLiveSnapshotToken>,
+  analyticsSurface?: string,
 ): Promise<WireMessagesPage> {
   const query = buildMessagesQuery(pageParam, tag)
-  const surface = pageParam.mode === "anchorSeq" ? "anchor_seq" : pageParam.mode
+  const surface = analyticsSurface ?? (pageParam.mode === "anchorSeq" ? "anchor_seq" : pageParam.mode)
   const transport = await measureAnalyticsOperation(
     "conversation.load",
     () => withConversationReadDeadline(
@@ -73,7 +75,14 @@ export const channelMessagesQueryFn =
     const originalClient = options?.queryClient ?? client
     if (!originalClient) throw new DOMException("Missing message query owner", "AbortError")
     const publicationToken = captureCommunityLiveSnapshotToken(originalClient, channelId)
-    const page = await fetchMessagesTransport(channelId, pageParam, tag, signal, publicationToken)
+    const page = await fetchMessagesTransport(
+      channelId,
+      pageParam,
+      tag,
+      signal,
+      publicationToken,
+      options?.analyticsSurface,
+    )
     await publishCommunityMessages(originalClient, {
       channelId,
       messages: page.messages,

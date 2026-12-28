@@ -195,7 +195,7 @@ describe("InboxUnreadCardDeck", () => {
     expect(onActiveIndexChange).not.toHaveBeenCalled()
   })
 
-  it("supports ArrowLeft/ArrowRight navigation outside inputs and marks slot +2 preview-only", () => {
+  it("supports ArrowLeft/ArrowRight navigation outside inputs and keeps all rear cards preview-only", () => {
     const onActiveIndexChange = vi.fn()
     const view = render(makeArticleDeck(ITEMS, 1, onActiveIndexChange, {
       renderCard: (item, meta) => (
@@ -205,10 +205,10 @@ describe("InboxUnreadCardDeck", () => {
       ),
     }))
 
-    // Slots -1 (c1), 0 (c2), +1 (c3) are full; +2 (c4) is preview-only
-    expect(view.getByTestId("card-c1")).toHaveAttribute("data-preview-only", "false")
+    // Only front active slot 0 (c2) mounts full content; rear slots -1 (c1), +1 (c3), +2 (c4) stay preview-only
+    expect(view.getByTestId("card-c1")).toHaveAttribute("data-preview-only", "true")
     expect(view.getByTestId("card-c2")).toHaveAttribute("data-preview-only", "false")
-    expect(view.getByTestId("card-c3")).toHaveAttribute("data-preview-only", "false")
+    expect(view.getByTestId("card-c3")).toHaveAttribute("data-preview-only", "true")
     expect(view.getByTestId("card-c4")).toHaveAttribute("data-preview-only", "true")
 
     fireEvent.keyDown(view.getByTestId("card-c2"), { key: "ArrowRight" })

@@ -259,7 +259,7 @@ describe("selectInboxPinnedDms", () => {
     })
   })
 
-  it("prefetches the lazy Inbox chunk on pointer enter and focus", () => {
+  it("prefetches the lazy Inbox chunk on pointer enter, pointer down, touch start, and focus", () => {
     const onPrefetch = vi.fn()
     const view = render(
       <InboxDockTrigger
@@ -270,7 +270,9 @@ describe("selectInboxPinnedDms", () => {
     )
     const trigger = view.getByTestId(tid.inboxTrigger)
     fireEvent.pointerEnter(trigger)
+    fireEvent.pointerDown(trigger)
+    fireEvent.touchStart(trigger)
     fireEvent.focus(trigger)
-    expect(onPrefetch).toHaveBeenCalledTimes(2)
+    expect(onPrefetch).toHaveBeenCalledTimes(4)
   })
 })

@@ -70,6 +70,7 @@ const deferredComposerShell = forwardRef<
             : "relative pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pb-3 pt-0")
       }
       onPointerDown={() => onActivate(true)}
+      onFocusCapture={() => onActivate(true)}
     >
       <ComposerStaticShell
         variant={isForumThreadBody ? "forumThreadBody" : "chat"}
@@ -88,7 +89,7 @@ deferredComposerShell.displayName = "DeferredComposerShell"
 export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
     const shouldDefer = Boolean(props.deferEditorMount) && !props.replyingTo
-    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer)
+    const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer, props.deferEditorDelayMs ?? 0)
     const activeHandleRef = useRef<ComposerHandle | null>(null)
     const pendingActionsRef = useRef<PendingComposerAction[]>([])
     const editorReadyRef = useRef(false)

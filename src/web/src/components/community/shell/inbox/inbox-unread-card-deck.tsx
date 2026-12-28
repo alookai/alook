@@ -175,6 +175,7 @@ export function InboxUnreadCardDeck<T>({
     if (el) {
       el.setAttribute("data-deck-phase", "idle")
       el.removeAttribute("data-deck-commit")
+      el.removeAttribute("data-deck-commit-source")
       el.removeAttribute("data-deck-dir")
       el.removeAttribute("data-deck-up-armed")
     }
@@ -308,6 +309,7 @@ export function InboxUnreadCardDeck<T>({
       if (completed) return
       el.setAttribute("data-deck-dir", direction)
       el.setAttribute("data-deck-commit", direction)
+      el.setAttribute("data-deck-commit-source", fromGesture ? "drag" : "step")
       applyVars(direction === "next" ? { frontX: -22, nextP: 1, prevP: 0 } : { frontX: 22, nextP: 0, prevP: 1 })
       const incomingSlot = el.querySelector<HTMLElement>(`[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`)
       watchTransformTransition(incomingSlot, completeCommit, SETTLE_DURATION_MS + 60)
@@ -874,7 +876,7 @@ export function InboxUnreadCardDeck<T>({
                         index,
                         slot,
                         isActive,
-                        isPreviewOnly: slot === 2 || slot === -2 || (isActive && mountStage < 1),
+                        isPreviewOnly: !isActive || mountStage < 1,
                       }) : null}
                     </div>
                     {isInteractivePeek && (

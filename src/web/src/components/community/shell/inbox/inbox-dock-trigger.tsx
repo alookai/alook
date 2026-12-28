@@ -105,6 +105,8 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       aria-expanded={open}
       aria-pressed={mobile ? open : undefined}
       onPointerEnter={onPrefetch}
+      onPointerDown={onPrefetch}
+      onTouchStart={onPrefetch}
       onFocus={onPrefetch}
       onClick={() => {
         onRequestFocus?.()

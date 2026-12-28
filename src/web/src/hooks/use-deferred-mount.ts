@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 
-export function useDeferredMount(defer: boolean) {
+export function useDeferredMount(defer: boolean, delayMs = 0) {
   const [mounted, setMounted] = useState(!defer)
   const [focusRequested, setFocusRequested] = useState(false)
 
@@ -20,7 +20,7 @@ export function useDeferredMount(defer: boolean) {
         postFrameTimer = setTimeout(() => {
           postFrameTimer = null
           setMounted(true)
-        }, 0)
+        }, delayMs)
       })
     })
     return () => {
@@ -28,7 +28,7 @@ export function useDeferredMount(defer: boolean) {
       if (secondFrameId !== null) window.cancelAnimationFrame(secondFrameId)
       if (postFrameTimer !== null) clearTimeout(postFrameTimer)
     }
-  }, [defer, mounted])
+  }, [defer, delayMs, mounted])
 
   const activateNow = useCallback((requestFocus = false) => {
     if (requestFocus) setFocusRequested(true)

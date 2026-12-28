@@ -39,7 +39,12 @@ export function useInboxChannelMessages(
   const { readState, hasSnapshot } = useChannelReadStateProjection(channelId)
   const afterSeq = readState?.lastReadSeq ?? 0
   const enabled = fetchEnabled && onlineAccount && hasSnapshot && accessAllowed && !restoring && afterSeq < throughSeq
-  const options = useMemo(() => messageWindowOptions(client, channelId, { mode: "newest" }), [client, channelId])
+  const options = useMemo(
+    () => messageWindowOptions(client, channelId, { mode: "newest" }, undefined, {
+      analyticsSurface: "inbox_newest",
+    }),
+    [client, channelId],
+  )
   const query = useInfiniteQuery({
     ...options,
     enabled,

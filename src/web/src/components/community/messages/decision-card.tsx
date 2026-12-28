@@ -20,6 +20,12 @@ import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { analyticsNowMs, classifyOperationError, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import {
+  clearDecisionCardDraft,
+  readDecisionCardDraft,
+  useDecisionCardDraftState,
+  type DecisionCardQuestionDraft,
+} from "@/lib/community/inbox/inbox-todo-drafts"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -29,22 +35,26 @@ import { MentionPill } from "./markdown/inline-marks"
 
 const OTHER_RADIO_VALUE = "__decision_card_other__"
 
-type QuestionDraft = {
-  selectedOptionIds: string[]
-  otherSelected: boolean
-  otherText: string
-}
+type QuestionDraft = DecisionCardQuestionDraft
 
 type DraftMap = Record<string, QuestionDraft>
 
-function createInitialDraft(card: DecisionCardEmbed): DraftMap {
+function createInitialDraft(card: DecisionCardEmbed, draftKey?: string): DraftMap {
+  const saved = draftKey ? readDecisionCardDraft(draftKey)?.answers : undefined
   const draft: DraftMap = {}
   for (const question of card.questions) {
-    draft[question.id] = {
-      selectedOptionIds: [],
-      otherSelected: false,
-      otherText: "",
-    }
+    const existing = saved?.[question.id]
+    draft[question.id] = existing
+      ? {
+          selectedOptionIds: [...existing.selectedOptionIds],
+          otherSelected: existing.otherSelected,
+          otherText: existing.otherText,
+        }
+      : {
+          selectedOptionIds: [],
+          otherSelected: false,
+          otherText: "",
+        }
   }
   return draft
 }
@@ -124,6 +134,7 @@ export type DecisionCardSubmitHandler = (
 export function DecisionCard({
   card,
   messageId,
+  draftKey,
   authorId,
   viewerUserId,
   onSubmit,
@@ -137,6 +148,7 @@ export function DecisionCard({
 }: {
   card: DecisionCardEmbed
   messageId: string
+  draftKey?: string
   authorId?: string
   viewerUserId?: string
   onSubmit?: DecisionCardSubmitHandler
@@ -148,8 +160,19 @@ export function DecisionCard({
   footer?: ReactNode
   className?: string
 }) {
-  const [draft, setDraft] = useState<DraftMap>(() => createInitialDraft(card))
-  const [activeQuestionId, setActiveQuestionId] = useState<string>(() => card.questions[0]?.id ?? "")
+  const { draft, activeQuestionId, setDraft, setActiveQuestionId } = useDecisionCardDraftState(
+    draftKey,
+    () => {
+      const savedActive = draftKey ? readDecisionCardDraft(draftKey)?.activeQuestionId : undefined
+      return {
+        answers: createInitialDraft(card, draftKey),
+        activeQuestionId:
+          savedActive && card.questions.some((q) => q.id === savedActive)
+            ? savedActive
+            : (card.questions[0]?.id ?? ""),
+      }
+    },
+  )
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [submittedNotice, setSubmittedNotice] = useState(false)
@@ -358,6 +381,7 @@ export function DecisionCard({
         trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "channel", target: "decision_card" })
       }
       setPendingNonce(null)
+      if (draftKey) clearDecisionCardDraft(draftKey)
       if (!receipt.queued) {
         setSubmittedNotice(true)
       }

@@ -356,16 +356,18 @@ describe("Inbox channel cards", () => {
     const view = renderPopover(overrides)
     expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 3")
     expect(view.getByText("unread f1")).toBeDefined()
-    expect(view.getByText("unread p1")).toBeDefined()
-    // Slot +2 (t1) is preview-only until navigated closer
+    // Rear slots +1 (p1) and +2 (t1) stay preview-only until promoted to active slot 0
+    expect(view.queryByText("unread p1")).toBeNull()
     expect(view.queryByText("unread t1")).toBeNull()
 
     fireEvent.click(view.getByTestId(tid.inboxDeckNext))
     expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 3")
-    expect(view.getByText("unread t1")).toBeDefined()
+    expect(view.getByText("unread p1")).toBeDefined()
+    expect(view.queryByText("unread t1")).toBeNull()
 
     fireEvent.click(view.getByTestId(tid.inboxDeckNext))
     expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 3 of 3")
+    expect(view.getByText("unread t1")).toBeDefined()
     expect(view.getByLabelText("2 unread messages")).toHaveTextContent("2")
 
     const updated = structuredClone(unreads)
@@ -673,20 +675,30 @@ it("uses the same location and renderer for separate saved messages in one chann
   const view = renderQueryUnreads({ unreads: unreadFixture(), marked, onUnmark, onOpenMarked })
   expect(view.getByTestId(tid.inboxUnreadCard("f1"))).toHaveTextContent("Server › Release notes")
   expect(view.getByTestId(tid.inboxUnreadCard("p1"))).toHaveTextContent("Server › Forum")
-  for (const row of marked) {
+  for (const [index, row] of marked.entries()) {
     const card = view.getByTestId(tid.inboxMarkedCard(row.id))
     const header = card.querySelector("header")!
     const trash = view.getByTestId(tid.inboxUnmark(row.m.id))
     expect(header).toHaveTextContent("Server › Release notes")
     expect(header.lastElementChild).toBe(trash)
     expect(header.querySelector("[aria-expanded]")).toBeNull()
-    expect(card.querySelector("[data-message-renderer]")).toHaveTextContent(row.m.content!)
+    if (index === 0) {
+      expect(card.querySelector("[data-message-renderer]")).toHaveTextContent(row.m.content!)
+    } else {
+      expect(card.querySelector("[data-message-renderer]")).toBeNull()
+    }
   }
   fireEvent.click(view.getByTestId(tid.inboxUnmark(marked[1]!.m.id)))
   expect(onUnmark).toHaveBeenCalledExactlyOnceWith(marked[1]!.m.id)
   expect(onOpenMarked).not.toHaveBeenCalled()
   fireEvent.click(view.getByText("First saved message"))
   expect(onOpenMarked).toHaveBeenCalledExactlyOnceWith(marked[0])
+
+  // Promoting the second saved card mounts its message renderer on demand
+  const markedDeck = view.getByTestId(tid.inboxTabScroll("marked"))
+  fireEvent.click(markedDeck.querySelector(`[data-testid="${tid.inboxDeckNext}"]`)!)
+  expect(view.getByTestId(tid.inboxMarkedCard(marked[1]!.id)).querySelector("[data-message-renderer]"))
+    .toHaveTextContent(marked[1]!.m.content!)
 })
 
 describe("InboxPopover friend requests", () => {
@@ -2240,6 +2252,14 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(onlyRail).not.toBeNull()
     expect(onlyRail?.className).toContain("ml-[7.5px]")
 
+    fireEvent.click(onlyTrigger)
+    expect(onlyRow?.getAttribute("data-memory-update-expanded")).toBeNull()
+
+    // Rear mixed card stays preview-only until promoted to active slot 0
+    const rearMixedCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-mixed"))
+    expect(rearMixedCard.querySelector('[data-private-system-event="memory"]')).toBeNull()
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+
     const mixedCard = view.getByTestId(tid.inboxUnreadCard("dm-mem-mixed"))
     const mixedRow = mixedCard.querySelector('[data-private-system-event="memory"]')
     const mixedTrigger = mixedCard.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement
@@ -2248,9 +2268,6 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(mixedTrigger.textContent).toBe("Evan updated memory")
     expect(mixedTrigger.querySelector('[data-slot="memory-update-avatar"]')?.getAttribute("aria-hidden")).toBe("true")
     expect(mixedCard.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
-
-    fireEvent.click(onlyTrigger)
-    expect(onlyRow?.getAttribute("data-memory-update-expanded")).toBeNull()
   })
 
   it("renders dm_thread unread, todo, and marked cards with Bot identity + topic instead of group chat fallback", () => {

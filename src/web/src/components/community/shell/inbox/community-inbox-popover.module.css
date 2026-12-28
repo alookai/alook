@@ -77,8 +77,9 @@
   z-index: -1;
   pointer-events: none;
   transform: translateZ(0);
+  will-change: opacity;
   background: color-mix(in oklch, var(--background) 32%, rgb(24 20 15 / 0.1));
-  backdrop-filter: blur(18px) saturate(92%);
+  backdrop-filter: blur(12px) saturate(92%);
   mask-image: radial-gradient(
     50% 48% at 50% 50%,
     black 48%,
@@ -89,12 +90,13 @@
 }
 
 :global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo {
-  animation: alook-fade-in 180ms ease-out both;
+  animation: alook-fade-in 140ms ease-out 140ms backwards;
 }
 
 @media (min-width: 640px) {
   .cardHalo {
     inset: -38px -42px -28px -46px;
+    backdrop-filter: blur(18px) saturate(92%);
     mask-image: radial-gradient(
       49% 48% at 49% 50%,
       black 46%,
@@ -185,9 +187,6 @@
   --fan-y3: -120px;
   --fan-r3: 6.8deg;
   --fan-s3: 0.855;
-  --fan-b1: 0.965;
-  --fan-b2: 0.92;
-  --fan-b3: 1;
   position: relative;
   height: min(
     max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 6.5rem - var(--deck-fan-pad-top))),
@@ -343,12 +342,6 @@
   transition: none;
 }
 
-:global(.dark) .deckViewport {
-  --fan-b1: 0.86;
-  --fan-b2: 0.74;
-  --fan-b3: 1;
-}
-
 .deckViewport[data-deck-phase="dragging"] .deckCardScroll,
 .deckViewport[data-deck-phase="dragging-up"] .deckCardScroll {
   touch-action: none;
@@ -365,14 +358,11 @@
 :global([data-inbox-keyboard-transitioning="true"]) :where(.deckViewport[data-deck-phase="idle"]:not([data-deck-entering="true"])) .deckSlot:where(:not([data-deck-slot="0"])) {
   transition:
     transform var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
-    opacity var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
-    filter var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
+    opacity var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .deckViewport[data-deck-phase="settling"] .deckSlot {
-  transition:
-    transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 290ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .deckSlot[data-deck-slot="-3"] {
@@ -384,7 +374,6 @@
     )
     scale(calc(var(--fan-s3) + var(--deck-prev-p) * (var(--fan-s2) - var(--fan-s3))))
     rotate(calc(var(--fan-r3) * -1 + var(--deck-prev-p) * (var(--fan-r3) - var(--fan-r2))));
-  filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 .deckSlot[data-deck-slot="-2"] {
@@ -396,7 +385,6 @@
     )
     scale(calc(var(--fan-s2) + var(--deck-prev-p) * (var(--fan-s1) - var(--fan-s2))))
     rotate(calc(var(--fan-r2) * -1 + var(--deck-prev-p) * (var(--fan-r2) - var(--fan-r1))));
-  filter: brightness(calc(var(--fan-b2) + var(--deck-prev-p) * (var(--fan-b1) - var(--fan-b2))));
 }
 
 .deckSlot[data-deck-slot="-1"] {
@@ -428,13 +416,6 @@
         - var(--deck-next-p) * (var(--fan-r2) - var(--fan-r1))
       )
     );
-  filter: brightness(
-    calc(
-      var(--fan-b1)
-      + var(--deck-prev-p) * (1 - var(--fan-b1))
-      - var(--deck-next-p) * (var(--fan-b1) - var(--fan-b2))
-    )
-  );
 }
 
 .deckSlot[data-deck-slot="0"] {
@@ -567,13 +548,6 @@
         + var(--deck-prev-p) * (var(--fan-r2) - var(--fan-r1))
       )
     );
-  filter: brightness(
-    calc(
-      var(--fan-b1)
-      + var(--deck-next-p) * (1 - var(--fan-b1))
-      - var(--deck-prev-p) * (var(--fan-b1) - var(--fan-b2))
-    )
-  );
 }
 
 .deckSlot[data-deck-slot="2"] {
@@ -585,7 +559,6 @@
     )
     scale(calc(var(--fan-s2) + var(--deck-next-p) * (var(--fan-s1) - var(--fan-s2))))
     rotate(calc(var(--fan-r2) - var(--deck-next-p) * (var(--fan-r2) - var(--fan-r1))));
-  filter: brightness(calc(var(--fan-b2) + var(--deck-next-p) * (var(--fan-b1) - var(--fan-b2))));
 }
 
 .deckSlot[data-deck-slot="3"] {
@@ -597,50 +570,41 @@
     )
     scale(calc(var(--fan-s3) + var(--deck-next-p) * (var(--fan-s2) - var(--fan-s3))))
     rotate(calc(var(--fan-r3) - var(--deck-next-p) * (var(--fan-r3) - var(--fan-r2))));
-  filter: brightness(calc(var(--fan-b3) + var(--deck-next-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 @media (hover: hover) and (pointer: fine) {
   .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-1"],
   .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="1"] {
-    transition:
-      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      filter 160ms ease-out;
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .deckViewport[data-deck-phase="idle"][data-deck-hover="next"] .deckSlot[data-deck-slot="1"] {
     transform: translate3d(calc(var(--fan-x1) + 3px), calc(var(--fan-y1) - 7px), 0)
       scale(calc(var(--fan-s1) + 0.008))
       rotate(calc(var(--fan-r1) + 0.4deg));
-    filter: brightness(0.99);
   }
 
   .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-2"],
   .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="2"] {
-    transition:
-      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-      filter 180ms ease;
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .deckViewport[data-deck-phase="idle"][data-deck-hover="prev"] .deckSlot[data-deck-slot="-1"] {
     transform: translate3d(calc(var(--fan-x1) * -1 - 3px), calc(var(--fan-y1) - 7px), 0)
       scale(calc(var(--fan-s1) + 0.008))
       rotate(calc(var(--fan-r1) * -1 - 0.4deg));
-    filter: brightness(0.99);
   }
 
   .deckViewport[data-deck-phase="idle"][data-deck-hover="next-2"] .deckSlot[data-deck-slot="2"] {
     transform: translate3d(calc(var(--fan-x2) + 4px), calc(var(--fan-y2) - 8px), 0)
       scale(calc(var(--fan-s2) + 0.01))
       rotate(calc(var(--fan-r2) + 0.5deg));
-    filter: brightness(0.97);
   }
 
   .deckViewport[data-deck-phase="idle"][data-deck-hover="prev-2"] .deckSlot[data-deck-slot="-2"] {
     transform: translate3d(calc(var(--fan-x2) * -1 - 4px), calc(var(--fan-y2) - 8px), 0)
       scale(calc(var(--fan-s2) + 0.01))
       rotate(calc(var(--fan-r2) * -1 - 0.5deg));
-    filter: brightness(0.97);
   }
 }
 
@@ -662,7 +626,6 @@
     )
     scale(calc(var(--fan-s3) + var(--deck-prev-p) * (var(--fan-s2) - var(--fan-s3))))
     rotate(calc(var(--fan-r3) * -1 + var(--deck-prev-p) * (var(--fan-r3) - var(--fan-r2))));
-  filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 .deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="1"] {
@@ -707,7 +670,6 @@
   transform: translate3d(calc(var(--fan-x1) * -1), var(--fan-y1), 0)
     scale(var(--fan-s1))
     rotate(calc(var(--fan-r1) * -1));
-  filter: brightness(var(--fan-b1));
 }
 
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="3"] {
@@ -735,7 +697,6 @@
   transform: translate3d(var(--fan-x1), var(--fan-y1), 0)
     scale(var(--fan-s1))
     rotate(var(--fan-r1));
-  filter: brightness(var(--fan-b1));
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-2"] {
@@ -755,7 +716,6 @@
     )
     scale(calc(var(--fan-s3) + var(--deck-prev-p) * (var(--fan-s2) - var(--fan-s3))))
     rotate(calc(var(--fan-r3) * -1 + var(--deck-prev-p) * (var(--fan-r3) - var(--fan-r2))));
-  filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="2"] {
@@ -852,22 +812,162 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.11);
 }
 
-/* Tactile noisy archival surface for >3 overflow tail card */
+/*
+ * 100% opaque smooth matte surface for lazy/unmounted rear deck cards
+ * (zero dot-grid, zero transparency, zero backdrop-filter, zero SVG filters).
+ */
+.deckCardRear {
+  position: relative;
+  background-color: var(--popover);
+  background-color: color-mix(in oklab, var(--popover), white 54%);
+  box-shadow:
+    0 18px 36px -14px rgb(46 34 20 / 0.2),
+    0 6px 14px -6px rgb(46 34 20 / 0.1),
+    0 0 0 1px rgb(92 75 56 / 0.13),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.9);
+}
+
+/* Dynamic pure-GPU specular sheen: invisible at rest, glides organically across the card during swipe/drag & switch */
+.deckCardRear::after {
+  content: "";
+  position: absolute;
+  inset: -20% -55%;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-44%, 0, 0);
+  will-change: transform, opacity;
+  background-image: linear-gradient(
+    108deg,
+    transparent 24%,
+    rgb(255 253 248 / 0.48) 46%,
+    rgb(255 255 255 / 0.82) 52%,
+    rgb(255 253 248 / 0.36) 58%,
+    transparent 76%
+  );
+}
+
+.deckSlot[data-deck-slot="-2"] .deckCardRear,
+.deckSlot[data-deck-slot="2"] .deckCardRear {
+  background-color: color-mix(in oklab, var(--popover), white 36%);
+}
+
+:global(.dark) .deckCardRear,
+:global([data-theme-mode="dark"]) .deckCardRear {
+  background-color: var(--popover);
+  background-color: color-mix(in oklab, var(--popover), white 3.5%);
+  box-shadow:
+    0 22px 44px -14px rgb(0 0 0 / 0.92),
+    0 6px 16px -6px rgb(0 0 0 / 0.66),
+    0 0 0 1px rgb(255 255 255 / 0.11),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.11);
+}
+
+:global(.dark) .deckCardRear::after,
+:global([data-theme-mode="dark"]) .deckCardRear::after {
+  background-image: linear-gradient(
+    108deg,
+    transparent 24%,
+    rgb(255 250 242 / 0.08) 46%,
+    rgb(255 255 255 / 0.17) 52%,
+    rgb(255 250 242 / 0.06) 58%,
+    transparent 76%
+  );
+}
+
+:global(.dark) .deckSlot[data-deck-slot="-2"] .deckCardRear,
+:global(.dark) .deckSlot[data-deck-slot="2"] .deckCardRear,
+:global([data-theme-mode="dark"]) .deckSlot[data-deck-slot="-2"] .deckCardRear,
+:global([data-theme-mode="dark"]) .deckSlot[data-deck-slot="2"] .deckCardRear {
+  background-color: color-mix(in oklab, var(--popover), white 1.5%);
+}
+
+.deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  opacity: clamp(0, min(var(--deck-next-p) * 2.4, (1 - var(--deck-next-p)) * 2.4), 0.92);
+  transform: translate3d(calc(-42% + var(--deck-next-p) * 90%), 0, 0);
+}
+
+.deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  opacity: clamp(0, min(var(--deck-prev-p) * 2.4, (1 - var(--deck-prev-p)) * 2.4), 0.92);
+  transform: translate3d(calc(42% - var(--deck-prev-p) * 90%), 0, 0);
+}
+
+@keyframes deckCardSheenNext {
+  0% {
+    opacity: 0;
+    transform: translate3d(-46%, 0, 0);
+  }
+  38% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(48%, 0, 0);
+  }
+}
+
+@keyframes deckCardSheenPrev {
+  0% {
+    opacity: 0;
+    transform: translate3d(46%, 0, 0);
+  }
+  38% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-48%, 0, 0);
+  }
+}
+
+.deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
+  .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  animation: deckCardSheenNext 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
+  .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  animation: deckCardSheenPrev 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
+  .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  opacity: 0;
+  transform: translate3d(48%, 0, 0);
+  transition:
+    transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
+}
+
+.deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
+  .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  opacity: 0;
+  transform: translate3d(-48%, 0, 0);
+  transition:
+    transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
+}
+
+/* Seamless matte body placeholder (continuous with parent .deckCardRear surface, 0 divider seams) */
+.deckCardFrostedBody {
+  pointer-events: none;
+}
+
+.deckCardRearFooter {
+  pointer-events: none;
+}
+
+/* Smooth matte archival surface for >3 overflow tail card (zero dot-grid, zero SVG turbulence filter) */
 .deckTailCard {
   position: relative;
   overflow: hidden;
   background-color: #ebe2d2;
-  background-color: color-mix(in oklab, var(--popover), #ccbba0 44%);
-  background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.24  0 0 0 0 0.19  0 0 0 0 0.13  0 0 0 0.34 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>"),
-    radial-gradient(circle, rgb(84 66 44 / 0.14) 0.8px, transparent 1px),
-    linear-gradient(180deg, rgb(255 252 246 / 0.45) 0%, rgb(214 198 172 / 0.22) 100%);
-  background-size: 140px 140px, 10px 10px, 100% 100%;
+  background-color: color-mix(in oklab, var(--popover), #ccbba0 34%);
   box-shadow:
     0 18px 36px -14px rgb(46 34 20 / 0.2),
     0 4px 12px -4px rgb(46 34 20 / 0.1),
-    0 0 0 1px rgb(92 75 56 / 0.18),
-    inset 0 1px 0 0 rgb(255 255 255 / 0.68);
+    0 0 0 1px rgb(92 75 56 / 0.16),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.72);
 }
 
 .deckTailCard {
@@ -887,25 +987,24 @@
   color: var(--tn-blue, var(--primary));
 }
 
-:global(.dark) .deckTailCard {
+:global(.dark) .deckTailCard,
+:global([data-theme-mode="dark"]) .deckTailCard {
   background-color: #191816;
-  background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.2' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.96  0 0 0 0 0.93  0 0 0 0 0.87  0 0 0 0.22 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>"),
-    radial-gradient(circle, rgb(255 248 236 / 0.11) 0.8px, transparent 1px),
-    linear-gradient(180deg, rgb(255 255 255 / 0.06) 0%, rgb(0 0 0 / 0.28) 100%);
-  background-size: 140px 140px, 10px 10px, 100% 100%;
+  background-color: color-mix(in oklab, var(--popover), white 1%);
   box-shadow:
     0 20px 42px -12px rgb(0 0 0 / 0.92),
     0 6px 16px -6px rgb(0 0 0 / 0.68),
-    0 0 0 1px rgb(255 255 255 / 0.14),
-    inset 0 1px 0 0 rgb(255 255 255 / 0.18);
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.14);
 }
 
-:global(.dark) .deckTailCard {
+:global(.dark) .deckTailCard,
+:global([data-theme-mode="dark"]) .deckTailCard {
   color: rgb(255 250 242 / 0.72);
 }
 
-:global(.dark) .deckTailScript {
+:global(.dark) .deckTailScript,
+:global([data-theme-mode="dark"]) .deckTailScript {
   color: color-mix(in oklab, var(--tn-blue, #7da8f5) 88%, white 12%);
 }
 
@@ -918,7 +1017,7 @@
   transform: translate3d(var(--fan-x1), var(--fan-y1), 0)
     scale(var(--fan-s1))
     rotate(var(--fan-r1));
-  filter: brightness(var(--fan-b1));
+  background-color: color-mix(in oklab, var(--popover) 78%, #ebe3d5 22%);
 }
 
 .deckSkeletonFar {
@@ -926,7 +1025,17 @@
   transform: translate3d(var(--fan-x2), var(--fan-y2), 0)
     scale(var(--fan-s2))
     rotate(var(--fan-r2));
-  filter: brightness(var(--fan-b2));
+  background-color: color-mix(in oklab, var(--popover) 62%, #dfd4c1 38%);
+}
+
+:global(.dark) .deckSkeletonBack,
+:global([data-theme-mode="dark"]) .deckSkeletonBack {
+  background-color: color-mix(in oklab, var(--popover) 84%, #0e0d0c 16%);
+}
+
+:global(.dark) .deckSkeletonFar,
+:global([data-theme-mode="dark"]) .deckSkeletonFar {
+  background-color: color-mix(in oklab, var(--popover) 70%, #070606 30%);
 }
 
 @keyframes deckCardPromote {
@@ -935,12 +1044,10 @@
     transform: translate3d(var(--fan-x1), var(--fan-y1), 0)
       scale(var(--fan-s1))
       rotate(var(--fan-r1));
-    filter: brightness(var(--fan-b1));
   }
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    filter: brightness(1);
   }
 }
 
@@ -986,6 +1093,10 @@
   .deckDotsRow,
   .deckViewport[data-deck-phase="settling"] .deckSlot,
   .deckViewport[data-deck-phase="settling"][data-deck-commit="up"] .deckSlot[data-deck-slot="0"],
+  .deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
+    .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
+    .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
   .deckViewport[data-deck-phase="settling"] .swipeUpCue,
   .swipeUpCuePill,
   :global([data-inbox-keyboard-transitioning="true"]) .deckViewport[data-deck-phase="idle"] .deckSlot:not([data-deck-slot="0"]),
@@ -994,11 +1105,19 @@
     transition: none;
   }
   .deckViewport[data-deck-entering="true"] .deckSlot,
+  .deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
+    .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
+    .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
   :global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo,
   .deckCardPromote,
   .emptyPillReveal,
   .messagesReveal {
     animation: none;
+  }
+  .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+    opacity: 0;
   }
 }
 

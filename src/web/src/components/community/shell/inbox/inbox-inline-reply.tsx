@@ -2,6 +2,7 @@
 
 import { useState, type KeyboardEvent, type SubmitEvent } from "react"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
+import { useInboxInlineReplyDraftState } from "@/lib/community/inbox/inbox-todo-drafts"
 import { ComposerSendButton } from "../../messages/composer/composer-send-button"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
@@ -26,6 +27,7 @@ export function formatInlineReplyError(error: unknown): string {
 export type InboxInlineReplyOutcome = void | { accepted?: boolean; error?: string }
 
 export function InboxInlineReply({
+  draftKey,
   placeholder,
   inputLabel,
   inputTestId,
@@ -34,6 +36,7 @@ export function InboxInlineReply({
   className,
   onSend,
 }: {
+  draftKey?: string
   placeholder: string
   inputLabel: string
   inputTestId: string
@@ -42,8 +45,14 @@ export function InboxInlineReply({
   className?: string
   onSend: (content: string, nonce: string) => Promise<InboxInlineReplyOutcome>
 }) {
-  const [value, setValue] = useState("")
+  const { value, updateValue, clearForSubmit, restoreOnFailure, isMounted } =
+    useInboxInlineReplyDraftState(draftKey)
+  const [trackedDraftKey, setTrackedDraftKey] = useState(draftKey)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  if (trackedDraftKey !== draftKey) {
+    setTrackedDraftKey(draftKey)
+    setErrorMessage(null)
+  }
 
   const trimmed = value.trim()
   const hasDraft = trimmed.length > 0
@@ -54,19 +63,23 @@ export function InboxInlineReply({
     if (!canSend) return
     const payload = trimmed
     const nonce = generateReplyNonce()
-    setValue("")
+    const submitEpoch = clearForSubmit()
     setErrorMessage(null)
     void runWithAutoReloadBlocker(async () => {
       try {
         const outcome = await onSend(payload, nonce)
         if (outcome && outcome.accepted === false) {
-          setValue((current) => (current.length === 0 ? payload : current))
-          setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+          restoreOnFailure(payload, submitEpoch)
+          if (isMounted()) {
+            setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+          }
         }
       } catch (error) {
         if (isAbortError(error)) return
-        setValue((current) => (current.length === 0 ? payload : current))
-        setErrorMessage(formatInlineReplyError(error))
+        restoreOnFailure(payload, submitEpoch)
+        if (isMounted()) {
+          setErrorMessage(formatInlineReplyError(error))
+        }
       }
     })
   }
@@ -115,7 +128,7 @@ export function InboxInlineReply({
             aria-label={inputLabel}
             aria-invalid={errorMessage ? true : undefined}
             onChange={(event) => {
-              setValue(event.target.value)
+              updateValue(event.target.value)
               if (errorMessage) setErrorMessage(null)
             }}
             onKeyDown={handleKeyDown}

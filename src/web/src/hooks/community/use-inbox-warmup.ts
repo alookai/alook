@@ -47,7 +47,9 @@ function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly 
       if (!isInactiveSingleNewest) continue
     }
     void queryClient.infiniteQuery({
-      ...messageWindowOptions(queryClient, target.channelId, { mode: "newest" }),
+      ...messageWindowOptions(queryClient, target.channelId, { mode: "newest" }, undefined, {
+        analyticsSurface: "inbox_newest",
+      }),
       staleTime: first ? 0 : Infinity,
     }).catch(() => undefined)
   }
@@ -66,13 +68,17 @@ export function useInboxWarmup(
     let cancelIdle: (() => void) | undefined
     const delayTimer = window.setTimeout(() => {
       if (isDataSaverEnabled()) return
-      cancelIdle = scheduleIdleTask(preloadChunk, INBOX_IDLE_WARMUP_TIMEOUT_MS)
+      cancelIdle = scheduleIdleTask(() => {
+        preloadChunk()
+        const topTarget = targetsRef.current[0]
+        if (topTarget) prefetchInboxUnreadTargets(queryClient, [topTarget])
+      }, INBOX_IDLE_WARMUP_TIMEOUT_MS)
     }, INBOX_IDLE_WARMUP_DELAY_MS)
     return () => {
       window.clearTimeout(delayTimer)
       cancelIdle?.()
     }
-  }, [preloadChunk])
+  }, [preloadChunk, queryClient])
 
   return useCallback(() => {
     preloadChunk()
