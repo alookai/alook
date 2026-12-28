@@ -38,6 +38,13 @@ pub struct ShareTextRequest {
     pub url: Option<String>,
 }
 
+#[cfg(target_os = "android")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareIntakeListenerRequest {
+    channel: tauri::ipc::Channel,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportResult {
@@ -88,7 +95,7 @@ impl From<tauri::plugin::mobile::PluginInvokeError> for PluginError {
 #[cfg(mobile)]
 pub struct FileSave<R: Runtime>(PluginHandle<R>);
 #[cfg(desktop)]
-pub struct FileSave<R: Runtime>(std::marker::PhantomData<R>);
+pub struct FileSave<R: Runtime>(std::marker::PhantomData<fn() -> R>);
 
 pub trait FileSaveExt<R: Runtime> {
     fn file_save(&self) -> &FileSave<R>;
@@ -133,6 +140,19 @@ impl<R: Runtime> FileSave<R> {
         self.0
             .run_mobile_plugin_async("cancel", serde_json::json!({ "attemptId": attempt_id }))
             .await
+            .map_err(Into::into)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn register_share_intake_listener(
+        &self,
+        channel: tauri::ipc::Channel,
+    ) -> Result<(), PluginError> {
+        self.0
+            .run_mobile_plugin::<()>(
+                "registerShareIntakeListener",
+                ShareIntakeListenerRequest { channel },
+            )
             .map_err(Into::into)
     }
 }

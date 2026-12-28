@@ -60,7 +60,8 @@
         "window-lifecycle",
         "window-lifecycle-mobile",
         "file-save",
-        "mobile-transfer-mobile"
+        "mobile-transfer-mobile",
+        "mobile-share-in-mobile"
       ]
     }
   },

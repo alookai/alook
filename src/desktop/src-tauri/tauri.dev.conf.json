@@ -177,6 +177,27 @@
             "allow-file-save-commit-action",
             "allow-mobile-share-out-text"
           ]
+        },
+        {
+          "$schema": "../gen/schemas/desktop-schema.json",
+          "identifier": "mobile-share-in-dev",
+          "description": "Native mobile Share In intake bridge for the trusted development WebView",
+          "windows": [
+            "main"
+          ],
+          "platforms": [
+            "android",
+            "iOS"
+          ],
+          "local": true,
+          "remote": {
+            "urls": [
+              "http://localhost:3000"
+            ]
+          },
+          "permissions": [
+            "mobile-share-in"
+          ]
         }
       ]
     },
