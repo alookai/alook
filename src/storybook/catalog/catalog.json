@@ -7161,7 +7161,6 @@
       "source": "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
       "application": "Web",
       "candidates": [
-        "InboxIconAction",
         "InboxPopover",
         "InboxUnreadMessagesSlot",
         "UnreadDeckCard",
@@ -7307,6 +7306,7 @@
         "InboxDeckCardScrollPreview",
         "InboxDeckCountPill",
         "InboxDmCardIdentity",
+        "InboxIconAction",
         "InboxIdentityBadge",
         "InboxServerCardIdentity",
         "InboxUnreadIndicator",

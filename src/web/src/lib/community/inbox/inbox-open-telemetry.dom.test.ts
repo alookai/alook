@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics"
+import { act, renderHook } from "@/test/react-dom-harness"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import {
   beginInboxOpenTelemetry,
@@ -7,6 +8,9 @@ import {
   completeInboxOpenTelemetry,
   isInboxOpenTelemetryPending,
   markInboxOpenColdMessages,
+  useInboxMessagesOpenTelemetry,
+  useInboxOpenTelemetryLifecycle,
+  useInboxUnreadsOpenTelemetry,
 } from "./inbox-open-telemetry"
 
 function installBeaconCapture() {
@@ -163,12 +167,12 @@ describe("inbox-open-telemetry", () => {
     vi.spyOn(performance, "now").mockImplementation(() => now)
     vi.stubGlobal("requestAnimationFrame", undefined)
 
-    let loafCallback: PerformanceObserverCallback | null = null
+    const loafCallbacks: PerformanceObserverCallback[] = []
     const disconnectSpy = vi.fn()
     class MockPerformanceObserver {
       static supportedEntryTypes = ["long-animation-frame"]
       constructor(cb: PerformanceObserverCallback) {
-        loafCallback = cb
+        loafCallbacks.push(cb)
       }
       observe() {}
       disconnect() {
@@ -178,7 +182,7 @@ describe("inbox-open-telemetry", () => {
     vi.stubGlobal("PerformanceObserver", MockPerformanceObserver)
 
     beginInboxOpenTelemetry("desktop", false)
-    loafCallback?.({
+    loafCallbacks[0]?.({
       getEntries: () => [{ startTime: 490, duration: 137.6 } as PerformanceEntry],
       getEntriesByName: () => [],
       getEntriesByType: () => [],
@@ -195,5 +199,113 @@ describe("inbox-open-telemetry", () => {
       target: "warm",
       value: 138,
     })
+  })
+
+  it("drives open completion, cold_messages marking, error outcome, and unmount cancel via hooks", () => {
+    const { payloads } = installBeaconCapture()
+    vi.stubGlobal("requestAnimationFrame", undefined)
+
+    // 1. Lifecycle hook cancels pending timer on unmount
+    beginInboxOpenTelemetry("desktop", false)
+    const lifecycle = renderHook(() => useInboxOpenTelemetryLifecycle())
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    lifecycle.unmount()
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+
+    // 2. Messages hook marks cold_messages while loading, then completes with error on failure
+    beginInboxOpenTelemetry("desktop", false)
+    const msgHook = renderHook(
+      (props: Parameters<typeof useInboxMessagesOpenTelemetry>[0]) => useInboxMessagesOpenTelemetry(props),
+      {
+        initialProps: {
+          accessAllowed: true,
+          loading: true,
+          failed: false,
+          empty: false,
+          messageCount: 0,
+          flattenedCount: 0,
+        },
+      },
+    )
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    act(() => {
+      msgHook.rerender({
+        accessAllowed: true,
+        loading: false,
+        failed: true,
+        empty: false,
+        messageCount: 0,
+        flattenedCount: 0,
+      })
+    })
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+
+    // 3. Access-denied messages hook completes immediately with ok
+    beginInboxOpenTelemetry("mobile", false)
+    act(() => {
+      msgHook.rerender({
+        accessAllowed: false,
+        loading: false,
+        failed: false,
+        empty: false,
+        messageCount: 0,
+        flattenedCount: 0,
+      })
+    })
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    msgHook.unmount()
+
+    // 4. Unreads hook marks cold_messages while loading, then completes with error/ok
+    beginInboxOpenTelemetry("desktop", false)
+    const unreadsHook = renderHook(
+      (props: Parameters<typeof useInboxUnreadsOpenTelemetry>[0]) => useInboxUnreadsOpenTelemetry(props),
+      {
+        initialProps: {
+          hasEntries: false,
+          activeEntryKind: null as string | null,
+          liveUnreadMessages: true,
+          hasCustomRenderer: false,
+          hasFriendRequests: false,
+          loading: true,
+          error: false,
+        },
+      },
+    )
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    act(() => {
+      unreadsHook.rerender({
+        hasEntries: false,
+        activeEntryKind: null,
+        liveUnreadMessages: true,
+        hasCustomRenderer: false,
+        hasFriendRequests: false,
+        loading: false,
+        error: true,
+      })
+    })
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+
+    beginInboxOpenTelemetry("desktop", false)
+    act(() => {
+      unreadsHook.rerender({
+        hasEntries: false,
+        activeEntryKind: null,
+        liveUnreadMessages: true,
+        hasCustomRenderer: false,
+        hasFriendRequests: true,
+        loading: false,
+        error: false,
+      })
+    })
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    unreadsHook.unmount()
+
+    flushAnalyticsEvents()
+    const events = payloads.flatMap((batch) => batch.events)
+    expect(events).toHaveLength(4)
+    expect(events[0]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
+    expect(events[1]).toMatchObject({ name: "inbox.open", surface: "mobile", target: "warm", outcome: "ok" })
+    expect(events[2]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
+    expect(events[3]).toMatchObject({ name: "inbox.open", target: "warm", outcome: "ok" })
   })
 })

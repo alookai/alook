@@ -1,7 +1,7 @@
 import { createElement, useRef, type PropsWithChildren } from "react"
-import { QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render, renderHook } from "@/test/react-dom-harness"
+import { act, fireEvent, render, renderHook } from "@/test/react-dom-harness"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -224,13 +224,47 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
   })
 
   it("runs useUserBarMorph without forcing an extra synchronous React re-render on open", () => {
+    const finishListeners: Array<() => void> = []
     const animateSpy = vi.fn(() => ({
       cancel: vi.fn(),
-      addEventListener: vi.fn(),
+      addEventListener: vi.fn((event: string, cb: () => void) => {
+        if (event === "finish") finishListeners.push(cb)
+      }),
       removeEventListener: vi.fn(),
     }))
+    const resizeCallbacks: Array<() => void> = []
+    class MockResizeObserver {
+      constructor(cb: () => void) {
+        resizeCallbacks.push(cb)
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver)
+
+    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
+    let nextRafId = 1
+    const cancelRafSpy = vi.fn((id: number) => {
+      const idx = rafQueue.findIndex((item) => item.id === id)
+      if (idx !== -1) rafQueue.splice(idx, 1)
+    })
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.push({ id, cb })
+      return id
+    })
+    vi.stubGlobal("cancelAnimationFrame", cancelRafSpy)
+
     let renders = 0
-    function MorphHarness({ open }: { open: boolean }) {
+    function MorphHarness({
+      open,
+      mountPortal = open,
+      positionerOpacity = "1",
+    }: {
+      open: boolean
+      mountPortal?: boolean
+      positionerOpacity?: string
+    }) {
       renders += 1
       const cardRef = useRef<HTMLDivElement | null>(null)
       const anchorRef = useRef<HTMLDivElement | null>(null)
@@ -238,39 +272,89 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
       return (
         <div>
           <div ref={anchorRef} />
-          {open && (
-            <div
-              data-testid="morph-card"
-              ref={(node) => {
-                if (node) {
-                  Object.defineProperty(node, "animate", { value: animateSpy, configurable: true })
-                  node.getBoundingClientRect = () => ({
-                    left: 16,
-                    top: 100,
-                    right: 416,
-                    bottom: 500,
-                    width: 400,
-                    height: 400,
-                    x: 16,
-                    y: 100,
-                    toJSON: () => ({}),
-                  })
-                }
-                bindCardRef(node)
-              }}
-            />
-          )}
+          <div data-slot="popover-positioner" style={{ opacity: positionerOpacity }}>
+            {mountPortal && (
+              <div
+                data-testid="morph-card"
+                ref={(node) => {
+                  if (node) {
+                    Object.defineProperty(node, "animate", { value: animateSpy, configurable: true })
+                    node.getBoundingClientRect = () => ({
+                      left: 16,
+                      top: 100,
+                      right: 416,
+                      bottom: 500,
+                      width: 400,
+                      height: 400,
+                      x: 16,
+                      y: 100,
+                      toJSON: () => ({}),
+                    })
+                  }
+                  bindCardRef(node)
+                }}
+              />
+            )}
+          </div>
         </div>
       )
     }
 
-    const view = render(<MorphHarness open={false} />)
+    // 1. Open with deferred portal mount (node mounts after open=true) + zero extra re-renders
+    const view = render(<MorphHarness open={false} mountPortal={false} />)
     expect(renders).toBe(1)
 
-    view.rerender(<MorphHarness open={true} />)
+    view.rerender(<MorphHarness open={true} mountPortal={false} />)
     expect(renders).toBe(2)
+    expect(animateSpy).not.toHaveBeenCalled()
+
+    view.rerender(<MorphHarness open={true} mountPortal={true} />)
+    expect(renders).toBe(3)
     expect(animateSpy).toHaveBeenCalled()
+
+    // ResizeObserver updates prevRect cleanly once morph finishes
+    resizeCallbacks.at(-1)?.()
+    finishListeners.at(-1)?.()
+    resizeCallbacks.at(-1)?.()
+
+    // 2. Hidden positioner waits on rAF and cancels cleanly on early close
+    view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)
+    view.rerender(<MorphHarness open={true} mountPortal={true} positionerOpacity="0" />)
+    expect(rafQueue.length).toBeGreaterThan(0)
+    const pendingId = rafQueue[0]!.id
+    rafQueue.shift()?.cb(16)
+    expect(rafQueue.length).toBeGreaterThan(0)
+    view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)
+    expect(cancelRafSpy).toHaveBeenCalledWith(expect.any(Number))
+    expect(pendingId).toBeGreaterThan(0)
     view.unmount()
+  })
+
+  it("activates deferredComposerShell on keyboard focusCapture inside Composer", async () => {
+    const { Composer } = await import("../../messages/composer/composer")
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={client}>
+        <Composer
+          mode="chat"
+          sendContract="accepted"
+          channel="general"
+          context="channel"
+          members={[]}
+          deferEditorMount
+          deferEditorDelayMs={280}
+          onAcceptSend={() => true}
+        />
+      </QueryClientProvider>,
+    )
+    const shellInput = view.getByTestId("community-composer-input")
+    expect(shellInput.getAttribute("contenteditable")).toBeNull()
+    fireEvent.focus(shellInput)
+    await vi.waitFor(() => {
+      expect(view.container.querySelector('[contenteditable="true"]')).not.toBeNull()
+    })
+    view.unmount()
+    client.clear()
   })
 
   it("locks in pure-GPU dynamic sheen, 100% opaque rear cards, zero SVG turbulence, and reduced-motion rules in CSS", () => {
