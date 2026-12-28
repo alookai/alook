@@ -459,6 +459,7 @@ export async function acceptCommunityMachineWebSocket(
     connectedAt: Date.now(),
   } as ConnectionState)
 
+  let evictedExisting = false
   for (const existing of context.ctx.getWebSockets()) {
     if (existing === server) continue
     const prev = existing.deserializeAttachment() as ConnectionState | null | undefined
@@ -467,11 +468,15 @@ export async function acceptCommunityMachineWebSocket(
       || prev.userId !== auth.userId
       || prev.machineId !== auth.machineId
     ) continue
+    evictedExisting = true
     if (context.machineRuntimeSync?.latestReadySocket === existing) {
       context.machineRuntimeSync.latestReadySocket = null
     }
     try { existing.serializeAttachment({ ...prev, authenticated: false }) } catch { /* ok */ }
     try { existing.close(1000, "Superseded") } catch { /* ok */ }
+  }
+  if (evictedExisting) {
+    clearPendingTunnels(context)
   }
 
   const identity: CommunityMachineIdentity = {
@@ -574,7 +579,9 @@ function forwardToCommunityMachine(
   }
   for (const { ws, state } of candidates) {
     if (capability && !state[capability]) {
-      unsupported++
+      const isPreReady =
+        state.controlHeartbeat === undefined && typeof state.connectedAt === "number"
+      if (!isPreReady) unsupported++
       continue
     }
     try {

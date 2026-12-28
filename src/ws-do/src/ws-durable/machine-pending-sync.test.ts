@@ -1225,4 +1225,73 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
     }))
     expect(store.has("machine_pending_sync")).toBe(false)
   })
+
+  it("keeps pendingClearedStatusBotIds latched when handleActivityFrame status broadcast fails", async () => {
+    vi.useFakeTimers()
+    const startMs = Date.UTC(2026, 11, 28, 18, 30, 0)
+    vi.setSystemTime(startMs)
+    const { durable, store, ws, setLiveSockets } = setupReadyRace("hash-bcast-fail", true)
+    ws.serializeAttachment({
+      ...(ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    store.set("machine_pending_sync", { clearedStatusBotIds: ["bot-bcast-fail"] })
+    mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+    mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      if (new URL(req.url).pathname === "/owned-bot-runtime") {
+        return new Response(JSON.stringify({ sent: 1 }), { status: 200 })
+      }
+      return new Response("room unavailable", { status: 503 })
+    })
+
+    setLiveSockets([ws])
+    await sendWsJson(durable, ws, {
+      type: "agent_activity",
+      agentId: "bot-bcast-fail",
+      state: "idle",
+    })
+
+    // D1 batch succeeded, but Room DO broadcast failed -> bot MUST stay latched for retry.
+    expect(store.get("machine_pending_sync")).toEqual({
+      clearedStatusBotIds: ["bot-bcast-fail"],
+    })
+
+    // A second same-state agent_activity frame (no-op profile write because cached/D1 status is
+    // already Idle) MUST NOT prematurely clear pendingClearedStatusBotIds before alarm retries.
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+    await sendWsJson(durable, ws, {
+      type: "agent_activity",
+      agentId: "bot-bcast-fail",
+      state: "idle",
+    })
+    expect(store.get("machine_pending_sync")).toEqual({
+      clearedStatusBotIds: ["bot-bcast-fail"],
+    })
+
+    // Once broadcast recovers, the next alarm retries and clears machine_pending_sync.
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+    mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+      machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:30:30.000Z" },
+      priorStatus: "online",
+    }))
+    mockStubFetch.mockClear()
+    await durable.alarm()
+
+    const retryUpdates = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(retryUpdates).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-bcast-fail",
+      statusEmoji: null,
+      statusText: null,
+    }))
+    expect(store.has("machine_pending_sync")).toBe(false)
+  })
 })

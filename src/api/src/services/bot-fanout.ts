@@ -166,9 +166,9 @@ export async function fanOutBotsPresenceUpdate(
     readonly shouldBroadcast?: () => Promise<boolean>
     readonly filterBotIds?: (ids: readonly string[]) => Promise<readonly string[]>
   },
-): Promise<void> {
+): Promise<boolean> {
   const uniqueBotIds = [...new Set(botIds.filter(Boolean))]
-  if (uniqueBotIds.length === 0) return
+  if (uniqueBotIds.length === 0) return true
   try {
     const [peersByBot, serversByBot] = await Promise.all([
       withD1Retry(
@@ -180,11 +180,11 @@ export async function fanOutBotsPresenceUpdate(
         { route: "bot-fanout:presence-servers" },
       ),
     ])
-    if (options?.shouldBroadcast && !(await options.shouldBroadcast())) return
+    if (options?.shouldBroadcast && !(await options.shouldBroadcast())) return true
     const targetBotIds = options?.filterBotIds
       ? await options.filterBotIds(uniqueBotIds)
       : uniqueBotIds
-    if (targetBotIds.length === 0) return
+    if (targetBotIds.length === 0) return true
 
     const directPeersFor = (id: string) => [
       ...new Set([
@@ -204,7 +204,7 @@ export async function fanOutBotsPresenceUpdate(
           ? syncServerRoomPresence(deps.env, serverIds, [userId], online)
           : Promise.resolve(),
       ])
-      return
+      return true
     }
 
     const deliveries: ApiCommunityUserDelivery[] = []
@@ -233,12 +233,14 @@ export async function fanOutBotsPresenceUpdate(
           )
         : Promise.resolve(),
     ])
+    return true
   } catch (err) {
     log.warn("fanout_bot_presence_update_failed", {
       botCount: uniqueBotIds.length,
       online,
       err: String(err),
     })
+    return false
   }
 }
 
@@ -531,10 +533,10 @@ export async function fanOutBotActivation(
     latestOnlineBotIds = live
     return live ? ids.filter((id) => live.has(id)) : []
   }
-  await Promise.all([
+  const [presenceOk] = await Promise.all([
     onlineIds.length > 0
       ? fanOutBotsPresenceUpdate(deps, onlineIds, true, ownerId, { filterBotIds: filterStillOnline })
-      : undefined,
+      : Promise.resolve(true),
     ...(emitFollowUpdates
       ? bots.map((bot) => fanOutBotActivationFollowUpdates(deps, {
           bot: { ...bot, ownerUserId: bot.ownerUserId ?? ownerId },
@@ -542,6 +544,10 @@ export async function fanOutBotActivation(
         }))
       : []),
   ])
+  const remainingOnlineIds = onlineIds.filter((id) => latestOnlineBotIds?.has(id))
+  if (remainingOnlineIds.length > 0) {
+    latestOnlineBotIds = presenceOk ? await readOnlineBotIds(remainingOnlineIds) : null
+  }
   const runtimeEntries: OwnedBotRuntimeEntry[] = []
   for (const bot of bots) {
     if (!bot.machineId || !latestOnlineBotIds?.has(bot.id)) continue

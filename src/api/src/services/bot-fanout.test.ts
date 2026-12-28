@@ -412,10 +412,10 @@ describe("fanOutBotPresenceUpdate", () => {
     expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
     expect(mocks.syncServerRoomPresence).not.toHaveBeenCalled()
 
-    // Lookup failure logs warning without throwing
+    // Lookup failure logs warning without throwing and signals false to callers
     vi.clearAllMocks()
     mocks.listDirectPresencePeersForUsers.mockRejectedValueOnce(new Error("d1 timeout"))
-    await expect(fanOutBotsPresenceUpdate(deps, ["bot_1"], false, "u_owner")).resolves.toBeUndefined()
+    await expect(fanOutBotsPresenceUpdate(deps, ["bot_1"], false, "u_owner")).resolves.toBe(false)
   })
 })
 
@@ -532,6 +532,7 @@ describe("unified lifecycle fanout exits", () => {
     mocks.getBotPresenceStates
       .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
       .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
     mocks.listBotChannelFollowTargets.mockResolvedValueOnce([{ channelId: "ch_1", serverId: "srv_1" }])
     const onlineResult = await fanOutBotActivation(deps, {
       ownerId: "u_owner",
@@ -564,6 +565,7 @@ describe("unified lifecycle fanout exits", () => {
     vi.clearAllMocks()
     mocks.pushBotEventToMachine.mockRejectedValueOnce(new Error("push_err"))
     mocks.getBotPresenceStates
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
       .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
       .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
     await fanOutBotActivation(deps, {
@@ -612,6 +614,7 @@ describe("unified lifecycle fanout exits", () => {
     mocks.getBotPresenceStates
       .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1", "bot_2"]) })
       .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
     mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(
       new Map([
         ["bot_1", { allPeerIds: ["u_peer_1"] }],
@@ -658,6 +661,76 @@ describe("unified lifecycle fanout exits", () => {
     })
     expect(res4).toBeNull()
     expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // 5. Presence peer lookup throws (skipping filterStillOnline) -> fail-closed null, NO stale BOT_RUNTIME_UPDATE
+    vi.clearAllMocks()
+    mocks.getBotPresenceStates.mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+    mocks.listDirectPresencePeersForUsers.mockRejectedValueOnce(new Error("peer_d1_boom"))
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map())
+    const res5 = await fanOutBotActivation(deps, {
+      ownerId: "u_owner",
+      owner: { name: "Alice", discriminator: "0001" },
+      bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
+    })
+    expect(res5).toBeNull()
+    expect(mocks.getBotPresenceStates).toHaveBeenCalledTimes(1)
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // 6. Post-fanout TOCTOU: bot goes offline DURING presence RPCs -> NO stale BOT_RUNTIME_UPDATE, returns empty
+    vi.clearAllMocks()
+    mocks.getBotPresenceStates
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set() })
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([["bot_1", { allPeerIds: ["u_peer"] }]]),
+    )
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map([["bot_1", ["srv_1"]]]))
+    const res6 = await fanOutBotActivation(deps, {
+      ownerId: "u_owner",
+      owner: { name: "Alice", discriminator: "0001" },
+      bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
+    })
+    expect(res6).toEqual(new Set())
+    expect(mocks.getBotPresenceStates).toHaveBeenCalledTimes(3)
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // 7. Post-fanout multi-bot partial TOCTOU + final lookup failure
+    vi.clearAllMocks()
+    mocks.getBotPresenceStates
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1", "bot_2"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1", "bot_2"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map())
+    const res7 = await fanOutBotActivation(deps, {
+      ownerId: "u_owner",
+      owner: { name: "Alice", discriminator: "0001" },
+      bots: [
+        { id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" },
+        { id: "bot_2", name: "B", discriminator: "0002", machineId: "m_2" },
+      ],
+    })
+    expect(res7).toEqual(new Set(["bot_1"]))
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(deps, "u_owner", {
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] }],
+    })
+
+    vi.clearAllMocks()
+    mocks.getBotPresenceStates
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+      .mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
+      .mockRejectedValueOnce(new Error("final_recheck_err"))
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map())
+    const res8 = await fanOutBotActivation(deps, {
+      ownerId: "u_owner",
+      owner: { name: "Alice", discriminator: "0001" },
+      bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
+    })
+    expect(res8).toBeNull()
     expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
   })
 

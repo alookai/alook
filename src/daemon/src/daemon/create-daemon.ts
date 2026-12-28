@@ -357,6 +357,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     deliverLocalMessage: (agentId, message) => recovery.deliverLocalMessage(agentId, message),
   });
 
+  let onBotCacheRemovedRef: ((agentId: string) => void) | null = null;
   const botSync = createDaemonBotSync({
     serverUrl: opts.serverUrl,
     machineKey: opts.machineKey,
@@ -374,6 +375,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     removeManagedBotDirectory: (botId) => {
       removeManagedBotDirectory(workingDirectoryBase, botId, log);
+    },
+    onBotCacheRemoved: (botId) => {
+      onBotCacheRemovedRef?.(botId);
     },
     onBotRemovedTeardown: (botId, deleted) => (
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
@@ -782,6 +786,29 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     logger: log.child("runtime-updater"),
   });
 
+  const cleanupBotRemovedState = (agentId: string, reason?: "deleted"): void => {
+    imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
+    prepareUnreadDelivery.clearAgent(agentId);
+    memoryTurnTracker.clearAgent(agentId);
+    memoryReminder.clearAgent(agentId);
+    telemetry.clearContextUsage(agentId, { notify: false });
+    syncEffectiveActivity.clearAgent(agentId);
+    livenessReminder.clearAgent(agentId);
+  };
+  onBotCacheRemovedRef = (agentId) => {
+    try {
+      peerKeyPinStore.clear(agentId);
+    } catch (err) {
+      log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
+    }
+    cleanupBotRemovedState(agentId);
+    channelRef?.invalidateAgentWakeCoverage(agentId, false);
+    inboxAckBeacons.clearAgent(agentId);
+    recovery.bumpLocalMessageEpoch(agentId);
+    recovery.clearInterruptedTurnBestEffort(agentId);
+    followSync.getWatchdog()?.clearAgent(agentId);
+  };
+
   registerDaemonWsHandlers({
     opts,
     channel,
@@ -810,14 +837,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       memoryTurnTracker.fenceReminder(agentId);
       memoryReminder.cancelPending(agentId);
     },
-    onBotRemoved: (agentId, reason) => {
-      imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
-      prepareUnreadDelivery.clearAgent(agentId);
-      memoryTurnTracker.clearAgent(agentId);
-      memoryReminder.clearAgent(agentId);
-      telemetry.clearContextUsage(agentId, { notify: false });
-      syncEffectiveActivity.clearAgent(agentId);
-    },
+    onBotRemoved: cleanupBotRemovedState,
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
   });

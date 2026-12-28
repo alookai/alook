@@ -583,3 +583,46 @@ describe.each([
     });
   });
 });
+
+describe("thread participant queries — soft-deleted user filtering", () => {
+  it("excludes soft-deleted users from listThreadParticipants and ranked/unranked batch queries", async () => {
+    const f = createForumFixture();
+    f.user("u_del", "DelBot");
+    f.user("u_a", "Alice");
+    f.user("u_b", "Bob");
+    f.sqlite
+      .prepare('UPDATE user SET "deletedAt" = \'2026-12-28T00:00:00.000Z\' WHERE id = \'u_del\'')
+      .run();
+    f.thread({ id: "t_del" });
+    // Insert deleted user earliest so it would occupy rank 1 and shrink limit=2 if unfiltered.
+    f.sqlite
+      .prepare(
+        `INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at)
+         VALUES
+           ('m_del', 't_del', 'u_del', 'notify', 'spoke', '2026-08-01T00:00:00.000Z'),
+           ('m_a', 't_del', 'u_a', 'notify', 'spoke', '2026-08-02T00:00:00.000Z'),
+           ('m_b', 't_del', 'u_b', 'notify', 'spoke', '2026-08-03T00:00:00.000Z')`,
+      )
+      .run();
+
+    // Unfiltered (no `q`) pagination must exclude soft-deleted participants
+    const page = await threadQueries.listThreadParticipants(f.db, "t_del", { limit: 2 });
+    expect(page.map((r) => r.userId)).toEqual(["u_a", "u_b"]);
+
+    // Ranked batch query must exclude soft-deleted users before window count/rank
+    const ranked = await threadQueries.listParticipantsForChannels(f.db, ["t_del"], 2);
+    expect(
+      ranked.map((r) => ({
+        userId: r.userId,
+        participantCount: "participantCount" in r ? r.participantCount : undefined,
+      })),
+    ).toEqual([
+      { userId: "u_a", participantCount: 2 },
+      { userId: "u_b", participantCount: 2 },
+    ]);
+
+    // Unranked batch query must also exclude soft-deleted users
+    const unranked = await threadQueries.listParticipantsForChannels(f.db, ["t_del"]);
+    expect(unranked.map((r) => r.userId).sort()).toEqual(["u_a", "u_b"]);
+  });
+});

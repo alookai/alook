@@ -1,9 +1,6 @@
 import { eq, and, or, isNull, inArray, sql, getTableColumns } from "drizzle-orm";
 import {
-  communityFriendship,
-  communityUserProfile,
-  communityMessage,
-  communityChannelMember,
+  communityFriendship, communityUserProfile, communityMessage, communityChannelMember,
 } from "../../community-schema";
 import { user } from "../../schema";
 import { communityBotBinding } from "../../community-machine-schema";
@@ -13,11 +10,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { isAccepted, isBlocked as isBlockedStatus } from "../../../lib/friendship";
 import { assertValidFriendshipTransition, type StoredFriendshipStatus } from "../../../community/state-machines";
 import { WS_EVENTS } from "../../../community/ws-events";
-import type {
-  CommunityWsEvent,
-  FriendApprovalPayload,
-  FriendApprovalProfile,
-} from "../../../community/ws-events";
+import type { CommunityWsEvent, FriendApprovalPayload, FriendApprovalProfile } from "../../../community/ws-events";
 import { communityMessageProfileIds } from "../../../community/resources";
 import { getResourceProfiles } from "./user-profile"
 import { createOrGetDM } from "./dm";
@@ -26,9 +19,7 @@ import { nanoid } from "nanoid";
 import { jsonTextSet } from "../json-set";
 import { chunk, maxRowsPerInsert } from "../chunk";
 
-function newFriendshipId(): string {
-  return "fr_" + nanoid();
-}
+function newFriendshipId(): string { return "fr_" + nanoid(); }
 
 export type FriendshipBroadcast = { userId: string; event: CommunityWsEvent };
 
@@ -73,7 +64,18 @@ function friendRequestBroadcast(friendship: {
 type ProfileWithFlags = FriendApprovalProfile & {
   isBot: boolean;
   ownerUserId: string | null;
+  deletedAt: string | null;
 };
+
+function hasActivePair(
+  profiles: Map<string, ProfileWithFlags>,
+  requesterId: string,
+  addresseeId: string,
+): boolean {
+  const req = profiles.get(requesterId);
+  const addr = profiles.get(addresseeId);
+  return Boolean(req && req.deletedAt === null && addr && addr.deletedAt === null);
+}
 
 async function loadProfiles(
   db: Database,
@@ -91,23 +93,11 @@ async function loadProfiles(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
+      deletedAt: user.deletedAt,
     })
     .from(user)
     .where(inArray(user.id, profileIds));
-  return new Map(
-    rows.map((r) => [
-      r.id,
-      {
-        id: r.id,
-        name: r.name,
-        discriminator: r.discriminator,
-        image: r.image,
-        avatarVersion: r.avatarVersion,
-        isBot: !!r.isBot,
-        ownerUserId: r.ownerUserId,
-      },
-    ])
-  );
+  return new Map(rows.map((r) => [r.id, { ...r, isBot: !!r.isBot }]));
 }
 
 function toCardStatus(status: string): FriendApprovalPayload["status"] {
@@ -430,6 +420,9 @@ export async function acceptRequest(
   if (!row || row.status !== "pending") return { ok: false, reason: "not_pending" };
   if (row.needsOwnerApproval != null || row.addresseeId !== data.actorId) return { ok: false, reason: "gated" };
 
+  const profiles = await loadProfiles(db, [row.requesterId, row.addresseeId]);
+  if (!hasActivePair(profiles, row.requesterId, row.addresseeId)) return { ok: false, reason: "not_pending" };
+
   assertValidFriendshipTransition("pending", "accepted");
   const rows = await db
     .update(communityFriendship)
@@ -746,35 +739,35 @@ export async function listPending(db: Database, userId: string) {
       .select(rowProjection)
       .from(communityFriendship)
       .innerJoin(user, eq(user.id, communityFriendship.requesterId))
-      .where(
-        and(
-          eq(communityFriendship.addresseeId, userId),
-          eq(communityFriendship.status, "pending"),
-          isNull(communityFriendship.needsOwnerApproval)
-        )
-      ),
+      .where(and(
+        eq(communityFriendship.addresseeId, userId),
+        eq(communityFriendship.status, "pending"),
+        isNull(communityFriendship.needsOwnerApproval),
+        isNull(user.deletedAt),
+      )),
     db
       .select(rowProjection)
       .from(communityFriendship)
       .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-      .where(
-        and(
-          eq(communityFriendship.requesterId, userId),
-          eq(communityFriendship.status, "pending")
-        )
-      ),
+      .where(and(
+        eq(communityFriendship.requesterId, userId),
+        eq(communityFriendship.status, "pending"),
+        isNull(user.deletedAt),
+      )),
     db
       .select(rowProjection)
       .from(ownBot)
       .innerJoin(
         communityFriendship,
-        and(
-          eq(communityFriendship.requesterId, ownBot.id),
-          eq(communityFriendship.status, "pending")
-        )
+        and(eq(communityFriendship.requesterId, ownBot.id), eq(communityFriendship.status, "pending")),
       )
       .innerJoin(user, eq(user.id, communityFriendship.addresseeId))
-      .where(and(eq(ownBot.ownerUserId, userId), eq(ownBot.isBot, true), isNull(ownBot.deletedAt))),
+      .where(and(
+        eq(ownBot.ownerUserId, userId),
+        eq(ownBot.isBot, true),
+        isNull(ownBot.deletedAt),
+        isNull(user.deletedAt),
+      )),
   ]);
 
   const seen = new Set<string>();
@@ -809,6 +802,9 @@ export async function ownerDecideOnRow(
   if (row.needsOwnerApproval !== data.actorId) return { ok: false, reason: "forbidden" };
 
   const flags = await loadProfiles(db, [row.requesterId, row.addresseeId]);
+  if (!hasActivePair(flags, row.requesterId, row.addresseeId)) {
+    return { ok: false, reason: "already_resolved" };
+  }
   const requesterIsBot = !!flags.get(row.requesterId)?.isBot;
   const addresseeIsBot = !!flags.get(row.addresseeId)?.isBot;
   const addresseeOwner = flags.get(row.addresseeId)?.ownerUserId ?? null;

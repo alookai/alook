@@ -27,6 +27,7 @@ export interface DaemonBotSyncDeps {
   getChannel: () => WsControlChannel | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   removeManagedBotDirectory?: (botId: string) => void;
+  onBotCacheRemoved?: (botId: string) => void;
   onBotRemovedTeardown?: (botId: string, deleted: boolean) => Promise<void>;
   onBotsReady?: (botIds: readonly string[]) => void;
   onSchedulesStatus?: (hasActiveSchedules: boolean) => void;
@@ -43,7 +44,7 @@ export interface DaemonBotSyncController {
   revokeRemoteBot: (agentId: string) => void;
   getEnrolledKey: (agentId: string) => string | undefined;
   listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
-  replaceBotCache: (bots: DaemonBot[]) => void;
+  refreshBotCache: () => Promise<void>;
   coldStartWarmup: () => Promise<boolean>;
   enrollAgent: (agentId: string) => Promise<string>;
   ensureBotEnrolled: (agentId: string) => Promise<void>;
@@ -55,6 +56,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   const enrolledKeys = new Map<string, string>();
   const inFlightEnrollments = new Map<string, Promise<string>>();
   const enrollEpochs = new Map<string, number>();
+  const botMutationEpochs = new Map<string, number>();
 
   // ── Bot cache ──────────────────────────────────────────────────────────
   // `botsById` holds the minimum info the daemon needs to assemble system
@@ -212,9 +214,93 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     }
   }
 
-  function replaceBotCache(bots: DaemonBot[]): void {
+  function sampleKnownBotIds(): Set<string> {
+    const ids = new Set<string>(botsById.keys());
+    for (const id of enrolledKeys.keys()) ids.add(id);
+    for (const id of inFlightEnrollments.keys()) ids.add(id);
+    const manager = deps.getManager();
+    if (manager) {
+      for (const id of Object.keys(manager.snapshot().agents)) ids.add(id);
+    }
+    const localClones = deps.getLocalClones?.();
+    if (localClones) {
+      for (const id of localClones.runtime.loadedCloneAgentIds()) ids.add(id);
+    }
+    return ids;
+  }
+
+  function teardownRemovedBot(
+    botId: string,
+    opts: { deleted: boolean; fromCacheSync: boolean },
+  ): void {
+    const manager = deps.getManager();
+    const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(botId, "removed"));
+    botsById.delete(botId);
+    revokeRemoteBot(botId);
+    enrolledKeys.delete(botId);
+    inFlightEnrollments.delete(botId);
+    const removedEpoch = (enrollEpochs.get(botId) ?? 0) + 1;
+    enrollEpochs.set(botId, removedEpoch);
+    if (opts.fromCacheSync) {
+      deps.onBotCacheRemoved?.(botId);
+    }
+    const deleteManagedDir = opts.deleted && Boolean(deps.removeManagedBotDirectory);
+    const stopWork = Promise.resolve(
+      manager?.stop(
+        botId,
+        deleteManagedDir ? { awaitPendingSpawn: true, throwOnStopFailure: true } : undefined,
+      ),
+    );
+    const extraTeardown = Promise.resolve(deps.onBotRemovedTeardown?.(botId, opts.deleted));
+    if (deleteManagedDir) {
+      void Promise.all([stopWork, clonesWipe, extraTeardown]).then(
+        () => {
+          if (
+            deps.isStopping()
+            || botsById.has(botId)
+            || enrollEpochs.get(botId) !== removedEpoch
+          ) {
+            return;
+          }
+          deps.removeManagedBotDirectory!(botId);
+        },
+        (error) => {
+          log.warn("skipped removing deleted bot directory after teardown failure", {
+            botId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        },
+      );
+    } else {
+      void stopWork.catch(() => {});
+      void clonesWipe.catch(() => {});
+      void extraTeardown.catch(() => {});
+    }
+  }
+
+  function applyBotCacheSnapshot(
+    bots: DaemonBot[],
+    options?: {
+      knownBotIds?: ReadonlySet<string>;
+      mutationEpochSnapshot?: ReadonlyMap<string, number>;
+    },
+  ): void {
+    const priorBotIds = new Set<string>(options?.knownBotIds ?? sampleKnownBotIds());
+    const epochSnapshot = options?.mutationEpochSnapshot;
+    const isFreshLiveMutation = (id: string): boolean =>
+      epochSnapshot !== undefined
+      && (botMutationEpochs.get(id) ?? 0) !== (epochSnapshot.get(id) ?? 0);
+
+    const preservedLiveBots = new Map<string, Omit<DaemonBot, "id">>();
+    if (epochSnapshot) {
+      for (const [id, entry] of botsById) {
+        if (isFreshLiveMutation(id)) preservedLiveBots.set(id, entry);
+      }
+    }
+
     botsById.clear();
     for (const b of bots) {
+      if (isFreshLiveMutation(b.id) && !preservedLiveBots.has(b.id)) continue;
       botsById.set(b.id, {
         runtime: b.runtime,
         modelName: b.modelName,
@@ -228,8 +314,39 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       });
       restorePendingIdleResetEvents(b.id);
     }
+    for (const [id, entry] of preservedLiveBots) {
+      if (!botsById.has(id)) {
+        botsById.set(id, entry);
+      }
+    }
+    for (const priorId of priorBotIds) {
+      if (botsById.has(priorId) || isFreshLiveMutation(priorId)) continue;
+      log.debug("bot removed while offline; tearing down", { botId: priorId });
+      teardownRemovedBot(priorId, { deleted: false, fromCacheSync: true });
+    }
     botCacheReady = true;
     deps.onBotsReady?.([...botsById.keys()]);
+  }
+
+  async function refreshBotCache(): Promise<void> {
+    if (inFlightBotCacheRefresh) {
+      await inFlightBotCacheRefresh;
+      return;
+    }
+    const promise = (async () => {
+      const knownBotIds = sampleKnownBotIds();
+      const mutationEpochSnapshot = new Map(botMutationEpochs);
+      const bots = await listMyBotsHttp();
+      if (!deps.isStopping()) {
+        applyBotCacheSnapshot(bots, { knownBotIds, mutationEpochSnapshot });
+      }
+    })();
+    inFlightBotCacheRefresh = promise;
+    try {
+      await promise;
+    } finally {
+      if (inFlightBotCacheRefresh === promise) inFlightBotCacheRefresh = null;
+    }
   }
 
   async function coldStartWarmup(): Promise<boolean> {
@@ -238,6 +355,8 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     while (!deps.isStopping() && Date.now() - start < WARMUP_CEILING_MS) {
       try {
         const epoch = remoteAuthEpoch;
+        const knownBotIds = sampleKnownBotIds();
+        const mutationEpochSnapshot = new Map(botMutationEpochs);
         const {
           bots,
           allowedRemoteBotIds: fetchedRemoteBotIds,
@@ -246,13 +365,13 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         } = await fetchMyBotsPayload();
         if (deps.isStopping()) return false;
 
-        replaceBotCache(bots);
         if (remoteAuthEpoch === epoch) {
           replaceAllowedRemoteAuth(fetchedRemoteBotIds, fetchedPeerMachineIds);
           if (fetchedRemoteBotIds !== undefined || fetchedPeerMachineIds !== undefined) {
             lastRemoteBotRefreshMs = Date.now();
           }
         }
+        applyBotCacheSnapshot(bots, { knownBotIds, mutationEpochSnapshot });
         if (hasActiveSchedules !== undefined) {
           deps.onSchedulesStatus?.(hasActiveSchedules);
         }
@@ -339,6 +458,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     const channel = deps.getChannel();
     switch (cmd.type) {
       case "bot:added":
+        botMutationEpochs.set(cmd.botId, (botMutationEpochs.get(cmd.botId) ?? 0) + 1);
         botsById.set(cmd.botId, {
           name: cmd.name,
           discriminator: cmd.discriminator,
@@ -379,37 +499,15 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         break;
       }
       case "bot:removed": {
-        const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(cmd.botId, "removed"));
-        botsById.delete(cmd.botId);
-        revokeRemoteBot(cmd.botId);
-        enrolledKeys.delete(cmd.botId);
-        inFlightEnrollments.delete(cmd.botId);
-        const removedEpoch = (enrollEpochs.get(cmd.botId) ?? 0) + 1;
-        enrollEpochs.set(cmd.botId, removedEpoch);
-        log.debug("bot:removed", { botId: cmd.botId, ...(cmd.reason ? { reason: cmd.reason } : {}) });
-        const deleteManagedDir = cmd.reason === "deleted" && Boolean(deps.removeManagedBotDirectory);
-        const stopWork = Promise.resolve(
-          manager?.stop(cmd.botId, deleteManagedDir ? { awaitPendingSpawn: true, throwOnStopFailure: true } : undefined),
-        );
-        const extraTeardown = Promise.resolve(deps.onBotRemovedTeardown?.(cmd.botId, cmd.reason === "deleted"));
-        if (deleteManagedDir) {
-          void Promise.all([stopWork, clonesWipe, extraTeardown]).then(
-            () => {
-              if (deps.isStopping() || botsById.has(cmd.botId) || enrollEpochs.get(cmd.botId) !== removedEpoch) return;
-              deps.removeManagedBotDirectory!(cmd.botId);
-            },
-            (error) => {
-              log.warn("skipped removing deleted bot directory after teardown failure", {
-                botId: cmd.botId,
-                error: error instanceof Error ? error.message : String(error),
-              });
-            },
-          );
-        } else {
-          void stopWork.catch(() => {});
-          void clonesWipe.catch(() => {});
-          void extraTeardown.catch(() => {});
-        }
+        botMutationEpochs.set(cmd.botId, (botMutationEpochs.get(cmd.botId) ?? 0) + 1);
+        log.debug("bot:removed", {
+          botId: cmd.botId,
+          ...(cmd.reason ? { reason: cmd.reason } : {}),
+        });
+        teardownRemovedBot(cmd.botId, {
+          deleted: cmd.reason === "deleted",
+          fromCacheSync: false,
+        });
         break;
       }
       default:
@@ -428,28 +526,15 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     revokeRemoteBot,
     getEnrolledKey: (agentId) => enrolledKeys.get(agentId),
     listMyBotsHttp,
-    replaceBotCache,
+    refreshBotCache,
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {
       const refreshBotCacheOnce = async () => {
-        if (inFlightBotCacheRefresh) {
-          await inFlightBotCacheRefresh;
-          return;
-        }
-        const promise = (async () => {
-          try {
-            const bots = await listMyBotsHttp();
-            replaceBotCache(bots);
-          } catch {
-            // Best effort deferred warmup; unknown bot error thrown below if still missing.
-          }
-        })();
-        inFlightBotCacheRefresh = promise;
         try {
-          await promise;
-        } finally {
-          if (inFlightBotCacheRefresh === promise) inFlightBotCacheRefresh = null;
+          await refreshBotCache();
+        } catch {
+          // Best effort deferred warmup; unknown bot error thrown below if still missing.
         }
       };
       if (!botsById.has(agentId)) {
