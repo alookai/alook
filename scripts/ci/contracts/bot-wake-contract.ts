@@ -8,6 +8,7 @@ import {
   isProductionSourcePath,
   lineOf,
   propName,
+  strLit,
   unwrap,
   walkRepoFiles,
 } from "./ast-scan-helpers"
@@ -78,10 +79,12 @@ const TRACKED_CALL_SINKS = new Set([
   "resyncBotPrivateInboxForBots", "resyncSystemPrivateInboxForBots",
   "broadcastWakeTyping", "forwardMachineWakeRequest",
   "pushMachineInternal", "pushAgentEventToMachine",
+  "createScheduleEvent", "updateScheduleEvent",
 ])
 
 const TRACKED_TRANSPORT_HELPERS = new Set([
   "postMachinePath", "pushMachineManageCommand", "wsDoFetch", "enqueueQueueTasks",
+  "forwardMachineCommand", "dispatchMachineCommandRoute", "fanOutStrictGatedMachineCommand",
   "fetch", "send", "sendBatch",
 ])
 
@@ -148,6 +151,15 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
     ]),
     "POST /:id/send#dispatchBotWebhookDelivery": s([
       "call:requireHumanAuth", "call:checkRateLimit", "call:resolveInteractivePage", "call:resolvePageCreatorBot",
+    ]),
+  }),
+  ...sites("src/api/src/routes/schedule.ts", {
+    "POST /events#createScheduleEvent": s([
+      "call:requireCommunityActor", "call:requireBotActor", "call:resolveScheduleSourceMessageRef",
+    ]),
+    "PATCH /events/:id#updateScheduleEvent": s([
+      "call:requireCommunityActor", "call:requireBotActor",
+      "call:requireScheduleEventCreator", "call:resolveScheduleSourceMessageRef",
     ]),
   }),
   "src/api/src/routes/servers/preferences-and-setup.ts#POST /:id/onboard#pushBotEventToMachine": s([
@@ -226,6 +238,12 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
       "call:readBoundedJsonRequest", "call:parseAgentWakeBatchBody",
     ]),
   }),
+  ...sites("src/ws-do/src/routes/community-machine-lifecycle.ts", {
+    "handleMachineLifecycleCommand#direct-machine-push": s(["cmp:method=POST"]),
+    "handleMachineReset#direct-machine-push": s(["call:parseAgentLaunchPayload"]),
+    "handleMachineBatchReset#direct-machine-push": s(["call:parseStrictObject", "call:parseAgentLaunchPayload"]),
+    "handleMachineNap#direct-machine-push": s(["call:parseAgentLaunchPayload"]),
+  }),
   "src/ws-do/src/ws-durable/agent-interrupt.ts#handleUserAgentInterrupt#direct-machine-push": s([
     "cond:sdkReadOnly", "call:allowAgentInterrupt", "call:getBotBindingWithOwner", "cond:isActive", "cond:ownerUserId",
   ]),
@@ -261,8 +279,15 @@ export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
     "opt:evaluateResolvedAuthRow:includeCommunicationChecks=true", "cond:canWrite", "cond:archived",
     "call:resolveEffectiveNotificationLevel", "call:notificationLevelAllowsMentions",
   ]),
+  gate("src/shared/src/community/bot-private-inbox-dispatch.ts", "fetchSurfacesBatch", [
+    "call:loadNotificationSettingLookupsForUsers", "call:evaluateSurfaceAuthRow",
+  ]),
   gate("src/shared/src/community/bot-private-inbox-dispatch.ts", "canDispatchPagePrivateInboxEvent", [
     "call:resolvePageInteractiveAccess", "call:resolvePageCreatorBot",
+  ]),
+  gate("src/shared/src/community/bot-private-inbox-dispatch.ts", "dispatchPrivateInboxCore", [
+    "call:loadBotWakeContexts", "call:fetchSurfacesBatch", "call:canDispatchPagePrivateInboxEvent",
+    "cmp:state=ready", "cond:canRead",
   ]),
   gate("src/api/src/routes/schedule.ts", "resolveScheduleSourceMessageRef", [
     "arg:resolveMessageTarget:communicate", "cond:archived",
@@ -282,6 +307,9 @@ export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
     "call:isSystemMessageType", "call:policyAllows", "cond:isReadable", "cond:isUnread",
     "call:findUnattendedPrivateChannelBotIds",
   ]),
+  gate("src/api/src/services/message-dispatcher.ts", "createCommittedMessageDispatchHandle", [
+    "call:resolveAudienceAndWake",
+  ]),
   gate("src/api/src/services/message-dispatcher.ts", "buildLocalMachineWakeCommands", [
     "call:isSystemMessageType", "call:policyAllows", "cond:isReadable", "cond:isUnread",
   ]),
@@ -299,17 +327,16 @@ export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
   ]),
 ]
 
-function strLit(expr: ts.Expression | undefined): string | null {
-  if (!expr) return null
-  const u = unwrap(expr)
-  return ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u) ? u.text : null
-}
+type VarInitMap = ReadonlyMap<string, readonly ts.Expression[]>
 
-function staticText(
-  expr: ts.Expression | undefined,
-  varInits: ReadonlyMap<string, readonly ts.Expression[]>,
-  seen = new Set<string>(),
-): string[] {
+const COND_BIN_OPS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+])
+
+function staticText(expr: ts.Expression | undefined, varInits: VarInitMap, seen = new Set<string>()): string[] {
   if (!expr) return []
   const u = unwrap(expr)
   const lit = strLit(u)
@@ -469,27 +496,14 @@ function collectFileEnv(sf: ts.SourceFile, aliases: ReadonlyMap<string, string>)
   return { aliases, varInits, resolveExprSinkName, isTypingStartExpr }
 }
 
-function subtreeHasBotWakeKind(
-  node: ts.Node,
-  varInits: ReadonlyMap<string, readonly ts.Expression[]>,
-  seen = new Set<string>(),
-): boolean {
+function subtreeHasBotWakeKind(node: ts.Node, varInits: VarInitMap, seen = new Set<string>()): boolean {
   let matched = false
   const visit = (cur: ts.Node) => {
     if (matched) return
-    if (
-      ts.isPropertyAssignment(cur)
-      && propName(cur.name) === "kind"
-      && staticText(cur.initializer, varInits).includes("bot-wake")
-    ) {
-      matched = true
-      return
-    }
-    if (
-      ts.isShorthandPropertyAssignment(cur)
-      && cur.name.text === "kind"
-      && staticText(cur.name, varInits).includes("bot-wake")
-    ) {
+    const kindExpr = ts.isPropertyAssignment(cur) && propName(cur.name) === "kind"
+      ? cur.initializer
+      : ts.isShorthandPropertyAssignment(cur) && cur.name.text === "kind" ? cur.name : null
+    if (kindExpr && staticText(kindExpr, varInits).includes("bot-wake")) {
       matched = true
       return
     }
@@ -518,19 +532,48 @@ function classifyUrlSink(urls: readonly string[]): string | null {
   return null
 }
 
-function extractFetchTargetUrls(
-  expr: ts.Expression,
-  varInits: ReadonlyMap<string, readonly ts.Expression[]>,
-  seen = new Set<string>(),
+function extractObjectPropTexts(
+  expr: ts.Expression | undefined, key: string, varInits: VarInitMap, seen = new Set<string>(),
 ): string[] {
+  if (!expr) return []
   const u = unwrap(expr)
-  if (
-    ts.isNewExpression(u)
-    && ts.isIdentifier(u.expression)
-    && (u.expression.text === "Request" || u.expression.text === "URL")
-    && u.arguments?.[0]
-  ) {
-    return extractFetchTargetUrls(u.arguments[0], varInits, seen)
+  if (ts.isObjectLiteralExpression(u)) {
+    const out: string[] = []
+    for (const prop of u.properties) {
+      if (ts.isPropertyAssignment(prop) && propName(prop.name) === key) {
+        out.push(...staticText(prop.initializer, varInits))
+      } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === key) {
+        out.push(...staticText(prop.name, varInits))
+      } else if (ts.isSpreadAssignment(prop)) {
+        out.push(...extractObjectPropTexts(prop.expression, key, varInits, new Set(seen)))
+      }
+    }
+    return out
+  }
+  if (ts.isIdentifier(u) && !seen.has(u.text) && varInits.has(u.text)) {
+    seen.add(u.text)
+    return varInits.get(u.text)!.flatMap((init) => extractObjectPropTexts(init, key, varInits, new Set(seen)))
+  }
+  return []
+}
+
+function resolveUrlPair(input: string, base: string): string {
+  try {
+    return new URL(input, base).href
+  } catch {
+    return input
+  }
+}
+
+function extractFetchTargetUrls(expr: ts.Expression, varInits: VarInitMap, seen = new Set<string>()): string[] {
+  const u = unwrap(expr)
+  if (ts.isNewExpression(u) && ts.isIdentifier(u.expression) && u.arguments?.[0]) {
+    if (u.expression.text === "Request") return extractFetchTargetUrls(u.arguments[0], varInits, seen)
+    if (u.expression.text === "URL") {
+      const inputs = extractFetchTargetUrls(u.arguments[0], varInits, seen)
+      const bases = u.arguments[1] ? staticText(u.arguments[1], varInits) : []
+      return bases.length ? inputs.flatMap((inp) => bases.map((b) => resolveUrlPair(inp, b))) : inputs
+    }
   }
   if (ts.isIdentifier(u) && !seen.has(u.text) && varInits.has(u.text)) {
     seen.add(u.text)
@@ -540,9 +583,7 @@ function extractFetchTargetUrls(
 }
 
 function detectSinksInSourceFile(
-  relFile: string,
-  sf: ts.SourceFile,
-  aliases: ReadonlyMap<string, string>,
+  relFile: string, sf: ts.SourceFile, aliases: ReadonlyMap<string, string>,
 ): BotWakeObservedSite[] {
   const env = collectFileEnv(sf, aliases)
   const observed: BotWakeObservedSite[] = []
@@ -572,6 +613,18 @@ function detectSinksInSourceFile(
         else if (suffixes.some((v) => FORWARD_WAKE_PATHS.some((p) => `/${v}` === p || v.includes(p)))) {
           record("direct-forward-agent-wake", node)
         }
+      } else if (
+        callee === "forwardMachineCommand"
+        || callee === "dispatchMachineCommandRoute"
+        || callee === "fanOutStrictGatedMachineCommand"
+      ) {
+        const dests = callee === "dispatchMachineCommandRoute"
+          ? extractObjectPropTexts(node.arguments[1], "destination", env.varInits)
+          : staticText(node.arguments[2], env.varInits)
+        const kind = classifyUrlSink(
+          dests.map((d) => (/^https?:\/\//.test(d) ? d : `http://internal${d.startsWith("/") ? d : `/${d}`}`)),
+        )
+        if (kind) record(kind, node)
       } else if (callee === "wsDoFetch" && node.arguments[1]) {
         const kind = classifyUrlSink(staticText(node.arguments[1], env.varInits))
         if (kind) record(kind, node)
@@ -591,34 +644,42 @@ function detectSinksInSourceFile(
   return observed
 }
 
-function isInConditionalContext(node: ts.Node, stopAt: ts.Node): boolean {
+function isInConditionalContext(
+  node: ts.Node, stopAt: ts.Node, allowReturn = true, allowVarHop = true,
+): boolean {
   for (let cur: ts.Node | undefined = node; cur && cur !== stopAt; cur = cur.parent) {
     const p: ts.Node | undefined = cur.parent
     if (!p) break
-    if (
-      ts.isObjectLiteralExpression(p)
-      || ts.isArrayLiteralExpression(p)
-      || ts.isPropertyAssignment(p)
-    ) {
-      return false
-    }
+    if (ts.isObjectLiteralExpression(p) || ts.isArrayLiteralExpression(p) || ts.isPropertyAssignment(p)) return false
     if (ts.isCallExpression(p)) {
       if (ts.isIdentifier(p.expression) && p.expression.text === "Boolean") continue
       return false
     }
-    if ((ts.isIfStatement(p) && cur === p.expression) || ts.isConditionalExpression(p) || ts.isReturnStatement(p)) {
-      return true
+    if (ts.isConditionalExpression(p)) {
+      if (cur === p.condition) return true
+      continue
     }
+    if (allowVarHop && ts.isVariableDeclaration(p) && cur === p.initializer && ts.isIdentifier(p.name)) {
+      const { name: declName } = p
+      let usedInCond = false
+      const walk = (n: ts.Node) => {
+        if (usedInCond) return
+        if (
+          ts.isIdentifier(n) && n !== declName && n.text === declName.text
+          && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)
+          && isInConditionalContext(n, stopAt, false, false)
+        ) {
+          usedInCond = true
+          return
+        }
+        ts.forEachChild(n, walk)
+      }
+      walk(stopAt)
+      return usedInCond
+    }
+    if ((ts.isIfStatement(p) && cur === p.expression) || (allowReturn && ts.isReturnStatement(p))) return true
     if (ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken) return true
-    if (
-      ts.isBinaryExpression(p)
-      && (p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-        || p.operatorToken.kind === ts.SyntaxKind.BarBarToken
-        || p.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
-        || p.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
-    ) {
-      return true
-    }
+    if (ts.isBinaryExpression(p) && COND_BIN_OPS.has(p.operatorToken.kind)) return true
   }
   return false
 }

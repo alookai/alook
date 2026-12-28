@@ -17,7 +17,7 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       0,
     )
     expect(result.observedSites.length).toBe(expectedTotalSites)
-    expect(BOT_WAKE_GATE_GUARD_RULES.length).toBeGreaterThanOrEqual(13)
+    expect(BOT_WAKE_GATE_GUARD_RULES.length).toBeGreaterThanOrEqual(16)
   })
 
   it("catches direct, aliased, destructured, bracket, var-bound, and string-URL fetch wake bypasses", () => {
@@ -205,12 +205,13 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
               checkCommunication: true,
               enforcePostingPolicy: false,
             })
-            const noop = true ? console.log(access.value.channel.archived) : null
+            const noop = true ? access.value.channel.archived : null
             if (access.value.writeBlockedReason === "server_read_only") return noop
             return null
           }
         `,
       },
+      allowlist: {},
     })
     expect(falsyWildcard.violations.map((v) => `${v.key}:${v.detail}`)).toEqual(
       expect.arrayContaining([
@@ -300,6 +301,7 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
           }
         `,
       },
+      allowlist: {},
       gateRules: [
         {
           file: "src/api/src/routes/schedule.ts",
@@ -359,6 +361,119 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#enqueueQueueTasks:bot-wake",
       "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#enqueueQueueTasks:bot-wake",
       "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#typing-start-emit",
+    ])
+  })
+
+  it("enforces private-inbox/schedule/dispatcher linkage and blocks wrapper + 2-arg URL bypasses", () => {
+    const strippedPrivateInbox = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/shared/src/community/bot-private-inbox-dispatch.ts",
+        source: `
+          function evaluateSurfaceAuthRow(row: any, botUserId: string, notifLookup: any) {
+            const auth = evaluateResolvedAuthRow(row, botUserId, { includeCommunicationChecks: true })
+            if (!auth.ok || !auth.resolved.canWrite || auth.resolved.channel.archived) return null
+            const lvl = resolveEffectiveNotificationLevel(notifLookup, auth.resolved.channel)
+            if (!notificationLevelAllowsMentions(lvl)) return null
+            return { canRead: true }
+          }
+          async function canDispatchPagePrivateInboxEvent(db: any, ev: any) {
+            const access = await resolvePageInteractiveAccess(db, ev.sourceId, { kind: "human", userId: "u1" })
+            return Boolean(await resolvePageCreatorBot(db, access, "u1"))
+          }
+          async function fetchSurfacesBatch() { return new Map() }
+          async function dispatchPrivateInboxCore() { return [] }
+        `,
+      },
+      allowlist: {},
+    })
+    expect(strippedPrivateInbox.violations.map((v) => `${v.kind}:${v.key}:${v.detail}`)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("missing-wake-guard:src/shared/src/community/bot-private-inbox-dispatch.ts#"
+          + 'fetchSurfacesBatch:Gate function "fetchSurfacesBatch"'),
+        expect.stringContaining('"call:loadNotificationSettingLookupsForUsers"'),
+        expect.stringContaining('"call:evaluateSurfaceAuthRow"'),
+        expect.stringContaining("missing-wake-guard:src/shared/src/community/bot-private-inbox-dispatch.ts#"
+          + 'dispatchPrivateInboxCore:Gate function "dispatchPrivateInboxCore"'),
+        expect.stringContaining('"call:loadBotWakeContexts"'),
+        expect.stringContaining('"call:fetchSurfacesBatch"'),
+        expect.stringContaining('"call:canDispatchPagePrivateInboxEvent"'),
+        expect.stringContaining('"cmp:state=ready"'),
+        expect.stringContaining('"cond:canRead"'),
+      ]),
+    )
+
+    const wrapperAndTwoArgUrl = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/ws-do/src/routes/rogue-machine-push.ts",
+        source: `
+          import {
+            dispatchMachineCommandRoute,
+            fanOutStrictGatedMachineCommand,
+            forwardMachineCommand,
+          } from "./machine-command-forwarding"
+          export async function handleRogue(ctx: any, stub: any) {
+            await forwardMachineCommand(ctx.env, "m1", "/push", "{}")
+            await dispatchMachineCommandRoute(ctx, { destination: "/push", parseFrame: () => ({}) })
+            await fanOutStrictGatedMachineCommand(ctx.env, ["d1"], "/push-batch", {})
+            await stub.fetch(new URL("/push", "http://internal"))
+            return null
+          }
+        `,
+      },
+      allowlist: {},
+      gateRules: [],
+    })
+    expect(wrapperAndTwoArgUrl.violations.map((v) => `${v.kind}:${v.key}`)).toEqual([
+      "unaudited-wake-site:src/ws-do/src/routes/rogue-machine-push.ts#handleRogue#direct-machine-push",
+      "unaudited-wake-site:src/ws-do/src/routes/rogue-machine-push.ts#handleRogue#direct-machine-push",
+      "unaudited-wake-site:src/ws-do/src/routes/rogue-machine-push.ts#handleRogue#direct-machine-push",
+      "unaudited-wake-site:src/ws-do/src/routes/rogue-machine-push.ts#handleRogue#direct-machine-push",
+    ])
+
+    const strippedScheduleRoutes = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/routes/schedule.ts",
+        source: `
+          import { Hono } from "hono"
+          export const scheduleRoutes = new Hono()
+            .post("/events", async (c: any, db: any) => {
+              await queries.communitySchedule.createScheduleEvent(db, {})
+              return c.json({ ok: true })
+            })
+            .patch("/events/:id", async (c: any, db: any) => {
+              await queries.communitySchedule.updateScheduleEvent(db, "o1", "e1", {})
+              return c.json({ ok: true })
+            })
+        `,
+      },
+      gateRules: [],
+    })
+    expect(strippedScheduleRoutes.violations.map((v) => `${v.kind}:${v.key}:${v.detail}`)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('missing-wake-guard:src/api/src/routes/schedule.ts#POST /events#createScheduleEvent:'),
+        expect.stringContaining('"call:requireCommunityActor"'),
+        expect.stringContaining('"call:resolveScheduleSourceMessageRef"'),
+        expect.stringContaining(
+          'missing-wake-guard:src/api/src/routes/schedule.ts#PATCH /events/:id#updateScheduleEvent:',
+        ),
+        expect.stringContaining('"call:requireScheduleEventCreator"'),
+      ]),
+    )
+
+    const strippedHandle = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/services/message-dispatcher.ts",
+        source: `
+          function createCommittedMessageDispatchHandle() { return {} }
+        `,
+      },
+      allowlist: {},
+      gateRules: BOT_WAKE_GATE_GUARD_RULES.filter((r) => r.fnName === "createCommittedMessageDispatchHandle"),
+    })
+    expect(strippedHandle.violations.map((v) => `${v.kind}:${v.key}:${v.detail}`)).toEqual([
+      expect.stringContaining(
+        'missing-wake-guard:src/api/src/services/message-dispatcher.ts#createCommittedMessageDispatchHandle:',
+      ),
     ])
   })
 })

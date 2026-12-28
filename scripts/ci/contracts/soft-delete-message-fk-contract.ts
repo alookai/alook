@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import ts from "typescript"
-import { propName, toPosix, unwrap as unwrapExpr } from "./ast-scan-helpers"
+import { propName, strLit, toPosix, unwrap as unwrapExpr } from "./ast-scan-helpers"
 
 export interface SchemaMessageFk {
   exportName: string
@@ -148,12 +148,6 @@ const BOT_QUERIES_REL = "src/shared/src/db/queries/community/bot.ts"
 const MIGRATIONS_DIR_REL = "src/web/migrations"
 const NON_FK_ACTOR_COL_RE =
   /^(?:user_?id|bot_?(?:user_?)?id|creator_?id|owner_?user_?id|owner_?id|agent_?id|target_?bot_?id|account_?id)$/i
-
-function strLit(node: ts.Expression | undefined): string | null {
-  if (!node) return null
-  const u = unwrapExpr(node)
-  return ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u) ? u.text : null
-}
 
 function extractColumnSqlName(columnExpr: ts.Expression, fallbackProp: string): string {
   let cur: ts.Expression | undefined = unwrapExpr(columnExpr)
