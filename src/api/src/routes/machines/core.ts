@@ -7,7 +7,6 @@ import {
   buildBotSoftDeleteFanoutTasks,
   snapshotBotSoftDeleteTargets,
 } from "../../services/bot-fanout"
-import { fanOutRemoteLocalClonesTeardown } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
 import { parseDevWsPort } from "../../services/ws-do-client"
@@ -164,11 +163,6 @@ export const machineCoreRoutes = new Hono<AppEnv>()
         const deleted = await queries.communityBot.softDeleteBot(db, bot.id, human.userId)
         if (!deleted) continue
         deletedBotIds.push(bot.id)
-        fanoutTasks.push(() =>
-          fanOutRemoteLocalClonesTeardown(c.env, db, human.userId, bot.id, id, {
-            includeHostMachine: false,
-          }),
-        )
         if (before.avatarObjectKey && isOwnedBotAvatarObjectKey(before.avatarObjectKey, bot.id)) {
           avatarKeys.push(before.avatarObjectKey)
         }
@@ -178,6 +172,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
             botId: bot.id,
             ownerId: human.userId,
             snapshot: deleteSnapshot,
+            teardownRemoteLocalClones: { hostMachineId: id },
           }),
         )
       }

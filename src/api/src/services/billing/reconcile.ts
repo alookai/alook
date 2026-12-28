@@ -1,17 +1,8 @@
-import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import {
-  mapWithConcurrency,
-  WS_EVENTS,
-  type BillingSubscription,
-  type ResolvedProductPlan,
-} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import type { BillingSubscription, ResolvedProductPlan } from "@alook/shared"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
-import { fanOutBotActivationFollowUpdates, fanOutBotsPresenceUpdate } from "../bot-fanout"
-import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "../bot-push"
-import { broadcastToUserSafe, fanOutStatusUpdate } from "../fanout"
-import { forceCloseCommunityMachinesByDoNames } from "../machine-disconnect"
-import { offlineMachineOwnedBotRuntime } from "../presence"
+import { fanOutBotDeactivation, fanOutMachineDisconnect } from "../bot-fanout"
 import { getCatalog } from "./catalog"
 import { ApiBillingError, assertStripeMode, stripeId } from "./client"
 
@@ -199,116 +190,6 @@ async function acknowledgedFounderSession(
   )
 }
 
-async function notifyDeactivated(
-  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL">,
-  db: Database,
-  ownerId: string,
-  ids: string[],
-) {
-  const fanoutDeps = { env, db }
-  for (const id of ids) {
-    try {
-      const bot = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
-      if (!bot || bot.isActive) continue
-      if (bot.machineId) {
-        await pushBotEventToMachine(env, bot.machineId, { type: "bot:removed", botId: id })
-      }
-      let cleared: Array<{ botUserId: string; statusEmoji: null; statusText: null }> = []
-      try {
-        cleared = await withD1Retry(
-          () => queries.communityMachine.clearBotActivityPresetOnDeactivate(db, id),
-          { route: "billing-reconcile:deactivate-preset-clear" },
-        )
-      } catch {
-        console.warn("billing_deactivate_preset_clear_failed", { botId: id })
-      }
-      await fanOutRemoteLocalClonesTeardown(env, db, ownerId, id, bot.machineId, {
-        includeHostMachine: false,
-      })
-      const isStillInactive = async () => {
-        const current = await queries.communityBot.getBotOwnedBy(db, id, ownerId)
-        return Boolean(current && !current.isActive)
-      }
-      if (!(await isStillInactive())) continue
-      await Promise.all([
-        cleared.length > 0
-          ? fanOutStatusUpdate(fanoutDeps, id, null, null, ownerId)
-          : Promise.resolve(),
-        fanOutBotsPresenceUpdate(fanoutDeps, [id], false, ownerId, {
-          shouldBroadcast: isStillInactive,
-        }),
-        broadcastToUserSafe(fanoutDeps, ownerId, {
-          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-          bots: [],
-          removedBotIds: [id],
-        }),
-        fanOutBotActivationFollowUpdates(fanoutDeps, {
-          bot: { ...bot, ownerUserId: bot.ownerUserId ?? ownerId },
-          active: false,
-        }),
-      ])
-    } catch {
-      console.warn("billing_post_commit_notification_failed", { botId: id })
-    }
-  }
-}
-
-async function notifyDisconnectedMachines(
-  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL">,
-  db: Database,
-  machines: Array<{ machineId: string; userId: string; doName: string | null }>,
-) {
-  await forceCloseCommunityMachinesByDoNames(
-    env,
-    [...new Set(machines.flatMap((machine) => (machine.doName ? [machine.doName] : [])))],
-  )
-  const unique = new Map(machines.map((machine) => [machine.machineId, machine]))
-  const fanoutDeps = { env, db }
-  for (const { machineId, userId } of unique.values()) {
-    try {
-      const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
-      if (!machine || machine.status !== "offline") continue
-      const [clearedBots, bots] = await Promise.all([
-        withD1Retry(
-          () => queries.communityMachine.clearBotActivityPresetsOnDisconnect(db, machineId),
-          { route: "billing-reconcile:disconnect-preset-clear" },
-        ).catch(() => {
-          console.warn("billing_disconnect_preset_clear_failed", { machineId })
-          return [] as Array<{ botUserId: string; statusEmoji: null; statusText: null }>
-        }),
-        queries.communityBot.listBotsBoundToMachine(db, machineId, userId),
-      ])
-      const isStillOffline = async () => {
-        const current = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
-        return current?.status === "offline"
-      }
-      if (!(await isStillOffline())) continue
-      await Promise.all([
-        offlineMachineOwnedBotRuntime(env, userId, machineId),
-        broadcastToUserSafe(fanoutDeps, userId, {
-          type: WS_EVENTS.MACHINE_STATUS,
-          machineId,
-          status: "offline",
-          lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
-        }),
-        clearedBots.length > 0
-          ? mapWithConcurrency(clearedBots, 4, ({ botUserId }) =>
-              fanOutStatusUpdate(fanoutDeps, botUserId, null, null, userId))
-          : Promise.resolve(),
-        fanOutBotsPresenceUpdate(
-          fanoutDeps,
-          bots.map((bot) => bot.id),
-          false,
-          userId,
-          { shouldBroadcast: isStillOffline },
-        ),
-      ])
-    } catch {
-      console.warn("billing_post_commit_machine_notification_failed", { machineId })
-    }
-  }
-}
-
 function sameSubscription(left: BillingSubscription | null, right: BillingSubscription | null) {
   if (!left || !right) return left === right
   return (
@@ -394,8 +275,14 @@ export async function reconcileBilling(
       ? await queries.billing.applyBillingPlan(db, row, patch, projection.plan.id, row.checkoutAttempt!.id)
       : await queries.billing.applyBillingPlan(db, row, patch, projection.plan.id)
     if (result.applied) {
-      await notifyDeactivated(env, db, userId, result.deactivatedBotIds)
-      await notifyDisconnectedMachines(env, db, result.disconnectedMachines ?? [])
+      const fanoutDeps = { env, db }
+      for (const botId of result.deactivatedBotIds) {
+        await fanOutBotDeactivation(fanoutDeps, { ownerId: userId, bot: botId, route: "billing-reconcile" })
+      }
+      await fanOutMachineDisconnect(fanoutDeps, {
+        machines: result.disconnectedMachines ?? [],
+        route: "billing-reconcile",
+      })
       return "applied"
     }
   }

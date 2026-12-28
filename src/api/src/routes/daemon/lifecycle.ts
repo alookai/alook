@@ -3,29 +3,25 @@ import {
   CommunityDaemonActivateRequestSchema,
   CommunityDaemonEnrollAgentRequestSchema,
   createLogger,
-  mapWithConcurrency,
   WS_EVENTS,
   type CommunityDaemonActivateResponse,
   type CommunityDaemonEnrollAgentResponse,
   type CommunityMachineCreated,
 } from "@alook/shared"
-import { isTransientD1Error, queries, withD1Retry, type Database } from "@alook/shared/db"
+import { isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
-import { fanOutBotsPresenceUpdate } from "../../services/bot-fanout"
+import { fanOutMachineDisconnect } from "../../services/bot-fanout"
 import { broadcastToUser } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutStatusUpdate } from "../../services/fanout"
-import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
-import { offlineMachineOwnedBotRuntime } from "../../services/presence"
-import type { ApiEnv, AppEnv } from "../../types"
+import { broadcastDeliveriesSafe } from "../../services/fanout"
+import type { AppEnv } from "../../types"
 import { parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const activateLog = createLogger({ service: "api-community-daemon-activate" })
 const ROTATION_CLEANUP_AWAIT_MS = 2_000
-const REVOKED_FANOUT_CONCURRENCY = 4
 
 async function awaitBounded(work: Promise<unknown>, timeoutMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -39,43 +35,6 @@ async function awaitBounded(work: Promise<unknown>, timeoutMs: number): Promise<
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
-}
-
-async function cleanupRevokedMachineAfterRotation(
-  env: ApiEnv,
-  db: Database,
-  userId: string,
-  machineId: string,
-  revokedDoNames: readonly string[],
-): Promise<void> {
-  await forceCloseCommunityMachinesByDoNames(env, revokedDoNames)
-  const isStillRotatedOffline = async () => {
-    const current = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
-    return Boolean(current && current.status === "offline" && current.lastSeenAt === null)
-  }
-  if (!(await isStillRotatedOffline())) return
-  const [clearedBots, bots] = await Promise.all([
-    queries.communityMachine.clearBotActivityPresetsOnDisconnect(db, machineId),
-    queries.communityBot.listBotsForMachine(db, machineId),
-  ])
-  if (!(await isStillRotatedOffline())) return
-  const fanoutDeps = { env, db }
-  await Promise.all([
-    offlineMachineOwnedBotRuntime(env, userId, machineId),
-    broadcastToUserSafe({ env }, userId, {
-      type: WS_EVENTS.MACHINE_STATUS,
-      machineId,
-      status: "offline",
-      lastSeenAt: new Date().toISOString(),
-    }),
-    clearedBots.length > 0
-      ? mapWithConcurrency(clearedBots, REVOKED_FANOUT_CONCURRENCY, ({ botUserId }) =>
-          fanOutStatusUpdate(fanoutDeps, botUserId, null, null, userId))
-      : Promise.resolve(),
-    fanOutBotsPresenceUpdate(fanoutDeps, bots.map((bot) => bot.id), false, userId, {
-      shouldBroadcast: isStillRotatedOffline,
-    }),
-  ])
 }
 
 export const daemonLifecycleRoutes = new Hono<AppEnv>()
@@ -120,13 +79,12 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
       const cleanup = Promise.resolve()
         .then(() =>
           result.revokedDoNames.length > 0
-            ? cleanupRevokedMachineAfterRotation(
-                c.env,
-                db,
-                result.userId,
-                result.machineId,
-                result.revokedDoNames,
-              )
+            ? fanOutMachineDisconnect({ env: c.env, db }, {
+                machines: [{ machineId: result.machineId, userId: result.userId, doNames: result.revokedDoNames }],
+                route: "daemon-activate",
+                requireNullLastSeen: true,
+                activeBotsOnly: true,
+              })
             : undefined,
         )
         .catch((err) => {
