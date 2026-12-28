@@ -61,6 +61,7 @@ function makeEnv(): { env: ApiEnv; wsRequests: Array<{ url: string; body: unknow
   const r2Objects = new Map<string, { body: Uint8Array; contentType: string }>([
     ["attachments/sha256/open", { body: new TextEncoder().encode("file body"), contentType: "text/plain" }],
     ["docs/pg_doc/content.md", { body: new TextEncoder().encode("# Doc"), contentType: "text/markdown" }],
+    ["docs/page_selfpub/content.md", { body: new TextEncoder().encode("# SelfPub"), contentType: "text/markdown" }],
     ["docs/pg_adm_doc/content.md", { body: new TextEncoder().encode("# Admin"), contentType: "text/markdown" }],
   ])
   const env = {
@@ -562,6 +563,74 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     )
     await expectRoBlocked(await callRo("DELETE", "/api/community/pages/pg_doc"))
     await expectRoBlocked(await callRo("PUT", "/api/community/pages/pg_app/cover"))
+
+    // P0-2: Dual-linked DM + read_only server Page, self-publish into DM, and ?sourceMessageId=<dm>
+    // MUST ALL stay 403 (no 1-call self-escalation bypass!)
+    store.sqlite.exec(`
+      INSERT INTO community_channel (id, server_id, name, type, last_seq, last_visible_seq, created_at)
+      VALUES ('dm_owner_ro', NULL, '', 'dm', 1, 1, '${STAMP}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('dm_m1', 'dm_owner_ro', 'owner', 'access', '${STAMP}'),
+        ('dm_m2', 'dm_owner_ro', 'bot_ro', 'access', '${STAMP}');
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_own_ro', 'owner', 'bot_ro', 'accepted', '${STAMP}', '${STAMP}');
+      INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+        ('msg_dm_dual', 'dm_owner_ro', 'owner', 'dual linked', 1, '${MSG_STAMP}');
+      INSERT INTO community_attachment (
+        id, uploader_id, r2_key, filename, content_type, size, upload_scope, created_at
+      ) VALUES
+        ('att_selfpub', 'owner', 'attachments/sha256/selfpub', 'sp.md', 'text/markdown', 9, 'bot', '${STAMP}');
+      INSERT INTO community_page (
+        id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at
+      ) VALUES
+        ('page_selfpub', 'art_sp', 'att_selfpub', 'owner', 'bot_ro', 'docs', 'SelfPub Doc', '${STAMP}');
+      INSERT INTO community_message_page (message_id, page_id) VALUES
+        ('msg_dm_dual', 'pg_app'),
+        ('msg_open_1', 'page_selfpub');
+    `)
+    // (a) Dual-linked DM + read_only Server S1: state, archive, cover, delete all 403
+    await expectRoBlocked(
+      await callRo("PUT", "/api/community/pages/pg_app/state", {
+        baseVersion: 0,
+        patch: { escalated: true },
+      }),
+    )
+    await expectRoBlocked(
+      await callRo("PUT", "/api/community/pages/pg_app/state?sourceMessageId=msg_dm_dual", {
+        baseVersion: 0,
+        patch: { escalated: true },
+      }),
+    )
+    await expectRoBlocked(await callRo("PUT", "/api/community/pages/pg_app/cover"))
+    await expectRoBlocked(await callRo("DELETE", "/api/community/pages/pg_app"))
+
+    // (b) Bot self-publishes S1 Page page_selfpub into its own DM, then retries doc edit / delete + ?sourceMessageId
+    const selfPubDm = await callRo("POST", "/api/community/channels/resolve/messages", {
+      channel: "/.dm/Owner#0001",
+      content: { text: "sharing doc" },
+      page: { id: "page_selfpub" },
+      nonce: "self-pub-dm-1",
+      skipAlignment: true,
+    })
+    expect(selfPubDm.status).toBe(200)
+    const dmPubMsg = store.sqlite
+      .prepare("SELECT id FROM community_message WHERE channel_id = 'dm_owner_ro' ORDER BY seq DESC LIMIT 1")
+      .get() as { id: string }
+    await expectRoBlocked(
+      await callRo("PUT", "/api/community/pages/page_selfpub/doc", {
+        title: "Self-escalated",
+        markdown: "# pwned",
+        ifMatch: "v1",
+      }),
+    )
+    await expectRoBlocked(
+      await callRo("PUT", `/api/community/pages/page_selfpub/doc?sourceMessageId=${dmPubMsg.id}`, {
+        title: "Self-escalated via sourceMessageId",
+        markdown: "# pwned",
+        ifMatch: "v1",
+      }),
+    )
+    await expectRoBlocked(await callRo("DELETE", "/api/community/pages/page_selfpub"))
 
     // Human in admins_only keeps emoji reactions; preferences PATCH notifies only changed bot
     const humanReact = await app.request(

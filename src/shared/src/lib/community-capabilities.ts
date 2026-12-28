@@ -119,10 +119,6 @@ export const CHANNEL_CAPABILITY_ACCESS_TIER = {
   "channel.remove_member": "write",
 } as const satisfies Record<ChannelCapability, AccessTier>
 
-export function isWriteChannelCapability(capability: ChannelCapability): boolean {
-  return CHANNEL_CAPABILITY_ACCESS_TIER[capability] === "write"
-}
-
 export function allowsAccessTier(
   memberAccessMode: AccessMode | string | null | undefined,
   tier: AccessTier,
@@ -167,13 +163,9 @@ export function isAccessMode(value: unknown): value is AccessMode {
   return typeof value === "string" && (ACCESS_MODES as readonly string[]).includes(value)
 }
 
-export const isBotAccessMode = isAccessMode
-
 export function normalizeAccessMode(value?: string | null): AccessMode {
   return isAccessMode(value) ? value : "read_write"
 }
-
-export const normalizeBotAccessMode = normalizeAccessMode
 
 export function projectMemberAccessMode(input: {
   isBot?: boolean | number | null

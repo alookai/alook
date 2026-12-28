@@ -5,7 +5,7 @@ import {
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
 import { communityMessagePage, communityPage, communityPageState } from "../../page-schema";
-import { communityChannel, communityMessage } from "../../community-schema";
+import { communityChannel, communityMessage, communityServerMember } from "../../community-schema";
 import { ALOOK_FORWARD_EMBED_KIND } from "../../../community/forward";
 import { user } from "../../schema";
 import { jsonTextSet } from "../json-set";
@@ -433,6 +433,34 @@ export async function listReadablePageChannels(db: Database, id: string, readerI
       messageChannelReadableSql(db, readerId, channelColumns),
     ))
     .limit(20)) as ReadablePageChannelRow[];
+}
+
+export async function isPageBoundToReadOnlyServerForBot(
+  db: Database,
+  pageId: string,
+  botUserId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: communityMessagePage.messageId })
+    .from(communityMessagePage)
+    .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+    .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+    .innerJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, communityChannel.serverId),
+        eq(communityServerMember.userId, botUserId),
+      ),
+    )
+    .where(and(
+      eq(communityMessagePage.pageId, pageId),
+      isNull(communityMessage.deletedAt),
+      isNotNull(communityChannel.serverId),
+      eq(communityServerMember.botAccessMode, "read_only"),
+      nonForwardedMessageEmbedsSql(),
+    ))
+    .limit(1);
+  return Boolean(row);
 }
 
 export async function updatePageTitle(db: Database, id: string, title: string) {

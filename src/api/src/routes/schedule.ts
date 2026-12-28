@@ -38,6 +38,12 @@ async function deferOwnerScheduleAlarm(
   else await work
 }
 
+const serverReadOnlyResponse = () =>
+  Response.json(
+    { error: formatAccessDeniedError("server_read_only", "forbidden") },
+    { status: 403 },
+  )
+
 async function requireScheduleEventCreator(
   db: ReturnType<typeof getPrimaryDb>,
   ownerUserId: string,
@@ -54,51 +60,23 @@ async function requireScheduleEventCreator(
   const canCheckSource =
     typeof (db as { select?: unknown })?.select === "function"
     && typeof queries.communitySchedule.getScheduleEventForBotMutation === "function"
+  let current: NonNullable<
+    Awaited<ReturnType<typeof queries.communitySchedule.getScheduleEventById>>
+  > | null
+  let sourceAuthRow: Parameters<typeof evaluateKernelMessageSurfaceAccess>[0]
   if (canCheckSource) {
-    const found = await withD1Retry(
+    const res = await withD1Retry(
       () => queries.communitySchedule.getScheduleEventForBotMutation(db, ownerUserId, eventId, botUserId),
       { route: `schedule:verify-${action}` },
     )
-    if (!found) {
-      return { ok: false, response: Response.json({ error: "schedule event not found" }, { status: 404 }) }
-    }
-    if (found.event.createdByUserId !== botUserId) {
-      return {
-        ok: false,
-        response: Response.json(
-          { error: `only the creator bot can ${action} this schedule event` },
-          { status: 403 },
-        ),
-      }
-    }
-    const access = evaluateKernelMessageSurfaceAccess(found.sourceAuthRow, botUserId, {
-      checkCommunication: true,
-      enforcePostingPolicy: false,
-    })
-    const channelExists = Boolean(found.sourceAuthRow?.ch?.id)
-    if (!access.ok && (channelExists || action === "modify")) {
-      const error = access.status === 403 ? access.error : "forbidden"
-      return { ok: false, response: Response.json({ error }, { status: 403 }) }
-    }
-    if (
-      access.ok
-      && access.value.surface === "channel"
-      && access.value.writeBlockedReason === "server_read_only"
-    ) {
-      return {
-        ok: false,
-        response: Response.json(
-          { error: formatAccessDeniedError("server_read_only", "forbidden") },
-          { status: 403 },
-        ),
-      }
-    }
-    return { ok: true, current: { event: found.event, latestRun: found.latestRun } }
+    current = res ? { event: res.event, latestRun: res.latestRun } : null
+    sourceAuthRow = res?.sourceAuthRow
+  } else {
+    current = await withD1Retry(
+      () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
+      { route: `schedule:verify-${action}` },
+    )
   }
-  const current = await withD1Retry(
-    () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
-    { route: `schedule:verify-${action}` },
-  )
   if (!current) {
     return { ok: false, response: Response.json({ error: "schedule event not found" }, { status: 404 }) }
   }
@@ -109,6 +87,24 @@ async function requireScheduleEventCreator(
         { error: `only the creator bot can ${action} this schedule event` },
         { status: 403 },
       ),
+    }
+  }
+  if (canCheckSource) {
+    const access = evaluateKernelMessageSurfaceAccess(sourceAuthRow, botUserId, {
+      checkCommunication: true,
+      enforcePostingPolicy: false,
+    })
+    const channelExists = Boolean(sourceAuthRow?.ch?.id)
+    if (!access.ok && (channelExists || action === "modify")) {
+      const error = access.status === 403 ? access.error : "forbidden"
+      return { ok: false, response: Response.json({ error }, { status: 403 }) }
+    }
+    if (
+      access.ok
+      && access.value.surface === "channel"
+      && access.value.writeBlockedReason === "server_read_only"
+    ) {
+      return { ok: false, response: serverReadOnlyResponse() }
     }
   }
   return { ok: true, current }
@@ -249,15 +245,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
           )
         }
         if (resolvedMessage.writeBlockedReason === "server_read_only") {
-          return Response.json(
-            {
-              error: formatAccessDeniedError(
-                resolvedMessage.writeBlockedReason,
-                "This channel is read-only",
-              ),
-            },
-            { status: 403 },
-          )
+          return serverReadOnlyResponse()
         }
 
         const startedAt = Date.now()
@@ -410,15 +398,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
         )
       }
       if (resolvedMessage.writeBlockedReason === "server_read_only") {
-        return Response.json(
-          {
-            error: formatAccessDeniedError(
-              resolvedMessage.writeBlockedReason,
-              "This channel is read-only",
-            ),
-          },
-          { status: 403 },
-        )
+        return serverReadOnlyResponse()
       }
       sourceMessageId = resolvedMessage.messageId
       sourceChannelId = resolvedMessage.channelId

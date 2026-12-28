@@ -8,10 +8,7 @@ import {
   evaluateChannelCapability,
   formatAccessDeniedError,
   isAccessMode,
-  isBotAccessMode,
-  isWriteChannelCapability,
   normalizeAccessMode,
-  normalizeBotAccessMode,
   projectMemberAccessMode,
   resolveEffectiveChannelAccess,
 } from "../../src/lib/community-capabilities";
@@ -35,6 +32,8 @@ import {
   listServerPreferencesForUser,
   setServerBotPreferences,
 } from "../../src/db/queries/community/member";
+import { isPageBoundToReadOnlyServerForBot } from "../../src/db/queries/community/page";
+import { resolveHiddenBotChannelKeys } from "../../src/db/queries/community/user-profile";
 import { getScheduleEventForBotMutation } from "../../src/db/queries/community/schedule";
 import { batchReadThreadCreatePreflight } from "../../src/db/queries/community/thread-create-preflight";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -114,10 +113,10 @@ describe("2-state access mode & actor-agnostic Read/Write capability tier", () =
   it("classifies Read vs Write capabilities uniformly across humans, bots, and SDK", () => {
     expect(ACCESS_MODES).toEqual(["read_write", "read_only"]);
     expect(isAccessMode("read_only")).toBe(true);
-    expect(isBotAccessMode("read_write")).toBe(true);
+    expect(isAccessMode("read_write")).toBe(true);
     expect(isAccessMode("write_only")).toBe(false);
     expect(normalizeAccessMode(undefined)).toBe("read_write");
-    expect(normalizeBotAccessMode("write_only")).toBe("read_write");
+    expect(normalizeAccessMode("write_only")).toBe("read_write");
 
     expect(projectMemberAccessMode({ isBot: false, botAccessMode: "read_only" })).toBe("read_write");
     expect(projectMemberAccessMode({ isBot: 0, botAccessMode: "read_only" })).toBe("read_write");
@@ -128,7 +127,7 @@ describe("2-state access mode & actor-agnostic Read/Write capability tier", () =
     expect(ACCESS_TIERS).toEqual(["read", "self_state", "write"]);
     for (const cap of CHANNEL_CAPABILITIES) {
       expect(ACCESS_TIERS).toContain(CHANNEL_CAPABILITY_ACCESS_TIER[cap]);
-      expect(isWriteChannelCapability(cap)).toBe(cap !== "channel.read");
+      expect(CHANNEL_CAPABILITY_ACCESS_TIER[cap] === "write").toBe(cap !== "channel.read");
     }
     expect(allowsAccessTier("read_only", "read")).toBe(true);
     expect(allowsAccessTier("read_only", "self_state")).toBe(true);
@@ -410,6 +409,38 @@ describe("bot_access_mode SSOT storage, inheritance, kernel & household Page enf
       });
       expect(roState?.canWrite).toBe(false);
       expect(roState?.writeDeniedError).toBe("This bot is set to read-only in this server");
+
+      // P0-1: resolveHiddenBotChannelKeys suppresses wake typing (null) for read_only bots
+      // under BOTH hide_my_bots=0 and hide_my_bots=1 while keeping read_write visible
+      const wakeHidden = await resolveHiddenBotChannelKeys(db, [
+        { botId: "bot_ro", channelId: "ch_open" },
+        { botId: "bot_hidden_ro", channelId: "ch_open" },
+        { botId: "bot_rw", channelId: "ch_open" },
+      ]);
+      expect(wakeHidden.get("bot_ro\u0000ch_open")).toBeNull();
+      expect(wakeHidden.get("bot_hidden_ro\u0000ch_open")).toBeNull();
+      expect(wakeHidden.has("bot_rw\u0000ch_open")).toBe(false);
+
+      // P0-2: Dual-linked DM + read_only server Page stays blocked (single flat query, fail-closed)
+      sqlite.exec(`
+        INSERT INTO community_channel (id, server_id, name, type, last_seq, last_visible_seq, created_at)
+        VALUES ('dm_owner_ro', NULL, '', 'dm', 1, 1, '${STAMP}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('dm_m1', 'dm_owner_ro', 'owner', 'access', '${STAMP}'),
+          ('dm_m2', 'dm_owner_ro', 'bot_ro', 'access', '${STAMP}');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_dm_dual', 'dm_owner_ro', 'bot_ro', '', 1, '${STAMP}');
+        INSERT INTO community_message_page (message_id, page_id) VALUES
+          ('msg_dm_dual', 'pg_srv');
+      `);
+      expect(await isPageBoundToReadOnlyServerForBot(db, "pg_draft", "bot_ro")).toBe(false);
+      expect(await isPageBoundToReadOnlyServerForBot(db, "pg_srv", "bot_ro")).toBe(true);
+      expect(await isPageBoundToReadOnlyServerForBot(db, "pg_adm", "bot_rw")).toBe(false);
+      expect(await authorizeHouseholdBotPageMutation(db, "pg_srv", "bot_ro")).toEqual({
+        ok: false,
+        status: 403,
+        error: "This bot is set to read-only in this server",
+      });
 
       // Schedule mutation batched query fetches sourceAuthRow with serverMemberBotAccessMode
       sqlite.exec(`

@@ -2,9 +2,9 @@ import {
   AGENT_EVENT_PROMPT_MAX_LENGTH,
   CommunityServerOnboardRequestSchema,
   formatHandle,
-  isBotAccessMode,
+  isAccessMode,
   makeRuntimeConfig,
-  normalizeBotAccessMode,
+  normalizeAccessMode,
   readBoundedJsonRequest,
   resolveModelConfig,
   SERVER_SETUP_BODY_MAX_BYTES,
@@ -182,13 +182,10 @@ function projectServerMyPreferences(row: {
     serverId: row.serverId,
     allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
     hideMyBots: Boolean(row.hideMyBots),
-    botAccessMode: normalizeBotAccessMode(row.botAccessMode),
+    botAccessMode: normalizeAccessMode(row.botAccessMode),
     unattendedPrivateChannels: [],
     memberOwnedBotIds: row.botPreferences.map((bot) => bot.botId),
-    botPreferences: row.botPreferences.map((bot) => ({
-      ...bot,
-      botAccessMode: normalizeBotAccessMode(bot.botAccessMode),
-    })),
+    botPreferences: row.botPreferences,
   }
 }
 
@@ -231,7 +228,7 @@ function parsePreferencesPatchBody(body: {
   if (hasHide && typeof body.hideMyBots !== "boolean") {
     return { ok: false, error: "hideMyBots must be a boolean" }
   }
-  if (hasAccessMode && !isBotAccessMode(body.botAccessMode)) {
+  if (hasAccessMode && !isAccessMode(body.botAccessMode)) {
     return {
       ok: false,
       error: "botAccessMode must be 'read_write' or 'read_only'",
@@ -311,7 +308,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         serverId,
         allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
         hideMyBots: Boolean(member.hideMyBots),
-        botAccessMode: normalizeBotAccessMode(member.botAccessMode),
+        botAccessMode: normalizeAccessMode(member.botAccessMode),
         botPreferences,
       }),
       200,
@@ -337,12 +334,10 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     const parsed = parsePreferencesPatchBody(body)
     if (!parsed.ok) return c.json({ error: parsed.error }, 400)
 
-    const prevBotPrefs = parsed.hasHide || parsed.hasAccessMode || parsed.hasAllow
-      ? await withD1Retry(
-          () => queries.communityMember.listOwnedBotPreferencesInServer(db, serverId, authUser.userId),
-          { route: "community/servers/my-preferences:prev-owned-bots" },
-        )
-      : []
+    const prevBotPrefs = await withD1Retry(
+      () => queries.communityMember.listOwnedBotPreferencesInServer(db, serverId, authUser.userId),
+      { route: "community/servers/my-preferences:prev-owned-bots" },
+    )
 
     const updated = await queries.communityMember.setServerBotPreferences(db, {
       serverId,

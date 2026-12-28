@@ -19,6 +19,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { normalizeAccessMode } from "../../../lib/community-capabilities";
 import { formatHandle } from "../../../lib/discriminator";
 
 export type BotMaskCandidate = {
@@ -360,6 +361,7 @@ export async function resolveHiddenBotChannelKeys(
       ownerMemberUserId: sql<string | null>`${ownerMember.userId}`.as("wake_owner_member_user_id"),
       ownerRole: ownerMember.role,
       ownerHideMyBots: botMember.hideMyBots,
+      botAccessMode: botMember.botAccessMode,
       ownerAccessUserId: sql<string | null>`${ownerAccess.userId}`.as("wake_owner_access_user_id"),
       ownerPermNoneUserId: sql<string | null>`${ownerPermNone.userId}`.as("wake_owner_perm_none_user_id"),
     })
@@ -419,6 +421,7 @@ export async function resolveHiddenBotChannelKeys(
       });
     }
     if (!row.serverId || !row.botId || row.isBot !== true) continue;
+    if (normalizeAccessMode(row.botAccessMode) === "read_only") continue;
     const key = `${row.botId}\u0000${row.channelId}`;
     const hasActiveOwnerMember =
       Boolean(row.ownerUserId)
