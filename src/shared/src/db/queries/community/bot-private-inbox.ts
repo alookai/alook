@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, ne, sql, type SQLWrapper } from "drizzle-orm"
+import { and, asc, desc, eq, inArray, sql, type SQLWrapper } from "drizzle-orm"
 import type { BatchItem } from "drizzle-orm/batch"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
@@ -157,64 +157,49 @@ export async function enqueuePrivateInboxEvent(
     input.retentionLimit && input.retentionLimit > 0 ? Math.floor(input.retentionLimit) : 0
   const pruneStatements: BatchItem<"sqlite">[] = []
   if (input.status === "pending" && retentionLimit > 0) {
-    // Bound offline pending rows per bot via idx_community_bot_private_inbox_bot_pending
-    // while keeping pending deliveries isolated from the 50-row noise/terminal caps.
+    // Bound offline pending rows per bot in a single streaming CO-ROUTINE index scan via
+    // idx_community_bot_private_inbox_bot_pending (no double scan, no MATERIALIZE, no OFFSET).
     pruneStatements.push(
-      db.delete(communityBotPrivateInbox).where(
-        and(
-          eq(
-            communityBotPrivateInbox.botUserId,
-            sql<string>`CASE WHEN EXISTS (
-              SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
-            ) THEN ${input.botUserId} ELSE NULL END`,
-          ),
-          sql`${communityBotPrivateInbox.status} = 'pending'`,
-          sql`${communityBotPrivateInbox.id} NOT IN (
-            SELECT id FROM community_bot_private_inbox
-            WHERE bot_user_id = ${input.botUserId}
-              AND status = 'pending'
-            ORDER BY created_at_ms DESC
-            LIMIT ${MAX_PENDING_ROWS_PER_BOT}
+      db
+        .delete(communityBotPrivateInbox)
+        .where(
+          sql`${communityBotPrivateInbox.id} IN (
+            SELECT id FROM (
+              SELECT id, ROW_NUMBER() OVER (ORDER BY created_at_ms DESC) AS rn
+              FROM community_bot_private_inbox
+              WHERE bot_user_id = CASE WHEN EXISTS (
+                  SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
+                ) THEN ${input.botUserId} ELSE NULL END
+                AND status = 'pending'
+            ) WHERE rn > ${MAX_PENDING_ROWS_PER_BOT}
           )`,
         ),
-      ),
     )
   }
   if (retentionLimit > 0) {
     const isNoiseAuditStatus = input.status === "blocked" || input.status === "ignored"
-    // Never prune pending rows here, and isolate blocked/ignored audit rows
-    // from dispatched/failed dedupe rows so external noise cannot evict replay keys.
+    const bucketStatusCond = isNoiseAuditStatus
+      ? sql`status IN ('blocked', 'ignored')`
+      : sql`status NOT IN ('pending', 'blocked', 'ignored')`
+    // Never prune pending rows here, and isolate blocked/ignored audit rows from dispatched/failed
+    // dedupe rows; single streaming CO-ROUTINE scan via idx_community_bot_private_inbox_source_created.
     pruneStatements.push(
-      db.delete(communityBotPrivateInbox).where(
-        and(
-          eq(
-            communityBotPrivateInbox.sourceKind,
-            sql<BotPrivateInboxSourceKind>`CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}) THEN ${input.sourceKind} ELSE NULL END`,
-          ),
-          eq(communityBotPrivateInbox.sourceId, input.sourceId),
-          ne(communityBotPrivateInbox.status, "pending"),
-          isNoiseAuditStatus
-            ? sql`${communityBotPrivateInbox.status} IN ('blocked', 'ignored')`
-            : sql`${communityBotPrivateInbox.status} NOT IN ('pending', 'blocked', 'ignored')`,
-          isNoiseAuditStatus
-            ? sql`${communityBotPrivateInbox.id} NOT IN (
-                SELECT id FROM community_bot_private_inbox
-                WHERE source_kind = ${input.sourceKind}
-                  AND source_id = ${input.sourceId}
-                  AND status IN ('blocked', 'ignored')
-                ORDER BY created_at_ms DESC, id DESC
-                LIMIT ${retentionLimit}
-              )`
-            : sql`${communityBotPrivateInbox.id} NOT IN (
-                SELECT id FROM community_bot_private_inbox
-                WHERE source_kind = ${input.sourceKind}
-                  AND source_id = ${input.sourceId}
-                  AND status NOT IN ('pending', 'blocked', 'ignored')
-                ORDER BY created_at_ms DESC, id DESC
-                LIMIT ${retentionLimit}
-              )`,
+      db
+        .delete(communityBotPrivateInbox)
+        .where(
+          sql`${communityBotPrivateInbox.id} IN (
+            SELECT id FROM (
+              SELECT id, ROW_NUMBER() OVER (ORDER BY created_at_ms DESC, id DESC) AS rn
+              FROM community_bot_private_inbox
+              WHERE source_kind = CASE WHEN EXISTS (
+                  SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
+                ) THEN ${input.sourceKind} ELSE NULL END
+                AND source_id = ${input.sourceId}
+                AND status != 'pending'
+                AND ${bucketStatusCond}
+            ) WHERE rn > ${retentionLimit}
+          )`,
         ),
-      ),
     )
   }
 

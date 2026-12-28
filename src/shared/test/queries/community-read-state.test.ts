@@ -592,4 +592,46 @@ describe("markAllServerChannelsRead", () => {
       sqlite.close();
     }
   });
+
+  it("discoverVisibleChannelIdsForUser(onlyUnread) skips empty and read channels", async () => {
+    const { discoverVisibleChannelIdsForUser } = await import("../../src/community/kernel/discovery");
+    const { db, sqlite } = createMigratedDb();
+    try {
+      const t0 = "2026-10-01T00:00:00.000Z";
+      sqlite.exec(`
+        INSERT INTO user (id, email, name) VALUES ('u_r', 'r@t.dev', 'Reader'), ('u_s', 's@t.dev', 'Sender');
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+        VALUES ('srv_u', 'S', '1001', 'u_r', '${t0}');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+        VALUES ('sm_u', 'srv_u', 'u_r', 'owner', '${t0}');
+        INSERT INTO community_channel
+          (id, server_id, name, type, created_at, last_seq, last_visible_seq, last_message_at, message_count)
+        VALUES
+          ('ch_empty', 'srv_u', 'empty', 'text', '${t0}', 0, 0, NULL, 0),
+          ('ch_read', 'srv_u', 'read', 'text', '${t0}', 3, 3, '${t0}', 3),
+          ('ch_unread', 'srv_u', 'unread', 'text', '${t0}', 4, 4, '${t0}', 4);
+        INSERT INTO community_channel
+          (id, server_id, name, type, parent_channel_id, created_at,
+           last_seq, last_visible_seq, last_message_at, message_count)
+        VALUES
+          ('th_read', 'srv_u', 'th_read', 'thread', 'ch_read', '${t0}', 2, 2, '${t0}', 2),
+          ('th_unread', 'srv_u', 'th_unread', 'thread', 'ch_read', '${t0}', 2, 2, '${t0}', 2);
+        INSERT INTO account_channel_cursor
+          (account_id, channel_id, participating, floor_seq, read_seq,
+           read_message_id, read_at, has_unread, updated_rev)
+        VALUES
+          ('u_r', 'ch_read', 1, 0, 3, 'm_read_3', '${t0}', 0, 1),
+          ('u_r', 'ch_unread', 1, 0, 2, 'm_unread_2', '${t0}', 1, 1),
+          ('u_r', 'th_read', 1, 0, 2, 'm_thr_2', '${t0}', 0, 1),
+          ('u_r', 'th_unread', 1, 0, 1, 'm_thu_1', '${t0}', 1, 1);
+      `);
+      const unreadIds = await discoverVisibleChannelIdsForUser(db, "u_r", {
+        onlyParticipatingThreads: true,
+        onlyUnread: true,
+      });
+      expect(unreadIds.sort()).toEqual(["ch_unread", "th_unread"]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

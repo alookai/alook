@@ -9,6 +9,7 @@ import {
   communityMessageAttachment,
   communityMessageTag,
   communityPin,
+  communityQuestionTodo,
   communityReaction,
   communityReadStateRevision,
   communityUserProfile,
@@ -983,5 +984,89 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
     } finally {
       loggedHandle.sqlite.close();
     }
+  });
+
+  it("batchReadResourceBundle infers reply rows, reply media, and decision-card hydration", async () => {
+    const t0 = "2026-03-01T00:00:00.000Z";
+    await seedUsers(db, [
+      { id: "alice", name: "Alice", discriminator: "0001" },
+      { id: "bob", name: "Bob", discriminator: "0002" },
+    ]);
+    await seedServers(db, [{ id: "srv-b", name: "S", discriminator: "1001", ownerId: "alice" }]);
+    await seedChannels(db, [{ id: "ch-b", serverId: "srv-b", name: "gen", type: "text" }]);
+    await seedMessages(db, [
+      { id: "m-orig", channelId: "ch-b", authorId: "bob", content: "Orig", seq: 1, createdAt: t0 },
+      { id: "m-rep", channelId: "ch-b", authorId: "bob", content: "Rep", seq: 2, createdAt: t0 },
+      { id: "m-q", channelId: "ch-b", authorId: "bob", content: "Q?", seq: 3, createdAt: t0 },
+      { id: "m-q-ans", channelId: "ch-b", authorId: "alice", content: "A!", seq: 4, createdAt: t0 },
+    ]);
+    sqlite.prepare(`UPDATE community_message SET reply_to_id = 'm-orig' WHERE id = 'm-rep'`).run();
+    sqlite.prepare(`UPDATE community_message SET reply_to_id = 'm-q' WHERE id = 'm-q-ans'`).run();
+    await db.insert(communityAttachment).values({
+      id: "att-b1",
+      uploaderId: "bob",
+      r2Key: "uploads/b1.png",
+      filename: "b1.png",
+      contentType: "image/png",
+      size: 64,
+      createdAt: t0,
+    });
+    await db.insert(communityMessageAttachment).values({
+      messageId: "m-orig",
+      attachmentId: "att-b1",
+      position: 0,
+    });
+    await db.insert(communityReaction).values({
+      id: "rx-b1",
+      messageId: "m-orig",
+      userId: "alice",
+      emoji: "👍",
+      createdAt: t0,
+    });
+    await db.insert(communityQuestionTodo).values({
+      userId: "alice",
+      messageId: "m-q",
+      channelId: "ch-b",
+      createdAt: t0,
+      dismissedAt: t0,
+    });
+
+    const bundle = await batchReadResourceBundle(db, {
+      viewerId: "alice",
+      messageIdsToFetch: ["m-rep", "m-q"],
+      allowedChannelIds: ["ch-b"],
+      serverIds: [],
+      categoryIds: [],
+      dmIds: [],
+      initialProfileIds: ["alice", "bob"],
+      contextMessageIds: ["m-rep", "m-q"],
+      contextReplyToIds: [],
+      contextQuestionMessages: [
+        { id: "m-q", channelId: "ch-b" },
+        { id: "m-q", channelId: "ch-b" },
+        { id: "", channelId: "ch-b" },
+      ],
+    });
+    expect(bundle.contextReplyRows.map((m) => m.id)).toEqual(["m-orig"]);
+    expect(bundle.contextAttachments.map((a) => `${a.messageId}:${a.id}`)).toEqual(["m-orig:att-b1"]);
+    expect(bundle.contextReactionsByMessage["m-orig"]?.[0]?.emoji).toBe("👍");
+    expect(bundle.contextIncludesReplyMedia).toBe(true);
+    expect([...(bundle.contextDismissedQuestionMessageIds ?? [])]).toEqual(["m-q"]);
+    expect(bundle.contextRespondedUserIdsByMessageId?.get("m-q")).toEqual(["alice"]);
+
+    const emptyQ = await batchReadResourceBundle(db, {
+      viewerId: "alice",
+      messageIdsToFetch: [],
+      allowedChannelIds: [],
+      serverIds: [],
+      categoryIds: [],
+      dmIds: [],
+      initialProfileIds: [],
+      contextMessageIds: [],
+      contextReplyToIds: [],
+      contextQuestionMessages: [{ id: "", channelId: "" }],
+    });
+    expect(emptyQ.contextDismissedQuestionMessageIds).toBeUndefined();
+    expect(emptyQ.contextRespondedUserIdsByMessageId).toBeUndefined();
   });
 });

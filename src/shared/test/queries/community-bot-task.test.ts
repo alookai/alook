@@ -820,15 +820,26 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     }
 
     // Live-captured EQP on hasOwnerBotTasks & listOwnerBotTaskData (including Hide-My-Bots owner_sm + friendship joins):
-    // 0 full-table SCANs (ignoring virtual table json_each `owned_bot`) and 0 TEMP B-TREE
+    // 0 full-table SCANs on real DB tables (ignoring json_each virtual tables and bounded lbt_done_* CTEs).
+    const isBoundedDoneCte = (detail: string) =>
+      /\bSCAN lbt_done_(?:raw|pairs|readable)\b/.test(detail)
     for (const marker of ["hbt_act_anchor", "hbt_done_anchor", "lbt_act_anchor", "lbt_done_anchor"]) {
       const plan = explainFor(marker)
       expect(
-        plan.some((r) => /\bSCAN\b/.test(r.detail) && !r.detail.includes("VIRTUAL TABLE")),
+        plan.some(
+          (r) =>
+            /\bSCAN\b/.test(r.detail)
+            && !r.detail.includes("VIRTUAL TABLE")
+            && !(marker === "lbt_done_anchor" && isBoundedDoneCte(r.detail)),
+        ),
         `${marker} plan had unexpected table SCAN: ${JSON.stringify(plan)}`,
       ).toBe(false)
       expect(
-        plan.some((r) => r.detail.includes("TEMP B-TREE")),
+        plan.some(
+          (r) =>
+            r.detail.includes("TEMP B-TREE")
+            && !(marker === "lbt_done_anchor" && r.detail === "USE TEMP B-TREE FOR DISTINCT"),
+        ),
         `${marker} plan had TEMP B-TREE: ${JSON.stringify(plan)}`,
       ).toBe(false)
       expect(
@@ -1080,5 +1091,41 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_gdm_hid_run")).sourceMessage?.authorIsVisibleBot).toBe(0)
     expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_gdm_friend_run")).sourceMessage?.authorIsVisibleBot).toBe(1)
     expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_dm_hid_run")).sourceMessage?.authorIsVisibleBot).toBe(0)
+  })
+
+  it("backfills up to maxDone when bounded candidate window drops revoked-channel done events", async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+    sqlite.exec(`
+      INSERT INTO community_category (id, server_id, name, position, private, creator_id)
+      VALUES ('cat_revoked', 'srv_1', 'RevokedPriv', 9, 1, 'u_owner');
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at)
+      VALUES ('ch_revoked', 'srv_1', 'cat_revoked', 'revoked', 'text', 'u_owner', '${t0}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+      VALUES ('cm_rev_o', 'ch_revoked', 'u_owner', 'access', '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m_fb_1', 'u_owner', 'Readable old 1', 'default', '2026-12-20T00:01:00.000Z', 'ch_pub', 30),
+        ('m_fb_2', 'u_owner', 'Readable old 2', 'default', '2026-12-20T00:02:00.000Z', 'ch_pub', 31),
+        ('m_fb_3', 'u_owner', 'Revoked new 1', 'default', '2026-12-20T00:03:00.000Z', 'ch_revoked', 1),
+        ('m_fb_4', 'u_owner', 'Revoked new 2', 'default', '2026-12-20T00:04:00.000Z', 'ch_revoked', 2);
+    `)
+    const events = [
+      { channelId: "ch_pub", messageId: "m_fb_1", note: "old 1", createdAt: "2026-12-20T01:01:00.000Z" },
+      { channelId: "ch_pub", messageId: "m_fb_2", note: "old 2", createdAt: "2026-12-20T01:02:00.000Z" },
+      { channelId: "ch_revoked", messageId: "m_fb_3", note: "rev 1", createdAt: "2026-12-20T01:03:00.000Z" },
+      { channelId: "ch_revoked", messageId: "m_fb_4", note: "rev 2", createdAt: "2026-12-20T01:04:00.000Z" },
+    ]
+    for (const ev of events) {
+      await appendBotTaskEvent(db, { ownerUserId: "u_owner", botId: "b_alli", kind: "done", ...ev })
+    }
+
+    const res = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      visibleAnchorChannelIds: ["ch_pub", "ch_revoked"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+      maxDone: 2,
+    })
+    expect(res.recentDoneEvents.map((r) => r.messageId)).toEqual(["m_fb_2", "m_fb_1"])
   })
 })

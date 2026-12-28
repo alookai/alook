@@ -216,22 +216,24 @@ describe("community bot private inbox & webhook D1 queries", () => {
 
     const prunePlan = sqlite.prepare(
       `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox
-       WHERE source_kind = (
-         CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ?) THEN 'webhook' ELSE NULL END
-       )
-       AND source_id = ?
-       AND status NOT IN ('pending', 'blocked', 'ignored')
-       AND id NOT IN (
-         SELECT id FROM community_bot_private_inbox
-         WHERE source_kind = 'webhook'
-           AND source_id = ?
-           AND status NOT IN ('pending', 'blocked', 'ignored')
-         ORDER BY created_at_ms DESC, id DESC
-         LIMIT 50
+       WHERE id IN (
+         SELECT id FROM (
+           SELECT id, ROW_NUMBER() OVER (ORDER BY created_at_ms DESC, id DESC) AS rn
+           FROM community_bot_private_inbox
+           WHERE source_kind = CASE WHEN EXISTS (
+               SELECT 1 FROM community_bot_private_inbox WHERE id = ?
+             ) THEN 'webhook' ELSE NULL END
+             AND source_id = ?
+             AND status != 'pending'
+             AND status NOT IN ('pending', 'blocked', 'ignored')
+         ) WHERE rn > 50
        )`,
-    ).all("inb_probe", created.webhook.id, created.webhook.id) as Array<{ detail: string }>
+    ).all("inb_probe", created.webhook.id) as Array<{ detail: string }>
     expect(prunePlan.every((row) => !row.detail.includes("TEMP B-TREE"))).toBe(true)
-    expect(prunePlan.some((row) => row.detail.includes("idx_community_bot_private_inbox_source_created"))).toBe(true)
+    expect(prunePlan.every((row) => !row.detail.includes("MATERIALIZE"))).toBe(true)
+    expect(
+      prunePlan.filter((row) => row.detail.includes("idx_community_bot_private_inbox_source_created")),
+    ).toHaveLength(1)
 
     // P1-5: dedupe conflict with retentionLimit must return inserted=false and never prune existing rows
     const dedupeFirst = await makeDelivery(created.webhook.id, {

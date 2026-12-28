@@ -60,6 +60,10 @@ import {
   resolveChannelPermission,
   type ChannelPermissionOverrideRelation,
 } from "../../../lib/community-capabilities";
+import {
+  addBundleExtraContextSlots,
+  type BundleQuestionTarget,
+} from "./batch-bundle-context";
 import { createLogger } from "../../../logger";
 
 const log = createLogger({ service: "community-batch-reads" });
@@ -402,6 +406,7 @@ export async function batchReadResourceBundle(
     initialProfileIds: readonly string[];
     contextMessageIds?: readonly string[];
     contextReplyToIds?: readonly string[];
+    contextQuestionMessages?: readonly BundleQuestionTarget[];
     profileServerId?: string | null;
     alwaysHideNonFriendBots?: boolean;
     profileScope?: ActorVisibilityScope;
@@ -443,40 +448,29 @@ export async function batchReadResourceBundle(
           source: communityChannelMember.source,
         })
         .from(communityChannelMember)
-        .where(
-          and(
-            eq(communityChannelMember.userId, input.viewerId),
-            sql`${communityChannelMember.relation} IN ('access', 'notify')`,
-            inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueAllowedIds)),
-          ),
-        ),
+        .where(and(
+          eq(communityChannelMember.userId, input.viewerId),
+          sql`${communityChannelMember.relation} IN ('access', 'notify')`,
+          inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueAllowedIds)),
+        )),
     [],
   );
   const categorySlot = plan.addIf(
     uniqueCategoryIds.length > 0,
-    () =>
-      db
-        .select()
-        .from(communityCategory)
-        .where(inArray(communityCategory.id, jsonTextSet(db, uniqueCategoryIds))),
+    () => db.select().from(communityCategory).where(inArray(communityCategory.id, jsonTextSet(db, uniqueCategoryIds))),
     [],
   );
   const dmPeerSlot = plan.addIf(
     uniqueDmIds.length > 0,
     () =>
       db
-        .select({
-          channelId: communityChannelMember.channelId,
-          userId: communityChannelMember.userId,
-        })
+        .select({ channelId: communityChannelMember.channelId, userId: communityChannelMember.userId })
         .from(communityChannelMember)
-        .where(
-          and(
-            inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueDmIds)),
-            eq(communityChannelMember.relation, "access"),
-            ne(communityChannelMember.userId, input.viewerId),
-          ),
-        ),
+        .where(and(
+          inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueDmIds)),
+          eq(communityChannelMember.relation, "access"),
+          ne(communityChannelMember.userId, input.viewerId),
+        )),
     [],
   );
   const profileSlot = plan.addIf(
@@ -492,6 +486,14 @@ export async function batchReadResourceBundle(
         replyChannelIds: uniqueAllowedIds,
       })
     : null;
+  const extraContextSlots = addBundleExtraContextSlots(plan, db, {
+    viewerId: input.viewerId,
+    uniqueFetchIds: uniqueMessageIdsToFetch,
+    uniqueAllowedIds,
+    uniqueContextMessageIds,
+    uniqueContextReplyIds,
+    contextQuestionMessages: input.contextQuestionMessages,
+  });
 
   const res = await plan.execute(db);
   const rawServers = res.get(serverSlot);
@@ -511,6 +513,7 @@ export async function batchReadResourceBundle(
             : { kind: "viewer", viewerId: input.viewerId, alwaysHideNonFriends: input.alwaysHideNonFriendBots }),
       );
   const context = contextSlots?.read(res);
+  const { inferred, questionHydration } = extraContextSlots.read(res);
 
   return {
     messageRows: mapParsedMessages(res.get(msgSlot)),
@@ -519,9 +522,18 @@ export async function batchReadResourceBundle(
     categories: res.get(categorySlot),
     dmPeerRows: res.get(dmPeerSlot),
     initialProfiles,
-    contextAttachments: context?.attachments ?? [],
-    contextReactionsByMessage: context?.reactionsByMessage ?? {},
-    contextReplyRows: context?.replyRows ?? [],
+    contextAttachments: inferred?.replyAttachments.length
+      ? sortBatchedAttachments([...(context?.attachments ?? []), ...inferred.replyAttachments])
+      : (context?.attachments ?? []),
+    contextReactionsByMessage: inferred
+      ? { ...(context?.reactionsByMessage ?? {}), ...inferred.replyReactionsByMessage }
+      : (context?.reactionsByMessage ?? {}),
+    contextReplyRows: inferred ? mapParsedMessages(inferred.rawReplyRows) : (context?.replyRows ?? []),
+    contextIncludesReplyMedia: Boolean(inferred),
+    ...(questionHydration ? {
+      contextRespondedUserIdsByMessageId: questionHydration.respondedUserIdsByMessageId,
+      contextDismissedQuestionMessageIds: questionHydration.dismissedQuestionMessageIds,
+    } : {}),
   };
 }
 
