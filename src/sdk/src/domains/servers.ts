@@ -18,7 +18,7 @@ export {
   CHANNEL_CAPABILITY_ACCESS_TIER,
   allowsAccessTier,
   isWriteChannelCapability,
-} from "@alook/shared"
+} from "@alook/shared/community-capabilities"
 export type { AccessMode, AccessTier, BotAccessMode }
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
