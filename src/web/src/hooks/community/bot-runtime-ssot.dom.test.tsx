@@ -1,4 +1,5 @@
 import { BOT_ACTIVITY_PRESETS } from "@alook/shared"
+import { onlineManager } from "@tanstack/react-query"
 import { createElement, type ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, screen, waitFor } from "@/test/react-dom-harness"
@@ -1496,6 +1497,139 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         await Promise.resolve()
         expect(channelGetSpy).not.toHaveBeenCalled()
         previewHook.unmount()
+
+        // R3-P2-1: Transient 5xx / offline errors retry on reconnect/online (never tight-loop),
+        // permanent 404 settles, and stale in-flight GET cannot overwrite WS rename or delete.
+        channelGetSpy.mockReset()
+        const transientDeferred = new Map<string, { resolve: (v: { id: string; name?: string | null }) => void }>()
+        let ch500Calls = 0
+        let chNetCalls = 0
+        let ch404Calls = 0
+        channelGetSpy.mockImplementation((channelId: string) => {
+          if (channelId === "ch_r3_500") {
+            ch500Calls += 1
+            if (ch500Calls === 1) return Promise.reject({ status: 500 })
+            return Promise.resolve({ id: channelId, name: "Recovered 500" })
+          }
+          if (channelId === "ch_r3_net") {
+            chNetCalls += 1
+            if (chNetCalls === 1) return Promise.reject(new TypeError("Failed to fetch"))
+            return Promise.resolve({ id: channelId, name: "Recovered Online" })
+          }
+          if (channelId === "ch_r3_404") {
+            ch404Calls += 1
+            return Promise.reject({ status: 404 })
+          }
+          return new Promise((resolve) => {
+            transientDeferred.set(channelId, { resolve })
+          })
+        })
+
+        act(() => {
+          runtime.ws.actions.markAccessConnected()
+          runtime.ws.actions.applyBotRuntimeSnapshot([
+            {
+              botId: "bot_side",
+              machineId: "m_1",
+              online: true,
+              state: "idle",
+              clones: [
+                {
+                  id: "ch_r3_clone_rename",
+                  purpose: "New chat",
+                  status: "working",
+                  createdAt: "2026-12-28T00:05:00.000Z",
+                },
+              ],
+            },
+          ])
+        })
+        const r3Ids = ["ch_r3_500", "ch_r3_net", "ch_r3_404", "ch_r3_rename", "ch_r3_delete"]
+        const r3Hook = renderHook(() => useResolvedChannelTitles(r3Ids, true), { wrapper })
+        try {
+          await waitFor(() => {
+            expect(ch500Calls).toBe(1)
+            expect(chNetCalls).toBe(1)
+            expect(ch404Calls).toBe(1)
+            expect(transientDeferred.has("ch_r3_rename")).toBe(true)
+            expect(transientDeferred.has("ch_r3_delete")).toBe(true)
+          })
+          // No tight retry loop after transient failures.
+          await act(async () => { await Promise.resolve() })
+          expect(ch500Calls).toBe(1)
+          expect(chNetCalls).toBe(1)
+
+          // WS rename arrives for DM/sidechat and tracked clone even though channelTitleById never held "New chat".
+          act(() => {
+            projectCommunityWsEventToDb(qc, {
+              type: "community:channel.update",
+              serverId: null,
+              channelId: "ch_r3_rename",
+              changes: { name: "Fresh WS Name" },
+            })
+            projectCommunityWsEventToDb(qc, {
+              type: "community:channel.update",
+              serverId: "srv_1",
+              channelId: "ch_r3_clone_rename",
+              changes: { name: "Clone WS Name" },
+            })
+            projectCommunityWsEventToDb(qc, {
+              type: "community:channel.delete",
+              serverId: null,
+              channelId: "ch_r3_delete",
+            })
+          })
+          expect(runtime.ws.get().channelTitleById.get("ch_r3_rename")).toBe("Fresh WS Name")
+          expect(runtime.ws.get().channelTitleById.get("ch_r3_clone_rename")).toBe("Clone WS Name")
+
+          // Stale in-flight GET resolutions must NOT overwrite WS rename or resurrect deleted channel.
+          await act(async () => {
+            transientDeferred.get("ch_r3_rename")?.resolve({ id: "ch_r3_rename", name: "Old HTTP Name" })
+            transientDeferred.get("ch_r3_delete")?.resolve({ id: "ch_r3_delete", name: "Zombie Name" })
+            await Promise.resolve()
+          })
+          expect(runtime.ws.get().channelTitleById.get("ch_r3_rename")).toBe("Fresh WS Name")
+          expect(runtime.ws.get().channelTitleById.has("ch_r3_delete")).toBe(false)
+
+          // WS disconnect + reconnect clears failed set and retries 500 + net without re-fetching permanent 404.
+          act(() => {
+            runtime.ws.actions.markAccessDisconnected()
+            runtime.ws.actions.markAccessConnected()
+          })
+          await waitFor(() => {
+            expect(runtime.ws.get().channelTitleById.get("ch_r3_500")).toBe("Recovered 500")
+            expect(runtime.ws.get().channelTitleById.get("ch_r3_net")).toBe("Recovered Online")
+          })
+          expect(ch404Calls).toBe(1)
+
+          // onlineManager offline -> online also retries transient failures cleanly.
+          let onlineRetryCalls = 0
+          channelGetSpy.mockImplementation((channelId: string) => {
+            if (channelId === "ch_r3_online") {
+              onlineRetryCalls += 1
+              if (onlineRetryCalls === 1) return Promise.reject(new DOMException("Aborted", "AbortError"))
+              return Promise.resolve({ id: channelId, name: "Recovered After Online" })
+            }
+            return Promise.resolve({ id: channelId, name: null })
+          })
+          const onlineHook = renderHook(() => useResolvedChannelTitles(["ch_r3_online"], true), { wrapper })
+          try {
+            await waitFor(() => expect(onlineRetryCalls).toBe(1))
+            await act(async () => {
+              onlineManager.setOnline(false)
+              onlineManager.setOnline(true)
+              await Promise.resolve()
+            })
+            await waitFor(() => {
+              expect(runtime.ws.get().channelTitleById.get("ch_r3_online")).toBe("Recovered After Online")
+            })
+          } finally {
+            onlineManager.setOnline(true)
+            onlineHook.unmount()
+          }
+        } finally {
+          r3Hook.unmount()
+        }
       } finally {
         hooks.unmount()
       }
@@ -1504,4 +1638,73 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       qc.clear()
     }
   })
+
+  it(
+    "R3-P1-1: applyLiveBotRuntimeToProfile clears persisted active status for offline non-owned bots",
+    () => {
+      const offlineActive = applyLiveBotRuntimeToProfile(
+        {
+          id: "bot_non_owned",
+          name: "OtherBot",
+          discriminator: "1234",
+          kind: "bot",
+          presence: "online",
+          statusEmoji: "⚡",
+          statusText: "Working",
+        },
+        "bot_non_owned",
+        "offline",
+        undefined,
+      )
+      expect(offlineActive).toMatchObject({
+        id: "bot_non_owned",
+        presence: "offline",
+        statusEmoji: null,
+        statusText: null,
+      })
+
+      const offlineCustom = applyLiveBotRuntimeToProfile(
+        {
+          id: "bot_custom",
+          name: "CustomBot",
+          discriminator: "5678",
+          kind: "bot",
+          presence: "online",
+          statusEmoji: "🎨",
+          statusText: "Designing",
+        },
+        "bot_custom",
+        "offline",
+        undefined,
+      )
+      expect(offlineCustom).toMatchObject({
+        id: "bot_custom",
+        presence: "offline",
+        statusEmoji: "🎨",
+        statusText: "Designing",
+      })
+
+      // R3-P1-1 (review): Humans with custom status matching a bot preset keep their status offline.
+      const offlineHumanWithPreset = applyLiveBotRuntimeToProfile(
+        {
+          id: "u_human_preset",
+          name: "Alice",
+          discriminator: "0001",
+          kind: "human",
+          presence: "online",
+          statusEmoji: "⚡",
+          statusText: "Working",
+        },
+        "u_human_preset",
+        "offline",
+        undefined,
+      )
+      expect(offlineHumanWithPreset).toMatchObject({
+        id: "u_human_preset",
+        presence: "offline",
+        statusEmoji: "⚡",
+        statusText: "Working",
+      })
+    },
+  )
 })

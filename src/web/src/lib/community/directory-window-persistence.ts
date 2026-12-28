@@ -181,11 +181,63 @@ export function directoryWindowChannelMembershipIds(window: DirectoryWindow) {
   return window.kind === "channel-members" ? window.data.members.map(member => `${window.channelId}:${member.userId}:${window.data.relation}`) : []
 }
 
+function scrubHiddenBotMember<
+  T extends {
+    userId: string
+    isBot?: boolean
+    statusEmoji?: string | null
+    statusText?: string | null
+    addRestrictedReason?: "owner_not_in_channel"
+  },
+>(member: T, profilesById: ReadonlyMap<string, CommunityCollectionRows["profiles"]>): T {
+  const hasStaleBotFields = member.isBot === true || member.addRestrictedReason !== undefined
+  if (!hasStaleBotFields) return member
+  const profile = profilesById.get(member.userId)
+  const hiddenBot = member.isBot === false || (profile !== undefined && profile.kind !== "bot")
+  if (!hiddenBot) return member
+  const { addRestrictedReason: _stripped, ...rest } = member
+  return (member.isBot === false
+    ? rest
+    : { ...rest, isBot: false, statusEmoji: undefined, statusText: undefined }) as T
+}
+
 export function projectDirectoryWindow(window: DirectoryWindow, rows: Rows, retired: ReadonlySet<string> = new Set()): DirectoryWindow {
   if (window.kind === "invites") return { ...window, data: { ...window.data, invites: window.data.invites.filter(invite => !retired.has(auxiliaryWindowScopeKey({ kind: "invite", id: invite.code }))) } }
+  if (window.kind === "members") {
+    const profilesById = new Map(rows.profiles?.map(row => [row.id, row]))
+    return {
+      ...window,
+      data: {
+        ...window.data,
+        pages: window.data.pages.map(page => ({
+          ...page,
+          members: page.members.map(member => scrubHiddenBotMember(member, profilesById)),
+        })),
+      },
+    }
+  }
+  if (window.kind === "channel-members") {
+    const profilesById = new Map(rows.profiles?.map(row => [row.id, row]))
+    return {
+      ...window,
+      data: {
+        ...window.data,
+        members: window.data.members.map(member => scrubHiddenBotMember(member, profilesById)),
+      },
+    }
+  }
   if (window.kind === "addable") {
     const present = new Set(rows.channelMemberships?.filter(row => row.channelId === window.channelId && row.relation === window.data.relation).map(row => row.userId))
-    return { ...window, data: { ...window.data, members: window.data.members.filter(member => !present.has(member.userId)) } }
+    const profilesById = new Map(rows.profiles?.map(row => [row.id, row]))
+    return {
+      ...window,
+      data: {
+        ...window.data,
+        members: window.data.members
+          .filter(member => !present.has(member.userId))
+          .map(member => scrubHiddenBotMember(member, profilesById)),
+      },
+    }
   }
   if (window.kind === "invitable") {
     const friends = new Map(rows.friendships?.map(row => [row.id, row]))
