@@ -568,6 +568,8 @@ describe("DecisionCard", () => {
       "max-w-full",
       "overflow-x-auto",
       "overscroll-x-contain",
+      "scroll-fade-x",
+      "scroll-fade-4",
       "scrollbar-none",
       "py-2",
       "-my-2",

@@ -86,7 +86,7 @@ function TabsList({
     <div
       data-slot="tabs-list-scroll"
       className={cn(
-        "max-w-full overflow-x-auto overscroll-x-contain scrollbar-none py-2 -my-2",
+        "max-w-full overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scrollbar-none py-2 -my-2",
         scrollClassName,
       )}
     >
