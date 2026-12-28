@@ -1,10 +1,12 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createComputerDriverWithProvider, createFakeComputerProvider } from "@alook/computer-driver/testing";
 import {
   describeComputerCodeActSchema,
+  disposeComputerScriptWorkerPool,
   executeComputerScript,
   REMOTE_SCRIPT_MAX_TIMEOUT_MS,
   SCRIPT_MAX_SCREENSHOTS,
@@ -19,7 +21,8 @@ import {
 const tmpShotDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-csr-shot-"));
 const tmpShotFile = path.join(tmpShotDir, "shot-1.png");
 fs.writeFileSync(tmpShotFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]));
-afterAll(() => {
+afterAll(async () => {
+  await disposeComputerScriptWorkerPool();
   fs.rmSync(tmpShotDir, { recursive: true, force: true });
 });
 
@@ -687,5 +690,131 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
       }),
     ).rejects.toMatchObject({ code: "accessibility_error" });
     expect(Date.now() - tSpeciesSpin).toBeLessThan(1_500);
+  });
+
+  it("reuses warm workers without leaks, terminates on error/timeout/abort, and disposes cleanly", async () => {
+    const controller = makeFakeController();
+    await disposeComputerScriptWorkerPool();
+    const terminateSpy = vi.spyOn(Worker.prototype, "terminate");
+    try {
+      const first = await executeComputerScript({
+        actorKey: "pool-1",
+        allowMutations: false,
+        controller,
+        code: `globalThis.__leaked = 42; return typeof globalThis.__leaked;`,
+      });
+      expect(first.result).toBe("number");
+
+      const second = await executeComputerScript({
+        actorKey: "pool-2",
+        allowMutations: false,
+        controller,
+        code: `return typeof globalThis.__leaked;`,
+      });
+      expect(second.result).toBe("undefined");
+      expect(terminateSpy).toHaveBeenCalledTimes(0);
+
+      await expect(
+        executeComputerScript({
+          actorKey: "pool-err",
+          allowMutations: false,
+          controller,
+          code: `throw new Error("boom");`,
+        }),
+      ).rejects.toMatchObject({ message: "boom" });
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+
+      await expect(
+        executeComputerScript({
+          actorKey: "pool-timeout",
+          allowMutations: false,
+          controller,
+          timeoutMs: 600,
+          code: `while (true) {}`,
+        }),
+      ).rejects.toMatchObject({ code: "action_timeout" });
+      expect(terminateSpy).toHaveBeenCalledTimes(2);
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+
+      const ac = new AbortController();
+      setTimeout(() => ac.abort(), 80);
+      await expect(
+        executeComputerScript({
+          actorKey: "pool-abort",
+          allowMutations: false,
+          controller,
+          timeoutMs: 5_000,
+          signal: ac.signal,
+          code: `await c.sleep(3000); return 1;`,
+        }),
+      ).rejects.toMatchObject({ code: "action_timeout" });
+      expect(terminateSpy).toHaveBeenCalledTimes(3);
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+
+      const afterRecovery = await executeComputerScript({
+        actorKey: "pool-3",
+        allowMutations: false,
+        controller,
+        code: `return (await c.hostInfo()).platform;`,
+      });
+      expect(afterRecovery.result).toBe(process.platform);
+
+      expect(await disposeComputerScriptWorkerPool()).toBe(1);
+      expect(terminateSpy).toHaveBeenCalledTimes(4);
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const ttlRun = await executeComputerScript({
+          actorKey: "pool-ttl",
+          allowMutations: false,
+          controller,
+          code: `return 7;`,
+        });
+        expect(ttlRun.result).toBe(7);
+        vi.advanceTimersByTime(30_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(terminateSpy).toHaveBeenCalledTimes(5);
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+
+      const inFlight = executeComputerScript({
+        actorKey: "pool-inflight-dispose",
+        allowMutations: false,
+        controller,
+        code: `await c.sleep(150); return "done";`,
+      });
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+      expect((await inFlight).result).toBe("done");
+      expect(terminateSpy).toHaveBeenCalledTimes(6);
+      expect(await disposeComputerScriptWorkerPool()).toBe(0);
+
+      terminateSpy.mockRestore();
+      const origTerminate = Worker.prototype.terminate;
+      const emitOnTerminateSpy = vi.spyOn(Worker.prototype, "terminate").mockImplementationOnce(
+        function (this: Worker) {
+          this.emit("error", new Error("late worker error during terminate"));
+          return origTerminate.call(this);
+        },
+      );
+      try {
+        const warm = await executeComputerScript({
+          actorKey: "pool-term-err",
+          allowMutations: false,
+          controller,
+          code: `return "ok";`,
+        });
+        expect(warm.result).toBe("ok");
+        expect(await disposeComputerScriptWorkerPool()).toBe(1);
+        expect(emitOnTerminateSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        emitOnTerminateSpy.mockRestore();
+      }
+    } finally {
+      terminateSpy.mockRestore();
+      await disposeComputerScriptWorkerPool();
+    }
   });
 });

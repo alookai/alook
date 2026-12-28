@@ -75,3 +75,29 @@ export function advanceReadStateRevisionsForUsersBuilder(
     });
 }
 
+export const readStateRevisionSelectColumns = (userId: SQLWrapper) => ({
+  userId: sql<string>`${userId}`.as("user_id"),
+  revision: sql<number>`1`.as("revision"),
+  fullSyncRevision: sql<number>`0`.as("full_sync_revision"),
+});
+
+export function upsertReadStateRevisionsFromSelect(
+  db: Database,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  selected: any,
+) {
+  return db
+    .insert(communityReadStateRevision)
+    .select(selected)
+    .onConflictDoUpdate({
+      target: communityReadStateRevision.userId,
+      set: {
+        revision: sql`${communityReadStateRevision.revision} + 1`,
+      },
+    })
+    .returning({
+      userId: communityReadStateRevision.userId,
+      revision: communityReadStateRevision.revision,
+    });
+}
+

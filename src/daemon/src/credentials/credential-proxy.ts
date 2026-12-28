@@ -41,6 +41,7 @@ import type {
   InboxPullObservationFailureReason,
 } from "./proxy-inbox-observer.js";
 import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
+import { disposeComputerScriptWorkerPool } from "./computer-script-runner.js";
 import { createLazyComputerDriverController } from "./proxy-local-computer.js";
 import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
 import {
@@ -635,6 +636,7 @@ export async function startCredentialProxy(
         server.closeAllConnections?.();
         server.close(() => resolve());
       });
+      await disposeComputerScriptWorkerPool();
     },
   };
 }

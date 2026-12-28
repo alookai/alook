@@ -91,8 +91,16 @@ describe("dashboard schema, security guards, formatting, and filtering", () => {
     expect(formatDashboardValue(-0)).toBe("0");
     expect(formatDashboardValue(true)).toBe("Yes");
     expect(formatDashboardValue(false)).toBe("No");
+    expect(formatDashboardValue(1234, { type: "currency", currency: "" })).toBe("1234");
+    expect(formatDashboardValue(1234, { type: "number" })).toBe("1,234");
+    expect(formatDashboardValue(1234, { type: "currency", currency: "" })).toBe("1234");
     expect(formatDashboardValue(180000, { type: "currency", currency: "USD" }, true)).toBe("$180K");
     expect(formatDashboardValue(1234, { type: "currency", currency: "$$$" })).toBe("1234");
+    expect(formatDashboardValue(180000, { type: "currency", currency: "USD" }, true)).toBe("$180K");
+    for (let i = 0; i < 70; i += 1) {
+      const code = `X${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`;
+      expect(formatDashboardValue(12, { type: "currency", currency: code })).toContain("12");
+    }
     expect(formatDashboardValue(2.4, { type: "percent" })).toBe("2.4%");
     expect(formatDashboardValue(106, { type: "number", unit: "ms" })).toBe("106\u00A0ms");
     expect(formatDashboardValue(49, { type: "number", unit: "deals" })).toBe("49\u00A0deals");
