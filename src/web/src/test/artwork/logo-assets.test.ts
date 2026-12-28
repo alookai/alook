@@ -378,7 +378,11 @@ describe("logo asset generator", () => {
     for (const bundleName of ["Alook.icon", "AlookComputerUse.icon"]) {
       const bundleDir = resolve(repoRoot, "src/desktop/src-tauri/icons", bundleName)
       const manifest = JSON.parse(await readFile(resolve(bundleDir, "icon.json"), "utf8")) as {
-        groups?: Array<{ layers?: Array<{ "image-name"?: string }> }>
+        groups?: Array<{
+          name?: string
+          layers?: Array<{ "image-name"?: string }>
+          translucency?: { enabled?: boolean; value?: number }
+        }>
       }
       const referenced = new Set<string>()
       for (const group of manifest.groups ?? []) {
@@ -391,6 +395,10 @@ describe("logo asset generator", () => {
       expect(referenced.size).toBeGreaterThan(0)
       const onDisk = (await readdir(resolve(bundleDir, "Assets"))).sort()
       expect(onDisk).toEqual([...referenced].sort())
+      if (bundleName === "Alook.icon") {
+        const mascot = manifest.groups?.find(group => group.name === "Mascot")
+        expect(mascot?.translucency).toEqual({ enabled: false, value: 0 })
+      }
     }
   })
 })
