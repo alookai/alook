@@ -182,8 +182,8 @@ export async function completeBotCreation(
     description: string
     machineId: string
   }[],
-  options: { greet?: boolean; onlineMachineIds?: ReadonlySet<string> } = {},
-): Promise<{ dmIds: Map<string, string> }> {
+  options: { greet?: boolean } = {},
+): Promise<{ dmIds: Map<string, string>; onlineBotIds: ReadonlySet<string> | null }> {
   const greet = options.greet ?? true
   try {
     await queries.communityFriendship.ensureNewSiblingBotFriendships(
@@ -205,9 +205,9 @@ export async function completeBotCreation(
     }
   }
 
-  await fanOutBotActivation(
+  const onlineBotIds = await fanOutBotActivation(
     { env, db },
-    { ownerId, owner, bots, onlineMachineIds: options.onlineMachineIds },
+    { ownerId, owner, bots },
   )
 
   if (greet) {
@@ -238,7 +238,7 @@ export async function completeBotCreation(
     }
   }
 
-  return { dmIds }
+  return { dmIds, onlineBotIds }
 }
 
 function botLimitReachedResponse(
@@ -321,8 +321,7 @@ export async function createBotFromValidatedBody(
     )
   }
 
-  const machineOnline = machine.status === "online"
-  const { dmIds } = await completeBotCreation(
+  const { dmIds, onlineBotIds } = await completeBotCreation(
     env,
     db,
     userId,
@@ -336,11 +335,9 @@ export async function createBotFromValidatedBody(
         machineId: body.machineId,
       },
     ],
-    {
-      greet: body.greet,
-      onlineMachineIds: machineOnline ? new Set([body.machineId]) : new Set(),
-    },
+    { greet: body.greet },
   )
+  const machineOnline = onlineBotIds ? onlineBotIds.has(created.botId) : machine.status === "online"
 
   recordAnalyticsEvent(env, {
     kind: "operation",

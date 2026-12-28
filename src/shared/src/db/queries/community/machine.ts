@@ -1,4 +1,5 @@
 import { aliasedTable, and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core";
 import { jsonTextSet } from "../json-set";
 import {
   communityMachineToken,
@@ -924,51 +925,45 @@ export async function listServerBotPresenceAndStatuses(
   onlineBotUserIds: string[];
   botStatuses: BotSnapshotStatus[];
 }> {
+  const ownerUser = alias(user, "srv_bot_pres_owner_user");
+  const ownerMember = alias(communityServerMember, "srv_bot_pres_owner_member");
   const rows = await db
     .select({
       userId: user.id,
+      ownerUserId: user.ownerUserId,
       deletedAt: user.deletedAt,
       isActive: communityBotBinding.isActive,
       status: communityMachine.status,
       statusEmoji: communityUserProfile.statusEmoji,
       statusText: communityUserProfile.statusText,
       ownerHideMyBots: communityServerMember.hideMyBots,
+      ownerActiveId: sql<string | null>`${ownerUser.id}`.as("owner_active_id"),
+      ownerMemberId: sql<string | null>`${ownerMember.id}`.as("owner_member_id"),
     })
     .from(communityServerMember)
     .innerJoin(user, eq(user.id, communityServerMember.userId))
+    .leftJoin(ownerUser, and(eq(ownerUser.id, user.ownerUserId), isNull(ownerUser.deletedAt)))
     .leftJoin(
-      communityBotBinding,
-      eq(communityBotBinding.userId, user.id),
+      ownerMember,
+      and(eq(ownerMember.serverId, communityServerMember.serverId), eq(ownerMember.userId, user.ownerUserId)),
     )
-    .leftJoin(
-      communityMachine,
-      eq(communityMachine.id, communityBotBinding.machineId),
-    )
-    .leftJoin(
-      communityUserProfile,
-      eq(communityUserProfile.userId, user.id),
-    )
-    .where(
-      and(
-        eq(communityServerMember.serverId, serverId),
-        // Unary `+` prevents SQLite from driving via the global `(isBot, ...)` index instead of `uq_server_member_server_user (server_id=?)`.
-        sql`+${user.isBot} = 1`,
-      ),
-    );
+    .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+    .leftJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+    .where(and(eq(communityServerMember.serverId, serverId), sql`+${user.isBot} = 1`));
   const botUserIds: string[] = [];
   const onlineBotUserIds: string[] = [];
   const visibleBotUserIds: string[] = [];
   const botStatuses: BotSnapshotStatus[] = [];
   for (const row of rows) {
     botUserIds.push(row.userId);
-    const isVisibleBot = row.ownerHideMyBots === false;
+    const isVisibleBot = row.ownerHideMyBots === false
+      && row.ownerUserId !== null
+      && row.ownerUserId !== row.userId
+      && row.ownerActiveId !== null
+      && row.ownerMemberId !== null;
     if (isVisibleBot) visibleBotUserIds.push(row.userId);
-    if (
-      row.deletedAt === null
-      && row.isActive === true
-      && row.status !== null
-      && isPresenceOnline(row.status)
-    ) {
+    if (row.deletedAt === null && row.isActive === true && row.status !== null && isPresenceOnline(row.status)) {
       onlineBotUserIds.push(row.userId);
       if (isVisibleBot) {
         const activeStatus = toActiveBotSnapshotStatus(row.userId, row.statusEmoji, row.statusText);

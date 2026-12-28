@@ -341,29 +341,32 @@ export function buildBotSoftDeleteFanoutTasks(
     ownerId: string
     snapshot: BotSoftDeleteSnapshot
     teardownRemoteLocalClones?: { hostMachineId: string | null }
+    skipOwnerDeliveries?: boolean
   },
 ): Array<() => Promise<unknown>> {
-  const { botId, ownerId, snapshot, teardownRemoteLocalClones } = input
+  const { botId, ownerId, snapshot, teardownRemoteLocalClones, skipOwnerDeliveries } = input
   const followUpdatedAt = new Date().toISOString()
-  const ownerDeliveries = [
-    {
-      userId: ownerId,
-      event: { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [botId] },
-    },
-    ...snapshot.priorFollows.map((follow) => ({
-      userId: ownerId,
-      event: {
-        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
-        channelId: follow.channelId,
-        serverId: follow.serverId,
-        botId,
-        state: "unfollowed" as const,
-        updatedAt: followUpdatedAt,
-      },
-    })),
-  ]
+  const ownerDeliveries = skipOwnerDeliveries
+    ? []
+    : [
+        {
+          userId: ownerId,
+          event: { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [botId] },
+        },
+        ...snapshot.priorFollows.map((follow) => ({
+          userId: ownerId,
+          event: {
+            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+            channelId: follow.channelId,
+            serverId: follow.serverId,
+            botId,
+            state: "unfollowed" as const,
+            updatedAt: followUpdatedAt,
+          },
+        })),
+      ]
   const tasks: Array<() => Promise<unknown>> = [
-    () => broadcastDeliveriesSafe(deps, ownerDeliveries),
+    ...(ownerDeliveries.length > 0 ? [() => broadcastDeliveriesSafe(deps, ownerDeliveries)] : []),
     ...(snapshot.priorScheduleEventIds.length > 0
       ? [
           () =>
@@ -479,12 +482,11 @@ export async function fanOutBotActivation(
     ownerId: string
     owner?: { name: string; discriminator: string } | null
     bots: readonly BotLifecycleFanoutTarget[]
-    onlineMachineIds?: ReadonlySet<string>
     emitFollowUpdates?: boolean
   },
-): Promise<void> {
-  const { ownerId, bots, onlineMachineIds, emitFollowUpdates } = input
-  if (bots.length === 0) return
+): Promise<ReadonlySet<string> | null> {
+  const { ownerId, bots, emitFollowUpdates } = input
+  if (bots.length === 0) return new Set()
   const owner = input.owner !== undefined
     ? input.owner
     : await queries.user.getUserPublic(deps.db, ownerId).catch((err) => {
@@ -507,29 +509,38 @@ export async function fanOutBotActivation(
       })
     }
   }
-  const onlineBotIds = onlineMachineIds === undefined
-    ? await queries.communityMachine
-        .getBotPresenceStates(deps.db, bots.map((b) => b.id))
-        .then((res) => res.onlineBotUserIds)
-        .catch((err) => {
-          log.warn("bot_activation_presence_lookup_failed", { ownerId, err: String(err) })
-          return null
-        })
-    : null
+  const readOnlineBotIds = (ids: readonly string[]): Promise<ReadonlySet<string> | null> =>
+    queries.communityMachine
+      .getBotPresenceStates(deps.db, [...ids])
+      .then((res) => res.onlineBotUserIds)
+      .catch((err) => {
+        log.warn("bot_activation_presence_lookup_failed", { ownerId, err: String(err) })
+        return null
+      })
+  const onlineBotIds = await readOnlineBotIds(bots.map((b) => b.id))
   const onlineIds: string[] = []
   const runtimeEntries: OwnedBotRuntimeEntry[] = []
   for (const bot of bots) {
-    const online = onlineMachineIds !== undefined
-      ? Boolean(bot.machineId && onlineMachineIds.has(bot.machineId))
-      : (onlineBotIds?.has(bot.id) ?? false)
-    if (!online) continue
+    if (!onlineBotIds?.has(bot.id)) continue
     onlineIds.push(bot.id)
     if (bot.machineId) {
-      runtimeEntries.push({ botId: bot.id, machineId: bot.machineId, online: true, state: "idle", clones: [] })
+      runtimeEntries.push({
+        botId: bot.id,
+        machineId: bot.machineId,
+        online: true,
+        state: "idle",
+        clones: [],
+      })
     }
   }
+  const areAllStillOnline = async (): Promise<boolean> => {
+    const live = await readOnlineBotIds(onlineIds)
+    return Boolean(live && onlineIds.every((id) => live.has(id)))
+  }
   await Promise.all([
-    onlineIds.length > 0 ? fanOutBotsPresenceUpdate(deps, onlineIds, true, ownerId) : undefined,
+    onlineIds.length > 0
+      ? fanOutBotsPresenceUpdate(deps, onlineIds, true, ownerId, { shouldBroadcast: areAllStillOnline })
+      : undefined,
     runtimeEntries.length > 0
       ? broadcastToUserSafe(deps, ownerId, { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: runtimeEntries })
       : undefined,
@@ -540,6 +551,7 @@ export async function fanOutBotActivation(
         }))
       : []),
   ])
+  return onlineBotIds
 }
 
 export async function fanOutBotDeactivation(

@@ -368,5 +368,100 @@ describe("Hide My Bots Round 2 API security regressions", () => {
     ])
     expect(hiddenKeys.has("bot_orph2\u0000ch_open")).toBe(true)
     expect(hiddenKeys.get("bot_orph2\u0000ch_open")).toBeNull()
+
+    // Round 4 P2-4: all 5 visibility-twin SQL sites enforce ownerMember + active ownerUser fail-closed
+    sqlite.exec(`
+      INSERT OR IGNORE INTO community_machine (
+        id, user_id, display_name, hostname, platform, arch, status, last_seen_at, created_at, updated_at
+      ) VALUES (
+        'm-orph2', 'owner_orph2', 'OrphMac', 'orph.local', 'darwin', 'arm64',
+        'online', '${nowIso}', '${oldIso}', '${nowIso}'
+      );
+      INSERT OR IGNORE INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+      VALUES ('bot_orph2', 'm-orph2', 'claude-code', 1, '${oldIso}');
+      INSERT INTO user (
+        id, name, email, emailVerified, image, avatarVersion,
+        createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt
+      ) VALUES (
+        'owner_del_srv', 'DeletedOwner', 'delown@r2.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '9913', 0, NULL, '${nowIso}'
+      ), (
+        'bot_del_owner', 'DelOwnerBot', 'bdelown@bots.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '9914', 1, 'owner_del_srv', NULL
+      ), (
+        'bot_observer', 'ObsBot', 'bobs@bots.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '9915', 1, 'admin_u', NULL
+      );
+      INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text)
+      VALUES ('bot_del_owner', 'DelOwner bio', '⚡', 'Working');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_open_del_o', 'srv_open', 'owner_del_srv', 'member', 0, '${oldIso}'),
+        ('sm_open_del_b', 'srv_open', 'bot_del_owner', 'member', 0, '${oldIso}'),
+        ('sm_open_obs_b', 'srv_open', 'bot_observer', 'member', 0, '${oldIso}');
+      INSERT INTO community_machine (
+        id, user_id, display_name, hostname, platform, arch, status, last_seen_at, created_at, updated_at
+      ) VALUES (
+        'm-del-own', 'owner_del_srv', 'DelMac', 'del.local', 'darwin', 'arm64',
+        'online', '${nowIso}', '${oldIso}', '${nowIso}'
+      );
+      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+      VALUES ('bot_del_owner', 'm-del-own', 'claude-code', 1, '${oldIso}');
+      INSERT INTO community_message (id, channel_id, seq, author_id, content, created_at)
+      VALUES ('msg_open_mark', 'ch_open', 1, 'admin_u', 'hello', '${oldIso}');
+      INSERT INTO community_message_mark (id, message_id, channel_id, user_id, note, created_at, updated_at) VALUES
+        ('mk_orph', 'msg_open_mark', 'ch_open', 'bot_orph2', 'orphan-note', '${oldIso}', '${oldIso}'),
+        ('mk_del', 'msg_open_mark', 'ch_open', 'bot_del_owner', 'del-owner-note', '${oldIso}', '${oldIso}'),
+        ('mk_vis', 'msg_open_mark', 'ch_open', 'bot_stealth', 'visible-note', '${oldIso}', '${oldIso}');
+    `)
+
+    // 1. listServerBotPresenceAndStatuses
+    const srvPres = await queries.communityMachine.listServerBotPresenceAndStatuses(db, "srv_open")
+    expect(srvPres.botUserIds).toEqual(expect.arrayContaining(["bot_stealth", "bot_orph2", "bot_del_owner"]))
+    expect(srvPres.visibleBotUserIds).toContain("bot_stealth")
+    expect(srvPres.visibleBotUserIds).not.toContain("bot_orph2")
+    expect(srvPres.visibleBotUserIds).not.toContain("bot_del_owner")
+    expect(srvPres.botStatuses.map((s) => s.userId)).toContain("bot_stealth")
+    expect(srvPres.botStatuses.map((s) => s.userId)).not.toContain("bot_orph2")
+    expect(srvPres.botStatuses.map((s) => s.userId)).not.toContain("bot_del_owner")
+
+    // 2. listVisibleServerIdsForBots
+    const visServers = await queries.communityMember.listVisibleServerIdsForBots(db, [
+      "bot_stealth",
+      "bot_orph2",
+      "bot_del_owner",
+    ])
+    expect(visServers.get("bot_stealth")).toEqual(["srv_open"])
+    expect(visServers.get("bot_orph2")).toBeUndefined()
+    expect(visServers.get("bot_del_owner")).toBeUndefined()
+
+    // 3. getBotCoMemberAudienceSplit
+    const orphSplit = await queries.communityMember.getBotCoMemberAudienceSplit(db, "bot_orph2")
+    expect(orphSplit.visibleCoMembers).toEqual([])
+    expect(orphSplit.hiddenOnlyCoMembers).toContain("stranger_u")
+    const delSplit = await queries.communityMember.getBotCoMemberAudienceSplit(db, "bot_del_owner")
+    expect(delSplit.visibleCoMembers).toEqual([])
+    expect(delSplit.hiddenOnlyCoMembers).toContain("stranger_u")
+    const visSplit = await queries.communityMember.getBotCoMemberAudienceSplit(db, "bot_stealth")
+    expect(visSplit.visibleCoMembers).toContain("stranger_u")
+
+    // 4. buildResourceProfilesQuery
+    const resRows = await queries.communityUserProfile.buildResourceProfilesQuery(
+      db,
+      ["bot_stealth", "bot_orph2", "bot_del_owner"],
+      "srv_open",
+    )
+    const hiddenRes = queries.communityUserProfile.hiddenBotIdsFromServerProfileRows(resRows)
+    expect(hiddenRes.has("bot_stealth")).toBe(false)
+    expect(hiddenRes.has("bot_orph2")).toBe(true)
+    expect(hiddenRes.has("bot_del_owner")).toBe(true)
+
+    // 5. listOtherBotMarks
+    const otherMarks = await queries.communityMessageMark.listOtherBotMarks(db, "bot_observer", [
+      "msg_open_mark",
+    ])
+    const markHandles = (otherMarks.get("msg_open_mark") ?? []).map((m) => m.handle)
+    expect(markHandles).toContain("@StealthBot#6011")
+    expect(markHandles).not.toContain("@OrphBot2#9912")
+    expect(markHandles).not.toContain("@DelOwnerBot#9914")
   })
 })

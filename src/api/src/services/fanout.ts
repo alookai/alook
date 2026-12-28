@@ -16,6 +16,7 @@ import {
   type ApiBroadcastDeps,
   type ApiCommunityUserDelivery,
 } from "./broadcast"
+import { syncServerRoomPresence } from "./presence"
 
 const log = createLogger({ service: "api-community-fanout" })
 const WORKERS_MAX_SIMULTANEOUS_CONNECTIONS = 6
@@ -581,6 +582,7 @@ export async function fanoutServerMemberRemoval(
   const tasks: Array<() => Promise<void>> = []
   if (opts.removedUserIds.length > 0) {
     tasks.push(() => publishServerMemberLeaves(deps, opts.serverId, opts.removedUserIds))
+    tasks.push(() => syncServerRoomPresence(deps.env, [opts.serverId], opts.removedUserIds, false))
   }
   if (opts.railChangedUserId) {
     const userId = opts.railChangedUserId

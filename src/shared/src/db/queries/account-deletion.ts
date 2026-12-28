@@ -26,6 +26,7 @@ import {
   communityMachineCredential,
 } from "../community-machine-schema"
 import { communityPage } from "../page-schema"
+import { communityScheduleEvent } from "../community-schedule-schema"
 import type { Database } from ".."
 
 const deviceCode = sqliteTable("deviceCode", {
@@ -491,6 +492,26 @@ export async function beginAccountDeletion(db: Database, userId: string) {
     db.delete(communityServerMember).where(inArray(communityServerMember.userId, identitiesQuery)),
     db.update(user).set({ updatedAt: now }).where(eq(user.id, userId)),
   ])
+}
+
+export async function listOwnerScheduleEventIdsByCreator(
+  db: Database,
+  ownerId: string,
+): Promise<Map<string, string[]>> {
+  const rows = await db
+    .select({
+      id: communityScheduleEvent.id,
+      createdByUserId: communityScheduleEvent.createdByUserId,
+    })
+    .from(communityScheduleEvent)
+    .where(eq(communityScheduleEvent.ownerUserId, ownerId))
+  const byCreator = new Map<string, string[]>()
+  for (const row of rows) {
+    const list = byCreator.get(row.createdByUserId)
+    if (list) list.push(row.id)
+    else byCreator.set(row.createdByUserId, [row.id])
+  }
+  return byCreator
 }
 
 export async function listPendingAccountDeletions(db: Database) {

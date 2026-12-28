@@ -46,9 +46,11 @@ import {
   clearMachinePendingSync,
   HANDLE_KEY,
   IDENTITY_KEY,
+  isMachineSocketOpen,
   RUNTIME_ERROR_KEY,
 } from "./internal"
 import type {
+  CommunityMachineConnectionState,
   CommunityMachineHandle,
   CommunityMachineIdentity,
   ConnectionState,
@@ -457,6 +459,21 @@ export async function acceptCommunityMachineWebSocket(
     connectedAt: Date.now(),
   } as ConnectionState)
 
+  for (const existing of context.ctx.getWebSockets()) {
+    if (existing === server) continue
+    const prev = existing.deserializeAttachment() as ConnectionState | null | undefined
+    if (
+      prev?.type !== "community-machine"
+      || prev.userId !== auth.userId
+      || prev.machineId !== auth.machineId
+    ) continue
+    if (context.machineRuntimeSync?.latestReadySocket === existing) {
+      context.machineRuntimeSync.latestReadySocket = null
+    }
+    try { existing.serializeAttachment({ ...prev, authenticated: false }) } catch { /* ok */ }
+    try { existing.close(1000, "Superseded") } catch { /* ok */ }
+  }
+
   const identity: CommunityMachineIdentity = {
     userId: auth.userId,
     machineId: auth.machineId,
@@ -537,16 +554,31 @@ function forwardToCommunityMachine(
 ): { sent: number; unsupported: number } {
   let sent = 0
   let unsupported = 0
+  const candidates: Array<{ ws: WebSocket; state: CommunityMachineConnectionState }> = []
   for (const ws of context.ctx.getWebSockets()) {
+    if (!isMachineSocketOpen(ws)) continue
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type === "community-machine" && state.authenticated) {
-      if (capability && !state[capability]) { unsupported++; continue }
-      try {
-        ws.send(message)
-        sent++
-        if (singleSocket) break
-      } catch { /* ok */ }
+      candidates.push({ ws, state })
     }
+  }
+  if (singleSocket && candidates.length > 1) {
+    const latestReady = context.machineRuntimeSync?.latestReadySocket ?? null
+    const recency = (s: CommunityMachineConnectionState) =>
+      Math.max(s.lastHeartbeatAckAt ?? 0, s.connectedAt ?? 0)
+    candidates.sort((a, b) => {
+      if (a.ws === latestReady && b.ws !== latestReady) return -1
+      if (b.ws === latestReady && a.ws !== latestReady) return 1
+      return recency(b.state) - recency(a.state)
+    })
+  }
+  for (const { ws, state } of candidates) {
+    if (capability && !state[capability]) { unsupported++; continue }
+    try {
+      ws.send(message)
+      sent++
+      if (singleSocket) break
+    } catch { /* ok */ }
   }
   return { sent, unsupported }
 }
@@ -554,6 +586,7 @@ function forwardToCommunityMachine(
 function forwardBatchToCommunityMachine(context: WsDurableContext, frames: readonly string[]): { sent: number } {
   let sent = 0
   for (const ws of context.ctx.getWebSockets()) {
+    if (!isMachineSocketOpen(ws)) continue
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "community-machine" || !state.authenticated) continue
     let deliveredAll = true
