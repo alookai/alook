@@ -4775,7 +4775,9 @@
         "MessageTimelineRail",
         "MessageTimelineSlot",
         "TimelineParticipantAvatar",
-        "TimelinePreviewCard"
+        "TimelinePreviewCard",
+        "TimelinePreviewReplyRow",
+        "TimelinePreviewTaskRow"
       ],
       "kind": "composition",
       "examples": [
