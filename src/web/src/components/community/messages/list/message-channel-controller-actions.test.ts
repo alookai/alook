@@ -238,7 +238,11 @@ describe("createMessageActions", () => {
     await vi.waitFor(() => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("hello")
       expect(mocks.toast).not.toHaveBeenCalled()
-      expect(mocks.toastApiError).toHaveBeenCalledExactlyOnceWith(failure, "Failed to copy message", expect.any(Function))
+      expect(mocks.toastApiError).toHaveBeenCalledExactlyOnceWith(
+        failure,
+        "Failed to copy message",
+        expect.any(Function),
+      )
     })
     const original = mocks.toastApiError.mock.calls[0][2] as (() => void) & { signal: AbortSignal }
     expect(original.signal.aborted).toBe(false)

@@ -842,7 +842,11 @@ describe("MessageShareDialog exports", () => {
       if (cmd === "file_save_begin") return { attemptId: (args!.payload as { attemptId: string }).attemptId }
       if (cmd === "file_save_write_chunk") {
         const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
-        return { attemptId: p.attemptId, sequence: p.sequence + 1, bytes: p.offset + Buffer.from(p.data, "base64").byteLength }
+        return {
+          attemptId: p.attemptId,
+          sequence: p.sequence + 1,
+          bytes: p.offset + Buffer.from(p.data, "base64").byteLength,
+        }
       }
       if (cmd === "file_save_commit_action") {
         const p = args!.payload as { attemptId: string; bytes: number; action: string }

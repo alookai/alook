@@ -201,8 +201,13 @@ export function createMessageActions({
         if (!message) return
         const content = selectedText ?? message.content ?? ""
         if (!content) return
-        try { await copyTextToClipboard(content); original(); toast("Copied to clipboard") }
-        catch (error) { if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original) }
+        try {
+          await copyTextToClipboard(content)
+          original()
+          toast("Copied to clipboard")
+        } catch (error) {
+          if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original)
+        }
       })()
     },
     onDelete: async (id) => {

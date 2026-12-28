@@ -106,7 +106,11 @@ async function resolveBlobFromSource(
   if (maxBytes && blob.size > maxBytes) {
     throw new ShareImageExportError("image_too_large", "Image is too large")
   }
-  const contentType = source.contentType || response.headers.get("content-type") || blob.type || "application/octet-stream"
+  const contentType =
+    source.contentType
+    || response.headers.get("content-type")
+    || blob.type
+    || "application/octet-stream"
   return { blob, name: fileSaveName(source.name), contentType }
 }
 

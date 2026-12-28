@@ -239,8 +239,20 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" className={control} onClick={async () => {
           const assert = source.capture()
-          try { assert(); await copyTextToClipboard(result.secret); assert(); setCopyState("copied") } catch (cause) {
-            if (!isAbortError(cause)) { try { assert(); setCopyState("error") } catch { return } }
+          try {
+            assert()
+            await copyTextToClipboard(result.secret)
+            assert()
+            setCopyState("copied")
+          } catch (cause) {
+            if (!isAbortError(cause)) {
+              try {
+                assert()
+                setCopyState("error")
+              } catch {
+                return
+              }
+            }
           }
         }}><Copy className="size-4" />{copyState === "copied" ? "Copied" : "Copy code"}</Button>
         <span role="status" className="text-xs text-muted-foreground">{copyState === "error" ? "Copy failed. Select the code and copy it manually." : copyState === "copied" ? "Code copied" : ""}</span>

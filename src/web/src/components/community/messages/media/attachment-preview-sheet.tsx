@@ -113,7 +113,12 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
           + "disabled:text-muted-foreground sm:h-7 sm:flex-none"
         }
       >
-        <Icon className={`size-3.5 ${download.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`} />
+        <Icon
+          className={cn(
+            "size-3.5",
+            download.state.status === "downloading" && "animate-spin motion-reduce:animate-none",
+          )}
+        />
         <span>{download.state.status === "downloading" ? "Cancel" : statusText ?? defaultLabel}</span>
       </Button>
       {transfer.canShare && (

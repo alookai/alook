@@ -821,7 +821,12 @@ function ServerSettingsHost({
               const assert = settingsView.capture()
               assert()
               void copyTextToClipboard(`${window.location.origin}/c/invite/${code}`).then(
-                () => { try { assert(); toast("Invite copied") } catch {} },
+                () => {
+                  try {
+                    assert()
+                    toast("Invite copied")
+                  } catch {}
+                },
                 (error) => toastApiError(error, "Couldn't copy invite", assert),
               )
             }}

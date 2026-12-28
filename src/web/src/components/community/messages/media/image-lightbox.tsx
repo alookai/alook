@@ -277,8 +277,12 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           tooltip="Zoom out" disabled={!canInteract} onClick={zoomOut}
         ><MinusIcon /></IconButton>
         <IconButton
-          variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
-          tooltip="Fit image" disabled={!canInteract || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}
+          variant="ghost"
+          size="icon"
+          className="hidden size-11 sm:inline-flex sm:size-9"
+          tooltip="Fit image"
+          disabled={!canInteract || (view.scale === 1 && view.x === 0 && view.y === 0)}
+          onClick={reset}
         ><RotateCcwIcon /></IconButton>
         <IconButton
           variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
@@ -298,8 +302,12 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         )}
         {transfer.canCopyImage && (
           <IconButton
-            variant="ghost" size="icon" data-testid={tid.lightboxCopyImage}
-            className="size-11 sm:size-9" disabled={transfer.busyAction !== null} aria-busy={transfer.busyAction === "copy"}
+            variant="ghost"
+            size="icon"
+            data-testid={tid.lightboxCopyImage}
+            className="size-11 sm:size-9"
+            disabled={transfer.busyAction !== null}
+            aria-busy={transfer.busyAction === "copy"}
             aria-label={transfer.copied ? `Copied ${image.name}` : `Copy ${image.name}`}
             tooltip={transfer.busyAction === "copy" ? "Copying…" : transfer.copied ? "Copied" : "Copy"}
             onClick={() => { void transfer.copyImage() }}
@@ -311,10 +319,24 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         )}
         {transfer.canSaveToPhotos && (
           <IconButton
-            variant="ghost" size="icon" data-testid={tid.lightboxSavePhotos}
-            className="size-11 sm:size-9" disabled={transfer.busyAction !== null} aria-busy={transfer.busyAction === "photos"}
-            aria-label={transfer.savedToPhotos ? `Saved ${image.name} to Photos` : `Save photo ${image.name}`}
-            tooltip={transfer.busyAction === "photos" ? "Saving…" : transfer.savedToPhotos ? "Saved to Photos" : "Save photo"}
+            variant="ghost"
+            size="icon"
+            data-testid={tid.lightboxSavePhotos}
+            className="size-11 sm:size-9"
+            disabled={transfer.busyAction !== null}
+            aria-busy={transfer.busyAction === "photos"}
+            aria-label={
+              transfer.savedToPhotos
+                ? `Saved ${image.name} to Photos`
+                : `Save photo ${image.name}`
+            }
+            tooltip={
+              transfer.busyAction === "photos"
+                ? "Saving…"
+                : transfer.savedToPhotos
+                  ? "Saved to Photos"
+                  : "Save photo"
+            }
             onClick={() => { void transfer.saveToPhotos() }}
           >
             {transfer.busyAction === "photos"
@@ -349,13 +371,19 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         </IconButton>
         {transfer.canShare && (
           <IconButton
-            variant="ghost" size="icon" data-testid={tid.lightboxShare}
-            className="size-11 sm:size-9" disabled={transfer.busyAction !== null} aria-busy={transfer.busyAction === "share"}
+            variant="ghost"
+            size="icon"
+            data-testid={tid.lightboxShare}
+            className="size-11 sm:size-9"
+            disabled={transfer.busyAction !== null}
+            aria-busy={transfer.busyAction === "share"}
             aria-label={`Share ${image.name}`}
             tooltip={transfer.busyAction === "share" ? "Sharing…" : "Share"}
             onClick={() => { void transfer.share() }}
           >
-            {transfer.busyAction === "share" ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Share2 />}
+            {transfer.busyAction === "share"
+              ? <Loader2 className="animate-spin motion-reduce:animate-none" />
+              : <Share2 />}
           </IconButton>
         )}
         <span role="status" className="sr-only">{downloadStatus}</span>
