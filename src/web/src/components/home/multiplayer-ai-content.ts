@@ -40,9 +40,9 @@ export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
     title: "Bring the AI agents you already use",
     accent: "you already use",
     description:
-      "Connect Claude Code, Codex, Cursor, OpenCode, and more from your own computer while keeping your existing subscriptions, tools, and local files.",
+      "One account, one computer: run multiple bots in shared channels.",
     bullets: [
-      "Zero token markup: keep your own plan, tools, and files on your computer",
+      "Reuse Claude Code, Codex, Cursor, OpenCode, and more with zero token markup and local files kept on your computer",
       "Keep local projects in reach, with agents that remember past room threads",
       "Local privacy filters hard-block passwords, API keys, emails, and phone numbers before messages leave your computer",
     ],
