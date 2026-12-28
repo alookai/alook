@@ -2033,7 +2033,7 @@ describe("useUserWs", () => {
     ws.pong(nonce)
     ws.simulateClose()
     ws.simulateError()
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS - 1)
 
     expect(onDisconnect).toHaveBeenCalledOnce()
     expect(MockWebSocket.instances).toHaveLength(2)
@@ -2063,7 +2063,7 @@ describe("useUserWs", () => {
 
   it("treats error as non-authoritative and lets current close start one validation failure chain", async () => {
     const onConnectionStateChange = vi.fn()
-    const { ws } = await mountAuthenticated({ onConnectionStateChange })
+    const { mod, ws } = await mountAuthenticated({ onConnectionStateChange })
     onConnectionStateChange.mockClear()
     dispatchHiddenToVisible()
 
@@ -2079,7 +2079,7 @@ describe("useUserWs", () => {
 
     ws.simulateClose()
     ws.simulateError()
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS - 1)
     expect(MockWebSocket.instances).toHaveLength(2)
     expect(mockFetch).toHaveBeenCalledTimes(2)
   })
@@ -3177,5 +3177,104 @@ describe("useUserWs", () => {
     expect(onForeground).toHaveBeenCalledTimes(1)
     answerLatestPing(ws, 2)
     expect(onValidated).toHaveBeenCalledTimes(1)
+  })
+
+  it("uses 4.5s reconnect timeout, retires awaiting sockets on wake, and drops sleep-jump timeouts", async () => {
+    vi.resetModules()
+    const analytics = await import("@/lib/analytics-foundation")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const intervalSpy = vi.spyOn(globalThis, "setInterval")
+    const wsTimeouts = () => trackSpy.mock.calls
+      .map((c) => c[0])
+      .filter((e) => e.name === "ws.connect" && e.errorCode === "connect_timeout")
+    try {
+      const { channels } = installNativeLifecycleMock(async (command) => (
+        command === "window_lifecycle_listen" ? { registrationId: 77, suspended: false } : undefined
+      ))
+      const { mod, ws: ws1 } = await mountAuthenticated()
+      expect(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS).toBe(10_000)
+      expect(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS).toBe(4_500)
+
+      // 1. First reconnect attempt times out at 4.5s and re-dials immediately without backoff.
+      setupTokenFetch()
+      ws1.simulateClose(1006)
+      await vi.advanceTimersByTimeAsync(990)
+      await flushPromises()
+      const ws2 = MockWebSocket.instances[1]!
+      await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS - 1)
+      expect(ws2.closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await flushPromises()
+      expect(ws2.closed).toBe(true)
+      expect(wsTimeouts()).toHaveLength(1)
+      expect(MockWebSocket.instances).toHaveLength(3)
+
+      // 2. Native OS resume retires an in-flight CONNECTING socket instead of stalling until connect timeout.
+      const ws3 = MockWebSocket.instances[2]!
+      expect(ws3.readyState).toBe(MockWebSocket.CONNECTING)
+      channels[0]!.onmessage("resumed")
+      await flushPromises()
+      expect(ws3.closed).toBe(true)
+      expect(MockWebSocket.instances).toHaveLength(4)
+
+      // 3. Sentinel 30s+ sleep gap retires an awaiting-auth socket immediately even when connectTimeout is unelapsed.
+      const ws4 = MockWebSocket.instances[3]!
+      const sentinelTick = findSentinelTick(intervalSpy, mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)
+      vi.setSystemTime(Date.now() + mod.WS_FOREGROUND_SUSPENSION_GAP_MS + 1)
+      sentinelTick()
+      await flushPromises()
+      expect(ws4.closed).toBe(true)
+      expect(MockWebSocket.instances).toHaveLength(5)
+
+      // 4. Wall-clock sleep jump during connect timer clears telemetry (no spurious connect_timeout) and re-dials.
+      const ws5 = MockWebSocket.instances[4]!
+      const timeoutsBeforeSleep = wsTimeouts().length
+      vi.setSystemTime(Date.now() + 30_000)
+      await vi.advanceTimersByTimeAsync(mod.WS_RECONNECT_CONNECT_TIMEOUT_MS)
+      await flushPromises()
+      expect(ws5.closed).toBe(true)
+      expect(wsTimeouts()).toHaveLength(timeoutsBeforeSleep)
+      expect(MockWebSocket.instances).toHaveLength(6)
+
+      // 5. A fresh socket opened synchronously inside onForeground is not retired by wakeRecovery,
+      // even when another socket was already awaiting auth before resumed fired.
+      for (const entry of effectMemo.values()) entry.cleanup?.()
+      resetMockState()
+      mockSdkSession.set(sdkSession())
+      setupTokenFetch()
+      const { channels: channels2 } = installNativeLifecycleMock(async (command) => (
+        command === "window_lifecycle_listen" ? { registrationId: 78, suspended: false } : undefined
+      ))
+      let triggerReconnectInFg = false
+      await mountHook(vi.fn(), {
+        viewerUserId: "user-1",
+        onForeground: () => {
+          if (triggerReconnectInFg) latestHookResult!.reconnectNow()
+        },
+      })
+      const initialWs = MockWebSocket.instances[0]!
+      initialWs.authenticate()
+      initialWs.simulateClose(1006)
+      triggerReconnectInFg = true
+      channels2[0]!.onmessage("resumed")
+      await flushPromises()
+      expect(MockWebSocket.instances).toHaveLength(2)
+      const awaitingWs = MockWebSocket.instances[1]!
+      expect(awaitingWs.closed).toBe(false)
+
+      // Now socket #2 is already isAwaitingAuth; resumed triggers onForeground -> reconnectNow()
+      // which synchronously opens socket #3 (higher generation) that resumed MUST NOT retire.
+      channels2[0]!.onmessage("resumed")
+      await flushPromises()
+      expect(awaitingWs.closed).toBe(true)
+      expect(MockWebSocket.instances).toHaveLength(3)
+      expect(MockWebSocket.instances[2]!.closed).toBe(false)
+    } finally {
+      for (const entry of effectMemo.values()) entry.cleanup?.()
+      intervalSpy.mockRestore()
+      randomSpy.mockRestore()
+      trackSpy.mockRestore()
+    }
   })
 })

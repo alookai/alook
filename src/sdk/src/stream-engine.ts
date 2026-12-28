@@ -31,6 +31,7 @@ export const ALOOK_STREAM_DEFAULTS = {
 
 export const WEB_WS_DEFAULTS = {
   ...ALOOK_STREAM_DEFAULTS,
+  reconnectConnectTimeoutMs: 4_500,
   validationTimeoutMs: 2_500,
   upgradeAuthFallbackMs: 400,
 } as const
@@ -123,6 +124,7 @@ export type StreamEngineConfig = WebWsTimings & {
 }
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"])
+const SLEEP_JUMP_GRACE_MS = 5_000
 const noop = () => {}
 
 export function deriveDefaultWsUrl(
@@ -175,9 +177,11 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
   let wsOpenCode = 1
   let wsConnectingCode = 0
   let reconnectDelay = num("reconnectInitMs")
+  let reconnectAttempt = 0
   let lastPhase: WebWsPhase | null = null
   let pendingToken: { controller: AbortController; generation: number } | null = null
   let connectStartedAt = 0
+  let activeConnectTimeoutMs = num("connectTimeoutMs")
   let hasAuthenticatedBefore = false
   let authenticatedGeneration: number | null = null
   let disconnectedAt: number | null = null
@@ -307,6 +311,29 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     scheduleReconnect(gen)
   }
 
+  const armConnectTimer = (
+    ws: AlookStreamSocketLike,
+    gen: number,
+    delayMs: number,
+    budgetMs: number,
+    immediateRetry: boolean,
+  ) => {
+    clearT("connect")
+    activeConnectTimeoutMs = budgetMs
+    timers.connect = setTimeout(() => {
+      if (!owns(ws, gen)) return
+      if (Date.now() - connectStartedAt > budgetMs + SLEEP_JUMP_GRACE_MS) {
+        cfg.onConnectAttemptClear?.()
+        reconnectAttempt = 0
+        recoverTimedOut(ws, gen, true)
+        return
+      }
+      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "connect_timeout" })
+      reconnectAttempt += 1
+      recoverTimedOut(ws, gen, immediateRetry)
+    }, delayMs)
+  }
+
   const armPongTimeout = (ws: AlookStreamSocketLike, gen: number) => {
     if (timers.pong !== null) return
     const pongMs = num("pongTimeoutMs")
@@ -417,6 +444,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     cfg.onAuthenticated?.({ isReconnect, reconnectDurationMs })
     if (!ownsAuth(ws, gen) || isOffline()) return confirmed
     reconnectDelay = num("reconnectInitMs")
+    reconnectAttempt = 0
     lastRoomRenewPingAt = Date.now()
     startHeartbeat(ws, gen)
     return confirmed
@@ -459,6 +487,13 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     ws.onopen = () => {
       if (!owns(ws, gen)) return
       if (isOffline()) return ws.close()
+      const fullConnectMs = num("connectTimeoutMs")
+      if (activeConnectTimeoutMs < fullConnectMs && authenticatedGeneration !== gen) {
+        const elapsedMs = Math.max(0, Date.now() - connectStartedAt)
+        const authFloorMs = Math.min(fullConnectMs, num("reconnectConnectTimeoutMs"))
+        const remainingMs = Math.max(authFloorMs, fullConnectMs - elapsedMs)
+        armConnectTimer(ws, gen, remainingMs, elapsedMs + remainingMs, false)
+      }
       if (creds.token) return sendAuthFrame(creds.token)
       clearT("upgradeFallback")
       timers.upgradeFallback = setTimeout(() => {
@@ -557,6 +592,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
         cfg.onDisconnect?.()
         if (gen !== connectionGeneration) return
       } else {
+        reconnectAttempt += 1
         cfg.onPreAuthClose?.({ generation: gen, protocolRejection, code: event?.code })
         const credRejected = stopOnCredError()
           && !protocolRejection
@@ -597,17 +633,19 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       if (gen !== connectionGeneration) return
       cfg.onError?.(err, { phase: "socket" })
       cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "error", errorCode: "ws_create_failed" })
+      reconnectAttempt += 1
       scheduleReconnect(gen)
       return
     }
 
+    const connectMs = num("connectTimeoutMs")
+    const isFirstReconnect = hasAuthenticatedBefore && reconnectAttempt === 0
+    const effectiveTimeoutMs = isFirstReconnect
+      ? Math.min(num("reconnectConnectTimeoutMs"), connectMs)
+      : connectMs
     socket = ws
     connectStartedAt = Date.now()
-    timers.connect = setTimeout(() => {
-      if (!owns(ws, gen)) return
-      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "connect_timeout" })
-      recoverTimedOut(ws, gen)
-    }, num("connectTimeoutMs"))
+    armConnectTimer(ws, gen, effectiveTimeoutMs, effectiveTimeoutMs, isFirstReconnect)
 
     attachSocketHandlers(ws, gen, creds, cfg.getCommunityContract?.() ?? COMMUNITY_CONTRACT_VERSION)
   }
@@ -750,7 +788,10 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     }) => {
       if (options?.clearCredentialRetry) resetCredentials()
       else if (options?.keepRejectedCredential) resetCredentials({ keepRejected: true })
-      if (options?.resetBackoff) reconnectDelay = num("reconnectInitMs")
+      if (options?.resetBackoff) {
+        reconnectDelay = num("reconnectInitMs")
+        reconnectAttempt = 0
+      }
       const gen = connectionGeneration
       stopPending()
       retireSocket(true)
@@ -768,6 +809,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       authenticatedGeneration = null
       disconnectedAt = null
       reconnectDelay = num("reconnectInitMs")
+      reconnectAttempt = 0
     },
     resetCredentials,
     invalidateAndRetire,
@@ -797,6 +839,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       const ws = socket
       const gen = connectionGeneration
       return {
+        generation: gen,
         isAuthenticated: authenticatedGeneration === gen && ws?.readyState === wsOpenCode && isActive() && !isOffline(),
         isValidating: Boolean(validation),
         hasPendingToken: Boolean(pendingToken),
@@ -805,7 +848,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
           ws
           && (ws.readyState === wsConnectingCode || ws.readyState === wsOpenCode)
           && authenticatedGeneration !== gen
-          && Date.now() - connectStartedAt <= num("connectTimeoutMs"),
+          && Date.now() - connectStartedAt <= activeConnectTimeoutMs,
         ),
       }
     },

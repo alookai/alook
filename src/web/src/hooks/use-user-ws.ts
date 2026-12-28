@@ -34,6 +34,7 @@ import {
 const COOKIE_UPGRADE_SESSION_TAG = "__cookie_upgrade__"
 
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
+export const WS_RECONNECT_CONNECT_TIMEOUT_MS = WEB_WS_DEFAULTS.reconnectConnectTimeoutMs
 export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = WEB_WS_DEFAULTS.validationTimeoutMs
 export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
@@ -108,6 +109,7 @@ function createUserWsController(
     clientKind: resolveUserWsClientKind,
     tokenTimeoutMs: WS_TOKEN_TIMEOUT_MS,
     connectTimeoutMs: WS_CONNECTION_VALIDATION_TIMEOUT_MS,
+    reconnectConnectTimeoutMs: WS_RECONNECT_CONNECT_TIMEOUT_MS,
     reconnectInitMs: WS_RECONNECT_INIT,
     reconnectMaxMs: WS_RECONNECT_MAX,
     isPaused: () => isBackground() || frozen,
@@ -248,6 +250,7 @@ function createUserWsController(
     trigger: CommunityWsLifecycleRecoveryTrigger,
     forceValidation: boolean,
     observedSuspendMs?: number,
+    retireAwaitingAuth = false,
   ) => {
     consumeOfflineRecovery()
     if (isOffline()) {
@@ -263,6 +266,7 @@ function createUserWsController(
     frozen = false
     const status = stream.getStatus()
     if (!(forceValidation || validationNeeded) || status.isValidating) return
+    const awaitingBeforeForeground = status.isAwaitingAuth && !status.hasPendingToken
 
     recordClientErrorBreadcrumb(`ws:fg:${trigger}`)
     const sinceSuspend = suspendedAt === null ? 0 : Math.max(0, Date.now() - suspendedAt)
@@ -281,10 +285,12 @@ function createUserWsController(
       stream.validateConnection()
       return
     }
-    if (next.isAwaitingAuth) return
+    const wakeRecovery = isLongSuspend || trigger === "sentinel" || retireAwaitingAuth
+    const sameAwaitingSocket = awaitingBeforeForeground && next.generation === status.generation
+    if (next.isAwaitingAuth && !(wakeRecovery && sameAwaitingSocket)) return
 
     validationNeeded = false
-    stream.reconnect({ resetBackoff: isLongSuspend })
+    stream.reconnect({ resetBackoff: wakeRecovery })
   }
 
   const recoverNetworkChange = (source: "native" | "browser") => {
@@ -403,7 +409,7 @@ function createUserWsController(
       resumed: () => {
         nativeSuspended = false
         reporter.setBackground(isBackground())
-        recoverForeground("resume", true)
+        recoverForeground("resume", true, undefined, true)
       },
       networkChanged: () => {
         lastNetworkFingerprint = readNetworkFingerprint()

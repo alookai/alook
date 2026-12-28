@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -710,6 +711,42 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(perBotOrder.bot_b).toEqual([10]);
     expect(perBotOrder.bot_c).toEqual([20]);
     expect(wakeErrors).toBe(2);
+  });
+
+  it("defaults requestTimeout, headersTimeout, and socket timeout to 2_000ms for cold wakes", async () => {
+    const dir = makeTempDir();
+    const socketPath = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "default-timeout"),
+      env: {},
+    })!;
+    let capturedTimeouts: { requestTimeout: number; headersTimeout: number } | null = null;
+    const origListen = http.Server.prototype.listen;
+    vi.spyOn(http.Server.prototype, "listen").mockImplementation(function (this: http.Server, ...args: unknown[]) {
+      capturedTimeouts = { requestTimeout: this.requestTimeout, headersTimeout: this.headersTimeout };
+      return origListen.apply(this, args as Parameters<http.Server["listen"]>);
+    });
+    const setTimeoutSpy = vi.spyOn(net.Socket.prototype, "setTimeout");
+
+    const bridge = await startLocalBridgeServer({
+      socketPath,
+      authTokenPath: null,
+      localServices: {
+        machineId: "cm_timeout_default",
+        wakeIngress: async () => "accepted",
+      },
+    });
+    expect(bridge).not.toBeNull();
+    cleanups.push(() => bridge!.close());
+
+    expect(capturedTimeouts).toEqual({ requestTimeout: 2_000, headersTimeout: 2_000 });
+
+    const health = await ipcRequest(socketPath, {
+      method: "GET",
+      path: "/v1/health",
+      token: bridge!.authToken,
+    });
+    expect(health.status).toBe(200);
+    expect(setTimeoutSpy).toHaveBeenCalledWith(2_000, expect.any(Function));
   });
 
   it("coalesces concurrent ensureBotEnrolled deferred warmups, resets on throw, and overlaps marked recovery with slow interrupted turns", async () => {
