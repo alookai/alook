@@ -457,7 +457,7 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('cold_channel_switch'), 45)
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('theme_switch'), 25)
   assert.deepEqual(alookConfig.trace.loafForcedLayoutBudgets.get('theme_switch'), { warnMs: 15, errorMs: 25 })
-  assert.equal(alookConfig.trace.loafInpBudgets.has('theme_switch'), false)
+  assert.deepEqual(alookConfig.trace.loafInpBudgets.get('theme_switch'), { warnMs: 225, errorMs: 250 })
   assert.equal(alookConfig.trace.loafInpBudgets.has('cold_channel_switch'), false)
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
