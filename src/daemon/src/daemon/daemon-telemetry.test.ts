@@ -1106,4 +1106,53 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     await Promise.resolve();
     expect(sent.at(-1)).toMatchObject({ agentId: "bot-1", clones: [] });
   });
+
+  it("fails open on DailyTokenUsageStore read errors without dropping idle or resyncActivities", async () => {
+    const dir = makeTempDir("daemon-telemetry-corrupt-");
+    // Place a directory where the JSON file lives so real fs.readFile throws EISDIR.
+    mkdirSync(join(dir, ".telemetry", "daily-token-usage.json"), { recursive: true });
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-corrupt-daily-usage",
+      getManager: () => makeClaudeManager({
+        agentActivity: (id) => (id === "bot-2" ? "running" : "idle"),
+        liveAgentActivities: () => [
+          { agentId: "bot-1", state: "idle" },
+          { agentId: "bot-2", state: "running" },
+        ],
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
+          sent.push(payload);
+          return true;
+        }),
+      }),
+    });
+
+    // 1. Real unreadable daily-token-usage.json: idle transition still emits without dailyUsage.
+    telemetry.reportAgentActivity({ agentId: "bot-1", state: "idle" });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ agentId: "bot-1", state: "idle", mainState: "idle" });
+    expect(sent[0]?.dailyUsage).toBeUndefined();
+
+    // 2. Real unreadable store + explicit rejection: resyncActivities() still returns all live bots.
+    const resyncedReal = await telemetry.resyncActivities();
+    expect(resyncedReal.map((a) => [a.agentId, a.state])).toEqual([
+      ["bot-1", "idle"],
+      ["bot-2", "running"],
+    ]);
+    expect(resyncedReal.every((a) => a.dailyUsage === undefined)).toBe(true);
+
+    vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockRejectedValue(new Error("EACCES: corrupt"));
+    vi.spyOn(telemetry.dailyTokenUsage, "trackedBotIds").mockRejectedValue(new Error("EACCES: corrupt"));
+    const resyncedSpy = await telemetry.resyncActivities();
+    expect(resyncedSpy.map((a) => [a.agentId, a.state])).toEqual([
+      ["bot-1", "idle"],
+      ["bot-2", "running"],
+    ]);
+    expect(resyncedSpy.every((a) => a.dailyUsage === undefined)).toBe(true);
+    await telemetry.sealAndDrain();
+  });
 });

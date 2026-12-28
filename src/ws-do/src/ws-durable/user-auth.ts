@@ -356,6 +356,7 @@ export async function handleWebSocketMessage(
   }
 
   if (state?.type === "community-machine") {
+    if (!state.authenticated) return
     await handleCommunityMachineMessage(parsed)
     return
   }

@@ -2,15 +2,22 @@ import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type CommunityMachineUpdated } from "@alook/shared"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
-import type { WsDurableContext } from "./internal"
+import {
+  enqueueMachineRuntimeTask,
+  isMachineSocketOpen,
+  persistMachinePendingSync,
+  type ConnectionState,
+  type WsDurableContext,
+} from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import {
-  fanOutEventsByRecipient,
+  fanOutEventsByRecipientDetailed,
   MAX_PRESENCE_BATCH_USER_IDS,
   postRoomPresenceChangePayload,
 } from "./room-presence-broadcast"
 import { serverRoomDoName } from "./scope-room"
+import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 
 export const BOT_PRESENCE_RENEW_INTERVAL_MS = 10 * 60 * 1000
 
@@ -33,40 +40,50 @@ async function publishBotPresenceBatch(
   context: WsDurableContext,
   botIds: readonly string[],
   online: boolean,
-): Promise<void> {
+): Promise<boolean> {
   const db = createDb(context.env.DB)
-  const serverFanout = (async () => {
+  const serverFanout = (async (): Promise<boolean> => {
     try {
       const serverIdsByBot = await withD1Retry(
         () => queries.communityMember.listServerIdsForUsers(db, botIds),
         { route: "ws-do:machine-presence-servers" },
       )
       const serverEntries = groupBotIdsByServer(botIds, serverIdsByBot)
-      if (serverEntries.length === 0) return
+      if (serverEntries.length === 0) return true
+      let ok = true
       await settleInBatches(serverEntries, async ([serverId, serverBotIds]) => {
         for (let start = 0; start < serverBotIds.length; start += MAX_PRESENCE_BATCH_USER_IDS) {
           const chunk = serverBotIds.slice(start, start + MAX_PRESENCE_BATCH_USER_IDS)
           if (chunk.length === 1) {
-            await postRoomPresenceChangePayload(context, serverId, { userId: chunk[0]!, online })
-          } else if (
-            (await postRoomPresenceChangePayload(context, serverId, { userIds: chunk, online })) === "bad-request"
-          ) {
-            await settleInBatches(chunk, async (userId) => {
-              await postRoomPresenceChangePayload(context, serverId, { userId, online })
-            }, context.subrequestBatchSize)
+            if ((await postRoomPresenceChangePayload(context, serverId, { userId: chunk[0]!, online })) !== "ok") {
+              ok = false
+            }
+          } else {
+            const batchResult = await postRoomPresenceChangePayload(context, serverId, { userIds: chunk, online })
+            if (batchResult === "bad-request") {
+              await settleInBatches(chunk, async (userId) => {
+                if ((await postRoomPresenceChangePayload(context, serverId, { userId, online })) !== "ok") {
+                  ok = false
+                }
+              }, context.subrequestBatchSize)
+            } else if (batchResult !== "ok") {
+              ok = false
+            }
           }
         }
       }, context.subrequestBatchSize)
+      return ok
     } catch (err) {
       context.log.warn("machine_presence_server_fanout_failed", {
         botCount: botIds.length,
         online,
         err: String(err),
       })
+      return false
     }
   })()
 
-  const directPeerFanout = (async () => {
+  const directPeerFanout = (async (): Promise<boolean> => {
     try {
       const peersByBot = await withD1Retry(
         () => queries.communityFriendship.listDirectPresencePeersForUsers(db, botIds),
@@ -81,18 +98,21 @@ async function publishBotPresenceBatch(
             }]
           : []
       })
-      if (deliveries.length === 0) return
-      await fanOutEventsByRecipient(context, deliveries)
+      if (deliveries.length === 0) return true
+      const { allOk } = await fanOutEventsByRecipientDetailed(context, deliveries)
+      return allOk
     } catch (err) {
       context.log.warn("machine_presence_direct_fanout_failed", {
         botCount: botIds.length,
         online,
         err: String(err),
       })
+      return false
     }
   })()
 
-  await Promise.allSettled([serverFanout, directPeerFanout])
+  const [serverOk, directOk] = await Promise.all([serverFanout, directPeerFanout])
+  return serverOk && directOk
 }
 
 async function syncIdleMachineOwnedBotRuntime(
@@ -114,10 +134,99 @@ async function syncIdleMachineOwnedBotRuntime(
       preserveOnlineState: true,
     })),
   })
+  if (synced && shouldContinue?.() !== false) {
+    for (const ws of context.ctx.getWebSockets()) {
+      if (!isMachineSocketOpen(ws)) continue
+      const s = ws.deserializeAttachment() as ConnectionState
+      if (
+        s?.type === "community-machine"
+        && s.authenticated
+        && s.userId === userId
+        && s.machineId === machineId
+        && s.controlHeartbeat === true
+        && s.runtimeSynced !== true
+      ) {
+        ws.serializeAttachment({ ...s, runtimeSynced: true })
+      }
+    }
+  }
   if (context.machineRuntimeSync && shouldContinue?.() !== false) {
     context.machineRuntimeSync.pendingOwnedBotRuntimeSync = !synced
+    await persistMachinePendingSync(context)
   }
   return synced
+}
+
+export async function flushPendingClearedStatuses(
+  context: WsDurableContext,
+  ownerUserId: string,
+  opts: {
+    shouldContinue: () => boolean
+    dropBotIds?: ReadonlySet<string>
+    deferBotIds?: ReadonlySet<string>
+    extraUpdates?: ReadonlyArray<{ botUserId: string; statusEmoji: string | null; statusText: string | null }>
+    fallbackBotIds?: readonly string[]
+  },
+): Promise<boolean> {
+  const sync = context.machineRuntimeSync
+  const extraUpdates = opts.extraUpdates ?? []
+  const extraIds = new Set(extraUpdates.map((entry) => entry.botUserId))
+  const pendingToBroadcast: string[] = []
+  let droppedAny = false
+  if (sync) {
+    for (const botId of [...sync.pendingClearedStatusBotIds]) {
+      if (opts.dropBotIds?.has(botId)) {
+        sync.pendingClearedStatusBotIds.delete(botId)
+        droppedAny = true
+      } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {
+        pendingToBroadcast.push(botId)
+      }
+    }
+  } else if (opts.fallbackBotIds) {
+    for (const botId of opts.fallbackBotIds) {
+      if (!extraIds.has(botId)) pendingToBroadcast.push(botId)
+    }
+  }
+  const statusUpdates = [
+    ...extraUpdates,
+    ...pendingToBroadcast.map((botUserId) => ({
+      botUserId,
+      statusEmoji: null,
+      statusText: null,
+    })),
+  ]
+  const nowMs = Date.now()
+  for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
+    context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, nowMs)
+  }
+  for (const botUserId of pendingToBroadcast) {
+    context.telemetryCache?.invalidateAgent(botUserId)
+  }
+  let ok = true
+  if (statusUpdates.length > 0 && opts.shouldContinue()) {
+    try {
+      ok = await broadcastBotStatusUpdates(
+        context,
+        statusUpdates.map(({ botUserId, statusEmoji, statusText }) => ({
+          botUserId,
+          status: { statusEmoji, statusText },
+          ownerUserId,
+        })),
+      )
+    } catch {
+      ok = false
+    }
+  }
+  if (sync && opts.shouldContinue()) {
+    let changed = droppedAny
+    if (ok) {
+      for (const { botUserId } of statusUpdates) {
+        if (sync.pendingClearedStatusBotIds.delete(botUserId)) changed = true
+      }
+    }
+    if (changed) await persistMachinePendingSync(context)
+  }
+  return ok
 }
 
 export async function flushPendingMachineOnlineSync(
@@ -127,8 +236,21 @@ export async function flushPendingMachineOnlineSync(
   lastSeenAt: string,
   shouldContinue: () => boolean,
   forceOnlineBroadcast = false,
+  opts?: { serializeClearedStatusFlush?: boolean },
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
+  if (sync && sync.pendingClearedStatusBotIds.size > 0 && shouldContinue()) {
+    const flushCleared = async () => {
+      if (shouldContinue() && sync.pendingClearedStatusBotIds.size > 0) {
+        await flushPendingClearedStatuses(context, userId, { shouldContinue })
+      }
+    }
+    if (opts?.serializeClearedStatusFlush) {
+      await enqueueMachineRuntimeTask(sync, "frameQueue", flushCleared)
+    } else {
+      await flushCleared()
+    }
+  }
   if (forceOnlineBroadcast || sync?.pendingOnlinePresenceBroadcast) {
     const published = await publishMachinePresence(
       context,
@@ -145,6 +267,7 @@ export async function flushPendingMachineOnlineSync(
     )
     if (sync && shouldContinue()) {
       sync.pendingOnlinePresenceBroadcast = !published
+      await persistMachinePendingSync(context)
     }
     return published
   }
@@ -177,17 +300,18 @@ export async function publishMachinePresence(
     return false
   }
   const event = normalized.event
-  await notifyUserDO(context, userId, event)
+  const ownerNotified = await notifyUserDO(context, userId, event)
   const status = event.type === WS_EVENTS.MACHINE_STATUS
     ? { machineId: event.machineId, online: event.status === "online" }
     : event.type === WS_EVENTS.MACHINE_UPDATED && machineOnlineTransition
       ? { machineId: event.machine.id, online: event.machine.status === "online" }
       : null
-  if (!status) return true
+  if (!status) return ownerNotified
   if (shouldContinue && !shouldContinue()) return false
+  let runtimeOk = true
   if (!status.online) {
     context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
-    await notifyUserOwnedBotRuntime(context, userId, {
+    runtimeOk = await notifyUserOwnedBotRuntime(context, userId, {
       op: "offline_machine",
       machineId: status.machineId,
     })
@@ -198,12 +322,12 @@ export async function publishMachinePresence(
     if (shouldContinue && !shouldContinue()) return false
     if (event.type === WS_EVENTS.MACHINE_STATUS && status.online) {
       context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
-      await syncIdleMachineOwnedBotRuntime(context, userId, status.machineId, bots, shouldContinue)
+      runtimeOk = await syncIdleMachineOwnedBotRuntime(context, userId, status.machineId, bots, shouldContinue)
       if (shouldContinue && !shouldContinue()) return false
     }
-    if (bots.length === 0) return true
-    await publishBotPresenceBatch(context, bots.map((bot) => bot.id), status.online)
-    return true
+    if (bots.length === 0) return ownerNotified && runtimeOk
+    const batchOk = await publishBotPresenceBatch(context, bots.map((bot) => bot.id), status.online)
+    return ownerNotified && runtimeOk && batchOk
   } catch (err) {
     if (
       event.type === WS_EVENTS.MACHINE_STATUS
@@ -212,6 +336,14 @@ export async function publishMachinePresence(
       && shouldContinue?.() !== false
     ) {
       context.machineRuntimeSync.pendingOwnedBotRuntimeSync = true
+      try {
+        await persistMachinePendingSync(context)
+      } catch (persistErr) {
+        context.log.warn("machine_presence_pending_sync_persist_failed", {
+          userId,
+          err: String(persistErr),
+        })
+      }
     }
     context.log.error("machine presence fan-out failed", { err: String(err), userId })
     return false

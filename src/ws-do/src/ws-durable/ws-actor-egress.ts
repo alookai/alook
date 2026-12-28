@@ -3,7 +3,7 @@ import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import {
-  fanOutEventsByRecipient,
+  fanOutEventsByRecipientDetailed,
   MAX_PRESENCE_BATCH_USER_IDS,
   serverRoomDoName,
 } from "./room-presence-broadcast"
@@ -55,8 +55,9 @@ async function postRoomServerBroadcast(
   context: WsDurableContext,
   serverId: string,
   entries: ReadonlyArray<{ userId: string; event: CommunityWsEvent }>,
-): Promise<void> {
+): Promise<boolean> {
   const roomStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(serverRoomDoName(serverId)))
+  let allOk = true
   const postPayload = async (payload: unknown): Promise<{ ok: boolean; status: number }> => {
     const resp = await roomStub.fetch(
       new Request("http://internal/room/server-broadcast", {
@@ -71,7 +72,10 @@ async function postRoomServerBroadcast(
   }
   const postSingle = async (entry: { userId: string; event: CommunityWsEvent }) => {
     const { ok, status } = await postPayload(entry)
-    if (!ok) context.log.warn("server_room_broadcast_failed", { serverId, eventCount: 1, status })
+    if (!ok) {
+      allOk = false
+      context.log.warn("server_room_broadcast_failed", { serverId, eventCount: 1, status })
+    }
   }
   for (let start = 0; start < entries.length; start += MAX_PRESENCE_BATCH_USER_IDS) {
     const chunk = entries.slice(start, start + MAX_PRESENCE_BATCH_USER_IDS)
@@ -81,11 +85,14 @@ async function postRoomServerBroadcast(
     }
     const { ok, status } = await postPayload({ events: chunk.map((entry) => entry.event) })
     if (status === 400) {
-      await settleInBatches(chunk, postSingle, context.subrequestBatchSize)
+      const results = await settleInBatches(chunk, postSingle, context.subrequestBatchSize)
+      if (results.some((r) => r.status === "rejected")) allOk = false
     } else if (!ok) {
+      allOk = false
       context.log.warn("server_room_broadcast_failed", { serverId, eventCount: chunk.length, status })
     }
   }
+  return allOk
 }
 
 export async function broadcastBotStatusUpdates(
@@ -138,15 +145,21 @@ export async function broadcastBotStatusUpdates(
     }
   }
 
-  await Promise.all([
+  const [serverResults, peerResult] = await Promise.all([
     settleInBatches(
       [...byServer.entries()],
       ([serverId, entries]) => postRoomServerBroadcast(context, serverId, entries),
       context.subrequestBatchSize,
     ),
-    peerDeliveries.length > 0 ? fanOutEventsByRecipient(context, peerDeliveries) : Promise.resolve(0),
+    peerDeliveries.length > 0
+      ? fanOutEventsByRecipientDetailed(context, peerDeliveries)
+      : Promise.resolve({ delivered: 0, allOk: true }),
   ])
+  const allServerBroadcastsOk = serverResults.every((r) => r.status === "fulfilled" && r.value)
   return serversByBotResult.status === "fulfilled"
+    && friendsByBotResult.status === "fulfilled"
+    && allServerBroadcastsOk
+    && peerResult.allOk
 }
 
 export async function broadcastBotStatusUpdate(

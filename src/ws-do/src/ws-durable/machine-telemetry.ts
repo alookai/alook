@@ -26,7 +26,12 @@ import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { flushDaemonAnalyticsEvents, readMachineSocketAnalyticsDefaults } from "./analytics"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealthyActivity } from "./bot-error-alert"
-import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
+import {
+  hydrateMachinePendingSync,
+  persistMachinePendingSync,
+  type CommunityMachineIdentity,
+  type WsDurableContext,
+} from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import { broadcastBotStatusUpdate } from "./ws-actor-egress"
@@ -186,11 +191,16 @@ export async function handleActivityFrame(
 ): Promise<boolean> {
   const activityParse = AgentActivityBaseSchema.safeParse(parsed)
   if (!activityParse.success) return false
+  const startForceCloseGen = context.machineRuntimeSync?.forceCloseGen ?? 0
   const isStaleAfterOffline = (): boolean => {
     const sync = context.machineRuntimeSync
     return Boolean(sync && activitySeq > 0 && sync.latestOfflineSeq > activitySeq)
   }
-  if (isStaleAfterOffline()) return true
+  const isForceClosed = (): boolean => {
+    const sync = context.machineRuntimeSync
+    return Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
+  }
+  if (isStaleAfterOffline() || isForceClosed()) return true
 
   const { agentId, state, mainState } = activityParse.data
   const raw = parsed as Record<string, unknown>
@@ -231,7 +241,10 @@ export async function handleActivityFrame(
   const isLifecycleInvalidated = (): boolean =>
     startLifecycleGen !== undefined
     && context.telemetryCache?.getAgentLifecycleGeneration(agentId) !== startLifecycleGen
+  const isAborted = (): boolean =>
+    isStaleAfterOffline() || isLifecycleInvalidated() || isForceClosed()
   let boundActivityBinding: { isActive: boolean } | null = null
+  let profileWriteCompleted = false
   await handleFrameForBoundBot(context, {
     frameType: "agent_activity",
     agentId,
@@ -243,14 +256,14 @@ export async function handleActivityFrame(
         () => queries.communityBot.getBotBinding(db, agentId),
         { route: "ws-do:agent-activity-binding" },
       )
-      if (fetched && fetched.machineId === identity.machineId) {
+      if (fetched && fetched.machineId === identity.machineId && !isAborted()) {
         context.telemetryCache?.setBotBinding(identity.machineId, agentId, fetched, frameNowMs, startGen)
       }
       return fetched
     },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
-      if (isStaleAfterOffline() || isLifecycleInvalidated()) return
+      if (isAborted()) return
       boundActivityBinding = { isActive: binding.isActive }
       const cachedProfile = context.telemetryCache?.getBotProfile(agentId, frameNowMs)
       const prior = cachedProfile?.hit
@@ -259,10 +272,12 @@ export async function handleActivityFrame(
             () => queries.communityUserProfile.getProfile(db, agentId),
             { route: "ws-do:agent-activity-profile-read" },
           ).then((profile) => {
-            context.telemetryCache?.setBotProfile(agentId, profile, frameNowMs, startGen)
+            if (!isAborted()) {
+              context.telemetryCache?.setBotProfile(agentId, profile, frameNowMs, startGen)
+            }
             return profile
           })
-      if (isStaleAfterOffline() || isLifecycleInvalidated()) return
+      if (isAborted()) return
       const priorEmoji = prior?.statusEmoji ? prior.statusEmoji : null
       // `status_text` defaults to "". Normalize it to null so an unset status
       // is writable and does not look like an owner-authored custom status.
@@ -363,15 +378,19 @@ export async function handleActivityFrame(
           quotaToPersist.day,
         ))
       }
-      if (statements.length === 0) return
+      if (statements.length === 0) {
+        profileWriteCompleted = true
+        return
+      }
       const results = await withD1Retry(
         async () => {
-          if (isStaleAfterOffline() || isLifecycleInvalidated()) return []
+          if (isAborted()) return []
           return context.env.DB.batch(statements)
         },
         { route: "ws-do:agent-activity-batch" },
       )
-      if (isStaleAfterOffline() || isLifecycleInvalidated()) return
+      if (isAborted()) return
+      profileWriteCompleted = profileStatementIndex < 0 || (results[profileStatementIndex]?.meta.changes ?? 0) > 0
       if (timeZoneToPersist) {
         context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZoneToPersist)
       }
@@ -394,8 +413,7 @@ export async function handleActivityFrame(
         profileStatementIndex >= 0
         && preset
         && (results[profileStatementIndex]?.meta.changes ?? 0) > 0
-        && !isStaleAfterOffline()
-        && !isLifecycleInvalidated()
+        && !isAborted()
       ) {
         context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
         await broadcastBotStatusUpdate(
@@ -407,9 +425,23 @@ export async function handleActivityFrame(
       }
     },
   })
-  if (boundActivityBinding && !isStaleAfterOffline() && !isLifecycleInvalidated()) {
+  if (boundActivityBinding && !isAborted()) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const online = activeBinding.isActive
+    if (profileWriteCompleted && online) {
+      try {
+        await hydrateMachinePendingSync(context)
+        if (!isAborted() && context.machineRuntimeSync?.pendingClearedStatusBotIds.delete(agentId)) {
+          await persistMachinePendingSync(context)
+        }
+      } catch (err) {
+        context.log.warn("activity_pending_clear_sync_failed", {
+          agentId,
+          machineId: identity.machineId,
+          err: String(err),
+        })
+      }
+    }
     const mainActivityState = mainState ?? state
     const runtimeState: OwnedBotRuntimeState = !online
       ? "offline"
@@ -433,7 +465,7 @@ export async function handleActivityFrame(
         const sanitizedClones = effectiveClones !== undefined
           ? (effectiveClones.length > 0 ? await sanitizeCloneSnapshots(agentId, effectiveClones) : [])
           : undefined
-        if (isStaleAfterOffline() || isLifecycleInvalidated()) return true
+        if (isAborted()) return true
         const delivered = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "upsert_bot",
           botId: agentId,
@@ -443,7 +475,7 @@ export async function handleActivityFrame(
           ...(sanitizedClones !== undefined ? { clones: sanitizedClones } : {}),
           ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
         })
-        if (delivered && !isStaleAfterOffline() && !isLifecycleInvalidated()) {
+        if (delivered && !isAborted()) {
           context.telemetryCache?.recordBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)
         }
       } catch (err) {
@@ -451,11 +483,21 @@ export async function handleActivityFrame(
       }
     }
   }
-  if (observedModel && !context.telemetryCache?.shouldSkipModelObservation(identity.machineId, observedModel)) {
+  if (
+    observedModel
+    && !isAborted()
+    && !context.telemetryCache?.shouldSkipModelObservation(identity.machineId, observedModel)
+  ) {
     try {
-      const written = await withD1Retry(() => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),
-        { route: "ws-do:agent-activity-model" })
-      if (written && (context.telemetryCache?.recordModelObservation(identity.machineId, observedModel) ?? true)) {
+      const written = await withD1Retry(
+        () => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),
+        { route: "ws-do:agent-activity-model" },
+      )
+      if (
+        written
+        && !isAborted()
+        && (context.telemetryCache?.recordModelObservation(identity.machineId, observedModel) ?? true)
+      ) {
         await notifyUserDO(context, identity.userId, {
           type: WS_EVENTS.BOT_MODEL_CHANGED,
           botId: agentId,

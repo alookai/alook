@@ -43,6 +43,7 @@ import { notifyUserDO } from "./presence-typing"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { resolveWakeTypingTargets } from "./ws-actor-egress"
 import {
+  clearMachinePendingSync,
   HANDLE_KEY,
   IDENTITY_KEY,
   RUNTIME_ERROR_KEY,
@@ -477,6 +478,12 @@ async function forceCloseCommunityMachine(
   fanOutMachineUpdated: (userId: string, machineId: string) => Promise<void>,
   opts?: { reason?: "machine_deleted"; deletedBotIds?: readonly string[] },
 ): Promise<number> {
+  if (context.machineRuntimeSync) {
+    context.machineRuntimeSync.forceCloseGen += 1
+    context.machineRuntimeSync.latestReadySocket = null
+  }
+  context.quotaPersistenceCache?.clear()
+  context.telemetryCache?.clear()
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   const frame = JSON.stringify({
     type: "error",
@@ -503,14 +510,7 @@ async function forceCloseCommunityMachine(
   await context.ctx.storage.delete(RUNTIME_ERROR_KEY)
   markRuntimeErrorOverlayPresence(context.ctx, "absent")
   await clearAllPendingRestarts(context)
-  context.quotaPersistenceCache?.clear()
-  context.telemetryCache?.clear()
-  if (context.machineRuntimeSync) {
-    context.machineRuntimeSync.latestReadySocket = null
-    context.machineRuntimeSync.pendingOfflineLastSeenAt = null
-    context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
-    context.machineRuntimeSync.pendingOwnedBotRuntimeSync = false
-  }
+  await clearMachinePendingSync(context)
   if (identity && hadError) {
     await fanOutMachineUpdated(identity.userId, identity.machineId).catch(() => { })
   }
