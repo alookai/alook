@@ -173,6 +173,8 @@ export const tid = {
   automationSecret: "community-automation-secret",
   automationCode: (id: string) => `community-automation-code-${id}`,
   settingsCacheSize: "community-settings-cache-size",
+  settingsMediaCacheSize: "community-settings-media-cache-size",
+  settingsMediaCacheClear: "community-settings-media-cache-clear",
   settingsWebNotificationsPanel: "community-settings-web-notifications-panel",
   settingsWebNotificationsSwitch: "community-settings-web-notifications-switch",
   settingsWebNotificationsStatus: "community-settings-web-notifications-status",

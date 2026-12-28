@@ -118,6 +118,7 @@ function MarkdownImageAttempt({
         data-remote-image-kind="content"
         data-remote-image-state={status}
         {...sourceProps}
+        src={transition.resolvedSource}
         alt={alt}
         width={imageWidth}
         height={imageHeight}

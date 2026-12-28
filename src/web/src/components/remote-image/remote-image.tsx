@@ -42,7 +42,7 @@ function IdentityImageAttempt({
   const sourceProps = useShareImageSource(src, "identity")
   const byteBacked = sourceProps["data-share-byte-backed"] === "true"
   const beamFallback = sourceProps["data-share-identity-fallback"] === "beam"
-  const [status, , usableImage, imageRef, onLoad, onError] = useRemoteImageAttempt({
+  const [status, , usableImage, imageRef, onLoad, onError, , transition] = useRemoteImageAttempt({
     source: byteBacked || beamFallback ? undefined : sourceProps.src,
     retainImage: true,
   })
@@ -106,6 +106,7 @@ function IdentityImageAttempt({
         data-remote-image-kind="identity"
         data-remote-image-state={status}
         {...sourceProps}
+        src={transition.resolvedSource}
         alt={alt}
         draggable={false}
         decoding="async"
@@ -187,7 +188,7 @@ function ContentImageAttempt({
 
   const hasRetainedUnderlay = Boolean(
     transition.retainedSource
-    && transition.retainedSource !== sourceProps.src
+    && transition.retainedSource !== transition.resolvedSource
     && status === "pending",
   )
   const showPendingSkeleton = status === "pending" && !hasRetainedUnderlay && !transition.immediate
@@ -231,6 +232,7 @@ function ContentImageAttempt({
         data-remote-image-kind="content"
         data-remote-image-state={status}
         {...sourceProps}
+        src={transition.resolvedSource}
         alt={alt}
         loading={hasRetainedUnderlay || transition.immediate ? "eager" : loading}
         decoding={decoding}
