@@ -56,7 +56,7 @@ describe("bot unreachable-mention hint on message send", () => {
 
     const events = mentionHintEvents()
     expect(events).toHaveLength(1)
-    expect(events[0]!.blobs[0]).toBe("feature")
+    expect(events[0]!.blobs[0]).toBe("operation")
     expect(events[0]!.blobs[2]).toBe("alice")
     expect(events[0]!.blobs[6]).toBe("bot_send")
     expect(events[0]!.blobs[7]).toBe("channel")
@@ -557,7 +557,7 @@ describe("bot unreachable-mention hint on message send", () => {
         authorId: "bot-rw",
         target: { kind: "dm", channelId: "ch-dm-abot", otherUserId: "alice" },
         canonicalRef: "not-a-valid-ref",
-        content: "plain text",
+        content: "Ping @Alice#0001",
       }),
     ).resolves.toBeUndefined()
 

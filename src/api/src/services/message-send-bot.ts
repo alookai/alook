@@ -271,7 +271,7 @@ async function executeBotMessageDelivery(
       })
       if (!outcome) return undefined
       recordAnalyticsEvent(env, {
-        kind: "feature",
+        kind: "operation",
         name: "message.mention_hint",
         ...(options.ownerUserId ? { actorId: options.ownerUserId } : {}),
         surface: "bot_send",

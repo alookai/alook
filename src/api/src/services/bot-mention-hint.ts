@@ -68,7 +68,7 @@ export async function resolveBotSendMentionHint(
   const mentionTargets = mentionResolution?.mentionTargets ?? new Set<string>()
   const skipOutsideKeys = new Set<string>()
   if (authorHandle) skipOutsideKeys.add(handleKey(authorHandle.name, authorHandle.discriminator))
-  if (target.kind === "dm" || (target.kind === "thread" && target.dmOtherUserId)) {
+  if (target.kind === "dm") {
     const peerKey = extractDmPeerHandleKey(canonicalRef)
     if (peerKey) skipOutsideKeys.add(peerKey)
   }
