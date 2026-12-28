@@ -24,6 +24,35 @@ import { createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { win32 } from "node:path";
 import { assertSafeWindowsShellArgs, quoteWindowsShimCommand, scrubAgentSpawnEnv, scrubbedProbeEnv } from "./probe.js";
+import {
+  buildWindowsSupervisorBaseEnv,
+  copyWindowsEnvironment,
+  resolveWindowsJobAssemblyPath,
+  WINDOWS_JOB_ASSEMBLY_ENV,
+  WINDOWS_JOB_BOOTSTRAP,
+  WINDOWS_JOB_ENV_CHUNK_PREFIX,
+  WINDOWS_JOB_ENV_CHUNK_SIZE,
+  WINDOWS_JOB_ENV_COUNT_ENV,
+  WINDOWS_JOB_NODE_ENV,
+  WINDOWS_JOB_PAYLOAD_ENV,
+  WINDOWS_JOB_RUNNER,
+  WINDOWS_JOB_RUNNER_ENV,
+  WINDOWS_JOB_STDIN_PIPE_ENV,
+  WINDOWS_JOB_TRACE_ENV,
+} from "./windows-job-supervisor.js";
+
+export { buildWindowsSupervisorBaseEnv, resolveWindowsJobAssemblyPath };
+
+const WINDOWS_SUPERVISED_MIN_TIMEOUT_MS = 30_000;
+
+export function supervisedProcessTimeoutMs(
+  posixMs: number,
+  platform: NodeJS.Platform = process.platform,
+): number {
+  return platform === "win32"
+    ? Math.max(posixMs, WINDOWS_SUPERVISED_MIN_TIMEOUT_MS)
+    : posixMs;
+}
 
 const POLL_MS = 100;
 const FORCE_EXIT_WAIT_MS = 2_000;
@@ -49,452 +78,6 @@ export const SESSION_STOP_GRACE_MS = 2000;
 const DEFAULT_GRACE_MS = SESSION_STOP_GRACE_MS;
 const isPosix = process.platform !== "win32";
 const windowsProcesses = new Map<number, { closed: boolean }>();
-const WINDOWS_JOB_NODE_ENV = "ALOOK_WINDOWS_JOB_NODE";
-const WINDOWS_JOB_PAYLOAD_ENV = "ALOOK_WINDOWS_JOB_PAYLOAD";
-const WINDOWS_JOB_RUNNER_ENV = "ALOOK_WINDOWS_JOB_RUNNER";
-const WINDOWS_JOB_STDIN_PIPE_ENV = "ALOOK_WINDOWS_JOB_STDIN_PIPE";
-const WINDOWS_JOB_TRACE_ENV = "ALOOK_WINDOWS_JOB_TRACE";
-const WINDOWS_JOB_ENV_COUNT_ENV = "ALOOK_WINDOWS_JOB_ENV_COUNT";
-const WINDOWS_JOB_ENV_CHUNK_PREFIX = "ALOOK_WINDOWS_JOB_ENV_CHUNK_";
-const WINDOWS_JOB_ENV_CHUNK_SIZE = 16_384;
-const WINDOWS_JOB_PRIVATE_ENV = /^ALOOK_WINDOWS_JOB_(?:NODE|PAYLOAD|RUNNER|STDIN_PIPE|TRACE|ENV_COUNT|ENV_CHUNK_[0-9]+)$/i;
-
-function copyWindowsEnvironment(input: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = Object.create(null);
-  for (const key in input) {
-    if (WINDOWS_JOB_PRIVATE_ENV.test(key)) continue;
-    const value = input[key];
-    if (value === undefined) continue;
-    const text = `${value}`;
-    if (key.includes("\0") || text.includes("\0")) {
-      throw Object.assign(new TypeError("Environment keys and values must not contain null bytes"), { code: "ERR_INVALID_ARG_VALUE" });
-    }
-    result[key] = text;
-  }
-  return result;
-}
-
-// The tracked Windows child is a PowerShell supervisor that owns a kill-on-close
-// Job Object. It creates the inner Node process suspended, gives it the
-// supervisor's raw output handles, assigns it to the job, and only then
-// resumes it. Every descendant inherits the job, so the kernel retains tree
-// authority after a `.cmd` shell or runtime root exits. Persistent protocol
-// stdin uses a dedicated named pipe: PowerShell must not own that pipe because
-// its host can block while probing stdin before it runs the bootstrap.
-const WINDOWS_JOB_RUNNER = String.raw`
-const traceDirectory = process.env.ALOOK_WINDOWS_JOB_TRACE;
-const mark = (stage, childPid) => {
-  if (!traceDirectory) return;
-  try {
-    const nanoseconds = process.hrtime.bigint().toString();
-    const { writeFileSync, renameSync } = require('node:fs');
-    const { join } = require('node:path');
-    const path = join(traceDirectory, stage + '.json');
-    writeFileSync(path + '.tmp', JSON.stringify({ stage, pid: process.pid, childPid, clock: 'node-hrtime', nanoseconds, node: process.version, platform: process.platform, arch: process.arch }));
-    renameSync(path + '.tmp', path);
-  } catch {}
-};
-mark('runner-enter');
-const { spawn } = require('node:child_process');
-const { connect } = require('node:net');
-const p = JSON.parse(Buffer.from(process.env.ALOOK_WINDOWS_JOB_PAYLOAD, 'base64').toString('utf8'));
-const pipe = process.env.ALOOK_WINDOWS_JOB_STDIN_PIPE;
-const privateEnvironment = ${WINDOWS_JOB_PRIVATE_ENV};
-const targetEnv = (() => {
-  try {
-    const countText = process.env.${WINDOWS_JOB_ENV_COUNT_ENV};
-    if (!/^[1-9][0-9]*$/.test(countText ?? '')) throw new Error();
-    const count = Number(countText);
-    if (!Number.isSafeInteger(count) || count < 1) throw new Error();
-    const chunks = [];
-    for (let index = 0; index < count; index++) {
-      const value = process.env['${WINDOWS_JOB_ENV_CHUNK_PREFIX}' + index];
-      if (typeof value !== 'string' || value.length < 1 || value.length > ${WINDOWS_JOB_ENV_CHUNK_SIZE} || (index < count - 1 && value.length !== ${WINDOWS_JOB_ENV_CHUNK_SIZE})) throw new Error();
-      chunks.push(value);
-    }
-    const encoded = chunks.join('');
-    const bytes = Buffer.from(encoded, 'base64');
-    if (bytes.toString('base64') !== encoded) throw new Error();
-    const { TextDecoder } = require('node:util');
-    const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error();
-    const result = Object.create(null);
-    for (const [key, value] of Object.entries(input)) {
-      if (typeof value !== 'string' || key.includes('\0') || value.includes('\0') || privateEnvironment.test(key)) throw new Error();
-      result[key] = value;
-    }
-    return result;
-  } catch {
-    throw new Error('Invalid Windows target environment');
-  }
-})();
-for (const key of Object.keys(process.env)) if (privateEnvironment.test(key)) delete process.env[key];
-const run = stdin => {
-  const c = spawn(p.command, p.args, { cwd: p.cwd, env: targetEnv, shell: p.shell, stdio: [stdin, 'inherit', 'inherit'], windowsHide: true });
-  c.once('spawn', () => { mark('target-spawn', c.pid); if (stdin !== 'ignore') stdin.unref() });
-  c.once('error', e => { console.error(e); process.exitCode = 1 });
-  c.once('exit', (code, signal) => { process.exitCode = signal ? 1 : (code ?? 1) });
-};
-if (pipe) {
-  const input = connect(pipe);
-  input.once('connect', () => run(input));
-  input.once('error', e => { console.error(e); process.exitCode = 1 });
-} else run('ignore');
-`;
-
-const WINDOWS_JOB_BOOTSTRAP = String.raw`
-$ErrorActionPreference = "Stop"
-$traceDirectory = $env:ALOOK_WINDOWS_JOB_TRACE
-if ($traceDirectory) {
-  try {
-    $ticks = [Diagnostics.Stopwatch]::GetTimestamp().ToString([Globalization.CultureInfo]::InvariantCulture)
-    $frequency = [Diagnostics.Stopwatch]::Frequency.ToString([Globalization.CultureInfo]::InvariantCulture)
-    $highResolution = [Diagnostics.Stopwatch]::IsHighResolution.ToString().ToLowerInvariant()
-    $path = [IO.Path]::Combine($traceDirectory, 'ps-enter.json')
-    $record = '{"stage":"ps-enter","pid":' + $PID + ',"clock":"windows-qpc-stopwatch","ticks":"' + $ticks + '","frequency":"' + $frequency + '","highResolution":' + $highResolution + '}'
-    [IO.File]::WriteAllText($path + '.tmp', $record)
-    [IO.File]::Move($path + '.tmp', $path)
-  } catch {}
-}
-$jobEnvironment = @{}
-foreach ($entry in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
-  if ([regex]::IsMatch([string]$entry.Key, '${WINDOWS_JOB_PRIVATE_ENV.source}', [Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
-    $jobEnvironment[[string]$entry.Key] = [string]$entry.Value
-    [Environment]::SetEnvironmentVariable([string]$entry.Key, $null)
-  }
-}
-Add-Type -TypeDefinition @"
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-
-public static class AlookAgentJob {
-  [DllImport("kernel32.dll")]
-  private static extern uint GetCurrentProcessId();
-
-  public static void Mark(string directory, string stage, uint childPid, long capturedTicks) {
-    if (String.IsNullOrEmpty(directory)) return;
-    try {
-      long ticks = capturedTicks == 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : capturedTicks;
-      var culture = System.Globalization.CultureInfo.InvariantCulture;
-      string path = System.IO.Path.Combine(directory, stage + ".json");
-      string record = "{\"stage\":\"" + stage + "\",\"pid\":" + GetCurrentProcessId().ToString(culture)
-        + ",\"childPid\":" + childPid.ToString(culture) + ",\"clock\":\"windows-qpc-stopwatch\",\"ticks\":\"" + ticks.ToString(culture)
-        + "\",\"frequency\":\"" + System.Diagnostics.Stopwatch.Frequency.ToString(culture)
-        + "\",\"highResolution\":" + System.Diagnostics.Stopwatch.IsHighResolution.ToString().ToLowerInvariant() + "}";
-      System.IO.File.WriteAllText(path + ".tmp", record);
-      System.IO.File.Move(path + ".tmp", path);
-    } catch {}
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct BasicLimits {
-    public long PerProcessUserTimeLimit;
-    public long PerJobUserTimeLimit;
-    public uint LimitFlags;
-    public UIntPtr MinimumWorkingSetSize;
-    public UIntPtr MaximumWorkingSetSize;
-    public uint ActiveProcessLimit;
-    public UIntPtr Affinity;
-    public uint PriorityClass;
-    public uint SchedulingClass;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct IoCounters {
-    public ulong ReadOperationCount;
-    public ulong WriteOperationCount;
-    public ulong OtherOperationCount;
-    public ulong ReadTransferCount;
-    public ulong WriteTransferCount;
-    public ulong OtherTransferCount;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct ExtendedLimits {
-    public BasicLimits BasicLimitInformation;
-    public IoCounters IoInfo;
-    public UIntPtr ProcessMemoryLimit;
-    public UIntPtr JobMemoryLimit;
-    public UIntPtr PeakProcessMemoryUsed;
-    public UIntPtr PeakJobMemoryUsed;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct BasicAccountingInformation {
-    public long TotalUserTime;
-    public long TotalKernelTime;
-    public long ThisPeriodTotalUserTime;
-    public long ThisPeriodTotalKernelTime;
-    public uint TotalPageFaultCount;
-    public uint TotalProcesses;
-    public uint ActiveProcesses;
-    public uint TotalTerminatedProcesses;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct StartupInfo {
-    public uint Size;
-    public IntPtr Reserved;
-    public IntPtr Desktop;
-    public IntPtr Title;
-    public uint X;
-    public uint Y;
-    public uint XSize;
-    public uint YSize;
-    public uint XCountChars;
-    public uint YCountChars;
-    public uint FillAttribute;
-    public uint Flags;
-    public ushort ShowWindow;
-    public ushort Reserved2Size;
-    public IntPtr Reserved2;
-    public IntPtr StdInput;
-    public IntPtr StdOutput;
-    public IntPtr StdError;
-  }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct ProcessInformation {
-    public IntPtr Process;
-    public IntPtr Thread;
-    public uint ProcessId;
-    public uint ThreadId;
-  }
-
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  private static extern IntPtr CreateJobObject(IntPtr attributes, string name);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool SetInformationJobObject(
-    IntPtr job,
-    int informationClass,
-    ref ExtendedLimits information,
-    uint informationLength
-  );
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool QueryInformationJobObject(
-    IntPtr job,
-    int informationClass,
-    ref BasicAccountingInformation information,
-    uint informationLength,
-    IntPtr returnLength
-  );
-
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-  private static extern bool CreateProcessW(
-    string applicationName,
-    StringBuilder commandLine,
-    IntPtr processAttributes,
-    IntPtr threadAttributes,
-    bool inheritHandles,
-    uint creationFlags,
-    IntPtr environment,
-    string currentDirectory,
-    ref StartupInfo startupInfo,
-    out ProcessInformation processInformation
-  );
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern IntPtr GetStdHandle(int standardHandle);
-
-  [DllImport("kernel32.dll")]
-  private static extern IntPtr GetCurrentProcess();
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool DuplicateHandle(
-    IntPtr sourceProcess,
-    IntPtr sourceHandle,
-    IntPtr targetProcess,
-    out IntPtr targetHandle,
-    uint desiredAccess,
-    bool inheritHandle,
-    uint options
-  );
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern uint ResumeThread(IntPtr thread);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool TerminateProcess(IntPtr process, uint exitCode);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern bool CloseHandle(IntPtr handle);
-
-  private static IntPtr CreateKillOnCloseJob() {
-    const uint KillOnJobClose = 0x00002000;
-    const int ExtendedLimitInformation = 9;
-    IntPtr job = CreateJobObject(IntPtr.Zero, null);
-    if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateJobObject failed");
-    var limits = new ExtendedLimits();
-    limits.BasicLimitInformation.LimitFlags = KillOnJobClose;
-    if (!SetInformationJobObject(job, ExtendedLimitInformation, ref limits, (uint)Marshal.SizeOf(limits))) {
-      int error = Marshal.GetLastWin32Error();
-      CloseHandle(job);
-      throw new Win32Exception(error, "SetInformationJobObject failed");
-    }
-    return job;
-  }
-
-  private static string QuoteArgument(string value) {
-    if (value.Length == 0) return "\"\"";
-    if (value.IndexOfAny(new[] { ' ', '\t', '\n', '\v', '"' }) < 0) return value;
-    var quoted = new StringBuilder("\"");
-    int backslashes = 0;
-    foreach (char character in value) {
-      if (character == '\\') {
-        backslashes++;
-      } else if (character == '"') {
-        quoted.Append('\\', backslashes * 2 + 1);
-        quoted.Append('"');
-        backslashes = 0;
-      } else {
-        quoted.Append('\\', backslashes);
-        quoted.Append(character);
-        backslashes = 0;
-      }
-    }
-    quoted.Append('\\', backslashes * 2);
-    quoted.Append('"');
-    return quoted.ToString();
-  }
-
-  private static IntPtr DuplicateStandardHandle(int standardHandle) {
-    const uint DuplicateSameAccess = 0x00000002;
-    IntPtr source = GetStdHandle(standardHandle);
-    if (source == IntPtr.Zero || source == new IntPtr(-1))
-      throw new Win32Exception(Marshal.GetLastWin32Error(), "GetStdHandle failed");
-    IntPtr current = GetCurrentProcess();
-    IntPtr duplicate;
-    if (!DuplicateHandle(
-      current,
-      source,
-      current,
-      out duplicate,
-      0,
-      true,
-      DuplicateSameAccess
-    )) throw new Win32Exception(Marshal.GetLastWin32Error(), "DuplicateHandle failed");
-    return duplicate;
-  }
-
-  private static void TerminateAndDrainJob(IntPtr job) {
-    const int BasicAccounting = 1;
-    if (!TerminateJobObject(job, 1))
-      throw new Win32Exception(Marshal.GetLastWin32Error(), "TerminateJobObject failed");
-    DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-    while (true) {
-      var accounting = new BasicAccountingInformation();
-      if (!QueryInformationJobObject(
-        job,
-        BasicAccounting,
-        ref accounting,
-        (uint)Marshal.SizeOf(accounting),
-        IntPtr.Zero
-      )) throw new Win32Exception(Marshal.GetLastWin32Error(), "QueryInformationJobObject failed");
-      if (accounting.ActiveProcesses == 0) return;
-      if (DateTime.UtcNow >= deadline)
-        throw new TimeoutException("Windows process job did not drain within 5000ms");
-      Thread.Sleep(10);
-    }
-  }
-
-  public static int RunNode(string nodePath, string runner, string traceDirectory) {
-    const uint CreateSuspended = 0x00000004;
-    const uint StartfUseStdHandles = 0x00000100;
-    const uint Infinite = 0xffffffff;
-    const uint WaitFailed = 0xffffffff;
-    IntPtr stdInput = DuplicateStandardHandle(-10);
-    IntPtr stdOutput = IntPtr.Zero;
-    IntPtr stdError = IntPtr.Zero;
-    IntPtr job = IntPtr.Zero;
-    var startup = new StartupInfo();
-    startup.Size = (uint)Marshal.SizeOf(startup);
-    startup.Flags = StartfUseStdHandles;
-    var commandLine = new StringBuilder(
-      QuoteArgument(nodePath) + " -e " + QuoteArgument(runner)
-    );
-    ProcessInformation child;
-    try {
-      stdOutput = DuplicateStandardHandle(-11);
-      stdError = DuplicateStandardHandle(-12);
-      startup.StdInput = stdInput;
-      startup.StdOutput = stdOutput;
-      startup.StdError = stdError;
-      job = CreateKillOnCloseJob();
-      if (!CreateProcessW(
-        nodePath,
-        commandLine,
-        IntPtr.Zero,
-        IntPtr.Zero,
-        true,
-        CreateSuspended,
-        IntPtr.Zero,
-        null,
-        ref startup,
-        out child
-      )) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessW failed");
-      bool assigned = false;
-      try {
-        long createdTicks = String.IsNullOrEmpty(traceDirectory) ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
-        if (!AssignProcessToJobObject(job, child.Process))
-          throw new Win32Exception(Marshal.GetLastWin32Error(), "AssignProcessToJobObject failed");
-        assigned = true;
-        Mark(traceDirectory, "native-created", child.ProcessId, createdTicks);
-        if (ResumeThread(child.Thread) == uint.MaxValue)
-          throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread failed");
-        Mark(traceDirectory, "native-resumed", child.ProcessId, 0);
-        if (WaitForSingleObject(child.Process, Infinite) == WaitFailed)
-          throw new Win32Exception(Marshal.GetLastWin32Error(), "WaitForSingleObject failed");
-        uint exitCode;
-        if (!GetExitCodeProcess(child.Process, out exitCode))
-          throw new Win32Exception(Marshal.GetLastWin32Error(), "GetExitCodeProcess failed");
-        if (!CloseHandle(child.Thread))
-          throw new Win32Exception(Marshal.GetLastWin32Error(), "CloseHandle child thread failed");
-        child.Thread = IntPtr.Zero;
-        if (!CloseHandle(child.Process))
-          throw new Win32Exception(Marshal.GetLastWin32Error(), "CloseHandle child process failed");
-        child.Process = IntPtr.Zero;
-        TerminateAndDrainJob(job);
-        return unchecked((int)exitCode);
-      } catch {
-        if (!assigned && child.Process != IntPtr.Zero) TerminateProcess(child.Process, 1);
-        throw;
-      } finally {
-        if (child.Thread != IntPtr.Zero) CloseHandle(child.Thread);
-        if (child.Process != IntPtr.Zero) CloseHandle(child.Process);
-      }
-    } finally {
-      if (job != IntPtr.Zero) CloseHandle(job);
-      if (stdError != IntPtr.Zero) CloseHandle(stdError);
-      if (stdOutput != IntPtr.Zero) CloseHandle(stdOutput);
-      CloseHandle(stdInput);
-    }
-  }
-}
-"@
-[AlookAgentJob]::Mark($traceDirectory, 'add-type-ready', 0, 0)
-foreach ($entry in $jobEnvironment.GetEnumerator()) {
-  [Environment]::SetEnvironmentVariable([string]$entry.Key, [string]$entry.Value)
-}
-$exitCode = [AlookAgentJob]::RunNode($env:ALOOK_WINDOWS_JOB_NODE, $env:ALOOK_WINDOWS_JOB_RUNNER, $traceDirectory)
-exit $exitCode
-`;
 
 interface AgentSpawnOptions {
   cwd: string;
@@ -518,10 +101,6 @@ interface AgentSpawnOptions {
  * See the module doc comment above for why this must be the single spawn
  * entry point rather than each driver calling `child_process.spawn` itself.
  */
-export function buildWindowsSupervisorBaseEnv(parentEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return copyWindowsEnvironment(scrubbedProbeEnv(undefined, parentEnv));
-}
-
 export function spawnAgentProcess(command: string, args: string[], opts: AgentSpawnOptions): ChildProcess {
   const childEnv = scrubAgentSpawnEnv(opts.env);
   let proc: ChildProcess;
@@ -562,6 +141,7 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
       [WINDOWS_JOB_PAYLOAD_ENV]: payload,
       [WINDOWS_JOB_RUNNER_ENV]: WINDOWS_JOB_RUNNER,
       [WINDOWS_JOB_TRACE_ENV]: opts.traceDirectory,
+      [WINDOWS_JOB_ASSEMBLY_ENV]: resolveWindowsJobAssemblyPath(process.env),
       [WINDOWS_JOB_STDIN_PIPE_ENV]: stdinPipe,
       [WINDOWS_JOB_ENV_COUNT_ENV]: String(chunks),
     };

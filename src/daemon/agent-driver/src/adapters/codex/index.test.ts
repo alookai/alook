@@ -422,16 +422,32 @@ describe("CodexDriver reasoning catalog probe", () => {
     expect(proc.kill).toHaveBeenCalledOnce();
   }));
 
-  it("times out a silent catalog process", () => withFakeTimers(async () => {
-    const proc = simpleProcess() as ReturnType<typeof simpleProcess> & { stdout: EventEmitter };
-    proc.stdout = new EventEmitter();
-    runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
+  it.each([
+    ["darwin", 10_000],
+    ["win32", 30_000],
+  ] as const)(
+    "times out a silent catalog process on %s after %dms",
+    (platform, timeoutMs) => withFakeTimers(async () => {
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    try {
+      const proc = simpleProcess() as ReturnType<typeof simpleProcess> & { stdout: EventEmitter };
+      proc.stdout = new EventEmitter();
+      runtimeMocks.spawnAgentProcess.mockReturnValueOnce(proc as never);
 
-    const pending = new CodexDriver().probe();
-    await vi.advanceTimersByTimeAsync(10_000);
+      let settled = false;
+      const pending = new CodexDriver().probe().then((result) => {
+        settled = true;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
 
-    await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: undefined });
-    expect(proc.kill).toHaveBeenCalledOnce();
+      await expect(pending).resolves.toMatchObject({ status: "healthy", reasoning: undefined });
+      expect(proc.kill).toHaveBeenCalledOnce();
+    } finally {
+      platformSpy.mockRestore();
+    }
   }));
 
   it("settles only once when catalog process error and exit race", async () => {

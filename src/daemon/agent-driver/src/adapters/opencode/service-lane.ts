@@ -6,6 +6,7 @@ import type {
   LaneStartInput, LaneStopInput, RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "../../internal/adapter.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
+import { supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { createDurableEventState, fetchHistoryPages, processDurableEvent, type DurableEventHost } from "./service-durable-events.js";
 import {
   checkIdentityMatches, createServiceProcessState, isProcessClosed, startServiceProcess,
@@ -317,7 +318,7 @@ export class OpenCodeServiceLane implements RuntimeLane {
       password: this.password,
       requestControllers: this.requestControllers,
       defaultTimeoutMs: requestTimeoutMs,
-      startTimeoutMs: this.options.startTimeoutMs ?? START_TIMEOUT_MS,
+      startTimeoutMs: this.options.startTimeoutMs ?? supervisedProcessTimeoutMs(START_TIMEOUT_MS),
       requestTimeoutMs,
       reconnectDelayMs: this.options.reconnectDelayMs ?? RECONNECT_DELAY_MS,
       activePollMs: this.options.activePollMs ?? ACTIVE_POLL_MS,

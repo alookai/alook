@@ -18,7 +18,7 @@ import { CodexEventNormalizer } from "./normalizer.js";
 import { probeCliRuntimeAsync, resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { codexAppServerArgs, resolveCodexHomeRootFromEnv } from "./home.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { spawnAgentProcess } from "../../internal/kill-tree.js";
+import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 import { scrubDriverErrorMessage } from "../../internal/errors.js";
 import {
@@ -353,7 +353,9 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     };
     try {
       return await runBoundedDiscoveryProcess<RuntimeReasoningCatalog | undefined>({
-        process: proc, label: "Codex", timeoutMs: MODEL_LIST_TIMEOUT_MS,
+        process: proc,
+        label: "Codex",
+        timeoutMs: supervisedProcessTimeoutMs(MODEL_LIST_TIMEOUT_MS),
         outputMaxBytes: MODEL_LIST_OUTPUT_MAX_BYTES, stderr: "ignore", exitEvent: "exit",
         onStdout: createLineStdoutHandler(onLine),
         onExit: () => finish(),

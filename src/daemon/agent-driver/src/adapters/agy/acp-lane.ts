@@ -12,7 +12,6 @@ import type {
   SpawnedProcess,
 } from "../../internal/adapter.js";
 import {
-  ACP_HANDSHAKE_TIMEOUT_MS,
   ACP_PROMPT_STOP_REASONS,
   AcpIncompatibleError,
   AcpLaneBase,
@@ -344,7 +343,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       const timer = setTimeout(() => {
         this.configWaiter = undefined;
         reject(new AcpIncompatibleError(`Antigravity CLI did not confirm ${id}: ${value}`));
-      }, this.options.handshakeTimeoutMs ?? ACP_HANDSHAKE_TIMEOUT_MS);
+      }, this.handshakeTimeoutMs());
       timer.unref?.();
       this.configWaiter = { id, value, resolve, reject, timer };
     });

@@ -3,7 +3,7 @@ import {
   type DiscoveryProcessDependencies,
   runBoundedDiscoveryProcess,
 } from "../../internal/discovery-process.js";
-import { spawnAgentProcess } from "../../internal/kill-tree.js";
+import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { resolveSpawnSpec, scrubbedProbeEnv } from "../../internal/probe.js";
 import { RecentContextCollector } from "../../internal/recent-context.js";
 import { asRecord } from "../../internal/utils.js";
@@ -61,7 +61,8 @@ export async function discoverOpenCodeRecentContext(
   if (collector.satisfied) return collector.result();
   const compatibility = dependencies.compatibility ?? OPEN_CODE_V1;
   const startedAt = Date.now();
-  const timeoutMs = dependencies.timeoutMs ?? OPENCODE_DISCOVERY_TIMEOUT_MS;
+  const timeoutMs = dependencies.timeoutMs
+    ?? supervisedProcessTimeoutMs(OPENCODE_DISCOVERY_TIMEOUT_MS);
   let remainingOutputBytes = dependencies.outputMaxBytes ?? OPENCODE_DISCOVERY_OUTPUT_MAX_BYTES;
   let maxCount = Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, request.recentProjectsTopK * 10));
   while (!collector.satisfied) {

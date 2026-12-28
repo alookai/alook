@@ -8,7 +8,12 @@ import type {
   LaneAdmission, LaneSendInput, LaneStartInput, LaneStopInput,
   RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "./adapter.js";
-import { killProcessTree, spawnAgentProcess, SESSION_STOP_GRACE_MS } from "./kill-tree.js";
+import {
+  killProcessTree,
+  SESSION_STOP_GRACE_MS,
+  spawnAgentProcess,
+  supervisedProcessTimeoutMs,
+} from "./kill-tree.js";
 import { scrubAgentSpawnEnv } from "./probe.js";
 import { scrubDriverErrorMessage } from "./errors.js";
 import { sdkWorkerMain, type SdkWorkerFactory, type SdkWorkerInit, type SdkWorkerEvent } from "./sdk-worker-api.js";
@@ -93,7 +98,11 @@ export class SdkWorkerLane implements RuntimeLane {
     }
   }
 
-  async probe(timeoutMs = this.init.probe?.includeModels ? 10_000 : 5_000): Promise<unknown> { return this.request("open", this.init, timeoutMs); }
+  async probe(
+    timeoutMs = supervisedProcessTimeoutMs(this.init.probe?.includeModels ? 10_000 : 5_000),
+  ): Promise<unknown> {
+    return this.request("open", this.init, timeoutMs);
+  }
 
   async send(input: LaneSendInput): Promise<LaneAdmission> {
     if (this.stopping || this.exited) return { ok: false, reason: "closed" };

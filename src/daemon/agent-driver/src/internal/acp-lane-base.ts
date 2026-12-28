@@ -17,13 +17,17 @@ import type {
   SpawnedProcessHandle,
 } from "./adapter.js";
 import { buildAcpInteractivePermissionRequest, type AcpToolCallTracker } from "./acp-lane-helpers.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "./kill-tree.js";
+import {
+  killProcessTree,
+  SESSION_STOP_GRACE_MS,
+  supervisedProcessTimeoutMs,
+} from "./kill-tree.js";
 import { acpModelObservation } from "./model-observation.js";
 import { Utf8LineFramer, Utf8TextDecoder } from "./utf8-lines.js";
 import { asRecord } from "./utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
-export const ACP_HANDSHAKE_TIMEOUT_MS = 15_000;
+const ACP_HANDSHAKE_TIMEOUT_MS = 15_000;
 const SESSION_CLOSE_TIMEOUT_MS = 1_000;
 const TRANSIENT_START_CLOSE_BUDGET_MS = 250;
 export const ACP_PROMPT_STOP_REASONS = new Set([
@@ -477,12 +481,13 @@ export abstract class AcpLaneBase<
     return session;
   }
 
+  protected handshakeTimeoutMs(): number {
+    return this.options.handshakeTimeoutMs
+      ?? supervisedProcessTimeoutMs(ACP_HANDSHAKE_TIMEOUT_MS);
+  }
+
   protected call(method: string, params: JsonRecord, timeoutMs?: number): Promise<unknown> {
-    return this.request(
-      method,
-      params,
-      timeoutMs ?? this.options.handshakeTimeoutMs ?? ACP_HANDSHAKE_TIMEOUT_MS,
-    ).promise;
+    return this.request(method, params, timeoutMs ?? this.handshakeTimeoutMs()).promise;
   }
 
   protected request(method: string, params: JsonRecord, timeoutMs?: number): PendingRpcRequest {
