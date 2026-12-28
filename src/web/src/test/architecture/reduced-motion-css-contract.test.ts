@@ -14,7 +14,11 @@ import {
 } from "./css-scan-utils"
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const WEB_ROOT = path.resolve(SRC_ROOT, "..")
+const BLOG_SRC_ROOT = path.join(WEB_ROOT, "blog/src")
+const CSS_SCAN_ROOTS = [SRC_ROOT, BLOG_SRC_ROOT] as const
 const TECHNOSTALGIA_COMMUNITY_CSS_PATH = path.join(SRC_ROOT, "components/brand/technostalgia-community.css")
+const GUIDE_MODULE_CSS_PATH = path.join(BLOG_SRC_ROOT, "components/guides/guide.module.css")
 
 // Monotonic ratchet of pre-existing CSS animation rules lacking an effective prefers-reduced-motion
 // override (missing or losing cascade specificity/!important/order). Keep sorted by code point; only shrink.
@@ -108,8 +112,31 @@ interface AnimatedRuleEntry {
   mediaConstraints: Set<string>
 }
 
+interface ReducedRevealEntry {
+  selector: string
+  expandedChains: SelectorChain[]
+  specificity: Specificity
+  important: boolean
+  order: number
+  property: "display" | "visibility"
+  constraintSets: Set<string>[]
+}
+interface OuterHideEntry {
+  selector: string
+  expandedChains: SelectorChain[]
+  specificity: Specificity
+  important: boolean
+  order: number
+  property: "display" | "visibility"
+  mediaConstraints: Set<string>
+}
+
 function relFromSrc(filePath: string): string {
-  return `src/${path.relative(SRC_ROOT, filePath).replaceAll("\\", "/")}`
+  return path.relative(WEB_ROOT, filePath).replaceAll("\\", "/")
+}
+
+function listAllCssFiles(): string[] {
+  return CSS_SCAN_ROOTS.flatMap((root) => listCssFiles(root)).sort(compareCodePoint)
 }
 
 function walkCssBody(
@@ -483,6 +510,18 @@ function classifyBaseMotion(prop: string, val: string): BaseMotionKind | null {
   return prop === "transition-duration" ? "transition-duration" : null
 }
 
+function outerHideBeatsReveal(hide: OuterHideEntry, reveal: ReducedRevealEntry): boolean {
+  const mediaOverlaps = reveal.constraintSets.some(
+    (req) => req.size === 0 || hide.mediaConstraints.size === 0 || [...req].every((c) => hide.mediaConstraints.has(c)),
+  )
+  if (!mediaOverlaps) return false
+  if (hide.property === "display" && reveal.property === "visibility") return true
+  if (hide.property !== reveal.property) return false
+  if (hide.important !== reveal.important) return hide.important
+  const specDiff = compareSpecificity(hide.specificity, reveal.specificity)
+  return specDiff > 0 || (specDiff === 0 && hide.order > reveal.order)
+}
+
 function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   animatedRuleCount: number
   transitionOverrideCount: number
@@ -490,12 +529,15 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   uncovered: string[]
   uncoveredTransitions: string[]
   losingTransitions: string[]
+  overriddenReducedReveals: string[]
 } {
   const rules: ParsedCssRule[] = []
   walkCssBody(stripCssComments(cssText), [], [], rules, { value: 0 })
 
   const overrides: ReducedMotionOverride[] = []
   const motionEntries: AnimatedRuleEntry[] = []
+  const reducedReveals: ReducedRevealEntry[] = []
+  const outerHides: OuterHideEntry[] = []
 
   for (const rule of rules) {
     const { isReduced, isNoPreference, guaranteedConstraints, reducedConstraintOptions } = analyzeMediaStack(rule.mediaStack)
@@ -519,6 +561,21 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
             })
           }
         }
+        const isReveal = (decl.property === "display" && normalized !== "none")
+          || (decl.property === "visibility" && normalized === "visible")
+        if (isReveal) {
+          for (const sel of rule.selectors) {
+            reducedReveals.push({
+              selector: sel.replace(/\s+/g, " ").trim(),
+              expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
+              specificity: computeSelectorSpecificity(sel),
+              important: decl.important,
+              order: rule.order,
+              property: decl.property as "display" | "visibility",
+              constraintSets: reducedConstraintOptions,
+            })
+          }
+        }
       } else if (!isNoPreference) {
         const kind = classifyBaseMotion(decl.property, normalized)
         if (kind) {
@@ -533,6 +590,21 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
               normalizedValue: normalized,
               hasDisplay,
               hasImportantDisplay,
+              mediaConstraints: guaranteedConstraints,
+            })
+          }
+        }
+        const isOuterHide = (decl.property === "display" && normalized === "none")
+          || (decl.property === "visibility" && (normalized === "hidden" || normalized === "collapse"))
+        if (isOuterHide) {
+          for (const sel of rule.selectors) {
+            outerHides.push({
+              selector: sel.replace(/\s+/g, " ").trim(),
+              expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
+              specificity: computeSelectorSpecificity(sel),
+              important: decl.important,
+              order: rule.order,
+              property: decl.property as "display" | "visibility",
               mediaConstraints: guaranteedConstraints,
             })
           }
@@ -588,6 +660,30 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
       .filter((key) => !losingTransitionSet.has(key)),
   )
 
+  const overriddenReducedRevealSet = new Set<string>()
+  for (const reveal of reducedReveals) {
+    for (const hide of outerHides) {
+      if (!outerHideBeatsReveal(hide, reveal)) continue
+      const suppressed = reveal.expandedChains.some((revChain) =>
+        hide.expandedChains.some((hideChain) => {
+          const narrower = chainSubsumes(revChain, hideChain)
+            ? hideChain
+            : chainSubsumes(hideChain, revChain) ? revChain : null
+          if (!narrower) return false
+          return !reducedReveals.some(
+            (other) =>
+              other.property === hide.property
+              && !outerHideBeatsReveal(hide, other)
+              && other.expandedChains.some((c) => chainSubsumes(c, narrower)),
+          )
+        }),
+      )
+      if (suppressed) {
+        overriddenReducedRevealSet.add(`${fileLabel} :: ${hide.selector} overrides reduced-motion ${reveal.selector}`)
+      }
+    }
+  }
+
   return {
     animatedRuleCount: animatedEntries.length,
     transitionOverrideCount: overrides.filter((ov) => ov.kind.startsWith("transition")).length,
@@ -595,6 +691,7 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
     uncovered: [...uncoveredSet],
     uncoveredTransitions: [...uncoveredTransitionSet],
     losingTransitions: [...losingTransitionSet],
+    overriddenReducedReveals: [...overriddenReducedRevealSet].sort(compareCodePoint),
   }
 }
 
@@ -608,20 +705,23 @@ function expectMonotonicRatchet(allowlist: readonly string[], actual: string[], 
 }
 
 describe("Reduced-motion CSS static contract", () => {
-  it("enforces prefers-reduced-motion coverage across all src/web/src CSS animations and transitions with monotonic ratchets", () => {
-    const cssFiles = listCssFiles(SRC_ROOT)
-    expect(cssFiles.length).toBeGreaterThanOrEqual(50)
+  it("enforces prefers-reduced-motion coverage across all src/web/src and blog/src CSS with monotonic ratchets", () => {
+    const cssFiles = listAllCssFiles()
+    expect(cssFiles.length).toBeGreaterThanOrEqual(55)
+    expect(cssFiles.some((f) => relFromSrc(f).startsWith("blog/src/"))).toBe(true)
 
     let totalAnimatedRules = 0
     let totalTransitionOverrides = 0
     const actualUncovered: string[] = []
     const actualLosingTransitions: string[] = []
+    const actualOverriddenReveals: string[] = []
     for (const filePath of cssFiles) {
       const res = collectUncoveredCssAnimations(relFromSrc(filePath), readFileSync(filePath, "utf8"))
       totalAnimatedRules += res.animatedRuleCount
       totalTransitionOverrides += res.transitionOverrideCount
       actualUncovered.push(...res.uncovered)
       actualLosingTransitions.push(...res.losingTransitions)
+      actualOverriddenReveals.push(...res.overriddenReducedReveals)
     }
     expect(totalAnimatedRules).toBeGreaterThanOrEqual(80)
     expect(totalTransitionOverrides).toBeGreaterThanOrEqual(30)
@@ -632,6 +732,10 @@ describe("Reduced-motion CSS static contract", () => {
     expectMonotonicRatchet(LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS, actualLosingTransitions,
       "Reduced-motion CSS transition override(s) lose cascade specificity, !important, source order, or media constraints",
       "Legacy losing CSS transition override(s) were fixed or removed — shrink LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS")
+    expect(
+      actualOverriddenReveals,
+      "Outer display:none / visibility:hidden outside no-preference overrides a reduced-motion reveal rule",
+    ).toEqual([])
   })
 
   it("catches cascade specificity/order, display:none vs display, #id, combinators, nested :not(:is()), @utility, and @media OR/negation", () => {
@@ -788,7 +892,7 @@ describe("Reduced-motion CSS static contract", () => {
   })
 
   it("enforces brand transition parity and reduce blocks across all motion CSS", () => {
-    const cssFiles = listCssFiles(SRC_ROOT)
+    const cssFiles = listAllCssFiles()
     const missingReduceFiles: string[] = []
     const uncoveredBrandTransitions: string[] = []
     for (const filePath of cssFiles) {
@@ -845,5 +949,47 @@ describe("Reduced-motion CSS static contract", () => {
         `,
       ).missingReduceBlock,
     ).toBe(false)
+  })
+
+  it("catches reverse-cascade outer hide overriding reduced-motion reveals (PR #2960 R1)", () => {
+    const guideCss = readFileSync(GUIDE_MODULE_CSS_PATH, "utf8")
+    const injectedPr2960R1 = guideCss.replace(
+      ".stage [data-demo-frame]:first-child { visibility: visible; opacity: 1; }",
+      ".stage [data-demo-frame]:first-child { visibility: visible; opacity: 1; }\n"
+        + '[data-demo-status="static"] .stage [data-demo-frame]:not(:first-child) { display: none; }',
+    )
+    expect(
+      collectUncoveredCssAnimations("blog/src/components/guides/guide.module.css", injectedPr2960R1)
+        .overriddenReducedReveals,
+    ).toEqual([
+      'blog/src/components/guides/guide.module.css :: '
+        + '[data-demo-status="static"] .stage [data-demo-frame]:not(:first-child) '
+        + "overrides reduced-motion .stage [data-demo-frame]",
+    ])
+
+    const syntheticBad = collectUncoveredCssAnimations("reverse-bad.css", `
+      [data-state="static"] .stage .frame:not(:first-child) { display: none; }
+      @media (prefers-reduced-motion: reduce) {
+        .stage .frame { display: flex; visibility: visible; }
+        .later-panel { visibility: visible; }
+      }
+      .later-panel { visibility: hidden; }
+    `)
+    expect(syntheticBad.overriddenReducedReveals).toEqual([
+      "reverse-bad.css :: .later-panel overrides reduced-motion .later-panel",
+      'reverse-bad.css :: [data-state="static"] .stage .frame:not(:first-child) overrides reduced-motion .stage .frame',
+    ])
+
+    const syntheticGood = collectUncoveredCssAnimations("reverse-good.css", `
+      @media (prefers-reduced-motion: no-preference) {
+        [data-state="static"] .stage .frame:not(:first-child) { display: none; }
+      }
+      .panel { visibility: hidden; }
+      @media (prefers-reduced-motion: reduce) {
+        .stage .frame { display: flex; visibility: visible; }
+        .panel { visibility: visible; }
+      }
+    `)
+    expect(syntheticGood.overriddenReducedReveals).toEqual([])
   })
 })

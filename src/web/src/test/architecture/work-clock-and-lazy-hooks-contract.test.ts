@@ -91,6 +91,81 @@ function findRawBrowserClockCalls(sf: ts.SourceFile): string[] {
   return violations
 }
 
+function isNullishResetAssignment(node: ts.Node, varName: string): boolean {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false
+  if (!ts.isIdentifier(node.left) || node.left.text !== varName) return false
+  const rhs = unwrapTsExpression(node.right)
+  return rhs.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(rhs) && rhs.text === "undefined")
+}
+
+function isNullablePromiseDecl(decl: ts.VariableDeclaration, sf: ts.SourceFile): boolean {
+  if (!ts.isIdentifier(decl.name)) return false
+  const typeText = decl.type ? decl.type.getText(sf) : ""
+  const init = decl.initializer ? unwrapTsExpression(decl.initializer) : null
+  const initNullish = !init
+    || init.kind === ts.SyntaxKind.NullKeyword
+    || (ts.isIdentifier(init) && init.text === "undefined")
+  if (!initNullish) return false
+  return /Promise$/i.test(decl.name.text) || /\bPromise</.test(typeText)
+}
+
+function isInsideFailureOrFinallyCleanup(node: ts.Node): boolean {
+  const within = (container: ts.Node | undefined) =>
+    Boolean(container && node.pos >= container.pos && node.end <= container.end)
+  let cur: ts.Node | undefined = node.parent
+  while (cur) {
+    if (ts.isCatchClause(cur)) return true
+    if (ts.isTryStatement(cur) && within(cur.finallyBlock)) return true
+    if (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression)) {
+      const method = cur.expression.name.text
+      if ((method === "catch" || method === "finally") && within(cur.arguments[0])) return true
+      if (method === "then" && within(cur.arguments[1])) return true
+    }
+    if (ts.isNewExpression(cur) && ts.isIdentifier(cur.expression) && cur.expression.text === "Promise") {
+      return true
+    }
+    cur = cur.parent
+  }
+  return false
+}
+
+function findPoisonableModulePromiseCaches(sf: ts.SourceFile): string[] {
+  const candidates: Array<{ name: string; line: number }> = []
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Let)) continue
+    for (const decl of stmt.declarationList.declarations) {
+      if (isNullablePromiseDecl(decl, sf) && ts.isIdentifier(decl.name)) {
+        candidates.push({ name: decl.name.text, line: lineOf(sf, decl) })
+      }
+    }
+  }
+  if (candidates.length === 0) return []
+
+  const violations: string[] = []
+  for (const { name, line } of candidates) {
+    let hasAsyncWrite = false
+    let hasFailureReset = false
+    const visit = (node: ts.Node): void => {
+      if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && node.left.text === name) {
+        const op = node.operatorToken.kind
+        if (op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.QuestionQuestionEqualsToken) {
+          if (isNullishResetAssignment(node, name)) {
+            if (isInsideFailureOrFinallyCleanup(node)) hasFailureReset = true
+          } else {
+            hasAsyncWrite = true
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    if (hasAsyncWrite && !hasFailureReset) {
+      violations.push(`let ${name} at line ${line} caches a Promise without clearing it to null/undefined on rejection`)
+    }
+  }
+  return violations
+}
+
 function stubWindowStorage(ownerId = OWNER_ID): Storage {
   const map = new Map<string, string>([["community:localStorageOwner", ownerId]])
   const storage: Storage = {
@@ -186,6 +261,37 @@ describe("work clock-skew & reconnect static AST contracts", () => {
       "useQuery({ refetchOnReconnect: function (q) { if (q.state.error) return false; return true } })",
     ].join("\n"))
     expect(findBareRefetchOnReconnectTrue(good)).toEqual([])
+  })
+
+  it("requires every module-level single-flight Promise cache in src/web/src to clear on rejection (PR #2963)", () => {
+    const violations = walkProductionTs(SRC_ROOT).flatMap((fileRel) =>
+      findPoisonableModulePromiseCaches(parseTs(fileRel)).map((hit) => `${fileRel} :: ${hit}`),
+    )
+    expect(violations).toEqual([])
+
+    const bad = parseTsFixture([
+      "let summaryPromise: Promise<string> | null = null",
+      "let runtimeCache: Promise<number> | undefined",
+      "export function loadA() { return (summaryPromise ??= import('./a').then((m) => m.default)) }",
+      "export async function loadB() { runtimeCache ??= init(); return runtimeCache }",
+    ].join("\n"))
+    expect(findPoisonableModulePromiseCaches(bad)).toEqual([
+      "let summaryPromise at line 1 caches a Promise without clearing it to null/undefined on rejection",
+      "let runtimeCache at line 2 caches a Promise without clearing it to null/undefined on rejection",
+    ])
+
+    const good = parseTsFixture([
+      "let aPromise: Promise<string> | null = null",
+      "let bPromise: Promise<number> | undefined",
+      "export function loadA() {",
+      "  return (aPromise ??= import('./a').then((m) => m.default).catch((e) => { aPromise = null; throw e }))",
+      "}",
+      "export async function loadB() {",
+      "  bPromise ??= init()",
+      "  try { return await bPromise } catch (e) { bPromise = undefined; throw e }",
+      "}",
+    ].join("\n"))
+    expect(findPoisonableModulePromiseCaches(good)).toEqual([])
   })
 })
 

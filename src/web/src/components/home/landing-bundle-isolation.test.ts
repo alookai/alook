@@ -69,7 +69,10 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
   { prefix: "components/icons/lucide.ts", reason: "Animated-icon barrel pulls motion/react; use static `lucide-react` in root shell & landing." },
   { prefix: "lib/community/notifications/desktop-system-notification.ts", reason: "Sign-out notification cleanup must be lazy-imported inside signOut." },
   { prefix: "lib/community/notifications/mobile-system-notification.ts", reason: "Mobile push cleanup must be lazy-imported inside signOut." },
-  { prefix: "lib/community/messages/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
+  {
+    prefix: "lib/community/messages/",
+    reason: "Community message pipeline and draft utilities must stay isolated from `/`.",
+  },
   { prefix: "components/community/schedule/", reason: "Schedule UI must stay behind the lazy feature scene boundary." },
   { prefix: "components/community/bots/", reason: "Bot Triggers & management UI must stay behind lazy boundaries." },
   {
@@ -159,22 +162,57 @@ function resolveInternalFile(webSrcRoot: string, fromFile: string, specifier: st
   return null
 }
 
-function scanStaticGraph(webSrcRoot: string, entryFiles: readonly string[]) {
+function hasUseClientDirective(sourceText: string): boolean {
+  const sf = ts.createSourceFile("check.tsx", sourceText, ts.ScriptTarget.Latest, true)
+  for (const stmt of sf.statements) {
+    if (ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) {
+      if (stmt.expression.text === "use client") return true
+    } else {
+      break
+    }
+  }
+  return false
+}
+
+function scanStaticGraph(
+  webSrcRoot: string,
+  entryFiles: readonly string[],
+  sourceOverrides?: ReadonlyMap<string, string>,
+) {
+  const readSource = (file: string) => sourceOverrides?.get(file) ?? readFileSync(file, "utf8")
   const visited = new Set<string>(entryFiles)
+  const clientVisited = new Set<string>()
   const parent = new Map<string, string>()
-  const queue = [...entryFiles]
+  const queue: Array<{ file: string; inClient: boolean }> = entryFiles.map((file) => {
+    const inClient = hasUseClientDirective(readSource(file))
+    if (inClient) clientVisited.add(file)
+    return { file, inClient }
+  })
   const externalHits = new Map<string, string>()
+  const clientJsonHits = new Map<string, string>()
 
   while (queue.length > 0) {
-    const current = queue.shift()!
-    const specifiers = extractStaticRuntimeSpecifiers(current, readFileSync(current, "utf8"))
+    const { file: current, inClient } = queue.shift()!
+    if (current.endsWith(".json")) continue
+    const sourceText = readSource(current)
+    const effectiveClient = inClient || hasUseClientDirective(sourceText)
+    const specifiers = extractStaticRuntimeSpecifiers(current, sourceText)
     for (const specifier of specifiers) {
       const resolved = resolveInternalFile(webSrcRoot, current, specifier)
       if (resolved) {
+        if (resolved.endsWith(".json")) {
+          if (effectiveClient && !clientJsonHits.has(resolved)) clientJsonHits.set(resolved, current)
+          continue
+        }
+        const childClient = effectiveClient || hasUseClientDirective(readSource(resolved))
         if (!visited.has(resolved)) {
           visited.add(resolved)
           parent.set(resolved, current)
-          queue.push(resolved)
+          if (childClient) clientVisited.add(resolved)
+          queue.push({ file: resolved, inClient: childClient })
+        } else if (childClient && !clientVisited.has(resolved)) {
+          clientVisited.add(resolved)
+          queue.push({ file: resolved, inClient: true })
         }
       } else if (!specifier.startsWith(".") && !specifier.startsWith("@/")) {
         if (!externalHits.has(specifier)) {
@@ -194,7 +232,7 @@ function scanStaticGraph(webSrcRoot: string, entryFiles: readonly string[]) {
     return chain.reverse().join(" -> ")
   }
 
-  return { visited, externalHits, traceChain }
+  return { visited, externalHits, clientJsonHits, traceChain }
 }
 
 function matchForbiddenPackage(specifier: string) {
@@ -257,5 +295,35 @@ describe("landing page static bundle isolation contract", () => {
       visited.size,
       `Static reachable internal modules for '/' grew to ${visited.size} (limit: ${MAX_STATIC_INTERNAL_MODULES}). Check new eager imports in app/layout.tsx or components/home/.`,
     ).toBeLessThanOrEqual(MAX_STATIC_INTERNAL_MODULES)
+  })
+
+  it("forbids static JSON imports inside 'use client' modules reachable from `/` (PR #2963)", () => {
+    const { clientJsonHits, traceChain } = scanStaticGraph(WEB_SRC_ROOT, LANDING_ENTRY_FILES)
+    const violations = [...clientJsonHits.entries()].map(
+      ([jsonFile, importer]) =>
+        `${traceChain(importer, toPosix(relative(WEB_SRC_ROOT, jsonFile)))}\n`
+        + "  Reason: Growing JSON data must stay server-only or behind dynamic import() so `/` initial JS stays small.",
+    )
+    expect(violations, `Client-bundled static JSON import(s) on '/':\n${violations.join("\n")}`).toEqual([])
+
+    // Fault-red proof: injecting static changelog-summary or lib/community/messages/ into 'use client' landing-page.tsx
+    const landingPagePath = resolve(WEB_SRC_ROOT, "components/home/landing-page.tsx")
+    const leakedSource =
+      '"use client"\n'
+      + 'import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"\n'
+      + 'import { readComposerDraft } from "@/lib/community/messages/composer-draft"\n'
+      + "export const leaked = [LANDING_RELEASE_ENTRIES, readComposerDraft]\n"
+    const leakedGraph = scanStaticGraph(
+      WEB_SRC_ROOT,
+      LANDING_ENTRY_FILES,
+      new Map([[landingPagePath, leakedSource]]),
+    )
+    expect([...leakedGraph.clientJsonHits.keys()].map((f) => toPosix(relative(WEB_SRC_ROOT, f)))).toEqual([
+      "lib/changelog-summary.json",
+    ])
+    const leakedMsgModules = [...leakedGraph.visited]
+      .map((f) => toPosix(relative(WEB_SRC_ROOT, f)))
+      .filter((rel) => rel.startsWith("lib/community/messages/"))
+    expect(leakedMsgModules).toContain("lib/community/messages/composer-draft.ts")
   })
 })

@@ -149,6 +149,28 @@ describe("highlightCode", () => {
     expect(shikiMocks.highlighter.codeToTokensWithThemes).toHaveBeenCalledTimes(SUPPORTED_LANGUAGES.length)
   })
 
+  it("clears cached runtimePromise on initialization failure so subsequent calls retry and succeed", async () => {
+    shikiMocks.createHighlighterCore
+      .mockRejectedValueOnce(new Error("transient wasm chunk failure"))
+      .mockResolvedValueOnce(shikiMocks.highlighter)
+    shikiMocks.highlighter.codeToTokensWithThemes.mockReturnValue([[
+      { content: "const", variants: { light: { color: "#111111" }, dark: { color: "#eeeeee" } } },
+    ]])
+
+    const { highlightCode } = await import("./code-highlight")
+    await expect(highlightCode("const x = 1", "typescript")).resolves.toEqual({
+      kind: "plain",
+      lines: null,
+      reason: "Shown as plain text.",
+    })
+    await expect(highlightCode("const x = 1", "typescript")).resolves.toEqual({
+      kind: "highlighted",
+      lines: [[{ content: "const", light: { color: "#111111" }, dark: { color: "#eeeeee" } }]],
+      reason: null,
+    })
+    expect(shikiMocks.createHighlighterCore).toHaveBeenCalledTimes(2)
+  })
+
   it("skips Shiki above the byte or line token budget", async () => {
     const {
       highlightCode,

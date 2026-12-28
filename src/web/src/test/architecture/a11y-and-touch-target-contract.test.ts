@@ -9,11 +9,125 @@ import {
   jsxTagName,
   parseTs,
   parseTsFixture,
+  resolveRelativeModule,
   SRC_ROOT,
   staticStringAttr,
   unwrapTsExpression,
   walkProductionTs,
 } from "./ts-scan-utils"
+
+const UI_DIR_PREFIX = "components/ui/"
+
+// Monotonic ratchet of pre-existing business callers passing data-slot= to @/components/ui/* primitives
+// that already define their own data-slot. Keep sorted by code point; only shrink (use data-<feature> instead).
+const LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES = [
+  "components/community/billing/billing-sheet.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/bots/bot-list-skeleton.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/bots/bot-list-view.tsx :: <Tabs data-slot=...>",
+  "components/community/bots/bot-pii-skeleton.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/channels/dm/dm-mention-group-dialog.tsx :: <AvatarGroup data-slot=...>",
+  "components/community/channels/dm/dm-sidebar.tsx :: <IconButton data-slot=...>",
+  "components/community/channels/sidebar/channel-sidebar.tsx :: <Button data-slot=...>",
+  "components/community/channels/sidebar/forum-sidebar-thread-row.tsx :: <IconButton data-slot=...>",
+  "components/community/home-mobile-header.tsx :: <Skeleton data-slot=...>",
+  "components/community/machines/machine-runtime-accounts.tsx :: <Alert data-slot=...>",
+  "components/community/machines/machine-runtimes.tsx :: <Alert data-slot=...>",
+  "components/community/machines/machine-runtimes.tsx :: <PopoverTrigger data-slot=...>",
+  "components/community/machines/pair-machine-sheet.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/messages/composer/composer-view.tsx :: <DropdownMenuContent data-slot=...>",
+  "components/community/messages/composer/composer-view.tsx :: <PopoverContent data-slot=...>",
+  "components/community/messages/conversation-picker-body.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/people-picker.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/schedule/schedule-skeleton.tsx :: <Skeleton data-slot=...>",
+  "components/community/settings/appearance-settings.tsx :: <Card data-slot=...>",
+  "components/community/shell/desktop-tabs/desktop-chat-pane.tsx :: <IconButton data-slot=...>",
+  "components/community/shell/desktop-tabs/desktop-tab-bar.tsx :: <IconButton data-slot=...>",
+  "components/community/shell/inbox/inbox-dock-trigger.tsx :: <IconButton data-slot=...>",
+  "components/community/shell/quick-switcher-dialog-content.tsx :: <DialogContent data-slot=...>",
+  "components/community/shell/rail/active-sessions-popover-content.tsx :: <IconButton data-slot=...>",
+  "components/community/shell/rail/active-sessions-rail-counter.tsx :: <PopoverContent data-slot=...>",
+  "components/community/shell/rail/gentle-reminders-rail-alert.tsx :: <PopoverContent data-slot=...>",
+  "components/community/shell/rail/rail-status-dock.tsx :: <ContextMenuTrigger data-slot=...>",
+  "components/community/shell/rail/rail-status-dock.tsx :: <IconButton data-slot=...>",
+  "components/community/shell/rail/rail-status-dock.tsx :: <Separator data-slot=...>",
+  "components/community/shell/rail/server-rail.tsx :: <Skeleton data-slot=...>",
+  "components/community/social/friends-page-skeleton.tsx :: <Skeleton data-slot=...>",
+  "components/community/social/friends-page.tsx :: <Tabs data-slot=...>",
+  "components/community/social/invite-dialog.tsx :: <SkeletonGroup data-slot=...>",
+  "components/community/tasks/bot-tasks-overview.tsx :: <IconButton data-slot=...>",
+] as const
+
+function collectUiDataSlotPrimitives(): Set<string> {
+  const names = new Set<string>()
+  const hasDataSlotAttr = (node: ts.Node): boolean => {
+    let found = false
+    const visit = (n: ts.Node): void => {
+      if (found) return
+      if (ts.isJsxAttribute(n) && ts.isIdentifier(n.name) && n.name.text === "data-slot") found = true
+      else ts.forEachChild(n, visit)
+    }
+    visit(node)
+    return found
+  }
+  for (const fileRel of walkProductionTs(path.join(SRC_ROOT, "components/ui"))) {
+    if (!fileRel.endsWith(".tsx")) continue
+    const sf = parseTs(fileRel)
+    for (const stmt of sf.statements) {
+      if (ts.isFunctionDeclaration(stmt) && stmt.name && /^[A-Z]/.test(stmt.name.text) && hasDataSlotAttr(stmt)) {
+        names.add(stmt.name.text)
+      } else if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (
+            ts.isIdentifier(decl.name)
+            && /^[A-Z]/.test(decl.name.text)
+            && decl.initializer
+            && hasDataSlotAttr(decl.initializer)
+          ) {
+            names.add(decl.name.text)
+          }
+        }
+      }
+    }
+  }
+  return names
+}
+
+function findUiPrimitiveDataSlotOverrides(
+  sf: ts.SourceFile,
+  fileRel: string,
+  uiPrimitives: ReadonlySet<string>,
+): string[] {
+  const localToOriginal = new Map<string, string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    const spec = stmt.moduleSpecifier.text
+    const resolved = spec.startsWith("@/components/ui/")
+      ? spec.slice(2)
+      : resolveRelativeModule(fileRel, spec)
+    if (!resolved?.startsWith(UI_DIR_PREFIX)) continue
+    const bindings = stmt.importClause?.namedBindings
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const el of bindings.elements) {
+        const orig = el.propertyName ? el.propertyName.text : el.name.text
+        if (uiPrimitives.has(orig)) localToOriginal.set(el.name.text, orig)
+      }
+    }
+  }
+  if (localToOriginal.size === 0) return []
+  const hits = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = jsxTagName(node.tagName)
+      const original = localToOriginal.get(tag)
+      if (original && getJsxAttribute(node.attributes, "data-slot")) {
+        hits.add(`${fileRel} :: <${original} data-slot=...>`)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return [...hits].sort()
+}
 
 const TAILWIND_UNIT_PX = 4
 const MIN_MOBILE_TOUCH_TARGET_PX = 44
@@ -665,5 +779,66 @@ describe("a11y and mobile touch-target contracts", () => {
     expect(
       findAriaHiddenSemanticSeparatorViolations(valid, "valid-separator.tsx"),
     ).toEqual([])
+  })
+
+  it("forbids business callers from overriding data-slot on @/components/ui/* primitives (PR #2873 / #2956)", () => {
+    const uiPrimitives = collectUiDataSlotPrimitives()
+    expect(uiPrimitives.has("Button")).toBe(true)
+    expect(uiPrimitives.has("IconButton")).toBe(true)
+    expect(uiPrimitives.has("SheetContent")).toBe(true)
+
+    const actual = new Set<string>()
+    for (const fileRel of walkProductionTs(SRC_ROOT)) {
+      if (!fileRel.endsWith(".tsx") || fileRel.startsWith(UI_DIR_PREFIX)) continue
+      for (const hit of findUiPrimitiveDataSlotOverrides(parseTs(fileRel), fileRel, uiPrimitives)) {
+        actual.add(hit)
+      }
+    }
+
+    const sortedLegacy = [...LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES].sort()
+    expect([...LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES]).toEqual(sortedLegacy)
+    const legacySet = new Set<string>(LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES)
+    const newViolations = [...actual].filter((entry) => !legacySet.has(entry)).sort()
+    const staleLegacy = LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES.filter((entry) => !actual.has(entry))
+    expect(
+      newViolations,
+      "Do not pass data-slot= to @/components/ui/* primitives (overwrites built-in slot); use data-<feature> instead",
+    ).toEqual([])
+    expect(
+      staleLegacy,
+      "Legacy UI primitive data-slot override(s) were fixed — shrink LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES",
+    ).toEqual([])
+
+    const syntheticBad = parseTsFixture(`
+      import { Button, Button as ActionBtn } from "@/components/ui/button"
+      import { SheetContent } from "@/components/ui/sheet"
+      export function Broken() {
+        return (
+          <SheetContent data-slot="custom-sheet">
+            <Button data-slot="foo">Click</Button>
+            <ActionBtn data-slot="bar">Save</ActionBtn>
+          </SheetContent>
+        )
+      }
+    `, "broken-slot.tsx")
+    expect(findUiPrimitiveDataSlotOverrides(syntheticBad, "broken-slot.tsx", uiPrimitives)).toEqual([
+      "broken-slot.tsx :: <Button data-slot=...>",
+      "broken-slot.tsx :: <SheetContent data-slot=...>",
+    ])
+
+    const syntheticGood = parseTsFixture(`
+      import { Button } from "@/components/ui/button"
+      import { SheetContent } from "@/components/ui/sheet"
+      export function Safe() {
+        return (
+          <SheetContent data-feature-sheet="">
+            <div data-slot="custom-wrapper">
+              <Button data-annotate-toggle="">Click</Button>
+            </div>
+          </SheetContent>
+        )
+      }
+    `, "safe-slot.tsx")
+    expect(findUiPrimitiveDataSlotOverrides(syntheticGood, "safe-slot.tsx", uiPrimitives)).toEqual([])
   })
 })
