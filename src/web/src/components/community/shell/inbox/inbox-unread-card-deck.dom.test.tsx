@@ -1730,4 +1730,59 @@ describe("Inbox Unreads live reply stability", () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
     stopBlur()
   })
+
+  it("keeps rear-card hit-zone stationary on hover without inner-button leave flicker", () => {
+    const fiveItems = [...ITEMS, { id: "c5", label: "ops" }]
+    const onActiveIndexChange = vi.fn()
+    const view = render(makeArticleDeck(fiveItems, 2, onActiveIndexChange))
+    const viewport = getDeckViewport(view)
+
+    const activeSlot = view.container.querySelector<HTMLElement>('[data-deck-slot="0"]')!
+    const activeVisual = activeSlot.firstElementChild as HTMLElement
+    expect(activeVisual.className).not.toContain("pointer-events-none")
+    expect(activeVisual.className).not.toContain("deckSlotVisual")
+    expect(activeSlot.querySelector("button")).toBeNull()
+
+    const cases: Array<{ slot: string; hover: string; testId?: string; expectedIndex: number }> = [
+      { slot: "1", hover: "next", testId: tid.inboxDeckNext, expectedIndex: 3 },
+      { slot: "-1", hover: "prev", testId: tid.inboxDeckPrev, expectedIndex: 1 },
+      { slot: "2", hover: "next-2", expectedIndex: 4 },
+      { slot: "-2", hover: "prev-2", expectedIndex: 0 },
+    ]
+    for (const { slot, hover, testId, expectedIndex } of cases) {
+      const slotEl = view.container.querySelector<HTMLElement>(`[data-deck-slot="${slot}"]`)!
+      const visualEl = slotEl.firstElementChild as HTMLElement
+      const peekBtn = slotEl.querySelector<HTMLButtonElement>("button")!
+      expect(visualEl.className).toContain("pointer-events-none")
+      expect(visualEl.className).toContain("deckSlotVisual")
+      expect(visualEl).toHaveAttribute("aria-hidden", "true")
+      // Keep the semantic peek button anchored to the unobstructed top strip (never inset-0 behind slot 0)
+      expect(peekBtn.className).toContain("inset-x-0")
+      expect(peekBtn.className).toContain("top-0")
+      expect(peekBtn.className).toContain("h-7")
+      expect(peekBtn.className).toContain("rounded-t-3xl")
+      expect(peekBtn.className).not.toContain("inset-0")
+      if (testId) expect(peekBtn).toHaveAttribute("data-testid", testId)
+
+      fireEvent.mouseEnter(slotEl)
+      expect(viewport).toHaveAttribute("data-deck-hover", hover)
+      // Moving from the inner peek button into its parent .deckSlot must not drop data-deck-hover
+      fireEvent.mouseLeave(peekBtn, { relatedTarget: slotEl })
+      expect(viewport).toHaveAttribute("data-deck-hover", hover)
+      fireEvent.mouseLeave(slotEl)
+      expect(viewport).not.toHaveAttribute("data-deck-hover")
+
+      // Clicking the unobstructed top peek button triggers exactly one step (stopPropagation prevents double-fire)
+      onActiveIndexChange.mockClear()
+      fireEvent.click(peekBtn)
+      expect(onActiveIndexChange).toHaveBeenCalledTimes(1)
+      expect(onActiveIndexChange).toHaveBeenCalledWith(expectedIndex)
+
+      // Clicking stationary .deckSlot directly (exposed flank / lower-corner hit-zone) also steps once cleanly
+      onActiveIndexChange.mockClear()
+      fireEvent.click(slotEl)
+      expect(onActiveIndexChange).toHaveBeenCalledTimes(1)
+      expect(onActiveIndexChange).toHaveBeenCalledWith(expectedIndex)
+    }
+  })
 })

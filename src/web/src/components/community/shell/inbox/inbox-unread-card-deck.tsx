@@ -52,6 +52,11 @@ import {
 
 const SWIPE_UP_CUE_PILL_CLASS =
   "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs leading-none whitespace-nowrap"
+const DECK_PEEK_VISUAL_CLASS = cn("pointer-events-none h-full w-full", styles.deckSlotVisual)
+const DECK_PEEK_BUTTON_CLASS = cn(
+  "pointer-events-auto absolute inset-x-0 top-0 z-10 h-7 cursor-pointer rounded-t-3xl bg-transparent",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+)
 
 type PendingDeckCommit =
   | { kind: "step"; nextIndex: number; commit: () => void }
@@ -870,7 +875,7 @@ export function InboxUnreadCardDeck<T>({
                     <div
                       aria-hidden={isInteractivePeek || undefined}
                       inert={isInteractivePeek || undefined}
-                      className={isInteractivePeek ? "pointer-events-none h-full w-full" : "h-full w-full"}
+                      className={isInteractivePeek ? DECK_PEEK_VISUAL_CLASS : "h-full w-full"}
                     >
                       {(isActive || mountStage >= 2) ? renderCard(item, {
                         index,
@@ -884,13 +889,11 @@ export function InboxUnreadCardDeck<T>({
                         type="button"
                         data-testid={peekTestId}
                         aria-label={peekAriaLabel}
-                        onMouseEnter={handlePeekEnter}
-                        onMouseLeave={handlePeekLeave}
                         onClick={(event) => {
                           event.stopPropagation()
                           activatePeek()
                         }}
-                        className="pointer-events-auto absolute inset-x-0 top-0 z-10 h-7 cursor-pointer rounded-t-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className={DECK_PEEK_BUTTON_CLASS}
                       />
                     )}
                   </>

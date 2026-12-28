@@ -824,7 +824,7 @@ describe("InboxPopover friend requests", () => {
     const requestRow = renderer.getByTestId(tid.inboxFriendRequest("fr_1"))
     const scrollContent = requestRow.parentElement!
     expect(scrollContent.className).toContain("px-4")
-    expect(scrollContent.className).toContain("sm:px-8")
+    expect(scrollContent.className).toContain("sm:px-24")
     const deck = renderer.getByTestId(tid.inboxUnreadDeck)
     expect(deck).toHaveAttribute("data-fanned", "false")
     expect(deck).toHaveAttribute("data-fan-depth", "0")
