@@ -12,11 +12,15 @@ import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
 import { createDb, queries } from "@alook/shared/db"
 import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import {
+  clearMachinePendingSync,
   DIAGNOSTIC_ALARM_HINT_KEY,
   enqueueMachineRuntimeTask,
   HANDLE_KEY,
+  hydrateMachinePendingSync,
   IDENTITY_KEY,
   isMachineSocketOpen,
+  MAX_OFFLINE_SYNC_RETRIES,
+  persistMachinePendingSync,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -31,7 +35,10 @@ const MACHINE_READY_GRACE_MS = 15_000
 type DiagnosticAlarmHint = Readonly<{ machineId: string; deadlineAt: number }>
 
 async function ensureAlarmAtMost(context: WsDurableContext, targetMs: number): Promise<void> {
+  const sync = context.machineRuntimeSync
+  const startForceCloseGen = sync?.forceCloseGen ?? 0
   const current = await context.ctx.storage.getAlarm()
+  if (sync && sync.forceCloseGen !== startForceCloseGen) return
   if (current == null || current > targetMs) {
     await context.ctx.storage.setAlarm(targetMs)
   }
@@ -64,6 +71,8 @@ export function hasLiveMachineSocket(
 }
 
 export async function scheduleHeartbeatAlarm(context: WsDurableContext): Promise<void> {
+  const sync = context.machineRuntimeSync
+  const startForceCloseGen = sync?.forceCloseGen ?? 0
   const now = Date.now()
   const hint = await context.ctx.storage.get<DiagnosticAlarmHint>(DIAGNOSTIC_ALARM_HINT_KEY)
   const handle = await context.ctx.storage.get<CommunityMachineHandle>(HANDLE_KEY)
@@ -78,6 +87,7 @@ export async function scheduleHeartbeatAlarm(context: WsDurableContext): Promise
   }
   const want = Math.min(...candidates)
   const current = await context.ctx.storage.getAlarm()
+  if (sync && sync.forceCloseGen !== startForceCloseGen) return
   if (current == null || current > want) await context.ctx.storage.setAlarm(want)
 }
 
@@ -197,11 +207,12 @@ export async function clearLocalMachineLifecycle(
     context.telemetryCache?.clear()
     if (context.machineRuntimeSync) {
       context.machineRuntimeSync.latestActivitySeqByBotId.clear()
+      context.machineRuntimeSync.latestActiveActivitySeqByBotId.clear()
       context.machineRuntimeSync.latestReadySocket = null
-      context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
-      context.machineRuntimeSync.pendingOwnedBotRuntimeSync = false
-      context.machineRuntimeSync.pendingOfflineLastSeenAt = null
     }
+  }
+  if (options?.clearCaches || options?.deleteIdentity !== false) {
+    await clearMachinePendingSync(context)
   }
 }
 
@@ -211,13 +222,18 @@ async function runMarkIdentityOffline(
   cause: "close" | "expire",
   offlineSeq: number,
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
+  startForceCloseGen = context.machineRuntimeSync?.forceCloseGen ?? 0,
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
+  const isForceClosed = () => Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
   const hasReplacement = () =>
     hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)
   const isSuperseded = () =>
     hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets, true)
     || Boolean(sync && offlineSeq > 0 && sync.latestReadySeq > offlineSeq)
+    || isForceClosed()
+  if (hasReplacement() || isSuperseded()) return true
+  await hydrateMachinePendingSync(context)
   if (hasReplacement() || isSuperseded()) return true
   const db = createDb(context.env.DB)
   const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
@@ -237,57 +253,82 @@ async function runMarkIdentityOffline(
       || activeCred.userId !== identity.userId
       || activeCred.machineId !== identity.machineId
     ) {
-      if (sync) sync.pendingOfflineLastSeenAt = null
+      if (sync && !isForceClosed()) {
+        sync.pendingOfflineLastSeenAt = null
+        sync.offlineRetryCount = 0
+        await persistMachinePendingSync(context)
+      }
       return false
     }
     lastSeenAt = pendingLastSeenAt
   } else {
     lastSeenAt = result.machine.lastSeenAt ?? new Date().toISOString()
-    if (sync) {
-      sync.latestReadySocket = null
+    if (sync && !isForceClosed()) {
+      if (offlineSeq === 0 || sync.latestReadySeq <= offlineSeq) {
+        sync.latestReadySocket = null
+      }
       sync.pendingOfflineLastSeenAt = lastSeenAt
       sync.pendingOnlinePresenceBroadcast = false
       sync.pendingOwnedBotRuntimeSync = false
+      await persistMachinePendingSync(context)
     }
   }
   if (isSuperseded()) return true
+  let statusOk = true
   try {
     const clearedBots = await queries.communityMachine.clearBotActivityPresetsOnDisconnect(
       db,
       identity.machineId,
     )
-    if (clearedBots.length > 0) {
+    if (clearedBots.length > 0 && sync) {
+      if (isForceClosed()) return true
+      sync.pendingClearedStatusSeq =
+        offlineSeq > 0 ? Math.max(sync.pendingClearedStatusSeq, offlineSeq) : sync.ingressSeq
+      for (const { botUserId } of clearedBots) {
+        sync.pendingClearedStatusBotIds.add(botUserId)
+      }
+      await persistMachinePendingSync(context)
+    }
+    const pendingIds = [
+      ...(sync?.pendingClearedStatusBotIds ?? clearedBots.map(({ botUserId }) => botUserId)),
+    ]
+    if (pendingIds.length > 0) {
       if (!isSuperseded()) {
         const clearedAtMs = Date.now()
-        for (const { botUserId } of clearedBots) {
+        for (const botUserId of pendingIds) {
           context.telemetryCache?.updateBotProfileStatus(botUserId, null, null, clearedAtMs)
         }
-        await broadcastBotStatusUpdates(
+        statusOk = await broadcastBotStatusUpdates(
           context,
-          clearedBots.map(({ botUserId }) => ({
+          pendingIds.map((botUserId) => ({
             botUserId,
             status: { statusEmoji: null, statusText: null },
             ownerUserId: identity.userId,
           })),
         )
+        if (statusOk && sync && !isForceClosed()) {
+          for (const botUserId of pendingIds) sync.pendingClearedStatusBotIds.delete(botUserId)
+          await persistMachinePendingSync(context)
+        }
       } else {
-        // D1 was already cleared before the replacement socket arrived; invalidate
-        // telemetryCache so the reconnected daemon's resyncActivities() writes D1
-        // and broadcasts live status instead of hitting a stale cached preset.
-        for (const { botUserId } of clearedBots) {
+        // D1 was already cleared before the replacement socket arrived; pendingClearedStatusBotIds
+        // stays persisted so the superseding ready (or flapping close) broadcasts STATUS_UPDATE(null, null),
+        // and invalidating telemetryCache ensures live resyncs are never suppressed by a stale cache hit.
+        for (const botUserId of pendingIds) {
           context.telemetryCache?.invalidateAgent(botUserId)
         }
         return true
       }
     }
   } catch (err) {
+    statusOk = false
     context.log.warn("disconnect bot activity preset cleanup failed", {
       machineId: identity.machineId,
       err: String(err),
     })
   }
   if (isSuperseded()) return true
-  await publishMachinePresence(
+  const presenceOk = await publishMachinePresence(
     context,
     identity.userId,
     {
@@ -301,10 +342,29 @@ async function runMarkIdentityOffline(
     () => !isSuperseded(),
   )
   if (!isSuperseded()) {
-    if (sync) sync.pendingOfflineLastSeenAt = null
-    if (!hasReplacement()) {
+    if (presenceOk && statusOk) {
+      if (!hasReplacement()) {
+        clearPendingTunnels(context)
+        await clearLocalMachineLifecycle(context, { clearCaches: true })
+      } else if (sync) {
+        sync.pendingOfflineLastSeenAt = null
+        sync.offlineRetryCount = 0
+        await persistMachinePendingSync(context)
+      }
+    } else if (!hasReplacement()) {
       clearPendingTunnels(context)
-      await clearLocalMachineLifecycle(context, { clearCaches: true })
+      const nextRetry = (sync?.offlineRetryCount ?? 0) + 1
+      if (sync && nextRetry <= MAX_OFFLINE_SYNC_RETRIES) {
+        sync.offlineRetryCount = nextRetry
+        await persistMachinePendingSync(context)
+        if (!isSuperseded()) await ensureAlarmAtMost(context, Date.now() + COMMUNITY_MACHINE_HEARTBEAT_MS)
+      } else {
+        context.log.warn("machine_offline_sync_retries_exhausted", {
+          machineId: identity.machineId,
+          retries: nextRetry,
+        })
+        await clearLocalMachineLifecycle(context, { clearCaches: true })
+      }
     }
   }
   return true
@@ -315,9 +375,10 @@ export async function markIdentityOffline(
   identity: CommunityMachineIdentity,
   cause: "close" | "expire",
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
-  options?: { readonly serializeOnFrameQueue?: boolean },
+  options?: { readonly serializeOnFrameQueue?: boolean; readonly startForceCloseGen?: number },
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
+  const startForceCloseGen = options?.startForceCloseGen ?? (sync?.forceCloseGen ?? 0)
   if (hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
     return true
   }
@@ -325,7 +386,8 @@ export async function markIdentityOffline(
   if (sync) {
     sync.latestOfflineSeq = offlineSeq
   }
-  const run = () => runMarkIdentityOffline(context, identity, cause, offlineSeq, excludeSockets)
+  const run = () =>
+    runMarkIdentityOffline(context, identity, cause, offlineSeq, excludeSockets, startForceCloseGen)
   if (options?.serializeOnFrameQueue === false) return run()
   return enqueueMachineRuntimeTask(sync, "frameQueue", run)
 }
@@ -364,11 +426,15 @@ export async function handleCommunityMachineClose(
   state: CommunityMachineConnectionState,
   closingSocket: WebSocket,
 ): Promise<void> {
-  if (context.machineRuntimeSync?.latestReadySocket === closingSocket) {
-    context.machineRuntimeSync.latestReadySocket = null
+  const sync = context.machineRuntimeSync
+  const startForceCloseGen = sync?.forceCloseGen ?? 0
+  const isForceClosed = () => Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
+  if (sync?.latestReadySocket === closingSocket) {
+    sync.latestReadySocket = null
   }
   context.log.debug("community machine websocket closed", { machineId: state.machineId, userId: state.userId })
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  if (isForceClosed()) return
   if (!identity) {
     if (
       !hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket) &&
@@ -382,7 +448,14 @@ export async function handleCommunityMachineClose(
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
   clearPendingTunnels(context)
   try {
-    const flipped = await markIdentityOffline(context, identity, "close", closingSocket)
+    const flipped = await markIdentityOffline(
+      context,
+      identity,
+      "close",
+      closingSocket,
+      { startForceCloseGen },
+    )
+    if (isForceClosed()) return
     if (!flipped) {
       // The guarded row belongs to a newer credential (or is already
       // offline), so this close is terminal for the old DO identity unless a
@@ -394,15 +467,28 @@ export async function handleCommunityMachineClose(
     }
   } catch (err) {
     context.log.warn("session close transition failed", { err: String(err) })
-    await context.ctx.storage.setAlarm(Date.now() + COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS)
+    if (!isForceClosed()) {
+      await context.ctx.storage.setAlarm(Date.now() + COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS)
+    }
   }
-  await scheduleHeartbeatAlarm(context)
+  if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
 }
 
 export async function handleMachineAlarm(context: WsDurableContext): Promise<void> {
+  const sync = context.machineRuntimeSync
+  const startForceCloseGen = sync?.forceCloseGen ?? 0
+  const isForceClosed = () => Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
+  const scheduleAlarmIfLive = async (atMs: number) => {
+    if (!isForceClosed()) await context.ctx.storage.setAlarm(atMs)
+  }
+  const scheduleHeartbeatIfLive = async () => {
+    if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
+  }
   const now = Date.now()
   await sweepDiagnosticDeadlines(context, now)
   await pruneExpiredPendingRestarts(context, now)
+  await hydrateMachinePendingSync(context)
+  if (isForceClosed()) return
 
   const liveMachines: Array<{
     ws: WebSocket
@@ -469,6 +555,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   if (liveMachines.length > 0) {
     const db = createDb(context.env.DB)
     const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+    if (isForceClosed()) return
     let currentLeaseCount = 0
     let heartbeatUnavailable = false
     for (const machine of liveMachines) {
@@ -494,6 +581,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
           }
           currentLeaseCount++
           const stampPresenceRenewedAt = () => {
+            if (!isMachineSocketOpen(machine.ws)) return
             const latest = machine.ws.deserializeAttachment() as ConnectionState
             if (
               latest?.type === "community-machine" &&
@@ -508,11 +596,11 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             }
           }
           const stillLive = () =>
-            hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
+            !isForceClosed() && hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
           const lastSeenAt = heartbeat.machine.lastSeenAt ?? new Date().toISOString()
           const onlineBroadcastNeeded =
             heartbeat.priorStatus === "offline"
-            || Boolean(context.machineRuntimeSync?.pendingOnlinePresenceBroadcast)
+            || Boolean(sync?.pendingOnlinePresenceBroadcast)
           const published = await flushPendingMachineOnlineSync(
             context,
             identity.userId,
@@ -521,6 +609,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             stillLive,
             heartbeat.priorStatus === "offline",
           )
+          if (isForceClosed()) return
           if (published) {
             stampPresenceRenewedAt()
           } else if (
@@ -531,7 +620,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             )
           ) {
             const renewed = await renewMachineBotsPresence(context, identity.machineId)
-            if (renewed) stampPresenceRenewedAt()
+            if (renewed && !isForceClosed()) stampPresenceRenewedAt()
           }
         } catch (err) {
           heartbeatUnavailable = true
@@ -539,9 +628,10 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
         }
       }
     }
+    if (isForceClosed()) return
     if (currentLeaseCount > 0 || heartbeatUnavailable) {
-      await scheduleHeartbeatAlarm(context)
-      if (earliestReadyDeadline !== null) {
+      await scheduleHeartbeatIfLive()
+      if (earliestReadyDeadline !== null && !isForceClosed()) {
         await ensureAlarmAtMost(context, earliestReadyDeadline)
       }
       return
@@ -549,16 +639,25 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   }
 
   if (earliestReadyDeadline !== null) {
-    await scheduleHeartbeatAlarm(context)
-    await ensureAlarmAtMost(context, earliestReadyDeadline)
+    if (isForceClosed()) return
+    await scheduleHeartbeatIfLive()
+    if (!isForceClosed()) await ensureAlarmAtMost(context, earliestReadyDeadline)
     return
   }
 
   const stored = await context.ctx.storage.get<CommunityMachineHandle>(HANDLE_KEY)
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
-  if (expiredMachineSocket && identity) {
+  if (isForceClosed()) return
+  if ((expiredMachineSocket || Boolean(sync?.pendingOfflineLastSeenAt)) && identity) {
     try {
-      const flipped = await markIdentityOffline(context, identity, "expire", expiredSockets)
+      const flipped = await markIdentityOffline(
+        context,
+        identity,
+        "expire",
+        expiredSockets,
+        { startForceCloseGen },
+      )
+      if (isForceClosed()) return
       if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
         // A guarded no-op means this credential no longer owns the D1 row
         // (or another actor already won the offline transition). Forget only
@@ -571,15 +670,15 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
         clearPendingTunnels(context)
       }
-      await context.ctx.storage.setAlarm(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
+      await scheduleAlarmIfLive(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
       return
     }
-    await scheduleHeartbeatAlarm(context)
+    await scheduleHeartbeatIfLive()
     return
   }
   const handle = stored ?? (identity ? { userId: identity.userId, machineId: identity.machineId } : undefined)
   if (!handle) {
-    await scheduleHeartbeatAlarm(context)
+    await scheduleHeartbeatIfLive()
     return
   }
 
@@ -589,14 +688,15 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     machine = await queries.communityMachine.getMachineByIdForUser(db, handle.userId, handle.machineId)
   } catch (err) {
     context.log.warn("stale session lookup failed", { err: String(err) })
-    await context.ctx.storage.setAlarm(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
+    await scheduleAlarmIfLive(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
     return
   }
+  if (isForceClosed()) return
   if (!machine) {
     if (!hasLiveMachineSocket(context, handle.userId, handle.machineId)) {
       await clearLocalMachineLifecycle(context)
     }
-    await scheduleHeartbeatAlarm(context)
+    await scheduleHeartbeatIfLive()
     return
   }
   const lastSeen = machine.lastSeenAt ? Date.parse(machine.lastSeenAt) : 0
@@ -605,12 +705,19 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     if (identity) {
       let flipped: boolean
       try {
-        flipped = await markIdentityOffline(context, identity, "expire")
+        flipped = await markIdentityOffline(
+          context,
+          identity,
+          "expire",
+          undefined,
+          { startForceCloseGen },
+        )
       } catch (err) {
         context.log.warn("stale session expiry transition failed", { err: String(err) })
-        await context.ctx.storage.setAlarm(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
+        await scheduleAlarmIfLive(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
         return
       }
+      if (isForceClosed()) return
       // This is the legacy no-socket stale-row cleanup path. Once its D1
       // observation is stale, drop the local lifecycle record even when the
       // guarded flip was already won elsewhere. A thrown update is transient
@@ -619,18 +726,25 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
         await clearLocalMachineLifecycle(context)
       }
     } else {
-      await publishMachinePresence(context, handle.userId, {
-        type: WS_EVENTS.MACHINE_STATUS,
-        machineId: handle.machineId,
-        status: "offline",
-        lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
-      }).catch(() => { })
-      if (!hasLiveMachineSocket(context, handle.userId, handle.machineId)) {
+      await publishMachinePresence(
+        context,
+        handle.userId,
+        {
+          type: WS_EVENTS.MACHINE_STATUS,
+          machineId: handle.machineId,
+          status: "offline",
+          lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
+        },
+        false,
+        undefined,
+        () => !isForceClosed(),
+      ).catch(() => { })
+      if (!isForceClosed() && !hasLiveMachineSocket(context, handle.userId, handle.machineId)) {
         await clearLocalMachineLifecycle(context, { deleteIdentity: false })
       }
     }
-    await scheduleHeartbeatAlarm(context)
+    await scheduleHeartbeatIfLive()
     return
   }
-  await context.ctx.storage.setAlarm(now + (COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS - elapsed))
+  await scheduleAlarmIfLive(now + (COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS - elapsed))
 }

@@ -46,6 +46,7 @@ export type ConnectionState =
     machineStop?: boolean
     remoteComputer?: boolean
     controlHeartbeat?: boolean
+    runtimeSynced?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string
     presenceRenewedAt?: number
@@ -66,17 +67,38 @@ export interface MachineIdentityCache {
   value: CommunityMachineIdentity | undefined
 }
 
+interface PersistedMachinePendingSync {
+  onlinePresence?: boolean
+  ownedBotRuntime?: boolean
+  offlineLastSeenAt?: string | null
+  clearedStatusBotIds?: string[]
+  offlineRetryCount?: number
+}
+
+const PENDING_SYNC_KEY = "machine_pending_sync"
+export const MAX_OFFLINE_SYNC_RETRIES = 5
+
 export interface MachineRuntimeSyncState {
   ingressSeq: number
   latestReadySeq: number
   latestReadySocket: WebSocket | null
   latestOfflineSeq: number
+  forceCloseGen: number
+  pendingSyncHydrated: boolean
+  pendingSyncHydration: Promise<void> | null
+  pendingSyncPersisted: boolean
   pendingOnlinePresenceBroadcast: boolean
   pendingOwnedBotRuntimeSync: boolean
   pendingOfflineLastSeenAt: string | null
+  pendingClearedStatusBotIds: Set<string>
+  pendingClearedStatusSeq: number
+  offlineRetryCount: number
+  firstReadySeqBySocket: WeakMap<WebSocket, number>
   latestActivitySeqByBotId: Map<string, number>
+  latestActiveActivitySeqByBotId: Map<string, number>
   frameQueue: Promise<void>
   rpcQueue: Promise<void>
+  pendingSyncQueue: Promise<void>
 }
 
 export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
@@ -85,13 +107,103 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     latestReadySeq: 0,
     latestReadySocket: null,
     latestOfflineSeq: 0,
+    forceCloseGen: 0,
+    pendingSyncHydrated: false,
+    pendingSyncHydration: null,
+    pendingSyncPersisted: false,
     pendingOnlinePresenceBroadcast: false,
     pendingOwnedBotRuntimeSync: false,
     pendingOfflineLastSeenAt: null,
+    pendingClearedStatusBotIds: new Set(),
+    pendingClearedStatusSeq: 0,
+    offlineRetryCount: 0,
+    firstReadySeqBySocket: new WeakMap(),
     latestActivitySeqByBotId: new Map(),
+    latestActiveActivitySeqByBotId: new Map(),
     frameQueue: Promise.resolve(),
     rpcQueue: Promise.resolve(),
+    pendingSyncQueue: Promise.resolve(),
   }
+}
+
+export async function hydrateMachinePendingSync(context: WsDurableContext): Promise<void> {
+  const sync = context.machineRuntimeSync
+  if (!sync || sync.pendingSyncHydrated) return
+  if (sync.pendingSyncHydration) {
+    await sync.pendingSyncHydration
+    return
+  }
+  const hydration = (async () => {
+    const stored = await context.ctx.storage?.get?.<PersistedMachinePendingSync>(PENDING_SYNC_KEY)
+    if (sync.pendingSyncHydrated) return
+    sync.pendingSyncHydrated = true
+    if (!stored) return
+    sync.pendingSyncPersisted = true
+    if (stored.onlinePresence) sync.pendingOnlinePresenceBroadcast = true
+    if (stored.ownedBotRuntime) sync.pendingOwnedBotRuntimeSync = true
+    if (
+      typeof stored.offlineLastSeenAt === "string"
+      && stored.offlineLastSeenAt.length > 0
+      && !sync.pendingOfflineLastSeenAt
+    ) {
+      sync.pendingOfflineLastSeenAt = stored.offlineLastSeenAt
+    }
+    if (Array.isArray(stored.clearedStatusBotIds)) {
+      for (const id of stored.clearedStatusBotIds) {
+        if (typeof id === "string" && id.length > 0) sync.pendingClearedStatusBotIds.add(id)
+      }
+    }
+    if (typeof stored.offlineRetryCount === "number" && stored.offlineRetryCount > 0) {
+      sync.offlineRetryCount = Math.max(sync.offlineRetryCount, stored.offlineRetryCount)
+    }
+  })()
+  sync.pendingSyncHydration = hydration
+  try {
+    await hydration
+  } finally {
+    if (sync.pendingSyncHydration === hydration) sync.pendingSyncHydration = null
+  }
+}
+
+export function persistMachinePendingSync(context: WsDurableContext): Promise<void> {
+  const sync = context.machineRuntimeSync
+  if (!sync) return Promise.resolve()
+  return enqueueMachineRuntimeTask(sync, "pendingSyncQueue", async () => {
+    const record: PersistedMachinePendingSync = {}
+    if (sync.pendingOnlinePresenceBroadcast) record.onlinePresence = true
+    if (sync.pendingOwnedBotRuntimeSync) record.ownedBotRuntime = true
+    if (sync.pendingOfflineLastSeenAt) record.offlineLastSeenAt = sync.pendingOfflineLastSeenAt
+    if (sync.pendingClearedStatusBotIds.size > 0) {
+      record.clearedStatusBotIds = [...sync.pendingClearedStatusBotIds]
+    }
+    if (sync.offlineRetryCount > 0 && sync.pendingOfflineLastSeenAt) {
+      record.offlineRetryCount = sync.offlineRetryCount
+    }
+    if (Object.keys(record).length === 0) {
+      if (sync.pendingSyncPersisted) {
+        await context.ctx.storage?.delete?.(PENDING_SYNC_KEY)
+        sync.pendingSyncPersisted = false
+      }
+    } else {
+      await context.ctx.storage?.put?.(PENDING_SYNC_KEY, record)
+      sync.pendingSyncPersisted = true
+    }
+  })
+}
+
+export function clearMachinePendingSync(context: WsDurableContext): Promise<void> {
+  const sync = context.machineRuntimeSync
+  if (!sync) return Promise.resolve()
+  if (!sync.pendingSyncHydrated) sync.pendingSyncPersisted = true
+  sync.pendingSyncHydrated = true
+  sync.pendingSyncHydration = null
+  sync.pendingOnlinePresenceBroadcast = false
+  sync.pendingOwnedBotRuntimeSync = false
+  sync.pendingOfflineLastSeenAt = null
+  sync.pendingClearedStatusBotIds.clear()
+  sync.pendingClearedStatusSeq = 0
+  sync.offlineRetryCount = 0
+  return persistMachinePendingSync(context)
 }
 
 const WS_READY_STATE_OPEN = 1
@@ -102,7 +214,7 @@ export function isMachineSocketOpen(ws: WebSocket): boolean {
 
 export function enqueueMachineRuntimeTask<T>(
   sync: MachineRuntimeSyncState | undefined,
-  lane: "frameQueue" | "rpcQueue",
+  lane: "frameQueue" | "rpcQueue" | "pendingSyncQueue",
   task: () => Promise<T>,
 ): Promise<T> {
   if (!sync) return task()

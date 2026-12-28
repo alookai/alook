@@ -60,8 +60,17 @@ export async function handleCommunityMachineMessage(
       sync.latestReadySocket = ws
     } else if (sync && frameType === "agent_activity") {
       const rawAgentId = (parsed as { agentId?: unknown }).agentId
+      const rawState = (parsed as { state?: unknown }).state
       if (typeof rawAgentId === "string" && rawAgentId.length > 0) {
         setBoundedMapEntry(sync.latestActivitySeqByBotId, rawAgentId, ingressSeq, MAX_OWNED_BOT_RUNTIME_ENTRIES)
+        if (rawState === "starting" || rawState === "running") {
+          setBoundedMapEntry(
+            sync.latestActiveActivitySeqByBotId,
+            rawAgentId,
+            ingressSeq,
+            MAX_OWNED_BOT_RUNTIME_ENTRIES,
+          )
+        }
       }
     }
     await enqueueMachineRuntimeTask(sync, "frameQueue", async () => {

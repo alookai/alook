@@ -396,6 +396,22 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     HostAgentActivity,
     "usageTimeZone" | "usageDay" | "dailyUsage" | "quota"
   >;
+  const readDailyTokenUsage = async <T>(
+    op: () => Promise<T>,
+    fallback: T,
+    meta: Record<string, unknown>,
+  ): Promise<T> => {
+    try {
+      return await op();
+    } catch (err) {
+      log.warn("daily token usage read failed; continuing without dailyUsage", {
+        ...meta,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return fallback;
+    }
+  };
+
   const resolveUsageAndQuota = async (agentId: string): Promise<UsageAndQuotaFields> => {
     const mainBackendId = deps.getManager()?.agentBackendId(agentId) ?? null;
     const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(agentId) ?? undefined;
@@ -408,7 +424,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       unavailable?.status === "unavailable"
       && tokenUsageCapability(unavailable.backendId) === "supported"
       && (!mainBackendId || unavailable.backendId === mainBackendId);
-    const rawUsageWindow = await dailyTokenUsage.usageWindow(agentId);
+    const rawUsageWindow = await readDailyTokenUsage(
+      () => dailyTokenUsage.usageWindow(agentId),
+      null,
+      { agentId, op: "usageWindow" },
+    );
     const usageWindow = rawUsageWindow && (supportsTokenUsage || unavailableApplies || rawUsageWindow.snapshots.length > 0)
       ? rawUsageWindow
       : null;
@@ -835,7 +855,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         for (const agentId of contextUsageByAgent.keys()) {
           if (!byAgent.has(agentId)) addAgent(agentId, "idle");
         }
-        for (const botId of await dailyTokenUsage.trackedBotIds()) {
+        const trackedBotIds = await readDailyTokenUsage(
+          () => dailyTokenUsage.trackedBotIds(),
+          [],
+          { op: "trackedBotIds" },
+        );
+        for (const botId of trackedBotIds) {
           if (!byAgent.has(botId)) addAgent(botId, "idle");
         }
         const entries = [...byAgent.entries()];

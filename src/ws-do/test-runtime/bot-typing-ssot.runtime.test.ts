@@ -1005,4 +1005,72 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       machine.collector.close()
     }
   })
+
+  it("hydrates persisted machine_pending_sync on workerd alarm and cleans up storage", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8)
+    const ownerId = `owner_ps_${suffix}`
+    const botId = `bot_ps_${suffix}`
+    const machId = `mach_ps_${suffix}`
+    const srvId = `srv_ps_${suffix}`
+    const chId = `ch_ps_${suffix}`
+    const bearer = `cmk_ps_${suffix}`
+    const token = `tok_ps_${suffix}`
+
+    await seedUserAndSession({ id: ownerId, name: "Owner", discriminator: "1012", sessionToken: token })
+    await seedUserAndSession({
+      id: botId,
+      name: "PsBot",
+      discriminator: "4012",
+      isBot: true,
+      ownerUserId: ownerId,
+    })
+    const { doName } = await seedMachineAndCredential({
+      machineId: machId,
+      ownerUserId: ownerId,
+      bearer,
+      status: "offline",
+    })
+    await bindBotToMachine(botId, machId)
+    await seedServerAndChannel({ serverId: srvId, channelId: chId, ownerId, memberIds: [ownerId, botId] })
+
+    const viewer = await connectUserWs(ownerId, token)
+    const machine = await connectMachineWs(bearer)
+    try {
+      await viewer.collector.waitFor((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT)
+      viewer.collector.frames.length = 0
+
+      // Seed machine_pending_sync as if an earlier isolate hibernated with pending online sync,
+      // then invoke alarm() inside real workerd to verify hydration, online fanout, and key deletion.
+      const stub = runtimeEnv.WS_DO.get(runtimeEnv.WS_DO.idFromName(`community-machine:${doName}`))
+      const pendingKeyAfter = await runInDurableObject(stub, async (instance, state) => {
+        await state.storage.put("machine_pending_sync", {
+          onlinePresence: true,
+          ownedBotRuntime: true,
+        })
+        const sync = (instance as unknown as {
+          machineRuntimeSync: {
+            pendingSyncHydrated: boolean
+            pendingOnlinePresenceBroadcast: boolean
+            pendingOwnedBotRuntimeSync: boolean
+          }
+        }).machineRuntimeSync
+        sync.pendingSyncHydrated = false
+        sync.pendingOnlinePresenceBroadcast = false
+        sync.pendingOwnedBotRuntimeSync = false
+        await (instance as unknown as { alarm(): Promise<void> }).alarm()
+        return state.storage.get("machine_pending_sync")
+      })
+
+      expect(pendingKeyAfter).toBeUndefined()
+      await viewer.collector.waitFor(
+        (f) => f.type === WS_EVENTS.MACHINE_STATUS && f.machineId === machId && f.status === "online",
+      )
+      await viewer.collector.waitFor(
+        (f) => f.type === WS_EVENTS.PRESENCE_UPDATE && f.userId === botId && f.online === true,
+      )
+    } finally {
+      viewer.collector.close()
+      machine.collector.close()
+    }
+  })
 })

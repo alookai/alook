@@ -32,6 +32,7 @@ import {
   mockListReadableChannelsForUser,
   mockListServerIdsForUser,
   mockListThreadParticipantUserIds,
+  mockListVisibleServerIdsForBot,
   mockLogWarn,
   mockResolveChannelRecipientUserIds,
   mockResolveScopeMemberUserIds,
@@ -45,7 +46,15 @@ import {
   sendWsJson,
 } from "./test-harness"
 import { ChannelAccessCache } from "./channel-access-cache"
+import {
+  clearMachinePendingSync,
+  createMachineRuntimeSyncState,
+  hydrateMachinePendingSync,
+  persistMachinePendingSync,
+  type WsDurableContext,
+} from "./internal"
 import { publishMachinePresence } from "./machine-presence"
+import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import {
   broadcastPresence,
   broadcastToAudience,
@@ -672,7 +681,7 @@ describe("WebSocketDurableObject", () => {
       mockListServerIdsForUser.mockResolvedValue([])
       mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
 
-      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(true)
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
 
       // Owner notify was attempted (and failed) — bot fan-out still ran.
       expect(mockListBotsForMachine).toHaveBeenCalledWith({}, "m1")
@@ -729,11 +738,184 @@ describe("WebSocketDurableObject", () => {
       // listServerIdsForUsers failure logs a warning without throwing
       const warnSpy = vi.spyOn(context.log, "warn")
       mockListServerIdsForUser.mockRejectedValueOnce(new Error("D1 server lookup failed"))
-      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(true)
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
       expect(warnSpy).toHaveBeenCalledWith(
         "machine_presence_server_fanout_failed",
         expect.objectContaining({ botCount: 3, online: true }),
       )
+
+      // Room 503 failure (both single and batch chunks) and direct-peer D1 failure return false.
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (req.url === "http://internal/room/presence-change") {
+          return new CFResponse("unavailable", { status: 503 })
+        }
+        return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
+      })
+      mockListServerIdsForUser.mockResolvedValue(["srv-1"])
+      mockListBotsForMachine.mockResolvedValue([botOne])
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
+
+      mockListBotsForMachine.mockResolvedValue([
+        botOne,
+        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
+      ])
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
+
+      // Batch 400 fallback with single-bot 503 also returns false.
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (req.url === "http://internal/room/presence-change") {
+          const body = await req.clone().json() as { userIds?: string[] }
+          if (body.userIds) return new CFResponse("bad", { status: 400 })
+          return new CFResponse("unavailable", { status: 503 })
+        }
+        return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
+      })
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
+
+      // Direct peer D1 failure returns false.
+      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ ok: true }), { status: 200 }))
+      mockGetFriendUserIds.mockRejectedValueOnce(new Error("D1 direct peer failed"))
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
+    })
+
+    it("returns false from broadcastBotStatusUpdates on room 503, 400-fallback, or friend lookup errors", async () => {
+      const { context } = createPresenceDomain()
+      const status = { statusEmoji: null, statusText: null }
+      mockListVisibleServerIdsForBot.mockResolvedValue(["srv-1"])
+      mockGetFriendUserIds.mockResolvedValue([])
+
+      // Single-event room 503 -> false.
+      mockStubFetch.mockResolvedValueOnce(new CFResponse("busy", { status: 503 }))
+      await expect(
+        broadcastBotStatusUpdates(context, [{ botUserId: "bot-1", status, ownerUserId: "owner-1" }]),
+      ).resolves.toBe(false)
+
+      // Batch room 503 (2 bots in same server) -> false.
+      mockStubFetch.mockResolvedValueOnce(new CFResponse("busy", { status: 503 }))
+      await expect(
+        broadcastBotStatusUpdates(context, [
+          { botUserId: "bot-1", status, ownerUserId: "owner-1" },
+          { botUserId: "bot-2", status, ownerUserId: "owner-1" },
+        ]),
+      ).resolves.toBe(false)
+
+      // Batch room 400 fallback where a per-entry retry rejects -> false.
+      let roomCall = 0
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (new URL(req.url).pathname === "/room/server-broadcast") {
+          roomCall += 1
+          if (roomCall === 1) return new CFResponse("bad", { status: 400 })
+          if (roomCall === 2) throw new Error("network drop")
+          return new CFResponse("ok", { status: 200 })
+        }
+        return new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 })
+      })
+      await expect(
+        broadcastBotStatusUpdates(context, [
+          { botUserId: "bot-1", status, ownerUserId: "owner-1" },
+          { botUserId: "bot-2", status, ownerUserId: "owner-1" },
+        ]),
+      ).resolves.toBe(false)
+
+      // Direct-friend D1 failure -> false.
+      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 }))
+      mockGetFriendUserIds.mockRejectedValueOnce(new Error("D1 friends failed"))
+      await expect(
+        broadcastBotStatusUpdates(context, [{ botUserId: "bot-1", status, ownerUserId: "owner-1" }]),
+      ).resolves.toBe(false)
+    })
+
+    it("single-flights cold pending-sync hydration, prevents clear races, and retries failed deletes", async () => {
+      const { context } = createPresenceDomain()
+      const sync = createMachineRuntimeSyncState()
+      let releaseGet!: (val: unknown) => void
+      const getMock = vi.fn().mockImplementationOnce(
+        () => new Promise((resolve) => { releaseGet = resolve }),
+      )
+      const putMock = vi.fn().mockResolvedValue(undefined)
+      const deleteMock = vi.fn().mockResolvedValue(undefined)
+      const syncContext: WsDurableContext = {
+        ...context,
+        machineRuntimeSync: sync,
+        ctx: {
+          ...context.ctx,
+          storage: {
+            get: getMock,
+            put: putMock,
+            delete: deleteMock,
+          },
+        } as unknown as DurableObjectState,
+      }
+
+      // Two concurrent cold-wake callers single-flight into one storage.get().
+      const h1 = hydrateMachinePendingSync(syncContext)
+      const h2 = hydrateMachinePendingSync(syncContext)
+      expect(getMock).toHaveBeenCalledTimes(1)
+
+      // Clear races with the in-flight storage.get() -> stale storage MUST NOT resurrect flags.
+      await clearMachinePendingSync(syncContext)
+      releaseGet({ onlinePresence: true, ownedBotRuntime: true, clearedStatusBotIds: ["bot-1"] })
+      await Promise.all([h1, h2])
+
+      expect(sync.pendingOnlinePresenceBroadcast).toBe(false)
+      expect(sync.pendingOwnedBotRuntimeSync).toBe(false)
+      expect(sync.pendingClearedStatusBotIds.size).toBe(0)
+
+      // Failed storage.delete() keeps pendingSyncPersisted=true so a subsequent persist retries delete.
+      sync.pendingOnlinePresenceBroadcast = true
+      await persistMachinePendingSync(syncContext)
+      expect(sync.pendingSyncPersisted).toBe(true)
+
+      sync.pendingOnlinePresenceBroadcast = false
+      deleteMock.mockRejectedValueOnce(new Error("storage transient"))
+      await expect(persistMachinePendingSync(syncContext)).rejects.toThrow("storage transient")
+      expect(sync.pendingSyncPersisted).toBe(true)
+
+      deleteMock.mockResolvedValueOnce(undefined)
+      await persistMachinePendingSync(syncContext)
+      expect(sync.pendingSyncPersisted).toBe(false)
+
+      // Concurrent persist racing clearMachinePendingSync: storage.delete MUST run after in-flight put.
+      let releasePut!: () => void
+      const ops: string[] = []
+      putMock.mockImplementationOnce(
+        () => new Promise<void>((resolve) => {
+          ops.push("put:start")
+          releasePut = () => {
+            ops.push("put:end")
+            resolve()
+          }
+        }),
+      )
+      deleteMock.mockImplementationOnce(async () => { ops.push("delete") })
+      sync.pendingOnlinePresenceBroadcast = true
+      const persistPromise = persistMachinePendingSync(syncContext)
+      await vi.waitFor(() => expect(releasePut).toBeTypeOf("function"))
+      const clearPromise = clearMachinePendingSync(syncContext)
+      releasePut()
+      await Promise.all([persistPromise, clearPromise])
+      expect(ops).toEqual(["put:start", "put:end", "delete"])
+      expect(sync.pendingSyncPersisted).toBe(false)
+
+      // Cold unhydrated clear whose storage.delete rejects transiently MUST keep pendingSyncPersisted=true
+      // so a subsequent clearMachinePendingSync retry still deletes the disk key.
+      const coldSync = createMachineRuntimeSyncState()
+      const coldDelete = vi.fn()
+        .mockRejectedValueOnce(new Error("storage transient"))
+        .mockResolvedValueOnce(undefined)
+      const coldContext: WsDurableContext = {
+        ...context,
+        machineRuntimeSync: coldSync,
+        ctx: {
+          ...context.ctx,
+          storage: { get: vi.fn(), put: vi.fn(), delete: coldDelete },
+        } as unknown as DurableObjectState,
+      }
+      await expect(clearMachinePendingSync(coldContext)).rejects.toThrow("storage transient")
+      expect(coldSync.pendingSyncPersisted).toBe(true)
+      await clearMachinePendingSync(coldContext)
+      expect(coldDelete).toHaveBeenCalledTimes(2)
+      expect(coldSync.pendingSyncPersisted).toBe(false)
     })
   })
 

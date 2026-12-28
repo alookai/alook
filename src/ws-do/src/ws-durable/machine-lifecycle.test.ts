@@ -9,6 +9,7 @@ import {
   makeMachineTransition,
   makeReadyFrame,
   mockClearBotActivityPresetsOnDisconnect,
+  mockCreateDb,
   mockD1Batch,
   mockFindCredentialByHash,
   mockGetBotBinding,
@@ -17,9 +18,11 @@ import {
   mockGetProfile,
   mockListBotsForMachine,
   mockListServerIdsForUser,
+  mockListVisibleServerIdsForBot,
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
   mockReconcileBotActivityFromRunningAgents,
+  mockRecordBotModelObservation,
   mockStubFetch,
   mockTimeoutPendingDiagnosticReportsForMachine,
   mockTouchMachineHeartbeat,
@@ -1891,6 +1894,779 @@ describe("WebSocketDurableObject", () => {
         await durable.alarm()
         expect(ws1.close).not.toHaveBeenCalled()
       }
+    })
+
+    it("broadcasts STATUS_UPDATE(null, null) after superseded disconnect clears D1 presets", async () => {
+      // Variant A: ws1 close clears [bot_idle, bot_run] -> superseded by ws2 ready with
+      // runningAgents: ["bot_run"] -> ws2 broadcasts null/null ONLY for bot_idle, never clobbering bot_run.
+      {
+        const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-p16-a", true)
+        const ws2 = createMachineSocket()
+        let releaseClear!: () => void
+        mockMarkMachineOffline.mockReset()
+        mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
+        mockClearBotActivityPresetsOnDisconnect.mockReset()
+        mockClearBotActivityPresetsOnDisconnect.mockImplementationOnce(
+          () => new Promise((resolve) => {
+            releaseClear = () => resolve([
+              { botUserId: "bot_idle", statusEmoji: null, statusText: null },
+              { botUserId: "bot_run", statusEmoji: null, statusText: null },
+            ])
+          }),
+        )
+        mockUpsertMachineByMachineId.mockReset()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(
+          raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }),
+        )
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_idle", name: "Idle", discriminator: "0001", description: "" },
+          { id: "bot_run", name: "Run", discriminator: "0002", description: "" },
+        ])
+        mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+        mockStubFetch.mockClear()
+
+        setLiveSockets([])
+        const close1 = durable.webSocketClose(ws1 as unknown as WebSocket, 1006, "drop", false)
+        await vi.waitFor(() => expect(releaseClear).toBeTypeOf("function"))
+
+        // ws2 connects and queues ready with bot_run active while ws1 is inside clearBotActivityPresetsOnDisconnect.
+        setLiveSockets([ws2])
+        const ready2 = sendWsJson(durable, ws2, makeReadyFrame({ runningAgents: ["bot_run"] }))
+        await Promise.resolve()
+        await Promise.resolve()
+        releaseClear()
+        await Promise.all([close1, ready2])
+
+        const statusUpdates = (await readStubFetchBodies<{
+          type?: string
+          userId?: string
+          statusEmoji?: string | null
+          statusText?: string | null
+        }>()).filter((b) => b.type === "community:status.update")
+        expect(statusUpdates).toContainEqual(expect.objectContaining({
+          type: "community:status.update",
+          userId: "bot_idle",
+          statusEmoji: null,
+          statusText: null,
+        }))
+        expect(statusUpdates.some((b) => b.userId === "bot_run")).toBe(false)
+        expect(store.has("machine_pending_sync")).toBe(false)
+      }
+
+      // Variant B: ws1 close clears [bot_idle] -> superseded by ws2 ready -> ws2 immediately closes
+      // before reconciling -> ws2's close STILL broadcasts STATUS_UPDATE(bot_idle, null, null).
+      {
+        const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-p16-b", true)
+        const ws2 = createMachineSocket()
+        let releaseClear!: () => void
+        mockMarkMachineOffline.mockReset()
+        mockMarkMachineOffline
+          .mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-28T17:10:00.000Z" }))
+          .mockResolvedValueOnce(null)
+        mockFindCredentialByHash.mockResolvedValue({
+          credentialId: "cred_1",
+          machineId: "cm_1",
+          userId: "u_1",
+          credentialHash: "epoch-p16-b",
+          doName: "do_1",
+        })
+        mockClearBotActivityPresetsOnDisconnect.mockReset()
+        mockClearBotActivityPresetsOnDisconnect
+          .mockImplementationOnce(
+            () => new Promise((resolve) => {
+              releaseClear = () => resolve([
+                { botUserId: "bot_idle", statusEmoji: null, statusText: null },
+              ])
+            }),
+          )
+          .mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_idle", name: "Idle", discriminator: "0001", description: "" },
+        ])
+        mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+        mockStubFetch.mockClear()
+
+        setLiveSockets([])
+        const close1 = durable.webSocketClose(ws1 as unknown as WebSocket, 1006, "drop", false)
+        await vi.waitFor(() => expect(releaseClear).toBeTypeOf("function"))
+
+        setLiveSockets([ws2])
+        const ready2 = sendWsJson(durable, ws2, makeReadyFrame({ runningAgents: [] }))
+        await Promise.resolve()
+        await Promise.resolve()
+        ws2.readyState = WebSocket.CLOSED
+        setLiveSockets([])
+        const close2 = durable.webSocketClose(ws2 as unknown as WebSocket, 1006, "flap", false)
+        await Promise.resolve()
+        await Promise.resolve()
+        releaseClear()
+        await Promise.all([close1, ready2, close2])
+
+        const statusUpdates = (await readStubFetchBodies<{
+          type?: string
+          userId?: string
+          statusEmoji?: string | null
+          statusText?: string | null
+        }>()).filter((b) => b.type === "community:status.update")
+        expect(statusUpdates).toContainEqual(expect.objectContaining({
+          type: "community:status.update",
+          userId: "bot_idle",
+          statusEmoji: null,
+          statusText: null,
+        }))
+        expect(store.has("machine_pending_sync")).toBe(false)
+      }
+    })
+
+    it("persists pending online/offline sync across DO eviction and retries offline failure with cap", async () => {
+      vi.useFakeTimers()
+      const startMs = Date.UTC(2026, 11, 28, 17, 20, 0)
+      vi.setSystemTime(startMs)
+
+      // 1. Online hibernation/eviction: fresh DO instance hydrates persisted onlinePresence +
+      //    ownedBotRuntime from storage on alarm, flushes both, and deletes machine_pending_sync.
+      {
+        const { durable, store, getWebSockets } = createMachineDO()
+        store.set(IDENTITY_KEY, { userId: "u_1", machineId: "cm_1", credentialHash: "hash-evict-on" })
+        store.set(HANDLE_KEY, { userId: "u_1", machineId: "cm_1" })
+        store.set("machine_pending_sync", { onlinePresence: true, ownedBotRuntime: true })
+        const ws = createMachineSocket({
+          userId: "u_1",
+          machineId: "cm_1",
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: startMs,
+        })
+        getWebSockets.mockReturnValue([ws])
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T17:20:00.000Z" },
+          priorStatus: "online",
+        }))
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+        mockStubFetch.mockClear()
+
+        await durable.alarm()
+
+        const broadcasts = await readStubFetchBodies<{ type?: string; status?: string }>("/community-broadcast")
+        expect(broadcasts).toContainEqual(
+          expect.objectContaining({ type: "community:machine.status", status: "online" }),
+        )
+        const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
+        expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
+        expect(store.has("machine_pending_sync")).toBe(false)
+      }
+
+      // 2. Offline failure -> persists offlineLastSeenAt + arms retry alarm -> survives eviction
+      //    into fresh DO instance -> succeeds on retry and cleans up storage.
+      {
+        const { durable, store, ws, setLiveSockets } = setupReadyRace("hash-evict-off", true)
+        mockMarkMachineOffline.mockReset()
+        mockMarkMachineOffline
+          .mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-28T17:21:00.000Z" }))
+          .mockResolvedValueOnce(null)
+        mockClearBotActivityPresetsOnDisconnect
+          .mockResolvedValueOnce([{ botUserId: "bot-evict", statusEmoji: null, statusText: null }])
+          .mockResolvedValueOnce([])
+        mockListVisibleServerIdsForBot
+          .mockRejectedValueOnce(new Error("D1 unavailable"))
+          .mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValue([])
+        mockStubFetch.mockImplementation(async (req: Request) => {
+          if (new URL(req.url).pathname === "/owned-bot-runtime") {
+            return new Response("unavailable", { status: 503 })
+          }
+          return new Response("ok")
+        })
+
+        setLiveSockets([])
+        await durable.webSocketClose(ws as unknown as WebSocket, 1006, "drop", false)
+
+        // Failed offline_machine + status broadcast MUST keep IDENTITY_KEY, HANDLE_KEY, and persisted retry state.
+        expect(store.has(IDENTITY_KEY)).toBe(true)
+        expect(store.has(HANDLE_KEY)).toBe(true)
+        expect(store.get("machine_pending_sync")).toEqual({
+          offlineLastSeenAt: "2026-12-28T17:21:00.000Z",
+          clearedStatusBotIds: ["bot-evict"],
+          offlineRetryCount: 1,
+        })
+
+        // Simulate DO eviction: boot brand-new DO instance from the persisted storage map.
+        const { durable: freshDo, store: freshStore } = createMachineDO()
+        for (const [key, val] of store.entries()) freshStore.set(key, val)
+        mockFindCredentialByHash.mockResolvedValue({
+          credentialId: "cred_1",
+          machineId: "cm_1",
+          userId: "u_1",
+          credentialHash: "hash-evict-off",
+          doName: "do_1",
+        })
+        mockStubFetch.mockResolvedValue(new Response("ok"))
+        mockStubFetch.mockClear()
+
+        await freshDo.alarm()
+
+        const retryRuntime = await readStubFetchBodies<{ op?: string; machineId?: string }>("/owned-bot-runtime")
+        expect(retryRuntime).toContainEqual({ op: "offline_machine", machineId: "cm_1" })
+        const retryBroadcasts = (await readStubFetchBodies<{
+          type?: string
+          userId?: string
+          statusEmoji?: string | null
+          statusText?: string | null
+        }>()).filter((b) => b.type === "community:status.update")
+        expect(retryBroadcasts).toContainEqual(expect.objectContaining({
+          type: "community:status.update",
+          userId: "bot-evict",
+          statusEmoji: null,
+          statusText: null,
+        }))
+        expect(freshStore.has(IDENTITY_KEY)).toBe(false)
+        expect(freshStore.has(HANDLE_KEY)).toBe(false)
+        expect(freshStore.has("machine_pending_sync")).toBe(false)
+      }
+
+      // 3. Offline retry exhaustion cap: after MAX_OFFLINE_SYNC_RETRIES failures, cleans up cleanly.
+      {
+        const { durable, store } = createMachineDO()
+        store.set(IDENTITY_KEY, { userId: "u_1", machineId: "cm_1", credentialHash: "hash-cap" })
+        store.set(HANDLE_KEY, { userId: "u_1", machineId: "cm_1" })
+        store.set("machine_pending_sync", {
+          offlineLastSeenAt: "2026-12-28T17:22:00.000Z",
+          offlineRetryCount: 5,
+        })
+        mockMarkMachineOffline.mockReset()
+        mockMarkMachineOffline.mockResolvedValueOnce(null)
+        mockFindCredentialByHash.mockResolvedValue({
+          credentialId: "cred_1",
+          machineId: "cm_1",
+          userId: "u_1",
+          credentialHash: "hash-cap",
+          doName: "do_1",
+        })
+        mockClearBotActivityPresetsOnDisconnect.mockResolvedValue([])
+        mockStubFetch.mockImplementation(async () => new Response("down", { status: 503 }))
+
+        await durable.alarm()
+
+        expect(store.has(IDENTITY_KEY)).toBe(false)
+        expect(store.has(HANDLE_KEY)).toBe(false)
+        expect(store.has("machine_pending_sync")).toBe(false)
+      }
+    })
+
+    it(
+      "flushes latched pendingClearedStatusBotIds on alarm skipping newer activity and survives ready broadcast throw",
+      async () => {
+      vi.useFakeTimers()
+      const startMs = Date.UTC(2026, 11, 28, 18, 10, 0)
+      vi.setSystemTime(startMs)
+      const { durable, store, ws, setLiveSockets } = setupReadyRace("hash-pending-clear", true)
+      mockStubFetch.mockResolvedValue(new Response("ok"))
+      store.set("machine_pending_sync", {
+        clearedStatusBotIds: ["bot-idle", "bot-active"],
+      })
+      mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:10:00.000Z" },
+        priorStatus: "online",
+      }))
+      mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+      mockListBotsForMachine.mockResolvedValue([
+        { id: "bot-idle", name: "Idle", discriminator: "0001", description: "" },
+        { id: "bot-active", name: "Active", discriminator: "0002", description: "" },
+      ])
+      // Throw inside broadcastBotStatusUpdates during ready -> ready MUST still finish HANDLE_KEY & runtime sync,
+      // and pendingClearedStatusBotIds MUST stay latched in machine_pending_sync.
+      let dbCalls = 0
+      mockCreateDb.mockImplementation(() => {
+        dbCalls += 1
+        // Call 1: handleReadyFrame's own createDb; Call 2: broadcastBotStatusUpdates's createDb.
+        if (dbCalls === 2) throw new Error("transient status broadcast throw")
+        return {}
+      })
+      setLiveSockets([ws])
+      await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+      mockCreateDb.mockReturnValue({})
+
+      expect(store.has(HANDLE_KEY)).toBe(true)
+      expect(store.get("machine_pending_sync")).toEqual({
+        clearedStatusBotIds: ["bot-idle", "bot-active"],
+      })
+
+      // Live agent_activity: bot-active transitions running (must skip clear),
+      // while bot-idle emits idle (MUST NOT suppress STATUS_UPDATE(null, null)!).
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+      await sendWsJson(durable, ws, {
+        type: "agent_activity",
+        agentId: "bot-active",
+        state: "running",
+      })
+      await sendWsJson(durable, ws, {
+        type: "agent_activity",
+        agentId: "bot-idle",
+        state: "idle",
+      })
+
+      // First alarm hits a broadcast throw inside flushPendingMachineOnlineSync -> keeps bot-idle latched.
+      mockListVisibleServerIdsForBot.mockResolvedValue([])
+      mockTouchMachineHeartbeat.mockResolvedValue(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:10:30.000Z" },
+        priorStatus: "online",
+      }))
+      let alarmDbCalls = 0
+      mockCreateDb.mockImplementation(() => {
+        alarmDbCalls += 1
+        // Call 1: alarm touchMachineHeartbeat; Call 2: broadcastBotStatusUpdates inside flushPendingMachineOnlineSync.
+        if (alarmDbCalls === 2) throw new Error("transient alarm status broadcast throw")
+        return {}
+      })
+      await durable.alarm()
+      mockCreateDb.mockReturnValue({})
+      expect(store.get("machine_pending_sync")).toEqual({ clearedStatusBotIds: ["bot-idle"] })
+
+      // Next alarm succeeds: skips bot-active, broadcasts null/null for bot-idle, and deletes key.
+      mockStubFetch.mockClear()
+      await durable.alarm()
+
+      const statusUpdates = (await readStubFetchBodies<{
+        type?: string
+        userId?: string
+        statusEmoji?: string | null
+        statusText?: string | null
+      }>()).filter((b) => b.type === "community:status.update")
+      expect(statusUpdates).toContainEqual(expect.objectContaining({
+        type: "community:status.update",
+        userId: "bot-idle",
+        statusEmoji: null,
+        statusText: null,
+      }))
+      expect(statusUpdates.find((b) => b.userId === "bot-active")).toBeUndefined()
+      expect(store.has("machine_pending_sync")).toBe(false)
+
+      // P2-3 + P1-2 on ready: failed activityChanges broadcast latches bot-reconciled, and concurrent
+      // idle agent_activity during ready MUST NOT suppress its STATUS_UPDATE(null, null) on next ready!
+      mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([
+        { botUserId: "bot-reconciled", statusEmoji: null as unknown as string, statusText: null as unknown as string },
+      ])
+      mockListVisibleServerIdsForBot.mockRejectedValueOnce(new Error("D1 unavailable"))
+      await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+      expect(store.get("machine_pending_sync")).toEqual({ clearedStatusBotIds: ["bot-reconciled"] })
+
+      let releaseReady!: (v: unknown) => void
+      mockUpsertMachineByMachineId.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseReady = resolve }),
+      )
+      mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+      mockListVisibleServerIdsForBot.mockResolvedValue([])
+      mockStubFetch.mockClear()
+      const readyPromise = sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(releaseReady).toBeTypeOf("function"))
+      // Concurrent idle activity arrives while ready is in flight!
+      const idlePromise = sendWsJson(durable, ws, {
+        type: "agent_activity",
+        agentId: "bot-reconciled",
+        state: "idle",
+      })
+      releaseReady(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:11:00.000Z" },
+        priorStatus: "online",
+      }))
+      await Promise.all([readyPromise, idlePromise])
+      const reconciledUpdates = (await readStubFetchBodies<{
+        type?: string
+        userId?: string
+        statusEmoji?: string | null
+        statusText?: string | null
+      }>()).filter((b) => b.type === "community:status.update")
+      expect(reconciledUpdates).toContainEqual(expect.objectContaining({
+        type: "community:status.update",
+        userId: "bot-reconciled",
+        statusEmoji: null,
+        statusText: null,
+      }))
+      expect(store.has("machine_pending_sync")).toBe(false)
+
+      // P1-3: ready reconciles stale bot-r3, running agent_activity arrives mid-flight before broadcast fails ->
+      // pendingClearedStatusSeq MUST be stamped with readySeq (not ingressSeq), so alarm skips bot-r3!
+      let releaseReconcile!: (v: Array<{ botUserId: string; statusEmoji: string; statusText: string }>) => void
+      mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseReconcile = resolve }),
+      )
+      mockListVisibleServerIdsForBot.mockRejectedValueOnce(new Error("D1 unavailable"))
+      const r3Ready = sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(releaseReconcile).toBeTypeOf("function"))
+
+      // Running activity arrives while ready is awaiting reconcile (bumps ingressSeq > readySeq).
+      // Hold getBotBinding so we first verify alarm skips bot-r3 via pendingClearedStatusSeq=readySeq
+      // before handleActivityFrame itself runs and clears pendingClearedStatusBotIds.
+      let releaseBinding!: (v: { machineId: string; runtime: string; isActive: boolean }) => void
+      mockGetBotBinding.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseBinding = resolve }),
+      )
+      const r3Running = sendWsJson(durable, ws, {
+        type: "agent_activity",
+        agentId: "bot-r3",
+        state: "running",
+      })
+      releaseReconcile([
+        { botUserId: "bot-r3", statusEmoji: null as unknown as string, statusText: null as unknown as string },
+      ])
+      await r3Ready
+      await vi.waitFor(() => expect(releaseBinding).toBeTypeOf("function"))
+      expect(store.get("machine_pending_sync")).toEqual({ clearedStatusBotIds: ["bot-r3"] })
+
+      mockListVisibleServerIdsForBot.mockResolvedValue([])
+      mockStubFetch.mockClear()
+      await durable.alarm()
+      const r3AlarmStatus = (await readStubFetchBodies<{
+        type?: string
+        userId?: string
+        statusEmoji?: string | null
+        statusText?: string | null
+      }>()).filter((b) => b.type === "community:status.update" && b.userId === "bot-r3")
+      expect(r3AlarmStatus).toHaveLength(0)
+      expect(store.has("machine_pending_sync")).toBe(false)
+      releaseBinding({ machineId: "cm_1", runtime: "claude", isActive: true })
+      await r3Running
+
+      // P1-3 (R4): DO hibernation scenario — persisted clearedStatusBotIds is cleared immediately when
+      // handleActivityFrame(bot-hib, "running") runs, so a fresh hibernated DO alarm never erases its running pill.
+      const hibDo = createMachineDO({ credentialHash: "hash-hib-p13" }, { handle: true })
+      hibDo.store.set("machine_pending_sync", { clearedStatusBotIds: ["bot-hib"] })
+      const hibWs = createMachineSocket({
+        userId: "u_1",
+        machineId: "cm_1",
+        controlHeartbeat: true,
+        lastHeartbeatAckAt: startMs,
+      })
+      hibDo.getWebSockets.mockReturnValue([hibWs])
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+      await sendWsJson(hibDo.durable, hibWs, {
+        type: "agent_activity",
+        agentId: "bot-hib",
+        state: "running",
+      })
+      expect(hibDo.store.has("machine_pending_sync")).toBe(false)
+
+      // Boot fresh DO instance simulating DO hibernation/eviction from persisted storage, then fire alarm.
+      const restartedDo = createMachineDO({ credentialHash: "hash-hib-p13" }, { handle: true })
+      for (const [k, v] of hibDo.store.entries()) restartedDo.store.set(k, v)
+      restartedDo.getWebSockets.mockReturnValue([hibWs])
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:12:00.000Z" },
+        priorStatus: "online",
+      }))
+      mockStubFetch.mockClear()
+      await restartedDo.durable.alarm()
+      const hibAlarmStatus = (await readStubFetchBodies<{ type?: string; userId?: string }>())
+        .filter((b) => b.type === "community:status.update" && b.userId === "bot-hib")
+      expect(hibAlarmStatus).toHaveLength(0)
+      expect(restartedDo.store.has("machine_pending_sync")).toBe(false)
+
+      // P1-1 + P1-4 (R5): (a) D1 DB.batch failure keeps bot in pendingClearedStatusBotIds;
+      // (b) DO storage error on pendingClearedStatusBotIds still delivers upsert_bot without throwing.
+      const r5Act = createMachineDO({ credentialHash: "hash-r5-act" }, { handle: true })
+      r5Act.store.set("machine_pending_sync", { clearedStatusBotIds: ["bot-r5"] })
+      const r5Ws = createMachineSocket({ userId: "u_1", machineId: "cm_1", controlHeartbeat: true })
+      r5Act.getWebSockets.mockReturnValue([r5Ws])
+      mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+      mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+      mockD1Batch.mockRejectedValueOnce(new Error("D1 batch failure"))
+      await sendWsJson(r5Act.durable, r5Ws, {
+        type: "agent_activity",
+        agentId: "bot-r5",
+        state: "running",
+      })
+      expect(r5Act.store.get("machine_pending_sync")).toEqual({ clearedStatusBotIds: ["bot-r5"] })
+
+      // Next running frame for bot-r5-storage succeeds D1 write, but storage.delete throws ->
+      // upsert_bot MUST still deliver without rejecting webSocketMessage!
+      const r5StorageDo = createMachineDO({ credentialHash: "hash-r5-storage" }, { handle: true })
+      r5StorageDo.store.set("machine_pending_sync", { clearedStatusBotIds: ["bot-r5-storage"] })
+      const r5StorageWs = createMachineSocket({ userId: "u_1", machineId: "cm_1", controlHeartbeat: true })
+      r5StorageDo.getWebSockets.mockReturnValue([r5StorageWs])
+      r5StorageDo.storage.delete.mockRejectedValueOnce(new Error("DO storage delete boom"))
+      mockStubFetch.mockClear()
+      await expect(sendWsJson(r5StorageDo.durable, r5StorageWs, {
+        type: "agent_activity",
+        agentId: "bot-r5-storage",
+        state: "running",
+      })).resolves.toBeUndefined()
+      const r5Runtime = await readStubFetchBodies<{ op?: string; botId?: string }>("/owned-bot-runtime")
+      expect(r5Runtime).toContainEqual(expect.objectContaining({ op: "upsert_bot", botId: "bot-r5-storage" }))
+    })
+
+    it(
+      "prevents in-flight offline cleanup and in-flight ready from resurrecting pending sync after force-close",
+      async () => {
+      const { durable, store, storage, ws, setLiveSockets } = setupReadyRace("hash-force-close", true)
+      let releaseClear!: (bots: Array<{ botUserId: string; statusEmoji: null; statusText: null }>) => void
+      mockMarkMachineOffline.mockResolvedValueOnce(
+        makeOfflineRow({ lastSeenAt: "2026-12-28T18:15:00.000Z" }),
+      )
+      mockClearBotActivityPresetsOnDisconnect.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseClear = resolve }),
+      )
+      mockStubFetch.mockResolvedValue(new Response("unavailable", { status: 503 }))
+
+      setLiveSockets([])
+      const closePromise = durable.webSocketClose(ws as unknown as WebSocket, 1006, "drop", false)
+      await vi.waitFor(() => expect(releaseClear).toBeTypeOf("function"))
+
+      // Admin force-close wipes DO storage while runMarkIdentityOffline is suspended.
+      storage.setAlarm.mockClear()
+      const fcResp = await durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcResp.status).toBe(200)
+      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expect(store.has("machine_pending_sync")).toBe(false)
+
+      // Resume suspended offline cleanup -> forceCloseGen guard MUST bail without re-persisting or arming alarm.
+      releaseClear([{ botUserId: "bot-1", statusEmoji: null, statusText: null }])
+      await closePromise
+
+      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expect(store.has(HANDLE_KEY)).toBe(false)
+      expect(store.has("machine_pending_sync")).toBe(false)
+      expect(storage.setAlarm).not.toHaveBeenCalled()
+
+      // P1-4: force-close racing in-flight handleReadyFrame -> zero resurrected pending sync, HANDLE_KEY, or broadcast.
+      const r2 = setupReadyRace("hash-force-close-ready", false)
+      let releaseReadyD1!: (v: unknown) => void
+      mockUpsertMachineByMachineId.mockReset()
+      mockUpsertMachineByMachineId.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseReadyD1 = resolve }),
+      )
+      mockStubFetch.mockResolvedValue(new Response("ok"))
+      mockStubFetch.mockClear()
+      r2.storage.setAlarm.mockClear()
+
+      r2.setLiveSockets([r2.ws])
+      const readyPromise = sendWsJson(r2.durable, r2.ws, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(releaseReadyD1).toBeTypeOf("function"))
+
+      const fcReadyResp = await r2.durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcReadyResp.status).toBe(200)
+
+      releaseReadyD1(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:16:00.000Z" },
+        priorStatus: "offline",
+      }))
+      await readyPromise
+
+      expect(r2.store.has(IDENTITY_KEY)).toBe(false)
+      expect(r2.store.has(HANDLE_KEY)).toBe(false)
+      expect(r2.store.has("machine_pending_sync")).toBe(false)
+      expect(r2.storage.setAlarm).not.toHaveBeenCalled()
+      const readyBroadcasts = (await readStubFetchBodies<{ type?: string }>())
+        .filter((b) => b.type === "community:machine.updated")
+      expect(readyBroadcasts).toHaveLength(0)
+
+      // P1-1 + P1-2: force-close while ready awaits listBotsForMachine AND close is queued behind it ->
+      // neither ready nor queued close calls recoverClosedReady/markMachineOffline, persists sync, or arms alarm.
+      const r3 = setupReadyRace("hash-fc-listbots", false)
+      let releaseListBots!: (
+        bots: Array<{ id: string; name: string; discriminator: string; description: string }>,
+      ) => void
+      mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:17:00.000Z" },
+        priorStatus: "offline",
+      }))
+      mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+      mockListBotsForMachine.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseListBots = resolve }),
+      )
+      mockMarkMachineOffline.mockClear()
+      mockStubFetch.mockResolvedValue(new Response("ok"))
+      mockStubFetch.mockClear()
+      r3.storage.setAlarm.mockClear()
+
+      r3.setLiveSockets([r3.ws])
+      const r3Ready = sendWsJson(r3.durable, r3.ws, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(releaseListBots).toBeTypeOf("function"))
+
+      // Socket drops and queues markIdentityOffline behind r3Ready on frameQueue, THEN /force-close fires.
+      r3.setLiveSockets([])
+      const r3Close = r3.durable.webSocketClose(r3.ws as unknown as WebSocket, 1006, "drop", false)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const fcR3 = await r3.durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcR3.status).toBe(200)
+
+      releaseListBots([])
+      await Promise.all([r3Ready, r3Close])
+
+      expect(mockMarkMachineOffline).not.toHaveBeenCalled()
+      expect(r3.store.has(IDENTITY_KEY)).toBe(false)
+      expect(r3.store.has(HANDLE_KEY)).toBe(false)
+      expect(r3.store.has("machine_pending_sync")).toBe(false)
+      expect(r3.storage.setAlarm).not.toHaveBeenCalled()
+
+      // P1-1 (R4): force-close mid-recoverClosedReady when markIdentityOffline rejects ->
+      // catch block MUST NOT resurrect IDENTITY_KEY, machine_pending_sync, or arm an alarm.
+      const r4 = setupReadyRace("hash-fc-recover", false)
+      let rejectMarkOffline!: (err: Error) => void
+      mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:18:00.000Z" },
+        priorStatus: "offline",
+      }))
+      mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(async () => {
+        // Socket closes before listBotsForMachine -> isReadyEpochStillLive returns false -> recoverClosedReady runs.
+        r4.setLiveSockets([])
+        return []
+      })
+      mockListBotsForMachine.mockResolvedValueOnce([])
+      mockMarkMachineOffline.mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectMarkOffline = reject }),
+      )
+      r4.storage.setAlarm.mockClear()
+      r4.setLiveSockets([r4.ws])
+      const r4Ready = sendWsJson(r4.durable, r4.ws, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(rejectMarkOffline).toBeTypeOf("function"))
+
+      const fcR4 = await r4.durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcR4.status).toBe(200)
+      rejectMarkOffline(new Error("D1 offline mark boom"))
+      await r4Ready
+
+      expect(r4.store.has(IDENTITY_KEY)).toBe(false)
+      expect(r4.store.has(HANDLE_KEY)).toBe(false)
+      expect(r4.store.has("machine_pending_sync")).toBe(false)
+      expect(r4.storage.setAlarm).not.toHaveBeenCalled()
+
+      // P1-2 (R4): force-close while handleMachineAlarm awaits getMachineByIdForUser ->
+      // alarm exits cleanly without calling markIdentityOffline, publishMachinePresence, or storage.setAlarm.
+      const r5 = setupNoWsMachineDO({ credentialHash: "hash-fc-alarm" }, { handle: true })
+      let releaseLookup!: (row: unknown) => void
+      mockGetMachineByIdForUser.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseLookup = resolve }),
+      )
+      mockMarkMachineOffline.mockClear()
+      mockStubFetch.mockClear()
+      r5.storage.setAlarm.mockClear()
+
+      const alarmPromise = r5.durable.alarm()
+      await vi.waitFor(() => expect(releaseLookup).toBeTypeOf("function"))
+
+      const fcR5 = await r5.durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcR5.status).toBe(200)
+      releaseLookup(makeOnlineRow("2020-01-01T00:00:00.000Z"))
+      await alarmPromise
+
+      expect(mockMarkMachineOffline).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+      expect(r5.storage.setAlarm).not.toHaveBeenCalled()
+      expect(r5.store.has(IDENTITY_KEY)).toBe(false)
+      expect(r5.store.has("machine_pending_sync")).toBe(false)
+
+      // P1-2 (R5): force-close mid-handleActivityFrame prevents DB.batch, pendingClearedStatusBotIds mutation,
+      // upsert_bot, and recordBotModelObservation / BOT_MODEL_CHANGED.
+      const r6 = setupReadyRace("hash-fc-activity", true)
+      r6.store.set("machine_pending_sync", { clearedStatusBotIds: ["bot-fc"] })
+      let releaseProfile!: (p: { statusEmoji: null; statusText: null }) => void
+      mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "claude", isActive: true })
+      mockGetProfile.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseProfile = resolve }),
+      )
+      mockD1Batch.mockClear()
+      mockRecordBotModelObservation.mockClear()
+      mockStubFetch.mockClear()
+      r6.setLiveSockets([r6.ws])
+      const actPromise = sendWsJson(r6.durable, r6.ws, {
+        type: "agent_activity",
+        agentId: "bot-fc",
+        state: "running",
+        modelObservation: {
+          agentId: "bot-fc",
+          backendId: "claude",
+          model: "claude-opus-4-6",
+          sessionInstanceId: "sess-1",
+          source: "response",
+          runtimeConfigRevision: 1,
+          observedAt: new Date().toISOString(),
+        },
+      })
+      await vi.waitFor(() => expect(releaseProfile).toBeTypeOf("function"))
+      const fcR6 = await r6.durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcR6.status).toBe(200)
+      releaseProfile({ statusEmoji: null, statusText: null })
+      await actPromise
+
+      expect(mockD1Batch).not.toHaveBeenCalled()
+      expect(mockRecordBotModelObservation).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
+      expect(r6.store.has("machine_pending_sync")).toBe(false)
+
+      // P1-3 (R5): force-close arriving while storage.put(IDENTITY_KEY) awaits inside recoverClosedReady's catch
+      // MUST delete IDENTITY_KEY back, not poison machineIdentityCache, and not arm an alarm.
+      const r7 = setupReadyRace("hash-fc-put-id", false)
+      let releasePutId!: () => void
+      mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:19:00.000Z" },
+        priorStatus: "offline",
+      }))
+      mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(async () => {
+        r7.setLiveSockets([])
+        return []
+      })
+      mockListBotsForMachine.mockResolvedValueOnce([])
+      mockMarkMachineOffline.mockRejectedValueOnce(new Error("D1 offline throw"))
+      const origPut = r7.storage.put.getMockImplementation()
+      r7.storage.put.mockImplementation(async (keyOrEntries, val) => {
+        if (keyOrEntries === IDENTITY_KEY) {
+          r7.store.set(keyOrEntries, val)
+          await new Promise<void>((resolve) => { releasePutId = resolve })
+          return
+        }
+        if (origPut) {
+          await origPut(keyOrEntries, val)
+        } else if (typeof keyOrEntries === "string") {
+          r7.store.set(keyOrEntries, val)
+        }
+      })
+      r7.storage.setAlarm.mockClear()
+      r7.setLiveSockets([r7.ws])
+      const r7Ready = sendWsJson(r7.durable, r7.ws, makeReadyFrame({ runningAgents: [] }))
+      await vi.waitFor(() => expect(releasePutId).toBeTypeOf("function"))
+
+      const fcR7 = await r7.durable.fetch(new Request("http://internal/force-close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }))
+      expect(fcR7.status).toBe(200)
+      releasePutId()
+      await r7Ready
+
+      expect(r7.store.has(IDENTITY_KEY)).toBe(false)
+      expect(r7.store.has("machine_pending_sync")).toBe(false)
+      expect(r7.storage.setAlarm).not.toHaveBeenCalled()
     })
   })
 })

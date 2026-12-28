@@ -25,13 +25,17 @@ import { normalizeAnalyticsPlatform } from "@alook/shared/analytics"
 import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
 import {
   HANDLE_KEY,
+  hydrateMachinePendingSync,
   IDENTITY_KEY,
   isMachineSocketOpen,
+  persistMachinePendingSync,
   RUNTIME_ERROR_KEY,
 } from "./internal"
 import type {
+  CommunityMachineConnectionState,
   CommunityMachineHandle,
   CommunityMachineIdentity,
+  ConnectionState,
   WsDurableContext,
 } from "./internal"
 import {
@@ -78,8 +82,12 @@ async function isReadyEpochStillLive(
 async function recoverClosedReady(
   context: WsDurableContext,
   identity: CommunityMachineIdentity,
+  startForceCloseGen: number,
 ): Promise<void> {
+  const sync = context.machineRuntimeSync
+  const isForceClosed = () => Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
   const currentIdentity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  if (isForceClosed()) return
   if (
     currentIdentity &&
     (currentIdentity.userId !== identity.userId ||
@@ -91,22 +99,29 @@ async function recoverClosedReady(
   try {
     const flipped = await markIdentityOffline(context, identity, "close", undefined, {
       serializeOnFrameQueue: false,
+      startForceCloseGen,
     })
+    if (isForceClosed()) return
     if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
       await clearLocalMachineLifecycle(context)
     }
-    await scheduleHeartbeatAlarm(context)
+    if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
   } catch (err) {
     context.log.warn("session close recovery after ready failed", {
       machineId: identity.machineId,
       err: err instanceof Error ? err : new Error(String(err)),
     })
+    if (isForceClosed()) return
     if (!hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
       await context.ctx.storage.put(IDENTITY_KEY, identity)
+      if (isForceClosed()) {
+        await context.ctx.storage.delete(IDENTITY_KEY)
+        return
+      }
       if (context.machineIdentityCache) context.machineIdentityCache.value = identity
       await context.ctx.storage.setAlarm(Date.now() + COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS)
     }
-    await scheduleHeartbeatAlarm(context)
+    if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
   }
 }
 
@@ -148,30 +163,52 @@ export async function handleReadyFrame(
 ): Promise<boolean> {
   const readyParse = HostReadyBaseSchema.safeParse(parsed)
   if (!readyParse.success) return false
+  const sync = context.machineRuntimeSync
+  const startForceCloseGen = sync?.forceCloseGen ?? 0
+  const isForceClosed = (): boolean => Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
+  try {
+    await hydrateMachinePendingSync(context)
+  } catch (err) {
+    context.log.warn("machine_ready_pending_sync_hydrate_failed", {
+      machineId: identity.machineId,
+      err: String(err),
+    })
+  }
+  if (isForceClosed()) return true
   const isSocketLive = (socket: WebSocket): boolean => {
     if (!isMachineSocketOpen(socket)) return false
-    const current = socket.deserializeAttachment() as import("./internal").ConnectionState
+    const current = socket.deserializeAttachment() as ConnectionState
     return current?.type === "community-machine" && current.authenticated
   }
   const isThisSocketLive = (): boolean => isSocketLive(ws)
-  const sync = context.machineRuntimeSync
   if (!isThisSocketLive()) {
-    if (
-      sync
-      && readySeq > 0
-      && sync.latestReadySeq === readySeq
-      && (sync.pendingOnlinePresenceBroadcast || sync.pendingOwnedBotRuntimeSync)
-      && await isReadyEpochStillLive(context, identity)
-    ) {
-      const stillLive = () =>
-        hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
-      await flushPendingMachineOnlineSync(
-        context,
-        identity.userId,
-        identity.machineId,
-        new Date().toISOString(),
-        stillLive,
-      )
+    try {
+      if (
+        sync
+        && readySeq > 0
+        && sync.latestReadySeq === readySeq
+        && (
+          sync.pendingOnlinePresenceBroadcast
+          || sync.pendingOwnedBotRuntimeSync
+          || sync.pendingClearedStatusBotIds.size > 0
+        )
+        && await isReadyEpochStillLive(context, identity)
+      ) {
+        const stillLive = () =>
+          !isForceClosed() && hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
+        await flushPendingMachineOnlineSync(
+          context,
+          identity.userId,
+          identity.machineId,
+          new Date().toISOString(),
+          stillLive,
+        )
+      }
+    } catch (err) {
+      context.log.warn("machine_ready_closed_handoff_flush_failed", {
+        machineId: identity.machineId,
+        err: String(err),
+      })
     }
     return true
   }
@@ -188,20 +225,31 @@ export async function handleReadyFrame(
   const quotaParse = ProviderQuotaSnapshotListSchema.safeParse(rawProviderQuotas)
   const providerQuotas = quotaParse.success ? quotaParse.data : []
   const controlHeartbeat = ready.capabilities.includes(CONTROL_HEARTBEAT_CAPABILITY)
-  const state = ws.deserializeAttachment() as import("./internal").ConnectionState
+  const state = ws.deserializeAttachment() as ConnectionState
   const isSteadyStateReady = state?.type === "community-machine" && state.controlHeartbeat === true
-  const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
-    const current = ws.deserializeAttachment() as import("./internal").ConnectionState
+  const hasCompletedRuntimeSync = state?.type === "community-machine"
+    && (state.runtimeSynced === true
+      || (state.runtimeSynced === undefined && state.controlHeartbeat === true))
+  const patchAttachment = (
+    buildPatch: (current: CommunityMachineConnectionState) => Partial<CommunityMachineConnectionState>,
+  ): void => {
+    if (!isMachineSocketOpen(ws)) return
+    const current = ws.deserializeAttachment() as ConnectionState
     if (
-      current?.type !== "community-machine" ||
-      !current.authenticated ||
-      current.userId !== identity.userId ||
-      current.machineId !== identity.machineId
+      current?.type !== "community-machine"
+      || !current.authenticated
+      || current.userId !== identity.userId
+      || current.machineId !== identity.machineId
     ) {
       return
     }
-    ws.serializeAttachment({
-      ...current,
+    ws.serializeAttachment({ ...current, ...buildPatch(current) })
+  }
+  const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
+    if (heartbeatEnabled && sync && !sync.firstReadySeqBySocket.has(ws)) {
+      sync.firstReadySeqBySocket.set(ws, isSteadyStateReady ? 0 : readySeq)
+    }
+    patchAttachment((current) => ({
       controlHeartbeat: heartbeatEnabled,
       pii: ready.capabilities.includes(PII_CAPABILITY),
       accounts: ready.capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY),
@@ -213,11 +261,17 @@ export async function handleReadyFrame(
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
       remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
-      ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
+      ...(heartbeatEnabled
+        ? {
+            runtimeSynced: current.runtimeSynced === true
+              || (current.runtimeSynced === undefined && current.controlHeartbeat === true),
+            lastHeartbeatAckAt: Date.now(),
+          }
+        : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
       ...(ready.daemonVersion ? { daemonVersion: ready.daemonVersion } : {}),
-    })
+    }))
   }
   if (!controlHeartbeat) {
     writeSocketAttachment(false)
@@ -242,15 +296,19 @@ export async function handleReadyFrame(
     return latest === ws || context.ctx.getWebSockets().includes(latest)
   }
   const isSupersededBeforeD1 = (): boolean =>
-    isOfflineSuperseded()
+    isForceClosed()
+    || isOfflineSuperseded()
     || !isThisSocketLive()
     || hasSameSocketNewerReady()
     || (hasLiveNewerReady() && !context.ctx.getWebSockets().includes(ws))
-  const isSuperseded = (): boolean => isOfflineSuperseded() || hasLiveNewerReady()
+  const isSuperseded = (): boolean => isForceClosed() || isOfflineSuperseded() || hasLiveNewerReady()
   const abortIfOfflineSuperseded = async (): Promise<boolean> => {
+    if (isForceClosed()) return true
     if (!isOfflineSuperseded()) return false
-    if (!(await isReadyEpochStillLive(context, identity))) {
-      await recoverClosedReady(context, identity)
+    const stillLive = await isReadyEpochStillLive(context, identity)
+    if (isForceClosed()) return true
+    if (!stillLive) {
+      await recoverClosedReady(context, identity, startForceCloseGen)
     } else {
       await scheduleHeartbeatAlarm(context)
     }
@@ -316,24 +374,33 @@ export async function handleReadyFrame(
       }
       return true
     }
+    if (isForceClosed()) return true
     if (sync) {
+      const hadPendingOffline = sync.pendingOfflineLastSeenAt !== null || sync.offlineRetryCount > 0
       sync.pendingOfflineLastSeenAt = null
+      sync.offlineRetryCount = 0
       if (result.priorStatus !== "online") {
         sync.pendingOnlinePresenceBroadcast = true
         sync.pendingOwnedBotRuntimeSync = true
       }
+      if (result.priorStatus !== "online" || hadPendingOffline) {
+        await persistMachinePendingSync(context)
+      }
     }
-    if (isThisSocketLive()) {
+    if (isThisSocketLive() && !isForceClosed()) {
       writeSocketAttachment(true)
     }
     if (isSuperseded()) {
-      if (!(await abortIfOfflineSuperseded()) && !(await isReadyEpochStillLive(context, identity))) {
-        await recoverClosedReady(context, identity)
+      if (!(await abortIfOfflineSuperseded())) {
+        const stillLive = await isReadyEpochStillLive(context, identity)
+        if (!stillLive && !isForceClosed()) {
+          await recoverClosedReady(context, identity, startForceCloseGen)
+        }
       }
       return true
     }
     if (!(await isReadyEpochStillLive(context, identity))) {
-      await recoverClosedReady(context, identity)
+      if (!isForceClosed()) await recoverClosedReady(context, identity, startForceCloseGen)
       return true
     }
     const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
@@ -361,6 +428,7 @@ export async function handleReadyFrame(
         await context.env.DB.batch(
           acceptedQuotas.map((snapshot) => prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso, quotaDay))
         )
+        if (isForceClosed()) return true
         for (const snapshot of acceptedQuotas) {
           context.quotaPersistenceCache?.record(identity.machineId, snapshot, quotaDay, nowMs)
         }
@@ -398,24 +466,77 @@ export async function handleReadyFrame(
       const reconcileRunningAgents = supersededActivityBotIds.size > 0
         ? [...new Set([...ready.runningAgents, ...supersededActivityBotIds])]
         : ready.runningAgents
+      const activeRunningSet = new Set(ready.runningAgents)
+      if (sync && readySeq > 0) {
+        for (const [botId, seq] of sync.latestActiveActivitySeqByBotId) {
+          if (seq > readySeq) activeRunningSet.add(botId)
+        }
+      }
       const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
         db,
         machine.id,
         reconcileRunningAgents,
       )
+      if (isForceClosed()) return true
+      const changedIds = new Set(activityChanges.map((change) => change.botUserId))
+      const pendingClearedToBroadcast: string[] = []
+      let removedRunningPending = false
+      if (sync && sync.pendingClearedStatusBotIds.size > 0) {
+        for (const botId of [...sync.pendingClearedStatusBotIds]) {
+          if (activeRunningSet.has(botId)) {
+            sync.pendingClearedStatusBotIds.delete(botId)
+            removedRunningPending = true
+          } else if (!changedIds.has(botId)) {
+            pendingClearedToBroadcast.push(botId)
+          }
+        }
+      }
+      const statusUpdates = [
+        ...activityChanges,
+        ...pendingClearedToBroadcast.map((botUserId) => ({
+          botUserId,
+          statusEmoji: null,
+          statusText: null,
+        })),
+      ]
       const reconcileNowMs = Date.now()
-      for (const { botUserId, statusEmoji, statusText } of activityChanges) {
+      for (const { botUserId, statusEmoji, statusText } of statusUpdates) {
         context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, reconcileNowMs)
       }
-      if (activityChanges.length > 0) {
-        await broadcastBotStatusUpdates(
-          context,
-          activityChanges.map(({ botUserId, statusEmoji, statusText }) => ({
-            botUserId,
-            status: { statusEmoji, statusText },
-            ownerUserId: identity.userId,
-          })),
-        ).catch(() => { })
+      let clearedBroadcastOk = true
+      if (statusUpdates.length > 0 && !isForceClosed()) {
+        try {
+          clearedBroadcastOk = await broadcastBotStatusUpdates(
+            context,
+            statusUpdates.map(({ botUserId, statusEmoji, statusText }) => ({
+              botUserId,
+              status: { statusEmoji, statusText },
+              ownerUserId: identity.userId,
+            })),
+          )
+        } catch {
+          clearedBroadcastOk = false
+        }
+      }
+      if (sync && !isForceClosed()) {
+        let pendingChanged = removedRunningPending
+        if (clearedBroadcastOk) {
+          for (const { botUserId } of statusUpdates) {
+            if (sync.pendingClearedStatusBotIds.delete(botUserId)) pendingChanged = true
+          }
+        } else {
+          for (const change of activityChanges) {
+            if (change.statusEmoji === null && change.statusText === null) {
+              sync.pendingClearedStatusBotIds.add(change.botUserId)
+              sync.pendingClearedStatusSeq =
+                readySeq > 0 ? Math.max(sync.pendingClearedStatusSeq, readySeq) : sync.ingressSeq
+              pendingChanged = true
+            }
+          }
+        }
+        if (pendingChanged) {
+          await persistMachinePendingSync(context)
+        }
       }
     }
 
@@ -434,8 +555,9 @@ export async function handleReadyFrame(
       })
     }
 
+    if (isForceClosed()) return true
     if (!(await isReadyEpochStillLive(context, identity))) {
-      await recoverClosedReady(context, identity)
+      if (!isForceClosed()) await recoverClosedReady(context, identity, startForceCloseGen)
       return true
     }
     if (await abortIfOfflineSuperseded()) return true
@@ -455,15 +577,19 @@ export async function handleReadyFrame(
         const runningMainAgentSet = ready.runningMainAgents !== undefined
           ? new Set(ready.runningMainAgents)
           : null
+        const baselineReadySeq = sync?.firstReadySeqBySocket.get(ws) ?? (isSteadyStateReady ? 0 : readySeq)
         ownedRuntimeSynced = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "replace_machine",
           machineId: machine.id,
           bots: boundBots.map((bot) => {
-            const hasNewerActivity = readySeq > 0 && (sync?.latestActivitySeqByBotId.get(bot.id) ?? 0) > readySeq
+            const latestActivitySeq = sync?.latestActivitySeqByBotId.get(bot.id) ?? 0
+            const hasNewerActivity = readySeq > 0 && latestActivitySeq > readySeq
+            const hasLiveActivitySinceConnect =
+              (baselineReadySeq > 0 || isSteadyStateReady) && latestActivitySeq > baselineReadySeq
             const isWorking = runningMainAgentSet !== null
               ? runningMainAgentSet.has(bot.id)
               : runningAgentSet.has(bot.id)
-            const preserveExisting = isSteadyStateReady || hasNewerActivity
+            const preserveExisting = hasCompletedRuntimeSync || hasLiveActivitySinceConnect
             return {
               botId: bot.id,
               online: true,
@@ -476,14 +602,19 @@ export async function handleReadyFrame(
             }
           }),
         })
-        if (!ownedRuntimeSynced) {
+        if (ownedRuntimeSynced) {
+          patchAttachment(() => ({ runtimeSynced: true }))
+        } else {
           context.log.warn("machine_ready_owned_bot_runtime_failed", {
             machineId: machine.id,
             userId: identity.userId,
           })
         }
       }
-      if (sync) sync.pendingOwnedBotRuntimeSync = !ownedRuntimeSynced
+      if (sync && !isForceClosed()) {
+        sync.pendingOwnedBotRuntimeSync = !ownedRuntimeSynced
+        await persistMachinePendingSync(context)
+      }
     }
 
     if (await abortIfOfflineSuperseded()) return true
@@ -496,30 +627,27 @@ export async function handleReadyFrame(
     // Runtime status/lastError drift is machine metadata drift and must reach
     // open clients even when the runtime set and versions are unchanged.
     if (shouldBroadcastPresence) {
-      const published = await publishMachinePresence(context, identity.userId, {
-        type: WS_EVENTS.MACHINE_UPDATED,
-        machine: summary,
-      }, becameOnline, boundBots)
-      if (published && sync?.pendingOnlinePresenceBroadcast) {
+      const published = await publishMachinePresence(
+        context,
+        identity.userId,
+        {
+          type: WS_EVENTS.MACHINE_UPDATED,
+          machine: summary,
+        },
+        becameOnline,
+        boundBots,
+        () => !isForceClosed(),
+      )
+      if (published && !isForceClosed() && sync?.pendingOnlinePresenceBroadcast) {
         sync.pendingOnlinePresenceBroadcast = false
+        await persistMachinePendingSync(context)
       }
       if (published && becameOnline && ownedRuntimeSynced) {
-        const latestState = ws.deserializeAttachment() as import("./internal").ConnectionState
-        if (
-          latestState?.type === "community-machine" &&
-          latestState.authenticated &&
-          latestState.userId === identity.userId &&
-          latestState.machineId === identity.machineId
-        ) {
-          ws.serializeAttachment({
-            ...latestState,
-            presenceRenewedAt: Date.now(),
-          })
-        }
+        patchAttachment(() => ({ presenceRenewedAt: Date.now() }))
       }
     }
 
-    await scheduleHeartbeatAlarm(context)
+    if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
   } catch (err) {
     context.log.warn("ws_frame_dropped", {
       category: "ws_frame_dropped",
