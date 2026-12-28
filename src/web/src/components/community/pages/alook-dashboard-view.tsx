@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Label, Line, LineChart, Pie, PieChart, XAxis, YAxis } from "recharts"
 import { ChevronDown, ChevronUpIcon, ListChevronsUpDown, MinusIcon, Search, TrendingDown, TrendingUp } from "@/components/icons/lucide"
 import tn from "@/components/brand/technostalgia-community"
+import { CompactDocBlocksView } from "@/components/community/pages/alook-doc-reader"
 import { ArtifactErrorState, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -21,6 +22,7 @@ import {
   type CellValue, type ComputedChartData, type DashboardChartWidget, type DashboardContent,
   type DashboardDataset, type DashboardMetricWidget, type DashboardSpan, type DashboardTableWidget,
 } from "@alook/shared/dashboard"
+import { markdownToDocJson } from "@alook/shared/doc-markdown"
 import { cn } from "@/lib/utils"
 
 const SPAN_CLASS: Record<DashboardSpan, string> = {
@@ -51,6 +53,11 @@ const tipRow = (label: string, formatted: string) => (
     <span className="font-mono font-semibold tabular-nums text-foreground">{formatted}</span>
   </div>
 )
+
+function DashboardTextBody({ text }: { text: string }) {
+  const doc = useMemo(() => markdownToDocJson(text), [text])
+  return <CompactDocBlocksView doc={doc} />
+}
 
 function PieDonutChart({ data }: { data: ComputedChartData }) {
   const { slices, total, config } = useMemo(() => {
@@ -436,8 +443,8 @@ function DashboardBody({
                       <span className="font-brand text-xl font-bold leading-none text-primary">Takeaway</span>
                       {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     </CardHeader>
-                    <CardContent className="px-5">
-                      <p className="max-w-[65ch] text-sm leading-relaxed text-foreground/90">{widget.text}</p>
+                    <CardContent className="min-w-0 px-5">
+                      <DashboardTextBody text={widget.text} />
                     </CardContent>
                   </Card>
                 </div>

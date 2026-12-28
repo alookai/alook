@@ -5953,6 +5953,7 @@
         "CartesianChartBody",
         "DashboardBody",
         "DashboardSurfaceState",
+        "DashboardTextBody",
         "Icon",
         "MetricCard",
         "PieDonutChart",
@@ -5988,7 +5989,8 @@
       "application": "Web",
       "candidates": [
         "AlookDocReader",
-        "CodeBlockView"
+        "CodeBlockView",
+        "CompactDocBlocksView"
       ],
       "kind": "direct",
       "examples": [
