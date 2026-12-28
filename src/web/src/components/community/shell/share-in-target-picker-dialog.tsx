@@ -1,10 +1,20 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { FileText, Link2, Loader2, MessageSquare } from "@/components/icons/lucide"
+import {
+  FileIcon,
+  FileSpreadsheet,
+  FileText,
+  Link2,
+  Loader2,
+  MessageSquare,
+  TriangleAlertIcon,
+} from "@/components/icons/lucide"
 import {
   buildPreviewConversationPickerData,
   ConversationPickerBody,
+  PickerTargetFooterSummary,
+  selectSinglePickerTarget,
   type ConversationPickerPreviewSource,
   type ConversationPickerViewData,
 } from "@/components/community/messages/conversation-picker-body"
@@ -19,6 +29,10 @@ import {
   type PreparedShareInItem,
   type ShareInAuthor,
 } from "@/hooks/community/use-mobile-share-in"
+import {
+  resolveAttachmentPresentation,
+  type AttachmentCategory,
+} from "@/lib/community/media/attachment-presentation"
 import { composeShareInDraftText, type ShareInBatch } from "@/lib/community/share-in/mobile-share-in"
 import { tid } from "@/lib/community/testids"
 
@@ -27,13 +41,10 @@ type ShareInScope = "dms" | string
 type ShareInPreviewProps = ConversationPickerPreviewSource & Readonly<{
   items?: readonly PreparedShareInItem[]
   initialScope?: ShareInScope
-  initialSelectedIds?: readonly string[]
+  initialSelectedId?: string
   initialNote?: string
   sending?: boolean
-  onSend?: (
-    targets: readonly ForwardTarget[],
-    optionalMessage: string,
-  ) => Promise<{ readonly failedIds: readonly string[] }> | void
+  onSend?: (target: ForwardTarget, optionalMessage: string) => Promise<boolean> | void
 }>
 
 export type ShareInTargetPickerDialogProps = Readonly<{
@@ -45,6 +56,31 @@ export type ShareInTargetPickerDialogProps = Readonly<{
   preview?: ShareInPreviewProps
 }>
 
+const SHARE_IN_CATEGORY_LABELS: Readonly<Partial<Record<AttachmentCategory, string>>> = {
+  pdf: "PDF", document: "DOC", spreadsheet: "SHEET", presentation: "SLIDES",
+  text: "TEXT", code: "CODE", audio: "AUDIO", video: "VIDEO", archive: "ARCHIVE",
+}
+
+function ShareInCategoryIcon({ category }: { category: AttachmentCategory }) {
+  const Icon = category === "spreadsheet"
+    ? FileSpreadsheet
+    : category === "pdf" || category === "document" || category === "text"
+      ? FileText
+      : FileIcon
+  return <Icon className="size-4 text-muted-foreground" aria-hidden />
+}
+
+function formatShareInUrlMeta(rawUrl: string): { host: string; path: string } {
+  try {
+    const parsed = new URL(rawUrl)
+    const host = parsed.hostname.replace(/^www\./i, "")
+    const path = `${parsed.pathname}${parsed.search}`.replace(/\/$/, "")
+    return { host, path: path && path !== "/" ? path : rawUrl }
+  } catch {
+    return { host: "Link", path: rawUrl }
+  }
+}
+
 function ShareInPreviewStrip({
   batch,
   items,
@@ -54,21 +90,43 @@ function ShareInPreviewStrip({
 }) {
   const snippet = composeShareInDraftText(batch).replace(/\s+/g, " ").trim()
   const isLinkOnly = Boolean(batch.url) && !batch.text
+  const urlMeta = isLinkOnly && batch.url ? formatShareInUrlMeta(batch.url) : null
   if (items.length === 0 && !snippet) return null
 
   return (
     <div
       data-testid={tid.shareInPayloadSummary}
-      className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none"
+      className="flex items-center gap-2 overflow-x-auto overscroll-x-contain py-0.5 scrollbar-none"
     >
       {items.map((item) => {
         if (item.preparing) {
           return (
             <div
               key={item.meta.fileId}
-              className="flex size-14 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-muted-foreground"
+              className={
+                "flex size-12 shrink-0 items-center justify-center rounded-xl "
+                + "bg-muted/60 text-muted-foreground dark:bg-white/10"
+              }
             >
               <Loader2 className="size-4 animate-spin" aria-hidden />
+            </div>
+          )
+        }
+        if (item.failed) {
+          return (
+            <div
+              key={item.meta.fileId}
+              className="flex h-12 max-w-52 shrink-0 items-center gap-2.5 rounded-xl bg-destructive/10 px-2.5 text-xs"
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-destructive/15 text-destructive">
+                <TriangleAlertIcon className="size-4" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium text-foreground">{item.meta.name}</span>
+                <span className="mt-0.5 block truncate text-2xs text-destructive">
+                  Couldn’t load
+                </span>
+              </span>
             </div>
           )
         }
@@ -76,7 +134,7 @@ function ShareInPreviewStrip({
           return (
             <div
               key={item.meta.fileId}
-              className="relative size-14 shrink-0 overflow-hidden rounded-lg border border-border/60 bg-muted/40"
+              className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-muted/60 ring-1 ring-foreground/10"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -87,16 +145,24 @@ function ShareInPreviewStrip({
             </div>
           )
         }
+        const { category } = resolveAttachmentPresentation(item.meta.name, item.meta.mime)
+        const categoryLabel = SHARE_IN_CATEGORY_LABELS[category]
+        const sizeText = formatShareInFileSize(item.meta.bytes)
         return (
           <div
             key={item.meta.fileId}
-            className="flex h-11 max-w-52 shrink-0 items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs"
+            className={
+              "flex h-12 max-w-52 shrink-0 items-center gap-2.5 rounded-xl "
+              + "bg-muted/60 px-2.5 text-xs dark:bg-white/10"
+            }
           >
-            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background/80 dark:bg-white/5">
+              <ShareInCategoryIcon category={category} />
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium text-foreground">{item.meta.name}</span>
-              <span className="block truncate text-muted-foreground">
-                {formatShareInFileSize(item.meta.bytes)}
+              <span className="mt-0.5 block truncate text-2xs tabular-nums text-muted-foreground">
+                {categoryLabel ? `${categoryLabel} · ${sizeText}` : sizeText}
               </span>
             </span>
           </div>
@@ -104,28 +170,35 @@ function ShareInPreviewStrip({
       })}
 
       {snippet && (
-        <div className="flex h-11 min-w-0 max-w-full shrink-0 items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs text-foreground">
-          {isLinkOnly ? (
-            <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <div
+          className={
+            "flex h-12 min-w-0 max-w-64 shrink-0 items-center gap-2.5 rounded-xl "
+            + "bg-muted/60 px-2.5 text-xs dark:bg-white/10"
+          }
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background/80 dark:bg-white/5">
+            {isLinkOnly ? (
+              <Link2 className="size-4 text-primary" aria-hidden />
+            ) : (
+              <MessageSquare className="size-4 text-muted-foreground" aria-hidden />
+            )}
+          </span>
+          {urlMeta ? (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-medium text-foreground">{urlMeta.host}</span>
+              <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
+                {urlMeta.path}
+              </span>
+            </span>
           ) : (
-            <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="line-clamp-2 min-w-0 flex-1 leading-snug text-foreground">
+              {snippet}
+            </span>
           )}
-          <span className="max-w-56 truncate">{snippet}</span>
         </div>
       )}
     </div>
   )
-}
-
-function toggleTargetSelection(
-  current: ReadonlyMap<string, ForwardTarget>,
-  target: ForwardTarget,
-): ReadonlyMap<string, ForwardTarget> {
-  if (!target.canWrite) return current
-  const next = new Map(current)
-  if (next.has(target.id)) next.delete(target.id)
-  else next.set(target.id, target)
-  return next
 }
 
 function ShareInTargetPickerView({
@@ -136,8 +209,8 @@ function ShareInTargetPickerView({
   onActiveScopeChange,
   query,
   onQueryChange,
-  selectedTargets,
-  onToggleTarget,
+  selectedTarget,
+  onSelectTarget,
   items,
   preparing,
   preparationError,
@@ -154,8 +227,8 @@ function ShareInTargetPickerView({
   onActiveScopeChange: (scope: ShareInScope) => void
   query: string
   onQueryChange: (value: string) => void
-  selectedTargets: ReadonlyMap<string, ForwardTarget>
-  onToggleTarget: (target: ForwardTarget) => void
+  selectedTarget: ForwardTarget | null
+  onSelectTarget: (target: ForwardTarget) => void
   items: readonly PreparedShareInItem[]
   preparing: boolean
   preparationError: string | null
@@ -165,14 +238,7 @@ function ShareInTargetPickerView({
   onSend: () => void
   onCancel: () => void
 }) {
-  const selectedList = useMemo(() => [...selectedTargets.values()], [selectedTargets])
-  const sendDisabled = sending || preparing || Boolean(preparationError) || selectedList.length === 0
-  const onlyTarget = selectedList.length === 1 ? selectedList[0] : undefined
-  const summary = onlyTarget
-    ? (onlyTarget.kind === "channel" ? `/${onlyTarget.label}` : onlyTarget.label)
-    : selectedList.length > 1
-      ? `${selectedList.length} selected`
-      : ""
+  const sendDisabled = sending || preparing || Boolean(preparationError) || !selectedTarget?.canWrite
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen && !sending) onCancel() }}>
@@ -190,9 +256,8 @@ function ShareInTargetPickerView({
           onQueryChange={onQueryChange}
           activeScope={activeScope}
           onActiveScopeChange={onActiveScopeChange}
-          isSelected={(id) => selectedTargets.has(id)}
-          onSelect={onToggleTarget}
-          multiSelect
+          isSelected={(id) => selectedTarget?.id === id}
+          onSelect={onSelectTarget}
           disabled={sending}
           slotPrefix="share-in"
           searchTestId={tid.shareInSearchInput}
@@ -233,9 +298,7 @@ function ShareInTargetPickerView({
           />
 
           <DialogFooter className="flex-row items-center justify-between gap-2 p-0 sm:justify-between">
-            <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-              {summary ? <span className="font-medium text-foreground">{summary}</span> : null}
-            </div>
+            <PickerTargetFooterSummary target={selectedTarget} />
             <div className="flex shrink-0 items-center gap-2">
               <Button type="button" variant="outline" onClick={onCancel} disabled={sending}>
                 Cancel
@@ -267,21 +330,15 @@ function PreviewShareInTargetPickerDialog({
   const [query, setQuery] = useState("")
   const [activeScope, setActiveScope] = useState<ShareInScope>(preview.initialScope ?? "dms")
   const [note, setNote] = useState(preview.initialNote ?? "")
-  const [selectedTargets, setSelectedTargets] = useState<ReadonlyMap<string, ForwardTarget>>(() => {
-    const byId = new Map<string, ForwardTarget>()
-    for (const target of [
+  const [selectedTarget, setSelectedTarget] = useState<ForwardTarget | null>(() => {
+    if (!preview.initialSelectedId) return null
+    const allTargets = [
       ...preview.quickPickTargets,
       ...preview.dmTargets,
       ...Object.values(preview.channelsByServer).flat(),
-    ]) {
-      byId.set(target.id, target)
-    }
-    const initial = new Map<string, ForwardTarget>()
-    for (const id of preview.initialSelectedIds ?? []) {
-      const target = byId.get(id)
-      if (target?.canWrite) initial.set(target.id, target)
-    }
-    return initial
+    ]
+    const match = allTargets.find((target) => target.id === preview.initialSelectedId)
+    return match?.canWrite ? match : null
   })
 
   const picker = useMemo(
@@ -304,15 +361,17 @@ function PreviewShareInTargetPickerDialog({
       onActiveScopeChange={setActiveScope}
       query={query}
       onQueryChange={setQuery}
-      selectedTargets={selectedTargets}
-      onToggleTarget={(t) => setSelectedTargets((cur) => toggleTargetSelection(cur, t))}
+      selectedTarget={selectedTarget}
+      onSelectTarget={(t) => setSelectedTarget((cur) => selectSinglePickerTarget(cur, t))}
       items={previewItems}
       preparing={false}
       preparationError={null}
       note={note}
       onNoteChange={setNote}
       sending={Boolean(preview.sending)}
-      onSend={() => { void preview.onSend?.([...selectedTargets.values()], note) }}
+      onSend={() => {
+        if (selectedTarget) void preview.onSend?.(selectedTarget, note)
+      }}
       onCancel={() => { void onDiscard(batch.batchId) }}
     />
   )
@@ -328,17 +387,13 @@ function LiveShareInTargetPickerDialog({
   const [query, setQuery] = useState("")
   const [activeScope, setActiveScope] = useState<ShareInScope>("dms")
   const [note, setNote] = useState("")
-  const [selectedTargets, setSelectedTargets] = useState<ReadonlyMap<string, ForwardTarget>>(
-    () => new Map(),
-  )
+  const [selectedTarget, setSelectedTarget] = useState<ForwardTarget | null>(null)
   const picker = useForwardPicker({ open, query, activeScope })
   const session = useMobileShareInSession({ batch, author, onComplete, onDiscard })
 
   const handleSend = () => {
-    void session.sendToTargets([...selectedTargets.values()], note).then(({ failedIds }) => {
-      const failedSet = new Set(failedIds)
-      setSelectedTargets((current) => new Map([...current].filter(([id]) => failedSet.has(id))))
-    })
+    if (!selectedTarget) return
+    void session.sendToTarget(selectedTarget, note)
   }
 
   return (
@@ -350,8 +405,8 @@ function LiveShareInTargetPickerDialog({
       onActiveScopeChange={setActiveScope}
       query={query}
       onQueryChange={setQuery}
-      selectedTargets={selectedTargets}
-      onToggleTarget={(t) => setSelectedTargets((cur) => toggleTargetSelection(cur, t))}
+      selectedTarget={selectedTarget}
+      onSelectTarget={(t) => setSelectedTarget((cur) => selectSinglePickerTarget(cur, t))}
       items={session.items}
       preparing={session.preparing}
       preparationError={session.preparationError}

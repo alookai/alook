@@ -4490,7 +4490,8 @@
       "source": "src/web/src/components/community/messages/conversation-picker-body.tsx",
       "application": "Web",
       "candidates": [
-        "ConversationPickerBody"
+        "ConversationPickerBody",
+        "PickerTargetFooterSummary"
       ],
       "kind": "composition",
       "examples": [
@@ -4500,7 +4501,7 @@
         },
         {
           "story": "web-business-share-in-target-picker--mobile-multi-photo",
-          "region": "Multi-select mode of ConversationPickerBody inside ShareInTargetPickerDialog"
+          "region": "Single-select mode of ConversationPickerBody inside ShareInTargetPickerDialog"
         }
       ],
       "reason": "Extracted shared target picker body rendered directly by ForwardMessageDialog and ShareInTargetPickerDialog stories."
@@ -4582,7 +4583,6 @@
         "ChannelPickerRow",
         "DmPickerRow",
         "ForumParentRow",
-        "MultiSelectCheckbox",
         "QuickPickLeading",
         "QuickPickPill",
         "QuickPickRow",
@@ -7768,8 +7768,10 @@
       "source": "src/web/src/components/community/shell/share-in-target-picker-dialog.tsx",
       "application": "Web",
       "candidates": [
+        "Icon",
         "LiveShareInTargetPickerDialog",
         "PreviewShareInTargetPickerDialog",
+        "ShareInCategoryIcon",
         "ShareInPreviewStrip",
         "ShareInTargetPickerDialog",
         "ShareInTargetPickerView"
@@ -7778,11 +7780,11 @@
       "examples": [
         {
           "story": "web-business-share-in-target-picker--mobile-multi-photo",
-          "region": "ShareInTargetPickerDialog with multi-select targets, image thumbnails, optional message input, and Send button"
+          "region": "ShareInTargetPickerDialog with single-select target picker, image thumbnails, optional message input, and Send button"
         },
         {
           "story": "web-business-share-in-target-picker--desktop-link-and-file",
-          "region": "ShareInTargetPickerDialog with link and file preview chips, multi-selected targets, and optional message"
+          "region": "ShareInTargetPickerDialog with link and file preview chips, single-selected target, and optional message"
         }
       ],
       "reason": "The authored stories mount ShareInTargetPickerDialog directly in preview mode."
@@ -14853,6 +14855,12 @@
       "id": "web-business-share-in-target-picker--mobile-multi-photo",
       "title": "Web/Business/Share In Target Picker",
       "name": "Mobile Multi Photo",
+      "source": "src/storybook/stories/business/share-in-target-picker.stories.tsx"
+    },
+    {
+      "id": "web-business-share-in-target-picker--mobile-mixed-payload",
+      "title": "Web/Business/Share In Target Picker",
+      "name": "Mobile Mixed Payload",
       "source": "src/storybook/stories/business/share-in-target-picker.stories.tsx"
     },
     {

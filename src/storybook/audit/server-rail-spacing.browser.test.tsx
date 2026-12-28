@@ -613,7 +613,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     { label: "Default", bodyClassName: "" },
     { label: "Technostalgia", bodyClassName: technostalgia.theme },
   ]) {
-    it(`keeps ForwardMessageDialog companion server rail symmetric at 12px/12px in ${themeCase.label}`, async () => {
+    it(`keeps ForwardMessageDialog companion server rail divider-free with clean 8px spacing in ${themeCase.label}`, async () => {
       document.documentElement.classList.remove("dark")
       document.documentElement.classList.add("light")
       document.body.className = themeCase.bodyClassName
@@ -649,21 +649,18 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
 
       const nav = document.querySelector<HTMLElement>('[data-slot="forward-server-rail"]')!
       const home = nav.querySelector<HTMLElement>('[data-testid="forward-rail-dms"]')!
-      const divider = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
+      const divider = nav.querySelector<HTMLElement>('[data-slot="separator"]')
       const firstServerBox = nav.querySelector<HTMLElement>(
         '[data-slot="community-server-rail-viewport"] [data-rail-active-tab-box]',
       )!
 
+      expect(divider).toBeNull()
+
       const homeRect = home.getBoundingClientRect()
-      const dividerRect = divider.getBoundingClientRect()
       const firstRect = firstServerBox.getBoundingClientRect()
+      const homeToFirstServer = Math.round((firstRect.top - homeRect.bottom) * 100) / 100
 
-      const homeToDivider = Math.round((dividerRect.top - homeRect.bottom) * 100) / 100
-      const dividerToFirstServer = Math.round((firstRect.top - dividerRect.bottom) * 100) / 100
-
-      expect(homeToDivider).toBe(12)
-      expect(dividerToFirstServer).toBe(12)
-      expect(homeToDivider - dividerToFirstServer).toBe(0)
+      expect(homeToFirstServer).toBe(8)
     })
   }
 })
