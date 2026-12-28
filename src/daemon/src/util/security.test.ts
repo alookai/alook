@@ -1,7 +1,23 @@
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { capturedDriverOpts } = vi.hoisted(() => ({
+  capturedDriverOpts: [] as Array<{ redactEnvPatterns?: readonly RegExp[] }>,
+}));
+
+vi.mock("@alook/computer-driver", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/computer-driver")>();
+  return {
+    ...actual,
+    createComputerDriver: (opts?: Parameters<typeof actual.createComputerDriver>[0]) => {
+      capturedDriverOpts.push({ redactEnvPatterns: opts?.redactEnvPatterns });
+      return actual.createComputerDriver(opts);
+    },
+  };
+});
+
 import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { readPrivateRegularFile, writePrivateTextExclusive } from "../cli/private-json-file.js";
 import { clampTimeoutMs, MAX_TIMEOUT_MS, readBoundedRegularFileUtf8 } from "./security.js";
@@ -52,7 +68,11 @@ describe("clampTimeoutMs and private file O_NOFOLLOW helpers", () => {
     expect(readPrivateRegularFile(regular, 3)).toEqual({ ok: false, reason: "too_large" });
     expect(readBoundedRegularFileUtf8(regular, 3)).toBeNull();
     expect(readPrivateRegularFile(join(dir, "missing.txt"), 16)).toEqual({ ok: false, reason: "not_found" });
-    expect(readPrivateRegularFile(join(regular, "not-a-dir"), 16)).toEqual({ ok: false, reason: "io_error" });
+    expect(readPrivateRegularFile(join(regular, "not-a-dir"), 16)).toEqual({
+      ok: false,
+      reason: isWin ? "not_found" : "io_error",
+    });
+    expect(readPrivateRegularFile(join(dir, "bad\0name"), 16)).toEqual({ ok: false, reason: "io_error" });
     expect(readPrivateRegularFile(dir, 16)).toEqual({ ok: false, reason: "not_regular" });
     if (trySymlink(regular, link)) {
       expect(readPrivateRegularFile(link, 16)).toEqual({ ok: false, reason: "not_regular" });
@@ -66,9 +86,14 @@ describe("clampTimeoutMs and private file O_NOFOLLOW helpers", () => {
   });
 
   it("createDaemonComputerDriver preserves ALOOK_ redaction even with custom redactEnvPatterns", async () => {
+    capturedDriverOpts.length = 0;
     const driver = await createDaemonComputerDriver({}, { redactEnvPatterns: [/^CUSTOM_SECRET$/i] });
     try {
-      expect(driver).toBeDefined();
+      const patterns = capturedDriverOpts.at(-1)?.redactEnvPatterns ?? [];
+      expect(patterns.some((re) => re.test("ALOOK_INTERNAL_SECRET"))).toBe(true);
+      expect(patterns.some((re) => re.test("alook_machine_key"))).toBe(true);
+      expect(patterns.some((re) => re.test("CUSTOM_SECRET"))).toBe(true);
+      expect(patterns.some((re) => re.test("PATH"))).toBe(false);
     } finally {
       await driver.dispose();
     }

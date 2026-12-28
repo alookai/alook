@@ -107,6 +107,7 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       inspectPrivateFileHelpers(PRIVATE_JSON_FILE_PATH, privSrc, [
         "readPrivateRegularFile",
         "writePrivateTextExclusive",
+        "writePrivateContentViaTemp",
       ]),
     ).toEqual([])
 
@@ -303,7 +304,10 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         const fd2 = openSync(p2, fs.constants.O_RDONLY)
         const fd3 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
         if (!fs.stat(p2).isFile()) return null
-        return [a, fd1, fd2, fd3]
+        const fd4 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!fstatSync(fd4).isFile) return null
+        fd1 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        return [a, fd1, fd2, fd3, fd4]
       }
     `
     expect(
@@ -314,6 +318,8 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       { line: 6, rule: "triggers-nofollow-regular-file-io" },
       { line: 9, rule: "triggers-nofollow-regular-file-io" },
       { line: 10, rule: "triggers-nofollow-regular-file-io" },
+      { line: 12, rule: "triggers-nofollow-regular-file-io" },
+      { line: 14, rule: "triggers-nofollow-regular-file-io" },
     ])
 
     const badHelper = `

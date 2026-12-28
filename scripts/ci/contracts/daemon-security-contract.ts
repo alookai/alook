@@ -483,12 +483,19 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
   let directOk = false
   walkAst(scope, (n) => {
     if (directOk) return false
-    if (!ts.isCallExpression(n)) return
+    if (!ts.isCallExpression(n) || n.pos <= openCall.end) return
     const name = calleeName(n.expression)
     if ((name === "fstat" || name === "fstatSync") && n.arguments[0] && nodeMentionsIdent(n.arguments[0], fdVar)) {
       let p: ts.Node = n
       while (p.parent && (ts.isAwaitExpression(p.parent) || ts.isParenthesizedExpression(p.parent))) p = p.parent
-      if (p.parent && ts.isPropertyAccessExpression(p.parent) && p.parent.name.text === "isFile") {
+      if (
+        p.parent
+        && ts.isPropertyAccessExpression(p.parent)
+        && p.parent.name.text === "isFile"
+        && p.parent.parent
+        && ts.isCallExpression(p.parent.parent)
+        && p.parent.parent.expression === p.parent
+      ) {
         directOk = true
         return false
       }
@@ -524,7 +531,12 @@ export function inspectTriggersRegularFileIo(relPath: string, source: string): D
 export function inspectPrivateFileHelpers(
   relPath: string,
   source: string,
-  expectedFns: readonly ("readPrivateRegularFile" | "readBoundedRegularFileUtf8" | "writePrivateTextExclusive")[],
+  expectedFns: readonly (
+    | "readPrivateRegularFile"
+    | "readBoundedRegularFileUtf8"
+    | "writePrivateTextExclusive"
+    | "writePrivateContentViaTemp"
+  )[],
 ): DaemonSecurityViolation[] {
   const sf = parseSource(relPath, source)
   const bindings = collectModuleBindings(sf, FS_SPECS)
@@ -555,13 +567,14 @@ export function inspectPrivateFileHelpers(
     ) continue
 
     const openCalls = calls.filter((c) => OPEN_FS.has(c.name))
-    const extraFlag = fnName === "writePrivateTextExclusive" ? "O_EXCL" : "O_NONBLOCK"
+    const isWriteExcl = fnName === "writePrivateTextExclusive" || fnName === "writePrivateContentViaTemp"
+    const extraFlag = isWriteExcl ? "O_EXCL" : "O_NONBLOCK"
     const allOpensSafe = openCalls.length > 0 && openCalls.every((c) =>
       exprMentionsFlag(c.node.arguments[1], c.node, "O_NOFOLLOW")
       && exprMentionsFlag(c.node.arguments[1], c.node, extraFlag)
       && openCallChecksFstatIsFile(c.node, sf),
     )
-    if (fnName === "writePrivateTextExclusive") {
+    if (isWriteExcl) {
       if (!allOpensSafe) {
         pushV(violations, relPath, sf, fn, rule, `${fnName} must open with O_EXCL | O_NOFOLLOW + fstatSync().isFile().`)
       }
