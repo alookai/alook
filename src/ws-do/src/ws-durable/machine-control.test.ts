@@ -924,4 +924,144 @@ describe("on-demand model discovery dispatch", () => {
     expect(fresh.send).toHaveBeenCalledTimes(1)
     expect(stale.send).not.toHaveBeenCalled()
   })
+
+  it("clears pendingTunnels with 503 MACHINE_OFFLINE when evicting a superseded socket", async () => {
+    const { durable, acceptWebSocket, getWebSockets } = createDO()
+    const accepted: ReturnType<typeof createMockWebSocket>[] = []
+    acceptWebSocket.mockImplementation((ws: unknown) => {
+      accepted.push(ws as ReturnType<typeof createMockWebSocket>)
+    })
+    getWebSockets.mockImplementation(() => accepted)
+    mockHashCredential.mockResolvedValue("hash-evict-tunnel")
+    mockFindCredentialByHash.mockResolvedValue({
+      credentialId: "cred_evict",
+      userId: "u_1",
+      machineId: "cm_1",
+      credentialHash: "hash-evict-tunnel",
+      doName: "cm_1",
+    })
+    mockGetMachineByIdForUser.mockResolvedValue({
+      id: "cm_1",
+      userId: "u_1",
+      status: "online",
+      displayName: "Mac",
+    } as never)
+
+    const wsReq = () => new Request("http://internal/ws", {
+      headers: { Upgrade: "websocket", Authorization: "Bearer cmk_evict_tunnel" },
+    })
+    expect((await durable.fetch(wsReq())).status).toBe(101)
+    const ws1 = accepted[0]!
+    ws1.serializeAttachment({
+      ...(ws1.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      remoteComputer: true,
+    })
+
+    const makeTunnelBody = (requestId: string) => JSON.stringify({
+      type: "machine:tunnel_req",
+      requestId,
+      kind: "rpc",
+      agentId: "bot_1",
+      sourceMachineId: "cm_caller",
+      sourcePubKey: "A".repeat(43),
+      envelope: { epk: "A".repeat(43), iv: "a".repeat(16), tag: "b".repeat(22), ct: "Y2lwaGVydGV4dA" },
+    })
+    const tunnelPromise = durable.fetch(new Request("http://internal/tunnel", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: makeTunnelBody("req_evict_1"),
+    }))
+    await vi.waitFor(() => expect(ws1.send).toHaveBeenCalledTimes(1))
+
+    // Superseding reconnect evicts ws1 and MUST fast-fail the in-flight tunnel immediately (no 30s timeout).
+    expect((await durable.fetch(wsReq())).status).toBe(101)
+    expect(ws1.close).toHaveBeenCalledWith(1000, "Superseded")
+
+    const tunnelRes = await tunnelPromise
+    expect(tunnelRes.status).toBe(503)
+    expect(await tunnelRes.json()).toMatchObject({
+      type: "machine:tunnel_res",
+      requestId: "req_evict_1",
+      status: 503,
+      code: "MACHINE_OFFLINE",
+    })
+  })
+
+  it("treats pre-ready sockets as offline (503 / unsupported: 0) instead of 409 UPGRADE_REQUIRED", async () => {
+    const { durable, acceptWebSocket, getWebSockets } = createDO()
+    const accepted: ReturnType<typeof createMockWebSocket>[] = []
+    acceptWebSocket.mockImplementation((ws: unknown) => {
+      accepted.push(ws as ReturnType<typeof createMockWebSocket>)
+    })
+    getWebSockets.mockImplementation(() => accepted)
+    mockHashCredential.mockResolvedValue("hash-preready")
+    mockFindCredentialByHash.mockResolvedValue({
+      credentialId: "cred_pre",
+      userId: "u_1",
+      machineId: "cm_1",
+      credentialHash: "hash-preready",
+      doName: "cm_1",
+    })
+    mockGetMachineByIdForUser.mockResolvedValue({
+      id: "cm_1",
+      userId: "u_1",
+      status: "online",
+      displayName: "Mac",
+    } as never)
+
+    const upgradeRes = await durable.fetch(new Request("http://internal/ws", {
+      headers: { Upgrade: "websocket", Authorization: "Bearer cmk_preready" },
+    }))
+    expect(upgradeRes.status).toBe(101)
+    const ws = accepted[0]!
+
+    const makeTunnelBody = (requestId: string) => JSON.stringify({
+      type: "machine:tunnel_req",
+      requestId,
+      kind: "rpc",
+      agentId: "bot_1",
+      sourceMachineId: "cm_caller",
+      sourcePubKey: "A".repeat(43),
+      envelope: { epk: "A".repeat(43), iv: "a".repeat(16), tag: "b".repeat(22), ct: "Y2lwaGVydGV4dA" },
+    })
+    // Before `ready` completes (controlHeartbeat === undefined, connectedAt set), capabilities are not yet known.
+    const tunnelPre = await durable.fetch(new Request("http://internal/tunnel", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: makeTunnelBody("req_pre_1"),
+    }))
+    expect(tunnelPre.status).toBe(503)
+    expect(await tunnelPre.json()).toMatchObject({ code: "MACHINE_OFFLINE" })
+
+    const refreshPre = await durable.fetch(new Request("http://internal/refresh", {
+      method: "POST",
+      body: JSON.stringify({ type: "machine:refresh" }),
+    }))
+    expect(await refreshPre.json()).toEqual({ sent: 0, unsupported: 0 })
+
+    const stopPre = await durable.fetch(new Request("http://internal/stop", { method: "POST" }))
+    expect(await stopPre.json()).toEqual({ sent: 0, unsupported: 0 })
+
+    // Once ready completes WITHOUT remoteComputer / machineRefresh, the same socket IS reported unsupported.
+    ws.serializeAttachment({
+      ...(ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      remoteComputer: false,
+      machineRefresh: false,
+    })
+    const tunnelReady = await durable.fetch(new Request("http://internal/tunnel", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: makeTunnelBody("req_pre_2"),
+    }))
+    expect(tunnelReady.status).toBe(409)
+    expect(await tunnelReady.json()).toMatchObject({ code: "UPGRADE_REQUIRED" })
+
+    const refreshReady = await durable.fetch(new Request("http://internal/refresh", {
+      method: "POST",
+      body: JSON.stringify({ type: "machine:refresh" }),
+    }))
+    expect(await refreshReady.json()).toEqual({ sent: 0, unsupported: 1 })
+  })
 })

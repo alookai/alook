@@ -6099,4 +6099,49 @@ describe("local triggers daemon lifecycle wiring", () => {
       await vi.waitFor(() => expect(sleepTimers.some((t) => !t.cancelled)).toBe(true));
     });
   });
+
+  it("tears down bots deactivated while offline when WS reconnect warmup omits them", async () => {
+    const root = makeTempWorkdir("daemon-offline-bot-remove-", "bot_off_rm", "bot_off_keep");
+    let serverBots = [
+      botMeta("bot_off_rm", { name: "OffRm", discriminator: "7201" }),
+      botMeta("bot_off_keep", { name: "OffKeep", discriminator: "7202" }),
+    ];
+    const stopSpy = vi.fn();
+    const sessions = new Map<string, DaemonFakeSession>();
+
+    await withDaemon({
+      machineKey: "cmk_offline_rm",
+      workingDirectoryBase: root,
+      daemonDir: root,
+      fetch: {
+        runnerKey: "runner_off_rm",
+        routes: [
+          ["/api/community/daemon/bots", () => ({ bots: serverBots })],
+        ],
+        follows: {},
+      },
+      sessionFactory: ({ agentId }) => {
+        const session = daemonFakeSession({
+          onStop: () => {
+            stopSpy(agentId);
+          },
+        });
+        sessions.set(agentId, session);
+        return session;
+      },
+    }, async ({ ws, event }) => {
+      event("bot_off_rm", "start rm", { launchId: "init_rm" });
+      event("bot_off_keep", "start keep", { launchId: "init_keep" });
+      await vi.waitFor(() => expect(sessions.size).toBe(2));
+
+      // Bot is deactivated while WS is down -> reconnect warmup no longer lists bot_off_rm.
+      serverBots = [botMeta("bot_off_keep", { name: "OffKeep", discriminator: "7202" })];
+      ws.emit("open");
+
+      await vi.waitFor(() => expect(stopSpy).toHaveBeenCalledWith("bot_off_rm"));
+      expect(stopSpy).not.toHaveBeenCalledWith("bot_off_keep");
+      // Managed bot directory must stay intact on reconnect (cannot distinguish deactivate vs delete).
+      expect(existsSync(join(root, "bot_off_rm"))).toBe(true);
+    });
+  });
 });

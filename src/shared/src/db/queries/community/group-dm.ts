@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql, type SQLWrapper } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql, type SQLWrapper } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import {
@@ -458,7 +458,7 @@ export function buildSoftDeleteBotGroupDmMemberStatement(
     .where(
       and(
         eq(communityChannelMember.userId, botId),
-        eq(communityChannel.type, "group_dm"),
+        ne(communityChannel.type, "dm"),
       ),
     );
   return db

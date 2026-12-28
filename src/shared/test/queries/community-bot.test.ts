@@ -1135,4 +1135,78 @@ describe("native model observations", () => {
       ])
     } finally { sqlite.close() }
   })
+
+  it(
+    "softDeleteBot clears friendships in both directions and non-DM channel memberships with owner scoping",
+    async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const nowIso = "2026-12-28T00:00:00.000Z"
+      await db.insert(user).values([
+        { id: "peer_u", name: "Peer", email: "peer@example.test", discriminator: "3001" },
+        { id: "peer_u2", name: "Peer2", email: "peer2@example.test", discriminator: "3005" },
+        { id: "other_owner", name: "Other", email: "other@example.test", discriminator: "3002" },
+        {
+          id: "bot_del",
+          name: "DelBot",
+          email: "del2@bots.test",
+          isBot: true,
+          ownerUserId: "owner_1",
+          discriminator: "3003",
+        },
+        {
+          id: "bot_keep",
+          name: "KeepBot",
+          email: "keep2@bots.test",
+          isBot: true,
+          ownerUserId: "owner_1",
+          discriminator: "3004",
+        },
+      ]).run()
+      sqlite.exec(`
+        INSERT INTO community_server (id, name, owner_id, created_at) VALUES
+          ('srv_1', 'Srv', 'owner_1', '${nowIso}');
+        INSERT INTO community_channel (id, server_id, name, type, position, creator_id, created_at) VALUES
+          ('ch_dm', NULL, NULL, 'dm', 0, 'owner_1', '${nowIso}'),
+          ('ch_gdm', NULL, 'Team', 'group_dm', 0, 'owner_1', '${nowIso}'),
+          ('ch_text', 'srv_1', 'priv', 'text', 0, 'owner_1', '${nowIso}'),
+          ('ch_forum', 'srv_1', 'ideas', 'forum', 1, 'owner_1', '${nowIso}'),
+          ('ch_thread', 'srv_1', 't1', 'thread', 2, 'owner_1', '${nowIso}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_dm', 'ch_dm', 'bot_del', 'access', '${nowIso}'),
+          ('cm_gdm', 'ch_gdm', 'bot_del', 'access', '${nowIso}'),
+          ('cm_text', 'ch_text', 'bot_del', 'access', '${nowIso}'),
+          ('cm_forum', 'ch_forum', 'bot_del', 'perm_read', '${nowIso}'),
+          ('cm_thread_del', 'ch_thread', 'bot_del', 'notify', '${nowIso}'),
+          ('cm_thread_keep', 'ch_thread', 'bot_keep', 'notify', '${nowIso}');
+        INSERT INTO community_friendship (
+          id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at
+        ) VALUES
+          ('fr_req_acc', 'bot_del', 'peer_u', 'accepted', NULL, '${nowIso}', '${nowIso}'),
+          ('fr_addr_pend', 'peer_u2', 'bot_del', 'pending', 'owner_1', '${nowIso}', '${nowIso}'),
+          ('fr_keep', 'bot_keep', 'peer_u', 'accepted', NULL, '${nowIso}', '${nowIso}');
+      `)
+
+      // Cross-owner call must return false and leave every friendship & channel membership untouched.
+      expect(await q.softDeleteBot(db, "bot_del", "other_owner")).toBe(false)
+      expect(
+        sqlite.prepare("SELECT id FROM community_friendship ORDER BY id").all(),
+      ).toEqual([{ id: "fr_addr_pend" }, { id: "fr_keep" }, { id: "fr_req_acc" }])
+      expect(
+        sqlite.prepare("SELECT id FROM community_channel_member WHERE user_id = 'bot_del'").all(),
+      ).toHaveLength(5)
+
+      // Owner softDeleteBot removes all bot_del friendships & non-DM channel memberships, preserving 1:1 DM & sibling.
+      expect(await q.softDeleteBot(db, "bot_del", "owner_1")).toBe(true)
+      expect(
+        sqlite.prepare("SELECT id FROM community_friendship ORDER BY id").all(),
+      ).toEqual([{ id: "fr_keep" }])
+      expect(
+        sqlite.prepare("SELECT channel_id, user_id FROM community_channel_member ORDER BY id").all(),
+      ).toEqual([
+        { channel_id: "ch_dm", user_id: "bot_del" },
+        { channel_id: "ch_thread", user_id: "bot_keep" },
+      ])
+    } finally { sqlite.close() }
+  })
 })

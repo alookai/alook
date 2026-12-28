@@ -16,9 +16,11 @@ import {
   listAgentFriends,
   listBlocked,
   listPending,
+  ownerDecideOnRow,
   removeFriend,
   sendRequest,
 } from "../../src/db/queries/community/friendship"
+import { listDirectPresencePeersForUsers } from "../../src/db/queries/community/presence-peers"
 import { buildAccountFriendshipAttentionQuery } from "../../src/community/kernel/discovery"
 import { createMigratedDb } from "../helpers/migrated-db"
 
@@ -242,6 +244,113 @@ it("hydrates the referenced approval card with the authorized DM peers", async (
       botProfile: { id: "bot", avatarVersion: 7 },
       otherProfile: { id: "peer" },
     })
+  } finally {
+    sqlite.close()
+  }
+})
+
+it("filters soft-deleted users out of listPending, acceptRequest, ownerDecideOnRow, and presence peers", async () => {
+  const { db, sqlite } = createMigratedDb()
+  try {
+    const deletedAt = "2026-12-28T00:00:00.000Z"
+    await db.insert(user).values([
+      { id: "owner", name: "Owner", email: "owner@example.test" },
+      { id: "human", name: "Human", email: "human@example.test" },
+      { id: "live-bot", name: "LiveBot", email: "live-bot@example.test", isBot: true, ownerUserId: "owner" },
+      { id: "live-peer", name: "LivePeer", email: "live-peer@example.test" },
+      { id: "live-peer-2", name: "LivePeer2", email: "live-peer-2@example.test" },
+      {
+        id: "del-bot-in",
+        name: "DelIn",
+        email: "del-in@example.test",
+        isBot: true,
+        ownerUserId: "owner",
+        deletedAt,
+      },
+      {
+        id: "del-bot-out",
+        name: "DelOut",
+        email: "del-out@example.test",
+        isBot: true,
+        ownerUserId: "owner",
+        deletedAt,
+      },
+      {
+        id: "del-bot-app",
+        name: "DelApp",
+        email: "del-app@example.test",
+        isBot: true,
+        ownerUserId: "owner",
+        deletedAt,
+      },
+      {
+        id: "del-bot-acc1",
+        name: "DelAcc1",
+        email: "del-acc1@example.test",
+        isBot: true,
+        ownerUserId: "owner",
+        deletedAt,
+      },
+      {
+        id: "del-bot-acc2",
+        name: "DelAcc2",
+        email: "del-acc2@example.test",
+        isBot: true,
+        ownerUserId: "owner",
+        deletedAt,
+      },
+      { id: "del-human", name: "DelHuman", email: "del-h@example.test", deletedAt },
+    ]).run()
+
+    await db.insert(communityFriendship).values([
+      // Legacy pending rows whose counterpart was soft-deleted
+      { id: "pend-in-del", requesterId: "del-bot-in", addresseeId: "human", status: "pending" },
+      { id: "pend-out-del", requesterId: "human", addresseeId: "del-bot-out", status: "pending" },
+      {
+        id: "pend-approval-del",
+        requesterId: "human",
+        addresseeId: "del-bot-app",
+        status: "pending",
+        needsOwnerApproval: "owner",
+      },
+      { id: "pend-bot-out-del", requesterId: "live-bot", addresseeId: "del-human", status: "pending" },
+      // Active control rows that MUST remain visible
+      { id: "pend-in-live", requesterId: "live-peer", addresseeId: "human", status: "pending" },
+      { id: "pend-bot-out-live", requesterId: "live-bot", addresseeId: "live-peer", status: "pending" },
+      // Accepted rows in both directions: deleted peers must be filtered from direct presence peers
+      { id: "acc-del-as-addr", requesterId: "human", addresseeId: "del-bot-acc1", status: "accepted" },
+      { id: "acc-del-as-req", requesterId: "del-bot-acc2", addresseeId: "human", status: "accepted" },
+      { id: "acc-live", requesterId: "human", addresseeId: "live-peer-2", status: "accepted" },
+    ]).run()
+
+    // 1. listPending omits soft-deleted peers across incoming, ownOutgoing, and botOutgoing
+    const humanPending = await listPending(db, "human")
+    expect(humanPending.map((r) => r.id)).toEqual(["pend-in-live"])
+    const ownerPending = await listPending(db, "owner")
+    expect(ownerPending.map((r) => r.id)).toEqual(["pend-bot-out-live"])
+
+    // 2. acceptRequest rejects pending row whose requester is soft-deleted without mutating DB
+    await expect(
+      acceptRequest(db, { friendshipId: "pend-in-del", actorId: "human" }),
+    ).resolves.toEqual({ ok: false, reason: "not_pending" })
+    await expect(getFriendship(db, "pend-in-del")).resolves.toMatchObject({ status: "pending" })
+
+    // 3. ownerDecideOnRow rejects approval & denial when addressee is soft-deleted
+    await expect(
+      ownerDecideOnRow(db, { friendshipId: "pend-approval-del", actorId: "owner", decision: "approve" }),
+    ).resolves.toEqual({ ok: false, reason: "already_resolved" })
+    await expect(
+      ownerDecideOnRow(db, { friendshipId: "pend-approval-del", actorId: "owner", decision: "deny" }),
+    ).resolves.toEqual({ ok: false, reason: "already_resolved" })
+    await expect(getFriendship(db, "pend-approval-del")).resolves.toMatchObject({
+      status: "pending",
+      needsOwnerApproval: "owner",
+    })
+
+    // 4. listDirectPresencePeersForUsers omits soft-deleted friends in both directions
+    const peers = await listDirectPresencePeersForUsers(db, ["human"])
+    expect(peers.get("human")?.friendIds).toEqual(["live-peer-2"])
+    expect(peers.get("human")?.allPeerIds).toEqual(["live-peer-2"])
   } finally {
     sqlite.close()
   }

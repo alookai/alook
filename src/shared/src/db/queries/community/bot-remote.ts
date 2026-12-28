@@ -1,5 +1,6 @@
-import { and, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql, type SQLWrapper } from "drizzle-orm";
 import { user } from "../../schema";
+import { communityFriendship } from "../../community-schema";
 import { communityBotBinding, communityMachine } from "../../community-machine-schema";
 import type { Database } from "../..";
 import {
@@ -50,6 +51,20 @@ export function selectOwnerScopedBotIds(
         ...(opts?.includeDeleted ? [] : [isNull(user.deletedAt)]),
       ),
     );
+}
+
+export function buildSoftDeleteBotFriendshipStatements(
+  db: Database,
+  ownerScopedIds: SQLWrapper,
+) {
+  return [
+    db
+      .delete(communityFriendship)
+      .where(eq(communityFriendship.requesterId, sql`(${ownerScopedIds})`)),
+    db
+      .delete(communityFriendship)
+      .where(eq(communityFriendship.addresseeId, sql`(${ownerScopedIds})`)),
+  ] as const;
 }
 
 export async function updateBotAllowRemoteMachines(

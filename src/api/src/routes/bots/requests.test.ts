@@ -34,6 +34,10 @@ const q = vi.hoisted(() => ({
   },
   communityFriendship: {
     ensureNewSiblingBotFriendships: vi.fn(),
+    listDirectPresencePeersForUsers: vi.fn(),
+  },
+  communityMember: {
+    listServerIdsForUsers: vi.fn(),
   },
   communityDm: {
     createOrGetDM: vi.fn(),
@@ -167,7 +171,9 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     })
     q.communityBotCreation.projectCreationRequest.mockReturnValueOnce({ id: "cr-1", status: "approved" })
     q.communityDm.createOrGetDM.mockResolvedValueOnce({ id: "dm-2" })
-    q.communityMachine.getBotPresenceStates.mockResolvedValueOnce({
+    q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValue(new Map())
+    q.communityMember.listServerIdsForUsers.mockResolvedValue(new Map())
+    q.communityMachine.getBotPresenceStates.mockResolvedValue({
       botUserIds: new Set(["bot-2"]),
       onlineBotUserIds: new Set(["bot-2"]),
       botStatuses: [],

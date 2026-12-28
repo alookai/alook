@@ -20,18 +20,7 @@
 
 import {
   type SQL,
-  aliasedTable,
-  and,
-  desc,
-  eq,
-  exists,
-  gt,
-  gte,
-  inArray,
-  isNull,
-  notInArray,
-  or,
-  sql,
+  aliasedTable, and, desc, eq, exists, gt, gte, inArray, isNull, notInArray, or, sql,
 } from "drizzle-orm";
 import { user } from "../../schema";
 import { jsonTextSet } from "../json-set";
@@ -78,6 +67,7 @@ import { dmPeerReadableSql } from "./dm";
 import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-roles";
 
 import {
+  buildSoftDeleteBotFriendshipStatements,
   getMachineForOwner,
   listAllowedRemoteBotIdsForMachine,
   normalizeMachineRuntimes,
@@ -1180,6 +1170,7 @@ export async function softDeleteBot(db: Database, botId: string, ownerId: string
     ...buildSoftDeleteBotWebhookStatements(db, ownerId, ownerScopedIds),
     ...buildSoftDeleteBotTaskStatements(db, ownerScopedIds),
     ...buildSoftDeleteBotScheduleAndInboxStatements(db, ownerId, ownerScopedIds),
+    ...buildSoftDeleteBotFriendshipStatements(db, ownerScopedIds),
     buildSoftDeleteBotGroupDmMemberStatement(db, botId, ownerScopedIds),
   ] as any)) as any[];
   const firstRows = Array.isArray(results?.[0]) ? results[0] : [];

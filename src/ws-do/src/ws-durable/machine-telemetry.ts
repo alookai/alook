@@ -245,6 +245,7 @@ export async function handleActivityFrame(
     isStaleAfterOffline() || isLifecycleInvalidated() || isForceClosed()
   let boundActivityBinding: { isActive: boolean } | null = null
   let profileWriteCompleted = false
+  let statusBroadcastOk = true
   await handleFrameForBoundBot(context, {
     frameType: "agent_activity",
     agentId,
@@ -416,7 +417,7 @@ export async function handleActivityFrame(
         && !isAborted()
       ) {
         context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
-        await broadcastBotStatusUpdate(
+        statusBroadcastOk = await broadcastBotStatusUpdate(
           context,
           agentId,
           { statusEmoji: preset.emoji, statusText: preset.text },
@@ -426,7 +427,7 @@ export async function handleActivityFrame(
     },
   })
   if ((boundActivityBinding as { isActive: boolean } | null)?.isActive && !isAborted()) {
-    if (profileWriteCompleted) {
+    if (profileWriteCompleted && statusBroadcastOk) {
       try {
         await hydrateMachinePendingSync(context)
         if (!isAborted() && context.machineRuntimeSync?.pendingClearedStatusBotIds.delete(agentId)) {

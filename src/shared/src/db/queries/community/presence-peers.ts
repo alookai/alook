@@ -36,6 +36,10 @@ function buildFriendUserIdStatements(db: Database, uniqueIds: readonly string[])
         peerId: sql<string>`${communityFriendship.addresseeId}`.as("peer_id"),
       })
       .from(communityFriendship)
+      .innerJoin(
+        user,
+        and(eq(user.id, communityFriendship.addresseeId), isNull(user.deletedAt)),
+      )
       .where(and(
         eq(communityFriendship.status, "accepted"),
         matchUserIds(db, communityFriendship.requesterId, uniqueIds),
@@ -46,6 +50,10 @@ function buildFriendUserIdStatements(db: Database, uniqueIds: readonly string[])
         peerId: sql<string>`${communityFriendship.requesterId}`.as("peer_id"),
       })
       .from(communityFriendship)
+      .innerJoin(
+        user,
+        and(eq(user.id, communityFriendship.requesterId), isNull(user.deletedAt)),
+      )
       .where(and(
         eq(communityFriendship.status, "accepted"),
         matchUserIds(db, communityFriendship.addresseeId, uniqueIds),

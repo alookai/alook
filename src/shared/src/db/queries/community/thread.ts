@@ -91,6 +91,7 @@ export async function listThreadParticipants(
   const conditions = [
     eq(communityChannelMember.channelId, threadChannelId),
     eq(communityChannelMember.relation, "notify"),
+    isNull(user.deletedAt),
   ];
   if (opts?.cursor) {
     conditions.push(gt(communityChannelMember.userId, opts.cursor));
@@ -98,10 +99,7 @@ export async function listThreadParticipants(
   const queryText = opts?.q?.trim();
   if (queryText) {
     const pattern = `${escapeLikePattern(queryText)}%`;
-    conditions.push(
-      isNull(user.deletedAt),
-      sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
-    );
+    conditions.push(sql`${user.name} LIKE ${pattern} ESCAPE '\\'`);
   }
   const baseQuery = db
     .select({
@@ -125,18 +123,27 @@ export function buildRankedThreadParticipantsQuery(
   channelIds: string[],
   limitPerChannel: number,
 ) {
+  const countSql = sql<number>`count(*) over (partition by ${communityChannelMember.channelId})`;
+  const rankSql = sql<number>`row_number() over (partition by ${communityChannelMember.channelId}
+    order by ${communityChannelMember.addedAt}, ${communityChannelMember.userId})`;
   const ranked = db
     .select({
       channelId: communityChannelMember.channelId,
       userId: communityChannelMember.userId,
       addedAt: communityChannelMember.addedAt,
-      participantCount: sql<number>`count(*) over (partition by ${communityChannelMember.channelId})`.as("participant_count"),
-      rank: sql<number>`row_number() over (partition by ${communityChannelMember.channelId} order by ${communityChannelMember.addedAt}, ${communityChannelMember.userId})`.as("participant_rank"),
+      userName: user.name,
+      userImage: user.image,
+      userAvatarVersion: user.avatarVersion,
+      discriminator: user.discriminator,
+      participantCount: countSql.as("participant_count"),
+      rank: rankSql.as("participant_rank"),
     })
     .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
     .where(and(
       inArray(communityChannelMember.channelId, channelIds),
       eq(communityChannelMember.relation, "notify"),
+      isNull(user.deletedAt),
     ))
     .as("ranked_participants");
   return db
@@ -144,14 +151,13 @@ export function buildRankedThreadParticipantsQuery(
       channelId: ranked.channelId,
       userId: ranked.userId,
       addedAt: ranked.addedAt,
-      userName: user.name,
-      userImage: user.image,
-      userAvatarVersion: user.avatarVersion,
-      discriminator: user.discriminator,
+      userName: ranked.userName,
+      userImage: ranked.userImage,
+      userAvatarVersion: ranked.userAvatarVersion,
+      discriminator: ranked.discriminator,
       participantCount: ranked.participantCount,
     })
     .from(ranked)
-    .innerJoin(user, eq(user.id, ranked.userId))
     .where(lte(ranked.rank, limitPerChannel))
     .orderBy(asc(ranked.channelId), asc(ranked.addedAt), asc(ranked.userId));
 }
@@ -190,7 +196,8 @@ export async function listParticipantsForChannels(
     .where(
       and(
         inArray(communityChannelMember.channelId, ids),
-        eq(communityChannelMember.relation, "notify")
+        eq(communityChannelMember.relation, "notify"),
+        isNull(user.deletedAt),
       )
     )));
   return batches.flat();
