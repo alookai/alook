@@ -918,7 +918,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(tasksHeader.className).toContain("border-dashed")
     expect(tasksHeader.textContent?.trim()).toBe("Tasks")
     expect(tasksHeader.querySelector('[data-slot="bot-tasks-overview-heading"]')?.className).toContain("font-brand")
-    expect(tasksView.getByTestId("community-server-rail-tasks").getAttribute("data-tasks-state")).toBe("blocked")
+    expect(tasksView.getByTestId("community-server-rail-tasks").getAttribute("data-tasks-state")).toBe("running")
     tasksView.unmount()
 
     const doneOnly = render(
