@@ -35,7 +35,7 @@ export type CommunityBuildBudget = {
 //   /c & /c/[...path] client-reference-manifest JS:
 //     JS  : 9 chunks, 468.6 KiB raw / 157.4 KiB gz
 //   /c authenticated entry (Wave 2):
-//     JS  : 28 chunks, 4,369.2 KiB raw / 1,347.6 KiB gz (0 drizzle-orm / SQLiteTable / mermaidAPI / katex-mathml)
+//     JS  : 28 chunks, 4,369.2 KiB raw / 1,347.6 KiB gz (0 drizzle-orm / SQLiteTable / mermaidAPI / katex-html)
 export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
   maxJsChunkCount: 19,
   maxJsRawBytes: 1180 * 1024,
@@ -61,9 +61,10 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "drizzle-orm",
     "SQLiteTable",
   ],
-  // Note: Streamdown core legitimately contains the strings "mermaid" (UI attributes) and "katex"
-  // (remend incomplete-syntax optionKey), so Wave 2 checks the vendor engine markers "mermaidAPI"
-  // and "katex-mathml" (both stay lazy-loaded behind message-body-full / dynamic import).
+  // Note: Streamdown core legitimately contains "mermaid" (UI attributes), "katex" (remend
+  // incomplete-syntax optionKey), and ".katex-mathml" (table-copy DOM selector), so Wave 2 checks
+  // the vendor engine markers "mermaidAPI", "katex-html", and "KaTeX parse error" (all stay
+  // lazy-loaded behind message-body-full / dynamic import).
   forbiddenAuthenticatedEntryJsSubstrings: [
     "drizzle-orm",
     "SQLiteTable",
@@ -71,7 +72,8 @@ export const COMMUNITY_BUILD_BUDGET: CommunityBuildBudget = {
     "pdf.worker",
     "emoji-mart",
     "mermaidAPI",
-    "katex-mathml",
+    "katex-html",
+    "KaTeX parse error",
     "@shikijs",
     "react-easy-crop",
     "videojs",
