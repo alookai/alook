@@ -645,4 +645,41 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       await mgrThrow.mgr.stopAll().catch(() => {});
     }
   });
+
+  it("clears contextUsage via onSessionBoundaryReset for hibernated bots on backend rollover", async () => {
+    const boundaryResets: Array<{ agentId: string; sessionForgotten?: boolean }> = [];
+    const h = createHarness({
+      runtimes: { bot_hib: "codex-cli", bot_other: "claude" },
+      active: { "codex-cli": "acc_a", claude: "acc_c1" },
+      extra: {
+        idleTimeoutMs: 50,
+        onSessionBoundaryReset: (agentId, opts) => {
+          boundaryResets.push({ agentId, sessionForgotten: opts.sessionForgotten });
+        },
+      },
+    });
+    try {
+      h.mgr.register("bot_hib", { runtimeConfig: makeRuntimeConfig({ runtime: "codex-cli" }) });
+      h.mgr.register("bot_other", { runtimeConfig: makeRuntimeConfig({ runtime: "claude" }) });
+      h.mgr.deliver("bot_hib", { id: "hib-1", text: "hi" });
+      await vi.waitFor(() => expect(h.sessions.bot_hib).toHaveLength(1));
+      h.sessions.bot_hib[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_hib.status).toBe("running"));
+      await completeTurn(h.sessions.bot_hib[0]!, "hib-1", "sess-hib-1");
+
+      // Hibernate bot_hib cleanly (process stops, liveSessions cleared, agent returns to idle).
+      await h.mgr.stop("bot_hib");
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_hib.status).toBe("idle"));
+      boundaryResets.length = 0;
+
+      // Account rolls over for codex-cli: hibernated bot_hib must get sessionForgotten: true,
+      // while unrelated claude bot_other is untouched.
+      h.active["codex-cli"] = "acc_b";
+      await h.mgr.rolloverBackendSessions(["codex-cli"]);
+
+      expect(boundaryResets).toEqual([{ agentId: "bot_hib", sessionForgotten: true }]);
+    } finally {
+      await h.mgr.stopAll().catch(() => {});
+    }
+  });
 });

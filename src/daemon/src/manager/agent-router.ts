@@ -84,6 +84,7 @@ export interface AgentRouterOpts {
   runningAgents?: () => string[];
   runningMainAgents?: () => string[];
   resyncActivities?: () => HostAgentActivity[] | Promise<HostAgentActivity[]>;
+  onResyncActivitySent?: (activity: HostAgentActivity) => void;
   /**
    * Called before registering/delivering to an agent. The daemon uses this to
    * enroll the agent (fetch its runner key) so the credential proxy can swap
@@ -170,6 +171,7 @@ export class AgentRouter {
       activities: this.opts.resyncActivities
         ? this.opts.resyncActivities()
         : this.opts.manager.liveAgentActivities(),
+      onActivitySent: this.opts.onResyncActivitySent,
     }));
     await this.opts.channel.reportReady(this.buildReady());
   }

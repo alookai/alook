@@ -406,6 +406,15 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     return WS_CONTROL_COMMAND_CONSUMED;
   });
   channel.onCommand((command) => {
+    if (command.type !== "sidechat:renamed") return;
+    deps.getLocalClones?.()?.runtime.syncOwnerDmThreadTitle?.(
+      command.botId,
+      command.channelId,
+      command.name,
+    );
+    return WS_CONTROL_COMMAND_CONSUMED;
+  });
+  channel.onCommand((command) => {
     if (command.type !== "machine:refresh") return;
     void opts.handleRefresh?.().catch(() => { log.warn("machine refresh failed"); });
     return WS_CONTROL_COMMAND_CONSUMED;

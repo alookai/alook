@@ -226,6 +226,11 @@ export async function handleActivityFrame(
   const validClones = clonesParse?.success ? clonesParse.data : undefined
   const db = createDb(context.env.DB)
   const frameNowMs = now.getTime()
+  const startGen = context.telemetryCache?.getAgentGeneration(agentId)
+  const startLifecycleGen = context.telemetryCache?.getAgentLifecycleGeneration(agentId)
+  const isLifecycleInvalidated = (): boolean =>
+    startLifecycleGen !== undefined
+    && context.telemetryCache?.getAgentLifecycleGeneration(agentId) !== startLifecycleGen
   let boundActivityBinding: { isActive: boolean } | null = null
   await handleFrameForBoundBot(context, {
     frameType: "agent_activity",
@@ -239,13 +244,13 @@ export async function handleActivityFrame(
         { route: "ws-do:agent-activity-binding" },
       )
       if (fetched && fetched.machineId === identity.machineId) {
-        context.telemetryCache?.setBotBinding(identity.machineId, agentId, fetched, frameNowMs)
+        context.telemetryCache?.setBotBinding(identity.machineId, agentId, fetched, frameNowMs, startGen)
       }
       return fetched
     },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
-      if (isStaleAfterOffline()) return
+      if (isStaleAfterOffline() || isLifecycleInvalidated()) return
       boundActivityBinding = { isActive: binding.isActive }
       const cachedProfile = context.telemetryCache?.getBotProfile(agentId, frameNowMs)
       const prior = cachedProfile?.hit
@@ -254,9 +259,10 @@ export async function handleActivityFrame(
             () => queries.communityUserProfile.getProfile(db, agentId),
             { route: "ws-do:agent-activity-profile-read" },
           ).then((profile) => {
-            context.telemetryCache?.setBotProfile(agentId, profile, frameNowMs)
+            context.telemetryCache?.setBotProfile(agentId, profile, frameNowMs, startGen)
             return profile
           })
+      if (isStaleAfterOffline() || isLifecycleInvalidated()) return
       const priorEmoji = prior?.statusEmoji ? prior.statusEmoji : null
       // `status_text` defaults to "". Normalize it to null so an unset status
       // is writable and does not look like an owner-authored custom status.
@@ -319,28 +325,6 @@ export async function handleActivityFrame(
         && !context.telemetryCache?.shouldSkipUsagePrune(identity.machineId, agentId, usagePruneOldestDay)
         ? usagePruneOldestDay
         : undefined
-      const hasTelemetry = timeZoneToPersist !== undefined
-        || usageToPersist.length > 0
-        || pruneDayToPersist !== undefined
-        || quotaToPersist !== undefined
-      if (!hasTelemetry) {
-        if (!profileChanged || !preset) return
-        await withD1Retry(
-          () => queries.communityUserProfile.updateProfile(db, agentId, {
-            statusEmoji: preset.emoji,
-            statusText: preset.text,
-          }),
-          { route: "ws-do:agent-activity-profile" },
-        )
-        context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
-        await broadcastBotStatusUpdate(
-          context,
-          agentId,
-          { statusEmoji: preset.emoji, statusText: preset.text },
-          identity.userId,
-        )
-        return
-      }
       const statements: D1PreparedStatement[] = []
       const profileStatementIndex = profileChanged && preset ? statements.length : -1
       if (profileChanged && preset) {
@@ -379,7 +363,15 @@ export async function handleActivityFrame(
           quotaToPersist.day,
         ))
       }
-      const results = await context.env.DB.batch(statements)
+      if (statements.length === 0) return
+      const results = await withD1Retry(
+        async () => {
+          if (isStaleAfterOffline() || isLifecycleInvalidated()) return []
+          return context.env.DB.batch(statements)
+        },
+        { route: "ws-do:agent-activity-batch" },
+      )
+      if (isStaleAfterOffline() || isLifecycleInvalidated()) return
       if (timeZoneToPersist) {
         context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZoneToPersist)
       }
@@ -402,6 +394,8 @@ export async function handleActivityFrame(
         profileStatementIndex >= 0
         && preset
         && (results[profileStatementIndex]?.meta.changes ?? 0) > 0
+        && !isStaleAfterOffline()
+        && !isLifecycleInvalidated()
       ) {
         context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
         await broadcastBotStatusUpdate(
@@ -413,7 +407,7 @@ export async function handleActivityFrame(
       }
     },
   })
-  if (boundActivityBinding && !isStaleAfterOffline()) {
+  if (boundActivityBinding && !isStaleAfterOffline() && !isLifecycleInvalidated()) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const online = activeBinding.isActive
     const mainActivityState = mainState ?? state
@@ -435,7 +429,7 @@ export async function handleActivityFrame(
         const sanitizedClones = effectiveClones !== undefined
           ? (effectiveClones.length > 0 ? await sanitizeCloneSnapshots(agentId, effectiveClones) : [])
           : undefined
-        if (isStaleAfterOffline()) return true
+        if (isStaleAfterOffline() || isLifecycleInvalidated()) return true
         const delivered = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "upsert_bot",
           botId: agentId,
@@ -445,7 +439,7 @@ export async function handleActivityFrame(
           ...(sanitizedClones !== undefined ? { clones: sanitizedClones } : {}),
           ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
         })
-        if (delivered) {
+        if (delivered && !isStaleAfterOffline() && !isLifecycleInvalidated()) {
           context.telemetryCache?.recordBotRuntime(identity.machineId, agentId, runtimeInput, frameNowMs)
         }
       } catch (err) {

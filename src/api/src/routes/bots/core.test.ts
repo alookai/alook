@@ -23,6 +23,7 @@ const q = vi.hoisted(() => ({
     findActiveCredentialByBearer: vi.fn(),
     isBotOnline: vi.fn(),
     listMachinesForUser: vi.fn(),
+    clearBotActivityPresetOnDeactivate: vi.fn(),
   },
   communityBot: {
     getBotBinding: vi.fn(),
@@ -67,7 +68,9 @@ const q = vi.hoisted(() => ({
   },
   communityMember: {
     getCoMemberUserIds: vi.fn(),
+    getVisibleBotCoMemberUserIds: vi.fn(),
     listMemberUserIds: vi.fn(),
+    listServerIdsForUsers: vi.fn(),
   },
   communityMembersResolver: {
     resolveChannelContentRecipientUserIds: vi.fn(),
@@ -96,6 +99,7 @@ describe("community bots core routes", () => {
     q.user.getUserInternal.mockResolvedValue({ id: "bot-1", isBot: true, ownerUserId: "owner-1", deletedAt: null })
     q.communityBot.getBotBinding.mockResolvedValue({ botUserId: "bot-1", machineId: "mach-1", isActive: true })
     q.communityMember.getCoMemberUserIds.mockResolvedValue(["peer-1"])
+    q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValue(["peer-1"])
     q.communityFriendship.getFriendUserIds.mockResolvedValue([])
     q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValue(new Map())
     q.communityGroupDm.listGroupDmChannelIdsForUser.mockResolvedValue([])
@@ -103,7 +107,9 @@ describe("community bots core routes", () => {
     q.communityDm.listDmPeerUserIds.mockResolvedValue([])
     q.communityDm.listGroupDmPeerUserIds.mockResolvedValue([])
     q.communityMember.listMemberUserIds.mockResolvedValue(["owner-1"])
+    q.communityMember.listServerIdsForUsers.mockResolvedValue(new Map([["bot-1", ["srv-1"]]]))
     q.communityMachine.listMachinesForUser.mockResolvedValue([])
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValue([])
     q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValue(["owner-1"])
   })
 
@@ -615,6 +621,9 @@ describe("community bots core routes", () => {
         isActive: false,
       },
     })
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([
+      { botUserId: "bot-1", statusEmoji: null, statusText: null },
+    ])
     const wsFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
       Response.json({ sent: 1 }),
     )
@@ -629,14 +638,102 @@ describe("community bots core routes", () => {
     })
     const bodies = wsFetch.mock.calls.map(([, init]) => String(init?.body ?? ""))
     expect(bodies.some((text) => text.includes(WS_EVENTS.PRESENCE_UPDATE))).toBe(true)
-    const parsedBodies = wsFetch.mock.calls
-      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
-      .filter(Boolean)
+    const parsedCalls = wsFetch.mock.calls.map(([input, init]) => ({
+      url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    }))
+    const parsedBodies = parsedCalls.map((call) => call.body).filter(Boolean)
     expect(parsedBodies).toContainEqual({
       type: "bot:removed",
       botId: "bot-1",
     })
     expect(parsedBodies).toContainEqual(
+      expect.objectContaining({
+        message: expect.objectContaining({
+          type: WS_EVENTS.STATUS_UPDATE,
+          userId: "bot-1",
+          statusEmoji: null,
+          statusText: null,
+        }),
+      }),
+    )
+    expect(parsedCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/presence/room-change"),
+        body: { serverIds: ["srv-1"], userId: "bot-1", online: false },
+      }),
+    )
+    expect(parsedBodies).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [],
+        removedBotIds: ["bot-1"],
+      }),
+    )
+
+    // Deactivation preserving custom owner status skips STATUS_UPDATE(null, null)
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: {
+        id: "bot-1",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        isActive: false,
+      },
+    })
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([])
+    const customStatusFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ sent: 1 }),
+    )
+    const customDeactivated = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: false },
+      env: makeEnv(customStatusFetch),
+    })
+    expect(customDeactivated.status).toBe(200)
+    expect(
+      customStatusFetch.mock.calls.some(([, init]) =>
+        String(init?.body ?? "").includes(WS_EVENTS.STATUS_UPDATE)),
+    ).toBe(false)
+
+    // Transient D1 error during preset clear fails open: HTTP 200 + full teardown still runs
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: {
+        id: "bot-1",
+        ownerUserId: "owner-1",
+        machineId: "mach-1",
+        isActive: false,
+      },
+    })
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockRejectedValueOnce(
+      new Error("d1_preset_clear_transient"),
+    )
+    const errPresetFetch = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ sent: 1 }),
+    )
+    const errPresetDeactivated = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: false },
+      env: makeEnv(errPresetFetch),
+    })
+    expect(errPresetDeactivated.status).toBe(200)
+    const errPresetCalls = errPresetFetch.mock.calls.map(([input, init]) => ({
+      url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    }))
+    const errPresetBodies = errPresetCalls.map((call) => call.body).filter(Boolean)
+    expect(errPresetBodies).toContainEqual({ type: "bot:removed", botId: "bot-1" })
+    expect(errPresetBodies).not.toContainEqual(
+      expect.objectContaining({
+        message: expect.objectContaining({ type: WS_EVENTS.STATUS_UPDATE }),
+      }),
+    )
+    expect(errPresetCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/presence/room-change"),
+        body: { serverIds: ["srv-1"], userId: "bot-1", online: false },
+      }),
+    )
+    expect(errPresetBodies).toContainEqual(
       expect.objectContaining({
         type: WS_EVENTS.BOT_RUNTIME_UPDATE,
         bots: [],

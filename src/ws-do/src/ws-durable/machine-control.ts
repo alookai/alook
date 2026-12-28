@@ -231,14 +231,19 @@ export async function handleMachineControlFetch(
     const body = await request.text()
     try {
       const parsed = JSON.parse(body) as { type?: unknown; agentId?: unknown; botId?: unknown }
-      if (parsed?.type === "bot:removed" || parsed?.type === "bot:updated") {
+      if (
+        parsed?.type === "bot:added"
+        || parsed?.type === "bot:removed"
+        || parsed?.type === "bot:updated"
+      ) {
         const targetId = typeof parsed.agentId === "string" && parsed.agentId.length > 0
           ? parsed.agentId
           : typeof parsed.botId === "string" && parsed.botId.length > 0
             ? parsed.botId
             : null
         if (targetId) {
-          context.telemetryCache?.invalidateAgent(targetId)
+          const isLifecycle = parsed.type === "bot:added" || parsed.type === "bot:removed"
+          context.telemetryCache?.invalidateAgent(targetId, isLifecycle ? { lifecycle: true } : undefined)
           if (parsed.type === "bot:removed") {
             const handle = await context.ctx.storage?.get?.<CommunityMachineHandle>(HANDLE_KEY)
             if (handle?.userId) await notifyUserOwnedBotRuntime(context, handle.userId, { op: "remove_bot", botId: targetId })
@@ -498,6 +503,12 @@ async function forceCloseCommunityMachine(
   await context.ctx.storage.delete(RUNTIME_ERROR_KEY)
   markRuntimeErrorOverlayPresence(context.ctx, "absent")
   await clearAllPendingRestarts(context)
+  context.quotaPersistenceCache?.clear()
+  context.telemetryCache?.clear()
+  if (context.machineRuntimeSync) {
+    context.machineRuntimeSync.pendingOfflineLastSeenAt = null
+    context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
+  }
   if (identity && hadError) {
     await fanOutMachineUpdated(identity.userId, identity.machineId).catch(() => { })
   }

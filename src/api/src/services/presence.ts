@@ -8,6 +8,7 @@ import { z } from "zod"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const PRESENCE_FETCH_CHUNK_SIZE = 400
+const ROOM_PRESENCE_CHUNK_SIZE = 200
 const OWNED_BOT_RUNTIME_TIMEOUT_MS = 1_500
 const ServerOnlineUsersSchema = z.strictObject({
   onlineUserIds: z.array(z.string().min(1)),
@@ -191,5 +192,64 @@ export async function fetchOwnedBotRuntime(
     return null
   } finally {
     if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export async function offlineMachineOwnedBotRuntime(
+  env: ApiWsDoEnv,
+  ownerUserId: string,
+  machineId: string,
+): Promise<void> {
+  try {
+    const res = await wsDoFetch(
+      env,
+      "/presence/owned-bot-runtime",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerUserId, mutation: { op: "offline_machine", machineId } }),
+        signal: AbortSignal.timeout(OWNED_BOT_RUNTIME_TIMEOUT_MS),
+      },
+      { label: ownerUserId },
+    )
+    void res.body?.cancel?.().catch?.(() => {})
+  } catch {
+    // Best-effort runtime clear; rolling-upgrade or transient failures never block caller.
+  }
+}
+
+export async function syncServerRoomPresence(
+  env: ApiWsDoEnv,
+  serverIds: readonly string[],
+  userIds: readonly string[],
+  online: boolean,
+): Promise<void> {
+  const uniqueServerIds = [...new Set(serverIds.filter(Boolean))]
+  const uniqueUserIds = [...new Set(userIds.filter(Boolean))]
+  if (uniqueServerIds.length === 0 || uniqueUserIds.length === 0) return
+  for (let s = 0; s < uniqueServerIds.length; s += ROOM_PRESENCE_CHUNK_SIZE) {
+    const serverChunk = uniqueServerIds.slice(s, s + ROOM_PRESENCE_CHUNK_SIZE)
+    for (let u = 0; u < uniqueUserIds.length; u += ROOM_PRESENCE_CHUNK_SIZE) {
+      const userChunk = uniqueUserIds.slice(u, u + ROOM_PRESENCE_CHUNK_SIZE)
+      const body = userChunk.length === 1
+        ? { serverIds: serverChunk, userId: userChunk[0], online }
+        : { serverIds: serverChunk, userIds: userChunk, online }
+      try {
+        const res = await wsDoFetch(
+          env,
+          "/presence/room-change",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(OWNED_BOT_RUNTIME_TIMEOUT_MS),
+          },
+          { label: serverChunk[0] ?? "room-change" },
+        )
+        void res.body?.cancel?.().catch?.(() => {})
+      } catch {
+        // Best-effort room presence sync; rolling-upgrade 404/transient errors never block caller.
+      }
+    }
   }
 }

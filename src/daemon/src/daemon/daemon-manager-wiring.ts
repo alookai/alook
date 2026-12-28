@@ -426,6 +426,7 @@ export function createDaemonRouter(args: {
     runningAgents: args.telemetry.activeAgentIds,
     runningMainAgents: args.telemetry.activeMainAgentIds,
     resyncActivities: args.telemetry.resyncActivities,
+    onResyncActivitySent: args.telemetry.markActivityReported,
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),

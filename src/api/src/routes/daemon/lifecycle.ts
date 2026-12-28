@@ -1,18 +1,82 @@
 import { normalizeAnalyticsPlatform } from "@alook/shared/analytics"
-import { CommunityDaemonActivateRequestSchema, CommunityDaemonEnrollAgentRequestSchema, createLogger, WS_EVENTS, type CommunityDaemonActivateResponse, type CommunityDaemonEnrollAgentResponse, type CommunityMachineCreated } from "@alook/shared"
-import { isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
+import {
+  CommunityDaemonActivateRequestSchema,
+  CommunityDaemonEnrollAgentRequestSchema,
+  createLogger,
+  mapWithConcurrency,
+  WS_EVENTS,
+  type CommunityDaemonActivateResponse,
+  type CommunityDaemonEnrollAgentResponse,
+  type CommunityMachineCreated,
+} from "@alook/shared"
+import { isTransientD1Error, queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireDaemonAuth, requirePairingToken } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
+import { fanOutBotsPresenceUpdate } from "../../services/bot-fanout"
 import { broadcastToUser } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastDeliveriesSafe } from "../../services/fanout"
+import { broadcastDeliveriesSafe, broadcastToUserSafe, fanOutStatusUpdate } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
-import type { AppEnv } from "../../types"
+import { offlineMachineOwnedBotRuntime } from "../../services/presence"
+import type { ApiEnv, AppEnv } from "../../types"
 import { parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const activateLog = createLogger({ service: "api-community-daemon-activate" })
+const ROTATION_CLEANUP_AWAIT_MS = 2_000
+const REVOKED_FANOUT_CONCURRENCY = 4
+
+async function awaitBounded(work: Promise<unknown>, timeoutMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      work,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+async function cleanupRevokedMachineAfterRotation(
+  env: ApiEnv,
+  db: Database,
+  userId: string,
+  machineId: string,
+  revokedDoNames: readonly string[],
+): Promise<void> {
+  await forceCloseCommunityMachinesByDoNames(env, revokedDoNames)
+  const isStillRotatedOffline = async () => {
+    const current = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
+    return Boolean(current && current.status === "offline" && current.lastSeenAt === null)
+  }
+  if (!(await isStillRotatedOffline())) return
+  const [clearedBots, bots] = await Promise.all([
+    queries.communityMachine.clearBotActivityPresetsOnDisconnect(db, machineId),
+    queries.communityBot.listBotsForMachine(db, machineId),
+  ])
+  if (!(await isStillRotatedOffline())) return
+  const fanoutDeps = { env, db }
+  await Promise.all([
+    offlineMachineOwnedBotRuntime(env, userId, machineId),
+    broadcastToUserSafe({ env }, userId, {
+      type: WS_EVENTS.MACHINE_STATUS,
+      machineId,
+      status: "offline",
+      lastSeenAt: new Date().toISOString(),
+    }),
+    clearedBots.length > 0
+      ? mapWithConcurrency(clearedBots, REVOKED_FANOUT_CONCURRENCY, ({ botUserId }) =>
+          fanOutStatusUpdate(fanoutDeps, botUserId, null, null, userId))
+      : Promise.resolve(),
+    fanOutBotsPresenceUpdate(fanoutDeps, bots.map((bot) => bot.id), false, userId, {
+      shouldBroadcast: isStillRotatedOffline,
+    }),
+  ])
+}
 
 export const daemonLifecycleRoutes = new Hono<AppEnv>()
   .post("/activate", requirePairingToken(), async (c) => {
@@ -54,7 +118,17 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
       })
 
       const cleanup = Promise.resolve()
-        .then(() => forceCloseCommunityMachinesByDoNames(c.env, result.revokedDoNames))
+        .then(() =>
+          result.revokedDoNames.length > 0
+            ? cleanupRevokedMachineAfterRotation(
+                c.env,
+                db,
+                result.userId,
+                result.machineId,
+                result.revokedDoNames,
+              )
+            : undefined,
+        )
         .catch((err) => {
           activateLog.warn("post-commit machine cleanup failed", {
             err: err instanceof Error ? err.message : String(err),
@@ -88,6 +162,9 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
             err: err instanceof Error ? err.message : String(err),
           })
         }
+      }
+      if (result.revokedDoNames.length > 0) {
+        await awaitBounded(cleanup, ROTATION_CLEANUP_AWAIT_MS)
       }
 
       const body: CommunityDaemonActivateResponse = {

@@ -1193,4 +1193,36 @@ describe("WsControlChannel — logging", () => {
       vi.useRealTimers();
     }
   });
+
+  it("invokes onActivitySent only for resync activity frames where sendFrame returns true", async () => {
+    const sentCallback = vi.fn();
+    let resolveActivities!: (list: Array<{ agentId: string; state: "idle" | "running" }>) => void;
+    const { ch, sockets } = makeChannel();
+    ch.onResync(() => ({
+      ready: { runtimeReport: [], runningAgents: [] },
+      sessions: [],
+      activities: new Promise((resolve) => { resolveActivities = resolve; }),
+      onActivitySent: sentCallback,
+    }));
+
+    ch.connect();
+    const ws = sockets[0]!;
+    const origSend = ws.send.bind(ws);
+    ws.send = (data: string) => {
+      if (data.includes('"bot-fail"')) throw new Error("socket write failed");
+      origSend(data);
+    };
+    ws.emit("open");
+
+    resolveActivities([
+      { agentId: "bot-ok", state: "running" },
+      { agentId: "bot-fail", state: "idle" },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sentCallback).toHaveBeenCalledTimes(1);
+    expect(sentCallback).toHaveBeenCalledWith({ agentId: "bot-ok", state: "running" });
+    ch.close();
+  });
 });

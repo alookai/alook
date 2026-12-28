@@ -142,4 +142,64 @@ describe("bot typing & running SSOT SQLite queries (real migrations)", () => {
       sqlite.close();
     }
   });
+
+  it("setBotActive(false) clears bot activity presets while preserving custom statuses", async () => {
+    const { sqlite, db } = openMigratedSqlite();
+    try {
+      const ts = "2026-12-28T00:00:00Z";
+      sqlite.exec(`
+        INSERT INTO user (
+          id, name, discriminator, email, emailVerified, isBot, ownerUserId, createdAt, updatedAt
+        ) VALUES
+          ('owner_1', 'Owner', '0001', 'owner@test.local', 1, 0, NULL, '${ts}', '${ts}'),
+          ('bot_preset', 'Preset', '3001', 'preset@test.local', 1, 1, 'owner_1', '${ts}', '${ts}'),
+          ('bot_custom', 'Custom', '3002', 'custom@test.local', 1, 1, 'owner_1', '${ts}', '${ts}'),
+          ('bot_still_on', 'StillOn', '3003', 'stillon@test.local', 1, 1, 'owner_1', '${ts}', '${ts}');
+        INSERT INTO community_machine (id, user_id, hostname, display_name, status, created_at, updated_at) VALUES
+          ('mach_1', 'owner_1', 'host', 'host', 'online', '2026-12-28T00:00:00Z', '2026-12-28T00:00:00Z');
+        INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at) VALUES
+          ('bot_preset', 'mach_1', 'codex', 1, '2026-12-28T00:00:00Z'),
+          ('bot_custom', 'mach_1', 'codex', 1, '2026-12-28T00:00:00Z'),
+          ('bot_still_on', 'mach_1', 'codex', 1, '2026-12-28T00:00:00Z');
+        INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text) VALUES
+          ('bot_preset', '', '${RUNNING_PRESETS[0]!.emoji}', '${RUNNING_PRESETS[0]!.text}'),
+          ('bot_custom', '', '🎧', 'Vibing'),
+          ('bot_still_on', '', '${RUNNING_PRESETS[0]!.emoji}', '${RUNNING_PRESETS[0]!.text}');
+      `);
+
+      const presetRes = await botQueries.setBotActive(db, "bot_preset", "owner_1", false);
+      expect(presetRes).toMatchObject({
+        state: "updated",
+        bot: { id: "bot_preset", isActive: false },
+      });
+      const clearedPreset = await machineQueries.clearBotActivityPresetOnDeactivate(db, "bot_preset");
+      expect(clearedPreset).toEqual([{ botUserId: "bot_preset", statusEmoji: null, statusText: null }]);
+
+      const customRes = await botQueries.setBotActive(db, "bot_custom", "owner_1", false);
+      expect(customRes).toMatchObject({
+        state: "updated",
+        bot: { id: "bot_custom", isActive: false },
+      });
+      const clearedCustom = await machineQueries.clearBotActivityPresetOnDeactivate(db, "bot_custom");
+      expect(clearedCustom).toEqual([]);
+
+      // Active bot cannot be cleared by clearBotActivityPresetOnDeactivate (is_active = 0 guard).
+      expect(await machineQueries.clearBotActivityPresetOnDeactivate(db, "bot_still_on")).toEqual([]);
+
+      const rows = sqlite
+        .prepare("SELECT user_id, status_emoji, status_text FROM community_user_profile ORDER BY user_id")
+        .all() as Array<{ user_id: string; status_emoji: string | null; status_text: string | null }>;
+      expect(rows).toEqual([
+        { user_id: "bot_custom", status_emoji: "🎧", status_text: "Vibing" },
+        { user_id: "bot_preset", status_emoji: null, status_text: null },
+        {
+          user_id: "bot_still_on",
+          status_emoji: RUNNING_PRESETS[0]!.emoji,
+          status_text: RUNNING_PRESETS[0]!.text,
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

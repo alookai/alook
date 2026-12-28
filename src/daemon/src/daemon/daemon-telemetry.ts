@@ -107,6 +107,7 @@ export interface DaemonTelemetryController {
   stopAllActivityReasserts: () => void;
   activeAgentIds: () => string[];
   activeMainAgentIds: () => string[];
+  markActivityReported: (activity: HostAgentActivity) => void;
   resyncActivities: () => Promise<HostAgentActivity[]>;
   sealAndDrain: () => Promise<void>;
 }
@@ -347,15 +348,18 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       entry.timer = null;
     }
   };
+  const recordReportedActivity = (payload: HostAgentActivity): void => {
+    if (payload.clones !== undefined) {
+      if (payload.clones.length > 0) reportedClonesAgents.add(payload.agentId);
+      else reportedClonesAgents.delete(payload.agentId);
+    }
+    if (payload.contextUsage === null) reportedContextUsageAgents.delete(payload.agentId);
+    else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
+  };
   const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> =>
     Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then((sent) => {
       if (sent === false) return;
-      if (payload.clones !== undefined) {
-        if (payload.clones.length > 0) reportedClonesAgents.add(payload.agentId);
-        else reportedClonesAgents.delete(payload.agentId);
-      }
-      if (payload.contextUsage === null) reportedContextUsageAgents.delete(payload.agentId);
-      else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
+      recordReportedActivity(payload);
     });
   const resolveClonesField = (
     agentId: string,
@@ -388,23 +392,23 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       ...(contextUsage !== undefined ? { contextUsage } : {}),
     };
   };
-  const activityPayload = async (
-    info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
-    options?: { includeUsage?: boolean; forceClones?: boolean; forceContextUsage?: boolean },
-  ): Promise<HostAgentActivity> => {
-    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, options);
-    const mainBackendId = deps.getManager()?.agentBackendId(info.agentId) ?? null;
-    const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(info.agentId) ?? undefined;
+  type UsageAndQuotaFields = Pick<
+    HostAgentActivity,
+    "usageTimeZone" | "usageDay" | "dailyUsage" | "quota"
+  >;
+  const resolveUsageAndQuota = async (agentId: string): Promise<UsageAndQuotaFields> => {
+    const mainBackendId = deps.getManager()?.agentBackendId(agentId) ?? null;
+    const backendId = mainBackendId ?? deps.getLocalClones?.()?.activeBackendId(agentId) ?? undefined;
     const quota = isProviderQuotaBackend(backendId)
       ? providerQuotaSnapshot(backendId)
       : undefined;
     const supportsTokenUsage = backendId !== undefined && tokenUsageCapability(backendId) === "supported";
-    const unavailable = tokenUsageAvailability.get(info.agentId);
+    const unavailable = tokenUsageAvailability.get(agentId);
     const unavailableApplies =
       unavailable?.status === "unavailable"
       && tokenUsageCapability(unavailable.backendId) === "supported"
       && (!mainBackendId || unavailable.backendId === mainBackendId);
-    const rawUsageWindow = await dailyTokenUsage.usageWindow(info.agentId);
+    const rawUsageWindow = await dailyTokenUsage.usageWindow(agentId);
     const usageWindow = rawUsageWindow && (supportsTokenUsage || unavailableApplies || rawUsageWindow.snapshots.length > 0)
       ? rawUsageWindow
       : null;
@@ -437,7 +441,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       }
       usageWindow.snapshots = usageWindow.snapshots.filter((snapshot) => snapshot.day !== usageWindow.usageDay);
       usageWindow.snapshots.push({
-        botId: info.agentId,
+        botId: agentId,
         day: usageWindow.usageDay,
         metrics: {
           input: hasTokens ? input : null,
@@ -449,13 +453,23 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       });
     }
     return {
-      ...syncActivityPayload(info, options),
       ...(usageWindow?.usageTimeZone && usageWindow?.usageDay ? {
         usageTimeZone: usageWindow.usageTimeZone,
         usageDay: usageWindow.usageDay,
       } : {}),
       ...(usageWindow && usageWindow.snapshots.length > 0 ? { dailyUsage: usageWindow.snapshots } : {}),
       ...(quota ? { quota: structuredClone(quota) } : {}),
+    };
+  };
+  const activityPayload = async (
+    info: { agentId: string; state: HostAgentActivity["state"]; mainState?: HostAgentActivity["state"] },
+    options?: { includeUsage?: boolean; forceClones?: boolean; forceContextUsage?: boolean },
+  ): Promise<HostAgentActivity> => {
+    if (info.state !== "idle" && !options?.includeUsage) return syncActivityPayload(info, options);
+    const telemetry = await resolveUsageAndQuota(info.agentId);
+    return {
+      ...syncActivityPayload(info, options),
+      ...telemetry,
     };
   };
 
@@ -802,55 +816,65 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       }
       return [...active];
     },
+    markActivityReported: recordReportedActivity,
     resyncActivities: () => {
       const manager = deps.getManager();
       if (deps.isStopping() || !manager) return Promise.resolve([]);
       return trackTelemetry((async () => {
-        const byAgent = new Map<string, HostAgentActivity["state"]>();
-        for (const info of manager.liveAgentActivities()) {
-          byAgent.set(info.agentId, info.state);
-        }
+        const byAgent = new Map<string, { state: HostAgentActivity["state"]; mainState: HostAgentActivity["state"] }>();
+        const addAgent = (agentId: string, state: HostAgentActivity["state"]) => {
+          byAgent.set(agentId, { state, mainState: mainActivity(agentId) });
+        };
+        for (const info of manager.liveAgentActivities()) addAgent(info.agentId, info.state);
         for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
-          byAgent.set(agentId, "running");
+          addAgent(agentId, "running");
         }
         for (const agentId of deps.getLocalClones?.()?.loadedCloneAgentIds?.() ?? []) {
-          if (!byAgent.has(agentId)) {
-            byAgent.set(agentId, "idle");
-          }
+          if (!byAgent.has(agentId)) addAgent(agentId, "idle");
         }
         for (const agentId of contextUsageByAgent.keys()) {
-          if (!byAgent.has(agentId)) {
-            byAgent.set(agentId, "idle");
-          }
+          if (!byAgent.has(agentId)) addAgent(agentId, "idle");
         }
         for (const botId of await dailyTokenUsage.trackedBotIds()) {
-          if (!byAgent.has(botId)) {
-            byAgent.set(botId, "idle");
-          }
+          if (!byAgent.has(botId)) addAgent(botId, "idle");
         }
-        const entries = [...byAgent.entries()].map(([agentId, state]) => ({ agentId, state }));
+        const entries = [...byAgent.entries()];
         const results = await Promise.allSettled(
-          entries.map((info) =>
-            activityPayload(info, { includeUsage: true, forceClones: true, forceContextUsage: true }),
-          ),
+          entries.map(async ([agentId, initial]) => ({
+            agentId,
+            initial,
+            telemetry: await resolveUsageAndQuota(agentId),
+          })),
         );
-        const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+        const failed = results.find(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
         if (failed) throw failed.reason;
-        const activities = results.map((result) => (result as PromiseFulfilledResult<HostAgentActivity>).value);
-        // Telemetry enrichment can await local I/O.
-        // Do not let an activity snapshot captured at connect overwrite a newer
-        // live state transition that was sent while that work was in flight.
         if (deps.isStopping()) return [];
-        const filtered = activities.filter(
-          (activity) =>
-            (effectiveActivity(activity.agentId) ?? "idle") === activity.state
-            && (activity.mainState === undefined || mainActivity(activity.agentId) === activity.mainState),
-        );
-        for (const activity of filtered) {
-          if (activity.clones && activity.clones.length > 0) reportedClonesAgents.add(activity.agentId);
-          if (activity.contextUsage != null) reportedContextUsageAgents.add(activity.agentId);
+        // Drop snapshots whose live state/mainState moved while awaiting I/O,
+        // and sample clones/contextUsage synchronously AFTER all awaits settle
+        // so concurrent clone deletes or context clears are never resurrected.
+        const activities: HostAgentActivity[] = [];
+        for (const result of results) {
+          const { agentId, initial, telemetry } = (
+            result as PromiseFulfilledResult<{
+              agentId: string;
+              initial: { state: HostAgentActivity["state"]; mainState: HostAgentActivity["state"] };
+              telemetry: UsageAndQuotaFields;
+            }>
+          ).value;
+          const liveState = effectiveActivity(agentId) ?? "idle";
+          const liveMainState = mainActivity(agentId);
+          if (liveState !== initial.state || liveMainState !== initial.mainState) continue;
+          activities.push({
+            ...syncActivityPayload(
+              { agentId, state: liveState, mainState: liveMainState },
+              { forceClones: true, forceContextUsage: true },
+            ),
+            ...telemetry,
+          });
         }
-        return filtered;
+        return activities;
       })());
     },
     sealAndDrain: async () => {

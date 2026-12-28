@@ -582,22 +582,29 @@ describe("WebSocketDurableObject", () => {
       mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition())
 
       // 1. Prime telemetryCache with running status via agent_activity(running).
+      mockD1Batch.mockClear()
       await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot_1", state: "running" })
-      expect(mockUpdateProfile).toHaveBeenCalledTimes(1)
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
 
       // 2. Ready frame reconciles bot_1 back to Idle in D1 (must also update telemetryCache).
       mockReconcileBotActivityFromRunningAgents.mockResolvedValue([{ botUserId: "bot_1", statusEmoji: "💤", statusText: "Idle" }])
-      mockUpdateProfile.mockClear()
+      mockD1Batch.mockClear()
       mockStubFetch.mockClear()
       await sendWsJson(durable, ws, makeReadyFrame())
 
       // 3. Immediate agent_activity(running) within the 30s cache TTL must see Idle (not stale running),
       //    update D1 back to running, and broadcast STATUS_UPDATE(running).
-      mockUpdateProfile.mockClear()
+      mockD1Batch.mockClear()
       mockStubFetch.mockClear()
       await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot_1", state: "running" })
 
-      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", { statusEmoji: "⚡", statusText: "Working on it" })
+      const stmts = mockD1Batch.mock.calls[0]?.[0] as Array<{ sql: string; values: unknown[] }>
+      expect(stmts).toEqual([
+        expect.objectContaining({
+          sql: expect.stringContaining("community_user_profile"),
+          values: ["bot_1", "⚡", "Working on it", "bot_1", "cm_1", "cm_1"],
+        }),
+      ])
       expect(await readStatusUpdates()).toContainEqual({
         schemaVersion: BUSINESS_SCHEMA_VERSION,
         type: "community:status.update",
@@ -886,7 +893,9 @@ describe("WebSocketDurableObject", () => {
       await enteredInFlightSql
 
       getWebSockets.mockReturnValue([])
-      await durable.webSocketClose(ws3 as unknown as WebSocket, 1006, "drop", false)
+      const ws3Close = durable.webSocketClose(ws3 as unknown as WebSocket, 1006, "drop", false)
+      await Promise.resolve()
+      await Promise.resolve()
       ws3.close.mockClear()
 
       const ws4 = createMachineSocket({ userId: "u_1", machineId: "cm_1" })
@@ -906,7 +915,7 @@ describe("WebSocketDurableObject", () => {
         priorDaemonVersion: "0.1.90",
         priorStatus: "offline",
       }))
-      await Promise.all([ws3Ready, ws4Ready])
+      await Promise.all([ws3Ready, ws3Close, ws4Ready])
 
       expect((ws3._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).not.toBe(true)
       expect(ws3.close).not.toHaveBeenCalled()
@@ -968,10 +977,12 @@ describe("WebSocketDurableObject", () => {
       await enteredOfflineBackoff
 
       getWebSockets.mockReturnValue([])
-      await durable.webSocketClose(wsOffline as unknown as WebSocket, 1006, "drop", false)
+      const wsOfflineClose = durable.webSocketClose(wsOffline as unknown as WebSocket, 1006, "drop", false)
+      await Promise.resolve()
+      await Promise.resolve()
       wsOffline.close.mockClear()
       releaseOfflineBackoff()
-      await wsOfflineReady
+      await Promise.all([wsOfflineReady, wsOfflineClose])
 
       expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1)
       expect((wsOffline._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).not.toBe(true)
@@ -1149,9 +1160,11 @@ describe("WebSocketDurableObject", () => {
 
       // Machine disconnects mid-ready before listBotsForMachine resolves
       getWebSockets.mockReturnValue([])
-      await durable.webSocketClose(ws as unknown as WebSocket, 1006, "disconnect", false)
+      const closePromise = durable.webSocketClose(ws as unknown as WebSocket, 1006, "disconnect", false)
+      await Promise.resolve()
+      await Promise.resolve()
       resolveBots([{ id: "bot-1", name: "Bot", discriminator: "0001", description: "" }])
-      await readyPromise
+      await Promise.all([readyPromise, closePromise])
 
       const runtimeOps = (await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")).map((b) => b.op)
       expect(runtimeOps).not.toContain("replace_machine")
@@ -1643,7 +1656,9 @@ describe("WebSocketDurableObject", () => {
 
       // Machine disconnects while agent_activity is suspended in D1 binding lookup
       getWebSockets.mockReturnValue([])
-      await durable.webSocketClose(ws as unknown as WebSocket, 1006, "dropped", false)
+      const closePromise = durable.webSocketClose(ws as unknown as WebSocket, 1006, "dropped", false)
+      await Promise.resolve()
+      await Promise.resolve()
       mockStubFetch.mockClear()
       mockUpdateProfile.mockClear()
 
@@ -1651,7 +1666,7 @@ describe("WebSocketDurableObject", () => {
       const ws2 = createMachineSocket()
       getWebSockets.mockReturnValue([ws2])
       resolveBinding({ machineId: "cm_1", runtime: "claude", isActive: true })
-      await activityP
+      await Promise.all([activityP, closePromise])
 
       expect(mockUpdateProfile).not.toHaveBeenCalled()
       expect(await readStubFetchBodies("/owned-bot-runtime")).toEqual([])
@@ -1688,14 +1703,20 @@ describe("WebSocketDurableObject", () => {
         await vi.waitFor(() => expect(resolveHandlePut).toBeTypeOf("function"))
 
         getWebSockets.mockReturnValue([])
-        await durable.webSocketClose(ws as unknown as WebSocket, 1006, "dropped", false)
+        const closeP = durable.webSocketClose(ws as unknown as WebSocket, 1006, "dropped", false)
+        await Promise.resolve()
+        await Promise.resolve()
         mockStubFetch.mockClear()
         resolveHandlePut()
-        await readyP
+        await Promise.all([readyP, closeP])
 
         expect(store.has("community-machine-handle")).toBe(false)
-        expect(await readStubFetchBodies("/owned-bot-runtime")).toEqual([])
-        expect((await readStubFetchBodies<{ type?: string }>()).some((b) => b.type === "community:machine.updated")).toBe(false)
+        const runtimeOps = (await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")).map((b) => b.op)
+        expect(runtimeOps).not.toContain("replace_machine")
+        expect(runtimeOps).toContain("offline_machine")
+        expect((await readStubFetchBodies<{ type?: string }>()).some(
+          (b) => b.type === "community:machine.updated",
+        )).toBe(false)
       }
 
       // 2. Expired ws1 alarm when ws2 is ALREADY live does NOT advance latestOfflineSeq past live ws2's activity
