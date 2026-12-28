@@ -1,4 +1,7 @@
 import React from "react"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotCloneSummary } from "@alook/shared"
 import { fireEvent } from "@/test/react-dom-harness"
@@ -309,5 +312,46 @@ describe("BotMarkSticker", () => {
     expect(renderer.container).toHaveTextContent(empty ? "No marked messages" : "Task saved")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it("allows .sourceMeta to shrink beside .sourceLocation so long authors never overflow .sourceHead", () => {
+    const longAuthor = "VeryLongCommunityDisplayNameThatMustTruncateCleanly"
+    mocks.result.marks = [
+      mark("long-author", "Check truncation", {
+        server: "EngineeringWorkspace",
+        channel: "design-systems-review",
+        m: {
+          id: "message_long_author",
+          authorId: "author_long",
+          authorName: longAuthor,
+          authorAvatar: "V",
+          content: "Check truncation",
+          createdAt: "2026-09-04T00:00:00.000Z",
+        },
+      }),
+    ]
+    const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+
+    const sourceBox = renderer.container.querySelector('[data-slot="bot-mark-source"]')!
+    const authorLine = sourceBox.querySelector("[data-message-author-line]")!
+    const sourceMeta = authorLine.parentElement!
+    const sourceHead = sourceMeta.parentElement!
+    const location = sourceBox.querySelector('[title="EngineeringWorkspace · #design-systems-review"]')!
+    expect(location.parentElement).toBe(sourceHead)
+    expect(authorLine.querySelector(`[title="${longAuthor}"]`)).toHaveTextContent(longAuthor)
+
+    const dir = path.dirname(fileURLToPath(import.meta.url))
+    const css = fs.readFileSync(path.resolve(dir, "./bot-mark-sticker.module.css"), "utf8")
+    const sourceHeadRule = css.match(/\.sourceHead\s*\{[^}]*\}/)?.[0] ?? ""
+    const sourceMetaRule = css.match(/\.sourceMeta\s*\{[^}]*\}/)?.[0] ?? ""
+    const sourceLocRule = css.match(/\.sourceLocation\s*\{[^}]*\}/)?.[0] ?? ""
+    expect(sourceHeadRule).toContain("display: flex;")
+    expect(sourceHeadRule).toContain("min-width: 0;")
+    expect(sourceMetaRule).toContain("min-width: 0;")
+    expect(sourceMetaRule).toContain("flex-shrink: 1;")
+    expect(sourceMetaRule).not.toContain("flex-shrink: 0;")
+    expect(sourceLocRule).toContain("min-width: 0;")
+    expect(sourceLocRule).toContain("flex-shrink: 1;")
   })
 })

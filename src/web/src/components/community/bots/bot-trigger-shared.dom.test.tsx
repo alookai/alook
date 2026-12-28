@@ -119,6 +119,21 @@ describe("BotTriggersListPanel mobile readability", () => {
         createdAt: "2026-12-28T01:00:00.000Z",
       },
       {
+        id: "del-ok-warn",
+        webhookId: "im-1",
+        externalDeliveryId: null,
+        direction: "inbound",
+        senderId: "u2",
+        senderLabel: "Casey",
+        chatLabel: "Ops",
+        status: "dispatched",
+        eventType: "message",
+        summary: "Delivered after retry",
+        lastError: "Retry succeeded after transient 502",
+        dispatchedAt: "2026-12-28T01:02:02.000Z",
+        createdAt: "2026-12-28T01:02:00.000Z",
+      },
+      {
         id: "del-err",
         webhookId: "im-1",
         externalDeliveryId: null,
@@ -183,19 +198,29 @@ describe("BotTriggersListPanel mobile readability", () => {
 
     const okRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-ok"))
     expect(okRow.children).toHaveLength(1)
+    expect(okRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(okRow).toHaveTextContent("Ops · Alex")
     expect(okRow).toHaveTextContent("Deployment green")
 
+    const okWarnRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-ok-warn"))
+    expect(okWarnRow.children).toHaveLength(2)
+    expect(okWarnRow.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(okWarnRow.children[0]!.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(okWarnRow).toHaveTextContent("Retry succeeded after transient 502")
+
     const errRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-err"))
     expect(errRow.children).toHaveLength(2)
+    expect(errRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(errRow).toHaveTextContent("Upstream 504 gateway timeout")
 
     const blockedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-blocked"))
     expect(blockedRow.children).toHaveLength(2)
+    expect(blockedRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     fireEvent.click(ui.getByTestId(tid.botImAllowSender("del-blocked")))
     expect(onAllowSender).toHaveBeenCalledWith(webhook, "sender_new")
 
     const allowedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-allowed"))
+    expect(allowedRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(allowedRow).toHaveTextContent("Allowed")
 
     ui.rerender(

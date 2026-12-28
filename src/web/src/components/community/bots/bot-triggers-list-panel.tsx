@@ -272,7 +272,7 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
                 <div className="flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex min-w-0 items-center gap-1.5">
-                      {!showStatusRow ? (
+                      {!stateNote ? (
                         <span
                           aria-hidden="true"
                           className={cn("inline-block size-1.5 shrink-0 rounded-full", triggerDotClass(delivery))}

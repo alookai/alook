@@ -250,5 +250,6 @@ describe("MemberList mount-time forced-reflow avoidance", () => {
     )
     const matches = css.match(/\[data-slot="member-list-group-header"\]/g) ?? []
     expect(matches.length).toBeGreaterThanOrEqual(2)
+    expect(css).not.toContain('h3[class~="mb-2"][class~="px-1"][class~="text-xs"]')
   })
 })
