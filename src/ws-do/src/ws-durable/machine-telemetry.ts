@@ -428,7 +428,7 @@ export async function handleActivityFrame(
   if (boundActivityBinding && !isAborted()) {
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const online = activeBinding.isActive
-    if (profileWriteCompleted && online && (state === "starting" || state === "running")) {
+    if (profileWriteCompleted && online) {
       try {
         await hydrateMachinePendingSync(context)
         if (!isAborted() && context.machineRuntimeSync?.pendingClearedStatusBotIds.delete(agentId)) {

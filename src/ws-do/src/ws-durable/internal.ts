@@ -77,6 +77,7 @@ interface PersistedMachinePendingSync {
 
 const PENDING_SYNC_KEY = "machine_pending_sync"
 export const MAX_OFFLINE_SYNC_RETRIES = 5
+export const MAX_PENDING_CLEARED_STATUS_BOT_IDS = 64
 
 export interface MachineRuntimeSyncState {
   ingressSeq: number
@@ -95,7 +96,6 @@ export interface MachineRuntimeSyncState {
   offlineRetryCount: number
   firstReadySeqBySocket: WeakMap<WebSocket, number>
   latestActivitySeqByBotId: Map<string, number>
-  latestActiveActivitySeqByBotId: Map<string, number>
   frameQueue: Promise<void>
   rpcQueue: Promise<void>
   pendingSyncQueue: Promise<void>
@@ -119,10 +119,41 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     offlineRetryCount: 0,
     firstReadySeqBySocket: new WeakMap(),
     latestActivitySeqByBotId: new Map(),
-    latestActiveActivitySeqByBotId: new Map(),
     frameQueue: Promise.resolve(),
     rpcQueue: Promise.resolve(),
     pendingSyncQueue: Promise.resolve(),
+  }
+}
+
+export function addPendingClearedStatusBotId(sync: MachineRuntimeSyncState, botId: string): void {
+  if (botId.length === 0 || sync.pendingClearedStatusBotIds.has(botId)) return
+  if (sync.pendingClearedStatusBotIds.size >= MAX_PENDING_CLEARED_STATUS_BOT_IDS) {
+    const oldest = sync.pendingClearedStatusBotIds.values().next().value
+    if (oldest !== undefined) sync.pendingClearedStatusBotIds.delete(oldest)
+  }
+  sync.pendingClearedStatusBotIds.add(botId)
+}
+
+function mergeStoredPendingSync(
+  sync: MachineRuntimeSyncState,
+  stored: PersistedMachinePendingSync,
+): void {
+  if (stored.onlinePresence) sync.pendingOnlinePresenceBroadcast = true
+  if (stored.ownedBotRuntime) sync.pendingOwnedBotRuntimeSync = true
+  if (
+    typeof stored.offlineLastSeenAt === "string"
+    && stored.offlineLastSeenAt.length > 0
+    && !sync.pendingOfflineLastSeenAt
+  ) {
+    sync.pendingOfflineLastSeenAt = stored.offlineLastSeenAt
+  }
+  if (Array.isArray(stored.clearedStatusBotIds)) {
+    for (const id of stored.clearedStatusBotIds) {
+      if (typeof id === "string") addPendingClearedStatusBotId(sync, id)
+    }
+  }
+  if (typeof stored.offlineRetryCount === "number" && stored.offlineRetryCount > 0) {
+    sync.offlineRetryCount = Math.max(sync.offlineRetryCount, stored.offlineRetryCount)
   }
 }
 
@@ -139,23 +170,7 @@ export async function hydrateMachinePendingSync(context: WsDurableContext): Prom
     sync.pendingSyncHydrated = true
     if (!stored) return
     sync.pendingSyncPersisted = true
-    if (stored.onlinePresence) sync.pendingOnlinePresenceBroadcast = true
-    if (stored.ownedBotRuntime) sync.pendingOwnedBotRuntimeSync = true
-    if (
-      typeof stored.offlineLastSeenAt === "string"
-      && stored.offlineLastSeenAt.length > 0
-      && !sync.pendingOfflineLastSeenAt
-    ) {
-      sync.pendingOfflineLastSeenAt = stored.offlineLastSeenAt
-    }
-    if (Array.isArray(stored.clearedStatusBotIds)) {
-      for (const id of stored.clearedStatusBotIds) {
-        if (typeof id === "string" && id.length > 0) sync.pendingClearedStatusBotIds.add(id)
-      }
-    }
-    if (typeof stored.offlineRetryCount === "number" && stored.offlineRetryCount > 0) {
-      sync.offlineRetryCount = Math.max(sync.offlineRetryCount, stored.offlineRetryCount)
-    }
+    mergeStoredPendingSync(sync, stored)
   })()
   sync.pendingSyncHydration = hydration
   try {
@@ -169,6 +184,16 @@ export function persistMachinePendingSync(context: WsDurableContext): Promise<vo
   const sync = context.machineRuntimeSync
   if (!sync) return Promise.resolve()
   return enqueueMachineRuntimeTask(sync, "pendingSyncQueue", async () => {
+    if (!sync.pendingSyncHydrated) {
+      const stored = await context.ctx.storage?.get?.<PersistedMachinePendingSync>(PENDING_SYNC_KEY)
+      if (!sync.pendingSyncHydrated) {
+        sync.pendingSyncHydrated = true
+        if (stored) {
+          sync.pendingSyncPersisted = true
+          mergeStoredPendingSync(sync, stored)
+        }
+      }
+    }
     const record: PersistedMachinePendingSync = {}
     if (sync.pendingOnlinePresenceBroadcast) record.onlinePresence = true
     if (sync.pendingOwnedBotRuntimeSync) record.ownedBotRuntime = true

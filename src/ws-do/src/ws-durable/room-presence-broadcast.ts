@@ -109,11 +109,11 @@ export async function postDirectUserBroadcast(
   return 1
 }
 
-async function sendRelayBroadcastRequest(
+async function sendRelayBroadcastDetailed(
   context: WsDurableContext,
   shardHop: number,
   body: string,
-): Promise<number> {
+): Promise<{ delivered: number; ok: boolean }> {
   try {
     const relayStub = context.env.WS_DO.get(context.env.WS_DO.idFromName(relayBroadcastRoomDoName(shardHop)))
     const resp = await relayStub.fetch(new Request("http://internal/room/relay-broadcast", {
@@ -123,12 +123,22 @@ async function sendRelayBroadcastRequest(
     }))
     if (resp.ok) {
       const data = await resp.json() as { notified?: unknown }
-      if (typeof data.notified === "number" && Number.isFinite(data.notified)) return data.notified
-    } else {
-      void resp.body?.cancel?.().catch?.(() => {})
+      if (typeof data.notified === "number" && Number.isFinite(data.notified)) {
+        return { delivered: data.notified, ok: true }
+      }
+      return { delivered: 0, ok: true }
     }
+    void resp.body?.cancel?.().catch?.(() => {})
   } catch {}
-  return 0
+  return { delivered: 0, ok: false }
+}
+
+async function sendRelayBroadcastRequest(
+  context: WsDurableContext,
+  shardHop: number,
+  body: string,
+): Promise<number> {
+  return (await sendRelayBroadcastDetailed(context, shardHop, body)).delivered
 }
 
 export function postRelayBroadcast(
@@ -148,27 +158,27 @@ function toSerializedChunks(bodies: readonly string[]): SerializedBatchChunk[] {
   }))
 }
 
-async function postDirectUserBatchBroadcast(
+async function postDirectUserBatchBroadcastDetailed(
   context: WsDurableContext,
   viewerId: string,
   chunk: SerializedBatchChunk,
-): Promise<number> {
+): Promise<{ delivered: number; ok: boolean }> {
   const stub = context.env.WS_DO.get(context.env.WS_DO.idFromName("user:" + viewerId))
   const req = chunk.count === 1
     ? createInternalCommunityUserBroadcastRequest(viewerId, chunk.serialized, BUSINESS_SCHEMA_VERSION)
     : createPreparedInternalCommunityUserBatchRequest(viewerId, chunk.serialized, BUSINESS_SCHEMA_VERSION)
   const resp = await stub.fetch(req)
   void resp.body?.cancel?.().catch?.(() => {})
-  return resp.ok ? chunk.count : 0
+  return { delivered: resp.ok ? chunk.count : 0, ok: resp.ok }
 }
 
-export async function dispatchEncodedEventBatch(
+async function dispatchEncodedEventBatchDetailed(
   context: WsDurableContext,
   viewers: readonly string[],
   entries: readonly EncodedBatchEntry[],
   hop: number,
-): Promise<number> {
-  if (viewers.length === 0 || entries.length === 0) return 0
+): Promise<{ delivered: number; allOk: boolean }> {
+  if (viewers.length === 0 || entries.length === 0) return { delivered: 0, allOk: true }
 
   const sharedChunks = toSerializedChunks(entries.map((entry) => entry.body))
   const selfExcludeIds = new Set<string>()
@@ -205,7 +215,7 @@ export async function dispatchEncodedEventBatch(
       tasks.push({ kind: "direct", viewerId, chunk })
     }
   }
-  if (tasks.length === 0) return 0
+  if (tasks.length === 0) return { delivered: 0, allOk: true }
 
   const relayPayloads = relayChunks.length > 0 ? entries.map((entry) => entry.event) : null
   const results = await settleWithConcurrency(
@@ -213,9 +223,9 @@ export async function dispatchEncodedEventBatch(
     (task) => {
       switch (task.kind) {
         case "direct":
-          return postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
+          return postDirectUserBatchBroadcastDetailed(context, task.viewerId, task.chunk)
         case "relay":
-          return sendRelayBroadcastRequest(
+          return sendRelayBroadcastDetailed(
             context,
             task.shardHop,
             JSON.stringify({ recipients: task.recipients, payloads: relayPayloads, hop: task.shardHop }),
@@ -227,9 +237,22 @@ export async function dispatchEncodedEventBatch(
     context.subrequestBatchSize,
   )
 
-  let notified = 0
-  for (const result of results) if (result.status === "fulfilled") notified += result.value
-  return notified
+  let delivered = 0
+  let allOk = true
+  for (const result of results) {
+    if (result.status === "fulfilled") delivered += result.value.delivered
+    if (result.status !== "fulfilled" || !result.value.ok) allOk = false
+  }
+  return { delivered, allOk }
+}
+
+export async function dispatchEncodedEventBatch(
+  context: WsDurableContext,
+  viewers: readonly string[],
+  entries: readonly EncodedBatchEntry[],
+  hop: number,
+): Promise<number> {
+  return (await dispatchEncodedEventBatchDetailed(context, viewers, entries, hop)).delivered
 }
 
 export async function broadcastRoomPresenceUpdates(
@@ -353,11 +376,11 @@ function totalMinSliceCost(slices: readonly PreparedFanoutSlice[]): number {
   return total
 }
 
-export async function fanOutEventsByRecipient(
+export async function fanOutEventsByRecipientDetailed(
   context: WsDurableContext,
   deliveries: ReadonlyArray<{ recipients: readonly string[]; event: CommunityWsEvent }>,
-): Promise<number> {
-  if (deliveries.length === 0) return 0
+): Promise<{ delivered: number; allOk: boolean }> {
+  if (deliveries.length === 0) return { delivered: 0, allOk: true }
   const normalizedDeliveries: Array<{ entry: EncodedBatchEntry; recipients: string[] }> = []
   const indicesByRecipient = new Map<string, number[]>()
 
@@ -383,7 +406,7 @@ export async function fanOutEventsByRecipient(
       else indicesByRecipient.set(recipientId, [entryIndex])
     }
   }
-  if (indicesByRecipient.size === 0) return 0
+  if (indicesByRecipient.size === 0) return { delivered: 0, allOk: true }
 
   const groups = new Map<string, { recipients: string[]; entryIndices: number[] }>()
   for (const [recipientId, entryIndices] of indicesByRecipient) {
@@ -396,7 +419,7 @@ export async function fanOutEventsByRecipient(
   if (groups.size === 1) {
     const only = groups.values().next().value!
     if (only.entryIndices.length <= MAX_PRESENCE_BATCH_USER_IDS) {
-      return dispatchEncodedEventBatch(
+      return dispatchEncodedEventBatchDetailed(
         context,
         only.recipients,
         only.entryIndices.map((idx) => normalizedDeliveries[idx]!.entry),
@@ -491,9 +514,9 @@ export async function fanOutEventsByRecipient(
     (task) => {
       switch (task.kind) {
         case "direct":
-          return postDirectUserBatchBroadcast(context, task.viewerId, task.chunk)
+          return postDirectUserBatchBroadcastDetailed(context, task.viewerId, task.chunk)
         case "relay":
-          return sendRelayBroadcastRequest(
+          return sendRelayBroadcastDetailed(
             context,
             task.shardHop,
             JSON.stringify({ recipients: task.recipients, payloads: task.payloads, hop: task.shardHop }),
@@ -504,9 +527,20 @@ export async function fanOutEventsByRecipient(
     },
     context.subrequestBatchSize,
   )
-  let notified = 0
-  for (const result of results) if (result.status === "fulfilled") notified += result.value
-  return notified
+  let delivered = 0
+  let allOk = droppedRecipients === 0
+  for (const result of results) {
+    if (result.status === "fulfilled") delivered += result.value.delivered
+    if (result.status !== "fulfilled" || !result.value.ok) allOk = false
+  }
+  return { delivered, allOk }
+}
+
+export async function fanOutEventsByRecipient(
+  context: WsDurableContext,
+  deliveries: ReadonlyArray<{ recipients: readonly string[]; event: CommunityWsEvent }>,
+): Promise<number> {
+  return (await fanOutEventsByRecipientDetailed(context, deliveries)).delivered
 }
 
 export async function loadDirectPresencePeerSnapshot(

@@ -1,17 +1,18 @@
 import {
   BOT_PRESENCE_RENEW_INTERVAL_MS,
+  flushPendingClearedStatuses,
   flushPendingMachineOnlineSync,
   publishMachinePresence,
   renewMachineBotsPresence,
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearPendingTunnels } from "./machine-control"
-import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
 import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import {
+  addPendingClearedStatusBotId,
   clearMachinePendingSync,
   DIAGNOSTIC_ALARM_HINT_KEY,
   enqueueMachineRuntimeTask,
@@ -207,7 +208,6 @@ export async function clearLocalMachineLifecycle(
     context.telemetryCache?.clear()
     if (context.machineRuntimeSync) {
       context.machineRuntimeSync.latestActivitySeqByBotId.clear()
-      context.machineRuntimeSync.latestActiveActivitySeqByBotId.clear()
       context.machineRuntimeSync.latestReadySocket = null
     }
   }
@@ -285,7 +285,7 @@ async function runMarkIdentityOffline(
       sync.pendingClearedStatusSeq =
         offlineSeq > 0 ? Math.max(sync.pendingClearedStatusSeq, offlineSeq) : sync.ingressSeq
       for (const { botUserId } of clearedBots) {
-        sync.pendingClearedStatusBotIds.add(botUserId)
+        addPendingClearedStatusBotId(sync, botUserId)
       }
       await persistMachinePendingSync(context)
     }
@@ -294,22 +294,10 @@ async function runMarkIdentityOffline(
     ]
     if (pendingIds.length > 0) {
       if (!isSuperseded()) {
-        const clearedAtMs = Date.now()
-        for (const botUserId of pendingIds) {
-          context.telemetryCache?.updateBotProfileStatus(botUserId, null, null, clearedAtMs)
-        }
-        statusOk = await broadcastBotStatusUpdates(
-          context,
-          pendingIds.map((botUserId) => ({
-            botUserId,
-            status: { statusEmoji: null, statusText: null },
-            ownerUserId: identity.userId,
-          })),
-        )
-        if (statusOk && sync && !isForceClosed()) {
-          for (const botUserId of pendingIds) sync.pendingClearedStatusBotIds.delete(botUserId)
-          await persistMachinePendingSync(context)
-        }
+        statusOk = await flushPendingClearedStatuses(context, identity.userId, {
+          shouldContinue: () => !isForceClosed(),
+          fallbackBotIds: pendingIds,
+        })
       } else {
         // D1 was already cleared before the replacement socket arrived; pendingClearedStatusBotIds
         // stays persisted so the superseding ready (or flapping close) broadcasts STATUS_UPDATE(null, null),
@@ -436,13 +424,12 @@ export async function handleCommunityMachineClose(
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   if (isForceClosed()) return
   if (!identity) {
-    if (
-      !hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket) &&
-      (await context.ctx.storage.get(HANDLE_KEY)) !== undefined
-    ) {
+    const hasHandle = (await context.ctx.storage.get(HANDLE_KEY)) !== undefined
+    if (isForceClosed()) return
+    if (!hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket) && hasHandle) {
       await clearLocalMachineLifecycle(context, { deleteIdentity: false })
     }
-    await scheduleHeartbeatAlarm(context)
+    if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
     return
   }
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return

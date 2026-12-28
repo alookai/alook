@@ -1,4 +1,8 @@
-import { flushPendingMachineOnlineSync, publishMachinePresence } from "./machine-presence"
+import {
+  flushPendingClearedStatuses,
+  flushPendingMachineOnlineSync,
+  publishMachinePresence,
+} from "./machine-presence"
 import {
   EMAIL_CONNECTOR_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
@@ -46,7 +50,6 @@ import {
 } from "./machine-lifecycle"
 import { clearPendingTunnels } from "./machine-control"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
-import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 import { notifyMachineQuotaUpdated } from "./machine-telemetry"
 
@@ -466,78 +469,18 @@ export async function handleReadyFrame(
       const reconcileRunningAgents = supersededActivityBotIds.size > 0
         ? [...new Set([...ready.runningAgents, ...supersededActivityBotIds])]
         : ready.runningAgents
-      const activeRunningSet = new Set(ready.runningAgents)
-      if (sync && readySeq > 0) {
-        for (const [botId, seq] of sync.latestActiveActivitySeqByBotId) {
-          if (seq > readySeq) activeRunningSet.add(botId)
-        }
-      }
+      const liveStatusSet = new Set(reconcileRunningAgents)
       const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
         db,
         machine.id,
         reconcileRunningAgents,
       )
       if (isForceClosed()) return true
-      const changedIds = new Set(activityChanges.map((change) => change.botUserId))
-      const pendingClearedToBroadcast: string[] = []
-      let removedRunningPending = false
-      if (sync && sync.pendingClearedStatusBotIds.size > 0) {
-        for (const botId of [...sync.pendingClearedStatusBotIds]) {
-          if (activeRunningSet.has(botId)) {
-            sync.pendingClearedStatusBotIds.delete(botId)
-            removedRunningPending = true
-          } else if (!changedIds.has(botId)) {
-            pendingClearedToBroadcast.push(botId)
-          }
-        }
-      }
-      const statusUpdates = [
-        ...activityChanges,
-        ...pendingClearedToBroadcast.map((botUserId) => ({
-          botUserId,
-          statusEmoji: null,
-          statusText: null,
-        })),
-      ]
-      const reconcileNowMs = Date.now()
-      for (const { botUserId, statusEmoji, statusText } of statusUpdates) {
-        context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, reconcileNowMs)
-      }
-      let clearedBroadcastOk = true
-      if (statusUpdates.length > 0 && !isForceClosed()) {
-        try {
-          clearedBroadcastOk = await broadcastBotStatusUpdates(
-            context,
-            statusUpdates.map(({ botUserId, statusEmoji, statusText }) => ({
-              botUserId,
-              status: { statusEmoji, statusText },
-              ownerUserId: identity.userId,
-            })),
-          )
-        } catch {
-          clearedBroadcastOk = false
-        }
-      }
-      if (sync && !isForceClosed()) {
-        let pendingChanged = removedRunningPending
-        if (clearedBroadcastOk) {
-          for (const { botUserId } of statusUpdates) {
-            if (sync.pendingClearedStatusBotIds.delete(botUserId)) pendingChanged = true
-          }
-        } else {
-          for (const change of activityChanges) {
-            if (change.statusEmoji === null && change.statusText === null) {
-              sync.pendingClearedStatusBotIds.add(change.botUserId)
-              sync.pendingClearedStatusSeq =
-                readySeq > 0 ? Math.max(sync.pendingClearedStatusSeq, readySeq) : sync.ingressSeq
-              pendingChanged = true
-            }
-          }
-        }
-        if (pendingChanged) {
-          await persistMachinePendingSync(context)
-        }
-      }
+      await flushPendingClearedStatuses(context, identity.userId, {
+        shouldContinue: () => !isForceClosed(),
+        shouldSkipBot: (botId) => liveStatusSet.has(botId),
+        extraUpdates: activityChanges,
+      })
     }
 
     const summary = await summaryWithOverlay(context, machine)
@@ -566,6 +509,10 @@ export async function handleReadyFrame(
       userId: identity.userId,
       machineId: machine.id,
     })
+    if (isForceClosed()) {
+      await context.ctx.storage.delete(HANDLE_KEY)
+      return true
+    }
     if (await abortIfOfflineSuperseded()) return true
 
     let ownedRuntimeSynced = false

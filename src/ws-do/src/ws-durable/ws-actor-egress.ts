@@ -3,7 +3,7 @@ import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
 import {
-  fanOutEventsByRecipient,
+  fanOutEventsByRecipientDetailed,
   MAX_PRESENCE_BATCH_USER_IDS,
   serverRoomDoName,
 } from "./room-presence-broadcast"
@@ -145,18 +145,21 @@ export async function broadcastBotStatusUpdates(
     }
   }
 
-  const [serverResults] = await Promise.all([
+  const [serverResults, peerResult] = await Promise.all([
     settleInBatches(
       [...byServer.entries()],
       ([serverId, entries]) => postRoomServerBroadcast(context, serverId, entries),
       context.subrequestBatchSize,
     ),
-    peerDeliveries.length > 0 ? fanOutEventsByRecipient(context, peerDeliveries) : Promise.resolve(0),
+    peerDeliveries.length > 0
+      ? fanOutEventsByRecipientDetailed(context, peerDeliveries)
+      : Promise.resolve({ delivered: 0, allOk: true }),
   ])
   const allServerBroadcastsOk = serverResults.every((r) => r.status === "fulfilled" && r.value)
   return serversByBotResult.status === "fulfilled"
     && friendsByBotResult.status === "fulfilled"
     && allServerBroadcastsOk
+    && peerResult.allOk
 }
 
 export async function broadcastBotStatusUpdate(

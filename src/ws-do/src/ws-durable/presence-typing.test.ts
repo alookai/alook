@@ -47,13 +47,15 @@ import {
 } from "./test-harness"
 import { ChannelAccessCache } from "./channel-access-cache"
 import {
+  addPendingClearedStatusBotId,
   clearMachinePendingSync,
   createMachineRuntimeSyncState,
   hydrateMachinePendingSync,
+  MAX_PENDING_CLEARED_STATUS_BOT_IDS,
   persistMachinePendingSync,
   type WsDurableContext,
 } from "./internal"
-import { publishMachinePresence } from "./machine-presence"
+import { flushPendingClearedStatuses, publishMachinePresence } from "./machine-presence"
 import { broadcastBotStatusUpdates } from "./ws-actor-egress"
 import {
   broadcastPresence,
@@ -823,6 +825,58 @@ describe("WebSocketDurableObject", () => {
       await expect(
         broadcastBotStatusUpdates(context, [{ botUserId: "bot-1", status, ownerUserId: "owner-1" }]),
       ).resolves.toBe(false)
+
+      // P1-2: Owner / direct-peer UserDO 503 (e.g. hide_my_bots = 1 with 0 visible servers) -> false!
+      mockListVisibleServerIdsForBot.mockResolvedValue([])
+      mockGetFriendUserIds.mockResolvedValue([])
+      mockStubFetch.mockResolvedValueOnce(new CFResponse("unavailable", { status: 503 }))
+      await expect(
+        broadcastBotStatusUpdates(context, [{ botUserId: "bot-hidden", status, ownerUserId: "owner-1" }]),
+      ).resolves.toBe(false)
+
+      // P1-2: Direct-peer UserDO 503 in publishMachinePresence -> false!
+      mockListBotsForMachine.mockResolvedValue([botOne])
+      mockListServerIdsForUser.mockResolvedValue([])
+      mockGetFriendUserIds.mockResolvedValue(["peer-1"])
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (
+          req.url === "http://internal/community-broadcast"
+          && req.headers.get(INTERNAL_USER_TARGET_HEADER) === "peer-1"
+        ) {
+          return new CFResponse("unavailable", { status: 503 })
+        }
+        return new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 })
+      })
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
+
+      // P1-2: Relay-broadcast path (>399 direct peers) returning 503 also returns false!
+      const manyPeers = Array.from({ length: 405 }, (_, idx) => `peer-${idx}`)
+      mockGetFriendUserIds.mockResolvedValueOnce(manyPeers)
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (new URL(req.url).pathname === "/room/relay-broadcast") {
+          return new CFResponse("unavailable", { status: 503 })
+        }
+        return new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 })
+      })
+      await expect(
+        broadcastBotStatusUpdates(context, [{ botUserId: "bot-relay", status }]),
+      ).resolves.toBe(false)
+
+      // No direct peers (owner omitted + 0 friends) resolves cleanly when server broadcast succeeds.
+      mockListVisibleServerIdsForBot.mockResolvedValue(["srv-1"])
+      mockGetFriendUserIds.mockResolvedValue([])
+      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 }))
+      await expect(
+        broadcastBotStatusUpdates(context, [{ botUserId: "bot-no-peers", status }]),
+      ).resolves.toBe(true)
+
+      // flushPendingClearedStatuses supports fallbackBotIds when machineRuntimeSync is absent.
+      await expect(
+        flushPendingClearedStatuses(context, "owner-1", {
+          shouldContinue: () => true,
+          fallbackBotIds: ["bot-fallback"],
+        }),
+      ).resolves.toBe(true)
     })
 
     it("single-flights cold pending-sync hydration, prevents clear races, and retries failed deletes", async () => {
@@ -916,6 +970,40 @@ describe("WebSocketDurableObject", () => {
       await clearMachinePendingSync(coldContext)
       expect(coldDelete).toHaveBeenCalledTimes(2)
       expect(coldSync.pendingSyncPersisted).toBe(false)
+
+      // P1-3: Unhydrated persistMachinePendingSync hydrates-and-merges disk clearedStatusBotIds (never wiping),
+      // and aborts without overwriting disk if storage.get fails.
+      const unhydratedSync = createMachineRuntimeSyncState()
+      const unhydratedPut = vi.fn().mockResolvedValue(undefined)
+      const unhydratedGet = vi.fn()
+        .mockRejectedValueOnce(new Error("disk read down"))
+        .mockResolvedValueOnce({ clearedStatusBotIds: ["bot-disk-1"] })
+      const unhydratedCtx: WsDurableContext = {
+        ...context,
+        machineRuntimeSync: unhydratedSync,
+        ctx: {
+          ...context.ctx,
+          storage: { get: unhydratedGet, put: unhydratedPut, delete: vi.fn() },
+        } as unknown as DurableObjectState,
+      }
+      unhydratedSync.pendingOnlinePresenceBroadcast = true
+      await expect(persistMachinePendingSync(unhydratedCtx)).rejects.toThrow("disk read down")
+      expect(unhydratedPut).not.toHaveBeenCalled()
+
+      await persistMachinePendingSync(unhydratedCtx)
+      expect(unhydratedPut).toHaveBeenCalledWith("machine_pending_sync", {
+        onlinePresence: true,
+        clearedStatusBotIds: ["bot-disk-1"],
+      })
+
+      // P2-2: pendingClearedStatusBotIds is capped at MAX_PENDING_CLEARED_STATUS_BOT_IDS (64).
+      const cappedSync = createMachineRuntimeSyncState()
+      for (let i = 0; i < MAX_PENDING_CLEARED_STATUS_BOT_IDS + 5; i += 1) {
+        addPendingClearedStatusBotId(cappedSync, `bot-${i}`)
+      }
+      expect(cappedSync.pendingClearedStatusBotIds.size).toBe(MAX_PENDING_CLEARED_STATUS_BOT_IDS)
+      expect(cappedSync.pendingClearedStatusBotIds.has("bot-0")).toBe(false)
+      expect(cappedSync.pendingClearedStatusBotIds.has(`bot-${MAX_PENDING_CLEARED_STATUS_BOT_IDS + 4}`)).toBe(true)
     })
   })
 

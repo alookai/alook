@@ -11,7 +11,7 @@ import {
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
 import {
-  fanOutEventsByRecipient,
+  fanOutEventsByRecipientDetailed,
   MAX_PRESENCE_BATCH_USER_IDS,
   postRoomPresenceChangePayload,
 } from "./room-presence-broadcast"
@@ -98,8 +98,8 @@ async function publishBotPresenceBatch(
           : []
       })
       if (deliveries.length === 0) return true
-      await fanOutEventsByRecipient(context, deliveries)
-      return true
+      const { allOk } = await fanOutEventsByRecipientDetailed(context, deliveries)
+      return allOk
     } catch (err) {
       context.log.warn("machine_presence_direct_fanout_failed", {
         botCount: botIds.length,
@@ -156,6 +156,77 @@ async function syncIdleMachineOwnedBotRuntime(
   return synced
 }
 
+export async function flushPendingClearedStatuses(
+  context: WsDurableContext,
+  ownerUserId: string,
+  opts: {
+    shouldContinue: () => boolean
+    shouldSkipBot?: (botId: string) => boolean
+    extraUpdates?: ReadonlyArray<{ botUserId: string; statusEmoji: string | null; statusText: string | null }>
+    fallbackBotIds?: readonly string[]
+  },
+): Promise<boolean> {
+  const sync = context.machineRuntimeSync
+  const extraUpdates = opts.extraUpdates ?? []
+  const extraIds = new Set(extraUpdates.map((entry) => entry.botUserId))
+  const pendingToBroadcast: string[] = []
+  let skippedAny = false
+  if (sync) {
+    for (const botId of [...sync.pendingClearedStatusBotIds]) {
+      if (opts.shouldSkipBot?.(botId)) {
+        sync.pendingClearedStatusBotIds.delete(botId)
+        skippedAny = true
+      } else if (!extraIds.has(botId)) {
+        pendingToBroadcast.push(botId)
+      }
+    }
+  } else if (opts.fallbackBotIds) {
+    for (const botId of opts.fallbackBotIds) {
+      if (!extraIds.has(botId)) pendingToBroadcast.push(botId)
+    }
+  }
+  const statusUpdates = [
+    ...extraUpdates,
+    ...pendingToBroadcast.map((botUserId) => ({
+      botUserId,
+      statusEmoji: null,
+      statusText: null,
+    })),
+  ]
+  const nowMs = Date.now()
+  for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
+    context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, nowMs)
+  }
+  for (const botUserId of pendingToBroadcast) {
+    context.telemetryCache?.invalidateAgent(botUserId)
+  }
+  let ok = true
+  if (statusUpdates.length > 0 && opts.shouldContinue()) {
+    try {
+      ok = await broadcastBotStatusUpdates(
+        context,
+        statusUpdates.map(({ botUserId, statusEmoji, statusText }) => ({
+          botUserId,
+          status: { statusEmoji, statusText },
+          ownerUserId,
+        })),
+      )
+    } catch {
+      ok = false
+    }
+  }
+  if (sync && opts.shouldContinue()) {
+    let changed = skippedAny
+    if (ok) {
+      for (const { botUserId } of statusUpdates) {
+        if (sync.pendingClearedStatusBotIds.delete(botUserId)) changed = true
+      }
+    }
+    if (changed) await persistMachinePendingSync(context)
+  }
+  return ok
+}
+
 export async function flushPendingMachineOnlineSync(
   context: WsDurableContext,
   userId: string,
@@ -166,38 +237,11 @@ export async function flushPendingMachineOnlineSync(
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
   if (sync && sync.pendingClearedStatusBotIds.size > 0 && shouldContinue()) {
-    const toBroadcast: string[] = []
-    let skippedActive = false
-    for (const botId of [...sync.pendingClearedStatusBotIds]) {
-      const latestActiveSeq = sync.latestActiveActivitySeqByBotId.get(botId) ?? 0
-      if (latestActiveSeq > sync.pendingClearedStatusSeq) {
-        sync.pendingClearedStatusBotIds.delete(botId)
-        skippedActive = true
-      } else {
-        toBroadcast.push(botId)
-      }
-    }
-    let clearedOk = true
-    if (toBroadcast.length > 0) {
-      try {
-        clearedOk = await broadcastBotStatusUpdates(
-          context,
-          toBroadcast.map((botUserId) => ({
-            botUserId,
-            status: { statusEmoji: null, statusText: null },
-            ownerUserId: userId,
-          })),
-        )
-      } catch {
-        clearedOk = false
-      }
-    }
-    if (shouldContinue() && (skippedActive || (clearedOk && toBroadcast.length > 0))) {
-      if (clearedOk) {
-        for (const botUserId of toBroadcast) sync.pendingClearedStatusBotIds.delete(botUserId)
-      }
-      await persistMachinePendingSync(context)
-    }
+    await flushPendingClearedStatuses(context, userId, {
+      shouldContinue,
+      shouldSkipBot: (botId) =>
+        (sync.latestActivitySeqByBotId.get(botId) ?? 0) > sync.pendingClearedStatusSeq,
+    })
   }
   if (forceOnlineBroadcast || sync?.pendingOnlinePresenceBroadcast) {
     const published = await publishMachinePresence(
