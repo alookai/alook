@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import ts from "typescript"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -91,6 +92,8 @@ function findRawBrowserClockCalls(sf: ts.SourceFile): string[] {
   return violations
 }
 
+const BLOG_SRC_ROOT = path.resolve(SRC_ROOT, "../blog/src")
+
 function isNullishResetAssignment(node: ts.Node, varName: string): boolean {
   if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false
   if (!ts.isIdentifier(node.left) || node.left.text !== varName) return false
@@ -98,69 +101,269 @@ function isNullishResetAssignment(node: ts.Node, varName: string): boolean {
   return rhs.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(rhs) && rhs.text === "undefined")
 }
 
-function isNullablePromiseDecl(decl: ts.VariableDeclaration, sf: ts.SourceFile): boolean {
-  if (!ts.isIdentifier(decl.name)) return false
-  const typeText = decl.type ? decl.type.getText(sf) : ""
-  const init = decl.initializer ? unwrapTsExpression(decl.initializer) : null
-  const initNullish = !init
-    || init.kind === ts.SyntaxKind.NullKeyword
-    || (ts.isIdentifier(init) && init.text === "undefined")
-  if (!initNullish) return false
-  return /Promise$/i.test(decl.name.text) || /\bPromise</.test(typeText)
+function isPromiseWriteExpr(expr: ts.Expression): boolean {
+  let found = false
+  const visit = (n: ts.Node): void => {
+    if (found) return
+    if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) found = true
+    else if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "Promise") found = true
+    else ts.forEachChild(n, visit)
+  }
+  visit(expr)
+  return found
 }
 
-function isInsideFailureOrFinallyCleanup(node: ts.Node): boolean {
-  const within = (container: ts.Node | undefined) =>
-    Boolean(container && node.pos >= container.pos && node.end <= container.end)
-  let cur: ts.Node | undefined = node.parent
-  while (cur) {
-    if (ts.isCatchClause(cur)) return true
-    if (ts.isTryStatement(cur) && within(cur.finallyBlock)) return true
-    if (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression)) {
-      const method = cur.expression.name.text
-      if ((method === "catch" || method === "finally") && within(cur.arguments[0])) return true
-      if (method === "then" && within(cur.arguments[1])) return true
+function isNullablePromiseDecl(decl: ts.VariableDeclaration, sf: ts.SourceFile): {
+  isNullish: boolean
+  explicitPromise: boolean
+} {
+  if (!ts.isIdentifier(decl.name)) return { isNullish: false, explicitPromise: false }
+  const typeText = decl.type ? decl.type.getText(sf) : ""
+  const initRawText = decl.initializer ? decl.initializer.getText(sf) : ""
+  const init = decl.initializer ? unwrapTsExpression(decl.initializer) : null
+  const isNullish = !init
+    || init.kind === ts.SyntaxKind.NullKeyword
+    || (ts.isIdentifier(init) && init.text === "undefined")
+  if (!isNullish) return { isNullish: false, explicitPromise: false }
+  const explicitPromise = /Promise$/i.test(decl.name.text)
+    || /\bPromise</.test(typeText)
+    || /\bPromise</.test(initRawText)
+  return { isNullish: true, explicitPromise }
+}
+
+function containsNullishReset(subtree: ts.Node | undefined, varName: string): boolean {
+  if (!subtree) return false
+  let found = false
+  const visit = (n: ts.Node): void => {
+    if (found) return
+    if (isNullishResetAssignment(n, varName)) found = true
+    else ts.forEachChild(n, visit)
+  }
+  visit(subtree)
+  return found
+}
+
+function hasPromiseChainReset(node: ts.Node, varName: string): boolean {
+  let found = false
+  const visit = (n: ts.Node): void => {
+    if (found) return
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+      const method = n.expression.name.text
+      if ((method === "catch" || method === "finally") && containsNullishReset(n.arguments[0], varName)) {
+        found = true
+        return
+      }
+      if (method === "then" && containsNullishReset(n.arguments[1], varName)) {
+        found = true
+        return
+      }
     }
-    if (ts.isNewExpression(cur) && ts.isIdentifier(cur.expression) && cur.expression.text === "Promise") {
-      return true
+    ts.forEachChild(n, visit)
+  }
+  visit(node)
+  return found
+}
+
+function hasNewPromiseFailureReset(expr: ts.Expression, varName: string): boolean {
+  const unwrapped = unwrapTsExpression(expr)
+  if (
+    !ts.isNewExpression(unwrapped)
+    || !ts.isIdentifier(unwrapped.expression)
+    || unwrapped.expression.text !== "Promise"
+  ) {
+    return false
+  }
+  const exec = unwrapped.arguments?.[0]
+  if (!exec || (!ts.isArrowFunction(exec) && !ts.isFunctionExpression(exec))) return false
+  const rejectParam = exec.parameters[1] && ts.isIdentifier(exec.parameters[1].name)
+    ? exec.parameters[1].name.text
+    : null
+  const callsReject = (block: ts.Node): boolean => {
+    if (!rejectParam) return false
+    let called = false
+    const scan = (n: ts.Node): void => {
+      if (called) return
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === rejectParam) called = true
+      else ts.forEachChild(n, scan)
+    }
+    scan(block)
+    return called
+  }
+  let found = false
+  const visit = (n: ts.Node): void => {
+    if (found) return
+    if (
+      (ts.isCatchClause(n) && containsNullishReset(n.block, varName))
+      || (ts.isTryStatement(n) && containsNullishReset(n.finallyBlock, varName))
+    ) {
+      found = true
+      return
+    }
+    if (
+      (ts.isBlock(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n))
+      && n !== exec
+      && n !== exec.body
+      && containsNullishReset(n, varName)
+      && callsReject(n)
+    ) {
+      found = true
+      return
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(exec.body)
+  return found
+}
+
+function hasAsyncIifeFailureReset(expr: ts.Expression, varName: string): boolean {
+  const unwrapped = unwrapTsExpression(expr)
+  if (!ts.isCallExpression(unwrapped)) return false
+  const callee = unwrapTsExpression(unwrapped.expression)
+  if (!ts.isArrowFunction(callee) && !ts.isFunctionExpression(callee)) return false
+  if (!ts.isBlock(callee.body)) return false
+  return callee.body.statements.some(
+    (stmt) =>
+      ts.isTryStatement(stmt)
+      && (containsNullishReset(stmt.catchClause, varName) || containsNullishReset(stmt.finallyBlock, varName)),
+  )
+}
+
+function hasExprFailureReset(expr: ts.Expression, varName: string): boolean {
+  return (
+    hasPromiseChainReset(expr, varName)
+    || hasNewPromiseFailureReset(expr, varName)
+    || hasAsyncIifeFailureReset(expr, varName)
+  )
+}
+
+function localVarWritesHaveFailureReset(
+  localName: string,
+  varName: string,
+  enclosingScope: ts.Node,
+  beforePos: number,
+): boolean {
+  const rhsExprs: ts.Expression[] = []
+  const scan = (n: ts.Node): void => {
+    if (n !== enclosingScope && ts.isFunctionLike(n)) return
+    if (n.pos >= beforePos) return
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === localName && n.initializer) {
+      const init = unwrapTsExpression(n.initializer)
+      const isSkip = init.kind === ts.SyntaxKind.NullKeyword
+        || (ts.isIdentifier(init) && (init.text === "undefined" || init.text === varName))
+      if (!isSkip) rhsExprs.push(n.initializer)
+    } else if (
+      ts.isBinaryExpression(n)
+      && n.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isIdentifier(n.left)
+      && n.left.text === localName
+    ) {
+      const rhs = unwrapTsExpression(n.right)
+      const isSkip = rhs.kind === ts.SyntaxKind.NullKeyword
+        || (ts.isIdentifier(rhs) && (rhs.text === "undefined" || rhs.text === varName))
+      if (!isSkip) rhsExprs.push(n.right)
+    }
+    ts.forEachChild(n, scan)
+  }
+  scan(enclosingScope)
+  return rhsExprs.length > 0 && rhsExprs.every((rhs) => hasExprFailureReset(rhs, varName))
+}
+
+function writeHasFailureReset(write: ts.BinaryExpression, varName: string): boolean {
+  if (hasExprFailureReset(write.right, varName)) return true
+  let cur: ts.Node | undefined = write.parent
+  let enclosingScope: ts.Node | undefined
+  while (cur) {
+    if (ts.isCallExpression(cur) && hasPromiseChainReset(cur, varName)) return true
+    if (ts.isTryStatement(cur)) {
+      const inTry = write.pos >= cur.tryBlock.pos && write.end <= cur.tryBlock.end
+      if (
+        inTry
+        && (containsNullishReset(cur.catchClause, varName) || containsNullishReset(cur.finallyBlock, varName))
+      ) {
+        return true
+      }
+    }
+    if (
+      !enclosingScope
+      && (ts.isFunctionLike(cur) || ts.isSourceFile(cur))
+    ) {
+      enclosingScope = cur
+      break
     }
     cur = cur.parent
   }
-  return false
+  if (!enclosingScope) return false
+  const rhs = unwrapTsExpression(write.right)
+  if (
+    ts.isIdentifier(rhs)
+    && rhs.text !== varName
+    && localVarWritesHaveFailureReset(rhs.text, varName, enclosingScope, write.pos)
+  ) {
+    return true
+  }
+  let foundInScope = false
+  const scanScope = (n: ts.Node): void => {
+    if (foundInScope) return
+    if (n !== enclosingScope && ts.isFunctionLike(n)) return
+    if (ts.isTryStatement(n) && n.pos >= write.end) {
+      if (containsNullishReset(n.catchClause, varName) || containsNullishReset(n.finallyBlock, varName)) {
+        foundInScope = true
+        return
+      }
+    }
+    if (ts.isCallExpression(n) && n.pos >= write.pos && ts.isPropertyAccessExpression(n.expression)) {
+      const target = unwrapTsExpression(n.expression.expression)
+      const matchesTarget = ts.isIdentifier(target)
+        && (target.text === varName || (ts.isIdentifier(rhs) && target.text === rhs.text))
+      if (matchesTarget && hasPromiseChainReset(n, varName)) {
+        foundInScope = true
+        return
+      }
+    }
+    ts.forEachChild(n, scanScope)
+  }
+  scanScope(enclosingScope)
+  return foundInScope
 }
 
 function findPoisonableModulePromiseCaches(sf: ts.SourceFile): string[] {
-  const candidates: Array<{ name: string; line: number }> = []
+  const candidates: Array<{ name: string; line: number; explicitPromise: boolean }> = []
   for (const stmt of sf.statements) {
     if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Let)) continue
     for (const decl of stmt.declarationList.declarations) {
-      if (isNullablePromiseDecl(decl, sf) && ts.isIdentifier(decl.name)) {
-        candidates.push({ name: decl.name.text, line: lineOf(sf, decl) })
+      const check = isNullablePromiseDecl(decl, sf)
+      if (check.isNullish && ts.isIdentifier(decl.name)) {
+        candidates.push({ name: decl.name.text, line: lineOf(sf, decl), explicitPromise: check.explicitPromise })
       }
     }
   }
   if (candidates.length === 0) return []
 
   const violations: string[] = []
-  for (const { name, line } of candidates) {
-    let hasAsyncWrite = false
-    let hasFailureReset = false
+  for (const { name, line, explicitPromise } of candidates) {
+    const writes: ts.BinaryExpression[] = []
     const visit = (node: ts.Node): void => {
       if (ts.isBinaryExpression(node) && ts.isIdentifier(node.left) && node.left.text === name) {
         const op = node.operatorToken.kind
-        if (op === ts.SyntaxKind.EqualsToken || op === ts.SyntaxKind.QuestionQuestionEqualsToken) {
-          if (isNullishResetAssignment(node, name)) {
-            if (isInsideFailureOrFinallyCleanup(node)) hasFailureReset = true
-          } else {
-            hasAsyncWrite = true
-          }
+        if (
+          op === ts.SyntaxKind.EqualsToken
+          || op === ts.SyntaxKind.QuestionQuestionEqualsToken
+          || op === ts.SyntaxKind.BarBarEqualsToken
+        ) {
+          if (!isNullishResetAssignment(node, name)) writes.push(node)
         }
       }
       ts.forEachChild(node, visit)
     }
     visit(sf)
-    if (hasAsyncWrite && !hasFailureReset) {
-      violations.push(`let ${name} at line ${line} caches a Promise without clearing it to null/undefined on rejection`)
+    const isPromiseCache = explicitPromise || writes.some((w) => isPromiseWriteExpr(w.right))
+    if (!isPromiseCache || writes.length === 0) continue
+    for (const w of writes) {
+      if (!writeHasFailureReset(w, name)) {
+        violations.push(
+          `let ${name} (decl line ${line}) write at line ${lineOf(sf, w)} caches a Promise without clearing on failure`,
+        )
+      }
     }
   }
   return violations
@@ -263,32 +466,72 @@ describe("work clock-skew & reconnect static AST contracts", () => {
     expect(findBareRefetchOnReconnectTrue(good)).toEqual([])
   })
 
-  it("requires every module-level single-flight Promise cache in src/web/src to clear on rejection (PR #2963)", () => {
-    const violations = walkProductionTs(SRC_ROOT).flatMap((fileRel) =>
-      findPoisonableModulePromiseCaches(parseTs(fileRel)).map((hit) => `${fileRel} :: ${hit}`),
-    )
+  it("requires every module-level single-flight Promise cache to clear on rejection (PR #2963)", () => {
+    const violations = [
+      ...walkProductionTs(SRC_ROOT).flatMap((fileRel) =>
+        findPoisonableModulePromiseCaches(parseTs(fileRel)).map((hit) => `${fileRel} :: ${hit}`),
+      ),
+      ...walkProductionTs(BLOG_SRC_ROOT, [], BLOG_SRC_ROOT).flatMap((blogRel) => {
+        const fullPath = path.join(BLOG_SRC_ROOT, blogRel)
+        const sf = parseTsFixture(readFileSync(fullPath, "utf8"), fullPath)
+        return findPoisonableModulePromiseCaches(sf).map((hit) => `blog/src/${blogRel} :: ${hit}`)
+      }),
+    ]
     expect(violations).toEqual([])
 
+    // Covers all 4 bypasses: ||=, multi-write-site missing second reset, new Promise resolve-only clear,
+    // `null as Promise<T> | null` / unannotated `import(...)` cache, and unsafe local variable indirection.
     const bad = parseTsFixture([
-      "let summaryPromise: Promise<string> | null = null",
-      "let runtimeCache: Promise<number> | undefined",
-      "export function loadA() { return (summaryPromise ??= import('./a').then((m) => m.default)) }",
-      "export async function loadB() { runtimeCache ??= init(); return runtimeCache }",
+      "let orPromise: Promise<string> | null = null",
+      "let multiPromise: Promise<string> | null = null",
+      "let resolveOnlyPromise: Promise<number> | null = null",
+      "let assertedCache = null as Promise<string> | null",
+      "let unannotatedLoader = null",
+      "let localIndir: Promise<string> | null = null",
+      "export function loadOr() { return (orPromise ||= import('./a').then((m) => m.default)) }",
+      "export function loadMulti1() {",
+      "  return (multiPromise ??= import('./a').catch((e) => { multiPromise = null; throw e }))",
+      "}",
+      "export function loadMulti2() { return (multiPromise ??= import('./b')) }",
+      "export function loadResolveOnly() {",
+      "  resolveOnlyPromise ??= new Promise((res, rej) => { res(1); resolveOnlyPromise = null; void rej })",
+      "  return resolveOnlyPromise",
+      "}",
+      "export function loadAsserted() { return (assertedCache ??= init()) }",
+      "export function loadUnannotated() { return (unannotatedLoader ??= import('./c')) }",
+      "export function loadLocalBad() { const pending = import('./d'); localIndir = pending; return pending }",
     ].join("\n"))
     expect(findPoisonableModulePromiseCaches(bad)).toEqual([
-      "let summaryPromise at line 1 caches a Promise without clearing it to null/undefined on rejection",
-      "let runtimeCache at line 2 caches a Promise without clearing it to null/undefined on rejection",
+      "let orPromise (decl line 1) write at line 7 caches a Promise without clearing on failure",
+      "let multiPromise (decl line 2) write at line 11 caches a Promise without clearing on failure",
+      "let resolveOnlyPromise (decl line 3) write at line 13 caches a Promise without clearing on failure",
+      "let assertedCache (decl line 4) write at line 16 caches a Promise without clearing on failure",
+      "let unannotatedLoader (decl line 5) write at line 17 caches a Promise without clearing on failure",
+      "let localIndir (decl line 6) write at line 18 caches a Promise without clearing on failure",
     ])
 
     const good = parseTsFixture([
       "let aPromise: Promise<string> | null = null",
       "let bPromise: Promise<number> | undefined",
+      "let cPromise: Promise<number> | null = null",
+      "let dPromise: Promise<number> | null = null",
       "export function loadA() {",
       "  return (aPromise ??= import('./a').then((m) => m.default).catch((e) => { aPromise = null; throw e }))",
       "}",
       "export async function loadB() {",
       "  bPromise ??= init()",
       "  try { return await bPromise } catch (e) { bPromise = undefined; throw e }",
+      "}",
+      "export function loadC() {",
+      "  cPromise ??= new Promise((resolve, reject) => {",
+      "    try { resolve(1) } catch (e) { cPromise = null; reject(e) }",
+      "  })",
+      "  return cPromise",
+      "}",
+      "export function loadD() {",
+      "  const run = (async () => { try { return await work() } finally { if (dPromise === run) dPromise = null } })()",
+      "  dPromise = run",
+      "  return run",
       "}",
     ].join("\n"))
     expect(findPoisonableModulePromiseCaches(good)).toEqual([])

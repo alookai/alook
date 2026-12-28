@@ -149,7 +149,7 @@ describe("highlightCode", () => {
     expect(shikiMocks.highlighter.codeToTokensWithThemes).toHaveBeenCalledTimes(SUPPORTED_LANGUAGES.length)
   })
 
-  it("clears cached runtimePromise on initialization failure so subsequent calls retry and succeed", async () => {
+  it("clears cached runtimePromise on concurrent initialization failure with 0 unhandled rejections", async () => {
     shikiMocks.createHighlighterCore
       .mockRejectedValueOnce(new Error("transient wasm chunk failure"))
       .mockResolvedValueOnce(shikiMocks.highlighter)
@@ -157,18 +157,30 @@ describe("highlightCode", () => {
       { content: "const", variants: { light: { color: "#111111" }, dark: { color: "#eeeeee" } } },
     ]])
 
-    const { highlightCode } = await import("./code-highlight")
-    await expect(highlightCode("const x = 1", "typescript")).resolves.toEqual({
-      kind: "plain",
-      lines: null,
-      reason: "Shown as plain text.",
-    })
-    await expect(highlightCode("const x = 1", "typescript")).resolves.toEqual({
-      kind: "highlighted",
-      lines: [[{ content: "const", light: { color: "#111111" }, dark: { color: "#eeeeee" } }]],
-      reason: null,
-    })
-    expect(shikiMocks.createHighlighterCore).toHaveBeenCalledTimes(2)
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const { highlightCode } = await import("./code-highlight")
+      const [first, second] = await Promise.all([
+        highlightCode("const x = 1", "typescript"),
+        highlightCode("const y = 2", "typescript"),
+      ])
+      expect(first).toEqual({ kind: "plain", lines: null, reason: "Shown as plain text." })
+      expect(second).toEqual({ kind: "plain", lines: null, reason: "Shown as plain text." })
+      expect(shikiMocks.createHighlighterCore).toHaveBeenCalledTimes(1)
+
+      await expect(highlightCode("const x = 1", "typescript")).resolves.toEqual({
+        kind: "highlighted",
+        lines: [[{ content: "const", light: { color: "#111111" }, dark: { color: "#eeeeee" } }]],
+        reason: null,
+      })
+      expect(shikiMocks.createHighlighterCore).toHaveBeenCalledTimes(2)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
   })
 
   it("skips Shiki above the byte or line token budget", async () => {

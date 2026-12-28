@@ -90,46 +90,27 @@ interface ParsedCompound {
 }
 interface SelectorChain { compounds: ParsedCompound[]; combinators: Combinator[] }
 interface ParsedMediaClause { reducesMotion: boolean; noPreferenceMotion: boolean; extraConstraints: string[] }
-interface ReducedMotionOverride {
-  expandedChains: SelectorChain[]
-  specificity: Specificity
-  important: boolean
-  order: number
-  kind: OverrideKind
-  normalizedValue: string
-  constraintSets: Set<string>[]
-}
-interface AnimatedRuleEntry {
+interface SelectorRuleBase {
   selector: string
   expandedChains: SelectorChain[]
   specificity: Specificity
   important: boolean
   order: number
+}
+interface ReducedMotionOverride extends SelectorRuleBase {
+  kind: OverrideKind
+  normalizedValue: string
+  constraintSets: Set<string>[]
+}
+interface AnimatedRuleEntry extends SelectorRuleBase {
   kind: BaseMotionKind
   normalizedValue: string
   hasDisplay: boolean
   hasImportantDisplay: boolean
   mediaConstraints: Set<string>
 }
-
-interface ReducedRevealEntry {
-  selector: string
-  expandedChains: SelectorChain[]
-  specificity: Specificity
-  important: boolean
-  order: number
-  property: "display" | "visibility"
-  constraintSets: Set<string>[]
-}
-interface OuterHideEntry {
-  selector: string
-  expandedChains: SelectorChain[]
-  specificity: Specificity
-  important: boolean
-  order: number
-  property: "display" | "visibility"
-  mediaConstraints: Set<string>
-}
+type ReducedRevealEntry = SelectorRuleBase & { property: "display" | "visibility"; constraintSets: Set<string>[] }
+type OuterHideEntry = SelectorRuleBase & { property: "display" | "visibility"; mediaConstraints: Set<string> }
 
 function relFromSrc(filePath: string): string {
   return path.relative(WEB_ROOT, filePath).replaceAll("\\", "/")
@@ -407,8 +388,12 @@ function chainSubsumes(reducer: SelectorChain, target: SelectorChain): boolean {
 
 function parseMediaQueryList(header: string): ParsedMediaClause[] {
   const body = header.replace(/^@media\b/i, "").trim()
+  const notReduceRe = /^not\s+(?:(?:all|screen)\s+and\s+)?\(\s*prefers-reduced-motion(?:\s*:\s*reduce)?\s*\)$/i
   return splitTopLevel(body, ",").map((rawClause) => {
     const normalized = rawClause.replace(/\s+/g, " ").trim().toLowerCase()
+    if (notReduceRe.test(normalized)) {
+      return { reducesMotion: false, noPreferenceMotion: true, extraConstraints: [] }
+    }
     if (/^not\s+/i.test(normalized)) {
       return { reducesMotion: false, noPreferenceMotion: false, extraConstraints: [normalized] }
     }
@@ -417,6 +402,10 @@ function parseMediaQueryList(header: string): ParsedMediaClause[] {
     const extraConstraints: string[] = []
     for (const part of normalized.split(/\s+and\s+/i).map((p) => p.trim()).filter(Boolean)) {
       if (part === "all") continue
+      if (notReduceRe.test(part)) {
+        noPreferenceMotion = true
+        continue
+      }
       if (/\bnot\s*\(/.test(part) && /prefers-reduced-motion/.test(part)) { extraConstraints.push(part); continue }
       if (/^\(\s*prefers-reduced-motion\s*(?::\s*reduce\s*)?\)$/.test(part)) { reducesMotion = true; continue }
       if (/^\(\s*prefers-reduced-motion\s*:\s*no-preference\s*\)$/.test(part)) { noPreferenceMotion = true; continue }
@@ -470,22 +459,24 @@ function isZeroOrInstantDuration(value: string): boolean {
 
 const INACTIVE_MOTION_VALUES = new Set(["none", "initial", "unset", "revert"])
 
+const winsCascade = (
+  a: { specificity: Specificity; order: number; important: boolean },
+  b: { specificity: Specificity; order: number; important: boolean },
+): boolean => {
+  if (a.important !== b.important) return a.important
+  const specDiff = compareSpecificity(a.specificity, b.specificity)
+  return specDiff > 0 || (specDiff === 0 && a.order > b.order)
+}
+
 function overrideWinsCascade(override: ReducedMotionOverride, target: AnimatedRuleEntry): boolean {
   const mediaMatches = override.constraintSets.some((reqSet) =>
     [...reqSet].every((constraint) => target.mediaConstraints.has(constraint)),
   )
   if (!mediaMatches) return false
-
   if (override.kind === "display-none") {
-    if (!target.hasDisplay) return true
-    if (override.important !== target.hasImportantDisplay) return override.important
-    const specDiff = compareSpecificity(override.specificity, target.specificity)
-    return specDiff > 0 || (specDiff === 0 && override.order > target.order)
+    return !target.hasDisplay || winsCascade(override, { ...target, important: target.hasImportantDisplay })
   }
-
-  if (override.important !== target.important) return override.important
-  const specDiff = compareSpecificity(override.specificity, target.specificity)
-  return specDiff > 0 || (specDiff === 0 && override.order > target.order)
+  return winsCascade(override, target)
 }
 
 const overrideCompetesWithBase = (ov: OverrideKind, base: BaseMotionKind) =>
@@ -516,10 +507,89 @@ function outerHideBeatsReveal(hide: OuterHideEntry, reveal: ReducedRevealEntry):
   )
   if (!mediaOverlaps) return false
   if (hide.property === "display" && reveal.property === "visibility") return true
-  if (hide.property !== reveal.property) return false
-  if (hide.important !== reveal.important) return hide.important
-  const specDiff = compareSpecificity(hide.specificity, reveal.specificity)
-  return specDiff > 0 || (specDiff === 0 && hide.order > reveal.order)
+  return hide.property === reveal.property && winsCascade(hide, reveal)
+}
+
+function compoundsMayCoexist(a: ParsedCompound, b: ParsedCompound): boolean {
+  if (a.hasUnknownToken || b.hasUnknownToken || a.pseudoEl !== b.pseudoEl) return false
+  if (a.tag && a.tag !== "*" && b.tag && b.tag !== "*" && a.tag !== b.tag) return false
+  if (a.ids.size > 0 && b.ids.size > 0 && [...a.ids].some((id) => !b.ids.has(id))) return false
+  for (const [name, aVals] of a.attrs) {
+    const bVals = b.attrs.get(name)
+    if (!bVals) continue
+    const aEq = [...aVals].filter((v) => v.startsWith("="))
+    const bEq = [...bVals].filter((v) => v.startsWith("="))
+    if (aEq.length > 0 && bEq.length > 0 && aEq.some((v) => !bEq.includes(v))) return false
+  }
+  const hasNotConflict = (left: ParsedCompound, right: ParsedCompound) =>
+    [...left.pseudoClasses].some((pc) => {
+      const m = /^:not\((.+)\)$/.exec(pc)
+      if (!m) return false
+      const inner = m[1]!.trim()
+      if (inner.startsWith(".")) return right.classes.has(inner.slice(1))
+      if (inner.startsWith(":")) return right.pseudoClasses.has(inner)
+      return false
+    })
+  return !hasNotConflict(a, b) && !hasNotConflict(b, a)
+}
+
+function hasSharedAnchor(a: ParsedCompound, b: ParsedCompound): boolean {
+  for (const id of a.ids) if (b.ids.has(id)) return true
+  for (const cls of a.classes) if (b.classes.has(cls)) return true
+  for (const name of a.attrs.keys()) if (b.attrs.has(name)) return true
+  return false
+}
+
+function mergeCompounds(a: ParsedCompound, b: ParsedCompound): ParsedCompound {
+  const attrs = new Map<string, Set<string>>()
+  for (const src of [a.attrs, b.attrs]) {
+    for (const [k, vals] of src) attrs.set(k, new Set([...(attrs.get(k) ?? []), ...vals]))
+  }
+  return {
+    tag: a.tag && a.tag !== "*" ? a.tag : b.tag,
+    ids: new Set([...a.ids, ...b.ids]),
+    classes: new Set([...a.classes, ...b.classes]),
+    attrs,
+    pseudoEl: a.pseudoEl,
+    pseudoClasses: new Set([...a.pseudoClasses, ...b.pseudoClasses]),
+    hasUnknownToken: false,
+  }
+}
+
+function hasAnyAnchor(c: ParsedCompound): boolean {
+  return c.ids.size > 0 || c.classes.size > 0 || c.attrs.size > 0
+}
+
+function chainsOverlapForReveal(rev: SelectorChain, hide: SelectorChain): SelectorChain | null {
+  if (chainSubsumes(rev, hide)) return hide
+  if (chainSubsumes(hide, rev)) return rev
+  const rSub = rev.compounds.at(-1)
+  const hSub = hide.compounds.at(-1)
+  if (!rSub || !hSub || !compoundsMayCoexist(rSub, hSub)) return null
+  const revAnc = rev.compounds.slice(0, -1)
+  const hideAnc = hide.compounds.slice(0, -1)
+  if (!hasSharedAnchor(rSub, hSub)) {
+    if (hasAnyAnchor(rSub) || hasAnyAnchor(hSub)) return null
+    const rPrev = revAnc.at(-1)
+    const hPrev = hideAnc.at(-1)
+    if (!rPrev || !hPrev || !hasSharedAnchor(rPrev, hPrev) || !compoundsMayCoexist(rPrev, hPrev)) return null
+  }
+  if (rev.combinators.at(-1) === ">" && hide.combinators.at(-1) === ">") {
+    const rPrev = revAnc.at(-1)
+    const hPrev = hideAnc.at(-1)
+    if (!rPrev || !hPrev || !compoundsMayCoexist(rPrev, hPrev)) return null
+  }
+  const mergedHideAnc = [...hideAnc]
+  const extraRevAnc: ParsedCompound[] = []
+  for (const rc of revAnc) {
+    const idx = mergedHideAnc.findIndex((hc) => hasSharedAnchor(rc, hc) && compoundsMayCoexist(rc, hc))
+    if (idx >= 0) mergedHideAnc[idx] = mergeCompounds(rc, mergedHideAnc[idx]!)
+    else extraRevAnc.push(rc)
+  }
+  return {
+    compounds: [...extraRevAnc, ...mergedHideAnc, mergeCompounds(rSub, hSub)],
+    combinators: [...extraRevAnc.map((): Combinator => " "), ...hide.combinators],
+  }
 }
 
 function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
@@ -543,89 +613,56 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
     const { isReduced, isNoPreference, guaranteedConstraints, reducedConstraintOptions } = analyzeMediaStack(rule.mediaStack)
     const hasDisplay = rule.declarations.some((d) => d.property === "display")
     const hasImportantDisplay = rule.declarations.some((d) => d.property === "display" && d.important)
+    const parsedSelectors = rule.selectors.map((sel) => ({
+      selector: sel.replace(/\s+/g, " ").trim(),
+      expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
+      specificity: computeSelectorSpecificity(sel),
+      order: rule.order,
+    }))
 
     for (const decl of rule.declarations) {
-      const normalized = decl.value.replace(/\s+/g, " ").trim().toLowerCase()
+      const prop = decl.property
+      const val = decl.value.replace(/\s+/g, " ").trim().toLowerCase()
+      const push = <E extends object>(list: Array<SelectorRuleBase & E>, extra: E) => {
+        for (const base of parsedSelectors) list.push({ ...base, important: decl.important, ...extra })
+      }
       if (isReduced) {
-        const kind = classifyReducedOverride(decl.property, normalized)
-        if (kind) {
-          for (const sel of rule.selectors) {
-            overrides.push({
-              expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
-              specificity: computeSelectorSpecificity(sel),
-              important: decl.important,
-              order: rule.order,
-              kind,
-              normalizedValue: normalized,
-              constraintSets: reducedConstraintOptions,
-            })
-          }
-        }
-        const isReveal = (decl.property === "display" && normalized !== "none")
-          || (decl.property === "visibility" && normalized === "visible")
-        if (isReveal) {
-          for (const sel of rule.selectors) {
-            reducedReveals.push({
-              selector: sel.replace(/\s+/g, " ").trim(),
-              expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
-              specificity: computeSelectorSpecificity(sel),
-              important: decl.important,
-              order: rule.order,
-              property: decl.property as "display" | "visibility",
-              constraintSets: reducedConstraintOptions,
-            })
-          }
+        const kind = classifyReducedOverride(prop, val)
+        if (kind) push(overrides, { kind, normalizedValue: val, constraintSets: reducedConstraintOptions })
+        if ((prop === "display" && val !== "none") || (prop === "visibility" && val === "visible")) {
+          push(reducedReveals, { property: prop as "display" | "visibility", constraintSets: reducedConstraintOptions })
         }
       } else if (!isNoPreference) {
-        const kind = classifyBaseMotion(decl.property, normalized)
+        const kind = classifyBaseMotion(prop, val)
         if (kind) {
-          for (const sel of rule.selectors) {
-            motionEntries.push({
-              selector: sel.replace(/\s+/g, " ").trim(),
-              expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
-              specificity: computeSelectorSpecificity(sel),
-              important: decl.important,
-              order: rule.order,
-              kind,
-              normalizedValue: normalized,
-              hasDisplay,
-              hasImportantDisplay,
-              mediaConstraints: guaranteedConstraints,
-            })
-          }
+          push(motionEntries, {
+            kind, normalizedValue: val, hasDisplay, hasImportantDisplay, mediaConstraints: guaranteedConstraints,
+          })
         }
-        const isOuterHide = (decl.property === "display" && normalized === "none")
-          || (decl.property === "visibility" && (normalized === "hidden" || normalized === "collapse"))
-        if (isOuterHide) {
-          for (const sel of rule.selectors) {
-            outerHides.push({
-              selector: sel.replace(/\s+/g, " ").trim(),
-              expandedChains: expandFunctionalSelectors(sel).map(parseSelectorChain),
-              specificity: computeSelectorSpecificity(sel),
-              important: decl.important,
-              order: rule.order,
-              property: decl.property as "display" | "visibility",
-              mediaConstraints: guaranteedConstraints,
-            })
-          }
+        const isHide = (prop === "display" && val === "none")
+          || (prop === "visibility" && (val === "hidden" || val === "collapse"))
+        if (isHide) {
+          push(outerHides, { property: prop as "display" | "visibility", mediaConstraints: guaranteedConstraints })
         }
       }
     }
   }
 
-  const animatedEntries = motionEntries.filter((e) => e.kind === "animation")
-  const uncovered = animatedEntries
-    .filter((entry) =>
-      !entry.expandedChains.every((targetChain) =>
-        overrides.some(
-          (ov) =>
-            overrideNeutralizesBase(ov, entry)
-            && ov.expandedChains.some((overrideChain) => chainSubsumes(overrideChain, targetChain)),
+  const findUncoveredByKind = (kind: BaseMotionKind) =>
+    motionEntries
+      .filter((e) => e.kind === kind)
+      .filter((entry) =>
+        !entry.expandedChains.every((targetChain) =>
+          overrides.some(
+            (ov) =>
+              overrideNeutralizesBase(ov, entry)
+              && ov.expandedChains.some((overrideChain) => chainSubsumes(overrideChain, targetChain)),
+          ),
         ),
-      ),
-    )
-    .map((entry) => `${fileLabel} :: ${entry.selector}`)
-  const uncoveredSet = new Set(uncovered)
+      )
+      .map((entry) => `${fileLabel} :: ${entry.selector}`)
+
+  const uncoveredSet = new Set(findUncoveredByKind("animation"))
   const losingTransitionSet = new Set<string>()
   for (const entry of motionEntries) {
     const loses = overrides.some(
@@ -645,36 +682,8 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   }
 
   const uncoveredTransitionSet = new Set(
-    motionEntries
-      .filter((e) => e.kind === "transition")
-      .filter((entry) =>
-        !entry.expandedChains.every((targetChain) =>
-          overrides.some(
-            (ov) =>
-              overrideNeutralizesBase(ov, entry)
-              && ov.expandedChains.some((overrideChain) => chainSubsumes(overrideChain, targetChain)),
-          ),
-        ),
-      )
-      .map((entry) => `${fileLabel} :: ${entry.selector}`)
-      .filter((key) => !losingTransitionSet.has(key)),
+    findUncoveredByKind("transition").filter((key) => !losingTransitionSet.has(key)),
   )
-
-  const chainsOverlapForReveal = (rev: SelectorChain, hide: SelectorChain): SelectorChain | null => {
-    if (chainSubsumes(rev, hide)) return hide
-    if (chainSubsumes(hide, rev)) return rev
-    const rSub = rev.compounds.at(-1)
-    const hSub = hide.compounds.at(-1)
-    if (!rSub || !hSub) return null
-    const narrowSub = compoundSubsumes(rSub, hSub) ? hSub : compoundSubsumes(hSub, rSub) ? rSub : null
-    if (!narrowSub) return null
-    const sharesAncestor = rev.compounds.slice(0, -1).some((rc) =>
-      hide.compounds.slice(0, -1).some((hc) => compoundSubsumes(rc, hc) || compoundSubsumes(hc, rc)),
-    )
-    if (!sharesAncestor) return null
-    return { compounds: [...hide.compounds.slice(0, -1), narrowSub], combinators: hide.combinators }
-  }
-
   const overriddenReducedRevealSet = new Set<string>()
   for (const reveal of reducedReveals) {
     for (const hide of outerHides) {
@@ -698,7 +707,7 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
   }
 
   return {
-    animatedRuleCount: animatedEntries.length,
+    animatedRuleCount: motionEntries.filter((e) => e.kind === "animation").length,
     transitionOverrideCount: overrides.filter((ov) => ov.kind.startsWith("transition")).length,
     missingReduceBlock: motionEntries.length > 0 && overrides.length === 0,
     uncovered: [...uncoveredSet],
@@ -717,36 +726,32 @@ function expectMonotonicRatchet(allowlist: readonly string[], actual: string[], 
   expect(allowlist.filter((entry) => !actualSet.has(entry)), staleMsg).toEqual([])
 }
 
+let cachedAllCssAnalysis: Array<{ rel: string; res: ReturnType<typeof collectUncoveredCssAnimations> }> | null = null
+const getAllCssAnalysis = () =>
+  (cachedAllCssAnalysis ??= listAllCssFiles().map((filePath) => {
+    const rel = relFromSrc(filePath)
+    return { rel, res: collectUncoveredCssAnimations(rel, readFileSync(filePath, "utf8")) }
+  }))
+
 describe("Reduced-motion CSS static contract", () => {
   it("enforces prefers-reduced-motion coverage across all src/web/src and blog/src CSS with monotonic ratchets", () => {
-    const cssFiles = listAllCssFiles()
-    expect(cssFiles.length).toBeGreaterThanOrEqual(55)
-    expect(cssFiles.some((f) => relFromSrc(f).startsWith("blog/src/"))).toBe(true)
+    const analyzed = getAllCssAnalysis()
+    expect(analyzed.length).toBeGreaterThanOrEqual(55)
+    expect(analyzed.some((entry) => entry.rel.startsWith("blog/src/"))).toBe(true)
 
-    let totalAnimatedRules = 0
-    let totalTransitionOverrides = 0
-    const actualUncovered: string[] = []
-    const actualLosingTransitions: string[] = []
-    const actualOverriddenReveals: string[] = []
-    for (const filePath of cssFiles) {
-      const res = collectUncoveredCssAnimations(relFromSrc(filePath), readFileSync(filePath, "utf8"))
-      totalAnimatedRules += res.animatedRuleCount
-      totalTransitionOverrides += res.transitionOverrideCount
-      actualUncovered.push(...res.uncovered)
-      actualLosingTransitions.push(...res.losingTransitions)
-      actualOverriddenReveals.push(...res.overriddenReducedReveals)
-    }
+    const totalAnimatedRules = analyzed.reduce((n, e) => n + e.res.animatedRuleCount, 0)
+    const totalTransitionOverrides = analyzed.reduce((n, e) => n + e.res.transitionOverrideCount, 0)
     expect(totalAnimatedRules).toBeGreaterThanOrEqual(80)
     expect(totalTransitionOverrides).toBeGreaterThanOrEqual(30)
 
-    expectMonotonicRatchet(LEGACY_UNCOVERED_CSS_ANIMATIONS, actualUncovered,
+    expectMonotonicRatchet(LEGACY_UNCOVERED_CSS_ANIMATIONS, analyzed.flatMap((e) => e.res.uncovered),
       "New CSS animation(s) missing an effective @media (prefers-reduced-motion: reduce) neutralization rule",
       "Legacy CSS animation(s) were fixed or removed — shrink LEGACY_UNCOVERED_CSS_ANIMATIONS")
-    expectMonotonicRatchet(LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS, actualLosingTransitions,
+    expectMonotonicRatchet(LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS, analyzed.flatMap((e) => e.res.losingTransitions),
       "Reduced-motion CSS transition override(s) lose cascade specificity, !important, source order, or media constraints",
       "Legacy losing CSS transition override(s) were fixed or removed — shrink LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS")
     expect(
-      actualOverriddenReveals,
+      analyzed.flatMap((e) => e.res.overriddenReducedReveals),
       "Outer display:none / visibility:hidden outside no-preference overrides a reduced-motion reveal rule",
     ).toEqual([])
   })
@@ -802,22 +807,10 @@ describe("Reduced-motion CSS static contract", () => {
       `,
     )
     expect(syntheticBad.uncovered).toEqual([
-      "synthetic-bad.css :: .earlier",
-      "synthetic-bad.css :: .host:hover .bot",
-      "synthetic-bad.css :: .wrap .flex-spinner",
-      "synthetic-bad.css :: .badge::before",
-      "synthetic-bad.css :: .card",
-      "synthetic-bad.css :: .pill",
-      "synthetic-bad.css :: .a .b",
-      "synthetic-bad.css :: .s + .p > .b",
-      "synthetic-bad.css :: .item:not(.a)",
-      "synthetic-bad.css :: .unmatched-id-target",
-      "synthetic-bad.css :: .inverted-media",
-      "synthetic-bad.css :: .viewport-only",
-      "synthetic-bad.css :: .or-branch",
-      "synthetic-bad.css :: .unguarded-util",
-      "synthetic-bad.css :: .misordered-util",
-    ])
+      ".earlier", ".host:hover .bot", ".wrap .flex-spinner", ".badge::before", ".card", ".pill", ".a .b",
+      ".s + .p > .b", ".item:not(.a)", ".unmatched-id-target", ".inverted-media", ".viewport-only",
+      ".or-branch", ".unguarded-util", ".misordered-util",
+    ].map((sel) => `synthetic-bad.css :: ${sel}`))
 
     const syntheticGood = collectUncoveredCssAnimations(
       "synthetic-good.css",
@@ -905,63 +898,35 @@ describe("Reduced-motion CSS static contract", () => {
   })
 
   it("enforces brand transition parity and reduce blocks across all motion CSS", () => {
-    const cssFiles = listAllCssFiles()
-    const missingReduceFiles: string[] = []
-    const uncoveredBrandTransitions: string[] = []
-    for (const filePath of cssFiles) {
-      const rel = relFromSrc(filePath)
-      const res = collectUncoveredCssAnimations(rel, readFileSync(filePath, "utf8"))
-      if (res.missingReduceBlock) missingReduceFiles.push(rel)
-      if (rel.startsWith("src/components/brand/")) {
-        uncoveredBrandTransitions.push(...res.uncoveredTransitions)
-      }
-    }
-    expect(missingReduceFiles).toEqual([])
-    expect(uncoveredBrandTransitions).toEqual([])
+    const analyzed = getAllCssAnalysis()
+    expect(analyzed.filter((e) => e.res.missingReduceBlock).map((e) => e.rel)).toEqual([])
+    expect(
+      analyzed
+        .filter((e) => e.rel.startsWith("src/components/brand/"))
+        .flatMap((e) => e.res.uncoveredTransitions),
+    ).toEqual([])
 
-    const badCss = `
+    const analyze = collectUncoveredCssAnimations
+    expect(analyze("brand.css", `
       .alook-tn [data-slot="switch"] { transition: background-color 160ms ease-out; }
       .alook-tn [data-slot="switch-thumb"] { transition: transform 150ms ease; }
-      @media (prefers-reduced-motion: reduce) {
-        .alook-tn [data-slot="switch-thumb"] { transition: none; }
-      }
-    `
-    expect(collectUncoveredCssAnimations("brand.css", badCss).uncoveredTransitions).toEqual([
-      'brand.css :: .alook-tn [data-slot="switch"]',
-    ])
+      @media (prefers-reduced-motion: reduce) { .alook-tn [data-slot="switch-thumb"] { transition: none; } }
+    `).uncoveredTransitions).toEqual(['brand.css :: .alook-tn [data-slot="switch"]'])
+    expect(analyze("bad.css", ".link { transition: opacity 150ms ease; }").missingReduceBlock).toBe(true)
     expect(
-      collectUncoveredCssAnimations("bad.css", ".link { transition: opacity 150ms ease; }")
+      analyze("opt-in.css", "@media (prefers-reduced-motion: no-preference) { .card { animation: sway 300ms ease; } }")
         .missingReduceBlock,
-    ).toBe(true)
-    expect(
-      collectUncoveredCssAnimations(
-        "opt-in.css",
-        "@media (prefers-reduced-motion: no-preference) { .card { animation: sway 300ms ease; } }",
-      ).missingReduceBlock,
     ).toBe(false)
-    expect(
-      collectUncoveredCssAnimations(
-        "multiline.css",
-        `
-          .scope :is(button, a):not([data-a], [data-b]) { transition-property: opacity, transform; }
-          @media (prefers-reduced-motion: reduce) {
-            .scope :is(button, a):not(
-              [data-a],
-              [data-b]
-            ) { transition: none; }
-          }
-        `,
-      ).uncoveredTransitions,
-    ).toEqual([])
-    expect(
-      collectUncoveredCssAnimations(
-        "good.css",
-        `
-          .link { transition: opacity 150ms ease; }
-          @media (prefers-reduced-motion: reduce) { .link { transition: none; } }
-        `,
-      ).missingReduceBlock,
-    ).toBe(false)
+    expect(analyze("multiline.css", `
+      .scope :is(button, a):not([data-a], [data-b]) { transition-property: opacity, transform; }
+      @media (prefers-reduced-motion: reduce) {
+        .scope :is(button, a):not(\n [data-a],\n [data-b]\n) { transition: none; }
+      }
+    `).uncoveredTransitions).toEqual([])
+    expect(analyze("good.css", `
+      .link { transition: opacity 150ms ease; }
+      @media (prefers-reduced-motion: reduce) { .link { transition: none; } }
+    `).missingReduceBlock).toBe(false)
   })
 
   it("catches reverse-cascade outer hide overriding reduced-motion reveals (PR #2960 R1)", () => {
@@ -982,24 +947,41 @@ describe("Reduced-motion CSS static contract", () => {
 
     const syntheticBad = collectUncoveredCssAnimations("reverse-bad.css", `
       [data-state="static"] .stage .frame:not(:first-child) { display: none; }
+      [data-demo-status="static"] [data-demo-frame]:not(:first-child) { display: none; }
       @media (prefers-reduced-motion: reduce) {
         .stage .frame { display: flex; visibility: visible; }
+        .demo [data-demo-frame] { display: flex; }
+        .stage .frame-ortho.active { display: flex; }
         .later-panel { visibility: visible; }
       }
+      .stage .frame-ortho:not(:first-child) { display: none; }
       .later-panel { visibility: hidden; }
     `)
     expect(syntheticBad.overriddenReducedReveals).toEqual([
       "reverse-bad.css :: .later-panel overrides reduced-motion .later-panel",
-      'reverse-bad.css :: [data-state="static"] .stage .frame:not(:first-child) overrides reduced-motion .stage .frame',
+      "reverse-bad.css :: .stage .frame-ortho:not(:first-child) overrides reduced-motion .stage .frame-ortho.active",
+      'reverse-bad.css :: [data-demo-status="static"] [data-demo-frame]:not(:first-child) '
+        + "overrides reduced-motion .demo [data-demo-frame]",
+      'reverse-bad.css :: [data-state="static"] .stage .frame:not(:first-child) '
+        + "overrides reduced-motion .stage .frame",
     ])
 
     const syntheticGood = collectUncoveredCssAnimations("reverse-good.css", `
       @media (prefers-reduced-motion: no-preference) {
         [data-state="static"] .stage .frame:not(:first-child) { display: none; }
       }
+      @media not (prefers-reduced-motion: reduce) {
+        .stage .not-reduce-only { display: none; }
+      }
+      .page .desktop-only.compact span { display: none; }
+      [data-state="static"] .stage .rescued:not(:first-child) { display: none; }
       .panel { visibility: hidden; }
       @media (prefers-reduced-motion: reduce) {
         .stage .frame { display: flex; visibility: visible; }
+        .stage .not-reduce-only { display: block; }
+        .page .reduced-only span { display: inline; }
+        .demo .stage .rescued { display: flex; }
+        .demo [data-state="static"] .stage .rescued:not(:first-child) { display: flex; }
         .panel { visibility: visible; }
       }
     `)

@@ -389,6 +389,12 @@ describe("canonical execution plan", () => {
     expect(result.suites.unit_build_tasks).toContain("@alook/agent-driver#build")
   })
 
+  it("triggers @alook/web#test:contracts when only a blog CSS module changes (PR #2966 P1-1)", () => {
+    const result = plan(["src/web/blog/src/components/guides/guide.module.css"])
+    expect(result.full).toBe(false)
+    expect(result.suites.unit_tasks).toContain("@alook/web#test:contracts")
+  })
+
   it.each([
     {
       path: "src/web/src/hooks/community/use-friends.ts",
