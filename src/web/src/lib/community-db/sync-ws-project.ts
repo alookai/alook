@@ -121,7 +121,10 @@ function evictAndScrubHiddenBotProfileCards(
       })
     }
   }
-  void queryClient.invalidateQueries({ queryKey, exact, refetchType: "active" })
+  void queryClient.invalidateQueries(
+    { queryKey, exact, refetchType: "active" },
+    { cancelRefetch: true },
+  )
 }
 
 function hasCachedBotStateForUser(
