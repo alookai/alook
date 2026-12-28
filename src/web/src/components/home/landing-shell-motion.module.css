@@ -100,20 +100,14 @@
 }
 
 .productShell :global([data-slot="rail-tasks-glyph"]) {
-  --tb-matrix-ghost: 0.14;
   --tb-urgent-fill: #d97706;
   --tb-urgent-glow: #f59e0b;
 }
 
 :global(.dark) .productShell :global([data-slot="rail-tasks-glyph"]),
 :global([data-tn-mode="dark"]) .productShell :global([data-slot="rail-tasks-glyph"]) {
-  --tb-matrix-ghost: 0.19;
   --tb-urgent-fill: #fbbf24;
   --tb-urgent-glow: #f59e0b;
-}
-
-.productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-ghost="true"]) {
-  opacity: var(--tb-matrix-ghost);
 }
 
 .productShell :global([data-slot="rail-tasks-glyph"] [data-glyph-backlight="blocked-by-you"]) {
