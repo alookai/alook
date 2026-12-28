@@ -27,10 +27,7 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
         if (MobilePushPlugin.shouldSuppressForeground(route)) return
 
         val store = MobilePushStore(applicationContext)
-        val intentSecret = runCatching {
-            store.recordDeliveredNotification(route.notificationId)
-            store.intentSecret()
-        }.getOrNull() ?: return
+        val intentSecret = runCatching { store.intentSecret() }.getOrNull() ?: return
 
         MobilePushPlugin.createNotificationChannel(applicationContext)
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return
@@ -40,6 +37,8 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
         launchIntent.putExtra("messageId", route.messageId)
         launchIntent.putExtra("targetId", route.targetId)
         route.viewerUserId?.let { launchIntent.putExtra("viewerUserId", it) }
+        route.serverId?.let { launchIntent.putExtra("serverId", it) }
+        route.seq?.let { launchIntent.putExtra("seq", it.toString()) }
         launchIntent.putExtra(EXTRA_INTENT_SECRET, intentSecret)
         val requestCode = mobilePushNotificationRequestCode(route.notificationId)
         val pendingIntent = PendingIntent.getActivity(

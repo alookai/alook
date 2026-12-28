@@ -111,6 +111,26 @@ describe("APNs adapter", () => {
     })
   })
 
+  it("forwards optional serverId and numeric seq in APNs userInfo", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      new Response(null, { status: 200 })
+    ))
+    const serverPayload = {
+      ...payload,
+      route: { ...payload.route, serverId: "server-1", seq: 42 },
+    }
+    await expect(sendApnsNotification({ ...input("sandbox"), payload: serverPayload }, {
+      fetch: fetchMock as typeof fetch,
+      getProviderToken: vi.fn(async () => "signed-token"),
+    })).resolves.toEqual({ outcome: "sent" })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    expect(JSON.parse(init?.body as string)).toMatchObject({
+      serverId: "server-1",
+      seq: 42,
+    })
+  })
+
   it.each(["BadDeviceToken", "BadPath", "DeviceTokenNotForTopic", "Unregistered"])(
     "classifies %s as an invalid device token",
     async (reason) => {

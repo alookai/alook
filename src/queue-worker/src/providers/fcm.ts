@@ -233,6 +233,7 @@ export async function sendFcmNotification(
             messageId: input.payload.route.messageId,
             targetId: input.payload.route.targetId,
             viewerUserId: input.payload.route.viewerUserId,
+            ...(input.payload.route.serverId ? { serverId: input.payload.route.serverId } : {}),
             ...(input.payload.route.seq !== undefined ? { seq: String(input.payload.route.seq) } : {}),
           },
           android: {

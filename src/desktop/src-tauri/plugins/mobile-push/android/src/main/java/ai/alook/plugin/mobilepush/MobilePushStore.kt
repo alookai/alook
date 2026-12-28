@@ -63,12 +63,6 @@ class MobilePushStore(context: Context) {
         created
     }
 
-    fun recordDeliveredNotification(notificationId: String) = synchronized(lock) {
-        val current = mobilePushDeliveredIdsDecode(preferences.getString(DELIVERED_IDS, null))
-        val next = mobilePushDeliveredIdsRecord(current, notificationId)
-        check(preferences.edit().putString(DELIVERED_IDS, next.joinToString("\n")).commit())
-    }
-
     fun verifyLaunchIntent(
         packageName: String,
         action: String?,
@@ -76,13 +70,11 @@ class MobilePushStore(context: Context) {
         route: MobilePushRoute,
     ): Boolean = synchronized(lock) {
         val secret = preferences.getString(INTENT_SECRET, null).orEmpty()
-        val delivered = mobilePushDeliveredIdsDecode(preferences.getString(DELIVERED_IDS, null))
         mobilePushLaunchIntentAuthorized(
             packageName = packageName,
             action = action,
             expectedSecret = secret,
             providedSecret = providedSecret,
-            deliveredIds = delivered,
             route = route,
         )
     }
@@ -143,7 +135,6 @@ class MobilePushStore(context: Context) {
     companion object {
         private const val INSTALLATION_ID = "installationId"
         private const val INTENT_SECRET = "intentSecret"
-        private const val DELIVERED_IDS = "deliveredNotificationIds"
         private const val CURRENT_TOKEN = "currentToken"
         private const val ACKNOWLEDGED_TOKEN = "acknowledgedToken"
         private const val PENDING_ACTIVATIONS = "pendingActivations"

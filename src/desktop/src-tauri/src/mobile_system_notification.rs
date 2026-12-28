@@ -25,6 +25,10 @@ pub struct Activation {
     pub target_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer_user_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -162,6 +166,11 @@ pub fn validate_activation(
                 .viewer_user_id
                 .as_deref()
                 .is_some_and(|viewer| !safe_id(viewer))
+            || value
+                .server_id
+                .as_deref()
+                .is_some_and(|server| !safe_id(server))
+            || value.seq.is_some_and(|seq| seq == 0)
         {
             return Err(MobileSystemNotificationError::new(
                 "invalid_native_response",
@@ -261,6 +270,8 @@ mod tests {
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: Some("viewer_1".to_string()),
+            server_id: Some("server_1".to_string()),
+            seq: Some(42),
         };
         assert!(validate_activation(Some(value)).is_ok());
         assert!(validate_activation(None).is_ok());
@@ -270,6 +281,8 @@ mod tests {
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: None,
+            server_id: None,
+            seq: None,
         };
         assert!(validate_activation(Some(legacy)).is_ok());
 
@@ -278,6 +291,8 @@ mod tests {
             message_id: "../message".to_string(),
             target_id: "channel".to_string(),
             viewer_user_id: Some("viewer_1".to_string()),
+            server_id: None,
+            seq: None,
         };
         assert!(validate_activation(Some(invalid)).is_err());
 
@@ -286,8 +301,30 @@ mod tests {
             message_id: "message_1".to_string(),
             target_id: "channel-2".to_string(),
             viewer_user_id: Some("../viewer".to_string()),
+            server_id: None,
+            seq: None,
         };
         assert!(validate_activation(Some(invalid_viewer)).is_err());
+
+        let invalid_server = Activation {
+            notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
+            message_id: "message_1".to_string(),
+            target_id: "channel-2".to_string(),
+            viewer_user_id: Some("viewer_1".to_string()),
+            server_id: Some("../server".to_string()),
+            seq: Some(42),
+        };
+        assert!(validate_activation(Some(invalid_server)).is_err());
+
+        let invalid_seq = Activation {
+            notification_id: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e".to_string(),
+            message_id: "message_1".to_string(),
+            target_id: "channel-2".to_string(),
+            viewer_user_id: Some("viewer_1".to_string()),
+            server_id: Some("server_1".to_string()),
+            seq: Some(0),
+        };
+        assert!(validate_activation(Some(invalid_seq)).is_err());
     }
 
     #[test]

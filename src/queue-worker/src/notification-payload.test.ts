@@ -7,6 +7,7 @@ import {
 function target(overrides: Partial<{
   messageId: string
   channelId: string
+  serverId?: string
   seq?: number
   authorName: string
   content: string
@@ -157,13 +158,14 @@ describe("mobile notification payload", () => {
     expect(payload.body).toBe("Alice: Photo")
   })
 
-  it("includes positive integer seq in payload.route when present on the target", async () => {
-    const payload = await buildPushNotificationPayload(target({ seq: 42 }), "user-1")
+  it("includes positive integer seq and serverId in payload.route when present on the target", async () => {
+    const payload = await buildPushNotificationPayload(target({ serverId: "server-1", seq: 42 }), "user-1")
     expect(payload.route).toEqual({
       notificationId: payload.notificationId,
       messageId: "message-1",
       targetId: "channel-1",
       viewerUserId: "user-1",
+      serverId: "server-1",
       seq: 42,
     })
   })
