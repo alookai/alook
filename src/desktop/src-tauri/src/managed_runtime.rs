@@ -3248,10 +3248,10 @@ mod tests {
                             body.len()
                         );
                         let _ = sock.write_all(hdr.as_bytes()).await;
-                        for chunk in body.chunks(512) {
+                        for chunk in body.chunks(256) {
                             let _ = sock.write_all(chunk).await;
                             let _ = sock.flush().await;
-                            tokio::time::sleep(Duration::from_millis(55)).await;
+                            tokio::time::sleep(Duration::from_millis(90)).await;
                         }
                     } else if first.starts_with("GET /stall ") {
                         let hdr = format!(
@@ -3269,14 +3269,15 @@ mod tests {
 
         let client = build_no_redirect_http_client().unwrap();
         let policy = DownloadPolicy {
-            header_timeout: Duration::from_millis(250),
-            idle_read_timeout: Duration::from_millis(140),
-            source_total_cap: Duration::from_secs(3),
+            header_timeout: Duration::from_secs(2),
+            idle_read_timeout: Duration::from_millis(450),
+            source_total_cap: Duration::from_secs(5),
             max_resumes_per_source: 0,
         };
 
-        // 6 chunks * 55ms = ~330ms (> 2x idle_read_timeout of 140ms) succeeds cleanly.
+        // 12 chunks * 90ms (11 gaps = ~990ms > 2x 450ms idle_read_timeout) succeeds cleanly.
         let slow_url = format!("http://{addr}/slow");
+        let slow_started = Instant::now();
         let file = download_verified_file_with_policy(
             &client,
             &VerifiedDownloadSpec {
@@ -3293,6 +3294,7 @@ mod tests {
         )
         .await
         .unwrap();
+        assert!(slow_started.elapsed() >= policy.idle_read_timeout);
         assert_eq!(fs::read(file.path()).unwrap(), payload);
 
         // Stalled stream aborts at idle_read_timeout with structured IdleTimeout telemetry.
@@ -3555,9 +3557,9 @@ mod tests {
         let expected_sha = sha256_bytes_hex(&payload);
         let client = build_no_redirect_http_client().unwrap();
         let policy = DownloadPolicy {
-            header_timeout: Duration::from_millis(250),
-            idle_read_timeout: Duration::from_millis(140),
-            source_total_cap: Duration::from_secs(3),
+            header_timeout: Duration::from_secs(2),
+            idle_read_timeout: Duration::from_millis(450),
+            source_total_cap: Duration::from_secs(5),
             max_resumes_per_source: 2,
         };
 
