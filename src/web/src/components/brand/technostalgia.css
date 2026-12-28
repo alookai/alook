@@ -397,7 +397,7 @@
   border-color: transparent !important;
   background: #18181b !important;
   color: #7c8090 !important;
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 40%), inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 45%), inset 0 -1px 0 rgb(255 255 255 / 8%) !important;
   text-shadow: none !important;
 }
 
@@ -448,7 +448,7 @@
   font-size: 20px;
   border: 0 !important;
   background: var(--muted) !important;
-  box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%) !important;
+  box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%), inset 0 0 0 1px rgb(60 45 20 / 6%) !important;
   margin-inline: 2px;
   border-radius: 10px !important;
   transition: box-shadow 160ms ease-out, background-color 160ms ease-out;
@@ -466,7 +466,7 @@
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="input"]:not([class~="border-0"]):focus, [data-slot="textarea"]:not([class~="border-0"]):focus, [data-slot="input-otp-slot"][data-active="true"]) {
   background: var(--tn-body-top) !important;
-  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 55%), 0 0 16px rgb(var(--tn-neon) / 30%) !important;
+  box-shadow: 0 0 0 1px rgb(var(--tn-neon) / 55%), 0 0 16px rgb(var(--tn-neon) / 30%) !important;
 }
 
 .alook-tn :is(input, textarea)[class~="border-0"] {
@@ -573,12 +573,15 @@
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="tabs-list"]:not([data-orientation="vertical"]) {
   background: var(--tn-body) !important;
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%);
+  box-shadow: var(--tn-recessed-shadow);
 }
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="tabs-indicator"] {
   background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 35%), transparent 65%), var(--tn-plastic);
-  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 45%), 0 0 14px rgb(var(--tn-neon) / 30%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 16%),
+    0 1.5px 0 rgb(var(--tn-neon) / 45%),
+    0 0 14px rgb(var(--tn-neon) / 28%);
 }
 
 .alook-tn[data-tn-mode="dark"] [data-slot="tabs-trigger"][data-active],
