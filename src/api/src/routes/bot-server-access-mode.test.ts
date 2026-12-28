@@ -826,20 +826,29 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
           timeZone: "UTC",
           sourceMessageRef: `${channel}#1`,
         })
-        expect(createSched.status).toBe(201)
-        const schedId = ((await createSched.json()) as { event: { id: string } }).event.id
-        expect(
-          (
-            await callRw("PATCH", `/api/community/schedule/events/${schedId}`, {
-              ack: true,
-              sourceMessageRef: `${channel}#1`,
-            })
-          ).status,
-        ).toBe(200)
-        expect((await callRw("DELETE", `/api/community/schedule/events/${schedId}`)).status).toBe(
-          204,
-        )
+        expect(createSched.status).toBe(403)
       }
+
+      // Writable channel schedule CRUD still succeeds for read_write bot
+      const createOpenSched = await callRw("POST", "/api/community/schedule/events", {
+        title: "Writable reminder",
+        startAt: "2030-01-01T10:00:00.000Z",
+        timeZone: "UTC",
+        sourceMessageRef: "/Lab#1001/general#1",
+      })
+      expect(createOpenSched.status).toBe(201)
+      const openSchedId = ((await createOpenSched.json()) as { event: { id: string } }).event.id
+      expect(
+        (
+          await callRw("PATCH", `/api/community/schedule/events/${openSchedId}`, {
+            ack: true,
+            sourceMessageRef: "/Lab#1001/general#1",
+          })
+        ).status,
+      ).toBe(200)
+      expect((await callRw("DELETE", `/api/community/schedule/events/${openSchedId}`)).status).toBe(
+        204,
+      )
 
       // Household read_write bot retains Doc/State/Delete on Pages linked to read-restricted channels
       expect(
@@ -889,6 +898,250 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         (await callRw("PATCH", "/api/community/channels/ch_admin", { name: "blocked-rename" }))
           .status,
       ).toBe(403)
+    },
+  )
+
+  it(
+    "blocks remote page wakes, archived edits, restricted schedule anchors, and allows owner delete under read_only",
+    async () => {
+      const { env, wsRequests } = makeEnv()
+      const callBot = (token: string, method: string, path: string, body?: unknown) =>
+        app.request(
+          `https://alook.ai${path}`,
+          {
+            method,
+            headers: botHeaders(token, body ? { "Content-Type": "application/json" } : {}),
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          },
+          env,
+        )
+      const callHuman = (token: string, method: string, path: string, body?: unknown) =>
+        app.request(
+          `https://alook.ai${path}`,
+          {
+            method,
+            headers: humanHeaders(token, {
+              Origin: "https://alook.ai",
+              ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            }),
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          },
+          env,
+        )
+
+      // Ensure bot_ro is visible (hide_my_bots=0) so tests strictly prove server_read_only, not hide_my_bots
+      store.sqlite.exec(`
+        UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv' AND user_id = 'bot_ro';
+        INSERT INTO community_channel (
+          id, server_id, name, type, posting_policy, bot_default_permission, archived,
+          last_seq, last_visible_seq, last_message_at, message_count, created_at
+        ) VALUES
+          ('ch_arch', 'srv', 'archived-ch', 'text', 'everyone', 'write', 1, 1, 1, '${MSG_STAMP}', 1, '${STAMP}'),
+          (
+            'ch_arch_parent', 'srv', 'archived-parent', 'text', 'everyone', 'write', 1,
+            1, 1, '${MSG_STAMP}', 1, '${STAMP}'
+          ),
+          ('dm_bot_member_nf', NULL, '', 'dm', 'everyone', 'write', 0, 1, 1, '${MSG_STAMP}', 1, '${STAMP}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_adm_mem_poster', 'ch_admin', 'member', 'poster', '${STAMP}'),
+          ('cm_dm_nf_1', 'dm_bot_member_nf', 'bot_rw', 'access', '${STAMP}'),
+          ('cm_dm_nf_2', 'dm_bot_member_nf', 'member', 'access', '${STAMP}');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_arch_1', 'ch_arch', 'owner', 'archived note', 1, '${MSG_STAMP}'),
+          ('msg_arch_p_1', 'ch_arch_parent', 'owner', 'archived parent', 1, '${MSG_STAMP}'),
+          ('msg_dm_nf_1', 'dm_bot_member_nf', 'member', 'unfriended dm', 1, '${MSG_STAMP}');
+        INSERT INTO community_channel (
+          id, server_id, parent_channel_id, parent_message_id, name, type, archived,
+          last_seq, last_visible_seq, last_message_at, message_count, created_at
+        ) VALUES
+          (
+            'th_arch_child', 'srv', 'ch_arch_parent', 'msg_arch_p_1', 'Child', 'thread', 0,
+            1, 1, '${MSG_STAMP}', 1, '${STAMP}'
+          ),
+          (
+            'th_dm_nf_child', NULL, 'dm_bot_member_nf', 'msg_dm_nf_1', 'DM Thread', 'thread', 0,
+            1, 1, '${MSG_STAMP}', 1, '${STAMP}'
+          );
+        UPDATE community_channel
+          SET archived = 1, last_seq = 1, last_visible_seq = 1, message_count = 1
+          WHERE id = 'th_forum_1';
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_th_arch_1', 'th_arch_child', 'owner', 'child under archived parent', 1, '${MSG_STAMP}'),
+          ('msg_th_farch_1', 'th_forum_1', 'owner', 'archived forum reply', 1, '${MSG_STAMP}'),
+          ('msg_th_dm_nf_1', 'th_dm_nf_child', 'member', 'unfriended dm thread', 1, '${MSG_STAMP}');
+        INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES
+          ('tag_farch', 'msg_forum_1', 'ch_forum', 'archived');
+        INSERT INTO community_attachment (
+          id, uploader_id, r2_key, filename, content_type, size, upload_scope, created_at
+        ) VALUES
+          ('att_rw_open', 'owner', 'attachments/sha256/rw_open', 'a.tar.gz', 'application/gzip', 9, 'bot', '${STAMP}'),
+          ('att_arch_doc', 'owner', 'attachments/sha256/arch_doc', 'e.md', 'text/markdown', 9, 'bot', '${STAMP}');
+        INSERT INTO community_page (
+          id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at
+        ) VALUES
+          ('pg_rw_open', 'art_rw_open', 'att_rw_open', 'owner', 'bot_rw', 'page', 'Open App', '${STAMP}'),
+          ('pg_arch_doc', 'art_arch_doc', 'att_arch_doc', 'owner', 'bot_rw', 'docs', 'Archived Doc', '${STAMP}');
+        INSERT INTO community_message_page (message_id, page_id) VALUES
+          ('msg_open_1', 'pg_rw_open'),
+          ('msg_admin_1', 'pg_rw_open'),
+          ('msg_pr_1', 'pg_rw_open'),
+          ('msg_arch_1', 'pg_rw_open'),
+          ('msg_th_arch_1', 'pg_rw_open'),
+          ('msg_arch_1', 'pg_arch_doc');
+      `)
+
+      // 1. POST /pages/:id/send blocked on server_read_only, channel_read_only, perm_read, admins_only, level=nothing
+      const sendPage = (pageId: string, sourceMessageId: string, text: string) =>
+        callHuman(
+          "tok-member",
+          "POST",
+          `/api/community/pages/${pageId}/send?sourceMessageId=${sourceMessageId}`,
+          { text },
+        )
+      expect((await sendPage("pg_app", "msg_open_1", "wake ro")).status).toBe(403)
+      expect((await sendPage("pg_ro_app", "msg_ro_1", "wake bot-ro")).status).toBe(403)
+      expect((await sendPage("pg_rw_open", "msg_pr_1", "wake perm-read")).status).toBe(403)
+      expect((await sendPage("pg_rw_open", "msg_admin_1", "wake admins")).status).toBe(403)
+
+      // Positive control: external member CAN wake read_write bot on writable open channel
+      expect((await sendPage("pg_rw_open", "msg_open_1", "hello")).status).toBe(200)
+      // Mute bot_rw on ch_open with level='nothing' -> blocked 403
+      store.sqlite.exec(`
+        INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level)
+        VALUES ('ns_rw_none', 'bot_rw', NULL, 'ch_open', 'nothing');
+      `)
+      expect((await sendPage("pg_rw_open", "msg_open_1", "muted")).status).toBe(403)
+      store.sqlite.prepare("DELETE FROM community_notification_setting WHERE id = 'ns_rw_none'").run()
+
+      // 2. Archived channel & archived parent thread block PUT /state, PUT /doc, and POST /send for external member
+      for (const srcId of ["msg_arch_1", "msg_th_arch_1"]) {
+        expect(
+          (await callHuman("tok-member", "PUT", `/api/community/pages/pg_rw_open/state?sourceMessageId=${srcId}`, {
+            baseVersion: 0,
+            patch: { hacked: true },
+          })).status,
+        ).toBe(403)
+        expect(
+          (await callHuman("tok-member", "POST", `/api/community/pages/pg_rw_open/send?sourceMessageId=${srcId}`, {
+            text: "wake archived",
+          })).status,
+        ).toBe(403)
+      }
+      expect(
+        (await callHuman("tok-member", "PUT", "/api/community/pages/pg_arch_doc/doc?sourceMessageId=msg_arch_1", {
+          title: "Archived Edit",
+          markdown: "# blocked",
+          ifMatch: "v1",
+        })).status,
+      ).toBe(403)
+
+      // 3. Schedule create & rebind blocked on archived, archived parent, archived forum post, and unfriended DM
+      const blockedScheduleRefs = [
+        "/Lab#1001/archived-ch#1",
+        "/Lab#1001/archived-parent/#1#1",
+        "/Lab#1001/ideas/#1#1",
+        "/.dm/Member#0002#1",
+      ]
+      for (const sourceMessageRef of blockedScheduleRefs) {
+        expect(
+          (await callBot(tokens.rwToken, "POST", "/api/community/schedule/events", {
+            title: "Blocked",
+            startAt: "2030-01-01T10:00:00.000Z",
+            timeZone: "UTC",
+            sourceMessageRef,
+          })).status,
+          `expected POST blocked for ${sourceMessageRef}`,
+        ).toBe(403)
+      }
+      const validSched = await callBot(tokens.rwToken, "POST", "/api/community/schedule/events", {
+        title: "Valid",
+        startAt: "2030-01-01T10:00:00.000Z",
+        timeZone: "UTC",
+        sourceMessageRef: "/Lab#1001/general#1",
+      })
+      expect(validSched.status).toBe(201)
+      expect(
+        (await callBot(tokens.rwToken, "POST", "/api/community/schedule/events", {
+          title: "Missing seq",
+          startAt: "2030-01-01T10:00:00.000Z",
+          timeZone: "UTC",
+          sourceMessageRef: "/Lab#1001/general#999",
+        })).status,
+      ).toBe(404)
+      const validSchedId = ((await validSched.json()) as { event: { id: string } }).event.id
+      for (const sourceMessageRef of [...blockedScheduleRefs, "/Lab#1001/readonly-bots#1", "/Lab#1001/notices#1"]) {
+        expect(
+          (await callBot(tokens.rwToken, "PATCH", `/api/community/schedule/events/${validSchedId}`, {
+            sourceMessageRef,
+          })).status,
+          `expected PATCH rebind blocked for ${sourceMessageRef}`,
+        ).toBe(403)
+      }
+
+      // 3b. PATCH without sourceMessageRef blocked when existing anchor is read-only/archived/unfriended DM thread
+      const restrictedAnchors: Array<[string, string, string]> = [
+        ["ev_rw_ro", "ch_ro", "msg_ro_1"],
+        ["ev_rw_pr", "ch_pr", "msg_pr_1"],
+        ["ev_rw_adm", "ch_admin", "msg_admin_1"],
+        ["ev_rw_arch", "ch_arch", "msg_arch_1"],
+        ["ev_rw_arch_p", "th_arch_child", "msg_th_arch_1"],
+        ["ev_rw_dm_th", "th_dm_nf_child", "msg_th_dm_nf_1"],
+      ]
+      const insEv = store.sqlite.prepare(`
+        INSERT INTO community_schedule_event (
+          id, owner_user_id, created_by_user_id, title, description, start_at_ms, duration_minutes,
+          time_zone, recurrence_json, next_run_at_ms, source_message_id, source_channel_id,
+          created_at_ms, updated_at_ms
+        ) VALUES (?, 'owner', 'bot_rw', 'Anchored', 'd', 1900000000000, 30, 'UTC', NULL,
+          1900000000000, ?, ?, 1800000000000, 1800000000000)
+      `)
+      for (const [evId, chId, msgId] of restrictedAnchors) {
+        insEv.run(evId, msgId, chId)
+        expect(
+          (await callBot(tokens.rwToken, "PATCH", `/api/community/schedule/events/${evId}`, {
+            title: "Keep Anchor Mutate",
+          })).status,
+          `expected PATCH without sourceMessageRef blocked for ${evId} (${chId})`,
+        ).toBe(403)
+      }
+      // Rebinding a restricted-anchor schedule to a writable channel still succeeds for read_write bot
+      expect(
+        (await callBot(tokens.rwToken, "PATCH", "/api/community/schedule/events/ev_rw_arch", {
+          sourceMessageRef: "/Lab#1001/general#1",
+        })).status,
+      ).toBe(200)
+
+      // 4. Catch-22 deletion lockout: bot_ro stays 403, SDK token 403, stranger human 404, human owner 204 + alarm sync
+      expect((await callBot(tokens.roToken, "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(403)
+      const sdkDel = await app.request(
+        "https://alook.ai/api/community/schedule/events/ev_ro",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer aac_${"a".repeat(64)}`,
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+        env,
+      )
+      expect(sdkDel.status).toBe(403)
+      expect((await callHuman("tok-member", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(404)
+      expect(
+        store.sqlite.prepare("SELECT id FROM community_schedule_event WHERE id = 'ev_ro'").get(),
+      ).toBeTruthy()
+      wsRequests.length = 0
+      expect((await callHuman("tok-owner", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(204)
+      expect(
+        store.sqlite.prepare("SELECT id FROM community_schedule_event WHERE id = 'ev_ro'").get(),
+      ).toBeUndefined()
+      expect(
+        wsRequests.some(
+          (r) =>
+            r.url.includes("/owner-schedule/owner/sync-alarm")
+            && JSON.stringify(r.body).includes('"eventId":"ev_ro"')
+            && JSON.stringify(r.body).includes('"reason":"deleted"'),
+        ),
+      ).toBe(true)
     },
   )
 })

@@ -17,6 +17,7 @@ import * as communityBotPrivateInbox from "../db/queries/community/bot-private-i
 import type { StoredBotPrivateInboxEvent } from "../db/queries/community/bot-private-inbox"
 import * as communityBotWebhook from "../db/queries/community/bot-webhook"
 import * as communityMessage from "../db/queries/community/message"
+import * as communityNotificationEligibility from "../db/queries/community/notification-eligibility"
 import * as communitySchedule from "../db/queries/community/schedule"
 import { buildChannelIdAuthQuery } from "./kernel/authorize"
 import { evaluateResolvedAuthRow, type RawAuthChannelRow } from "./kernel/authorize-eval"
@@ -168,14 +169,27 @@ function buildScheduleAuditPayload(
   }
 }
 
+const DENIED_SURFACE: SurfaceResolution = {
+  canRead: false,
+  channelType: null,
+  channelRef: null,
+  prefetchedChannel: null,
+}
+
 function evaluateSurfaceAuthRow(
   row: RawAuthChannelRow | undefined,
   botUserId: string,
+  notifLookup: communityNotificationEligibility.NotificationSettingLookup,
 ): SurfaceResolution {
-  const auth = evaluateResolvedAuthRow(row, botUserId, { includeCommunicationChecks: false })
-  if (!auth.ok || !row?.ch?.id || !isStoredChannelType(row.ch.type)) {
-    return { canRead: false, channelType: null, channelRef: null, prefetchedChannel: null }
+  const auth = evaluateResolvedAuthRow(row, botUserId, { includeCommunicationChecks: true })
+  if (
+    !auth.ok || !auth.resolved.canWrite || !row?.ch?.id || !isStoredChannelType(row.ch.type)
+    || auth.resolved.channel.archived || auth.resolved.parentChannel?.archived
+  ) {
+    return DENIED_SURFACE
   }
+  const level = communityNotificationEligibility.resolveEffectiveNotificationLevel(notifLookup, auth.resolved.channel)
+  if (!communityNotificationEligibility.notificationLevelAllowsMentions(level)) return DENIED_SURFACE
   const ch = row.ch
   const chId = ch.id!
   const storedType: StoredChannelType = row.ch.type
@@ -213,21 +227,37 @@ async function fetchSurfacesBatch(
 ): Promise<Map<string, SurfaceResolution>> {
   const out = new Map<string, SurfaceResolution>()
   if (pairs.length === 0) return out
+  const uniqueBotIds = [...new Set(pairs.map((p) => p.botUserId))]
+  const slices = chunk([...pairs], SURFACE_BATCH_MAX_QUERIES)
+  const [notifLookups, rawSlices] = await Promise.all([
+    withD1Retry(
+      () => communityNotificationEligibility.loadNotificationSettingLookupsForUsers(db, uniqueBotIds),
+      { route: "bot-private-inbox:schedule-notif-settings-batch" },
+    ),
+    mapWithConcurrency(slices, 1, (slice) =>
+      withD1Retry(
+        () =>
+          runBatchDynamic(
+            db,
+            slice.map((p) =>
+              buildChannelIdAuthQuery(db, p.botUserId, true, eq(communityChannel.id, p.channelId)),
+            ),
+          ),
+        { route: "bot-private-inbox:schedule-surfaces-batch" },
+      ),
+    ),
+  ])
   const needRefFallback = new Map<
     string,
     Array<{ pair: SurfacePair; surface: SurfaceResolution }>
   >()
-  for (const slice of chunk([...pairs], SURFACE_BATCH_MAX_QUERIES)) {
-    const statements: BatchItem<"sqlite">[] = slice.map((pair) =>
-      buildChannelIdAuthQuery(db, pair.botUserId, false, eq(communityChannel.id, pair.channelId)),
-    )
-    const rawResults = await withD1Retry(() => runBatchDynamic(db, statements), {
-      route: "bot-private-inbox:schedule-surfaces-batch",
-    })
+  for (let s = 0; s < slices.length; s++) {
+    const slice = slices[s]!
+    const rawResults = rawSlices[s]!
     for (let i = 0; i < slice.length; i++) {
       const pair = slice[i]!
       const rows = rawResults[i] as RawAuthChannelRow[] | undefined
-      const resolved = evaluateSurfaceAuthRow(rows?.[0], pair.botUserId)
+      const resolved = evaluateSurfaceAuthRow(rows?.[0], pair.botUserId, notifLookups.get(pair.botUserId)!)
       out.set(pair.key, resolved)
       if (resolved.canRead && !resolved.channelRef) {
         const refKey = `${pair.channelId}\0${resolved.channelType === "dm" ? pair.botUserId : "*"}`

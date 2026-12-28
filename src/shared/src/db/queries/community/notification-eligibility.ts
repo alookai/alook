@@ -158,15 +158,20 @@ export function resolveEffectiveNotificationLevel(
     serverId: string | null;
     parentChannelId: string | null;
     defaultNotificationLevel?: string | null;
+    parentDefaultNotificationLevel?: string | null;
     type?: string | null;
   },
 ): NotificationLevelValue {
   const directChannelDefault = isChannelDefaultNotificationLevel(channel.defaultNotificationLevel)
     ? channel.defaultNotificationLevel
     : lookup.channelDefaultByChannelId?.get(channel.id);
-  const parentChannelDefault = channel.parentChannelId
-    ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
-    : undefined;
+  const parentChannelDefault = isChannelDefaultNotificationLevel(
+    channel.parentDefaultNotificationLevel,
+  )
+    ? channel.parentDefaultNotificationLevel
+    : channel.parentChannelId
+      ? lookup.channelDefaultByChannelId?.get(channel.parentChannelId)
+      : undefined;
   return resolveEffectiveNotificationLevelWithSource({
     userChannelLevel: lookup.byChannelId.get(channel.id),
     userParentLevel: channel.parentChannelId

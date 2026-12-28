@@ -82,6 +82,9 @@ const q = vi.hoisted(() => ({
     findBannedUserIdInServer: vi.fn(),
     findBannedServerIds: vi.fn(),
   },
+  communityNotificationEligibility: {
+    loadUserNotificationSettingLookup: vi.fn(),
+  },
   communityPage: {
     getOwnedPage: vi.fn(),
     getReadablePage: vi.fn(),
@@ -161,6 +164,10 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
       new Set((await Promise.all(sids.map(async (s) => ((await q.communityUserProfile.resolveHiddenBotIds(db, { kind: "server", serverId: s, viewerId: "", revealToOwner: true }, [bot])).has(bot.id) ? s : null)))).filter(Boolean) as string[]),
     )
     q.communityFriendship.isBlocked.mockResolvedValue(false)
+    q.communityNotificationEligibility.loadUserNotificationSettingLookup.mockResolvedValue({
+      byChannelId: new Map(),
+      byServerId: new Map(),
+    })
     q.communityBotPrivateInbox.deletePendingPrivateInboxEventsForSource.mockResolvedValue(undefined)
     q.communityPage.listPageLinkedChannelIds.mockResolvedValue(["chan_1"])
     q.communityPage.listReadablePageChannels.mockResolvedValue([
@@ -577,7 +584,9 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
       makeHumanSession({ userId: "member_1", email: "member@example.test" }),
     )
     q.communityPage.getReadablePage.mockResolvedValue(linkedPage())
-    mockSurfaceAccess.mockResolvedValue({ ok: false, status: 403, error: "forbidden" })
+    mockCommAccess.mockImplementation(async (_db: unknown, _id: string, uid: string) =>
+      uid === "bot_1" ? { ok: false, status: 403, error: "forbidden" } : { ok: true, value: {} },
+    )
     const deniedVt = await app.request("https://alook.ai/api/community/pages/pg_int_1/viewer-token", {
       method: "POST",
       headers: contractHeaders({ Cookie: humanCookie("tok_member"), "Content-Type": "application/json" }),
@@ -592,7 +601,7 @@ describe("interactive Alook Page routes (state, private-inbox send, visibility, 
     }, env)).status).toBe(403)
 
     // Banned creator bot also denied even if surface access mock returned ok
-    mockSurfaceAccess.mockResolvedValue({ ok: true, value: {} })
+    mockCommAccess.mockResolvedValue({ ok: true, value: {} })
     q.communityBan.findBannedUserIdInServer.mockResolvedValueOnce("bot_1").mockResolvedValueOnce("bot_1")
     const bannedVt = await app.request("https://alook.ai/api/community/pages/pg_int_1/viewer-token", {
       method: "POST",

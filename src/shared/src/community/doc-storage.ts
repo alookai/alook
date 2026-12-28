@@ -12,8 +12,8 @@ import { queries, type Database } from "../db/exports"
 import { visibilityScopeKey } from "../db/queries/community/user-profile"
 import type { ReadablePageRow } from "../db/queries/community/page"
 import {
-  requireMessageSurfaceAccessBatch,
   requireMessageSurfaceCommunicationAccessBatch,
+  type MessageSurfaceAccess,
 } from "./permissions"
 
 import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
@@ -612,6 +612,13 @@ type PageWritableChannel = {
   scope: ActorVisibilityScope
 }
 
+function isArchivedSurface(access: MessageSurfaceAccess): boolean {
+  return Boolean(
+    access.channel?.archived
+    || (access.surface === "channel" && access.parentChannel?.archived),
+  )
+}
+
 export async function authorizeHouseholdBotPageMutation(
   db: Database,
   pageId: string,
@@ -685,7 +692,10 @@ export async function resolvePageDelegation<
     viewerId,
   )
   const writableChannels = eligibleEntries
-    .filter(([channelId]) => accessByChannel.get(channelId)?.ok)
+    .filter(([channelId]) => {
+      const res = accessByChannel.get(channelId)
+      return Boolean(res?.ok && !isArchivedSurface(res.value))
+    })
     .map(([channelId, meta]) => ({ channelId, scope: pageChannelVisibilityScope(viewerId, meta) }))
   return makeResult(writableChannels.length > 0, false, writableChannels)
 }
@@ -764,8 +774,28 @@ export async function resolvePageCreatorBot(
     .map((c) => c.channelId)
   if (survivingChannelIds.length === 0) return null
 
-  const surfaceAccess = await requireMessageSurfaceAccessBatch(db, survivingChannelIds, bot.id)
-  return [...surfaceAccess.values()].some((r) => r.ok) ? { id: bot.id, name: bot.name } : null
+  const [surfaceAccess, notifLookup] = await Promise.all([
+    requireMessageSurfaceCommunicationAccessBatch(db, survivingChannelIds, bot.id),
+    queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, bot.id),
+  ])
+  const scopeByChannelId = new Map(channels.map((c) => [c.channelId, c.scope]))
+  const hasWakeableChannel = [...surfaceAccess.entries()].some(([channelId, r]) => {
+    if (!r.ok || isArchivedSurface(r.value)) return false
+    const scope = scopeByChannelId.get(channelId)
+    const ch = r.value.channel ?? {
+      id: channelId,
+      serverId: scope?.kind === "server" ? scope.serverId : null,
+      parentChannelId: null,
+    }
+    const parentDefaultNotificationLevel =
+      r.value.surface === "channel" ? r.value.parentChannel?.defaultNotificationLevel : null
+    const level = queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(
+      notifLookup,
+      { ...ch, parentDefaultNotificationLevel },
+    )
+    return queries.communityNotificationEligibility.notificationLevelAllowsMentions(level)
+  })
+  return hasWakeableChannel ? { id: bot.id, name: bot.name } : null
 }
 
 export async function resolvePageInteractiveAccess(
