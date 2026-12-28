@@ -96,14 +96,14 @@ describe("WebNotificationSettings", () => {
     const toggle = screen.getByTestId(tid.settingsWebNotificationsSwitch)
     expect(toggle).toHaveAttribute("aria-checked", "false")
     expect(screen.getByTestId(tid.settingsWebNotificationsStatus)).toHaveTextContent(
-      "Off. Turning this on asks your browser for permission.",
+      "Alerts while Alook is open.",
     )
 
     await user.click(toggle)
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"))
     expect(requestPermission).toHaveBeenCalledOnce()
     expect(screen.getByTestId(tid.settingsWebNotificationsStatus)).toHaveTextContent(
-      "Enabled for this browser.",
+      "Alerts while Alook is open.",
     )
 
     await user.click(toggle)
@@ -123,12 +123,12 @@ describe("WebNotificationSettings", () => {
     [
       "ios_install_required",
       { support: "ios_install_required" as const, permission: "unsupported" as const, enabled: false },
-      "Add Alook to your Home Screen to enable notifications.",
+      "Add to Home Screen to enable.",
     ],
     [
       "unsupported",
       { support: "unsupported" as const, permission: "unsupported" as const, enabled: false },
-      "Browser notifications are not supported in this browser.",
+      "Not supported in this browser.",
     ],
   ])("disables toggle and renders concise hint for %s state", (_label, snapshot, expectedText) => {
     render(<WebNotificationSettings userId="viewer_1" initialSnapshot={snapshot} />)
