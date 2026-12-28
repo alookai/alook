@@ -1320,67 +1320,12 @@ async fn dismiss_notifications_confirmed(
 }
 
 #[cfg(windows)]
-async fn dismiss_conversation_os(
-    viewer_user_id: &str,
-    conversation: &NotificationConversation,
-    record_ids: Vec<String>,
-    diagnostics: bool,
-) -> Result<Vec<String>, ()> {
-    use windows::core::HSTRING;
-    use windows::UI::Notifications::ToastNotificationManager;
-
-    let history = ToastNotificationManager::History().map_err(|_| ())?;
-    let group = windows_conversation_group(viewer_user_id, conversation);
-    let _ = history.RemoveGroupWithId(&HSTRING::from(group.as_str()), &HSTRING::from(WINDOWS_APP_ID));
-    if !record_ids.is_empty() {
-        dismiss_notifications_confirmed(&record_ids, diagnostics).await?;
-    }
-    Ok(record_ids)
-}
-
-#[cfg(windows)]
-async fn clear_viewer_os(
-    viewer_user_id: &str,
-    record_ids: Vec<String>,
-    diagnostics: bool,
-) -> Result<Vec<String>, ()> {
-    use windows::core::HSTRING;
-    use windows::UI::Notifications::ToastNotificationManager;
-
-    let history = ToastNotificationManager::History().map_err(|_| ())?;
-    if let Ok(delivered) = history.GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID)) {
-        if let Ok(size) = delivered.Size() {
-            for index in 0..size {
-                if let Ok(toast) = delivered.GetAt(index) {
-                    if let (Ok(tag), Ok(group)) = (toast.Tag(), toast.Group()) {
-                        let group_str = group.to_string();
-                        if windows_group_matches_viewer(&group_str, viewer_user_id) {
-                            let _ = history.RemoveGroupedTagWithId(
-                                &tag,
-                                &group,
-                                &HSTRING::from(WINDOWS_APP_ID),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !record_ids.is_empty() {
-        dismiss_notifications_confirmed(&record_ids, diagnostics).await?;
-    }
-    Ok(record_ids)
-}
-
-#[cfg(windows)]
-async fn dismiss_notifications_confirmed(
+fn dismiss_notifications_with_history(
+    history: &windows::UI::Notifications::ToastNotificationHistory,
     notification_ids: &[String],
-    _diagnostics: bool,
-) -> Result<(), ()> {
+) {
     use windows::core::HSTRING;
-    use windows::UI::Notifications::ToastNotificationManager;
 
-    let history = ToastNotificationManager::History().map_err(|_| ())?;
     if let Ok(delivered) = history.GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID)) {
         if let Ok(size) = delivered.Size() {
             for index in 0..size {
@@ -1405,6 +1350,73 @@ async fn dismiss_notifications_confirmed(
             &HSTRING::from(WINDOWS_APP_ID),
         );
     }
+}
+
+#[cfg(windows)]
+async fn dismiss_conversation_os(
+    viewer_user_id: &str,
+    conversation: &NotificationConversation,
+    record_ids: Vec<String>,
+    _diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    let history = ToastNotificationManager::History().map_err(|_| ())?;
+    let group = windows_conversation_group(viewer_user_id, conversation);
+    let _ = history.RemoveGroupWithId(
+        &HSTRING::from(group.as_str()),
+        &HSTRING::from(WINDOWS_APP_ID),
+    );
+    if !record_ids.is_empty() {
+        dismiss_notifications_with_history(&history, &record_ids);
+    }
+    Ok(record_ids)
+}
+
+#[cfg(windows)]
+async fn clear_viewer_os(
+    viewer_user_id: &str,
+    record_ids: Vec<String>,
+    _diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    let history = ToastNotificationManager::History().map_err(|_| ())?;
+    if let Ok(delivered) = history.GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID)) {
+        if let Ok(size) = delivered.Size() {
+            for index in 0..size {
+                if let Ok(toast) = delivered.GetAt(index) {
+                    if let (Ok(tag), Ok(group)) = (toast.Tag(), toast.Group()) {
+                        let group_str = group.to_string();
+                        if windows_group_matches_viewer(&group_str, viewer_user_id) {
+                            let _ = history.RemoveGroupedTagWithId(
+                                &tag,
+                                &group,
+                                &HSTRING::from(WINDOWS_APP_ID),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !record_ids.is_empty() {
+        dismiss_notifications_with_history(&history, &record_ids);
+    }
+    Ok(record_ids)
+}
+
+#[cfg(windows)]
+async fn dismiss_notifications_confirmed(
+    notification_ids: &[String],
+    _diagnostics: bool,
+) -> Result<(), ()> {
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    let history = ToastNotificationManager::History().map_err(|_| ())?;
+    dismiss_notifications_with_history(&history, notification_ids);
     Ok(())
 }
 
