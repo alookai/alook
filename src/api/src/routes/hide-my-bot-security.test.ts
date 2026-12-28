@@ -1492,15 +1492,24 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       const nonePerms = await expectJson<{ noAccessUserIds: string[] }>(
         await humanReq("tok-admin", "/api/community/channels/ch_open_none/permissions"),
       )
-      expect(nonePerms.noAccessUserIds).toContain("bot_orphan")
+      expect(nonePerms.noAccessUserIds).not.toContain("bot_orphan")
       const readPerms = await expectJson<{ readOnlyUserIds: string[] }>(
         await humanReq("tok-admin", "/api/community/channels/ch_open_read/permissions"),
       )
-      expect(readPerms.readOnlyUserIds).toContain("bot_orphan")
+      expect(readPerms.readOnlyUserIds).not.toContain("bot_orphan")
 
       expect(
         (await humanReq("tok-admin", "/api/community/channels/ch_open_none/permissions/bot_orphan", "PUT", { permission: "read" })).status,
       ).toBe(200)
+      sqlite.exec(`
+        INSERT OR REPLACE INTO community_message (id, channel_id, author_id, content, seq, created_at)
+        VALUES ('m_orph_none', 'ch_open_none', 'admin_u', 'hello', 1, '${nowIso}');
+        INSERT OR REPLACE INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at)
+        VALUES ('bot_orphan', 'ch_open_none', 'srv_open', '${nowIso}', '${nowIso}');
+        INSERT OR REPLACE INTO community_message_mark (
+          id, user_id, channel_id, message_id, note, created_at, updated_at
+        ) VALUES ('mk_orph_none', 'bot_orphan', 'ch_open_none', 'm_orph_none', 'tracking', '${nowIso}', '${nowIso}');
+      `)
       wsPayloads.length = 0
       const delPermJson = await expectJson(
         await humanReq("tok-admin", "/api/community/channels/ch_open_none/permissions/bot_orphan", "DELETE"),
@@ -1510,17 +1519,43 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         channelId: "ch_open_none",
         userId: "bot_orphan",
         permission: null,
-        resultingPermission: "none",
+        resultingPermission: "write",
       })
       const permEvents = wsPayloads
         .map((p) => (typeof p.body === "string" ? JSON.parse(p.body) : p.body) as Record<string, unknown>)
         .map((b) => (b.payload ?? b.message ?? b) as Record<string, unknown>)
         .filter((e) => e?.type === WS_EVENTS.CHANNEL_PERMISSION_CHANGE)
       expect(permEvents).toContainEqual(
+        expect.objectContaining({ channelId: "ch_open_none", userId: "bot_orphan", permission: null }),
+      )
+      expect(permEvents).not.toContainEqual(
         expect.objectContaining({ channelId: "ch_open_none", userId: "bot_orphan", permission: "none" }),
       )
+      // Actual enforcement & state cleanup still fail closed for the orphan bot.
+      const orphanReadRes = await botReq(
+        "/api/community/channels/ch_open_none/messages",
+        "GET",
+        undefined,
+        issuedOrphan.runnerKey,
+      )
+      expect(orphanReadRes.status).toBe(404)
+      const orphanFollows = sqlite
+        .prepare(
+          "SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'ch_open_none' AND bot_id = 'bot_orphan'",
+        )
+        .all()
+      const orphanMarks = sqlite
+        .prepare(
+          "SELECT user_id FROM community_message_mark WHERE channel_id = 'ch_open_none' AND user_id = 'bot_orphan'",
+        )
+        .all()
+      expect(orphanFollows).toEqual([])
+      expect(orphanMarks).toEqual([])
     } finally {
       sqlite.exec(`
+        DELETE FROM community_message_mark WHERE id = 'mk_orph_none';
+        DELETE FROM community_bot_channel_follow WHERE channel_id = 'ch_open_none' AND bot_id = 'bot_orphan';
+        DELETE FROM community_message WHERE id = 'm_orph_none';
         DELETE FROM community_channel_member WHERE channel_id IN ('ch_open_none', 'ch_open_read');
         DELETE FROM community_channel WHERE id IN ('ch_open_none', 'ch_open_read');
         DELETE FROM community_server_member WHERE id = 'sm_open_orphan';

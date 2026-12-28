@@ -1,4 +1,4 @@
-import { aliasedTable, and, eq, isNotNull, isNull, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { aliasedTable, and, eq, isNotNull, isNull, ne, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityCategory,
@@ -325,17 +325,75 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
 }
 
 /**
+ * Canonical fail-closed server-bot visibility LEFT JOIN triple:
+ * yields `botMember.hideMyBots` ONLY when `botUser` is a bot whose owner exists
+ * (`ownerUser.deletedAt IS NULL`), belongs to `serverId` (`ownerMember.id IS NOT NULL`),
+ * and is distinct from the bot (`botUser.ownerUserId <> botUser.id`); otherwise NULL.
+ * All 3 joins are guarded by `+botUser.isBot = 1` so human rows short-circuit with 0 seeks.
+ */
+export function createServerBotVisibilityJoinPlan(
+  prefix: string,
+  refs: {
+    botUser: { id: SQLWrapper; isBot: SQLWrapper; ownerUserId: SQLWrapper };
+    serverId: string | SQLWrapper;
+  },
+) {
+  const ownerUser = alias(user, `${prefix}_owner_user`);
+  const ownerMember = alias(communityServerMember, `${prefix}_owner_member`);
+  const botMember = alias(communityServerMember, `${prefix}_bot_sm`);
+  const { botUser, serverId } = refs;
+  const serverGuard = typeof serverId === "string" ? undefined : isNotNull(serverId);
+
+  const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
+    query
+      .leftJoin(
+        ownerUser,
+        and(
+          sql`+${botUser.isBot} = 1`,
+          ...(serverGuard ? [serverGuard] : []),
+          eq(ownerUser.id, botUser.ownerUserId),
+          isNull(ownerUser.deletedAt),
+        ),
+      )
+      .leftJoin(
+        ownerMember,
+        and(
+          sql`+${botUser.isBot} = 1`,
+          ...(serverGuard ? [serverGuard] : []),
+          eq(ownerMember.serverId, serverId),
+          eq(ownerMember.userId, botUser.ownerUserId),
+        ),
+      )
+      .leftJoin(
+        botMember,
+        and(
+          sql`+${botUser.isBot} = 1`,
+          ...(serverGuard ? [serverGuard] : []),
+          eq(botMember.serverId, serverId),
+          eq(botMember.userId, botUser.id),
+          isNotNull(ownerUser.id),
+          isNotNull(ownerMember.id),
+          ne(botUser.ownerUserId, botUser.id),
+        ),
+      ) as TQuery;
+
+  return { apply, ownerUser, ownerMember, botMember, ownerHideMyBots: botMember.hideMyBots };
+}
+
+/**
  * Single-query SQL form of canonical `Hide My Bots` / `hide as human`
  * classification (`resolveHiddenBotIds` / `scopeForChannel`) for a human
  * viewer `viewerUserId` in `channel` (0 extra D1 waves, 0 full-table scans):
  * - A message author is a **visible bot** iff `author.isBot = 1` AND:
  *   1. `author.ownerUserId = viewerUserId` (viewer's own bot — always visible as bot), OR
- *   2. server channel (`channel.serverId IS NOT NULL`) AND `COALESCE(bot_sm.hide_my_bots, 1) = 0`, OR
+ *   2. server channel (`channel.serverId IS NOT NULL`) AND canonical server-bot visibility
+ *      (`ownerUser.deletedAt IS NULL`, `ownerMember.id IS NOT NULL`, `ownerUserId != author.id`,
+ *      `botMember.hideMyBots = 0`), OR
  *   3. non-server channel (`dm`/`group_dm`/group thread) AND an `accepted`
  *      `community_friendship` row connects `viewerUserId` and `author.id`.
  * - Otherwise (`isHumanOrHiddenBotWhere`), the author is either a human (`isBot = 0`)
- *   or a foreign bot masked as human in `channel`'s scope.
- * Both LEFT JOINs are guarded by `+author.isBot = 1` so human authors
+ *   or a foreign/orphan bot masked as human in `channel`'s scope.
+ * All LEFT JOINs are guarded by `+author.isBot = 1` so human authors
  * short-circuit with zero extra index seeks.
  */
 export function createAuthorVisibleBotPlan(
@@ -346,25 +404,20 @@ export function createAuthorVisibleBotPlan(
     channel?: { serverId: SQLWrapper; type?: SQLWrapper };
   },
 ) {
-  const botSm = alias(communityServerMember, `${prefix}_bot_sm`);
-  const friend = alias(communityFriendship, `${prefix}_fr`);
   const { author } = refs;
   const channel = refs.channel ?? { serverId: communityChannel.serverId };
+  const serverVis = createServerBotVisibilityJoinPlan(prefix, {
+    botUser: author,
+    serverId: channel.serverId,
+  });
+  const friend = alias(communityFriendship, `${prefix}_fr`);
 
   // Single O(1) UNIQUE seek on uq_friendship_active(MIN(requester_id, addressee_id), MAX(requester_id, addressee_id))
-  // WHERE status IN ('pending', 'accepted'), plus single O(1) UNIQUE seek on uq_server_member_server_user.
-  // Both LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
+  // WHERE status IN ('pending', 'accepted'), plus canonical server-bot seeks on PK/uq_server_member_server_user.
+  // All LEFT JOINs are guarded by `+author.isBot = 1` so human authors short-circuit with zero seeks.
   const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
-    query
-      .leftJoin(
-        botSm,
-        and(
-          sql`+${author.isBot} = 1`,
-          isNotNull(channel.serverId),
-          eq(botSm.serverId, channel.serverId),
-          eq(botSm.userId, author.id),
-        ),
-      )
+    serverVis
+      .apply(query)
       .leftJoin(
         friend,
         and(
@@ -381,7 +434,7 @@ export function createAuthorVisibleBotPlan(
     +${author.isBot} = 1
     AND (
       COALESCE(${author.ownerUserId}, '') = ${viewerUserId}
-      OR (${channel.serverId} IS NOT NULL AND COALESCE(${botSm.hideMyBots}, 1) = 0)
+      OR (${channel.serverId} IS NOT NULL AND COALESCE(${serverVis.ownerHideMyBots}, 1) = 0)
       OR (${channel.serverId} IS NULL AND ${friend.id} IS NOT NULL)
     )
   )`;
@@ -391,7 +444,7 @@ export function createAuthorVisibleBotPlan(
     OR (
       COALESCE(${author.ownerUserId}, '') <> ${viewerUserId}
       AND (
-        (${channel.serverId} IS NOT NULL AND COALESCE(${botSm.hideMyBots}, 1) = 1)
+        (${channel.serverId} IS NOT NULL AND COALESCE(${serverVis.ownerHideMyBots}, 1) = 1)
         OR (${channel.serverId} IS NULL AND ${friend.id} IS NULL)
       )
     )

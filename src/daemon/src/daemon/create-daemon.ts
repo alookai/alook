@@ -457,16 +457,27 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     onCloneActivityChange: (clone, working) => {
       selfSleepScheduler?.observeCloneActivity(clone.cloneKey, working);
+      const attribution = {
+        backendId: clone.backendId ?? null,
+        model: clone.model ?? null,
+      };
+      if (!working) {
+        void telemetry.activeRuntimeTracker.observeActivity(
+          clone.agentId,
+          "idle",
+          attribution,
+          clone.cloneKey,
+        );
+      }
       if (!botSync.hasBot(clone.agentId)) return;
-      void telemetry.activeRuntimeTracker.observeActivity(
-        clone.agentId,
-        working ? "running" : "idle",
-        {
-          backendId: clone.backendId ?? null,
-          model: clone.model ?? null,
-        },
-        clone.cloneKey,
-      );
+      if (working) {
+        void telemetry.activeRuntimeTracker.observeActivity(
+          clone.agentId,
+          "running",
+          attribution,
+          clone.cloneKey,
+        );
+      }
       const emitted = syncEffectiveActivity(clone.agentId, "clone", undefined, clone.backendId);
       if (!emitted) {
         telemetry.reportClonesSnapshot(clone.agentId);
@@ -791,7 +802,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     prepareUnreadDelivery.clearAgent(agentId);
     memoryTurnTracker.clearAgent(agentId);
     memoryReminder.clearAgent(agentId);
-    telemetry.clearContextUsage(agentId, { notify: false });
+    telemetry.clearAgent(agentId);
     syncEffectiveActivity.clearAgent(agentId);
     livenessReminder.clearAgent(agentId);
   };

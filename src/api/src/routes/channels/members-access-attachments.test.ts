@@ -284,7 +284,9 @@ describe("community/channels members, access, pins, posters, and attachment uplo
       expect.objectContaining({ userId: "bot_visible", permission: "read", targetIsBot: true }),
     )
 
-    // Orphaned bot (ownerHideMyBots: null) fails closed to botDefaultPermission on override clear (never "write").
+    // Orphaned bot (ownerHideMyBots: null) fails closed in actual cleanup/enforcement (`targetIsBot: true`, `"none"`),
+    // while keeping viewer-facing HTTP response (`resultingPermission: "write"`) and WS broadcast (`permission: null`)
+    // indistinguishable from a human member.
     q.communityChannel.clearChannelPermissionOverride.mockClear()
     const botNoneChannel = { ...channel, botDefaultPermission: "none" }
     q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce({
@@ -300,7 +302,10 @@ describe("community/channels members, access, pins, posters, and attachment uplo
     ])
     const clearOrphanRes = await req.human("DELETE", "/api/community/channels/ch_1/permissions/bot_orphan", { env })
     expect(clearOrphanRes.status).toBe(200)
-    await expect(clearOrphanRes.json()).resolves.toMatchObject({ resultingPermission: "none" })
+    await expect(clearOrphanRes.json()).resolves.toMatchObject({
+      permission: null,
+      resultingPermission: "write",
+    })
     expect(q.communityChannel.clearChannelPermissionOverride).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ userId: "bot_orphan", targetIsBot: true, resultingPermission: "none" }),

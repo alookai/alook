@@ -233,11 +233,15 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         inboxAckBeacons.clearActiveTurn(info.agentId);
       }
       const manager = deps.getManager();
-      void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
-        backendId: manager?.agentBackendId(info.agentId) ?? null,
-        model: manager?.agentCurrentModel(info.agentId) ?? null,
-      });
+      const hasBot = deps.botSync.hasBot(info.agentId);
+      if (info.state !== "running" || hasBot) {
+        void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
+          backendId: manager?.agentBackendId(info.agentId) ?? null,
+          model: manager?.agentCurrentModel(info.agentId) ?? null,
+        });
+      }
       channel.recordAgentActivity(info.agentId, info.state);
+      if (!hasBot) return;
       deps.syncEffectiveActivity(info.agentId, info.state);
     },
     onAgentIdleSettled: (agentId) => {

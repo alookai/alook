@@ -47,6 +47,7 @@ function makeTelemetry(options: {
   telemetryDir?: string;
   legacyTelemetryDir?: string;
   header?: string;
+  activityReassertMs?: number;
   getManager?: () => unknown;
   getLocalClones?: () => unknown;
   getChannel?: () => unknown;
@@ -58,6 +59,7 @@ function makeTelemetry(options: {
     opts: {
       providerQuotaReader: options.providerQuotaReader ?? (async () => null),
       runtimeReport: (options.runtimeIds ?? []).map((id) => ({ id, status: "healthy" as const })),
+      ...(options.activityReassertMs !== undefined ? { activityReassertMs: options.activityReassertMs } : {}),
     },
     workingDirectoryBase: dir,
     ...(options.telemetryDir ? { telemetryDir: options.telemetryDir } : {}),
@@ -1219,5 +1221,71 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     for (const activity of resynced) telemetry.markActivityReported(activity);
     expect(await telemetry.resyncActivities()).toEqual([]);
     await telemetry.sealAndDrain();
+  });
+
+  it(
+    "clearAgent stops activityReassert, clears reportedClonesAgents/activeRuntimeTracker, and fences stale reports",
+    async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = makeTempDir("daemon-telemetry-clear-agent-");
+      let working = true;
+      const sent: HostAgentActivity[] = [];
+      const { telemetry } = makeTelemetry({
+        workingDirectoryBase: dir,
+        header: "test-clear-agent",
+        activityReassertMs: 50,
+        getManager: () => makeClaudeManager({
+          agentActivity: () => "idle",
+          liveAgentActivities: () => [],
+        }),
+        getLocalClones: () => ({
+          workingCloneAgentIds: () => (working ? ["bot-rm"] : []),
+          loadedCloneAgentIds: () => [],
+          hasWorkingClones: (id: string) => working && id === "bot-rm",
+          activeBackendId: () => "claude",
+          listCloneSnapshots: (id: string) =>
+            working && id === "bot-rm"
+              ? [{
+                  handle: "Bot#0001#2002",
+                  purpose: "Task",
+                  status: "working",
+                  createdAt: "2026-12-28T00:00:00.000Z",
+                  workingSince: "2026-12-28T00:01:00.000Z",
+                  model: "claude-opus-4-6",
+                }]
+              : [],
+        }),
+        getChannel: () => ({
+          status: "open",
+          reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
+            sent.push(payload);
+            return true;
+          }),
+        }),
+      });
+
+      await telemetry.activeRuntimeTracker.observeActivity(
+        "bot-rm",
+        "running",
+        { backendId: "claude", model: "claude-opus-4-6" },
+        "clone:bot-rm:Bot#0001#2002",
+      );
+      telemetry.recordContextUsage({ agentId: "bot-rm", used: 4_000, limit: 100_000 });
+      telemetry.reportClonesSnapshot("bot-rm");
+      telemetry.startActivityReassert("bot-rm");
+      // Immediately remove agent while the reportClonesSnapshot microtask is still pending.
+      working = false;
+      telemetry.clearAgent("bot-rm");
+      expect(telemetry.activeRuntimeTracker.isRunning("bot-rm")).toBe(false);
+
+      const sentAtClear = sent.length;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sent.length).toBe(sentAtClear);
+      expect(await telemetry.resyncActivities()).toEqual([]);
+      await telemetry.sealAndDrain();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

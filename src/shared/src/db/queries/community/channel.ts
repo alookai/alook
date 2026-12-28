@@ -1346,7 +1346,7 @@ export async function listServerChannelPermissionStates(
     const isBot = Boolean(member.isBot);
     const permission = resolveChannelPermission(
       { postingPolicy, botDefaultPermission },
-      { userId: member.userId, role: member.role, isBot, applyBotDefault: isBot && member.ownerHideMyBots !== true },
+      { userId: member.userId, role: member.role, isBot, applyBotDefault: isBot && member.ownerHideMyBots === false },
       overrideByUser.get(member.userId),
     );
     if (permission === "read") readOnlyUserIds.push(member.userId);
@@ -1512,7 +1512,7 @@ export async function transitionChannelBotDefaultPermission(
   const preservedAdminBotIds: string[] = [];
   const droppedBotIds: string[] = [];
   for (const bot of serverBots) {
-    if (bot.ownerHideMyBots !== false) continue;
+    if (bot.ownerHideMyBots === true) continue;
     if (privateAudience && !privateAudience.has(bot.userId)) continue;
     if (overrideByUser.has(bot.userId)) continue;
     if (tighteningFromWrite && canManageServer(bot.ownerRole)) {

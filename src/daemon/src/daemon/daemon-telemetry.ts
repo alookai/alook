@@ -66,6 +66,7 @@ export interface DaemonTelemetryController {
   recordContextUsage: (info: { agentId: string; used: number; limit?: number | null }) => void;
   clearContextLimit: (agentId: string) => void;
   clearContextUsage: (agentId: string, options?: { notify?: boolean }) => void;
+  clearAgent: (agentId: string) => void;
   setTokenUsageAvailability: (info: {
     agentId: string;
     backendId: BuiltinBackendId;
@@ -339,6 +340,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   const reportedClonesAgents = new Set<string>();
   const contextUsageByAgent = new Map<string, BotContextUsage>();
   const reportedContextUsageAgents = new Set<string>();
+  const clearEpochs = new Map<string, number>();
   const mainSessionIdByAgent = new Map<string, string>();
   const contextThrottle = new Map<string, { lastSentAt: number; timer: ReturnType<typeof setTimeout> | null }>();
   const cancelContextTimer = (agentId: string): void => {
@@ -356,11 +358,13 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     if (payload.contextUsage === null) reportedContextUsageAgents.delete(payload.agentId);
     else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
   };
-  const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> =>
-    Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then((sent) => {
-      if (sent === false) return;
+  const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> => {
+    const clearEpoch = clearEpochs.get(payload.agentId) ?? 0;
+    return Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then((sent) => {
+      if (sent === false || (clearEpochs.get(payload.agentId) ?? 0) !== clearEpoch) return;
       recordReportedActivity(payload);
     });
+  };
   const resolveClonesField = (
     agentId: string,
     forceEmpty = false,
@@ -509,6 +513,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     if (mode.kind === "idle") {
       pendingIdleReports.set(agentId, (pendingIdleReports.get(agentId) ?? 0) + 1);
     }
+    const clearEpoch = clearEpochs.get(agentId) ?? 0;
     const prior = activityReportTails.get(agentId) ?? Promise.resolve();
     const next = prior
       .then(async () => {
@@ -520,7 +525,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         } else if ((pendingIdleReports.get(agentId) ?? 0) > 0) {
           return;
         }
-        if (deps.isStopping()) return;
+        if (deps.isStopping() || (clearEpochs.get(agentId) ?? 0) !== clearEpoch) return;
         const requestedState = mode.kind === "idle"
           ? "idle"
           : (effectiveActivity(agentId) ?? "idle");
@@ -532,7 +537,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           },
           { includeUsage: true },
         );
-        if (deps.isStopping()) return;
+        if (deps.isStopping() || (clearEpochs.get(agentId) ?? 0) !== clearEpoch) return;
         const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
         if (stillCurrentIdle) {
           await sendActivityPayload(channel, payload);
@@ -710,6 +715,14 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     }
     activityReassertTimers.clear();
   };
+  const clearAgent = (agentId: string): void => {
+    clearEpochs.set(agentId, (clearEpochs.get(agentId) ?? 0) + 1);
+    clearContextUsage(agentId, { notify: false });
+    stopActivityReassert(agentId);
+    reportedClonesAgents.delete(agentId);
+    tokenUsageAvailability.delete(agentId);
+    void activeRuntimeTracker.clearAgent(agentId);
+  };
 
   const activeMainAgentIds = (): string[] => {
     const active = new Set<string>();
@@ -745,6 +758,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     recordContextUsage,
     clearContextLimit,
     clearContextUsage,
+    clearAgent,
     setTokenUsageAvailability: ({ agentId, backendId, status }) => {
       tokenUsageAvailability.set(agentId, { backendId, status });
       reportTelemetryForIdleAgent(agentId);

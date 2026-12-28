@@ -176,6 +176,27 @@ export class ActiveRuntimeTracker {
     await Promise.allSettled([...this.inFlight]);
   }
 
+  clearAgent(botId: string): Promise<void> {
+    const wallNow = this.nowWallMs();
+    const monoNow = this.nowMonoMs();
+    const segments: ActiveRuntimeSegment[] = [];
+    for (const [workerKey, entry] of this.active) {
+      if (entry.botId !== botId) continue;
+      this.active.delete(workerKey);
+      const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
+      entry.attribution = mergeAttribution(entry.attribution, resolved);
+      const window = this.computeCreditedWindow(entry, wallNow, monoNow);
+      if (!window || window.endMs <= window.startMs) continue;
+      segments.push({
+        startMs: window.startMs,
+        endMs: window.endMs,
+        attribution: { ...entry.attribution },
+      });
+    }
+    if (this.active.size === 0) this.clearTimer();
+    return this.flushBotSegments(botId, segments);
+  }
+
   isRunning(botId: string, workerKey?: string): boolean {
     if (workerKey !== undefined) {
       const entry = this.active.get(workerKey);

@@ -111,16 +111,30 @@ async function resolveMemberDefaultPermissionAfterClear(
 ) {
   const [targetMember] = await queries.communityMember.getMembersByUserIds(db, channel.serverId, [targetUserId])
   const targetIsBot = Boolean(targetMember?.userIsBot)
-  const hideImplicitDefault = targetIsBot && targetMember?.ownerHideMyBots === true
-  const effectiveIsBot = targetIsBot && targetMember?.ownerHideMyBots !== true
-  const resultingPermission = targetMember
+  const hideImplicitDefault = targetIsBot && isHiddenServerBotRow(targetMember!)
+  const actualEffectiveIsBot = targetIsBot && targetMember?.ownerHideMyBots !== true
+  const viewerEffectiveIsBot = targetIsBot && !hideImplicitDefault
+  const policy = { postingPolicy: channel.postingPolicy, botDefaultPermission: channel.botDefaultPermission }
+  const actualResultingPermission = targetMember
     ? resolveChannelPermission(
-        { postingPolicy: channel.postingPolicy, botDefaultPermission: channel.botDefaultPermission },
-        { userId: targetUserId, role: targetMember.role, isBot: targetIsBot, applyBotDefault: effectiveIsBot },
+        policy,
+        { userId: targetUserId, role: targetMember.role, isBot: targetIsBot, applyBotDefault: actualEffectiveIsBot },
         null,
       )
     : "none"
-  return { hideImplicitDefault, effectiveIsBot, resultingPermission }
+  const viewerResultingPermission = targetMember
+    ? resolveChannelPermission(
+        policy,
+        { userId: targetUserId, role: targetMember.role, isBot: targetIsBot, applyBotDefault: viewerEffectiveIsBot },
+        null,
+      )
+    : "none"
+  return {
+    hideImplicitDefault,
+    actualEffectiveIsBot,
+    actualResultingPermission,
+    viewerResultingPermission,
+  }
 }
 
 async function validateTargetMemberForGrant(
@@ -160,14 +174,18 @@ async function handleDeletePermissionOrPoster(
   const { db, access, channel } = guard
   const fanoutDeps = makeFanoutDeps(c, db)
 
-  const { hideImplicitDefault, effectiveIsBot, resultingPermission } =
-    await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
+  const {
+    hideImplicitDefault,
+    actualEffectiveIsBot,
+    actualResultingPermission,
+    viewerResultingPermission,
+  } = await resolveMemberDefaultPermissionAfterClear(db, channel, targetUserId)
 
   const cleared = await queries.communityChannel.clearChannelPermissionOverride(db, {
     channelId: channel.id,
     userId: targetUserId,
-    targetIsBot: effectiveIsBot,
-    resultingPermission,
+    targetIsBot: actualEffectiveIsBot,
+    resultingPermission: actualResultingPermission,
     ...(mode === "posters" ? { onlyRelation: "poster" as const } : {}),
   })
   if (!cleared.removed) {
@@ -183,7 +201,7 @@ async function handleDeletePermissionOrPoster(
     channelId: channel.id,
     userId: targetUserId,
     permission:
-      mode === "permissions" && !hideImplicitDefault && resultingPermission === "none"
+      mode === "permissions" && !hideImplicitDefault && viewerResultingPermission === "none"
         ? "none"
         : null,
   })
@@ -194,7 +212,7 @@ async function handleDeletePermissionOrPoster(
     userId: targetUserId,
     present: false,
   })
-  const extraTargetUserId = resultingPermission === "none" ? targetUserId : undefined
+  const extraTargetUserId = actualResultingPermission === "none" ? targetUserId : undefined
   const events: Array<{ event: ScopedFanoutEvent; extraTargetUserId?: string }> =
     mode === "posters"
       ? [{ event: posterEvent }, { event: permEvent, extraTargetUserId }]
@@ -209,7 +227,7 @@ async function handleDeletePermissionOrPoster(
     events,
   )
 
-  const clearedMarks = effectiveIsBot ? (cleared.removedMarks ?? []) : []
+  const clearedMarks = actualEffectiveIsBot ? (cleared.removedMarks ?? []) : []
   if (cleared.removedFollows.length > 0 || clearedMarks.length > 0) {
     void fanOutDroppedBotState(
       fanoutDeps,
@@ -222,7 +240,9 @@ async function handleDeletePermissionOrPoster(
     ok: true,
     channelId: channel.id,
     userId: targetUserId,
-    ...(mode === "permissions" ? { permission: null, resultingPermission } : {}),
+    ...(mode === "permissions"
+      ? { permission: null, resultingPermission: viewerResultingPermission }
+      : {}),
   })
 }
 

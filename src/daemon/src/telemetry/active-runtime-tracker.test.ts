@@ -310,4 +310,51 @@ describe("ActiveRuntimeTracker", () => {
     expect(tracker.isRunning("bot-1")).toBe(false);
     expect(tracker.isRunning("bot-2")).toBe(false);
   });
+
+  it("clearAgent stops parent and clone workers, flushes credited time, and cancels the checkpoint timer", async () => {
+    vi.useFakeTimers();
+    try {
+      let wall = 1_700_000_000_000;
+      let mono = 0;
+      const batches: Array<{ botId: string; segments: readonly ActiveRuntimeSegment[] }> = [];
+      const tracker = new ActiveRuntimeTracker({
+        recordSegment: () => {},
+        recordSegments: (botId, segments) => {
+          batches.push({ botId, segments: [...segments] });
+        },
+        nowWallMs: () => wall,
+        nowMonoMs: () => mono,
+        checkpointIntervalMs: 30_000,
+      });
+
+      await tracker.observeActivity("bot-1", "running", { backendId: "claude", model: "claude-opus-4-6" });
+      await tracker.observeActivity(
+        "bot-1",
+        "running",
+        { backendId: "codex-cli", model: "gpt-5.4" },
+        "clone:bot-1:Bot#0001#1001",
+      );
+      await tracker.observeActivity("bot-2", "running", { backendId: "claude", model: null });
+
+      wall += 10_000;
+      mono += 10_000;
+      await tracker.clearAgent("bot-1");
+      expect(tracker.isRunning("bot-1")).toBe(false);
+      expect(tracker.isRunning("bot-2")).toBe(true);
+      expect(batches).toHaveLength(1);
+      expect(batches[0]!.botId).toBe("bot-1");
+      expect(batches[0]!.segments).toHaveLength(2);
+
+      // Clear remaining bot: checkpoint timer must stop so future intervals record nothing.
+      await tracker.clearAgent("bot-2");
+      expect(tracker.isRunning("bot-2")).toBe(false);
+      const countAfterAllCleared = batches.length;
+      wall += 90_000;
+      mono += 90_000;
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(batches).toHaveLength(countAfterAllCleared);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

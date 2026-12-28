@@ -5,6 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
+import { ActiveRuntimeTracker } from "../telemetry/active-runtime-tracker.js";
 import { DailyTokenUsageStore } from "../telemetry/daily-token-usage.js";
 import { OpTelemetryBuffer } from "../telemetry/op-telemetry-buffer.js";
 import { PiiStore } from "../pii/store.js";
@@ -5335,6 +5336,7 @@ async function startReminderDaemon(opts: {
   logger?: Parameters<typeof makeTestDaemon>[1]["logger"];
   emitTurnStartedOnSend?: boolean;
   cloneMidTurnDelivery?: "steer" | "next_turn_queue";
+  activityReassertMs?: number;
 }) {
   const root = makeTempWorkdir(`daemon-reminder-${opts.botId}-`, opts.botId);
   const sockets: FakeSocket[] = [];
@@ -5391,6 +5393,7 @@ async function startReminderDaemon(opts: {
     sessionFactory,
     capabilities: ["read", "send"],
     ...(opts.logger ? { logger: opts.logger } : {}),
+    ...(opts.activityReassertMs !== undefined ? { activityReassertMs: opts.activityReassertMs } : {}),
     runningLivenessClock: clock.clock,
   });
   sockets[0]!.emit("open");
@@ -6143,5 +6146,72 @@ describe("local triggers daemon lifecycle wiring", () => {
       // Managed bot directory must stay intact on reconnect (cannot distinguish deactivate vs delete).
       expect(existsSync(join(root, "bot_off_rm"))).toBe(true);
     });
+  });
+
+  it("clears clone ActiveRuntimeTracker, activityReassert timer, and reportedClonesAgents on bot:removed", async () => {
+    const observeSpy = vi.spyOn(ActiveRuntimeTracker.prototype, "observeActivity");
+    try {
+      let serverBots = [{ id: "bot_clone_rm", name: "CloneRmBot", discriminator: "7301", runtime: "codex" }];
+      await withReminderDaemon({
+        botId: "bot_clone_rm",
+        name: "CloneRmBot",
+        discriminator: "7301",
+        emitTurnStartedOnSend: true,
+        activityReassertMs: 40,
+        routes: [["/api/community/daemon/bots", () => ({ bots: serverBots })]],
+      }, async (h) => {
+        h.event("kickoff", "launch_clone_rm");
+        await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+        await h.endTurn();
+
+        const { createRes, msgRes } = await h.spawnClone("worker", "busy clone work");
+        expect(createRes.status).toBe(200);
+        expect(msgRes.status).toBe(200);
+        await vi.waitFor(() => expect(h.cloneSessions).toHaveLength(1));
+
+        // Wait until clone is actively tracked as running and reported via agent_activity.
+        const runningIdx = await vi.waitFor(() => {
+          const idx = observeSpy.mock.calls.findIndex(
+            (call) => call[0] === "bot_clone_rm" && call[1] === "running" && String(call[3]).startsWith("clone:"),
+          );
+          expect(idx).toBeGreaterThanOrEqual(0);
+          return idx;
+        });
+        const cloneWorkerKey = String(observeSpy.mock.calls[runningIdx]![3]);
+        const trackerInstance = observeSpy.mock.instances[runningIdx] as ActiveRuntimeTracker;
+        expect(trackerInstance.isRunning("bot_clone_rm", cloneWorkerKey)).toBe(true);
+
+        const ws = h.sockets[0]!;
+        const sentActivityForBot = () =>
+          ws.sent
+            .map((raw) => JSON.parse(raw) as Record<string, unknown>)
+            .filter((frame) => frame.type === "agent_activity" && frame.agentId === "bot_clone_rm");
+        await vi.waitFor(() => expect(sentActivityForBot().length).toBeGreaterThanOrEqual(1));
+
+        // Remove bot while its clone is actively running.
+        serverBots = [];
+        h.removeBot();
+        await vi.waitFor(() => expect(trackerInstance.isRunning("bot_clone_rm")).toBe(false));
+
+        // No further activityReassert frames may fire for the removed bot.
+        const countAfterRemove = sentActivityForBot().length;
+        await new Promise((r) => setTimeout(r, 120));
+        expect(sentActivityForBot().length).toBe(countAfterRemove);
+
+        // Reconnect: ready activities must not resurrect a phantom idle entry from reportedClonesAgents.
+        const readyBefore = ws.sent.filter((raw) => (JSON.parse(raw) as { type?: string }).type === "ready").length;
+        ws.emit("open");
+        await vi.waitFor(() => {
+          const readyFrames = ws.sent
+            .map((raw) => JSON.parse(raw) as { type?: string; activities?: Array<{ agentId: string }> })
+            .filter((f) => f.type === "ready");
+          expect(readyFrames.length).toBeGreaterThan(readyBefore);
+          const latest = readyFrames[readyFrames.length - 1]!;
+          expect((latest.activities ?? []).some((a) => a.agentId === "bot_clone_rm")).toBe(false);
+        });
+      });
+    } finally {
+      observeSpy.mockRestore();
+    }
   });
 });
