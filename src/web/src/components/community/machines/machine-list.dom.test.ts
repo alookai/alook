@@ -32,6 +32,10 @@ const mocks = vi.hoisted(() => ({
   capacity: { current: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } },
   machines: { current: [] as unknown[] },
   bots: { current: [] as Array<{ id: string; name: string; machineId: string }> },
+  botsLoading: { current: false },
+  botsError: { current: false },
+  botsObserved: { current: true as boolean | undefined },
+  botsDataMissing: { current: false },
   tauri: { current: false },
   tauriMobile: { current: false },
   isMobileViewport: { current: false },
@@ -183,7 +187,16 @@ vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await 
         },
   }),
 }))
-vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: mocks.bots.current }) }))
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: () => ({
+    bots: mocks.bots.current,
+    isPending: mocks.botsLoading.current,
+    isError: mocks.botsError.current,
+    data: mocks.botsDataMissing.current || mocks.botsLoading.current || mocks.botsError.current
+      ? undefined
+      : { bots: mocks.bots.current, observed: mocks.botsObserved.current },
+  }),
+}))
 vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({ data: undefined, isPending: true, refresh: vi.fn() }) }))
 vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOriginal<typeof import("@/stores/community")>(),
   useUiHandlers: () => ({ goBackMobile: mocks.goBackMobile }),
@@ -237,6 +250,10 @@ function resetMachineMocks(latestVersion = "0.1.8") {
   mocks.machinesError.current = false
   mocks.machines.current = []
   mocks.bots.current = []
+  mocks.botsLoading.current = false
+  mocks.botsError.current = false
+  mocks.botsObserved.current = true
+  mocks.botsDataMissing.current = false
   mocks.tauri.current = false
 }
 
@@ -1185,5 +1202,71 @@ describe("machine daemon update UI", () => {
         "This machine still hosts 2 bots (Alli, Evan). Delete them in My Bots first, then you can delete the machine.",
       ),
     ).toBeInTheDocument()
+  })
+
+  it("shows the ready-for-bots strip when an online machine has 0 confirmed bots, navigates to /c/me/bots, and fires WAE telemetry", async () => {
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const owner = await createCommunityQueryOwner("user-1")
+    const navigatePath = vi.fn()
+    owner.registry.runtime.ui.setState((current) => ({
+      ...current,
+      uiHandlers: { ...current.uiHandlers, navigatePath },
+    }))
+    try {
+      mocks.machines.current = [machine({ id: "machine-1", status: "online" })]
+      mocks.bots.current = []
+      const view = renderNative(createOwnedElement(owner))
+      const strip = view.getByTestId(tid.machinesReadyForBotsStrip)
+      expect(strip).toHaveTextContent("Ready — add one or more bots.")
+      fireEvent.click(within(strip).getByRole("button", { name: "Create a bot" }))
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "machines.ready_for_bots_click",
+        surface: "machines",
+        target: "create_bot",
+      })
+      expect(navigatePath).toHaveBeenCalledWith("/c/me/bots")
+      view.unmount()
+    } finally {
+      owner.client.clear()
+      trackSpy.mockRestore()
+    }
+  })
+
+  it("hides the ready-for-bots strip unless an online machine has confirmed empty bots", () => {
+    mocks.machines.current = [machine({ id: "machine-1", status: "offline" })]
+    let view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+    view.unmount()
+
+    mocks.machines.current = [machine({ id: "machine-1", status: "online" })]
+    mocks.bots.current = [{ id: "bot-1", name: "Alli", machineId: "machine-1" }]
+    view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+    view.unmount()
+
+    mocks.bots.current = []
+    mocks.botsLoading.current = true
+    view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+    view.unmount()
+
+    mocks.botsLoading.current = false
+    mocks.botsError.current = true
+    view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+    view.unmount()
+
+    mocks.botsError.current = false
+    mocks.botsObserved.current = false
+    view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+    view.unmount()
+
+    mocks.botsObserved.current = true
+    mocks.botsDataMissing.current = true
+    view = render(React.createElement(MachineList))
+    expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
+    view.unmount()
   })
 })

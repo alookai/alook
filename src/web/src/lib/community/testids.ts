@@ -388,6 +388,7 @@ export const tid = {
   inviteCardAction: (token: string) => `community-invite-card-action-${token}`,
   machinePairOpen: "community-machine-pair-open",
   machinesCapacityBanner: "machines-capacity-banner",
+  machinesReadyForBotsStrip: "machines-ready-for-bots-strip",
   machinePairCommand: "community-machine-pair-command",
   machinePairRetry: "community-machine-pair-retry",
   machinePairCopy: "community-machine-pair-copy",
