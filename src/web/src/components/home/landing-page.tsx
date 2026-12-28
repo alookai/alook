@@ -29,7 +29,7 @@ import { LandingClosingCollage } from "./landing-closing-collage"
 import { LandingReleaseSection } from "./landing-release-section"
 import styles from "./landing-page.module.css"
 import { trackLandingCtaClicked } from "@/lib/analytics"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { useLandingScrollSnap } from "./use-landing-scroll-snap"
 
 const CLOSING_COMPANIONS = [
@@ -136,7 +136,7 @@ export function LandingPageShell({
         collapseLinksOnMobile
         highlightActions
         containerClassName={styles.siteContainer}
-        containerTestId={tid.landingHeaderContainer}
+        containerTestId={publicTid.landingHeaderContainer}
       />
       <HeroSection
         onReady={handleHeroReady}

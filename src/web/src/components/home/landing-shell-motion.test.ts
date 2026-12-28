@@ -215,4 +215,27 @@ describe("landing shell motion timeline", () => {
       galleryCameraTransform({ scale: 1.22, x: 900, y: 510 }, null),
     ).toMatchObject({ scale: 1 })
   })
+
+  it("focuses public trigger, webhook card, and schedule targets across automation, chat-apps, and schedules", () => {
+    expect(sceneSnapshot("automation", 0)).toMatchObject({ visibleMessages: 1, focus: null })
+    expect(sceneSnapshot("automation", 1)).toMatchObject({
+      visibleMessages: 2,
+      focus: "community-bot-trigger-approve",
+    })
+    expect(sceneSnapshot("automation", 5)).toMatchObject({
+      visibleMessages: 3,
+      pairSheet: "waiting",
+      focus: "bot-webhook-card-wh-demo-ci",
+    })
+    expect(sceneSnapshot("chat-apps", 5)).toMatchObject({
+      visibleMessages: 3,
+      pairSheet: "waiting",
+      focus: "bot-webhook-card-im-demo-tg",
+    })
+    expect(sceneSnapshot("schedules", 0)).toMatchObject({ visibleMessages: 1, focus: null })
+    expect(sceneSnapshot("schedules", 4)).toMatchObject({
+      visibleMessages: 2,
+      focus: "community-schedule-event-sched-overnight-pr",
+    })
+  })
 })

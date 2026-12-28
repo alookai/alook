@@ -11,6 +11,7 @@ import { useCases } from "@/lib/usecases"
 import { LandingPage } from "./landing-page"
 import { DiscordAlternativePage } from "./discord-alternative-page"
 import LandingProfileContent from "./landing-profile-content"
+import { PaperFlurry } from "./landing-sky"
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
   JSDOM: new (html?: string, options?: { url?: string }) => {
@@ -248,5 +249,25 @@ describe("standalone interactive second screen", () => {
     expect(landingCss).not.toContain("calc(100svh - 120px)")
     expect(landingCss).toContain("height: auto !important;\n    flex: 1 1 auto;\n    container-type: normal;")
     expect(cueCss).toContain("bottom: max(12px, env(safe-area-inset-bottom));")
+  })
+
+  it("renders PaperFlurry with decorative photo and generated avatars without community-avatar", () => {
+    const dom = new JSDOM(renderToStaticMarkup(createElement(PaperFlurry)), { url: "https://alook.invalid/" })
+    try {
+      const flurry = dom.window.document.querySelector('[aria-hidden="true"]')
+      expect(flurry).not.toBeNull()
+      const photoImgs = Array.from(flurry!.querySelectorAll("img"))
+      expect(photoImgs).toHaveLength(3)
+      for (const img of photoImgs) {
+        expect(img.getAttribute("alt")).toBe("")
+        expect(img.getAttribute("aria-hidden")).toBe("true")
+        expect(Number(img.getAttribute("width"))).toBeGreaterThanOrEqual(16)
+        expect(img.getAttribute("width")).toBe(img.getAttribute("height"))
+      }
+      const generatedSvgs = Array.from(flurry!.querySelectorAll("span[aria-hidden='true'] svg"))
+      expect(generatedSvgs).toHaveLength(3)
+    } finally {
+      dom.window.close()
+    }
   })
 })

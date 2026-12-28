@@ -5,7 +5,7 @@ import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCwIcon as RefreshCw } from "@/components/icons/animateicons/refresh-cw"
 import { Button } from "@/components/ui/button"
 import { useBusinessSchemaUpdateProgress } from "@/hooks/use-business-schema-update-progress"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { cn } from "@/lib/utils"
 
 const TITLE_CLASS = "font-brand text-3xl leading-tight font-bold tracking-tight text-primary"
@@ -189,7 +189,7 @@ export function BusinessSchemaUpdateOverlay({
     <div
       ref={overlayRef}
       className="fixed inset-0 z-100 flex flex-col items-center justify-center bg-background px-6 py-8 text-foreground"
-      data-testid={tid.businessSchemaUpdate}
+      data-testid={publicTid.businessSchemaUpdate}
       role={phase === "failed" ? "alert" : "status"}
       aria-busy={phase === "updating"}
     >

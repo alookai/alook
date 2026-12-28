@@ -62,7 +62,11 @@ function getPropertyKeyName(name: ts.PropertyName): string | null {
   return null
 }
 
-export function extractTestIdRegistryEntries(sourceText: string, fileName = "testids.ts"): TestIdRegistryEntry[] {
+export function extractTestIdRegistryEntries(
+  sourceText: string,
+  fileName = "testids.ts",
+  variableName = "tid",
+): TestIdRegistryEntry[] {
   const sourceFile = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true)
   const entries: TestIdRegistryEntry[] = []
 
@@ -104,7 +108,12 @@ export function extractTestIdRegistryEntries(sourceText: string, fileName = "tes
   }
 
   function visit(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "tid" && node.initializer) {
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && node.name.text === variableName
+      && node.initializer
+    ) {
       let init = node.initializer
       while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
         init = init.expression

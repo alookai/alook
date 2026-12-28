@@ -14,7 +14,7 @@ import { useTurnstile } from "@/hooks/use-turnstile"
 import { signIn, signUp, authClient } from "@/lib/auth-client"
 import { normalizeLoginMethod, rememberLastLoginMethod, type LoginMethod } from "@/lib/last-login-method"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Field, FieldError, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
@@ -614,7 +614,7 @@ function SignInForm({
     <div className="app-auth-form-viewport scrollbar-none relative flex min-h-0 w-full flex-1 overflow-x-clip">
       <div
         ref={trackRef}
-        data-testid={tid.signInStepTrack}
+        data-testid={publicTid.signInStepTrack}
         data-step-view={viewState}
         onTransitionEnd={handleTrackTransitionEnd}
         style={trackTransform ? { transform: trackTransform } : undefined}
@@ -633,7 +633,7 @@ function SignInForm({
                     <div
                       className="flex gap-3 rounded-xl bg-muted/70 p-4 text-left"
                       role="status"
-                      data-testid={tid.accountDeletionComplete}
+                      data-testid={publicTid.accountDeletionComplete}
                     >
                       <CircleCheck
                         className="mt-0.5 size-5 shrink-0 text-muted-foreground"

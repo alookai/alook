@@ -5,7 +5,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
 import { trackLandingCtaClicked } from "@/lib/analytics"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
 import { LANDING_VALUES, type LandingValue } from "./landing-content"
@@ -66,7 +66,7 @@ export function LandingValueSections({
               ))}
             </ul>
             <DocumentNavigationLink href={isLoggedIn ? "/c/me" : "/sign-in"} data-variant="default" className={cn(buttonVariants({ size: "lg" }), "mt-8")}
-              data-testid={tid.landingSectionCta(value.id)}
+              data-testid={publicTid.landingSectionCta(value.id)}
               onClick={event => trackLandingCtaClicked({ cta_name: `value_${value.id}_${isLoggedIn ? "open_app" : "get_started"}` }, event)}>{value.cta}</DocumentNavigationLink>
           </div>
           <PaperSticker className={styles.art} tilt={STICKER_TILTS[index % STICKER_TILTS.length]} tint={STICKER_TINTS[index % STICKER_TINTS.length]}>

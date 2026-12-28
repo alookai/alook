@@ -35,7 +35,7 @@ import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { useBlockingNativeBack } from "@/hooks/use-blocking-native-back"
 import { useBusinessRouteEntryCheck, useClientErrorTelemetry } from "@/hooks/use-auto-reload-blocker"
 import { reportClientError } from "@alook/shared/client-errors/collector"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 
 const VISIBLE_UPDATE_CHECK_INTERVAL_MS = 600_000
 const SW_UPDATE_COOLDOWN_MS = 60_000
@@ -720,7 +720,7 @@ export function ServiceWorkerRegistration() {
     <div
       ref={overlayRef}
       className="fixed inset-0 z-100 flex flex-col items-center justify-center gap-4 bg-background px-6 py-8 text-foreground"
-      data-testid={tid.businessSchemaUpdate}
+      data-testid={publicTid.businessSchemaUpdate}
       role={phase === "failed" ? "alert" : "status"}
       aria-busy={phase === "updating"}
     >

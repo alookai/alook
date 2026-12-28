@@ -11,6 +11,7 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const TESTIDS_PATH = resolve(REPO_ROOT, "src/web/src/lib/community/testids.ts")
+const PUBLIC_TESTIDS_PATH = resolve(REPO_ROOT, "src/web/src/lib/public-testids.ts")
 const CSS_SCAN_ROOTS = [
   "src/web/src",
   "src/web/blog/src",
@@ -81,8 +82,13 @@ describe("CSS data-testid prefix-collision contract", () => {
   })
 
   it("extracts every canonical testid entry from testids.ts and enforces zero CSS prefix collisions repo-wide", () => {
-    const registryEntries = extractTestIdRegistryEntries(readFileSync(TESTIDS_PATH, "utf8"))
+    const registryEntries = [
+      ...extractTestIdRegistryEntries(readFileSync(PUBLIC_TESTIDS_PATH, "utf8"), "public-testids.ts", "publicTid"),
+      ...extractTestIdRegistryEntries(readFileSync(TESTIDS_PATH, "utf8")),
+    ]
     expect(registryEntries.length).toBeGreaterThan(200)
+    expect(registryEntries.some((entry) => entry.key === "landingSectionCta")).toBe(true)
+    expect(registryEntries.some((entry) => entry.key === "alookLogo")).toBe(true)
     expect(registryEntries.some((entry) => entry.key === "channelRow")).toBe(true)
     expect(registryEntries.some((entry) => entry.key === "channelRowReadOnly")).toBe(true)
     expect(registryEntries.some((entry) => entry.key === "forumThreadCard")).toBe(true)
