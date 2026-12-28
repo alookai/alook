@@ -56,6 +56,7 @@ const clientErrorStateSchema = z.strictObject({
     (v) => sanitizeClientErrorEndpoint(v) === v,
     { error: "invalid endpoint" },
   ).optional(),
+  isJson: z.boolean().optional(),
   probeReason: z.string().regex(/^[a-z0-9_]{1,24}$/).optional(),
   bootKind: z.enum(BOOT_TIMING_KINDS).optional(),
   pathRefreshMs: z.number().int().min(0).max(86_400_000).optional(),

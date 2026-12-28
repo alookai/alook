@@ -93,6 +93,7 @@ export const CLIENT_ERROR_KINDS = [
   "daemon_lifecycle_event",
   "daemon_update_outcome",
   "external_bridge_reused",
+  "api_request_failed",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
@@ -240,6 +241,7 @@ export function normalizeClientErrorEvent(
     if (httpStatus !== undefined) state.httpStatus = httpStatus
     const endpoint = sanitizeClientErrorEndpoint(rawState.endpoint)
     if (endpoint) state.endpoint = endpoint
+    if (typeof rawState.isJson === "boolean") state.isJson = rawState.isJson
     if (typeof rawState.probeReason === "string" && /^[a-z0-9_]{1,24}$/.test(rawState.probeReason)) state.probeReason = rawState.probeReason
     if (typeof rawState.bootKind === "string" && BOOT_TIMING_KIND_SET.has(rawState.bootKind)) {
       state.bootKind = rawState.bootKind as (typeof BOOT_TIMING_KINDS)[number]

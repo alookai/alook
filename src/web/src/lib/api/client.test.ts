@@ -581,3 +581,362 @@ describe("safe-read skew retry on server < client", () => {
     }
   })
 })
+
+describe("API request failure auto-telemetry", () => {
+  beforeEach(async () => {
+    const { resetApiErrorTelemetryForTests } = await import("./client")
+    resetApiErrorTelemetryForTests()
+  })
+
+  it("reports non-JSON 403 and 5xx on any endpoint with redacted endpoint, isJson, and safe digest", async () => {
+    const clientErrors = await import("@/lib/client-errors")
+    const { reportApiRequestFailure } = await import("./client")
+    const report = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+
+    try {
+      const wafErr = new ApiError(
+        "Request was blocked by a network filter. Try again or switch networks.",
+        403,
+        undefined,
+        "/api/community/channels/:id/messages",
+        { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false, traceId: "8f1234-SJC" },
+      )
+      expect(
+        reportApiRequestFailure(wafErr, {
+          method: "GET",
+          path: "https://alook.ai/api/community/channels/ch_9/messages?x=1",
+        }),
+      ).toBe(true)
+      expect(report).toHaveBeenLastCalledWith(wafErr, {
+        kind: "api_request_failed",
+        boundary: "api_client",
+        code: "non_json_403",
+        noStack: true,
+        state: {
+          httpStatus: 403,
+          endpoint: "/api/community/channels/:id/messages",
+          isJson: false,
+          digest: "8f1234-SJC",
+        },
+      })
+
+      const serverErr = new ApiError("Something went wrong — please try again", 502, undefined, "/api/community/bots", {
+        kind: "server",
+        code: "server_error",
+        retryable: true,
+        isJson: true,
+        traceId: "req.with.dots",
+      })
+      expect(reportApiRequestFailure(serverErr, { method: "get", path: "/api/community/bots/" })).toBe(true)
+      expect(report).toHaveBeenLastCalledWith(serverErr, {
+        kind: "api_request_failed",
+        boundary: "api_client",
+        code: "http_502",
+        noStack: true,
+        state: {
+          httpStatus: 502,
+          endpoint: "/api/community/bots",
+          isJson: true,
+        },
+      })
+
+      // Falls back to error.endpoint when path is non-API, and omits endpoint when neither is an /api path.
+      const fallbackEndpointErr = new ApiError(
+        "Something went wrong — please try again",
+        503,
+        undefined,
+        "/api/health",
+        {
+          kind: "server",
+          code: "server_error",
+          retryable: true,
+          isJson: false,
+        },
+      )
+      expect(reportApiRequestFailure(fallbackEndpointErr, { method: "GET", path: "" })).toBe(true)
+      expect(report).toHaveBeenLastCalledWith(fallbackEndpointErr, {
+        kind: "api_request_failed",
+        boundary: "api_client",
+        code: "http_503",
+        noStack: true,
+        state: { httpStatus: 503, endpoint: "/api/health", isJson: false },
+      })
+
+      const noEndpointErr = new ApiError("Something went wrong — please try again", 500, undefined, undefined, {
+        kind: "server",
+        code: "server_error",
+        retryable: true,
+        isJson: false,
+      })
+      expect(reportApiRequestFailure(noEndpointErr, { method: "GET", path: "/not-api/probe" })).toBe(true)
+      expect(report).toHaveBeenLastCalledWith(noEndpointErr, {
+        kind: "api_request_failed",
+        boundary: "api_client",
+        code: "http_500",
+        noStack: true,
+        state: { httpStatus: 500, isJson: false },
+      })
+    } finally {
+      report.mockRestore()
+    }
+  })
+
+  it("reports network/timeout/429/JSON-403 on critical funnels and skips routine or self paths", async () => {
+    const clientErrors = await import("@/lib/client-errors")
+    const { reportApiRequestFailure } = await import("./client")
+    const report = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+
+    try {
+      const funnelCases: Array<[string, string, ApiError, string, string]> = [
+        [
+          "POST",
+          "/api/community/machines/pair",
+          new ApiError("Network error", 0, undefined, undefined, {
+            kind: "network", code: "network_error", retryable: true, isJson: false,
+          }),
+          "network_error",
+          "/api/community/machines/:id",
+        ],
+        [
+          "POST",
+          "/api/community/machines/cm_123/reconnect",
+          new ApiError("Request timed out", 0, undefined, undefined, {
+            kind: "timeout", code: "timeout", retryable: true, isJson: false,
+          }),
+          "timeout",
+          "/api/community/machines/:id/reconnect",
+        ],
+        [
+          "POST",
+          "/api/community/servers/srv_1/invites",
+          new ApiError("Too many requests", 429, undefined, undefined, {
+            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
+          }),
+          "rate_limited",
+          "/api/community/servers/:id/invites",
+        ],
+        [
+          "POST",
+          "/api/community/invites/inv_tok/join",
+          new ApiError("Not allowed", 403, undefined, undefined, {
+            kind: "permission", code: "not_allowed", retryable: false, isJson: true,
+          }),
+          "permission_denied",
+          "/api/community/invites/:id/join",
+        ],
+        [
+          "POST",
+          "/api/community/billing/checkout",
+          new ApiError("Network error", 0, undefined, undefined, {
+            kind: "network", code: "network_error", retryable: true, isJson: false,
+          }),
+          "network_error",
+          "/api/community/billing/checkout",
+        ],
+        [
+          "POST",
+          "/api/community/users/me/account-deletion/code",
+          new ApiError("Request timed out", 0, undefined, undefined, {
+            kind: "timeout", code: "timeout", retryable: true, isJson: false,
+          }),
+          "timeout",
+          "/api/community/users/me/account-deletion/code",
+        ],
+        [
+          "POST",
+          "/api/community/me/delete-account/confirm",
+          new ApiError("Too many requests", 429, undefined, undefined, {
+            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
+          }),
+          "rate_limited",
+          "/api/community/me/delete-account/confirm",
+        ],
+        [
+          "POST",
+          "/api/community/bots",
+          new ApiError("Not allowed", 403, undefined, undefined, {
+            kind: "permission", code: "not_allowed", retryable: false, isJson: true,
+          }),
+          "permission_denied",
+          "/api/community/bots",
+        ],
+        [
+          "POST",
+          "/api/community/servers",
+          new ApiError("Too many requests", 429, undefined, undefined, {
+            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
+          }),
+          "rate_limited",
+          "/api/community/servers",
+        ],
+        [
+          "POST",
+          "/api/community/channels",
+          new ApiError("Network error", 0, undefined, undefined, {
+            kind: "network", code: "network_error", retryable: true, isJson: false,
+          }),
+          "network_error",
+          "/api/community/channels",
+        ],
+      ]
+
+      for (const [method, path, err, expectedCode, expectedEndpoint] of funnelCases) {
+        expect(reportApiRequestFailure(err, { method, path }), `${method} ${path}`).toBe(true)
+        expect(report).toHaveBeenLastCalledWith(err, {
+          kind: "api_request_failed",
+          boundary: "api_critical_funnel",
+          code: expectedCode,
+          noStack: true,
+          state: {
+            httpStatus: err.status,
+            endpoint: expectedEndpoint,
+            isJson: err.isJson,
+          },
+        })
+      }
+
+      report.mockClear()
+
+      // Non-critical endpoints skip network, timeout, 429, and JSON 403.
+      for (const [method, path, err] of [
+        [
+          "GET",
+          "/api/community/servers",
+          new ApiError("Slow down", 429, undefined, undefined, {
+            kind: "rate_limited", code: "rate_limited", retryable: true, isJson: true,
+          }),
+        ],
+        [
+          "GET",
+          "/api/community/bots",
+          new ApiError("Offline", 0, undefined, undefined, {
+            kind: "network", code: "network_error", retryable: true, isJson: false,
+          }),
+        ],
+        [
+          "GET",
+          "/api/community/channels/ch_1",
+          new ApiError("Timed out", 0, undefined, undefined, {
+            kind: "timeout", code: "timeout", retryable: true, isJson: false,
+          }),
+        ],
+        [
+          "GET",
+          "/api/community/servers/s1/invites",
+          new ApiError("Denied", 403, undefined, undefined, {
+            kind: "permission", code: "not_allowed", retryable: false, isJson: true,
+          }),
+        ],
+        // Exotic 4xx on critical funnel is also skipped.
+        [
+          "POST",
+          "/api/community/bots",
+          new ApiError("Too large", 413, undefined, undefined, {
+            kind: "unknown", code: "http_413", retryable: false, isJson: true,
+          }),
+        ],
+      ] as const) {
+        expect(reportApiRequestFailure(err, { method, path })).toBe(false)
+      }
+
+      // Routine statuses are skipped even on critical funnels.
+      for (const status of [400, 401, 404, 409, 410, 422]) {
+        const err = new ApiError("Routine", status, undefined, undefined, {
+          kind: "validation", code: "invalid_input", retryable: false, isJson: true,
+        })
+        expect(reportApiRequestFailure(err, { method: "POST", path: "/api/community/machines/pair" })).toBe(false)
+      }
+
+      // Self-telemetry & analytics endpoints never recurse, even on 5xx or non-JSON 403.
+      const fatal500 = new ApiError("Something went wrong — please try again", 500, undefined, undefined, {
+        kind: "server", code: "server_error", retryable: true, isJson: false,
+      })
+      for (const selfPath of [
+        "/api/client-errors",
+        "/api/client-errors/batch",
+        "/api/analytics",
+        "/api/analytics/events?x=1",
+      ]) {
+        expect(reportApiRequestFailure(fatal500, { method: "POST", path: selfPath })).toBe(false)
+      }
+
+      expect(report).not.toHaveBeenCalled()
+    } finally {
+      report.mockRestore()
+    }
+  })
+
+  it("dedupes bursts for 30s and evicts the oldest entry past 64 keys", async () => {
+    vi.useFakeTimers()
+    const clientErrors = await import("@/lib/client-errors")
+    const { reportApiRequestFailure } = await import("./client")
+    const report = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+
+    try {
+      const err500 = new ApiError("Something went wrong — please try again", 500, undefined, undefined, {
+        kind: "server", code: "server_error", retryable: true, isJson: false,
+      })
+      expect(reportApiRequestFailure(err500, { method: "GET", path: "/api/burst/alpha" })).toBe(true)
+      expect(reportApiRequestFailure(err500, { method: "GET", path: "/api/burst/alpha" })).toBe(false)
+      expect(report).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(30_000)
+      expect(reportApiRequestFailure(err500, { method: "GET", path: "/api/burst/alpha" })).toBe(true)
+      expect(report).toHaveBeenCalledTimes(2)
+
+      // Fill 64 distinct alphabetic endpoints beyond alpha so alpha is evicted from the 64-entry map.
+      const letters = "abcdefghijklmnopqrstuvwxyz"
+      for (let i = 0; i < 64; i += 1) {
+        const seg = `${letters[Math.floor(i / 26)]}${letters[i % 26]}`
+        expect(reportApiRequestFailure(err500, { method: "GET", path: `/api/burst/${seg}` })).toBe(true)
+      }
+      // Alpha was evicted and can report again immediately even within the 30s window.
+      expect(reportApiRequestFailure(err500, { method: "GET", path: "/api/burst/alpha" })).toBe(true)
+      expect(report).toHaveBeenCalledTimes(67)
+    } finally {
+      report.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it("wires webTransport onRequestError automatically on apiFetch failures", async () => {
+    const clientErrors = await import("@/lib/client-errors")
+    const { apiFetch } = await import("./client")
+    const report = vi.spyOn(clientErrors, "reportClientError").mockReturnValue(true)
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("<html><body>Attention Required!</body></html>", {
+          status: 403,
+          headers: { "Content-Type": "text/html", "CF-Ray": "9a8b7c6d-SJC" },
+        }),
+      ),
+    )
+
+    try {
+      await expect(apiFetch("/api/community/machines/pair", { method: "POST" })).rejects.toMatchObject({
+        status: 403,
+        kind: "network_blocked",
+        isJson: false,
+        traceId: "9a8b7c6d-SJC",
+      })
+      expect(report).toHaveBeenCalledOnce()
+      expect(report.mock.calls[0]?.[1]).toEqual({
+        kind: "api_request_failed",
+        boundary: "api_critical_funnel",
+        code: "non_json_403",
+        noStack: true,
+        state: {
+          httpStatus: 403,
+          endpoint: "/api/community/machines/:id",
+          isJson: false,
+          digest: "9a8b7c6d-SJC",
+        },
+      })
+    } finally {
+      report.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+})

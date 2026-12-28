@@ -812,4 +812,56 @@ describe("POST /api/client-errors", () => {
       expect(badRes.status, JSON.stringify(badState)).toBe(400)
     }
   })
+
+  it("accepts api_request_failed with boolean isJson and digest while keeping z.strictObject strictness", async () => {
+    const { warnSpy } = spyLogs()
+    const state = {
+      httpStatus: 403,
+      endpoint: "/api/community/machines/:id",
+      isJson: false,
+      digest: "8f1234-SJC",
+    }
+    const res = await postEvents([
+      {
+        platform: "web",
+        kind: "api_request_failed",
+        appVersion: "26.12.2802",
+        webBuildId: "build-1",
+        schemaVersion: 4,
+        surface: "/c",
+        boundary: "api_critical_funnel",
+        name: "ApiError",
+        code: "non_json_403",
+        message: "Request was blocked by a network filter. Try again or switch networks.",
+        stack: [],
+        breadcrumbs: [],
+        state,
+      },
+    ])
+    expect(res.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+    const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(waePoint.blobs).toHaveLength(13)
+    expect(waePoint.blobs[5]).toBe("api_request_failed")
+    expect(waePoint.blobs[6]).toBe("api_critical_funnel")
+    expect(waePoint.blobs[9]).toBe("non_json_403")
+    expect(waePoint.doubles).toEqual([1, 0])
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(parseLoggedJson(warnSpy)).toMatchObject({
+      kind: "api_request_failed",
+      boundary: "api_critical_funnel",
+      code: "non_json_403",
+      state,
+    })
+
+    for (const badState of [
+      { isJson: "false" },
+      { isJson: 0 },
+      { httpStatus: 403, isJson: false, extraUnknownKey: true },
+      { endpoint: "/api/community/machines/pair", isJson: false },
+    ]) {
+      const badRes = await postEvents([{ platform: "web", kind: "api_request_failed", state: badState }])
+      expect(badRes.status, JSON.stringify(badState)).toBe(400)
+    }
+  })
 })

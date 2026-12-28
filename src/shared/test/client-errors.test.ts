@@ -649,4 +649,55 @@ describe("@alook/shared/client-errors", () => {
     })
     expect(poisoned.state).toBeUndefined()
   })
+
+  it("normalizes api_request_failed events and boolean state.isJson without shifting WAE indices", () => {
+    expect(CLIENT_ERROR_KINDS).toContain("api_request_failed")
+    expect(isLowSeverityClientErrorKind("api_request_failed")).toBe(false)
+
+    const nonJson = normalizeClientErrorEvent({
+      platform: "web",
+      kind: "api_request_failed",
+      appVersion: "26.12.2802",
+      webBuildId: "build-1",
+      schemaVersion: 4,
+      surface: "/c",
+      boundary: "api_critical_funnel",
+      name: "ApiError",
+      code: "non_json_403",
+      message: "Request was blocked by a network filter. Try again or switch networks.",
+      state: {
+        httpStatus: 403,
+        endpoint: "/api/community/machines/pair",
+        isJson: false,
+        digest: "8f1234-SJC",
+      },
+    })
+    expect(nonJson.state).toEqual({
+      httpStatus: 403,
+      endpoint: "/api/community/machines/:id",
+      isJson: false,
+      digest: "8f1234-SJC",
+    })
+    const point = toClientErrorWaeDataPoint(nonJson)
+    expect(point.indexes[0]).toBe("web:26.12.2802:api_request_failed")
+    expect(point.blobs).toHaveLength(13)
+    expect(point.blobs[5]).toBe("api_request_failed")
+    expect(point.blobs[6]).toBe("api_critical_funnel")
+    expect(point.blobs[9]).toBe("non_json_403")
+    expect(point.doubles).toEqual([1, 0])
+
+    const jsonTrue = normalizeClientErrorEvent({
+      platform: "web",
+      kind: "api_request_failed",
+      state: { httpStatus: 502, isJson: true },
+    })
+    expect(jsonTrue.state).toEqual({ httpStatus: 502, isJson: true })
+
+    const invalidIsJson = normalizeClientErrorEvent({
+      platform: "web",
+      kind: "api_request_failed",
+      state: { isJson: "false" as unknown as boolean },
+    })
+    expect(invalidIsJson.state).toBeUndefined()
+  })
 })
