@@ -449,8 +449,8 @@ describe("E2E UI workflow", () => {
     expect(npmIgnores).toEqual(
       expect.arrayContaining([
         { "dependency-name": "*", "update-types": ["version-update:semver-major"] },
-        { "dependency-name": "@tiptap/*", versions: ["3.35.3"] },
-        { "dependency-name": "@tanstack/react-virtual", versions: ["3.15.x"] },
+        { "dependency-name": "@tiptap/*", versions: ["3.35.2", "3.35.3"] },
+        { "dependency-name": "@tanstack/react-virtual", versions: [">=3.14.29, <3.16.0"] },
         { "dependency-name": "@playwright/*", versions: ["1.66.x"] },
         { "dependency-name": "playwright", versions: ["1.66.x"] },
         { "dependency-name": "playwright-core", versions: ["1.66.x"] },

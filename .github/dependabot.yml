@@ -52,12 +52,12 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-      # Transitive prosemirror-view@1.44.4 drops Safari/IME post-composition Enter; 3.35.4+ opens automatically
+      # prosemirror-view@1.44.4+ drops Safari/IME post-composition Enter; 3.35.4+ opens automatically
       - dependency-name: "@tiptap/*"
-        versions: ["3.35.3"]
-      # @tanstack/virtual-core@3.22.2 sync _elementMaxScrollOffset causes forced-layout regression; 3.16+ opens automatically
+        versions: ["3.35.2", "3.35.3"]
+      # virtual-core@3.20.0+ sync _elementMaxScrollOffset causes forced layouts; 3.16+ opens automatically
       - dependency-name: "@tanstack/react-virtual"
-        versions: ["3.15.x"]
+        versions: [">=3.14.29, <3.16.0"]
       # microsoft/playwright#44101 unconditional focus emulation breaks real tab occlusion; 1.67+ opens automatically
       - dependency-name: "@playwright/*"
         versions: ["1.66.x"]
