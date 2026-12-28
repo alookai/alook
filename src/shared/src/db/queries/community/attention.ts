@@ -473,9 +473,8 @@ export async function getAccountAttentionProjectionWithChannels(
   const preliminaryChannelIds = [
     ...new Set([
       ...preliminaryScopes.flatMap((s) => (s.serverId || s.parentChannelId ? [s.channelId] : [])),
-      ...preliminaryScopes.flatMap((s) =>
-        s.serverId && s.parentChannelId ? [s.parentChannelId] : [],
-      ),
+      ...preliminaryScopes.flatMap((s) => (s.parentChannelId ? [s.parentChannelId] : [])),
+      ...assignedQuestions.flatMap((r) => (r.parentChannelId ? [r.parentChannelId] : [])),
       ...questionServerChannelIds,
       ...dmRows.map((r) => r.channelId),
       ...extraQuestionDmRows.map((r) => r.channelId),

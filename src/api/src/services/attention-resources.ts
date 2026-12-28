@@ -1,7 +1,7 @@
 import {
   AccountAttentionSnapshotSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityCategoryResourceSchema,
   CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema,
-  communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner,
+  DECISION_CARD_MESSAGE_TYPE, communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner,
   type AccountAttentionProjection, type AccountAttentionSnapshot, type ActorVisibilityScope,
   type CommunityReadStateSnapshot, type CommunityResourceBundle,
 } from "@alook/shared"
@@ -55,6 +55,9 @@ export async function hydrateAttentionResources(
     ],
     profileIds: liveIncluded.profiles.map((row) => row.userId),
     messageIds: liveIncluded.messages.map((row) => row.id),
+    questionMessages: liveIncluded.messages
+      .filter((row) => row.type === DECISION_CARD_MESSAGE_TYPE)
+      .map((row) => ({ id: row.id, channelId: row.channelId })),
     serverIds: liveIncluded.servers.map((row) => row.id),
     includeCategories,
     ...(prefetchedChannels ? { prefetchedChannels } : {}),
@@ -87,6 +90,7 @@ export async function readCommunityResourceBundle(
     channelIds: string[]
     profileIds?: string[]
     messageIds?: string[]
+    questionMessages?: Array<{ id: string; channelId: string }>
     serverIds?: string[]
     includeCategories?: boolean
     includeDmPeers?: boolean
@@ -257,6 +261,9 @@ export async function readCommunityResourceBundle(
       profileScope,
       ...(usePreloadedMemberships ? { skipMemberships: true } : {}),
       ...(batchRootMedia ? { contextMessageIds: requestedMessageIds } : {}),
+      ...(batchRootMedia && input.questionMessages?.length
+        ? { contextQuestionMessages: input.questionMessages }
+        : {}),
       ...(allMessagesPrefetched
         ? {
             contextReplyToIds: prefetchedRequestedMessages.flatMap((row) =>
@@ -279,11 +286,18 @@ export async function readCommunityResourceBundle(
     categories = batched.categories
     dmPeerRows = batched.dmPeerRows
     initialProfiles = batched.initialProfiles
-    if (allMessagesPrefetched) {
+    if (allMessagesPrefetched || batched.contextIncludesReplyMedia) {
       prefetchedContext = {
         attachments: batched.contextAttachments,
         reactionsByMessage: batched.contextReactionsByMessage,
         replyRows: batched.contextReplyRows,
+        includesReplyMedia: batched.contextIncludesReplyMedia === true,
+        ...(batched.contextRespondedUserIdsByMessageId
+          ? { respondedUserIdsByMessageId: batched.contextRespondedUserIdsByMessageId }
+          : {}),
+        ...(batched.contextDismissedQuestionMessageIds
+          ? { dismissedQuestionMessageIds: batched.contextDismissedQuestionMessageIds }
+          : {}),
       }
     } else if (batchRootMedia) {
       prefetchedRootMedia = {
