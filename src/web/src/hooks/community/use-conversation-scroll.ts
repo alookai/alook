@@ -360,7 +360,10 @@ function createScrollEngine(
         return false
       }
       if (state.notifyTarget && opts?.allowNotify === false) return false
-      const computed = computeTargetScrollTop(root, state.kind, state.targetId, state.align, props.viewportInsetEnd, props.items, props.virtualizerBridge)
+      const computed = computeTargetScrollTop(
+        root, state.kind, state.targetId, state.align,
+        props.viewportInsetEnd, props.items, props.virtualizerBridge, props.viewportInsetStart,
+      )
       if (!computed) return false
       const { top, estimated } = computed
       const snappedFromSmooth = Boolean(opts?.forceSnap && writeFence?.smooth)
@@ -1330,7 +1333,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
     onScrollTargetCancelled, hasMoreNewer = false, isFetchingOlder = false, isFetchingNewer = false,
     presentVersion, presentRequest, presentPending = false, onJumpToPresent, localSubmitVersion,
     tailPaddingEnd = MESSAGE_RAIL_TAIL_PADDING_END_PX, viewportInsetEnd = 0, onInitialPositionSettled,
-    onUserTakeover, onReadingMessage, onReadingRange, virtualizerBridge,
+    onUserTakeover, onReadingMessage, onReadingRange, virtualizerBridge, viewportInsetStart,
   } = input
 
   const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, getDocumentVisible, getServerDocumentVisible)
@@ -1363,23 +1366,21 @@ export function useConversationScroll(input: ConversationScrollInput) {
       entryChanged, scrollToMessageId, initialPositionMessageId, positionEntry, positionScope, onScrollTargetPositioned,
       onScrollTargetCancelled, hasMoreNewer, isFetchingOlder, isFetchingNewer, presentVersion, presentRequest, presentPending,
       onJumpToPresent, localSubmitVersion, tailPaddingEnd, viewportInsetEnd, onInitialPositionSettled, onUserTakeover,
-      onReadingMessage, onReadingRange, virtualizerBridge,
+      onReadingMessage, onReadingRange, virtualizerBridge, viewportInsetStart,
     })
   }, [
     active, dataState, engine, entryChanged, hasMoreNewer, initialPositionMessageId, initialScrollReady,
-    isFetchingNewer, isFetchingOlder, items, localSubmitVersion, messageRows, messageWindow,
+    isFetchingNewer, isFetchingOlder, items, localSubmitVersion, messageRows, messageWindow, viewportInsetStart,
     onInitialPositionSettled, onJumpToPresent, onReadingMessage, onReadingRange, onScrollTargetCancelled,
     onScrollTargetPositioned, onUserTakeover, positionDataState, positionEntry, positionScope, positioningActive,
     presentPending, presentRequest, presentVersion, preserveInitialPresentation, scrollToMessageId, tailPaddingEnd,
     targetDataState, targetPositionDataState, trackedMessageId, viewportInsetEnd, virtualizerBridge, visible,
   ])
-
   useLayoutEffect(() => {
     if (ui.committedEntry === positionEntry && ui.committedScopeKey === scopeKey) return
     uiStore.setState((cur) => (cur.committedEntry === positionEntry && cur.committedScopeKey === scopeKey ? cur : { ...cur, committedEntry: positionEntry, committedScopeKey: scopeKey }))
     engine.resetForEntry(firstMessageKey, tailMessageKey)
   }, [engine, firstMessageKey, positionEntry, scopeKey, tailMessageKey, ui.committedEntry, ui.committedScopeKey, uiStore])
-
   useLayoutEffect(() => { engine.syncVisibility(hasMessages) }, [dataState, engine, entryChanged, hasMessages, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, positionEntry, presentPending, visible])
   useEffect(() => { engine.maybeResumePresentJump() }, [dataState, engine, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, onJumpToPresent, positionEntry, presentPending, presentRequest, visible])
   useLayoutEffect(() => { engine.syncScrollTarget() }, [engine, initialScrollReady, scrollToMessageId, targetDataState, visible])
@@ -1390,7 +1391,6 @@ export function useConversationScroll(input: ConversationScrollInput) {
   useNativeKeyboardSettle(({ deltaInsetPx }) => engine.onKeyboardSettle(deltaInsetPx))
   useEffect(() => () => engine.dispose(), [engine])
   useLayoutEffect(() => { engine.syncIndicators(false) }, [dataState, engine, hasMoreNewer, items, scrollToMessageId, tailPaddingEnd, trackedMessageId, ui.stateRevision, viewportInsetEnd, visible])
-
   const scrollToBottom = useCallback(() => engine.scrollToBottom(), [engine])
   const requestPresentPosition = useCallback((request?: MessageRequest | void, userInitiated = true) => engine.requestPresentPosition(request, userInitiated), [engine])
   const jumpTo = useCallback((messageId: string, behavior?: ScrollBehavior) => engine.jumpTo(messageId, behavior), [engine])

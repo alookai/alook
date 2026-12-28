@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => {
     registerUiHandlers: vi.fn(),
   }
   const messageActions = {
-    onToggleReaction: vi.fn(), onReact: vi.fn(), onReply: vi.fn(), onPin: vi.fn(),
+    onToggleReaction: vi.fn(), onReact: vi.fn(), onReply: vi.fn(), onPin: vi.fn(), onUnpin: vi.fn(),
     onMark: vi.fn(), onCreateThread: vi.fn(async () => {}), onCopy: vi.fn(),
     onRetry: vi.fn(), onDismiss: vi.fn(), onPreviewImage: vi.fn(),
     onPreviewAttachment: vi.fn(),

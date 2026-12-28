@@ -34,66 +34,33 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => {
 
 import { CommunityPanel } from "./community-panel"
 
-describe("CommunityPanel pinned author line", () => {
-  it("uses the canonical author and triggers the exact message jump via Jump", () => {
-    const onJumpToMessage = vi.fn()
-    const createdAt = "2026-10-16T05:00:00.000Z"
-    const view = render(<CommunityPanel
-      open
-      onOpenChange={vi.fn()}
-      kind="pinned"
-      members={[]}
-      pinned={[{
-        id: "message_1", type: "chat", seq: 42,
-        authorId: "user_1", authorName: "Stale author",
-        content: "Pinned body", createdAt,
-      }]}
-      threads={[]}
-      onOpenThread={vi.fn()}
-      onJumpToMessage={onJumpToMessage}
-    />)
-    const author = view.getByTitle("Canonical long author name")
-    const card = author.closest("article")!
-    expect(view.queryByText("Stale author")).toBeNull()
-    expect(card.querySelector("time")).toHaveAttribute("datetime", createdAt)
-    expect(card).toHaveTextContent("Pinned body")
-    fireEvent.click(view.getByRole("button", { name: "Jump" }))
-    expect(onJumpToMessage).toHaveBeenCalledExactlyOnceWith(42)
-  })
-})
-
 describe("auxiliary panel read states", () => {
-  it.each(["pinned", "threads"] as const)("keeps unknown %s separate from a successful empty snapshot during failure", kind => {
+  it("keeps unknown threads separate from a successful empty snapshot during failure", () => {
     const retry = vi.fn()
-    const props = { open: true, onOpenChange: vi.fn(), kind, members: [], pinned: [], threads: [], onOpenThread: vi.fn(),
-      pinnedError: true, threadsError: true, onRetryPinned: retry, onRetryThreads: retry }
-    const view = render(<CommunityPanel {...props} pinnedKnown={false} threadsKnown={false} />)
-    expect(view.getByRole("alert")).toHaveTextContent(`Could not load ${kind === "pinned" ? "pinned messages" : "threads"}`)
-    expect(view.queryByText("No pinned messages yet")).toBeNull()
+    const props = {
+      open: true,
+      onOpenChange: vi.fn(),
+      kind: "threads" as const,
+      members: [],
+      threads: [],
+      onOpenThread: vi.fn(),
+      threadsError: true,
+      onRetryThreads: retry,
+    }
+    const view = render(<CommunityPanel {...props} threadsKnown={false} />)
+    expect(view.getByRole("alert")).toHaveTextContent("Could not load threads")
     expect(view.queryByText("0 threads")).toBeNull()
     expect(view.queryByText("No threads yet")).toBeNull()
-    fireEvent.click(view.getByRole("button", { name: kind === "pinned" ? "Retry pinned messages" : "Retry threads" }))
+    fireEvent.click(view.getByRole("button", { name: "Retry threads" }))
     expect(retry).toHaveBeenCalledOnce()
-    view.rerender(<CommunityPanel {...props} pinnedKnown threadsKnown />)
+    view.rerender(<CommunityPanel {...props} threadsKnown />)
     expect(view.getByRole("alert")).toHaveTextContent("Could not refresh")
-    expect(view.getByText(kind === "pinned" ? "No pinned messages yet" : "No threads yet")).toBeVisible()
-  })
-
-  it("retains the pinned row and exact Jump while its background read can be retried", () => {
-    const retry = vi.fn(), jump = vi.fn()
-    const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="pinned" members={[]}
-      pinned={[{ id: "cached-pin", type: "chat", seq: 19, authorId: "user_1", content: "Saved pin" }]} threads={[]}
-      pinnedKnown pinnedError onRetryPinned={retry} onOpenThread={vi.fn()} onJumpToMessage={jump} />)
-    expect(view.getByText("Saved pin")).toBeVisible()
-    fireEvent.click(view.getByRole("button", { name: "Retry pinned messages" }))
-    expect(retry).toHaveBeenCalledOnce()
-    fireEvent.click(view.getByRole("button", { name: "Jump" }))
-    expect(jump).toHaveBeenCalledExactlyOnceWith(19)
+    expect(view.getByText("No threads yet")).toBeVisible()
   })
 
   it("retains the thread row and its destination while retrying a failed refresh", () => {
     const retry = vi.fn(), open = vi.fn()
-    const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]} pinned={[]}
+    const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]}
       threads={[{ id: "cached-thread", name: "Saved thread", messageCount: 2, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Saved opener", authorName: "Author" } }]}
       threadsKnown threadsError onRetryThreads={retry} onOpenThread={open} />)
     expect(view.getByText("Saved thread")).toBeVisible()
@@ -104,7 +71,7 @@ describe("auxiliary panel read states", () => {
   })
 
   it("renders a subtle pin indicator on pinned threads inside the single row button without nested buttons", () => {
-    const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]} pinned={[]}
+    const view = render(<CommunityPanel open onOpenChange={vi.fn()} kind="threads" members={[]}
       threads={[
         { id: "pinned-thread", name: "Pinned side thread", pinnedAt: "2026-11-02T00:00:00Z", messageCount: 4, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Opener", authorName: "Author" } },
         { id: "regular-thread", name: "Regular side thread", pinnedAt: null, messageCount: 2, lastMessageAt: "2026-11-01T00:00:00Z", parent: { text: "Opener", authorName: "Author" } },
@@ -125,7 +92,6 @@ describe("auxiliary panel read states", () => {
         onOpenChange={vi.fn()}
         kind={null}
         members={[]}
-        pinned={[]}
         threads={[]}
         onOpenThread={vi.fn()}
       />,
@@ -135,14 +101,13 @@ describe("auxiliary panel read states", () => {
     view.unmount()
   })
 
-  it("disables the outer SheetBody ScrollArea for members while keeping it for pinned and threads", () => {
+  it("disables the outer SheetBody ScrollArea for members while keeping it for threads", () => {
     const view = render(
       <CommunityPanel
         open
         onOpenChange={vi.fn()}
         kind="members"
         members={[]}
-        pinned={[]}
         threads={[]}
         onOpenThread={vi.fn()}
       />,
@@ -152,9 +117,8 @@ describe("auxiliary panel read states", () => {
       <CommunityPanel
         open
         onOpenChange={vi.fn()}
-        kind="pinned"
+        kind="threads"
         members={[]}
-        pinned={[]}
         threads={[]}
         onOpenThread={vi.fn()}
       />,

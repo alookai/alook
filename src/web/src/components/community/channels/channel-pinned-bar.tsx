@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useRef } from "react"
+import { useMemo, useRef, useState } from "react"
 import { PinOff } from "lucide-react"
 import { messagePreviewText } from "@alook/shared"
 import { ChevronDown, Pin, X } from "@/components/icons/lucide"
@@ -13,19 +13,24 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Sheet, SheetBody, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
-import { PORTALED_CHILD_OVERLAY_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
+import {
+  hasOpenInboxChildOverlay,
+  PORTALED_CHILD_OVERLAY_SELECTOR,
+} from "@/hooks/community/use-inbox-outside-dismiss"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { resolveEventTargetElement, useOutsideDismiss } from "@/hooks/use-outside-dismiss"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
+import { selectEmbeddedPreviewIds } from "@/lib/community/media/embedded-preview-attachments"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { cn } from "@/lib/utils"
 
-export type PinnedFeedProps = {
+type PinnedFeedProps = {
   pinned: readonly Msg[]
   pinnedLoading?: boolean
   pinnedKnown?: boolean
@@ -33,7 +38,7 @@ export type PinnedFeedProps = {
   onRetryPinned?: () => unknown
   canManagePins?: boolean
   onJumpToMessage?: (seq: number) => void
-  onUnpinMessage?: (messageId: string) => void
+  onUnpinMessage?: (messageId: string) => Promise<unknown> | void
   onOpenProfile?: OpenProfile
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
@@ -52,11 +57,15 @@ function authorOf(message: Msg, profiles: ReadonlyMap<string, CommunityProfile>)
   return readCommunityProfile(message.authorId ? profiles.get(message.authorId) : undefined, message.authorId ?? "")
 }
 
-export function PinnedMessagesBody(
-  props: PinnedFeedProps & { profilesByUserId: ReadonlyMap<string, CommunityProfile>; mobile?: boolean },
+function PinnedMessagesBody(
+  props: PinnedFeedProps & {
+    profilesByUserId: ReadonlyMap<string, CommunityProfile>
+    pendingUnpinIds: ReadonlySet<string>
+    mobile: boolean
+  },
 ) {
   const { pinned, pinnedLoading, pinnedKnown = true, pinnedError, onRetryPinned } = props
-  const { profilesByUserId, canManagePins, mobile, onJumpToMessage, onUnpinMessage } = props
+  const { profilesByUserId, pendingUnpinIds, canManagePins, mobile, onJumpToMessage, onUnpinMessage } = props
 
   if (pinnedLoading && pinned.length === 0) {
     return (
@@ -86,7 +95,10 @@ export function PinnedMessagesBody(
           {pinned.map((message) => {
             const author = authorOf(message, profilesByUserId)
             const text = message.content?.trim() ?? ""
-            const visibleAttachments = (message.attachments ?? []).map((attachment, index) => ({ attachment, index }))
+            const embeddedIds = selectEmbeddedPreviewIds(text, message.attachments)
+            const visibleAttachments = (message.attachments ?? [])
+              .map((attachment, index) => ({ attachment, index }))
+              .filter(({ attachment }) => !attachment.id || !embeddedIds.has(attachment.id))
             const hasRich = Boolean(visibleAttachments.length || message.pages?.length || message.embeds?.length)
             return (
               <article
@@ -120,6 +132,7 @@ export function PinnedMessagesBody(
                     {canManagePins && onUnpinMessage && (
                       <IconButton
                         type="button" variant="ghost" size="icon-sm" tooltip="Unpin message"
+                        disabled={pendingUnpinIds.has(message.id)}
                         onClick={() => onUnpinMessage(message.id)}
                         className={cn("text-muted-foreground hover:text-foreground", mobile ? "size-11" : "size-7")}
                       >
@@ -159,6 +172,8 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
   const latest = pinned[0]
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const pendingUnpinRef = useRef<Set<string>>(new Set())
+  const [pendingUnpinIds, setPendingUnpinIds] = useState<ReadonlySet<string>>(() => new Set())
 
   const authorIds = useMemo(() => {
     const scope = open ? pinned : pinned.slice(0, 1)
@@ -167,8 +182,11 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
   const profilesByUserId = useCanonicalIdentitiesByUserId(authorIds, authorIds.length > 0)
 
   useOutsideDismiss(
-    open,
-    () => onOpenChange(false),
+    open && !isMobile,
+    (reason) => {
+      onOpenChange(false)
+      if (reason === "escape") triggerRef.current?.focus()
+    },
     (target) => {
       const el = resolveEventTargetElement(target)
       return !el
@@ -176,70 +194,70 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
         || Boolean(triggerRef.current?.contains(el))
         || Boolean(el.closest(PORTALED_CHILD_OVERLAY_SELECTOR))
     },
-    { escape: true },
+    { escape: true, escapeExempt: () => hasOpenInboxChildOverlay(document) },
   )
 
   if (!latest && !open) return null
 
   const latestAuthor = latest ? authorOf(latest, profilesByUserId) : null
-  const dialog = open && (
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-label="Pinned Messages"
-      data-slot="channel-pinned-dialog"
-      style={{ maxHeight: isMobile ? "82%" : "min(28rem, calc(100% - 4.5rem))" }}
-      className={cn(
-        "flex flex-col overflow-hidden bg-card text-card-foreground shadow-(--e2)",
-        isMobile
-          ? "w-full min-w-0 rounded-t-xl border-t border-border"
-          : cn("absolute left-3 right-3 z-30 rounded-xl border border-border", latest ? "top-14" : "top-2.5"),
-      )}
-    >
-      {isMobile && (
-        <div className="flex justify-center pt-2 pb-1">
-          <span aria-hidden="true" className="h-1 w-9 rounded-full bg-border" />
-        </div>
-      )}
-      <div className="flex shrink-0 items-center justify-between border-b border-border/65 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Pin aria-hidden="true" className="size-4 shrink-0 text-primary" />
+  const handleUnpin = canManagePins && onUnpinMessage
+    ? (id: string) => {
+        if (pendingUnpinRef.current.has(id)) return
+        pendingUnpinRef.current.add(id)
+        setPendingUnpinIds(new Set(pendingUnpinRef.current))
+        trackPinned("unpin")
+        void Promise.resolve(onUnpinMessage(id)).finally(() => {
+          pendingUnpinRef.current.delete(id)
+          setPendingUnpinIds(new Set(pendingUnpinRef.current))
+        })
+      }
+    : undefined
+
+  const header = (
+    <div className="flex shrink-0 items-center justify-between border-b border-border/65 px-4 py-2.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <Pin aria-hidden="true" className="size-4 shrink-0 text-primary" />
+        {isMobile ? (
+          <SheetTitle className="truncate font-sans text-sm font-semibold text-foreground">
+            Pinned Messages
+          </SheetTitle>
+        ) : (
           <h2 className="truncate font-sans text-sm font-semibold text-foreground">Pinned Messages</h2>
-          {latest && (
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
-              {pinned.length}
-            </span>
-          )}
-        </div>
-        <IconButton
-          type="button" variant="ghost" size="icon-sm" tooltip="Close"
-          onClick={() => onOpenChange(false)}
-          className="size-11 shrink-0 text-muted-foreground hover:text-foreground sm:size-7"
-        >
-          <X aria-hidden="true" className="size-4" />
-        </IconButton>
+        )}
+        {latest && (
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
+            {pinned.length}
+          </span>
+        )}
       </div>
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="p-3.5">
-          <PinnedMessagesBody
-            {...rest}
-            pinned={pinned}
-            profilesByUserId={profilesByUserId}
-            canManagePins={canManagePins}
-            mobile={isMobile}
-            onJumpToMessage={onJumpToMessage && ((seq) => {
-              trackPinned("jump")
-              onOpenChange(false)
-              onJumpToMessage(seq)
-            })}
-            onUnpinMessage={canManagePins && onUnpinMessage ? (id) => {
-              trackPinned("unpin")
-              onUnpinMessage(id)
-            } : undefined}
-          />
-        </div>
-      </ScrollArea>
+      <IconButton
+        type="button" variant="ghost" size="icon-sm" tooltip="Close"
+        onClick={() => {
+          onOpenChange(false)
+          if (!isMobile) triggerRef.current?.focus()
+        }}
+        className="size-11 shrink-0 text-muted-foreground hover:text-foreground sm:size-7"
+      >
+        <X aria-hidden="true" className="size-4" />
+      </IconButton>
     </div>
+  )
+
+  const body = (
+    <PinnedMessagesBody
+      {...rest}
+      pinned={pinned}
+      profilesByUserId={profilesByUserId}
+      pendingUnpinIds={pendingUnpinIds}
+      canManagePins={canManagePins}
+      mobile={isMobile}
+      onJumpToMessage={onJumpToMessage && ((seq) => {
+        trackPinned("jump")
+        onOpenChange(false)
+        onJumpToMessage(seq)
+      })}
+      onUnpinMessage={handleUnpin}
+    />
   )
 
   return (
@@ -270,8 +288,8 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
           </p>
           <span
             className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-full bg-sidebar px-2 py-0.5 font-sans",
-              "text-xs font-medium tabular-nums text-foreground/80 ring-1 ring-border/60 dark:bg-muted",
+              "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-sidebar px-2 py-0.5",
+              "font-sans text-xs font-medium tabular-nums text-foreground/80 ring-1 ring-border/60 dark:bg-muted",
             )}
           >
             <span>{pinned.length} pinned</span>
@@ -285,14 +303,41 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
           </span>
         </button>
       )}
-      {dialog && (isMobile ? (
+      {open && (isMobile ? (
+        <Sheet open onOpenChange={onOpenChange} modal>
+          <SheetContent
+            side="bottom"
+            showCloseButton={false}
+            data-slot="channel-pinned-dialog"
+            style={{ maxHeight: "82dvh" }}
+            className="rounded-t-xl border-t border-border bg-card text-card-foreground"
+          >
+            <div className="flex justify-center pt-2 pb-1">
+              <span aria-hidden="true" className="h-1 w-9 rounded-full bg-border" />
+            </div>
+            {header}
+            <SheetBody className="p-3.5">{body}</SheetBody>
+          </SheetContent>
+        </Sheet>
+      ) : (
         <div
-          data-slot="channel-pinned-sheet-backdrop"
-          className="absolute inset-0 z-30 flex flex-col justify-end bg-black/55"
+          ref={dialogRef}
+          role="dialog"
+          aria-label="Pinned Messages"
+          data-slot="channel-pinned-dialog"
+          style={{ maxHeight: "min(28rem, calc(100% - 4.5rem))" }}
+          className={cn(
+            "absolute left-3 right-3 z-30 flex flex-col overflow-hidden rounded-xl border border-border",
+            "bg-card text-card-foreground shadow-(--e2)",
+            latest ? "top-14" : "top-2.5",
+          )}
         >
-          {dialog}
+          {header}
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="p-3.5">{body}</div>
+          </ScrollArea>
         </div>
-      ) : dialog)}
+      ))}
     </>
   )
 }

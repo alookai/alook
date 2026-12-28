@@ -5,6 +5,9 @@
   "maxPrimitiveWrapperCount": 6,
   "maxUnexercisedOverlayBacklogCount": 17,
   "runtimeMapped": {
+    "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
+      "mobile_viewport"
+    ],
     "overlay:src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": [
       "dm_switch"
     ],
@@ -135,6 +138,9 @@
     ]
   },
   "runtimeOverlaySelectors": {
+    "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
+      "[data-slot=\"channel-pinned-dialog\"]"
+    ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "[data-testid=\"community-open-artifact-sheet\"]"
     ],

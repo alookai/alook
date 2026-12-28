@@ -249,7 +249,7 @@ export function ChannelMessageSurfaceShell({
                   ))}
                   canManagePins={canManagePins}
                   onJumpToMessage={controller.jumpToSeq}
-                  onUnpinMessage={canManagePins ? actions.onPin : undefined}
+                  onUnpinMessage={canManagePins ? actions.onUnpin : undefined}
                   onOpenProfile={onOpenProfile}
                   onPreviewImage={actions.onPreviewImage}
                   onPreviewAttachment={actions.onPreviewAttachment}
@@ -334,7 +334,6 @@ export function ChannelMessageSurfaceShell({
                   onOpenChange={(open) => { if (!open) setRightPanel(null) }}
                   kind={rightPanel === "pinned" ? null : rightPanel}
                   {...memberPanelProps}
-                  pinned={EMPTY_PINNED}
                   threads={activeFeed.threads}
                   threadsLoading={activeFeed.threadsLoading}
                   threadsKnown={activeFeed.threadsKnown}
@@ -342,7 +341,6 @@ export function ChannelMessageSurfaceShell({
                   onRetryThreads={activeFeed.retryThreads}
                   onOpenThread={onOpenPanelThread}
                   onOpenProfile={onOpenProfile}
-                  onJumpToMessage={controller.jumpToSeq}
                 />
               )}
               dialogs={(

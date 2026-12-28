@@ -171,14 +171,11 @@ export function renderMessageListView(
                 data-read-position-ready={controller.readPositionReady ? "true" : "false"}
                 data-following-tail={controller.followingTail ? "true" : "false"}
                 aria-hidden="false"
+                style={props.hasFloatingTopBar ? { paddingTop: "4rem" } : undefined}
                 className={
                   showError
                     ? "flex min-h-full flex-col"
-                    : [
-                        props.alignTop ? "min-h-full" : "flex min-h-full flex-col",
-                        props.hasFloatingTopBar ? "pt-14" : isEmpty ? "pt-8" : "",
-                        "pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)",
-                      ].filter(Boolean).join(" ")
+                    : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
                 }
               >
               {showError ? (

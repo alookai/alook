@@ -176,6 +176,18 @@ describe("createMessageActions", () => {
     unpinOptions.onError(unpinFailure)
     expect(mocks.toastApiError).toHaveBeenCalledWith(unpinFailure, "Failed to unpin message", expect.any(Function))
     expect(harness.onOpenPinned).toHaveBeenCalledOnce()
+    // Rapid duplicate unpin while in-flight must not fire a second DELETE.
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(1)
+    unpinOptions.onSettled()
+    // Retrying after settlement succeeds; unpinning an already-unpinned message never calls pinMessageMutate.
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(2)
+    harness.unpinMessageMutate.mock.calls[1][1].onSettled()
+    harness.actionContext.setState((state) => ({ ...state, pinnedIds: new Set() }))
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(2)
+    expect(harness.pinMessageMutate).toHaveBeenCalledTimes(1)
 
     let resolveThread: (value: { id: string }) => void = () => {}
     harness.createThreadAsync.mockImplementationOnce(() => new Promise((resolve) => {

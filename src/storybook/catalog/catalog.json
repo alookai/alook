@@ -14860,12 +14860,6 @@
       "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
     },
     {
-      "id": "web-business-threads-and-panels--pins",
-      "title": "Web/Business/Threads and panels",
-      "name": "Pins",
-      "source": "src/storybook/stories/business/threads-and-panels.stories.tsx"
-    },
-    {
       "id": "web-business-threads-and-panels--threads",
       "title": "Web/Business/Threads and panels",
       "name": "Threads",

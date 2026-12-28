@@ -92,12 +92,12 @@ export function ConversationSurface({
           </div>
         )}
         <ConversationFooterSlotProvider reserveAccessorySlot>
+          {topOverlay}
           {(bodyOverride !== undefined || messageListProps) && (
             <div
               data-slot="community-message-list-clip"
               className="relative z-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             >
-              {topOverlay}
               <div
                 data-slot="community-message-list-keyboard-layer"
                 data-alook-kb-gpu-layer={overlayGpuKeyboard ? "true" : undefined}

@@ -78,6 +78,7 @@ export function useMessageListController({
   onUserTakeover,
   onDelete,
   foldMessageChains: foldMessageChainsProp,
+  hasFloatingTopBar,
   tasksByMessageId,
 }: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
@@ -424,6 +425,7 @@ export function useMessageListController({
     localSubmitVersion,
     hasMoreOlder: hasMore,
     tailPaddingEnd,
+    viewportInsetStart: hasFloatingTopBar ? 64 : 0,
     viewportInsetEnd: capsuleHeight,
     virtualizerBridge,
   })

@@ -44,7 +44,10 @@ vi.mock("@/lib/api/client", () => ({
   apiFetch: mocks.apiFetch,
   toastApiError: mocks.toastApiError,
 }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
+vi.mock("@/hooks/use-mobile", () => ({
+  useBreakpoint: () => mocks.breakpoint,
+  useIsMobile: () => mocks.breakpoint === "mobile",
+}))
 vi.mock("@/hooks/community/thread-opener-read-handoff", () => ({
   useClaimThreadOpenerReadHandoff: vi.fn(),
 }))
@@ -121,6 +124,7 @@ vi.mock("@/components/community/messages/list/message-channel-controller", () =>
       onQuote: vi.fn(),
       onQuoteBlock: vi.fn(),
       onPin: vi.fn(),
+      onUnpin: vi.fn(),
       onMark: vi.fn(),
       onCreateThread: vi.fn(),
       onDelete: vi.fn(),
@@ -137,6 +141,7 @@ vi.mock("@/components/community/messages/list/message-channel-controller", () =>
       onQuote: vi.fn(),
       onQuoteBlock: vi.fn(),
       onPin: vi.fn(),
+      onUnpin: vi.fn(),
       onMark: vi.fn(),
       onCreateThread: undefined,
       onDelete: vi.fn(),
@@ -575,7 +580,6 @@ describe("ThreadChannelSurface ownership", () => {
       open: false,
       kind: null,
       onOpenThread: props.onOpenChild,
-      onJumpToMessage: mocks.jumpToSeq,
     }))
     const pinnedDialog = renderer!.getByRole("dialog", { name: "Pinned Messages" })
     expect(pinnedDialog).toBeVisible()

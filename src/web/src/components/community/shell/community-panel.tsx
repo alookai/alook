@@ -1,27 +1,28 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { MessagesSquare, Pin, Users } from "@/components/icons/lucide"
+import { MessagesSquare, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
-import { PinnedMessagesBody, type PinnedFeedProps } from "@/components/community/channels/channel-pinned-bar"
 import { MemberList } from "@/components/community/members/member-list"
 import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import type { MemberManageContext } from "@/components/community/members/member-management-types"
+import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { Thread } from "@/lib/community/models/message"
-import type { Member } from "@/lib/community/models/people"
-import type { CommunityProfile } from "@/lib/community/models/people"
+import type { Member, CommunityProfile } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { ThreadsPanelList } from "./threads-panel-list"
 
-export type CommunityPanelProps = PinnedFeedProps & {
+type CommunityPanelKind = Exclude<RightPanel, "pinned">
+
+export type CommunityPanelProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  kind: RightPanel
+  kind: CommunityPanelKind
   members: Member[]
   memberScopeId?: string
   membersLoading?: boolean
@@ -43,6 +44,7 @@ export type CommunityPanelProps = PinnedFeedProps & {
   threadsError?: boolean
   onRetryThreads?: () => unknown
   onOpenThread: (id: string) => void
+  onOpenProfile?: OpenProfile
   onSetRole?: (memberId: string, role: Role) => void
   onKickMember?: (memberId: string) => Promise<unknown> | void
   myRole?: Role
@@ -66,22 +68,20 @@ function CommunityPanelSheet({
   onClearRetained,
   ...props
 }: CommunityPanelProps & {
-  displayed: Exclude<RightPanel, null>
+  displayed: Exclude<CommunityPanelKind, null>
   onClearRetained: () => void
 }) {
-  const { open, onOpenChange, pinned, threads } = props
+  const { open, onOpenChange, threads } = props
   const authorIds = useMemo(() => {
     if (displayed === "members") return []
     const ids = new Set<string>()
-    if (displayed === "pinned") {
-      for (const message of pinned) if (message.authorId) ids.add(message.authorId)
-    } else {
-      for (const thread of threads) if (thread.parent.authorId) ids.add(thread.parent.authorId)
-    }
+    for (const thread of threads) if (thread.parent.authorId) ids.add(thread.parent.authorId)
     return [...ids]
-  }, [displayed, pinned, threads])
+  }, [displayed, threads])
   const profilesByUserId = useCanonicalIdentitiesByUserId(authorIds, displayed !== "members" && authorIds.length > 0)
-  const { icon: Icon, label } = panelHeading(displayed)
+  const { icon: Icon, label } = displayed === "members"
+    ? { icon: Users, label: "Members" }
+    : { icon: MessagesSquare, label: "Threads" }
 
   return (
     <CommunitySheet
@@ -104,43 +104,36 @@ function CommunityPanelSheet({
   )
 }
 
-function renderCommunityPanelBody(
-  props: CommunityPanelProps,
-  profilesByUserId: ReadonlyMap<string, CommunityProfile>,
-) {
-  if (props.kind === "pinned") {
-    return <PinnedMessagesBody {...props} profilesByUserId={profilesByUserId} />
-  }
-  const {
-    kind,
-    members,
-    memberScopeId,
-    membersLoading,
-    membersKnown,
-    memberActionsEnabled,
-    membersFailed,
-    membersRefreshing,
-    onRetryMembers,
-    membersLoadingMore,
-    membersHasMore,
-    onLoadMoreMembers,
-    onSearchMembers,
-    onAddMember,
-    manageContext,
-    readOnlyPosters,
-    threads,
-    threadsLoading,
-    threadsKnown = true,
-    threadsError,
-    onRetryThreads,
-    onOpenThread,
-    onOpenProfile,
-    onSetRole,
-    onKickMember,
-    myRole,
-    currentUserId,
-    hiddenBotIds,
-  } = props
+function renderCommunityPanelBody({
+  kind,
+  members,
+  memberScopeId,
+  membersLoading,
+  membersKnown,
+  memberActionsEnabled,
+  membersFailed,
+  membersRefreshing,
+  onRetryMembers,
+  membersLoadingMore,
+  membersHasMore,
+  onLoadMoreMembers,
+  onSearchMembers,
+  onAddMember,
+  manageContext,
+  readOnlyPosters,
+  threads,
+  threadsLoading,
+  threadsKnown = true,
+  threadsError,
+  onRetryThreads,
+  onOpenThread,
+  onOpenProfile,
+  onSetRole,
+  onKickMember,
+  myRole,
+  currentUserId,
+  hiddenBotIds,
+}: CommunityPanelProps, profilesByUserId: ReadonlyMap<string, CommunityProfile>) {
   if (kind === "members") {
     return (
       <MemberList
@@ -193,17 +186,6 @@ function renderCommunityPanelBody(
       />
     </>
   )
-}
-
-function panelHeading(kind: Exclude<RightPanel, null>) {
-  switch (kind) {
-    case "members":
-      return { icon: Users, label: "Members" }
-    case "pinned":
-      return { icon: Pin, label: "Pinned Messages" }
-    case "threads":
-      return { icon: MessagesSquare, label: "Threads" }
-  }
 }
 
 function ThreadListSkeleton() {

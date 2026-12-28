@@ -1,6 +1,6 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, within } from "@/test/react-dom-harness"
+import { fireEvent, screen, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import type { FileAttachment, Msg } from "@/lib/community/models/message"
 import { useOutsideDismiss } from "@/hooks/use-outside-dismiss"
@@ -51,6 +51,7 @@ const PIN_LIST: Msg[] = [
     type: "chat",
     seq: 105,
     authorId: "user_gus",
+    authorName: "Stale author",
     content: "Run `pnpm check:ui` before opening the PR.",
     createdAt: "2026-12-28T03:57:00.000Z",
     attachments: [
@@ -85,30 +86,19 @@ describe("ChannelPinnedBar", () => {
   })
 
   it("renders nothing and skips identity subscriptions when there are 0 pins and dialog is closed", () => {
-    const view = render(
-      <ChannelPinnedBar
-        pinned={[]}
-        open={false}
-        onOpenChange={vi.fn()}
-      />,
-    )
+    const view = render(<ChannelPinnedBar pinned={[]} open={false} onOpenChange={vi.fn()} />)
     expect(view.container.firstChild).toBeNull()
     expect(mocks.identityCalls).toBe(0)
   })
 
-  it("renders the inset floating strip for 1-pin and multi-pin states and toggles open with telemetry", () => {
+  it("renders the inset floating strip with nowrap count pill and toggles open with telemetry", () => {
     const onOpenChange = vi.fn()
-    const view = render(
-      <ChannelPinnedBar
-        pinned={[PIN_LIST[0]!]}
-        open={false}
-        onOpenChange={onOpenChange}
-      />,
-    )
+    const view = render(<ChannelPinnedBar pinned={[PIN_LIST[0]!]} open={false} onOpenChange={onOpenChange} />)
     const bar = view.getByRole("button", { name: /1 pinned/i })
     expect(bar).toHaveAttribute("aria-expanded", "false")
     expect(bar).toHaveTextContent("Gus:")
     expect(bar).toHaveTextContent("Run pnpm check:ui before opening the PR.")
+    expect(within(bar).getByText("1 pinned").parentElement?.className).toContain("whitespace-nowrap")
     fireEvent.click(bar)
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(true)
     expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
@@ -117,13 +107,7 @@ describe("ChannelPinnedBar", () => {
       surface: "channel_pinned_bar",
     })
 
-    view.rerender(
-      <ChannelPinnedBar
-        pinned={PIN_LIST}
-        open
-        onOpenChange={onOpenChange}
-      />,
-    )
+    view.rerender(<ChannelPinnedBar pinned={PIN_LIST} open onOpenChange={onOpenChange} />)
     expect(view.getByRole("button", { name: /2 pinned/i })).toHaveAttribute("aria-expanded", "true")
     fireEvent.click(view.getByRole("button", { name: /2 pinned/i }))
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
@@ -165,68 +149,64 @@ describe("ChannelPinnedBar", () => {
         expected: "Spec Doc",
       },
       {
-        msg: {
-          id: "m_empty",
-          type: "chat",
-          seq: 6,
-          authorId: "user_gus",
-          content: "",
-        },
+        msg: { id: "m_empty", type: "chat", seq: 6, authorId: "user_gus", content: "" },
         expected: "Pinned message",
       },
     ]
 
     for (const testCase of cases) {
-      const view = render(
-        <ChannelPinnedBar
-          pinned={[testCase.msg]}
-          open
-          onOpenChange={vi.fn()}
-        />,
-      )
+      const view = render(<ChannelPinnedBar pinned={[testCase.msg]} open onOpenChange={vi.fn()} />)
       expect(view.getByRole("button", { name: /1 pinned/i })).toHaveTextContent(testCase.expected)
       view.unmount()
     }
   })
 
-  it("renders aligned desktop dialog with MessageBody, MessageEmbedList, Jump, and canManagePins-gated Unpin", () => {
+  it("renders canonical author/time, MessageBody + embeds, deduplicates inline HTML previews, and gates Unpin", () => {
     const onOpenChange = vi.fn()
     const onJump = vi.fn()
     const onUnpin = vi.fn()
-    const onPreviewImage = vi.fn()
     const onPreviewAttachment = vi.fn()
+    const htmlAttachment: FileAttachment = {
+      id: "att_html_1",
+      kind: "file",
+      name: "demo.html",
+      contentType: "text/html",
+      url: "/attachments/att_html_1",
+      size: "2 KB",
+    }
+    const pinsWithInlineHtml: Msg[] = [
+      PIN_LIST[0]!,
+      {
+        ...PIN_LIST[1]!,
+        content: "Preview below:\n\n[alook-html-preview](att_html_1)",
+        attachments: [htmlAttachment, FILE_ATTACHMENT],
+      },
+    ]
 
     const view = render(
       <ChannelPinnedBar
-        pinned={PIN_LIST}
+        pinned={pinsWithInlineHtml}
         open
         onOpenChange={onOpenChange}
         canManagePins
         onJumpToMessage={onJump}
         onUnpinMessage={onUnpin}
-        onPreviewImage={onPreviewImage}
         onPreviewAttachment={onPreviewAttachment}
       />,
     )
 
     const dialog = view.getByRole("dialog", { name: "Pinned Messages" })
     expect(dialog).toBeVisible()
+    expect(view.queryByText("Stale author")).toBeNull()
+    expect(dialog.querySelector("time")).toHaveAttribute("datetime", "2026-12-28T03:57:00.000Z")
     expect(dialog.querySelector("code")).toHaveTextContent("pnpm check:ui")
     expect(dialog).toHaveTextContent("Release Runbook")
-    expect(dialog).toHaveTextContent("release-checklist.pdf")
-
-    fireEvent.click(within(dialog).getByRole("button", { name: /Preview release-checklist\.pdf/ }))
+    // Embedded HTML preview attachment must not be duplicated as a second file card in MessageEmbedList.
+    expect(within(dialog).queryByRole("button", { name: /demo\.html/ })).toBeNull()
+    const pdfButtons = within(dialog).getAllByRole("button", { name: /Preview release-checklist\.pdf/ })
+    expect(pdfButtons).toHaveLength(2)
+    fireEvent.click(pdfButtons[0]!)
     expect(onPreviewAttachment).toHaveBeenCalledExactlyOnceWith(FILE_ATTACHMENT)
-
-    const unpinButtons = view.getAllByRole("button", { name: "Unpin message" })
-    expect(unpinButtons).toHaveLength(2)
-    fireEvent.click(unpinButtons[0]!)
-    expect(onUnpin).toHaveBeenCalledExactlyOnceWith("msg_latest")
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
-      kind: "interaction",
-      name: "pinned_messages.unpin",
-      surface: "channel_pinned_bar",
-    })
 
     const jumpButtons = view.getAllByRole("button", { name: "Jump" })
     expect(jumpButtons).toHaveLength(2)
@@ -253,7 +233,34 @@ describe("ChannelPinnedBar", () => {
     expect(view.queryByRole("button", { name: "Unpin message" })).toBeNull()
   })
 
-  it("promotes to an opaque bottom sheet on mobile with 44px touch targets", () => {
+  it("deduplicates rapid double-clicks on Unpin and re-enables after async settlement", async () => {
+    let settleUnpin: () => void = () => {}
+    const onUnpin = vi.fn(() => new Promise<void>((resolve) => { settleUnpin = resolve }))
+    const view = render(
+      <ChannelPinnedBar
+        pinned={PIN_LIST}
+        open
+        onOpenChange={vi.fn()}
+        canManagePins
+        onUnpinMessage={onUnpin}
+      />,
+    )
+    const unpinBtn = view.getAllByRole("button", { name: "Unpin message" })[0]!
+    fireEvent.click(unpinBtn)
+    fireEvent.click(unpinBtn)
+    expect(onUnpin).toHaveBeenCalledExactlyOnceWith("msg_latest")
+    expect(unpinBtn).toBeDisabled()
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "pinned_messages.unpin",
+      surface: "channel_pinned_bar",
+    })
+
+    settleUnpin()
+    await waitFor(() => expect(unpinBtn).not.toBeDisabled())
+  })
+
+  it("promotes to a portaled canonical bottom Sheet on mobile with 44px touch targets", () => {
     mocks.breakpoint = "mobile"
     const onOpenChange = vi.fn()
     const view = render(
@@ -266,18 +273,19 @@ describe("ChannelPinnedBar", () => {
         onUnpinMessage={vi.fn()}
       />,
     )
-    expect(view.container.querySelector('[data-slot="channel-pinned-sheet-backdrop"]')).not.toBeNull()
-    const dialog = view.getByRole("dialog", { name: "Pinned Messages" })
+    const dialog = screen.getByRole("dialog", { name: "Pinned Messages" })
     expect(dialog).toBeVisible()
-    expect(view.getByRole("button", { name: "Close" }).className).toContain("size-11")
-    expect(view.getAllByRole("button", { name: "Jump" })[0]!.className).toContain("min-h-11")
-    expect(view.getAllByRole("button", { name: "Unpin message" })[0]!.className).toContain("size-11")
+    expect(dialog).toHaveAttribute("data-side", "bottom")
+    expect(view.container.contains(dialog)).toBe(false)
+    expect(within(dialog).getByRole("button", { name: "Close" }).className).toContain("size-11")
+    expect(within(dialog).getAllByRole("button", { name: "Jump" })[0]!.className).toContain("min-h-11")
+    expect(within(dialog).getAllByRole("button", { name: "Unpin message" })[0]!.className).toContain("size-11")
 
-    fireEvent.click(view.getByRole("button", { name: "Close" }))
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }))
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
   })
 
-  it("dismisses on Escape and outside click while exempting dialog, trigger, and child overlays", () => {
+  it("dismisses desktop popover on Escape/Close with focus return, and yields Escape to open child overlays", () => {
     const onOpenChange = vi.fn()
     const view = render(
       <div>
@@ -285,39 +293,61 @@ describe("ChannelPinnedBar", () => {
         <div data-sonner-toast="true">
           <button type="button" data-testid="toast-btn">Toast action</button>
         </div>
-        <ChannelPinnedBar
-          pinned={PIN_LIST}
-          open
-          onOpenChange={onOpenChange}
-        />
+        <ChannelPinnedBar pinned={PIN_LIST} open onOpenChange={onOpenChange} />
       </div>,
     )
+    const trigger = view.getByRole("button", { name: /2 pinned/i })
+    const dialog = view.getByRole("dialog", { name: "Pinned Messages" })
 
-    // Clicking inside dialog or toast must not trigger outside dismiss.
-    fireEvent.pointerDown(view.getByRole("dialog", { name: "Pinned Messages" }))
+    // Clicking inside dialog, toast, or trigger must not trigger outside dismiss.
+    fireEvent.pointerDown(dialog)
     fireEvent.pointerDown(view.getByTestId("toast-btn"))
-    fireEvent.pointerDown(view.getByRole("button", { name: /2 pinned/i }))
+    fireEvent.pointerDown(trigger)
     expect(onOpenChange).not.toHaveBeenCalled()
+
+    // Open child dialog or popover must own Escape without pinned bar swallowing or closing.
+    for (const slot of ["dialog-content", "popover-content"]) {
+      const childOverlay = document.createElement("div")
+      childOverlay.dataset.slot = slot
+      document.body.appendChild(childOverlay)
+      const esc = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true })
+      document.dispatchEvent(esc)
+      expect(onOpenChange).not.toHaveBeenCalled()
+      expect(esc.defaultPrevented).toBe(false)
+      childOverlay.remove()
+    }
 
     // Non-Escape key does nothing.
     fireEvent.keyDown(document, { key: "Enter" })
     expect(onOpenChange).not.toHaveBeenCalled()
 
-    // Escape dismisses cleanly.
+    // Escape dismisses and restores focus to trigger.
+    const closeBtn = within(dialog).getByRole("button", { name: "Close" })
+    closeBtn.focus()
     fireEvent.keyDown(document, { key: "Escape" })
     expect(onOpenChange).toHaveBeenCalledTimes(1)
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    expect(document.activeElement).toBe(trigger)
 
-    // Outside click dismisses cleanly without passing through.
+    // Close button also restores focus to trigger.
+    closeBtn.focus()
+    fireEvent.click(closeBtn)
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(trigger)
+
+    // Outside click dismisses without stealing focus back to trigger.
     const outsideEl = view.getByTestId("outside-el")
+    outsideEl.focus()
     fireEvent.pointerDown(outsideEl)
     fireEvent.pointerUp(outsideEl)
     fireEvent.click(outsideEl)
-    expect(onOpenChange).toHaveBeenCalledTimes(2)
+    expect(onOpenChange).toHaveBeenCalledTimes(3)
+    expect(document.activeElement).toBe(outsideEl)
   })
 
-  it("handles loading, error/retry, and empty states when opened with 0 pins", () => {
+  it("handles loading, error/retry, cached-pin refresh error, and empty states cleanly", () => {
     const onRetry = vi.fn()
+    const onJump = vi.fn()
     const view = render(
       <ChannelPinnedBar
         pinned={[]}
@@ -344,7 +374,25 @@ describe("ChannelPinnedBar", () => {
     )
     expect(view.getByRole("alert")).toHaveTextContent("Could not load pinned messages.")
     fireEvent.click(view.getByRole("button", { name: "Retry pinned messages" }))
-    expect(onRetry).toHaveBeenCalledOnce()
+    expect(onRetry).toHaveBeenCalledTimes(1)
+
+    // Retains cached pin and Jump while background refresh fails.
+    view.rerender(
+      <ChannelPinnedBar
+        pinned={[PIN_LIST[1]!]}
+        pinnedLoading={false}
+        pinnedKnown
+        pinnedError
+        open
+        onOpenChange={vi.fn()}
+        onRetryPinned={onRetry}
+        onJumpToMessage={onJump}
+      />,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Could not refresh pinned messages.")
+    expect(view.getByRole("dialog", { name: "Pinned Messages" })).toHaveTextContent("Keep semantic proximity")
+    fireEvent.click(view.getByRole("button", { name: "Jump" }))
+    expect(onJump).toHaveBeenCalledExactlyOnceWith(90)
 
     view.rerender(
       <ChannelPinnedBar

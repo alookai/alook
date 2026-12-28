@@ -22,6 +22,7 @@ import type {
 type MutationOptions = {
   onSuccess?: () => void
   onError?: (error: unknown) => void
+  onSettled?: () => void
 }
 function current(assert: () => void) { try { assert(); return true } catch { return false } }
 
@@ -108,6 +109,18 @@ export function createMessageActions({
   messageScope: MessageStreamScope
   runAcceptedIntent: (nonce: string) => Promise<void>
 }): MessageActions {
+  const unpinningIds = new Set<string>()
+  const unpinMessage = (id: string) => {
+    const original = captureView()
+    original()
+    if (!actionContext.get().pinnedIds.has(id) || unpinningIds.has(id)) return
+    unpinningIds.add(id)
+    unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
+      onSuccess: () => { if (current(original)) toast("Message unpinned") },
+      onError: (error) => toastApiError(error, "Failed to unpin message", original),
+      onSettled: () => { unpinningIds.delete(id) },
+    })
+  }
   return {
     onToggleReaction: (id, emoji) => (
       serverId
@@ -162,10 +175,7 @@ export function createMessageActions({
       const original = captureView(), context = actionContext.get()
       original()
       if (context.pinnedIds.has(id)) {
-        unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
-          onSuccess: () => { if (current(original)) toast("Message unpinned") },
-          onError: (error) => toastApiError(error, "Failed to unpin message", original),
-        })
+        unpinMessage(id)
         return
       }
       pinMessageMutate({ channelId, messageId: id, assertActive: original }, {
@@ -177,6 +187,7 @@ export function createMessageActions({
         onError: (error) => toastApiError(error, "Failed to pin message", original),
       })
     },
+    onUnpin: unpinMessage,
     onMark: (id) => toggleMark(channelId, id, captureView()),
     onCreateThread: async (id) => {
       const original = captureView(), context = actionContext.get()
