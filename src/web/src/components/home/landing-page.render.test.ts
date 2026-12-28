@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { CHANGELOG_ENTRIES } from "@/lib/changelog"
+import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
 import { useCases } from "@/lib/usecases"
 import { LandingPage } from "./landing-page"
 import { DiscordAlternativePage } from "./discord-alternative-page"
@@ -144,7 +145,10 @@ describe("landing feature navigation", () => {
 
 describe("standalone interactive second screen", () => {
   it("reserves the loading workspace before the initial product scene", () => {
-    const dom = new JSDOM(renderToStaticMarkup(createElement(LandingPage, { isLoggedIn: false })), { url: "https://alook.invalid/" })
+    const dom = new JSDOM(
+      renderToStaticMarkup(createElement(LandingPage, { isLoggedIn: false, releaseEntries: LANDING_RELEASE_ENTRIES })),
+      { url: "https://alook.invalid/" },
+    )
     try {
       const document = dom.window.document
       expect(Array.from(document.querySelectorAll("main > section[id]"), section => section.id))
@@ -204,7 +208,10 @@ describe("standalone interactive second screen", () => {
       const homeH1 = (document.querySelector('[data-testid="mock-hero-h1"]')?.textContent ?? "").replace(/\s+/g, " ").trim()
       expect(homeH1).toMatch(/^New Discord for humans and /)
       expect(homeH1).not.toContain("humansand")
-      const discordDom = new JSDOM(renderToStaticMarkup(createElement(DiscordAlternativePage)), { url: "https://alook.invalid/discord-alternative" })
+      const discordDom = new JSDOM(
+        renderToStaticMarkup(createElement(DiscordAlternativePage, { releaseEntries: LANDING_RELEASE_ENTRIES })),
+        { url: "https://alook.invalid/discord-alternative" },
+      )
       try {
         const discordH1 = (discordDom.window.document.querySelector('[data-testid="mock-hero-h1"]')?.textContent ?? "").replace(/\s+/g, " ").trim()
         expect(discordH1).toMatch(/^Discord alternative for people & /)

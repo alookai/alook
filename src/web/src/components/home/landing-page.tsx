@@ -6,7 +6,7 @@ import { DocumentNavigationLink } from "./document-navigation-link"
 
 import Image from "next/image"
 import { useCallback, useRef, useState, type ReactNode } from "react"
-import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
+import type { ChangelogSummaryEntry } from "@/lib/changelog-summary"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { HeroSection } from "./hero-section"
@@ -47,6 +47,7 @@ export type LandingPageFaq = {
 
 type LandingPageShellProps = {
   isLoggedIn: boolean
+  releaseEntries?: readonly ChangelogSummaryEntry[]
   hero?: {
     headline: ReactNode
     subline: ReactNode
@@ -70,12 +71,19 @@ type LandingPageShellProps = {
   }
 }
 
-export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
-  return <LandingPageShell isLoggedIn={isLoggedIn} />
+export function LandingPage({
+  isLoggedIn,
+  releaseEntries,
+}: {
+  isLoggedIn: boolean
+  releaseEntries?: readonly ChangelogSummaryEntry[]
+}) {
+  return <LandingPageShell isLoggedIn={isLoggedIn} releaseEntries={releaseEntries} />
 }
 
 export function LandingPageShell({
   isLoggedIn,
+  releaseEntries = [],
   hero,
   primaryCtaMode = "download",
   showOpenSourceTrustLink = true,
@@ -112,7 +120,7 @@ export function LandingPageShell({
   const valueSections = <LandingValueSections isLoggedIn={isLoggedIn} values={values} />
   const releaseSection = (
     <LandingReleaseSection
-      entries={LANDING_RELEASE_ENTRIES}
+      entries={releaseEntries}
       containerClassName={styles.siteContainer}
       isLoggedIn={isLoggedIn}
     />

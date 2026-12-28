@@ -185,7 +185,8 @@ describe("landing content contract", () => {
 
   it("keeps the public root route and cross-platform brand metadata aligned", () => {
     const rootRoute = staticContractInput8
-    expect(rootRoute).toContain("<SessionLandingPage />")
+    expect(rootRoute).toContain("<SessionLandingPage releaseEntries={LANDING_RELEASE_ENTRIES} />")
+    expect(staticContractInput0).not.toContain("LANDING_RELEASE_ENTRIES")
     expect(rootRoute).not.toContain("getSession")
     expect(rootRoute).toContain('path: "/"')
     expect(BRAND_SLOGAN).toBe("Multi-Agent Collaboration for Team and Friends")

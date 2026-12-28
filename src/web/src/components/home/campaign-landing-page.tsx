@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { useSession } from "@/lib/auth-client"
+import type { ChangelogSummaryEntry } from "@/lib/changelog-summary"
 import {
   CAMPAIGN_LANDING_PAGES,
   type CampaignLandingVariant,
@@ -14,10 +15,12 @@ export function CampaignLandingPage({
   variant,
   pillarSlot,
   faq,
+  releaseEntries,
 }: {
   variant: CampaignLandingVariant
   pillarSlot?: ReactNode
   faq?: LandingPageFaq
+  releaseEntries?: readonly ChangelogSummaryEntry[]
 }) {
   const session = useSession()
   const content = CAMPAIGN_LANDING_PAGES[variant]
@@ -25,6 +28,7 @@ export function CampaignLandingPage({
   return (
     <LandingPageShell
       isLoggedIn={Boolean(session.data?.user)}
+      releaseEntries={releaseEntries}
       hero={{
         headline: (
           <>
