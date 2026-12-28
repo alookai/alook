@@ -212,12 +212,12 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
         const cell = circle.closest<SVGGElement>("[data-glyph-cell]")!
         const delay = Number.parseFloat(cell.style.getPropertyValue("--wave-delay"))
         expect(delay).toBeLessThanOrEqual(0)
-        expect(delay).toBeGreaterThan(-3.8)
+        expect(delay).toBeGreaterThan(-7.5)
         waveDelays.push(delay)
         return Math.floor(Number(cell.getAttribute("data-glyph-cell")) / 7)
       }),
     )
-    expect(Math.min(...waveDelays)).toBeLessThan(-1.4)
+    expect(Math.min(...waveDelays)).toBeLessThan(-3.8)
     expect([...waveRows].sort()).toEqual([0, 2, 4, 6])
 
     // Transition running -> blocked-by-you: 49 persistent cells, bold 3-col 18-dot ! + backlight + morph layer

@@ -1355,7 +1355,7 @@ body[data-tn-page-mode="dark"] {
 [data-slot="rail-tasks-glyph"] [data-glyph-backlight="blocked-by-you"][data-active="true"] { opacity: 0.78; animation: tn-task-led-backlight 2.1s ease-in-out infinite; }
 [data-slot="rail-tasks-glyph"] [data-glyph-halo] { opacity: 0; transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) var(--led-delay, 0ms), fill 220ms ease-out; }
 [data-slot="rail-tasks-glyph"] [data-glyph-halo="blocked-by-you"] { opacity: 0.34; animation: tn-task-led-breathe 2.1s ease-in-out infinite; }
-[data-slot="rail-tasks-glyph"] [data-glyph-halo="running"] { animation: tn-task-led-wave-halo 3.8s ease-in-out var(--wave-delay, 0s) infinite; }
+[data-slot="rail-tasks-glyph"] [data-glyph-halo="running"] { animation: tn-task-led-wave-halo 7.5s ease-in-out var(--wave-delay, 0s) infinite; }
 [data-slot="rail-tasks-glyph"] [data-glyph-dot] {
   transform-box: fill-box;
   transform-origin: center;
@@ -1366,7 +1366,7 @@ body[data-tn-page-mode="dark"] {
 [data-slot="rail-tasks-glyph"] [data-glyph-dot="primary"] { opacity: 1; transform: scale(1); }
 [data-slot="rail-tasks-glyph"] [data-glyph-dot="primary"][data-glyph-tone="blocked"] { opacity: 0.86; }
 [data-slot="rail-tasks-glyph"] [data-glyph-dot="primary"][data-glyph-tone="hold"] { opacity: 0.68; }
-[data-slot="rail-tasks-glyph"] [data-glyph-wave="true"] { opacity: 1; transform: scale(1); animation: tn-task-led-wave 3.8s ease-in-out var(--wave-delay, 0s) infinite; }
+[data-slot="rail-tasks-glyph"] [data-glyph-wave="true"] { opacity: 1; transform: scale(1); animation: tn-task-led-wave 7.5s ease-in-out var(--wave-delay, 0s) infinite; }
 [data-slot="rail-tasks-glyph"] [data-glyph-morph-phase] { transform-box: fill-box; transform-origin: center; opacity: 0; }
 [data-slot="rail-tasks-glyph"] [data-glyph-morph-phase="ignite"] { animation: tn-task-led-morph-ignite 520ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 [data-slot="rail-tasks-glyph"] [data-glyph-morph-phase="fade"] { animation: tn-task-led-morph-fade 420ms ease-out both; }

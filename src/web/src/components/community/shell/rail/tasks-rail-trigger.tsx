@@ -66,7 +66,7 @@ const STATE_MATRICES: Readonly<Record<TasksRailGlyphState, readonly string[]>> =
 }
 
 const RUNNING_ROWS = new Set([0, 2, 4, 6])
-const RUNNING_WAVE_PERIOD_S = 3.8
+const RUNNING_WAVE_PERIOD_S = 7.5
 
 const MATRIX_CELLS = Array.from({ length: MATRIX_SIZE * MATRIX_SIZE }, (_, index) => {
   const row = Math.floor(index / MATRIX_SIZE)
