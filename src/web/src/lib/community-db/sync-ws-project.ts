@@ -23,6 +23,7 @@ import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
 import { pruneBotMarksQueries, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { readCommunityCollectionRow } from "./write"
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
@@ -65,6 +66,32 @@ function maskCachedMemberQueriesForBot(
     void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
   }
   return touched
+}
+
+function hasCachedBotStateForUser(
+  registry: CommunityDbRegistry,
+  queryClient: QueryClient,
+  userId: string,
+): boolean {
+  for (const users of registry.runtime.ui.get().typingByScope.values()) {
+    if (users.has(userId)) return true
+  }
+  type MemberEntry = { userId: string; isBot?: boolean }
+  const hasBotMember = (list?: MemberEntry[]) =>
+    list?.some((m) => m.userId === userId && m.isBot === true) ?? false
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
+    const [, scope, scopeId, leaf] = query.queryKey
+    if (scope === "profile" && scopeId === userId) {
+      if ((query.state.data as CommunityUserCardRead | undefined)?.kind === "bot") return true
+    } else if (scope === "servers" && leaf === "members") {
+      const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
+      if (data?.pages?.some((p) => hasBotMember(p.members))) return true
+    } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
+      const data = query.state.data as { members?: MemberEntry[] } | undefined
+      if (hasBotMember(data?.members)) return true
+    }
+  }
+  return false
 }
 
 function invalidateHiddenBotServerSurfaces(
@@ -630,11 +657,15 @@ export function projectCommunityWsEventToDb(
       })
       return
     case "community:profile.update": {
-      const existingProfile = registry.collections.profiles.get(event.userId)
+      const existingProfile = readCommunityCollectionRow(registry, "profiles", event.userId)
       const prevKind = existingProfile?.kind
       const isOwnedByViewer =
         existingProfile?.ownedByViewer === true
-        || (existingProfile?.kind === "bot" && Boolean(existingProfile.ownerUserId) && existingProfile.ownerUserId === registry.accountId)
+        || (
+          existingProfile?.kind === "bot"
+          && Boolean(existingProfile.ownerUserId)
+          && existingProfile.ownerUserId === registry.accountId
+        )
       const preserveOwnGlobalBot = event.kind === "human" && isOwnedByViewer
       if (!preserveOwnGlobalBot) {
         if (event.kind === "human") {
@@ -652,7 +683,12 @@ export function projectCommunityWsEventToDb(
         })
       }
       const kindFlipped = prevKind !== undefined && prevKind !== event.kind
-      if (preserveOwnGlobalBot || kindFlipped || event.kind === "bot") {
+      const coldHideHasBotState =
+        event.kind === "human"
+        && !preserveOwnGlobalBot
+        && prevKind === undefined
+        && hasCachedBotStateForUser(registry, queryClient, event.userId)
+      if (preserveOwnGlobalBot || kindFlipped || coldHideHasBotState || event.kind === "bot") {
         const touchedMembers = maskCachedMemberQueriesForBot(
           registry,
           queryClient,
@@ -666,7 +702,7 @@ export function projectCommunityWsEventToDb(
           .getQueryCache()
           .findAll({ queryKey: ["community", "profile", event.userId] })
           .some((q) => (q.state.data as CommunityUserCardRead | undefined)?.kind === "human")
-        if (preserveOwnGlobalBot || kindFlipped || touchedMembers || hasMaskedCard) {
+        if (preserveOwnGlobalBot || kindFlipped || coldHideHasBotState || touchedMembers || hasMaskedCard) {
           void queryClient.invalidateQueries(
             { queryKey: ["community", "profile", event.userId] },
             { cancelRefetch: false },

@@ -16,14 +16,20 @@ import type { CommunityProfile, CommunityUserCore, Presence } from "@/lib/commun
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection, useChannelRosterProjection } from "@/lib/community-db/projections"
-import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityChannelMembersSnapshot, publishCommunityMembersSnapshot, retireCommunityChannelReading, setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
+import {
+  captureCommunityLiveSnapshotToken,
+  assertCommunityLiveSnapshotTokenCurrent,
+  publishCommunityChannelMembersSnapshot,
+  retireCommunityChannelReading,
+  setCanonicalCommunityChannelMember,
+} from "@/lib/community-db/sync"
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
-import { beginCommunityProfileSeed, communityUserProfilePatch, patchProfilePreservingGlobalBot, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
+import { beginCommunityProfileSeed, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
-import { SEARCH_DEBOUNCE_MS } from "./use-server-members"
+import { publishProjectedServerMembers, SEARCH_DEBOUNCE_MS } from "./use-server-members"
 import type { ChannelRosterWindow, AddableMembersWindow } from "@/lib/community/directory-window-persistence"
 
 export type ChannelMember = CommunityUserCore & Pick<CommunityMemberRelation, "userId" | "isCreator"> & Pick<CommunityResourceProfile, "statusEmoji" | "statusText"> & {
@@ -286,34 +292,18 @@ async function fetchAddableMembersPage(
   )
   const data = parseCommunityServerMembersRead(raw, serverId, registry.accountId!, Boolean(opts?.q))
   assert()
-  const isRowBot = (member: { isBot?: boolean; kind?: "human" | "bot" }) =>
-    member.kind === "bot" || member.isBot === true
-  const patches = data.members.map((member) => {
-    const kind = isRowBot(member) ? ("bot" as const) : ("human" as const)
-    return patchProfilePreservingGlobalBot(
-      registry,
-      member.userId,
-      { ...member, kind },
-      () => communityUserProfilePatch(member.userId, { ...member, kind }),
-    )
+  const members = await publishProjectedServerMembers(client, registry, serverId, data.members, {
+    profileSnapshot,
+    overlaySnapshot,
+    token: original,
+    signal,
   })
-  await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
-  const visibleBotPatches = patches.filter((_, index) => isRowBot(data.members[index]!))
-  if (visibleBotPatches.length > 0) seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
-  await publishCommunityMembersSnapshot(client, serverId, data.members, { token: original, signal })
   assert()
   const hasMore = Boolean(data.hasMore && data.cursor)
   return {
     serverId,
     relation: "access",
-    members: data.members.map((member) => ({
-      id: member.id,
-      userId: member.userId,
-      ...(isRowBot(member) ? { isBot: true } : {}),
-      ...(member.statusEmoji != null ? { statusEmoji: member.statusEmoji } : {}),
-      ...(member.statusText ? { statusText: member.statusText } : {}),
-      ...(member.addRestrictedReason ? { addRestrictedReason: member.addRestrictedReason } : {}),
-    })),
+    members,
     ...(hasMore ? { hasMore: true, cursor: data.cursor! } : {}),
     observed: true,
     ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
@@ -479,9 +469,7 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
       const resourceProfile = profileProjection.resourceProfiles.get(participant.userId)
       const profile = readCommunityProfile(rawProfile, participant.userId)
       const windowEntry = windowEntryByUserId.get(participant.userId)
-      const isScopedBot = resolvedServerId !== null
-        ? windowEntry?.isBot === true
-        : (windowEntry?.isBot ?? rawProfile?.kind === "bot")
+      const isScopedBot = windowEntry?.isBot === true
       const isGloballyKnownHiddenBot = !isScopedBot && rawProfile?.kind === "bot"
       const fallbackMasked =
         isGloballyKnownHiddenBot && windowEntry?.statusEmoji === undefined && windowEntry?.statusText === undefined

@@ -1267,6 +1267,7 @@ describe("useCommunityWs — R2-P2-9 child thread archive reconciles following b
     await mountHook({ viewerUserId: "u_me" })
     const followingKey = communityKeys.serverFollowingBots("srv_1")
     const detailKey = communityKeys.botTaskDetail("msg_task_1")
+    const unrelatedDetailKey = communityKeys.botTaskDetail("msg_task_other")
 
     const botEntry = {
       id: "bot_1",
@@ -1281,11 +1282,23 @@ describe("useCommunityWs — R2-P2-9 child thread archive reconciles following b
         ch_keep: [botEntry],
       },
     })
+    capturedQueryClient.setQueryData(communityKeys.botTasks(), { tasks: [] })
     capturedQueryClient.setQueryData(detailKey, {
       pages: [{
         task: { messageId: "msg_task_1", channelId: "ch_parent" },
         threadChannelId: "th_arch",
         replyChannelId: "th_arch",
+        threadArchived: false,
+        replies: [],
+        events: [],
+      }],
+      pageParams: [null],
+    })
+    capturedQueryClient.setQueryData(unrelatedDetailKey, {
+      pages: [{
+        task: { messageId: "msg_task_other", channelId: "ch_other" },
+        threadChannelId: "th_other",
+        replyChannelId: "th_other",
         threadArchived: false,
         replies: [],
         events: [],
@@ -1308,6 +1321,10 @@ describe("useCommunityWs — R2-P2-9 child thread archive reconciles following b
       pages: Array<{ threadArchived?: boolean }>
     }>(detailKey)
     expect(nextDetail?.pages[0]?.threadArchived).toBe(true)
+    const untouchedDetail = capturedQueryClient.getQueryData<{
+      pages: Array<{ threadArchived?: boolean }>
+    }>(unrelatedDetailKey)
+    expect(untouchedDetail?.pages[0]?.threadArchived).toBe(false)
 
     // Unarchiving flips threadArchived back to false.
     emitEvent({

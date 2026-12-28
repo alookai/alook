@@ -930,16 +930,22 @@ describe("community foreground message reconciliation", () => {
   })
 
   it(
-    "R2-P2-10: short foreground resume and WS-alive validation refresh botTasks, botTaskDetail, and botMarks",
+    "R2-P2-10 & P1-2: foreground/validated refresh botTasks, botTaskDetail, and botMarks with 3s dedup and no cancel",
     async () => {
       let tasksFetches = 0
       let detailFetches = 0
       let marksFetches = 0
+      let releaseSlowTasks: (() => void) | null = null
+      let slowTasksSignal: AbortSignal | undefined
 
       const tasksObs = new QueryObserver(capturedQueryClient, {
         queryKey: communityKeys.botTasks(),
-        queryFn: async () => {
+        queryFn: async ({ signal }) => {
           tasksFetches += 1
+          if (tasksFetches === 3) {
+            slowTasksSignal = signal
+            await new Promise<void>((resolve) => { releaseSlowTasks = resolve })
+          }
           return { tasks: [] }
         },
         staleTime: Infinity,
@@ -1001,21 +1007,43 @@ describe("community foreground message reconciliation", () => {
       })
       await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
 
-      // Short foreground resume (<45s) refreshes active botTasks, botTaskDetail, and botMarks.
-      await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
-      await vi.waitFor(() => {
-        expect(tasksFetches).toBe(2)
-        expect(detailFetches).toBe(2)
-        expect(marksFetches).toBe(2)
-      })
+      let now = Date.now()
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now)
+      try {
+        // 1. Short foreground resume (<45s) refreshes active botTasks, botTaskDetail, and botMarks.
+        await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+        await vi.waitFor(() => {
+          expect(tasksFetches).toBe(2)
+          expect(detailFetches).toBe(2)
+          expect(marksFetches).toBe(2)
+        })
 
-      // Bare window "online" WS-alive validation refreshes active botTasks, botTaskDetail, and botMarks too.
-      await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
-      await vi.waitFor(() => {
+        // 2. P1-2: Rapid onValidated within the 3s dedup window does NOT double-fetch botTasks or botMarks.
+        await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+        expect(tasksFetches).toBe(2)
+        expect(marksFetches).toBe(2)
+
+        // 3. After >3s cooldown, onValidated starts a fresh refresh; a concurrent second call joins in-flight
+        // and NEVER aborts the in-flight query ({ cancelRefetch: false }).
+        now += FOREGROUND_RECONCILE_DEDUP_WINDOW_MS + 1
+        act(() => { capturedUseUserWsOptions!.onValidated!() })
+        await vi.waitFor(() => {
+          expect(tasksFetches).toBe(3)
+          expect(marksFetches).toBe(3)
+          expect(releaseSlowTasks).not.toBeNull()
+        })
+        act(() => { capturedUseUserWsOptions!.onValidated!() })
+        expect(slowTasksSignal?.aborted).toBe(false)
         expect(tasksFetches).toBe(3)
-        expect(detailFetches).toBe(3)
-        expect(marksFetches).toBe(3)
-      })
+        await act(async () => {
+          releaseSlowTasks!()
+          await Promise.resolve()
+        })
+        expect(slowTasksSignal?.aborted).toBe(false)
+        await vi.waitFor(() => expect(detailFetches).toBeGreaterThanOrEqual(3))
+      } finally {
+        nowSpy.mockRestore()
+      }
     },
   )
 })

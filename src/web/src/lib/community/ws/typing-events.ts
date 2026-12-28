@@ -17,13 +17,13 @@ export function handleTypingStart(
   const userId = event.userId
   const viewerId = viewerUserIdRef.current
   if (viewerId && userId === viewerId) return
-  // Focus check: only surface typing for the currently-viewed target.
-  if (!matchesFocus(event)) return
-  if (getCanonicalCommunityTypingMembership(queryClient, event.channelId, userId) === false) return
   if (event.ttlMs !== undefined && event.ttlMs <= 0) {
     clearTypingIndicatorForChannel(queryClient, event.channelId, userId)
     return
   }
+  // Focus check: only surface typing for the currently-viewed target.
+  if (!matchesFocus(event)) return
+  if (getCanonicalCommunityTypingMembership(queryClient, event.channelId, userId) === false) return
   applyTypingIndicator(queryClient, typingScopeKey(event, sub), userId, event.name ?? null, event.ttlMs)
 }
 

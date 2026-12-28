@@ -11,7 +11,12 @@ import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 const MAX_CHANNEL_TITLE_HYDRATE_BATCH = 8
 const MAX_CHANNEL_TITLE_SETTLED = 500
 
-type TitleHydrationTracker = { epoch: number; inFlight: Set<string>; settled: Set<string> }
+type TitleHydrationTracker = {
+  epoch: number
+  inFlight: Set<string>
+  settled: Set<string>
+  waiters: Set<() => void>
+}
 type SelectedChannelTitles = ReadonlyArray<readonly [string, string | undefined, boolean]>
 
 const hydrationTrackers = new WeakMap<CommunityDbRegistry, TitleHydrationTracker>()
@@ -26,12 +31,13 @@ const absentTitleStore = createStore({
 function getTracker(registry: CommunityDbRegistry, epoch: number): TitleHydrationTracker {
   let tracker = hydrationTrackers.get(registry)
   if (!tracker) {
-    tracker = { epoch, inFlight: new Set(), settled: new Set() }
+    tracker = { epoch, inFlight: new Set(), settled: new Set(), waiters: new Set() }
     hydrationTrackers.set(registry, tracker)
   } else if (tracker.epoch !== epoch) {
     tracker.epoch = epoch
     tracker.inFlight.clear()
     tracker.settled.clear()
+    tracker.waiters.clear()
   }
   return tracker
 }
@@ -104,13 +110,21 @@ export function useResolvedChannelTitles(
     if (!active || !registry || !missingIdsKey) return
     if (!registry.runtime.lifecycle?.get().active || !registry.isOnlineAccount?.()) return
     const tracker = getTracker(registry, accountEpoch)
-    const availableSlots = Math.max(0, MAX_CHANNEL_TITLE_HYDRATE_BATCH - tracker.inFlight.size)
-    if (availableSlots === 0) return
     const unsettled = missingIdsKey
       .split("\0")
       .filter((id) => id && !tracker.inFlight.has(id) && !tracker.settled.has(id))
+    if (unsettled.length === 0) return
+    const availableSlots = Math.max(0, MAX_CHANNEL_TITLE_HYDRATE_BATCH - tracker.inFlight.size)
+    if (availableSlots === 0) {
+      const wake = () => {
+        if (mountedRef.current) setBatchTick((tick) => tick + 1)
+      }
+      tracker.waiters.add(wake)
+      return () => {
+        tracker.waiters.delete(wake)
+      }
+    }
     const toFetch = unsettled.slice(0, availableSlots)
-    if (toFetch.length === 0) return
     let remaining = toFetch.length
     for (const channelId of toFetch) {
       tracker.inFlight.add(channelId)
@@ -129,6 +143,11 @@ export function useResolvedChannelTitles(
           if (tracker.epoch !== accountEpoch) return
           tracker.inFlight.delete(channelId)
           recordSettledChannelTitle(tracker.settled, channelId)
+          if (tracker.waiters.size > 0) {
+            const pendingWaiters = [...tracker.waiters]
+            tracker.waiters.clear()
+            for (const wake of pendingWaiters) wake()
+          }
           remaining -= 1
           if (remaining === 0 && mountedRef.current) {
             const hasMoreUnsettled = missingIdsKeyRef.current

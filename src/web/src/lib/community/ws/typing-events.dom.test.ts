@@ -288,11 +288,12 @@ describe("useCommunityWs — typing state is scoped per conversation", () => {
     expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_away")).toBeUndefined()
     expect(getCapturedRuntime().ui.get().typingTimers.has("dm:dm_away|u_bot")).toBe(false)
 
-    // 3. Focused typing.start with ttlMs <= 0 also clears both scopes cleanly.
-    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_away" })
-    resetHookMemoization()
-    await mountHook({ viewerUserId: "u_me" })
-    act(() => applyTypingIndicator(capturedQueryClient, "dm:dm_away", "u_bot", "Bot", 30_000))
+    // 3. P1-3: Unfocused typing.start with ttlMs <= 0 clears dm: scope even when unfocused and non-member.
+    act(() => {
+      setCanonicalCommunityChannelMember(capturedQueryClient, "dm_away", "u_bot", "access", false)
+      applyTypingIndicator(capturedQueryClient, "dm:dm_away", "u_bot", "Bot", 30_000)
+    })
+    expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_away")?.has("u_bot")).toBe(true)
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:typing.start",
       channelId: "dm_away",
@@ -300,5 +301,6 @@ describe("useCommunityWs — typing state is scoped per conversation", () => {
       ttlMs: 0,
     }))
     expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_away")).toBeUndefined()
+    expect(getCapturedRuntime().ui.get().typingTimers.has("dm:dm_away|u_bot")).toBe(false)
   })
 })

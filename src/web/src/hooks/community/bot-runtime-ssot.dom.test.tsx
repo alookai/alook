@@ -27,7 +27,7 @@ import {
 } from "@/lib/community/bots/bot-activity-status"
 import { useActiveSessions } from "@/hooks/community/use-active-sessions"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
-import { recordSettledChannelTitle } from "@/hooks/community/use-channel-title-hydration"
+import { recordSettledChannelTitle, useResolvedChannelTitles } from "@/hooks/community/use-channel-title-hydration"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { webSdk } from "@/lib/alook-sdk"
 import { botProfilePatch } from "@/lib/community/bots/bots"
@@ -1424,6 +1424,40 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
           expect(runtime.ws.get().channelTitleById.get("ch_conc_12")).toBe("Conc ch_conc_12")
         })
         expect(channelGetSpy).toHaveBeenCalledTimes(12)
+
+        // P1-4: Two-caller wake-up — Caller B blocked at availableSlots === 0 wakes when Caller A frees a slot;
+        // Caller C unmounting while blocked cleans up its waiter without ever fetching.
+        deferred.clear()
+        channelGetSpy.mockClear()
+        const callerAIds = Array.from({ length: 8 }, (_, idx) => `ch_wait_a_${idx + 1}`)
+        const callerA = renderHook(() => useResolvedChannelTitles(callerAIds, true), { wrapper })
+        const callerB = renderHook(() => useResolvedChannelTitles(["ch_wait_b_1"], true), { wrapper })
+        const callerC = renderHook(() => useResolvedChannelTitles(["ch_wait_c_1"], true), { wrapper })
+        try {
+          await waitFor(() => expect(deferred.size).toBe(8))
+          expect(deferred.has("ch_wait_b_1")).toBe(false)
+          expect(deferred.has("ch_wait_c_1")).toBe(false)
+          callerC.unmount()
+          // Free 1 slot in Caller A -> Caller B wakes up automatically and fetches ch_wait_b_1.
+          await act(async () => {
+            deferred.get("ch_wait_a_1")?.()
+            deferred.delete("ch_wait_a_1")
+            await Promise.resolve()
+          })
+          await waitFor(() => expect(deferred.has("ch_wait_b_1")).toBe(true))
+          expect(deferred.has("ch_wait_c_1")).toBe(false)
+          await act(async () => {
+            for (const finish of [...deferred.values()]) finish()
+            deferred.clear()
+            await Promise.resolve()
+          })
+          await waitFor(() => {
+            expect(callerB.result.current.get("ch_wait_b_1")?.name).toBe("Conc ch_wait_b_1")
+          })
+        } finally {
+          callerA.unmount()
+          callerB.unmount()
+        }
 
         // R2-P2-8: Bot idle status.update clears 30s wake typing (while active status keeps typing).
         act(() => {

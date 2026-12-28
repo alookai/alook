@@ -24,6 +24,7 @@ import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconci
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
+import { isBotMarksKey } from "@/lib/community/bots/bot-directory-lifecycle"
 import {
   consumeReconnectBoundaryForegroundRuns,
   findReusableForegroundRun,
@@ -94,12 +95,37 @@ function invalidateQueryKey(
   queryKey: QueryKey,
   refetchType: "active" | "none",
   exact?: boolean,
+  cancelRefetch?: boolean,
 ) {
-  return queryClient.invalidateQueries({
+  const filters = {
     queryKey,
     ...(exact !== undefined ? { exact } : {}),
     refetchType,
-  })
+  }
+  return cancelRefetch === undefined
+    ? queryClient.invalidateQueries(filters)
+    : queryClient.invalidateQueries(filters, { cancelRefetch })
+}
+
+function runDedupedForegroundTask(
+  queryClient: QueryClient,
+  key: string,
+  scopeKey: string,
+  work: () => Promise<void>,
+) {
+  return reuseOrRunForegroundTask(queryClient, key, scopeKey, () =>
+    recordForegroundRun(queryClient, key, scopeKey, work),
+  )
+}
+
+function scheduleActiveBotTaskDetailRefreshes(queryClient: QueryClient) {
+  for (const query of queryClient.getQueryCache().getAll()) {
+    if (query.getObserversCount() === 0) continue
+    const key = query.queryKey
+    if (key[0] === "community" && key[1] === "bot-tasks" && key.length === 3 && typeof key[2] === "string") {
+      scheduleBotTaskDetailNewestRefresh(queryClient, key[2])
+    }
+  }
 }
 
 function joinOrStartForegroundRun(
@@ -473,21 +499,22 @@ export async function reconcileActiveBotTaskAndMarkQueries(queryClient: QueryCli
   const tasks: Promise<unknown>[] = []
   if (hasActiveQuery(queryClient, communityKeys.botTasks(), true)) {
     tasks.push(
-      joinOrStartForegroundRun(
-        queryClient,
-        "bot-tasks",
-        "bot-tasks",
-        () => invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true),
+      runDedupedForegroundTask(queryClient, "bot-tasks", "bot-tasks", () =>
+        invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true, false),
       ),
     )
   }
+  scheduleActiveBotTaskDetailRefreshes(queryClient)
   for (const query of queryClient.getQueryCache().getAll()) {
     if (query.getObserversCount() === 0) continue
     const key = query.queryKey
-    if (key[0] === "community" && key[1] === "bot-tasks" && key.length === 3 && typeof key[2] === "string") {
-      scheduleBotTaskDetailNewestRefresh(queryClient, key[2])
-    } else if (key[0] === "community" && key[1] === "bot" && key.length === 4 && key[3] === "marks") {
-      tasks.push(invalidateQueryKey(queryClient, key, "active", true))
+    if (isBotMarksKey(key)) {
+      const botId = String(key[2])
+      tasks.push(
+        runDedupedForegroundTask(queryClient, `bot-marks:${botId}`, botId, () =>
+          invalidateQueryKey(queryClient, key, "active", true, false),
+        ),
+      )
     }
   }
   if (tasks.length > 0) await Promise.allSettled(tasks)
@@ -796,7 +823,12 @@ function policyExecutors(
     "ephemeral-typing": () => clearAllTypingIndicators(queryClient),
     "machines": () => invalidateQueryKey(queryClient, communityKeys.machines(), "active"),
     "bot-audits": () => invalidateQueryKey(queryClient, [...communityKeys.all, "bot"], "active", false),
-    "bot-tasks": () => invalidateQueryKey(queryClient, communityKeys.botTasks(), "active"),
+    "bot-tasks": async () => {
+      await reuseOrRunForegroundTask(queryClient, "bot-tasks", "bot-tasks", () =>
+        invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true, false),
+      )
+      scheduleActiveBotTaskDetailRefreshes(queryClient)
+    },
     "schedule": () => invalidateQueryKey(queryClient, communityKeys.schedule(), "active"),
   }
 }

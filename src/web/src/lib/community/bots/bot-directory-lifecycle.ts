@@ -14,7 +14,7 @@ type BotMarksCacheData = {
   marked?: BotMarkCacheEntry[]
 }
 
-function isBotMarksKey(key: readonly unknown[]) {
+export function isBotMarksKey(key: readonly unknown[]) {
   return key[0] === "community" && key[1] === "bot" && typeof key[2] === "string" && !!key[2]
     && key.length === 4 && key[3] === "marks"
 }
@@ -26,7 +26,6 @@ function isBotWakeTriggersKey(key: readonly unknown[]) {
 function markMatchesResourceScope(mark: BotMarkCacheEntry, scope: AuxiliaryWindowScope): boolean {
   if (scope.kind === "server-resource") return mark.serverId === scope.id
   if (scope.kind === "channel-resource") return mark.channelId === scope.id || mark.parentChannelId === scope.id
-  if (scope.kind === "message") return mark.m?.id === scope.id
   return false
 }
 
@@ -75,11 +74,9 @@ function matches(query: Query, scope: AuxiliaryWindowScope) {
   if (scope.kind === "server-resource" || scope.kind === "channel-resource") {
     type ResourceQueryData = {
       serverId?: string | null
-      marked?: BotMarkCacheEntry[]
       servers?: Array<{ id: string; channels: Array<{ channelId: string }> }>
     }
     const data = query.state.data as ResourceQueryData | undefined
-    if (key[3] === "marks") return data?.marked?.some(mark => markMatchesResourceScope(mark, scope)) === true
     if (key[3] === "notification-settings") return scope.kind === "channel-resource" ? key[4] === "channel" && key[5] === scope.id
       : key[4] === "server" && key[5] === scope.id || key[4] === "channel" && (data?.serverId === undefined || data.serverId === scope.id)
     return key[3] === "memberships" && data?.servers?.some(server => scope.kind === "server-resource" ? server.id === scope.id : server.channels.some(channel => channel.channelId === scope.id)) === true
@@ -90,10 +87,6 @@ function matches(query: Query, scope: AuxiliaryWindowScope) {
     const parent = (query.state.data as { serverId?: string | null } | undefined)?.serverId
     return scope.kind === "bot-server" && key[4] === "channel" && (parent === undefined || parent === scope.id)
   }
-  if (scope.kind === "message" && key[3] === "marks") {
-    const data = query.state.data as BotMarksCacheData | undefined
-    return data?.marked?.some(mark => markMatchesResourceScope(mark, scope)) === true
-  }
   return false
 }
 
@@ -102,7 +95,7 @@ export function retireBotDirectoryScopes(registry: CommunityDbRegistry, requeste
   const scopes = [...requested, ...requested.flatMap((scope): AuxiliaryWindowScope[] => scope.kind === "bot-server" || scope.kind === "bot-channel"
     ? [{ kind: "bot-memberships", id: scope.botId }] : [])]
   const resourceScopes = scopes.filter(
-    (scope) => scope.kind === "message" || scope.kind === "server-resource" || scope.kind === "channel-resource",
+    (scope) => scope.kind === "server-resource" || scope.kind === "channel-resource",
   )
   for (const query of registry.queryClient.getQueryCache().getAll()) {
     if (isBotDirectoryWindowKey(query.queryKey) && query.queryKey[1] === "servers" && query.state.fetchStatus === "fetching"

@@ -1288,4 +1288,71 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       client.clear()
     }
   })
+
+  it(
+    "P1-2: bot-tasks reconnect policy reuses recent foreground run and refreshes open botTaskDetail without abort",
+    async () => {
+    const {
+      reconcileActiveBotTaskAndMarkQueries,
+      reconcileCommunityWsReconnect,
+      noteCommunityWsDisconnect,
+    } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    createCommunityDbRegistry(client, "u_me")
+    let tasksFetches = 0
+    let detailFetches = 0
+    let detailAborted = false
+    const tasksObs = new QueryObserver(client, {
+      queryKey: communityKeys.botTasks(),
+      queryFn: async () => {
+        tasksFetches += 1
+        return { tasks: [] }
+      },
+      staleTime: Infinity,
+    })
+    const detailObs = new QueryObserver(client, {
+      queryKey: communityKeys.botTaskDetail("msg_recon_1"),
+      queryFn: async ({ signal }) => {
+        detailFetches += 1
+        signal.addEventListener("abort", () => { detailAborted = true })
+        return {
+          pages: [{ task: { messageId: "msg_recon_1" }, replies: [], events: [] }],
+          pageParams: [null],
+        }
+      },
+      staleTime: Infinity,
+    })
+    const unsubTasks = tasksObs.subscribe(() => undefined)
+    const unsubDetail = detailObs.subscribe(() => undefined)
+    const onlyBotTasks = communityWsReconnectPolicies.filter((p) => p !== "bot-tasks")
+    try {
+      await vi.waitFor(() => {
+        expect(tasksObs.getCurrentResult().isSuccess).toBe(true)
+        expect(detailObs.getCurrentResult().isSuccess).toBe(true)
+      })
+      // 1. Foreground refresh runs botTasks + botTaskDetail.
+      await reconcileActiveBotTaskAndMarkQueries(client)
+      await vi.waitFor(() => {
+        expect(tasksFetches).toBe(2)
+        expect(detailFetches).toBe(2)
+      })
+      // 2. Immediate reconnect policy within 3s reuses the foreground bot-tasks run (no duplicate list fetch).
+      await reconcileCommunityWsReconnect(client, 0, { excludePolicies: onlyBotTasks })
+      expect(tasksFetches).toBe(2)
+
+      // 3. After disconnect clears completed runs, reconnect policy refreshes exact botTasks + schedules detail.
+      noteCommunityWsDisconnect(client)
+      await reconcileCommunityWsReconnect(client, 0, { excludePolicies: onlyBotTasks })
+      await vi.waitFor(() => {
+        expect(tasksFetches).toBe(3)
+        expect(detailFetches).toBeGreaterThanOrEqual(3)
+      })
+      expect(detailAborted).toBe(false)
+    } finally {
+      unsubTasks()
+      unsubDetail()
+      client.clear()
+    }
+  })
 })

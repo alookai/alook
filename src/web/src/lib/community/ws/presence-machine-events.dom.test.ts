@@ -1329,4 +1329,131 @@ describe("useCommunityWs — machines", () => {
       invalidateSpy.mockRestore()
     }
   })
+
+  it(
+    "P1-1: cold profile.update { kind: human } cleans up cached bot members/cards/typing while human->human is a no-op",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+      const readInvalidatedKeys = () =>
+        invalidateSpy.mock.calls.map(([arg]) => JSON.stringify((arg as { queryKey?: unknown }).queryKey))
+      try {
+        // 1. Cold profiles (prevKind === undefined) with cached serverMembers bot + bans/posters -> runs cleanup.
+        const srvMembersKey = communityKeys.members("srv_cold")
+        capturedQueryClient.setQueryData(srvMembersKey, {
+          pages: [{ members: [{ id: "m_cold", userId: "bot_cold_1", isBot: true }], hasMore: false, limit: 50 }],
+          pageParams: [null],
+        })
+        capturedQueryClient.setQueryData(communityKeys.bans("srv_cold"), { bans: [] })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_1",
+          name: "ColdBot1",
+          discriminator: "0001",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        const cold1Keys = readInvalidatedKeys()
+        expect(cold1Keys).toContain(JSON.stringify(srvMembersKey))
+        expect(cold1Keys).toContain(JSON.stringify(communityKeys.bans("srv_cold")))
+        expect(cold1Keys).toContain(JSON.stringify(["community", "profile", "bot_cold_1"]))
+        const maskedPages = capturedQueryClient.getQueryData<{
+          pages: Array<{ members: Array<{ userId: string; isBot?: boolean }> }>
+        }>(srvMembersKey)
+        expect(maskedPages?.pages[0]?.members[0]?.isBot).toBe(false)
+
+        // 2. Cold profiles with ONLY a cached bot ProfileCard -> invalidates card & server surfaces.
+        invalidateSpy.mockClear()
+        capturedQueryClient.setQueryData(communityKeys.profile("bot_cold_2", "srv_cold"), {
+          id: "bot_cold_2",
+          name: "ColdBot2",
+          discriminator: "0002",
+          image: null,
+          avatarVersion: 1,
+          aboutMe: "",
+          bannerColor: null,
+          statusEmoji: null,
+          statusText: null,
+          mutualServers: 1,
+          kind: "bot",
+        })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_2",
+          name: "ColdBot2",
+          discriminator: "0002",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(readInvalidatedKeys()).toContain(JSON.stringify(["community", "profile", "bot_cold_2"]))
+
+        // 3. Cold profiles with ONLY cached channelMembers bot -> masks & invalidates.
+        invalidateSpy.mockClear()
+        const chMembersKey = communityKeys.channelMembers("ch_cold", "access")
+        capturedQueryClient.setQueryData(chMembersKey, {
+          serverId: "srv_cold",
+          relation: "access",
+          members: [{ id: "m_ch", userId: "bot_cold_3", isBot: true }],
+        })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_3",
+          name: "ColdBot3",
+          discriminator: "0003",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(readInvalidatedKeys()).toContain(JSON.stringify(chMembersKey))
+
+        // 4. Cold profiles with ONLY typingByScope -> clears typing & invalidates profile.
+        invalidateSpy.mockClear()
+        applyTypingIndicator(capturedQueryClient, "dm:dm_cold", "bot_cold_4", "ColdBot4", 30_000)
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_4",
+          name: "ColdBot4",
+          discriminator: "0004",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_cold")).toBeUndefined()
+        expect(readInvalidatedKeys()).toContain(JSON.stringify(["community", "profile", "bot_cold_4"]))
+
+        // 5. Ordinary cold human (no cached bot state) and warm human->human trigger ZERO invalidations.
+        invalidateSpy.mockClear()
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "u_ordinary_human",
+          name: "Alice",
+          discriminator: "0005",
+          aboutMe: "hi",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(invalidateSpy).not.toHaveBeenCalled()
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "u_ordinary_human",
+          name: "Alice Updated",
+          discriminator: "0005",
+          aboutMe: "hi again",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(invalidateSpy).not.toHaveBeenCalled()
+      } finally {
+        invalidateSpy.mockRestore()
+      }
+    },
+  )
 })
