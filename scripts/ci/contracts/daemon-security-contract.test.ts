@@ -358,10 +358,15 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       import * as wt from "node:worker_threads"
       import { spawnAgentProcess } from "@alook/agent-driver/host"
       import { sanitizeChildEnv } from "@alook/shared/child-env"
-      export async function runUnsafe(cmd: string, extra: Record<string, unknown>) {
+      export async function runUnsafe(
+        cmd: string,
+        extra: Record<string, unknown>,
+        deps: { spawn?: typeof spawnAgentProcess },
+      ) {
         spawn(cmd, [], { env: process.env })
         execFile(cmd, [], { env: sanitizeChildEnv(process.env) })
         spawnAgentProcess(cmd, [], { env: { ...process.env } })
+        ;(deps.spawn ?? spawnAgentProcess)(cmd, [], { env: process.env })
         spawn(cmd, [], { env: scrubbedProbeEnv(), ...extra })
         new wt.Worker("1+1", { eval: true })
         require("node:child_process").spawn(cmd, [], { env: process.env })
@@ -373,13 +378,14 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-env.ts", badRunnerEnv, DAEMON_STRICT_SCRUBBERS)
         .map((v) => ({ line: v.line, rule: v.rule })),
     ).toEqual([
-      { line: 7, rule: "user-runner-strict-env-scrub" },
-      { line: 8, rule: "user-runner-strict-env-scrub" },
-      { line: 9, rule: "user-runner-strict-env-scrub" },
-      { line: 10, rule: "user-runner-strict-env-scrub" },
       { line: 11, rule: "user-runner-strict-env-scrub" },
       { line: 12, rule: "user-runner-strict-env-scrub" },
+      { line: 13, rule: "user-runner-strict-env-scrub" },
       { line: 14, rule: "user-runner-strict-env-scrub" },
+      { line: 15, rule: "user-runner-strict-env-scrub" },
+      { line: 16, rule: "user-runner-strict-env-scrub" },
+      { line: 17, rule: "user-runner-strict-env-scrub" },
+      { line: 19, rule: "user-runner-strict-env-scrub" },
     ])
 
     const okRunnerEnv = `

@@ -269,7 +269,7 @@ export function inspectTunnelReqAuth(relPath: string, source: string): DaemonSec
 
   walkAst(sf, (node) => {
     if (!ts.isStringLiteral(node) || node.text !== "machine:tunnel_req") return
-    let cb: ts.FunctionLikeDeclaration | null = null
+    let cb: ts.SignatureDeclaration | null = null
     for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
       if (ts.isFunctionLike(cur)) {
         cb = cur
@@ -478,8 +478,8 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
       break
     }
   }
-  const fstatVars = new Set<string>()
-  const isFileRecvs: ts.Expression[] = []
+  const fstatVars = new Map<string, number>()
+  const isFileRecvs: Array<{ recv: ts.Expression; pos: number }> = []
   let directOk = false
   walkAst(scope, (n) => {
     if (directOk) return false
@@ -500,12 +500,14 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
         return false
       }
       const stVar = assignedVarName(n)
-      if (stVar) fstatVars.add(stVar)
+      if (stVar && !fstatVars.has(stVar)) fstatVars.set(stVar, n.end)
     } else if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "isFile") {
-      isFileRecvs.push(n.expression.expression)
+      isFileRecvs.push({ recv: n.expression.expression, pos: n.pos })
     }
   })
-  return directOk || isFileRecvs.some((r) => [...fstatVars].some((v) => nodeMentionsIdent(r, v)))
+  return directOk || isFileRecvs.some(
+    (r) => [...fstatVars].some(([v, end]) => r.pos > end && nodeMentionsIdent(r.recv, v)),
+  )
 }
 
 export function inspectTriggersRegularFileIo(relPath: string, source: string): DaemonSecurityViolation[] {
@@ -647,14 +649,14 @@ export function inspectUserRunnerEnvScrub(
   const sf = parseSource(relPath, source)
   const childBindings = collectModuleBindings(sf, CHILD_SPECS, CHILD_METHODS)
   const workerBindings = collectModuleBindings(sf, WORKER_SPECS, WORKER_NAMES)
-  const spawnWrappers = new Set<string>()
+  const allowedSpawnKinds = new Set([...CHILD_METHODS, "spawnAgentProcess"])
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || stmt.importClause?.isTypeOnly) continue
     const named = stmt.importClause?.namedBindings
     if (named && ts.isNamedImports(named)) {
       for (const el of named.elements) {
         const orig = el.propertyName?.text ?? el.name.text
-        if (!el.isTypeOnly && orig === "spawnAgentProcess") spawnWrappers.add(el.name.text)
+        if (!el.isTypeOnly && orig === "spawnAgentProcess") childBindings.direct.set(el.name.text, "spawnAgentProcess")
       }
     }
   }
@@ -664,10 +666,7 @@ export function inspectUserRunnerEnvScrub(
 
   walkAst(sf, (node) => {
     if (ts.isCallExpression(node)) {
-      const u = unwrap(node.expression)
-      const kind = (ts.isIdentifier(u) && spawnWrappers.has(u.text))
-        ? "spawnAgentProcess"
-        : resolveBoundMember(node.expression, node, childBindings, CHILD_SPECS, CHILD_METHODS)
+      const kind = resolveBoundMember(node.expression, node, childBindings, CHILD_SPECS, allowedSpawnKinds)
       if (!kind) return
       const optsArg = kind === "exec" || kind === "execSync"
         ? node.arguments[1]
