@@ -17,8 +17,18 @@ import {
   getCommunityDbRegistry,
 } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { ingestDms } from "@/lib/community-db/sync"
-import { beginCommunityProfileSeed } from "@/lib/community/social/profile-seed"
+import {
+  captureCommunityLiveSnapshotToken,
+  ingestDms,
+  publishCommunityGroupDmCreated,
+  publishCommunityResourceBundle,
+} from "@/lib/community-db/sync"
+import {
+  beginCommunityProfileSeed,
+  communityUserProfilePatch,
+  writeCommunityProfilePatches,
+} from "@/lib/community/social/profile-seed"
+import { channelResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 
 function seedDms(client: QueryClient, data: CommunityDmsRead) {
   ingestDms(getCommunityDbRegistry(client)!, data)
@@ -501,5 +511,97 @@ describe("complete DM read prepublication refusal", () => {
       React.createElement(CommunityDbProvider, { registry }, React.createElement(Probe))));
     await waitFor(() => expect(projected.dms[0]?.hasSidechats).toBe(true));
     await act(async () => view.unmount());
+  });
+
+  it(
+    "R4-P1-2: preserves globally visible bot profiles across DM, group DM, and resource bundle writes",
+    async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer");
+    const visibleBot = profileResourceFixture({
+      id: "bot_global",
+      name: "VisibleBot",
+      discriminator: "4242",
+      kind: "bot",
+      ownerUserId: "u_bob",
+      ownerHandle: "Bob#2222",
+      botRuntime: "claude",
+      aboutMe: "Helper bot",
+    });
+    await writeCommunityProfilePatches([communityUserProfilePatch(visibleBot.id, visibleBot)], registry);
+
+    const maskedBot = profileResourceFixture({
+      id: "bot_global",
+      name: "VisibleBot",
+      discriminator: "4242",
+      kind: "human",
+      ownerUserId: null,
+      aboutMe: "",
+    });
+    const gdmRow = {
+      kind: "group_dm" as const,
+      id: "gdm_masked",
+      channel: channelResourceFixture({ id: "gdm_masked", serverId: null, type: "group_dm", name: "Crew" }),
+      name: "Crew",
+      creatorId: "viewer",
+      memberCount: 2,
+      memberPreviews: [maskedBot],
+      preview: "hello",
+      activityAt: "2026-12-28T00:00:00.000Z",
+      pinnedAt: null,
+      unread: false,
+    };
+    const dmRow = {
+      ...dmFacts({
+        id: "dm_masked",
+        userId: "bot_global",
+        name: "VisibleBot",
+        discriminator: "4242",
+        avatar: null,
+        status: "online",
+        preview: "hi",
+      }),
+      profile: maskedBot,
+    };
+
+    // 1. loadDms + ingestDms (1:1 DM + Group DM previews) must NOT downgrade bot_global to human.
+    apiFetchMock.mockResolvedValueOnce({ conversations: [dmRow, gdmRow] });
+    await client.query({ queryKey: communityKeys.dms(), queryFn: dmsProjectedQueryFn(client) });
+    expect(registry.collections.profiles.get("bot_global")).toMatchObject({
+      kind: "bot",
+      ownerUserId: "u_bob",
+      botRuntime: "claude",
+      aboutMe: "Helper bot",
+    });
+
+    // 2. publishCommunityGroupDmCreated must NOT downgrade bot_global to human.
+    publishCommunityGroupDmCreated(client, {
+      ...gdmRow,
+      id: "gdm_created",
+      channel: channelResourceFixture({ id: "gdm_created", serverId: null, type: "group_dm", name: "NewCrew" }),
+      name: "NewCrew",
+    });
+    expect(registry.collections.profiles.get("bot_global")).toMatchObject({
+      kind: "bot",
+      ownerUserId: "u_bob",
+      aboutMe: "Helper bot",
+    });
+
+    // 3. publishCommunityResourceBundle (pins/marks) must NOT downgrade bot_global to human.
+    const token = captureCommunityLiveSnapshotToken(client);
+    publishCommunityResourceBundle(client, {
+      viewerId: "viewer",
+      servers: [],
+      serverMemberships: [],
+      channels: [],
+      memberships: [],
+      messages: [],
+      profiles: [maskedBot],
+    }, { token });
+    expect(registry.collections.profiles.get("bot_global")).toMatchObject({
+      kind: "bot",
+      ownerUserId: "u_bob",
+      botRuntime: "claude",
+      aboutMe: "Helper bot",
+    });
   });
 });

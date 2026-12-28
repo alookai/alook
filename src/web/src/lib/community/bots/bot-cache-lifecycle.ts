@@ -6,6 +6,7 @@ import {
   communityKeys,
   isBotNotificationSettingKey,
   isBotScopedKey,
+  isBotTaskDetailKey,
   isChannelScopedKey,
   isProfileCardKey,
   isServerScopedKey,
@@ -14,6 +15,7 @@ import {
 import type { AuxiliaryWindowScope } from "../auxiliary-window-contract"
 import { clearTypingIndicator, clearTypingIndicatorForUser } from "../messages/typing"
 import type { BotTask, BotTasksResponse } from "../models/bot-task"
+import { cancelBotTaskDetailRefresh } from "../ws/bot-task-detail-refresh"
 import { isBotDirectoryWindowKey } from "./bot-directory-window"
 
 type BotMarkEntry = {
@@ -35,6 +37,21 @@ type CachedMember = {
 }
 type PagedMembersData = { pages?: Array<{ members?: CachedMember[] }> }
 type ChannelMembersData = { serverId?: string | null; members?: CachedMember[] }
+type BotFlaggedRow = { userId: string; isBot?: boolean; kind?: "human" | "bot" }
+type CachedPermissionsData = {
+  postingPolicy?: string
+  botDefaultPermission?: string
+  overrides?: Array<BotFlaggedRow & { permission?: string }>
+  readOnlyUserIds?: string[]
+  noAccessUserIds?: string[]
+}
+type SurfaceKind = "bans" | "permissions" | "posters"
+type CachedTaskDetailPage = {
+  task?: { messageId?: string; channelId?: string; serverId?: string | null; parentChannelId?: string | null }
+  threadChannelId?: string | null
+  replyChannelId?: string | null
+}
+type ResourceRetirementScope = { kind: "server-resource" | "channel-resource"; id: string }
 
 export type BotCacheRetirementTarget =
   | readonly AuxiliaryWindowScope[]
@@ -114,6 +131,57 @@ export function pruneBotTasksForRemovedBots(qc: QueryClient, removedBotIds: read
   return changed
 }
 
+function pruneBotTasks(
+  qc: QueryClient,
+  matchesTask: (task: Partial<Pick<BotTask, "messageId" | "channelId" | "serverId" | "parentChannelId">>) => boolean,
+  matchesThread?: (page: CachedTaskDetailPage) => boolean,
+): void {
+  const key = communityKeys.botTasks()
+  const removed = new Set<string>()
+  const query = qc.getQueryCache().find({ queryKey: key, exact: true })
+  const data = query?.state.data as BotTasksResponse | undefined
+  if (data?.tasks?.length) {
+    const kept = data.tasks.filter((t) => (matchesTask(t) ? (removed.add(t.messageId), false) : true))
+    if (removed.size > 0) qc.setQueryData<BotTasksResponse>(key, { ...data, tasks: kept })
+  }
+  if (removed.size > 0 || query?.state.fetchStatus === "fetching") {
+    void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: true })
+  }
+  for (const q of qc.getQueryCache().findAll({ queryKey: key })) {
+    if (!isBotTaskDetailKey(q.queryKey)) continue
+    const id = q.queryKey[2]
+    const pages = (q.state.data as { pages?: readonly CachedTaskDetailPage[] } | undefined)?.pages
+    if (removed.has(id) || matchesTask({ messageId: id }) || pages?.some((p) => p.task && matchesTask(p.task))) {
+      cancelBotTaskDetailRefresh(qc, id)
+      void q.cancel({ revert: false })
+      qc.removeQueries({ queryKey: q.queryKey, exact: true })
+    } else if (matchesThread && pages?.some(matchesThread)) {
+      void qc.invalidateQueries(
+        { queryKey: q.queryKey, exact: true, refetchType: "active" },
+        { cancelRefetch: true },
+      )
+    }
+  }
+}
+
+export const pruneBotTasksForMessage = (qc: QueryClient, messageId: string): void =>
+  pruneBotTasks(qc, (task) => task.messageId === messageId)
+
+function pruneBotTasksForScope(registry: CommunityDbRegistry, scopes: readonly ResourceRetirementScope[]): void {
+  pruneBotTasks(
+    registry.queryClient,
+    (t) => scopes.some((s) => (
+      s.kind === "server-resource"
+        ? t.serverId === s.id || (t.channelId !== undefined && resolveChannelServerId(registry, t.channelId) === s.id)
+        : t.channelId === s.id || t.parentChannelId === s.id
+          || (t.channelId !== undefined && registry.collections.channels.get(t.channelId)?.parentChannelId === s.id)
+    )),
+    (p) => scopes.some((s) => (
+      s.kind === "channel-resource" && (p.threadChannelId === s.id || p.replyChannelId === s.id)
+    )),
+  )
+}
+
 function matchesBotResourceQuery(query: Query, kind: "server" | "channel", id: string): boolean {
   const key = query.queryKey
   const data = query.state.data as BotResourceData | undefined
@@ -187,9 +255,10 @@ export function retireBotCaches(
     )),
   ]
   const resourceScopes = scopes.filter(
-    (s): s is { kind: "server-resource" | "channel-resource"; id: string } =>
+    (s): s is ResourceRetirementScope =>
       s.kind === "server-resource" || s.kind === "channel-resource",
   )
+  if (resourceScopes.length > 0) pruneBotTasksForScope(registry, resourceScopes)
   const hasChannelResource = requested.some((s) => s.kind === "channel-resource")
   for (const query of allQueries) {
     if (
@@ -222,6 +291,47 @@ export function retireBotCaches(
   return registry.retireAuxiliaryDisk(scopes).catch((e: unknown) => console.error("Bot cache retirement failed", e))
 }
 
+const scrubFlagged = <T extends BotFlaggedRow>(rows: T[] | undefined, userId: string): T[] | null =>
+  rows?.some((r) => r.userId === userId && (r.isBot === true || r.kind === "bot"))
+    ? rows.map((r) => (r.userId !== userId ? r : {
+        ...r,
+        ...(r.isBot !== undefined && { isBot: false }),
+        ...(r.kind !== undefined && { kind: "human" as const }),
+      }))
+    : null
+
+function scrubSurfaceData(
+  kind: SurfaceKind,
+  data: unknown,
+  userId: string,
+  prevKind: "human" | "bot" | undefined,
+): unknown {
+  if (kind !== "permissions") {
+    const prev = data as { bans?: BotFlaggedRow[]; posters?: BotFlaggedRow[] } | undefined
+    const scrubbed = scrubFlagged(prev?.[kind], userId)
+    return scrubbed ? { ...prev, [kind]: scrubbed } : null
+  }
+  const prev = data as CachedPermissionsData | undefined
+  if (!prev) return null
+  const override = prev.overrides?.find((o) => o.userId === userId)
+  const overrides = override?.kind === "bot" ? scrubFlagged(prev.overrides, userId) : null
+  const dropReadOnly = !override && prevKind !== "human" && prev.postingPolicy !== "admins_only"
+    && prev.botDefaultPermission === "read" && prev.readOnlyUserIds?.includes(userId) === true
+  const dropNoAccess = !override && prevKind !== "human"
+    && prev.botDefaultPermission === "none" && prev.noAccessUserIds?.includes(userId) === true
+  if (!overrides && !dropReadOnly && !dropNoAccess) return null
+  return {
+    ...prev,
+    ...(overrides && { overrides }),
+    ...(dropReadOnly && prev.readOnlyUserIds
+      ? { readOnlyUserIds: prev.readOnlyUserIds.filter((id) => id !== userId) }
+      : {}),
+    ...(dropNoAccess && prev.noAccessUserIds
+      ? { noAccessUserIds: prev.noAccessUserIds.filter((id) => id !== userId) }
+      : {}),
+  }
+}
+
 export function applyBotVisibilityTransition(
   registry: CommunityDbRegistry,
   options: {
@@ -243,7 +353,7 @@ export function applyBotVisibilityTransition(
     list?.some((m) => m.userId === userId && (m.isBot === true || Boolean(m.addRestrictedReason))) ?? false
 
   const memberMatches: Array<{ key: readonly unknown[]; isServer: boolean }> = []
-  const surfaceKeys: Array<readonly unknown[]> = []
+  const surfaceEntries: Array<{ key: readonly unknown[]; scrubbed: unknown }> = []
   let hasBotState = false
   let hasMaskedCard = false
   for (const { queryKey: key, state: { data } } of qc.getQueryCache().findAll({ queryKey: communityKeys.all })) {
@@ -260,13 +370,18 @@ export function applyBotVisibilityTransition(
       const cardKind = (data as CommunityUserCardRead | undefined)?.kind
       if (cardKind === "bot") hasBotState = true
       else if (cardKind === "human") hasMaskedCard = true
-    } else if (
-      scrubFullHide
-      && (isServerScopedKey(key, "bans", { serverId })
-        || ((isChannelScopedKey(key, "permissions") || isChannelScopedKey(key, "posters"))
-          && (serverId === undefined || resolveChannelServerId(registry, key[2]) === serverId)))
-    ) {
-      surfaceKeys.push(key)
+    } else if (scrubFullHide) {
+      const surfaceKind: SurfaceKind | null = isServerScopedKey(key, "bans", { serverId })
+        ? "bans"
+        : (isChannelScopedKey(key, "permissions") || isChannelScopedKey(key, "posters"))
+          && (serverId === undefined || resolveChannelServerId(registry, key[2]) === serverId)
+          ? (key[3] === "permissions" ? "permissions" : "posters")
+          : null
+      if (surfaceKind) {
+        const scrubbed = scrubSurfaceData(surfaceKind, data, userId, prevKind)
+        if (scrubbed !== null) hasBotState = true
+        surfaceEntries.push({ key, scrubbed })
+      }
     }
   }
 
@@ -295,7 +410,11 @@ export function applyBotVisibilityTransition(
     }
     void qc.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: maskToHuman })
   }
-  for (const key of surfaceKeys) void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" })
+  for (const { key, scrubbed } of surfaceEntries) {
+    qc.removeQueries({ queryKey: key, exact: true, type: "inactive" })
+    if (scrubbed !== null) qc.setQueryData(key, (prev) => (prev === undefined ? undefined : scrubbed))
+    void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: true })
+  }
 
   if (maskToHuman) {
     const retired: AuxiliaryWindowScope[] = readCommunityCollectionRows(registry, "serverMemberships")

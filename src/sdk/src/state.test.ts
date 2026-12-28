@@ -1210,4 +1210,393 @@ describe("applyStreamEvent reducer", () => {
       }
     },
   )
+
+  it("R4-P0-2: masks Hide My Bots across member.update (empty changes) and profile.update surfaces", () => {
+    const { fx } = createMockFetch()
+    const extBot = {
+      ...mkProfile("b_ext", "ExtBot"),
+      kind: "bot" as const,
+      ownerUserId: "u_bob",
+      ownerHandle: "Bob#2222",
+      ownedByViewer: false,
+      botRuntime: "claude",
+      aboutMe: "secret bot bio",
+      statusEmoji: "⚡",
+      statusText: "Working",
+    }
+    const extMember = {
+      ...extBot,
+      id: "mem_ext",
+      userId: "b_ext",
+      role: "member" as const,
+      status: "online" as const,
+      sub: "",
+      isBot: true as const,
+      addRestrictedReason: "owner_not_in_channel" as const,
+    }
+    const ownBotProfile = {
+      ...mkProfile("b1", "Helper"),
+      kind: "bot" as const,
+      ownerUserId: "u1",
+      ownerHandle: "Owner#1001",
+      ownedByViewer: true,
+      botRuntime: "claude",
+      aboutMe: "my own bot",
+      statusEmoji: "⚡",
+      statusText: "Working",
+    }
+    const ownBotMember = {
+      ...ownBotProfile,
+      id: "mem_own_bot",
+      userId: "b1",
+      role: "member" as const,
+      status: "online" as const,
+      sub: "",
+      isBot: true as const,
+    }
+    const humanProfile = {
+      ...mkProfile("u2", "Friend"),
+      kind: "human" as const,
+      aboutMe: "Old bio",
+      statusEmoji: "🏖️",
+      statusText: "On vacation",
+    }
+    const humanMember = {
+      ...humanProfile,
+      id: "mem_u2",
+      userId: "u2",
+      role: "member" as const,
+      status: "online" as const,
+      sub: "",
+    }
+    const c1 = mkCh("c1", "s1", 1)
+    const c2 = mkCh("c2", "s2", 1)
+    const base: AlookStateSnapshot = {
+      ...createEmptyStateSnapshot(),
+      me: fx.me,
+      bots: { b1: fx.bot },
+      servers: { s1: fx.srv, s2: { ...fx.srv, id: "s2", name: "S2" } },
+      channels: { c1, c2 },
+      membersByServer: { s1: [extMember, ownBotMember, humanMember], s2: [extMember] },
+      messagesByChannel: {
+        c1: {
+          messages: [mkMsg("m_ext", "c1", 1, "b_ext", "hi")],
+          profiles: { b_ext: extBot, b1: ownBotProfile, u2: humanProfile },
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          olderCursor: null,
+          newerCursor: null,
+          latestSeq: 1,
+        },
+        c2: {
+          messages: [mkMsg("m_ext2", "c2", 1, "b_ext", "hi2")],
+          profiles: { b_ext: extBot },
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          olderCursor: null,
+          newerCursor: null,
+          latestSeq: 1,
+        },
+      },
+      friends: { accepted: [], pending: [], blocked: [], profiles: { b_ext: extBot, u2: humanProfile } },
+      dms: [
+        { ...fx.dm, id: "dm_ext", userId: "b_ext", profile: extBot },
+        { ...fx.dm, id: "dm_u2", userId: "u2", profile: humanProfile },
+        { ...fx.gdm, id: "gdm_ext", memberPreviews: [extBot, humanProfile] },
+      ],
+    }
+
+    const maskedProfileExpected = {
+      kind: "human", aboutMe: "", ownerUserId: null, ownerHandle: null,
+      ownedByViewer: false, botRuntime: null, statusEmoji: null, statusText: null,
+    }
+
+    // 1. P0-1: Server-scoped Hide My Bots (member.update empty changes) masks s1 members AND s1 channel
+    // messagesByChannel[*].profiles, while leaving s2 members and s2 channel profiles intact.
+    const afterScoped = apply(base, {
+      type: "community:member.update",
+      serverId: "s1",
+      memberId: "",
+      userId: "b_ext",
+      changes: {},
+    }).state
+    expect(afterScoped.membersByServer.s1?.[0]).toMatchObject({
+      userId: "b_ext", kind: "human", statusEmoji: null, statusText: null,
+    })
+    expect("isBot" in (afterScoped.membersByServer.s1?.[0] ?? {})).toBe(false)
+    expect("ownerUserId" in (afterScoped.membersByServer.s1?.[0] ?? {})).toBe(false)
+    expect("addRestrictedReason" in (afterScoped.membersByServer.s1?.[0] ?? {})).toBe(false)
+    expect(afterScoped.messagesByChannel.c1?.profiles.b_ext).toMatchObject(maskedProfileExpected)
+    expect(afterScoped.membersByServer.s2?.[0]?.kind).toBe("bot")
+    expect(afterScoped.membersByServer.s2?.[0]?.isBot).toBe(true)
+    expect(afterScoped.messagesByChannel.c2?.profiles.b_ext).toMatchObject({
+      kind: "bot", ownerUserId: "u_bob", aboutMe: "secret bot bio", statusEmoji: "⚡",
+    })
+
+    // Repeat empty member.update on already-masked s1 returns exact same state reference;
+    // when stale status remains on a masked member, it still clears status.
+    expect(apply(afterScoped, {
+      type: "community:member.update",
+      serverId: "s1",
+      memberId: "",
+      userId: "b_ext",
+      changes: {},
+    }).state).toBe(afterScoped)
+    const staleStatusHuman = {
+      ...afterScoped,
+      membersByServer: {
+        ...afterScoped.membersByServer,
+        s1: [{ ...afterScoped.membersByServer.s1![0]!, statusEmoji: "⚡", statusText: "Working" }],
+      },
+    }
+    const clearedStatus = apply(staleStatusHuman, {
+      type: "community:member.update",
+      serverId: "s1",
+      memberId: "",
+      userId: "b_ext",
+      changes: {},
+    }).state
+    expect(clearedStatus.membersByServer.s1?.[0]).toMatchObject({ statusEmoji: null, statusText: null })
+
+    // 2. Global Hide My Bots (profile.update kind: "human") masks all remaining surfaces.
+    const afterGlobal = apply(afterScoped, {
+      type: "community:profile.update",
+      userId: "b_ext",
+      name: "ExtBot",
+      discriminator: "1001",
+      aboutMe: "",
+      bannerColor: null,
+      kind: "human",
+      ownerUserId: null,
+    }).state
+    expect(afterGlobal.membersByServer.s2?.[0]).toMatchObject({
+      userId: "b_ext", kind: "human", statusEmoji: null, statusText: null,
+    })
+    expect("isBot" in (afterGlobal.membersByServer.s2?.[0] ?? {})).toBe(false)
+    expect(afterGlobal.messagesByChannel.c2?.profiles.b_ext).toMatchObject(maskedProfileExpected)
+    expect(afterGlobal.friends.profiles.b_ext).toMatchObject(maskedProfileExpected)
+    const dm1 = afterGlobal.dms[0]!
+    expect("kind" in dm1 ? null : dm1.profile).toMatchObject(maskedProfileExpected)
+    const gdm1 = afterGlobal.dms[2]!
+    expect("kind" in gdm1 ? gdm1.memberPreviews[0] : null).toMatchObject(maskedProfileExpected)
+
+    // 3. P1-1: Normal human profile.update preserves new aboutMe AND existing custom status across all surfaces.
+    const afterHumanUpdate = apply(afterGlobal, {
+      type: "community:profile.update",
+      userId: "u2",
+      name: "FriendRenamed",
+      discriminator: "1001",
+      aboutMe: "Senior Engineer",
+      bannerColor: "#112233",
+      kind: "human",
+      ownerUserId: null,
+    }).state
+    expect(afterHumanUpdate.membersByServer.s1?.find((m) => m.userId === "u2")).toMatchObject({
+      name: "FriendRenamed", kind: "human", statusEmoji: "🏖️", statusText: "On vacation",
+    })
+    const expectedHuman = {
+      name: "FriendRenamed", aboutMe: "Senior Engineer", bannerColor: "#112233",
+      kind: "human", statusEmoji: "🏖️", statusText: "On vacation",
+    }
+    expect(afterHumanUpdate.messagesByChannel.c1?.profiles.u2).toMatchObject(expectedHuman)
+    expect(afterHumanUpdate.friends.profiles.u2).toMatchObject(expectedHuman)
+    const dmHuman = afterHumanUpdate.dms[1]!
+    expect("kind" in dmHuman ? null : dmHuman.profile).toMatchObject(expectedHuman)
+    const gdmHuman = afterHumanUpdate.dms[2]!
+    expect("kind" in gdmHuman ? gdmHuman.memberPreviews[1] : null).toMatchObject(expectedHuman)
+
+    // 4. P1-1: Viewer's own bot is NEVER downgraded to human by profile.update { kind: "human" }.
+    const afterOwnBotGuard = apply(afterHumanUpdate, {
+      type: "community:profile.update",
+      userId: "b1",
+      name: "HelperRenamed",
+      discriminator: "9000",
+      aboutMe: "updated own bio",
+      bannerColor: null,
+      kind: "human",
+      ownerUserId: null,
+    }).state
+    expect(afterOwnBotGuard.membersByServer.s1?.find((m) => m.userId === "b1")).toMatchObject({
+      name: "HelperRenamed", kind: "bot", isBot: true, ownerUserId: "u1", statusEmoji: "⚡",
+    })
+    expect(afterOwnBotGuard.messagesByChannel.c1?.profiles.b1).toMatchObject({
+      name: "HelperRenamed", aboutMe: "updated own bio", kind: "bot", ownerUserId: "u1", ownedByViewer: true,
+    })
+
+    // 5. P1-1: External bot unmask sets kind: "bot" WITHOUT writing illegal isBot/ownerUserId onto member row;
+    // own bot unmask writes isBot: true and ownerUserId: s.me.id.
+    const afterUnmask = apply(afterOwnBotGuard, {
+      type: "community:profile.update",
+      userId: "b_ext",
+      name: "ExtBot",
+      discriminator: "1001",
+      aboutMe: "Helper again",
+      bannerColor: null,
+      kind: "bot",
+      ownerUserId: "u_bob",
+    }).state
+    const unmaskedExtMember = afterUnmask.membersByServer.s1?.[0]
+    expect(unmaskedExtMember?.kind).toBe("bot")
+    expect("isBot" in (unmaskedExtMember ?? {})).toBe(false)
+    expect("ownerUserId" in (unmaskedExtMember ?? {})).toBe(false)
+    expect(afterUnmask.messagesByChannel.c1?.profiles.b_ext).toMatchObject({
+      kind: "bot", aboutMe: "Helper again", ownerUserId: "u_bob",
+    })
+    const afterOwnUnmask = apply(afterUnmask, {
+      type: "community:profile.update",
+      userId: "b1",
+      name: "Helper",
+      discriminator: "9000",
+      aboutMe: "own",
+      bannerColor: null,
+      kind: "bot",
+      ownerUserId: "u1",
+    }).state
+    expect(afterOwnUnmask.membersByServer.s1?.find((m) => m.userId === "b1")).toMatchObject({
+      kind: "bot", isBot: true, ownerUserId: "u1",
+    })
+  })
+
+  it(
+    "R4-P1-3 & P2-1: handles bot.runtime_snapshot/update, fences runRefresh(bots), and guards machine.created",
+    async () => {
+      const { fx } = createMockFetch()
+      const workingBot: AlookStateBot = {
+        ...fx.bot, id: "b1", statusEmoji: "⚡", statusText: "Working", presence: "online", machineId: "mach1",
+      }
+      const otherBot: AlookStateBot = {
+        ...fx.bot, id: "b2", name: "Other", statusEmoji: "⚡", statusText: "Working", presence: "online",
+      }
+      const s0: AlookStateSnapshot = {
+        ...createEmptyStateSnapshot(),
+        me: fx.me,
+        servers: { s1: fx.srv },
+        bots: { b1: workingBot, b2: otherBot },
+        machines: {
+          mach1: {
+            ...fx.machine,
+            status: "online",
+            lastSeenAt: "2026-12-28T01:00:00.000Z",
+            availableRuntimes: [{ id: "claude", status: "healthy" }],
+          },
+        },
+        presence: { onlineUserIds: ["b1", "b2"], byServer: { s1: ["b1", "b2"] } },
+      }
+
+      // 1. bot.runtime_snapshot marks b1 idle (clears Working), marks absent b2 offline + clears Working,
+      // and requests refresh: "bots" when encountering unknown b_new.
+      const snapRes = apply(s0, {
+        type: "community:bot.runtime_snapshot",
+        bots: [
+          { botId: "b1", machineId: "mach2", online: true, state: "idle", clones: [] },
+          { botId: "b_new", machineId: "mach2", online: true, state: "idle", clones: [] },
+        ],
+      })
+      expect(snapRes.refresh).toBe("bots")
+      expect(snapRes.state.bots.b1).toMatchObject({
+        presence: "online", machineId: "mach2", statusEmoji: null, statusText: null,
+      })
+      expect(snapRes.state.bots.b2).toMatchObject({
+        presence: "offline", statusEmoji: null, statusText: null,
+      })
+      expect(snapRes.state.presence.onlineUserIds).not.toContain("b2")
+
+      // 2. bot.runtime_update removes removedBotIds from bots & presence.
+      const updRes = apply(snapRes.state, {
+        type: "community:bot.runtime_update",
+        bots: [],
+        removedBotIds: ["b1"],
+      })
+      expect(updRes.state.bots.b1).toBeUndefined()
+      expect(updRes.state.presence.onlineUserIds).not.toContain("b1")
+
+      // 3. P2-1: stale machine.created (offline, lastSeenAt: null or older timestamp) preserves live status.
+      const mcRes = apply(s0, {
+        type: "community:machine.created",
+        tokenId: "tok_1",
+        machine: { ...fx.machine, status: "offline", lastSeenAt: null, availableRuntimes: [] },
+      }).state
+      expect(mcRes.machines.mach1).toMatchObject({
+        status: "online",
+        lastSeenAt: "2026-12-28T01:00:00.000Z",
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
+      })
+      const mcOlderOnline = apply(s0, {
+        type: "community:machine.created",
+        tokenId: "tok_2",
+        machine: {
+          ...fx.machine,
+          status: "offline",
+          lastSeenAt: "2026-12-28T00:30:00.000Z",
+          availableRuntimes: [{ id: "codex", status: "healthy" }],
+        },
+      }).state
+      expect(mcOlderOnline.machines.mach1).toMatchObject({
+        status: "online",
+        lastSeenAt: "2026-12-28T01:00:00.000Z",
+        availableRuntimes: [{ id: "codex", status: "healthy" }],
+      })
+      const sOff: AlookStateSnapshot = {
+        ...s0,
+        machines: {
+          mach1: { ...fx.machine, status: "offline", lastSeenAt: "2026-12-28T02:00:00.000Z", availableRuntimes: [] },
+        },
+      }
+      const mcOlderOff = apply(sOff, {
+        type: "community:machine.created",
+        tokenId: "tok_3",
+        machine: { ...fx.machine, status: "offline", lastSeenAt: "2026-12-28T01:00:00.000Z", availableRuntimes: [] },
+      }).state
+      expect(mcOlderOff.machines.mach1).toMatchObject({
+        status: "offline",
+        lastSeenAt: "2026-12-28T02:00:00.000Z",
+      })
+
+      // 4. End-to-end runRefresh("bots") replays in-flight presence/status/runtime_update events over stale HTTP.
+      let botsCalls = 0
+      let resolveRefresh!: (res: Response) => void
+      const { fetcher } = createMockFetch({
+        "/api/community/bots": () => {
+          botsCalls += 1
+          if (botsCalls === 1) return jsonRes({ bots: [workingBot, otherBot] })
+          return new Promise<Response>((r) => { resolveRefresh = r })
+        },
+      })
+      const liveState = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await liveState.start()
+        await flush()
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        // Trigger runRefresh("bots") via bot.model_changed.
+        ws.emitEvent({ type: "community:bot.model_changed", botId: "b1", runtimeConfigRevision: 2 })
+        await flush()
+        expect(botsCalls).toBe(2)
+
+        // While GET /bots is in-flight, b1 goes offline and b2 is removed via runtime_update.
+        ws.emitEvent({ type: "community:presence.update", userId: "b1", online: false })
+        ws.emitEvent({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["b2"] })
+        await flush()
+
+        // Stale HTTP response still reports b1 online+Working and b2 present.
+        resolveRefresh(jsonRes({
+          bots: [
+            { ...workingBot, runtimeConfigRevision: 2 },
+            otherBot,
+          ],
+        }))
+        await flush()
+
+        expect(liveState.getSnapshot().bots.b1).toMatchObject({
+          presence: "offline",
+          statusEmoji: null,
+          statusText: null,
+          runtimeConfigRevision: 2,
+        })
+        expect(liveState.getSnapshot().bots.b2).toBeUndefined()
+      } finally {
+        liveState.close()
+      }
+    },
+  )
 })

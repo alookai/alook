@@ -98,15 +98,28 @@ export function handlePresenceSnapshot(
     }
   }
   const presencePatches: Array<[string, "online" | "offline"]> = event.onlineUserIds.map((userId) => [userId, "online"])
+  const offlineBotIds: string[] = []
+  const botActivityById = runtime.ws.get().botActivityById
   for (const userId of presenceCoveredUserIds) {
     if (userId !== viewerId && !onlineSet.has(userId)) {
       presencePatches.push([userId, "offline"])
       clearTypingIndicatorForUser(queryClient, userId)
+      if (
+        botActivityById.has(userId)
+        || registry?.collections.profiles.get(userId)?.kind === "bot"
+      ) {
+        offlineBotIds.push(userId)
+      }
     }
   }
   if (presencePatches.length > 0) runtime.ws.actions.setPresenceBatch(presencePatches)
   if (event.botStatuses !== undefined) {
-    runtime.ws.actions.applyBotActivitySnapshot(event.scopeUserIds ?? [], event.botStatuses)
+    const covered = offlineBotIds.length > 0
+      ? new Set([...(event.scopeUserIds ?? []), ...offlineBotIds])
+      : (event.scopeUserIds ?? [])
+    runtime.ws.actions.applyBotActivitySnapshot(covered, event.botStatuses)
+  } else if (offlineBotIds.length > 0) {
+    runtime.ws.actions.applyBotActivitySnapshot(offlineBotIds, [])
   }
 }
 
@@ -217,8 +230,24 @@ export async function handleMachineCreated(
       if (!prev) return { machines: [event.machine], complete: false }
       const idx = prev.machines.findIndex((m) => m.id === event.machine.id)
       if (idx === -1) return replaceMachines(prev, [event.machine, ...prev.machines])
+      const existing = prev.machines[idx]!
+      const keepLiveStatus =
+        event.machine.status === "offline"
+        && typeof existing.lastSeenAt === "string"
+        && (event.machine.lastSeenAt === null
+          || (existing.status === "online" && existing.lastSeenAt >= event.machine.lastSeenAt)
+          || existing.lastSeenAt > event.machine.lastSeenAt)
       const next = prev.machines.slice()
-      next[idx] = event.machine
+      next[idx] = keepLiveStatus
+        ? {
+            ...event.machine,
+            status: existing.status ?? event.machine.status,
+            lastSeenAt: existing.lastSeenAt ?? event.machine.lastSeenAt,
+            ...(existing.availableRuntimes?.length && !event.machine.availableRuntimes.length
+              ? { availableRuntimes: existing.availableRuntimes }
+              : {}),
+          }
+        : event.machine
       return replaceMachines(prev, next)
     },
   )

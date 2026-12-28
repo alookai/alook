@@ -1,5 +1,7 @@
 import { applyLiveBotRuntimeToProfile, deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
+import { loadAndSeedProfiles, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
+import { serverMembershipKey } from "@/lib/community-db/schema"
 import { currentCommunityEventFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
@@ -1839,6 +1841,202 @@ describe("useCommunityWs — machines", () => {
         consoleErrorSpy.mockRestore()
         unsubActive()
       }
+    },
+  )
+
+  it(
+    "R4-P1-1: prevents cold-cache HTTP seeds and D1-fallback presence snapshots from resurrecting ghost Working",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const registry = getCommunityDbRegistry(capturedQueryClient)!
+
+      // Path A & B: Cold cache (bot_cold_a absent from profiles & botActivityById).
+      // End-to-end loadAndSeedProfiles: while HTTP is in-flight, bot goes offline then reconnects idle;
+      // stale HTTP resolves with Working -> writeCommunityProfilePatches writes stale Working to profiles,
+      // but seedBotActivity writes null sentinel so applyLiveBotRuntimeToProfile NEVER resurrects Working!
+      let resolveColdHttp!: () => void
+      const coldHttp = loadAndSeedProfiles(
+        () => new Promise<void>((r) => { resolveColdHttp = r }),
+        () => [{
+          ...communityUserProfilePatch(
+            "bot_cold_a",
+            profileResourceFixture(statusProfile("bot_cold_a", "ColdBotA", "⚡", "Working", { kind: "bot" })),
+          ),
+          presence: "online" as const,
+        }],
+        registry,
+      )
+      await Promise.resolve()
+      emitPresenceUpdate("bot_cold_a", false)
+      emitPresenceUpdate("bot_cold_a", true)
+      resolveColdHttp()
+      await coldHttp
+      expect(botActivityOf("bot_cold_a")).toBeNull()
+      expect(
+        applyLiveBotRuntimeToProfile(
+          profileOf("bot_cold_a"),
+          "bot_cold_a",
+          presenceOf("bot_cold_a"),
+          botActivityOf("bot_cold_a"),
+        ),
+      ).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+
+      // In-flight live status.update(Building, isBot: true) is NOT overwritten by an older rejected HTTP seed.
+      let resolveLiveHttp!: () => void
+      const liveHttp = loadAndSeedProfiles(
+        () => new Promise<void>((r) => { resolveLiveHttp = r }),
+        () => [{
+          ...communityUserProfilePatch(
+            "bot_live_b",
+            profileResourceFixture(statusProfile("bot_live_b", "LiveBotB", "⚡", "Working", { kind: "bot" })),
+          ),
+          presence: "online" as const,
+        }],
+        registry,
+      )
+      await Promise.resolve()
+      emitPresenceUpdate("bot_live_b", true)
+      emitEvent({
+        type: "community:status.update",
+        userId: "bot_live_b",
+        statusEmoji: "🚀",
+        statusText: "Building",
+        isBot: true,
+      } satisfies CommunityStatusUpdate)
+      resolveLiveHttp()
+      await liveHttp
+      expect(
+        applyLiveBotRuntimeToProfile(
+          profileOf("bot_live_b"),
+          "bot_live_b",
+          presenceOf("bot_live_b"),
+          botActivityOf("bot_live_b"),
+        ),
+      ).toMatchObject({ presence: "online", statusEmoji: "🚀", statusText: "Building" })
+
+      // Fresh post-offline seed with stale patch.presence === "online" respects live offline presence.
+      emitPresenceUpdate("bot_cold_post", false)
+      const postOfflineSnapshot = wsActions().beginPresenceSnapshot()
+      seedBotActivityFromPatches(registry, postOfflineSnapshot, [{
+        id: "bot_cold_post",
+        presence: "online",
+        identityAbout: { kind: "bot" },
+        status: WORKING_ACTIVITY,
+      }])
+      expect(botActivityOf("bot_cold_post")).toBeNull()
+
+      // Path C (1): IDB-restored profile carries stale Working; presence.snapshot arrives with
+      // botStatuses === undefined (D1 fallback). Offline bot gets botActivityById = null so
+      // subsequent idle reconnect does NOT resurrect IDB Working.
+      await writeCommunityCollectionChanges(registry, "profiles", [
+        profileResourceFixture(statusProfile("bot_idb_c1", "IdbBot1", "⚡", "Working", { kind: "bot" })),
+      ])
+      await writeCommunityCollectionChanges(registry, "serverMemberships", [{
+        id: serverMembershipKey("srv_c", "bot_idb_c1"),
+        serverId: "srv_c",
+        userId: "bot_idb_c1",
+        memberId: "mem_c1",
+        role: "member",
+        viewer: false,
+      }])
+      emitEvent({
+        type: "community:presence.snapshot",
+        onlineUserIds: [],
+        scope: "server",
+        serverId: "srv_c",
+        scopeUserIds: ["bot_idb_c1"],
+      })
+      expect(botActivityOf("bot_idb_c1")).toBeNull()
+      emitPresenceUpdate("bot_idb_c1", true)
+      const projectedC1 = applyLiveBotRuntimeToProfile(
+        profileOf("bot_idb_c1"),
+        "bot_idb_c1",
+        presenceOf("bot_idb_c1"),
+        botActivityOf("bot_idb_c1"),
+      )
+      expect(projectedC1).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+
+      // Path C (2): Offline bot covered via serverMemberships (omitted from scopeUserIds) with botStatuses: [].
+      await writeCommunityCollectionChanges(registry, "profiles", [
+        profileResourceFixture(statusProfile("bot_idb_c2", "IdbBot2", "⚡", "Working", { kind: "bot" })),
+      ])
+      await writeCommunityCollectionChanges(registry, "serverMemberships", [{
+        id: serverMembershipKey("srv_c2", "bot_idb_c2"),
+        serverId: "srv_c2",
+        userId: "bot_idb_c2",
+        memberId: "mem_c2",
+        role: "member",
+        viewer: false,
+      }])
+      emitScopedSnapshot("server", [], [], [], "srv_c2")
+      expect(botActivityOf("bot_idb_c2")).toBeNull()
+    },
+  )
+
+  it(
+    "R4-P2-1: late machine.created (offline, lastSeenAt: null) does not overwrite an already-online machine",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const baseMachine = machine("mach_race", "online", {
+        lastSeenAt: "2026-12-28T01:00:00.000Z",
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
+      })
+      capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
+        machines: [baseMachine],
+        complete: true,
+        observed: true,
+      })
+
+      await dispatchMachine({
+        type: "community:machine.created",
+        tokenId: "tok_late",
+        machine: {
+          ...baseMachine,
+          status: "offline",
+          lastSeenAt: null,
+          availableRuntimes: [],
+        },
+      } satisfies CommunityMachineCreated)
+
+      const after = capturedQueryClient.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]
+      expect(after).toMatchObject({
+        id: "mach_race",
+        status: "online",
+        lastSeenAt: "2026-12-28T01:00:00.000Z",
+        availableRuntimes: [{ id: "claude", status: "healthy" }],
+      })
+
+      // Also guard against older non-null lastSeenAt on both online and offline existing machines.
+      await dispatchMachine({
+        type: "community:machine.created",
+        tokenId: "tok_older_online",
+        machine: {
+          ...baseMachine,
+          status: "offline",
+          lastSeenAt: "2026-12-28T00:30:00.000Z",
+          availableRuntimes: [{ id: "codex", status: "healthy" }],
+        },
+      } satisfies CommunityMachineCreated)
+      expect(capturedQueryClient.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]).toMatchObject({
+        status: "online",
+        lastSeenAt: "2026-12-28T01:00:00.000Z",
+        availableRuntimes: [{ id: "codex", status: "healthy" }],
+      })
+
+      capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
+        machines: [machine("mach_off", "offline", { lastSeenAt: "2026-12-28T02:00:00.000Z" })],
+        complete: true,
+        observed: true,
+      })
+      await dispatchMachine({
+        type: "community:machine.created",
+        tokenId: "tok_older_off",
+        machine: machine("mach_off", "offline", { lastSeenAt: "2026-12-28T01:00:00.000Z" }),
+      } satisfies CommunityMachineCreated)
+      expect(capturedQueryClient.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]).toMatchObject({
+        status: "offline",
+        lastSeenAt: "2026-12-28T02:00:00.000Z",
+      })
     },
   )
 })

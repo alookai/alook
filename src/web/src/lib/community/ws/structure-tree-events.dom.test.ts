@@ -1413,4 +1413,92 @@ describe("useCommunityWs — R2-P2-9 child thread archive reconciles following b
       expect(capturedQueryClient.getQueryState(srvFollowingKey)).toBeUndefined()
     },
   )
+
+  it(
+    "R4-P1-4: channel.delete and server.delete prune cached botTasks and remove deleted open botTaskDetail",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      await seedKnownThread("srv_task_del", "ch_task_del", "text", "th_task_del", "m_task_opener")
+
+      capturedQueryClient.setQueryData(communityKeys.botTasks(), {
+        tasks: [
+          { id: "t_ch", messageId: "msg_ch", channelId: "ch_task_del", serverId: "srv_task_del", participants: [] },
+          { id: "t_srv", messageId: "msg_srv", channelId: "ch_task_other", serverId: "srv_task_del", participants: [] },
+          { id: "t_keep", messageId: "msg_keep", channelId: "ch_keep", serverId: "srv_keep", participants: [] },
+        ],
+      })
+      capturedQueryClient.setQueryData(communityKeys.botTaskDetail("msg_ch"), {
+        pages: [{ task: { messageId: "msg_ch", channelId: "ch_task_del", serverId: "srv_task_del" } }],
+        pageParams: [null],
+      })
+      capturedQueryClient.setQueryData(communityKeys.botTaskDetail("msg_srv"), {
+        pages: [{ task: { messageId: "msg_srv", channelId: "ch_task_other", serverId: "srv_task_del" } }],
+        pageParams: [null],
+      })
+      capturedQueryClient.setQueryData(communityKeys.botTaskDetail("msg_keep"), {
+        pages: [{ task: { messageId: "msg_keep", channelId: "ch_keep", serverId: "srv_keep" } }],
+        pageParams: [null],
+      })
+
+      await emitEventInAct({
+        type: "community:channel.delete",
+        serverId: "srv_task_del",
+        channelId: "ch_task_del",
+      } satisfies CommunityChannelDelete)
+      expect(
+        capturedQueryClient
+          .getQueryData<{ tasks: Array<{ messageId: string }> }>(communityKeys.botTasks())
+          ?.tasks.map((t) => t.messageId),
+      ).toEqual(["msg_srv", "msg_keep"])
+      expect(capturedQueryClient.getQueryState(communityKeys.botTaskDetail("msg_ch"))).toBeUndefined()
+
+      await emitEventInAct({
+        type: "community:server.delete",
+        serverId: "srv_task_del",
+      } satisfies CommunityServerDelete)
+      expect(
+        capturedQueryClient
+          .getQueryData<{ tasks: Array<{ messageId: string }> }>(communityKeys.botTasks())
+          ?.tasks.map((t) => t.messageId),
+      ).toEqual(["msg_keep"])
+      expect(capturedQueryClient.getQueryState(communityKeys.botTaskDetail("msg_srv"))).toBeUndefined()
+      expect(capturedQueryClient.getQueryState(communityKeys.botTaskDetail("msg_keep"))).toBeDefined()
+
+      // R4-P2-1: Deleting a forum post prunes the opener message's botTask & botTaskDetail in the parent forum.
+      await seedKnownThread("srv_forum", "ch_forum", "forum", "th_forum_post", "msg_forum_opener")
+      capturedQueryClient.setQueryData(communityKeys.botTasks(), {
+        tasks: [
+          {
+            id: "t_opener",
+            messageId: "msg_forum_opener",
+            channelId: "ch_forum",
+            serverId: "srv_forum",
+            participants: [],
+          },
+          { id: "t_keep", messageId: "msg_keep", channelId: "ch_keep", serverId: "srv_keep", participants: [] },
+        ],
+      })
+      capturedQueryClient.setQueryData(communityKeys.botTaskDetail("msg_forum_opener"), {
+        pages: [{
+          task: { messageId: "msg_forum_opener", channelId: "ch_forum", serverId: "srv_forum" },
+          threadChannelId: "th_forum_post",
+        }],
+        pageParams: [null],
+      })
+
+      await emitEventInAct({
+        type: "community:channel.delete",
+        serverId: "srv_forum",
+        channelId: "th_forum_post",
+        parentChannelId: "ch_forum",
+        parentMessageId: "msg_forum_opener",
+      } satisfies CommunityChannelDelete)
+      expect(
+        capturedQueryClient
+          .getQueryData<{ tasks: Array<{ messageId: string }> }>(communityKeys.botTasks())
+          ?.tasks.map((t) => t.messageId),
+      ).toEqual(["msg_keep"])
+      expect(capturedQueryClient.getQueryState(communityKeys.botTaskDetail("msg_forum_opener"))).toBeUndefined()
+    },
+  )
 })

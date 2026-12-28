@@ -8,7 +8,7 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 import { useQuery, keepPreviousData, type UseQueryResult } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { webSdk } from "@/lib/alook-sdk"
-import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/social/profile-seed"
+import { patchProfilePreservingGlobalBot, presenceReadPatches } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId, useCanonicalProfilesByUserId, useFriendshipRows } from "@/lib/community-db/projections"
@@ -63,7 +63,7 @@ export const friendsQueryFn = async (context: QueryFunctionContext) => {
     (data) => {
       if (data.stale) throw new StaleReadError()
       if (data.resources.viewerId !== registry!.accountId) throw new Error("Friend profile account mismatch")
-      return data.resources.profiles.map((profile) => communityUserProfilePatch(profile.id, profile))
+      return data.resources.profiles.map((profile) => patchProfilePreservingGlobalBot(registry, profile.id, profile))
     }, registry, context.signal, token,
   )
   const [acceptedData, blockedData, pendingData] = await Promise.all([

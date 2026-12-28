@@ -229,7 +229,10 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     let revisionTouched = false
     for (const { userId, statusEmoji, statusText } of entries) {
       if (options.guardRevision !== undefined) {
-        if ((liveBotActivityRevisions.get(userId) ?? 0) > options.guardRevision) continue
+        if ((liveBotActivityRevisions.get(userId) ?? 0) > options.guardRevision) {
+          if ((next ?? current).get(userId) === undefined) (next ??= new Map(current)).set(userId, null)
+          continue
+        }
       } else {
         liveBotActivityRevisions.set(userId, nextRevision)
         revisionTouched = true
@@ -266,8 +269,10 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     },
   ) => {
     const nextRevision = livePresenceRevision + 1
+    const nextBotActivityRevision = liveBotActivityRevision + 1
     let changed = false
     let revisionTouched = false
+    let botActivityRevisionTouched = false
     let offlineActivityIds: string[] | null = null
     for (const [userId, presence] of entries) {
       if (
@@ -284,12 +289,18 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       if (options.guardRevision === undefined) {
         livePresenceRevisions.set(userId, nextRevision)
         revisionTouched = true
-        if (presence === "offline" && options.collectOfflineActivity?.has(userId)) {
-          (offlineActivityIds ??= []).push(userId)
+        if (presence === "offline") {
+          if (options.collectOfflineActivity?.has(userId)) {
+            (offlineActivityIds ??= []).push(userId)
+          } else {
+            liveBotActivityRevisions.set(userId, nextBotActivityRevision)
+            botActivityRevisionTouched = true
+          }
         }
       }
     }
     if (revisionTouched) livePresenceRevision = nextRevision
+    if (botActivityRevisionTouched) liveBotActivityRevision = nextBotActivityRevision
     return { changed, offlineActivityIds }
   }
 

@@ -641,6 +641,27 @@ describe("current scoped denial facts",()=>{
       nativeStore.actions.setPresence("human_1", "offline")
       expect(nativeStore.get().botActivityById.has("human_1")).toBe(false)
 
+      // R4-P1-1 & R4-P1-3: Cold-cache offline (user not in botActivityById yet) advances liveBotActivityRevisions;
+      // when an older in-flight seedBotActivity is rejected, it writes a null sentinel so collections.profiles
+      // cannot resurrect ghost Working after idle reconnect (while existing live Working is preserved).
+      const coldSeed = nativeStore.actions.beginPresenceSnapshot()
+      nativeStore.actions.setPresence("bot_cold_offline", "offline")
+      nativeStore.actions.setPresence("bot_cold_offline", "online")
+      nativeStore.actions.seedBotActivity(coldSeed, [
+        { userId: "bot_cold_offline", statusEmoji: "⚡", statusText: "Working" },
+      ])
+      expect(nativeStore.get().botActivityById.get("bot_cold_offline")).toBeNull()
+
+      const liveSeed = nativeStore.actions.beginPresenceSnapshot()
+      nativeStore.actions.setBotActivity("bot_live_keep", "🚀", "Building")
+      nativeStore.actions.seedBotActivity(liveSeed, [
+        { userId: "bot_live_keep", statusEmoji: "⚡", statusText: "Working" },
+      ])
+      expect(nativeStore.get().botActivityById.get("bot_live_keep")).toEqual({
+        statusEmoji: "🚀",
+        statusText: "Building",
+      })
+
       // Empty deleteChannelTitles is a strict no-op.
       const beforeDelete = notifications
       nativeStore.actions.deleteChannelTitles([])

@@ -8,7 +8,7 @@ import { isOwnerServerDeleteScopeEvictionBlocked } from "@/lib/community/channel
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import type { FoldersResponse, ServersResponse } from "@/lib/community/models/navigation"
 import { communityKeys } from "@/lib/query-keys"
-import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
+import { patchProfilePreservingGlobalBot } from "@/lib/community/social/profile-seed"
 import { clearDmHasSidechatsFlag } from "@/lib/community/channels/dm-cache"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
@@ -139,7 +139,7 @@ export function ingestDms(
         ...(dm.pinnedAt !== undefined ? { pinnedAt: dm.pinnedAt } : {}),
       }, registry.collections.channels.get(dm.id)))
       for (const parsedProfile of parsedPreviews) {
-        profilePatches.push(communityUserProfilePatch(parsedProfile.id, parsedProfile))
+        profilePatches.push(patchProfilePreservingGlobalBot(registry, parsedProfile.id, parsedProfile))
       }
       const existingViewerMembership = registry.collections.channelMemberships.get(
         channelMembershipKey(dm.id, viewerId, "access"),
@@ -166,7 +166,7 @@ export function ingestDms(
     dmMemberships.push(...dm.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, {
       source: row.source,
     })))
-    profilePatches.push(communityUserProfilePatch(profile.id, profile))
+    profilePatches.push(patchProfilePreservingGlobalBot(registry, profile.id, profile))
   }
   const dmIds = new Set(channels.map((row) => row.id))
   const authoritativeDirectDmIds = new Set([...currentDirectDmIds, ...directDmIds])
@@ -268,7 +268,7 @@ export function publishCommunityGroupDmCreated(
       ])
       void writeCanonicalProfilePatches(
         registry,
-        previews.map((profile) => communityUserProfilePatch(profile.id, profile)),
+        previews.map((profile) => patchProfilePreservingGlobalBot(registry, profile.id, profile)),
       )
     })
     return "published" as const
@@ -366,7 +366,10 @@ export function ingestCommunityResources(
     ...resources.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, { source: row.source })),
     ...(resources.dmPeers ?? []).map(row => canonicalChannelMembershipRow(row.channelId, row.userId, "access", { source: "added" })),
   ])
-  void writeCanonicalProfilePatches(registry, resources.profiles.map(row => communityUserProfilePatch(row.id, row)))
+  void writeCanonicalProfilePatches(
+    registry,
+    resources.profiles.map((row) => patchProfilePreservingGlobalBot(registry, row.id, row)),
+  )
   if (resources.messages.length > 0) {
     const channelIds = new Set(resources.channels.map((channel) => channel.id))
     ingestMessages(registry, channelIds, resources.messages, resources.profiles, { alreadyValidated: true })

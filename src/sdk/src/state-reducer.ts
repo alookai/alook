@@ -1,6 +1,6 @@
 import type {
   AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation,
-  CommunityMessageResource, CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
+  CommunityMessageResource, CommunityResourceProfile, CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
 } from "@alook/shared"
 import { isBotActivityActive } from "@alook/shared/bot-activity-presets"
 import type { AlookMessagesPage } from "./domains/messages"
@@ -33,7 +33,17 @@ export const sortChIds = (ids: readonly string[], ch: Dict<CommunityChannelResou
   [...new Set(ids)].sort((a, b) => (ch[a]?.position ?? 0) - (ch[b]?.position ?? 0) || a.localeCompare(b))
 const setKey = <T>(m: Dict<T>, k: string, v: T): Record<string, T> => ({ ...m, [k]: v })
 const omitKey = <T>(m: Dict<T>, k: string) => Object.fromEntries(Object.entries(m).filter(([key]) => key !== k))
+const omitKeys = <T>(m: Dict<T>, removed: ReadonlySet<string>): Record<string, T> =>
+  Object.fromEntries(Object.entries(m).filter(([key]) => !removed.has(key)))
 const patchKey = <T>(m: Dict<T>, k: string, p: Partial<T>) => (m[k] ? { ...m, [k]: { ...m[k]!, ...p } } : null)
+const mapDictEntries = <T>(m: Dict<T>, fn: (v: T, k: string) => T | null): Record<string, T> | null => {
+  let next: Record<string, T> | null = null
+  for (const [k, v] of Object.entries(m)) {
+    const updated = fn(v, k)
+    if (updated !== null) (next ??= { ...m })[k] = updated
+  }
+  return next
+}
 const bySeq = (a: CommunityMessageResource, b: CommunityMessageResource) => a.seq - b.seq || a.id.localeCompare(b.id)
 const removeBy = <T>(xs: readonly T[], p: (x: T) => boolean) => (xs.some(p) ? xs.filter((x) => !p(x)) : null)
 const replaceBy = <T>(xs: readonly T[], p: (x: T) => boolean, fn: (x: T) => T) =>
@@ -212,11 +222,135 @@ const patchBotIfChanged = (
     !existing
     || ((patch.presence === undefined || patch.presence === existing.presence)
       && (patch.statusEmoji === undefined || patch.statusEmoji === existing.statusEmoji)
-      && (patch.statusText === undefined || patch.statusText === existing.statusText))
+      && (patch.statusText === undefined || patch.statusText === existing.statusText)
+      && (patch.machineId === undefined || patch.machineId === existing.machineId))
   ) {
     return bots
   }
   return patchKey(bots, botId, patch) ?? bots
+}
+
+const isMemberBotLike = (m: AlookStateServerMember): boolean =>
+  m.kind === "bot" || m.isBot === true || m.ownerUserId !== undefined || m.addRestrictedReason !== undefined
+
+const isProfileBotLike = (p: CommunityResourceProfile): boolean =>
+  p.kind === "bot" || Boolean(p.ownerUserId) || p.ownedByViewer === true || Boolean(p.botRuntime)
+
+const maskMemberToHuman = (m: AlookStateServerMember): AlookStateServerMember => {
+  const { isBot: _isBot, ownerUserId: _owner, addRestrictedReason: _restricted, ...rest } = m
+  return { ...rest, kind: "human", statusEmoji: null, statusText: null }
+}
+
+const maskResourceProfileToHuman = (p: CommunityResourceProfile): CommunityResourceProfile => ({
+  ...p,
+  aboutMe: "",
+  kind: "human",
+  ownerUserId: null,
+  ownerHandle: null,
+  ownedByViewer: false,
+  botRuntime: null,
+  statusEmoji: null,
+  statusText: null,
+})
+
+const patchResourceProfile = (
+  p: CommunityResourceProfile,
+  ev: Ev<"community:profile.update">,
+  preserveOwnBot: boolean,
+): CommunityResourceProfile => {
+  const base = { name: ev.name, discriminator: ev.discriminator, aboutMe: ev.aboutMe, bannerColor: ev.bannerColor }
+  if (ev.kind === "human") {
+    if (preserveOwnBot) return { ...p, ...base }
+    return isProfileBotLike(p)
+      ? { ...maskResourceProfileToHuman(p), ...base }
+      : { ...p, ...base, kind: "human" }
+  }
+  return { ...p, ...base, kind: "bot", ownerUserId: ev.ownerUserId }
+}
+
+const updatePresenceForUser = (
+  s: AlookStateSnapshot,
+  presence: AlookStateSnapshot["presence"],
+  userId: string,
+  online: boolean,
+): AlookStateSnapshot["presence"] => {
+  const onlineUserIds = toggle(presence.onlineUserIds, userId, online)
+  const byServer = { ...presence.byServer }
+  let changed = !same(presence.onlineUserIds, onlineUserIds)
+  for (const sid of Object.keys(s.servers)) {
+    const prev = byServer[sid] ?? []
+    const rel = s.membersByServer[sid]?.some((m) => m.userId === userId)
+      ?? (userId === s.me?.id || (!online && prev.includes(userId)))
+    const next = rel ? toggle(prev, userId, online) : prev
+    if (rel && !same(prev, next)) {
+      byServer[sid] = next
+      changed = true
+    }
+  }
+  return changed ? { onlineUserIds, byServer } : presence
+}
+
+const removePresenceForUsers = (
+  presence: AlookStateSnapshot["presence"],
+  removedIds: ReadonlySet<string>,
+): AlookStateSnapshot["presence"] => {
+  const onlineUserIds = presence.onlineUserIds.filter((id) => !removedIds.has(id))
+  let byServerChanged = false
+  const byServer: Record<string, readonly string[]> = {}
+  for (const [sid, ids] of Object.entries(presence.byServer)) {
+    const next = ids.filter((id) => !removedIds.has(id))
+    if (next.length !== ids.length) byServerChanged = true
+    byServer[sid] = next
+  }
+  return onlineUserIds.length !== presence.onlineUserIds.length || byServerChanged
+    ? { onlineUserIds, byServer }
+    : presence
+}
+
+const applyBotRuntimeEntries = (
+  s: AlookStateSnapshot,
+  entries: readonly Ev<"community:bot.runtime_update">["bots"][number][],
+  options: { snapshot?: boolean; removedBotIds?: readonly string[] } = {},
+): HandlerResult => {
+  const removedSet = new Set(options.removedBotIds ?? [])
+  let bots: Dict<AlookStateBot> = s.bots
+  let presence = s.presence
+  let needsRefresh = false
+  if (removedSet.size > 0) {
+    const nextBots = omitKeys(bots, removedSet)
+    if (Object.keys(nextBots).length !== Object.keys(bots).length) bots = nextBots
+    presence = removePresenceForUsers(presence, removedSet)
+  }
+  const seenIds = new Set<string>()
+  for (const entry of entries) {
+    seenIds.add(entry.botId)
+    const online = entry.online && entry.state !== "offline"
+    const suppressActivity = !online
+      || (entry.state === "idle" && !entry.clones.some((c) => c.status === "working"))
+    const existing = bots[entry.botId]
+    if (!existing) {
+      needsRefresh = true
+    } else {
+      bots = patchBotIfChanged(bots, entry.botId, {
+        presence: online ? "online" : "offline",
+        ...(entry.machineId !== existing.machineId ? { machineId: entry.machineId } : {}),
+        ...(suppressActivity ? clearStaleBotActivityPatch(existing) : {}),
+      })
+    }
+    presence = updatePresenceForUser(s, presence, entry.botId, online)
+  }
+  if (options.snapshot) {
+    for (const [botId, existing] of Object.entries(bots)) {
+      if (seenIds.has(botId)) continue
+      bots = patchBotIfChanged(bots, botId, {
+        presence: "offline",
+        ...clearStaleBotActivityPatch(existing),
+      })
+      presence = updatePresenceForUser(s, presence, botId, false)
+    }
+  }
+  const nextState = bots !== s.bots || presence !== s.presence ? { ...s, bots, presence } : s
+  return needsRefresh ? { state: nextState, refresh: "bots" } : nextState
 }
 
 const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>> = {
@@ -373,6 +507,27 @@ const HANDLERS: Handlers = {
     ? evictServer(s, ev.serverId)
     : setList(s, "membersByServer", ev.serverId, (l) => removeBy(l, (m) => m.userId === ev.userId)),
   "community:member.update": (s, ev) => {
+    if (Object.keys(ev.changes).length === 0 && ev.userId) {
+      const uid = ev.userId
+      const nextMembers = setList(s, "membersByServer", ev.serverId, (l) =>
+        replaceBy(
+          l,
+          (m) => m.userId === uid && (isMemberBotLike(m) || m.statusEmoji !== null || m.statusText !== null),
+          maskMemberToHuman,
+        ))
+      const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
+        if (s.channels[chId]?.serverId !== ev.serverId) return null
+        const existing = ch.profiles[uid]
+        if (
+          !existing
+          || (!isProfileBotLike(existing) && !existing.aboutMe && !existing.statusEmoji && !existing.statusText)
+        ) {
+          return null
+        }
+        return { ...ch, profiles: setKey(ch.profiles, uid, maskResourceProfileToHuman(existing)) }
+      })
+      return nextMessagesByChannel ? { ...nextMembers, messagesByChannel: nextMessagesByChannel } : nextMembers
+    }
     const role = toRole(ev.changes.role)
     return !role ? s : setList(s, "membersByServer", ev.serverId, (l) =>
       replaceBy(l, (m) => m.id === ev.memberId || (ev.userId !== undefined && m.userId === ev.userId), (m) => ({
@@ -380,19 +535,7 @@ const HANDLERS: Handlers = {
       })))
   },
   "community:presence.update": (s, ev) => {
-    const onlineUserIds = toggle(s.presence.onlineUserIds, ev.userId, ev.online)
-    const byServer = { ...s.presence.byServer }
-    let changed = !same(s.presence.onlineUserIds, onlineUserIds)
-    for (const sid of Object.keys(s.servers)) {
-      const prev = byServer[sid] ?? []
-      const rel = s.membersByServer[sid]?.some((m) => m.userId === ev.userId)
-        ?? (ev.userId === s.me?.id || (!ev.online && prev.includes(ev.userId)))
-      const next = rel ? toggle(prev, ev.userId, ev.online) : prev
-      if (rel && !same(prev, next)) {
-        byServer[sid] = next
-        changed = true
-      }
-    }
+    const presence = updatePresenceForUser(s, s.presence, ev.userId, ev.online)
     const prevBot = s.bots[ev.userId]
     const bots = prevBot
       ? patchBotIfChanged(s.bots, ev.userId, {
@@ -400,9 +543,7 @@ const HANDLERS: Handlers = {
           ...(!ev.online ? clearStaleBotActivityPatch(prevBot) : {}),
         })
       : s.bots
-    return changed || bots !== s.bots
-      ? { ...s, bots, presence: { onlineUserIds, byServer } }
-      : s
+    return presence !== s.presence || bots !== s.bots ? { ...s, bots, presence } : s
   },
   "community:presence.snapshot": (s, ev) => {
     const online = new Set(s.presence.onlineUserIds)
@@ -447,12 +588,83 @@ const HANDLERS: Handlers = {
     s, ev.userId, { avatar: ev.avatar, avatarVersion: ev.avatarVersion },
     { image: ev.avatar, avatarVersion: ev.avatarVersion },
   ),
-  "community:profile.update": (s, ev) => patchUser(
-    s, ev.userId,
-    { name: ev.name, discriminator: ev.discriminator, aboutMe: ev.aboutMe, bannerColor: ev.bannerColor },
-    { name: ev.name, discriminator: ev.discriminator },
-  ),
-  "community:machine.created": (s, ev) => ({ ...s, machines: setKey(s.machines, ev.machine.id, ev.machine) }),
+  "community:profile.update": (s, ev) => {
+    const isOwnBot = ev.userId in s.bots || Boolean(s.me && ev.ownerUserId === s.me.id)
+    const isOwnBotProfile = (p: CommunityResourceProfile) =>
+      isOwnBot || p.ownedByViewer === true || Boolean(s.me && p.ownerUserId === s.me.id)
+    const isOwnBotMember = (m: AlookStateServerMember) =>
+      isOwnBot || Boolean(s.me && m.ownerUserId === s.me.id)
+    const patchProfile = (p: CommunityResourceProfile) => patchResourceProfile(p, ev, isOwnBotProfile(p))
+    const base = patchUser(
+      s, ev.userId,
+      { name: ev.name, discriminator: ev.discriminator, aboutMe: ev.aboutMe, bannerColor: ev.bannerColor },
+      { name: ev.name, discriminator: ev.discriminator },
+    )
+    const nextMembersByServer = mapDictEntries(s.membersByServer, (list) =>
+      replaceBy(list, (m) => m.userId === ev.userId, (m) => {
+        if (ev.kind === "human") {
+          if (isOwnBotMember(m)) return { ...m, name: ev.name, discriminator: ev.discriminator }
+          return isMemberBotLike(m)
+            ? { ...maskMemberToHuman(m), name: ev.name, discriminator: ev.discriminator }
+            : { ...m, name: ev.name, discriminator: ev.discriminator, kind: "human" }
+        }
+        return {
+          ...m,
+          name: ev.name,
+          discriminator: ev.discriminator,
+          kind: "bot",
+          ...(s.me && ev.ownerUserId === s.me.id ? { isBot: true as const, ownerUserId: ev.ownerUserId } : {}),
+        }
+      }))
+    const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch) => {
+      const existing = ch.profiles[ev.userId]
+      return existing ? { ...ch, profiles: setKey(ch.profiles, ev.userId, patchProfile(existing)) } : null
+    })
+    const existingFriend = s.friends.profiles[ev.userId]
+    const nextFriends = existingFriend
+      ? { ...s.friends, profiles: setKey(s.friends.profiles, ev.userId, patchProfile(existingFriend)) }
+      : null
+    let dmsChanged = false
+    const nextDms = s.dms.map((dm) => {
+      if ("kind" in dm) {
+        const previews = replaceBy(dm.memberPreviews, (p) => p.id === ev.userId, patchProfile)
+        if (!previews) return dm
+        dmsChanged = true
+        return { ...dm, memberPreviews: previews }
+      }
+      if (dm.profile.id !== ev.userId) return dm
+      dmsChanged = true
+      return { ...dm, profile: patchProfile(dm.profile) }
+    })
+    if (base === s && !nextMembersByServer && !nextMessagesByChannel && !nextFriends && !dmsChanged) return s
+    return {
+      ...base,
+      ...(nextMembersByServer ? { membersByServer: nextMembersByServer } : {}),
+      ...(nextMessagesByChannel ? { messagesByChannel: nextMessagesByChannel } : {}),
+      ...(nextFriends ? { friends: nextFriends } : {}),
+      ...(dmsChanged ? { dms: nextDms } : {}),
+    }
+  },
+  "community:machine.created": (s, ev) => {
+    const existing = s.machines[ev.machine.id]
+    const keepLive = existing !== undefined
+      && ev.machine.status === "offline"
+      && existing.lastSeenAt !== null
+      && (ev.machine.lastSeenAt === null
+        || (existing.status === "online" && existing.lastSeenAt >= ev.machine.lastSeenAt)
+        || existing.lastSeenAt > ev.machine.lastSeenAt)
+    const machine = keepLive
+      ? {
+          ...ev.machine,
+          status: existing.status,
+          lastSeenAt: existing.lastSeenAt,
+          ...(existing.availableRuntimes.length && !ev.machine.availableRuntimes.length
+            ? { availableRuntimes: existing.availableRuntimes }
+            : {}),
+        }
+      : ev.machine
+    return { ...s, machines: setKey(s.machines, ev.machine.id, machine) }
+  },
   "community:machine.updated": (s, ev) => ({ ...s, machines: setKey(s.machines, ev.machine.id, ev.machine) }),
   "community:machine.status": (s, ev) =>
     patchIn(s, "machines", ev.machineId, { status: ev.status, lastSeenAt: ev.lastSeenAt }),
@@ -466,20 +678,12 @@ const HANDLERS: Handlers = {
     if (removedBotIds.size === 0) {
       return { state: machines === s.machines ? s : { ...s, machines }, refresh: "bots" }
     }
-    const bots = Object.fromEntries(Object.entries(s.bots).filter(([id]) => !removedBotIds.has(id)))
-    const onlineUserIds = s.presence.onlineUserIds.filter((id) => !removedBotIds.has(id))
-    let byServerChanged = false
-    const byServer: Record<string, readonly string[]> = {}
-    for (const [sid, ids] of Object.entries(s.presence.byServer)) {
-      const next = ids.filter((id) => !removedBotIds.has(id))
-      if (next.length !== ids.length) byServerChanged = true
-      byServer[sid] = next
-    }
-    const presence = onlineUserIds.length !== s.presence.onlineUserIds.length || byServerChanged
-      ? { onlineUserIds, byServer }
-      : s.presence
+    const bots = omitKeys(s.bots, removedBotIds)
+    const presence = removePresenceForUsers(s.presence, removedBotIds)
     return { state: { ...s, machines, bots, presence }, refresh: "bots" }
   },
+  "community:bot.runtime_snapshot": (s, ev) => applyBotRuntimeEntries(s, ev.bots, { snapshot: true }),
+  "community:bot.runtime_update": (s, ev) => applyBotRuntimeEntries(s, ev.bots, { removedBotIds: ev.removedBotIds }),
   "community:bot.model_changed": (s, ev) => ({
     state: patchIn(s, "bots", ev.botId, { runtimeConfigRevision: ev.runtimeConfigRevision }),
     refresh: "bots",
