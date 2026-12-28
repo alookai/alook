@@ -283,7 +283,7 @@ export function ConversationPickerBody({
             ) : (
               <div className="flex flex-col gap-0.5">
                 <div
-                  data-slot={`${slotPrefix}-category-header`}
+                  data-slot="forward-category-header"
                   className="flex items-center px-2 py-1 text-xs font-semibold text-muted-foreground select-none"
                 >
                   Direct Messages
@@ -315,7 +315,7 @@ export function ConversationPickerBody({
                 <div key={group.key} className="flex flex-col gap-0.5">
                   {group.name && (
                     <div
-                      data-slot={`${slotPrefix}-category-header`}
+                      data-slot="forward-category-header"
                       className="flex items-center gap-1 px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none"
                     >
                       {group.isPrivate ? (

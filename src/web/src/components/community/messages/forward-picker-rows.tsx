@@ -55,8 +55,8 @@ export function QuickPickPill({
       data-testid={testId ?? `forward-quick-pick-${target.id}`}
       onClick={() => onSelect(target)}
       className={cn(
-        "group/tile flex w-17.5 shrink-0 cursor-pointer flex-col items-center gap-1.5 whitespace-nowrap rounded-xl px-1 py-1 text-center transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
-        "hover:bg-accent/45",
+        "group flex w-18 shrink-0 cursor-pointer flex-col items-center gap-1.5 whitespace-nowrap rounded-xl px-1 py-1 text-center transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+        "hover:bg-accent/50",
       )}
     >
       <span className="relative grid size-10 shrink-0 place-items-center">
@@ -64,7 +64,7 @@ export function QuickPickPill({
           className={cn(
             "grid size-10 place-items-center overflow-hidden transition-shadow duration-150",
             isCircularAvatar ? "rounded-full" : "rounded-xl",
-            selected && "ring-2 ring-primary ring-offset-2 ring-offset-popover",
+            selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
           )}
         >
           {target.kind === "dm" ? (
@@ -96,14 +96,14 @@ export function QuickPickPill({
         {selected ? (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-popover"
+            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
           >
             <Check className="size-2.5" strokeWidth={3} />
           </span>
         ) : target.isPrivate ? (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-popover text-muted-foreground ring-1 ring-border/70"
+            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-background text-muted-foreground ring-1 ring-border/70"
           >
             <MessageSquareLock className="size-2.5" />
           </span>
@@ -114,7 +114,7 @@ export function QuickPickPill({
           "w-full truncate text-xs leading-tight transition-colors duration-150",
           selected
             ? "font-semibold text-foreground"
-            : "font-medium text-foreground/80 group-hover/tile:text-foreground",
+            : "font-medium text-foreground/80 group-hover:text-foreground",
         )}
       >
         {tileLabel}

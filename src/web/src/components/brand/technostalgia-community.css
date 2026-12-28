@@ -1348,7 +1348,6 @@ body[data-tn-page-mode="dark"] {
     [data-slot="channel-category-header"],
     [data-slot="dm-sidebar-contacts-header"],
     [data-slot="forward-category-header"],
-    [data-slot="share-in-category-header"],
     [data-slot="member-list-group-header"]
   ) {
   color: var(--tn-blue) !important;
@@ -1358,8 +1357,8 @@ body[data-tn-page-mode="dark"] {
   letter-spacing: 0;
 }
 
-.alook-tn :is([data-slot="channel-category-header"], [data-slot="dm-sidebar-contacts-header"], [data-slot="forward-category-header"], [data-slot="share-in-category-header"]) > svg,
-.alook-tn :is([data-slot="channel-category-header"], [data-slot="dm-sidebar-contacts-header"], [data-slot="forward-category-header"], [data-slot="share-in-category-header"]) > button > svg {
+.alook-tn :is([data-slot="channel-category-header"], [data-slot="dm-sidebar-contacts-header"], [data-slot="forward-category-header"]) > svg,
+.alook-tn :is([data-slot="channel-category-header"], [data-slot="dm-sidebar-contacts-header"], [data-slot="forward-category-header"]) > button > svg {
   color: var(--tn-muted);
 }
 

@@ -110,7 +110,7 @@ function ShareInPreviewStrip({
           return (
             <div
               key={item.meta.fileId}
-              className="flex size-13 shrink-0 items-center justify-center rounded-xl bg-muted/65 text-muted-foreground dark:bg-white/7"
+              className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground dark:bg-white/10"
             >
               <Loader2 className="size-4 animate-spin" aria-hidden />
             </div>
@@ -120,9 +120,9 @@ function ShareInPreviewStrip({
           return (
             <div
               key={item.meta.fileId}
-              className="flex h-13 max-w-52 shrink-0 items-center gap-2.5 rounded-xl bg-destructive/10 px-2.5 text-xs"
+              className="flex h-12 max-w-52 shrink-0 items-center gap-2.5 rounded-xl bg-destructive/10 px-2.5 text-xs"
             >
-              <span className="grid size-8.5 shrink-0 place-items-center rounded-lg bg-destructive/15 text-destructive">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-destructive/15 text-destructive">
                 <TriangleAlertIcon className="size-4" aria-hidden />
               </span>
               <span className="min-w-0 flex-1">
@@ -138,7 +138,7 @@ function ShareInPreviewStrip({
           return (
             <div
               key={item.meta.fileId}
-              className="relative size-13 shrink-0 overflow-hidden rounded-xl bg-muted/60 ring-1 ring-foreground/10 dark:ring-white/12"
+              className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-muted/60 ring-1 ring-foreground/10"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -154,9 +154,9 @@ function ShareInPreviewStrip({
         return (
           <div
             key={item.meta.fileId}
-            className="flex h-13 max-w-52 shrink-0 items-center gap-2.5 rounded-xl bg-muted/65 px-2.5 text-xs dark:bg-white/7"
+            className="flex h-12 max-w-52 shrink-0 items-center gap-2.5 rounded-xl bg-muted/60 px-2.5 text-xs dark:bg-white/10"
           >
-            <span className="grid size-8.5 shrink-0 place-items-center rounded-lg bg-background/85 dark:bg-white/8">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background/80 dark:bg-white/5">
               <ShareInFileGlyph name={item.meta.name} mime={item.meta.mime} />
             </span>
             <span className="min-w-0 flex-1">
@@ -170,8 +170,8 @@ function ShareInPreviewStrip({
       })}
 
       {snippet && (
-        <div className="flex h-13 min-w-0 max-w-64 shrink-0 items-center gap-2.5 rounded-xl bg-muted/65 px-2.5 text-xs dark:bg-white/7">
-          <span className="grid size-8.5 shrink-0 place-items-center rounded-lg bg-background/85 dark:bg-white/8">
+        <div className="flex h-12 min-w-0 max-w-64 shrink-0 items-center gap-2.5 rounded-xl bg-muted/60 px-2.5 text-xs dark:bg-white/10">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background/80 dark:bg-white/5">
             {isLinkOnly ? (
               <Link2 className="size-4 text-primary" aria-hidden />
             ) : (
