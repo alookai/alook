@@ -1,26 +1,32 @@
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
 import { createStore, useSelector } from "@tanstack/react-store"
-import {
-  applyLiveBotRuntimeToProfile,
-  resolveWsLivePresence,
-} from "@/lib/community/bots/bot-activity-status"
+import { applyLiveBotRuntimeToProfile, resolveWsLivePresence } from "@/lib/community/bots/bot-activity-status"
 import type { CommunityProfile, Presence } from "@/lib/community/models/people"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import type { CommunityDbRegistry } from "./collections"
 
 type LiveBotActivity = { statusEmoji: string | null; statusText: string | null }
-
-type WsLiveProfileSlice = {
-  presenceByUserId: ReadonlyMap<string, Presence>
-  botActivityById: ReadonlyMap<string, LiveBotActivity | null>
-  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
-  botRuntimeHydrated: boolean
+type DmLivePresenceSelection = {
+  hydrated: boolean
+  entries: ReadonlyArray<readonly [string, Presence | undefined, boolean]>
 }
+type ProfilesLiveSelection = {
+  hydrated: boolean
+  entries: ReadonlyArray<
+    readonly [string, Presence | undefined, LiveBotActivity | null | undefined, OwnedBotRuntimeEntry | undefined]
+  >
+}
+type SingleProfileLiveTuple = readonly [
+  Presence | undefined,
+  LiveBotActivity | null | undefined,
+  OwnedBotRuntimeEntry | undefined,
+  boolean,
+]
 
-const absentWsLiveProfileStore = createStore<WsLiveProfileSlice>({
-  presenceByUserId: new Map(),
-  botActivityById: new Map(),
-  botRuntimeById: new Map(),
+const absentWsLiveProfileStore = createStore({
+  presenceByUserId: new Map<string, Presence>(),
+  botActivityById: new Map<string, LiveBotActivity | null>(),
+  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
   botRuntimeHydrated: false,
 })
 
@@ -46,24 +52,6 @@ function sameSelection<T extends readonly unknown[]>(
   )
 }
 
-type DmLivePresenceEntry = readonly [string, Presence | undefined, boolean]
-type DmLivePresenceSelection = { hydrated: boolean; entries: readonly DmLivePresenceEntry[] }
-
-type ProfilesLiveEntry = readonly [
-  string,
-  Presence | undefined,
-  LiveBotActivity | null | undefined,
-  OwnedBotRuntimeEntry | undefined,
-]
-type ProfilesLiveSelection = { hydrated: boolean; entries: readonly ProfilesLiveEntry[] }
-
-type SingleProfileLiveTuple = readonly [
-  Presence | undefined,
-  LiveBotActivity | null | undefined,
-  OwnedBotRuntimeEntry | undefined,
-  boolean,
-]
-
 export function applyDmLivePresence(
   profileById: Map<string, CommunityProfile>,
   livePresence: DmLivePresenceSelection,
@@ -72,11 +60,9 @@ export function applyDmLivePresence(
   for (const [userId, presence, hasRuntime] of livePresence.entries) {
     const prior = profileById.get(userId)
     if (!prior) continue
-    const effectivePresence = presence ?? (
-      livePresence.hydrated && !hasRuntime && isViewerOwnedBotProfile(prior, viewerId)
-        ? "offline"
-        : undefined
-    )
+    const effectivePresence = !hasRuntime && livePresence.hydrated && isViewerOwnedBotProfile(prior, viewerId)
+      ? "offline"
+      : presence
     if (effectivePresence !== undefined && effectivePresence !== prior.presence) {
       profileById.set(userId, { ...prior, presence: effectivePresence })
     }
@@ -120,18 +106,14 @@ export function useDmLivePresence(
 ): DmLivePresenceSelection | null {
   return useSelector(
     enabled ? (registry?.runtime.ws ?? absentWsLiveProfileStore) : absentWsLiveProfileStore,
-    (state): DmLivePresenceSelection | null => (
-      !enabled
-        ? null
-        : {
-            hydrated: state.botRuntimeHydrated,
-            entries: peerIds.map((id) => [
-              id,
-              resolveWsLivePresence(state.presenceByUserId, state.botRuntimeById, id),
-              state.botRuntimeById.has(id),
-            ] as const),
-          }
-    ),
+    (state): DmLivePresenceSelection | null => (!enabled ? null : {
+      hydrated: state.botRuntimeHydrated,
+      entries: peerIds.map((id) => [
+        id,
+        resolveWsLivePresence(state.presenceByUserId, state.botRuntimeById, id),
+        state.botRuntimeById.has(id),
+      ] as const),
+    }),
     { compare: sameSelection },
   )
 }
@@ -172,16 +154,12 @@ export function useSingleProfileLive(
 ): SingleProfileLiveTuple | undefined {
   return useSelector(
     userId ? (registry?.runtime.ws ?? absentWsLiveProfileStore) : absentWsLiveProfileStore,
-    (state): SingleProfileLiveTuple | undefined => (
-      userId
-        ? [
-            state.presenceByUserId.get(userId),
-            state.botActivityById.get(userId),
-            state.botRuntimeById.get(userId),
-            state.botRuntimeHydrated,
-          ] as const
-        : undefined
-    ),
+    (state): SingleProfileLiveTuple | undefined => (userId ? [
+      state.presenceByUserId.get(userId),
+      state.botActivityById.get(userId),
+      state.botRuntimeById.get(userId),
+      state.botRuntimeHydrated,
+    ] as const : undefined),
     { compare: sameTuple },
   )
 }

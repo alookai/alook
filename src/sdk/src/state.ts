@@ -26,7 +26,6 @@ export type AlookStateServerMember = CommunityServerMembersRead["members"][numbe
 export type AlookStateBot = CommunityBotsProfileRead["bots"][number] & {
   readonly runtimeConfigRevision?: number
   readonly machineId?: string
-  readonly isActive?: boolean
 }
 export type AlookStateScheduleOption = boolean | { from: string; to: string }
 export type AlookStateListener = (snapshot: AlookStateSnapshot) => void | Promise<void>

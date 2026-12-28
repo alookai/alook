@@ -1,25 +1,21 @@
 "use client"
 
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { webSdk } from "@/lib/alook-sdk"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
-import {
-  useChannelsByIds,
-  useOptionalCommunityDbRegistry,
-} from "@/lib/community-db/projections"
+import { useChannelsByIds, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
-const MAX_HYDRATE_BATCH = 8
-const MAX_SETTLED_IDS = 500
+export const MAX_CHANNEL_TITLE_HYDRATE_BATCH = 8
+export const MAX_CHANNEL_TITLE_SETTLED = 500
 
-type TitleHydrationTracker = {
-  epoch: number
-  inFlight: Set<string>
-  settled: Set<string>
-}
+type TitleHydrationTracker = { epoch: number; inFlight: Set<string>; settled: Set<string> }
+type SelectedChannelTitles = ReadonlyArray<readonly [string, string | undefined, boolean]>
 
 const hydrationTrackers = new WeakMap<CommunityDbRegistry, TitleHydrationTracker>()
+const EMPTY_SELECTED_TITLES: SelectedChannelTitles = Object.freeze([])
 
 const absentTitleStore = createStore({
   channelTitleById: new Map<string, string>(),
@@ -40,30 +36,27 @@ function getTracker(registry: CommunityDbRegistry, epoch: number): TitleHydratio
   return tracker
 }
 
-function recordSettled(tracker: TitleHydrationTracker, channelId: string): void {
-  tracker.settled.delete(channelId)
-  tracker.settled.add(channelId)
-  if (tracker.settled.size > MAX_SETTLED_IDS) {
-    const oldest = tracker.settled.values().next().value
-    if (oldest !== undefined) tracker.settled.delete(oldest)
+export function recordSettledChannelTitle(
+  settled: Set<string>,
+  channelId: string,
+  maxSize = MAX_CHANNEL_TITLE_SETTLED,
+): void {
+  settled.delete(channelId)
+  settled.add(channelId)
+  if (settled.size > maxSize) {
+    const oldest = settled.values().next().value
+    if (oldest !== undefined) settled.delete(oldest)
   }
 }
-
-type SelectedChannelTitles = ReadonlyArray<readonly [string, string | undefined, boolean]>
 
 function sameSelectedTitles(left: SelectedChannelTitles, right: SelectedChannelTitles): boolean {
   return left === right || (
     left.length === right.length
-    && left.every(
-      ([id, title, revoked], index) =>
-        id === right[index]?.[0]
-        && title === right[index]?.[1]
-        && revoked === right[index]?.[2],
-    )
+    && left.every(([id, title, revoked], i) => (
+      id === right[i]?.[0] && title === right[i]?.[1] && revoked === right[i]?.[2]
+    ))
   )
 }
-
-const EMPTY_SELECTED_TITLES: SelectedChannelTitles = Object.freeze([])
 
 export function useResolvedChannelTitles(
   channelIds: readonly string[],
@@ -88,25 +81,30 @@ export function useResolvedChannelTitles(
     { compare: sameSelectedTitles },
   )
   const accountEpoch = useSelector(wsStore, (state) => state.profileAccountEpoch)
+  const [batchTick, setBatchTick] = useState(0)
 
   const missingIdsKey = useMemo(() => {
     if (!active) return ""
-    const missing: string[] = []
-    for (const [id, wsTitle, revoked] of wsTitles) {
-      if (revoked || wsTitle || channelsById.get(id)?.name?.trim()) continue
-      missing.push(id)
-    }
-    return missing.join("\0")
+    return wsTitles
+      .filter(([id, wsTitle, revoked]) => (
+        !revoked && !normalizeSidechatTopic(wsTitle) && !normalizeSidechatTopic(channelsById.get(id)?.name)
+      ))
+      .map(([id]) => id)
+      .join("\0")
   }, [active, channelsById, wsTitles])
 
   useEffect(() => {
     if (!active || !registry || !missingIdsKey) return
     if (!registry.runtime.lifecycle?.get().active || !registry.isOnlineAccount?.()) return
     const tracker = getTracker(registry, accountEpoch)
-    const toFetch = missingIdsKey
+    const unsettled = missingIdsKey
       .split("\0")
       .filter((id) => id && !tracker.inFlight.has(id) && !tracker.settled.has(id))
-      .slice(0, MAX_HYDRATE_BATCH)
+    const toFetch = unsettled.slice(0, MAX_CHANNEL_TITLE_HYDRATE_BATCH)
+    if (toFetch.length === 0) return
+    const hasMore = unsettled.length > toFetch.length
+    let remaining = toFetch.length
+    let mounted = true
     for (const channelId of toFetch) {
       tracker.inFlight.add(channelId)
       void webSdk.channels
@@ -116,33 +114,28 @@ export function useResolvedChannelTitles(
             !registry.runtime.lifecycle?.get().active
             || registry.runtime.ws.get().profileAccountEpoch !== accountEpoch
           ) return
-          if (typeof channel?.name === "string" && channel.name.trim()) {
-            registry.runtime.ws.actions.setChannelTitle(channelId, channel.name)
-          }
+          const title = normalizeSidechatTopic(channel?.name)
+          if (title) registry.runtime.ws.actions.setChannelTitle(channelId, title)
         })
         .catch(() => undefined)
         .finally(() => {
+          if (tracker.epoch !== accountEpoch) return
           tracker.inFlight.delete(channelId)
-          if (tracker.epoch === accountEpoch) recordSettled(tracker, channelId)
+          recordSettledChannelTitle(tracker.settled, channelId)
+          remaining -= 1
+          if (remaining === 0 && hasMore && mounted) setBatchTick((tick) => tick + 1)
         })
     }
-  }, [accountEpoch, active, missingIdsKey, registry])
+    return () => { mounted = false }
+  }, [accountEpoch, active, batchTick, missingIdsKey, registry])
 
   return useMemo(() => {
-    let hasWsFallback = false
+    let merged: Map<string, { name?: string | null }> | null = null
     for (const [id, wsTitle] of wsTitles) {
-      if (wsTitle && !channelsById.get(id)?.name?.trim()) {
-        hasWsFallback = true
-        break
+      if (normalizeSidechatTopic(wsTitle) && !normalizeSidechatTopic((merged ?? channelsById).get(id)?.name)) {
+        (merged ??= new Map(channelsById)).set(id, { name: wsTitle })
       }
     }
-    if (!hasWsFallback) return channelsById
-    const merged = new Map<string, { name?: string | null }>(channelsById)
-    for (const [id, wsTitle] of wsTitles) {
-      if (wsTitle && !merged.get(id)?.name?.trim()) {
-        merged.set(id, { name: wsTitle })
-      }
-    }
-    return merged
+    return merged ?? channelsById
   }, [channelsById, wsTitles])
 }

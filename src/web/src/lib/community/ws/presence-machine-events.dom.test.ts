@@ -903,17 +903,80 @@ describe("useCommunityWs — machines", () => {
       expect(presenceOf("bot_known")).toBe("online")
       expect(botActivityOf("bot_known")).toBeNull()
 
-      // Subsequent snapshot dropping bot_known marks it offline + clears typing/activity.
-      applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot")
-      await dispatchMachine({
-        type: "community:bot.runtime_snapshot",
-        bots: [{ botId: "bot_cross_tab_new", machineId: "m_1", online: true, state: "idle", clones: [] }],
+      // Subsequent snapshot dropping bot_known marks it offline + clears typing/activity
+      // AND invalidates botTasks/friends/dms/profile(bot_known) (P2-1).
+      let droppedTasks = 0
+      let droppedFriends = 0
+      let droppedDms = 0
+      let droppedProfile = 0
+      const tasksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTasks(),
+        queryFn: async () => {
+          droppedTasks += 1
+          return { tasks: [] }
+        },
+        staleTime: Infinity,
       })
-      expect(presenceOf("bot_known")).toBe("offline")
-      expect(botActivityOf("bot_known")).toBeNull()
-      expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBeFalsy()
-      // P1-7: unknown bot in snapshot invalidates communityKeys.bots().
-      await vi.waitFor(() => expect(botsFetches).toBe(2))
+      const friendsObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.friends(),
+        queryFn: async () => {
+          droppedFriends += 1
+          return { friends: [] }
+        },
+        staleTime: Infinity,
+      })
+      const dmsObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.dms(),
+        queryFn: async () => {
+          droppedDms += 1
+          return { ids: [] }
+        },
+        staleTime: Infinity,
+      })
+      const profObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.profile("bot_known"),
+        queryFn: async () => {
+          droppedProfile += 1
+          return { id: "bot_known" }
+        },
+        staleTime: Infinity,
+      })
+      const unsubDropped = [
+        tasksObs.subscribe(() => undefined),
+        friendsObs.subscribe(() => undefined),
+        dmsObs.subscribe(() => undefined),
+        profObs.subscribe(() => undefined),
+      ]
+      try {
+        await vi.waitFor(() => {
+          expect(tasksObs.getCurrentResult().isSuccess).toBe(true)
+          expect(friendsObs.getCurrentResult().isSuccess).toBe(true)
+          expect(dmsObs.getCurrentResult().isSuccess).toBe(true)
+          expect(profObs.getCurrentResult().isSuccess).toBe(true)
+          expect(droppedTasks).toBe(1)
+          expect(droppedFriends).toBe(1)
+          expect(droppedDms).toBe(1)
+          expect(droppedProfile).toBe(1)
+        })
+        applyTypingIndicator(capturedQueryClient, "dm:dm_known", "bot_known", "KnownBot")
+        await dispatchMachine({
+          type: "community:bot.runtime_snapshot",
+          bots: [{ botId: "bot_cross_tab_new", machineId: "m_1", online: true, state: "idle", clones: [] }],
+        })
+        expect(presenceOf("bot_known")).toBe("offline")
+        expect(botActivityOf("bot_known")).toBeNull()
+        expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_known")?.has("bot_known")).toBeFalsy()
+        // P1-7 & P2-1: unknown bot + dropped bot invalidate bots(), botTasks(), friends(), dms(), profile().
+        await vi.waitFor(() => {
+          expect(botsFetches).toBe(2)
+          expect(droppedTasks).toBe(2)
+          expect(droppedFriends).toBe(2)
+          expect(droppedDms).toBe(2)
+          expect(droppedProfile).toBe(2)
+        })
+      } finally {
+        for (const unsub of unsubDropped) unsub()
+      }
 
       // P1-7: cached isActive === false bot coming online invalidates communityKeys.bots().
       await dispatchMachine({
@@ -1073,6 +1136,59 @@ describe("useCommunityWs — machines", () => {
       })
       expect(capturedQueryClient.getQueryData<{ kind: string }>(ownedKey)?.kind).toBe("bot")
       await vi.waitFor(() => expect(ownedFetches).toBe(2))
+
+      // 3. P1-1: Deferred in-flight pre-hide profile fetch resolving AFTER member.update
+      // is cancelled and MUST NOT overwrite the masked human profile.
+      const raceKey = communityKeys.profile("bot_inflight", "srv_hide")
+      capturedQueryClient.setQueryData(raceKey, botCard("bot_inflight", false))
+      let resolvePreHide!: (value: unknown) => void
+      let preHideSignal: AbortSignal | undefined
+      let raceCalls = 0
+      const raceObserver = new QueryObserver(capturedQueryClient, {
+        queryKey: raceKey,
+        queryFn: ({ signal }) => {
+          raceCalls += 1
+          if (raceCalls === 1) {
+            preHideSignal = signal
+            return new Promise((resolve) => { resolvePreHide = resolve })
+          }
+          return Promise.resolve({
+            id: "bot_inflight",
+            name: "HiddenBot",
+            discriminator: "1234",
+            image: null,
+            avatarVersion: 1,
+            aboutMe: "",
+            bannerColor: "#112233",
+            statusEmoji: "☕",
+            statusText: "Away",
+            mutualServers: 2,
+            kind: "human" as const,
+          })
+        },
+        staleTime: 0,
+      })
+      const unsubRace = raceObserver.subscribe(() => undefined)
+      try {
+        await vi.waitFor(() => expect(raceCalls).toBe(1))
+        await dispatchMachine({
+          type: "community:member.update",
+          serverId: "srv_hide",
+          memberId: "mem_4",
+          userId: "bot_inflight",
+          changes: {},
+        })
+        expect(preHideSignal?.aborted).toBe(true)
+        await vi.waitFor(() => expect(raceCalls).toBe(2))
+        // Stale pre-hide bot payload resolves AFTER member.update — must NOT overwrite human card.
+        resolvePreHide(botCard("bot_inflight", false))
+        await Promise.resolve()
+        const finalCard = capturedQueryClient.getQueryData<Record<string, unknown>>(raceKey)
+        expect(finalCard).toMatchObject({ id: "bot_inflight", kind: "human", aboutMe: "" })
+        expect(finalCard).not.toHaveProperty("ownerProfile")
+      } finally {
+        unsubRace()
+      }
     } finally {
       unsubActive()
       unsubOwned()

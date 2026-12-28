@@ -35,13 +35,19 @@ function offlineRuntimeState(
   }
 }
 
+export function isOwnedBotRuntimeOnline(
+  entry: OwnedBotRuntimeEntry | null | undefined,
+): entry is OwnedBotRuntimeEntry & { online: true } {
+  return Boolean(entry && entry.online && entry.state !== "offline")
+}
+
 export function resolveWsLivePresence(
   presenceByUserId: ReadonlyMap<string, "online" | "offline">,
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>,
   userId: string,
 ): "online" | "offline" | undefined {
   const runtime = botRuntimeById.get(userId)
-  if (runtime) return runtime.online && runtime.state !== "offline" ? "online" : "offline"
+  if (runtime) return isOwnedBotRuntimeOnline(runtime) ? "online" : "offline"
   return presenceByUserId.get(userId)
 }
 
@@ -58,7 +64,7 @@ export function deriveBotRuntimeState(
   const statusEmoji = profile?.statusEmoji ?? null
   const statusText = profile?.statusText ?? null
   if (ownedRuntime) {
-    if (!ownedRuntime.online || ownedRuntime.state === "offline") {
+    if (!isOwnedBotRuntimeOnline(ownedRuntime)) {
       return offlineRuntimeState(statusEmoji, statusText)
     }
     if (ownedRuntime.state === "working") {
@@ -114,7 +120,7 @@ export function resolveOwnedBotOnlineState(
   if (bot.isActive === undefined) return { online: false, statusKnown: false }
   if (ownedRuntime) {
     return {
-      online: ownedRuntime.online && ownedRuntime.state !== "offline",
+      online: isOwnedBotRuntimeOnline(ownedRuntime),
       statusKnown: true,
     }
   }
@@ -137,13 +143,12 @@ export function applyLiveBotRuntimeToProfile(
   ownedRuntimeHydrated?: boolean,
 ): CommunityProfile | undefined {
   const effectivePresence = ownedRuntime
-    ? (ownedRuntime.online && ownedRuntime.state !== "offline" ? "online" : "offline")
+    ? (isOwnedBotRuntimeOnline(ownedRuntime) ? "online" : "offline")
     : ownedRuntimeHydrated
       ? "offline"
       : presence
   const runtimeSuppressesActivity = ownedRuntime
-    ? (!ownedRuntime.online
-      || ownedRuntime.state === "offline"
+    ? (!isOwnedBotRuntimeOnline(ownedRuntime)
       || (ownedRuntime.state === "idle" && !ownedRuntime.clones?.some((clone) => clone.status === "working")))
     : Boolean(ownedRuntimeHydrated)
   const effectiveActivity = runtimeSuppressesActivity ? null : botActivity

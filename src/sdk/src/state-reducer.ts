@@ -1,7 +1,6 @@
 import type {
   AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation,
-  CommunityMessageResource, CommunityRole, CommunitySelfProfileRead,
-  CommunityWsEvent, OwnedBotRuntimeEntry,
+  CommunityMessageResource, CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
 } from "@alook/shared"
 import type { AlookMessagesPage } from "./domains/messages"
 import type {
@@ -188,19 +187,11 @@ const mergeUnread = (s: AlookStateSnapshot, chId: string, srvId: string | null, 
   }
 }
 
+// Mirrors active presets in src/shared/src/community/bot-activity-presets.ts without importing Zod.
 const ACTIVE_BOT_STATUSES = new Set([
-  "🌀\0Waking up",
-  "🌙\0Wrapping up",
-  "⚡\0Working",
-  "🛠️\0Cooking",
-  "🧠\0Thinking",
-  "🔧\0Tinkering",
-  "🚀\0Building",
-  "🔥\0Crafting",
-  "⚡\0Working on it",
-  "🧠\0Thinking hard",
-  "🚀\0On it",
-  "🔥\0In the zone",
+  "🌀\0Waking up", "🌙\0Wrapping up", "⚡\0Working", "🛠️\0Cooking",
+  "🧠\0Thinking", "🔧\0Tinkering", "🚀\0Building", "🔥\0Crafting",
+  "⚡\0Working on it", "🧠\0Thinking hard", "🚀\0On it", "🔥\0In the zone",
 ])
 
 const isActiveBotStatus = (emoji: string | null | undefined, text: string | null | undefined): boolean =>
@@ -227,40 +218,6 @@ const patchBotIfChanged = (
     return bots
   }
   return patchKey(bots, botId, patch) ?? bots
-}
-
-const applyBotRuntimeEntries = (
-  s: AlookStateSnapshot,
-  entries: readonly OwnedBotRuntimeEntry[],
-  removedBotIds: readonly string[] = [],
-): HandlerResult => {
-  let bots = s.bots
-  let needsRefresh = removedBotIds.length > 0
-  for (const entry of entries) {
-    const existing = bots[entry.botId]
-    if (!existing) {
-      needsRefresh = true
-      continue
-    }
-    if (existing.isActive === false && entry.online) needsRefresh = true
-    const online = entry.online && entry.state !== "offline"
-    const clearActivity = !online
-      || (entry.state === "idle" && !entry.clones.some((clone) => clone.status === "working"))
-    bots = patchBotIfChanged(bots, entry.botId, {
-      presence: online ? "online" : "offline",
-      ...(clearActivity ? clearStaleBotActivityPatch(existing) : {}),
-    })
-  }
-  for (const botId of removedBotIds) {
-    const existing = bots[botId]
-    if (!existing) continue
-    bots = patchBotIfChanged(bots, botId, {
-      presence: "offline",
-      ...clearStaleBotActivityPatch(existing),
-    })
-  }
-  const state = bots === s.bots ? s : { ...s, bots }
-  return needsRefresh ? { state, refresh: "bots" } : state
 }
 
 const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>> = {
@@ -400,28 +357,21 @@ const HANDLERS: Handlers = {
       }
     }
     const prevBot = s.bots[ev.userId]
-    const botPatch: Partial<AlookStateBot> | null = prevBot
-      ? {
+    const bots = prevBot
+      ? patchBotIfChanged(s.bots, ev.userId, {
           presence: ev.online ? "online" : "offline",
           ...(!ev.online ? clearStaleBotActivityPatch(prevBot) : {}),
-        }
-      : null
-    const botChanged = Boolean(
-      prevBot && botPatch && (
-        botPatch.presence !== prevBot.presence
-        || (botPatch.statusEmoji !== undefined && botPatch.statusEmoji !== prevBot.statusEmoji)
-        || (botPatch.statusText !== undefined && botPatch.statusText !== prevBot.statusText)
-      ),
-    )
-    const bots = botChanged && botPatch ? (patchKey(s.bots, ev.userId, botPatch) ?? s.bots) : s.bots
-    return changed || botChanged
+        })
+      : s.bots
+    return changed || bots !== s.bots
       ? { ...s, bots, presence: { onlineUserIds, byServer } }
       : s
   },
   "community:presence.snapshot": (s, ev) => {
     const online = new Set(s.presence.onlineUserIds)
     const onlineInSnapshot = new Set(ev.onlineUserIds)
-    for (const uid of ev.scopeUserIds ?? []) online.delete(uid)
+    const scopeSet = new Set(ev.scopeUserIds ?? [])
+    for (const uid of scopeSet) online.delete(uid)
     for (const uid of ev.onlineUserIds) online.add(uid)
     const byServer = ev.serverId
       ? setKey(s.presence.byServer, ev.serverId, [...new Set(ev.onlineUserIds)])
@@ -431,7 +381,7 @@ const HANDLERS: Handlers = {
       ? new Map(ev.botStatuses.map((e) => [e.userId, e]))
       : null
     const covered = new Set<string>([
-      ...(ev.scopeUserIds ?? []),
+      ...scopeSet,
       ...ev.onlineUserIds,
       ...(ev.botStatuses?.map((e) => e.userId) ?? []),
     ])
@@ -445,11 +395,10 @@ const HANDLERS: Handlers = {
         : (statusById !== null || !isOnline)
           ? clearStaleBotActivityPatch(existing)
           : {}
-      const patch: Partial<AlookStateBot> = {
-        ...(ev.scopeUserIds?.includes(uid) || isOnline ? { presence: isOnline ? "online" : "offline" } : {}),
+      bots = patchBotIfChanged(bots, uid, {
+        ...(scopeSet.has(uid) || isOnline ? { presence: isOnline ? "online" : "offline" } : {}),
         ...statusPatch,
-      }
-      if (Object.keys(patch).length > 0) bots = patchKey(bots, uid, patch) ?? bots
+      })
     }
     return { ...s, bots, presence: { onlineUserIds: [...online], byServer } }
   },
@@ -472,19 +421,32 @@ const HANDLERS: Handlers = {
     patchIn(s, "machines", ev.machineId, { status: ev.status, lastSeenAt: ev.lastSeenAt }),
   "community:machine.removed": (s, ev) => {
     const machines = ev.machineId in s.machines ? omitKey(s.machines, ev.machineId) : s.machines
-    const hasBoundBot = Object.values(s.bots).some((b) => b.machineId === ev.machineId)
-    const bots = hasBoundBot
-      ? Object.fromEntries(Object.entries(s.bots).filter(([, b]) => b.machineId !== ev.machineId))
-      : s.bots
-    const state = machines === s.machines && bots === s.bots ? s : { ...s, machines, bots }
-    return { state, refresh: "bots" }
+    const removedBotIds = new Set(
+      Object.entries(s.bots)
+        .filter(([, b]) => b.machineId === ev.machineId)
+        .map(([id]) => id),
+    )
+    if (removedBotIds.size === 0) {
+      return { state: machines === s.machines ? s : { ...s, machines }, refresh: "bots" }
+    }
+    const bots = Object.fromEntries(Object.entries(s.bots).filter(([id]) => !removedBotIds.has(id)))
+    const onlineUserIds = s.presence.onlineUserIds.filter((id) => !removedBotIds.has(id))
+    let byServerChanged = false
+    const byServer: Record<string, readonly string[]> = {}
+    for (const [sid, ids] of Object.entries(s.presence.byServer)) {
+      const next = ids.filter((id) => !removedBotIds.has(id))
+      if (next.length !== ids.length) byServerChanged = true
+      byServer[sid] = next
+    }
+    const presence = onlineUserIds.length !== s.presence.onlineUserIds.length || byServerChanged
+      ? { onlineUserIds, byServer }
+      : s.presence
+    return { state: { ...s, machines, bots, presence }, refresh: "bots" }
   },
   "community:bot.model_changed": (s, ev) => ({
     state: patchIn(s, "bots", ev.botId, { runtimeConfigRevision: ev.runtimeConfigRevision }),
     refresh: "bots",
   }),
-  "community:bot.runtime_snapshot": (s, ev) => applyBotRuntimeEntries(s, ev.bots),
-  "community:bot.runtime_update": (s, ev) => applyBotRuntimeEntries(s, ev.bots, ev.removedBotIds),
   "community:unread.bump": (s, ev) => (ev.passive ? s : mergeUnread(s, ev.channelId, ev.serverId ?? null, 0)),
   "community:mention.create": (s, ev, seen) => {
     if (!ev.channelId || seen.has(ev.messageId)) return s

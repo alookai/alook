@@ -10,6 +10,7 @@ import {
 } from "@/lib/community-db/projections"
 import { useResolvedChannelTitles } from "./use-channel-title-hydration"
 import { botsOptions } from "@/lib/community/bots/bots"
+import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { filterLiveBotClones, isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
 import {
   buildActiveSessionsSnapshot,
@@ -63,7 +64,7 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     for (const bot of ownedBots) {
       if (bot.isActive === false) continue
       const runtime = botRuntimeById.get(bot.id)
-      if (!runtime || !runtime.online || runtime.state === "offline") continue
+      if (!isOwnedBotRuntimeOnline(runtime)) continue
       const liveClones = filterLiveBotClones(runtime.clones, channelAccessScopes)
       for (const task of liveClones) {
         if (task.status === "working" && !isSyntheticCloneId(task.id)) ids.push(task.id)

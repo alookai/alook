@@ -783,6 +783,14 @@ describe("ProfileCard owned-bot botRuntimeById SSOT & Hide My Bots isolation", (
     })
     view.rerender(renderOwnedCard())
     expect(findInterruptButton(view.container)).toBeNull()
+
+    // 2b. Hydrated empty botRuntimeById resolves missing owned bot offline despite stale profile presence.
+    act(() => {
+      runtime.ws.actions.applyBotRuntimeSnapshot([])
+    })
+    view.rerender(renderOwnedCard())
+    expect(findInterruptButton(view.container)).toBeNull()
+    expect(view.container.querySelector('[data-presence="online"]')).toBeNull()
     view.unmount()
 
     // 3. Hide My Bots (scoped hidden profile without botIdentity) MUST fail closed and never leak botRuntimeById.

@@ -1,4 +1,5 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
+import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -131,7 +132,7 @@ function syncOwnedBotRuntimeSideEffects(
   const presencePatches: Array<[string, "online" | "offline"]> = []
   const clearActivityIds: string[] = []
   for (const entry of bots) {
-    const isOnline = entry.online && entry.state !== "offline"
+    const isOnline = isOwnedBotRuntimeOnline(entry)
     presencePatches.push([entry.botId, isOnline ? "online" : "offline"])
     if (!isOnline) {
       clearActivityIds.push(entry.botId)
@@ -151,17 +152,20 @@ function syncOwnedBotRuntimeSideEffects(
   if (presencePatches.length > 0) wsActions.setPresenceBatch(presencePatches)
   if (clearActivityIds.length > 0) wsActions.applyBotActivitySnapshot(clearActivityIds, [])
 
+  const invalidateActive = (queryKey: readonly unknown[], exact = false) => {
+    void queryClient.invalidateQueries({ queryKey, ...(exact ? { exact: true } : {}), refetchType: "active" })
+  }
   const cachedBots = queryClient.getQueryData<BotsResourceResponse>(communityKeys.bots())?.bots
   const hasUnknownOrReactivated = cachedBots !== undefined && bots.some((entry) => {
     const cached = cachedBots.find((bot) => bot.id === entry.botId)
     return !cached || (cached.isActive === false && entry.online === true)
   })
-  if (hasUnknownOrReactivated || removedBotIds.length > 0) {
-    void queryClient.invalidateQueries({
-      queryKey: communityKeys.bots(),
-      exact: true,
-      refetchType: "active",
-    })
+  if (hasUnknownOrReactivated || removedBotIds.length > 0) invalidateActive(communityKeys.bots(), true)
+  if (removedBotIds.length > 0) {
+    invalidateActive(communityKeys.botTasks(), true)
+    invalidateActive(communityKeys.friends())
+    invalidateActive(communityKeys.dms(), true)
+    for (const botId of removedBotIds) invalidateActive(communityKeys.profile(botId))
   }
 }
 
@@ -211,28 +215,6 @@ export function handleBotRuntimeUpdate(
   const removedBotIds = event.removedBotIds ?? []
   wsActions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
   syncOwnedBotRuntimeSideEffects(queryClient, event.bots, removedBotIds)
-  if (removedBotIds.length > 0) {
-    void queryClient.invalidateQueries({
-      queryKey: communityKeys.botTasks(),
-      exact: true,
-      refetchType: "active",
-    })
-    void queryClient.invalidateQueries({
-      queryKey: communityKeys.friends(),
-      refetchType: "active",
-    })
-    void queryClient.invalidateQueries({
-      queryKey: communityKeys.dms(),
-      exact: true,
-      refetchType: "active",
-    })
-    for (const botId of removedBotIds) {
-      void queryClient.invalidateQueries({
-        queryKey: communityKeys.profile(botId),
-        refetchType: "active",
-      })
-    }
-  }
 }
 
 export function handleBotContextUsage(event: CommunityBotContextUsage, { queryClient }: PresenceMachineEventContext) {

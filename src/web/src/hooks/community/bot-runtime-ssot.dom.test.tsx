@@ -27,6 +27,7 @@ import {
 } from "@/lib/community/bots/bot-activity-status"
 import { useActiveSessions } from "@/hooks/community/use-active-sessions"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
+import { recordSettledChannelTitle } from "@/hooks/community/use-channel-title-hydration"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { webSdk } from "@/lib/alook-sdk"
 import { botProfilePatch } from "@/lib/community/bots/bots"
@@ -1053,8 +1054,10 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         ],
       })
 
-      // 1. P2-4: After empty bot.runtime_snapshot (botRuntimeHydrated === true), missing owned bot
-      // resolves offline/idle across ALL surfaces while non-owned bot remains online/working.
+      // 1. P1-2 & P2-4: After empty bot.runtime_snapshot (botRuntimeHydrated === true), missing owned bot
+      // resolves offline/idle across ALL surfaces EVEN WHEN stale ws.presenceByUserId is "online",
+      // while non-owned bot remains online/working.
+      runtime.ws.actions.setPresence("bot_owned_stale", "online")
       runtime.ws.actions.applyBotRuntimeSnapshot([])
 
       const hooks = renderHook(() => ({
@@ -1144,8 +1147,53 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         bots: [{ id: "bot_side", machineId: "m_1", runtime: "codex-cli", isActive: true }],
       })
 
-      // 1. Collapsed DM folder: parent DM is NOT in collections.channels, yet child_create/child_update
-      // populate channelTitleById, and channel.delete clears it.
+      // 1. Collapsed DM folder: parent DM is NOT in collections.channels; placeholder "New chat"
+      // on child_create MUST NOT pollute channelTitleById, while real titles populate & update it.
+      projectCommunityWsEventToDb(qc, {
+        type: "community:channel.child_create",
+        parentChannelId: "dm_collapsed",
+        channel: {
+          id: "ch_placeholder_create",
+          type: "thread",
+          serverId: null,
+          categoryId: null,
+          name: "New chat",
+          topic: "",
+          parentChannelId: "dm_collapsed",
+          parentMessageId: null,
+          creatorId: "u_me",
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-28T00:00:00.000Z",
+          lastMessageAt: "2026-12-28T00:00:00.000Z",
+          messageCount: 1,
+        },
+      })
+      expect(runtime.ws.get().channelTitleById.has("ch_placeholder_create")).toBe(false)
+
+      // Seed an IDB channel row with literal "New chat" placeholder (P1-3) — MUST still hydrate!
+      await writeCommunityCollectionChanges(registry, "channels", [
+        {
+          id: "ch_idb_new_chat",
+          type: "thread",
+          serverId: null,
+          categoryId: null,
+          name: "New chat",
+          topic: "",
+          parentChannelId: "dm_collapsed",
+          parentMessageId: null,
+          creatorId: "u_me",
+          position: 0,
+          archived: false,
+          muted: false,
+          tags: [],
+          pending: false,
+          createdAt: "2026-12-28T00:00:00.000Z",
+          lastMessageAt: "2026-12-28T00:00:00.000Z",
+          messageCount: 1,
+        },
+      ])
+
       projectCommunityWsEventToDb(qc, {
         type: "community:channel.child_create",
         parentChannelId: "dm_collapsed",
@@ -1176,7 +1224,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       })
       expect(runtime.ws.get().channelTitleById.get("ch_collapsed")).toBe("Renamed Collapsed Topic")
 
-      // 2. Active working clones include one from channelTitleById, one missing (cold start), and one failing (404).
+      // 2. Active working clones include channelTitleById, missing cold start, IDB "New chat", and failing 404.
       runtime.ws.actions.applyBotRuntimeSnapshot([
         {
           botId: "bot_side",
@@ -1186,7 +1234,8 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
           clones: [
             { id: "ch_collapsed", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:01.000Z" },
             { id: "ch_cold_1", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:02.000Z" },
-            { id: "ch_cold_fail", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:03.000Z" },
+            { id: "ch_idb_new_chat", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:03.000Z" },
+            { id: "ch_cold_fail", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:04.000Z" },
           ],
         },
       ])
@@ -1202,6 +1251,7 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
           expect(purposes).toEqual([
             "Renamed Collapsed Topic",
             "Hydrated ch_cold_1",
+            "Hydrated ch_idb_new_chat",
             "New chat",
           ])
         })
@@ -1209,12 +1259,14 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         expect(sessionPurposes).toEqual([
           "Renamed Collapsed Topic",
           "Hydrated ch_cold_1",
+          "Hydrated ch_idb_new_chat",
           "New chat",
         ])
 
-        // Deduplicated: ch_cold_1 and ch_cold_fail fetched ONCE total across both hooks, ch_collapsed fetched 0 times.
+        // Deduplicated: each missing/placeholder ID fetched ONCE total, ch_collapsed fetched 0 times.
         const fetchedIds = channelGetSpy.mock.calls.map(([id]) => id)
         expect(fetchedIds.filter((id) => id === "ch_cold_1")).toHaveLength(1)
+        expect(fetchedIds.filter((id) => id === "ch_idb_new_chat")).toHaveLength(1)
         expect(fetchedIds.filter((id) => id === "ch_cold_fail")).toHaveLength(1)
         expect(fetchedIds).not.toContain("ch_collapsed")
 
@@ -1240,7 +1292,8 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         })
         expect(runtime.ws.get().channelTitleById.has("ch_collapsed")).toBe(false)
 
-        // Account switch while a cold title fetch is in flight drops the stale write and resets tracker.
+        // Account switch while a cold title fetch is in flight drops the stale write,
+        // resets tracker on the new epoch, and >8 missing IDs continue hydrating in bounded batches (P2-3).
         let resolveStale!: (value: { id: string; name: string }) => void
         channelGetSpy.mockImplementationOnce(() => (
           new Promise((resolve) => {
@@ -1274,6 +1327,31 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
           await Promise.resolve()
         })
         expect(runtime.ws.get().channelTitleById.has("ch_stale_inflight")).toBe(false)
+
+        // New epoch hydrates 10 missing IDs across two bounded batches (8 + 2) without looping.
+        channelGetSpy.mockClear()
+        const tenClones = Array.from({ length: 10 }, (_, idx) => ({
+          id: `ch_batch_${idx + 1}`,
+          purpose: "New chat",
+          status: "working" as const,
+          createdAt: `2026-12-28T00:01:${String(idx).padStart(2, "0")}.000Z`,
+        }))
+        act(() => {
+          runtime.ws.actions.applyBotRuntimeSnapshot([
+            { botId: "bot_side", machineId: "m_1", online: true, state: "idle", clones: tenClones },
+          ])
+        })
+        await waitFor(() => {
+          expect(runtime.ws.get().channelTitleById.get("ch_batch_10")).toBe("Hydrated ch_batch_10")
+        })
+        expect(channelGetSpy).toHaveBeenCalledTimes(10)
+
+        // Settled LRU eviction helper bounds settled set size (P2-4).
+        const settled = new Set<string>()
+        recordSettledChannelTitle(settled, "a", 2)
+        recordSettledChannelTitle(settled, "b", 2)
+        recordSettledChannelTitle(settled, "c", 2)
+        expect([...settled]).toEqual(["b", "c"])
 
         // Preview / Storybook profiles must NEVER trigger HTTP channel title hydration.
         channelGetSpy.mockClear()

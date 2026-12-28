@@ -9,7 +9,10 @@ import {
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
+import {
+  deriveBotRuntimeState,
+  isOwnedBotRuntimeOnline,
+} from "@/lib/community/bots/bot-activity-status"
 import { filterLiveBotClones } from "@/lib/community/channels/dm-cache"
 
 type RunningOwnedBot = BotSummary & {
@@ -41,8 +44,7 @@ function resolveRunningOwnedBots(
       botRuntimeHydrated,
     )
     const hasWorkingClone = Boolean(
-      ownedRuntime?.online
-      && ownedRuntime.state !== "offline"
+      isOwnedBotRuntimeOnline(ownedRuntime)
       && filterLiveBotClones(ownedRuntime.clones, channelAccessScopes).some(
         (task) => task.status === "working",
       ),

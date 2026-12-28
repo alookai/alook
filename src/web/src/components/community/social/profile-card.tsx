@@ -27,7 +27,10 @@ import { useOptionalCommunityDbRegistry, useCanonicalCommunityProfile } from "@/
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
-import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
+import {
+  deriveBotRuntimeState,
+  isOwnedBotRuntimeOnline,
+} from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { BotMarkSticker } from "./bot-mark-sticker"
 import styles from "./profile-card.module.css"
@@ -174,7 +177,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       : undefined
   const rawPresence = data.userId ? (globalProfile?.presence ?? "offline") : data.presence
   const presence = ownedBotRuntime
-    ? (ownedBotRuntime.online && ownedBotRuntime.state !== "offline" ? "online" : "offline")
+    ? (isOwnedBotRuntimeOnline(ownedBotRuntime) ? "online" : "offline")
     : ownedBotId && ownedBotRuntimeHydrated
       ? "offline"
       : rawPresence

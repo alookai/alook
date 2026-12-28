@@ -13,6 +13,7 @@ import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/c
 import { canonicalUserImage } from "@/lib/community/storage"
 import { projectCommunityMessageCreate } from "@/lib/community/messages/message-wire"
 import { communityKeys } from "@/lib/query-keys"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -269,7 +270,7 @@ export function projectCommunityWsEventToDb(
       return
     case "community:channel.child_create": {
       const full = CommunityChannelResourceSchema.parse(event.channel)
-      if (full.name !== undefined) {
+      if (normalizeSidechatTopic(full.name)) {
         registry.runtime.ws.actions.setChannelTitle(full.id, full.name)
       }
       const parent = collectionRows(registry, "channels").find(row => row.id === event.parentChannelId)
@@ -288,7 +289,10 @@ export function projectCommunityWsEventToDb(
     }
     case "community:channel.child_update": {
       if (event.changes.name !== undefined) {
-        registry.runtime.ws.actions.setChannelTitle(event.channelId, event.changes.name)
+        registry.runtime.ws.actions.setChannelTitle(
+          event.channelId,
+          normalizeSidechatTopic(event.changes.name) || null,
+        )
       }
       const archived = event.changes.archived === true || (event.changes.tags?.includes(FORUM_ARCHIVE_TAG) ?? false)
       patchRows(
@@ -485,10 +489,11 @@ export function projectCommunityWsEventToDb(
             kind: "human",
           })
         }
-        void queryClient.invalidateQueries(
-          { queryKey: profileKey, exact: true, refetchType: "active" },
-          { cancelRefetch: false },
-        )
+        void queryClient.invalidateQueries({
+          queryKey: profileKey,
+          exact: true,
+          refetchType: "active",
+        })
         return
       }
       patchRows(
