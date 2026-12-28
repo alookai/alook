@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.2802",
+    "date": "2026-12-28",
+    "summary": "Reply media previews, faster video uploads, and full Desktop & Mobile rollout",
+    "highlightCount": 4
+  },
+  {
     "version": "v26.12.2801",
     "date": "2026-12-28",
     "summary": "Mobile Share In, seamless theme switching, and community polish",

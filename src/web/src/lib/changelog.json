@@ -1,5 +1,17 @@
 [
   {
+    "version": "v26.12.2802",
+    "date": "2026-12-28",
+    "summary": "Reply media previews, faster video uploads, and full Desktop & Mobile rollout",
+    "highlights": [
+      "Surface image stacks and file attachments inside collapsed reply-chain folds.",
+      "Prepare uploaded videos with fast-start playback, sharper poster timing, and smoother loading.",
+      "Validate interactive card sandboxes before sending and polish running task indicator motion.",
+      "Complete Desktop, iOS, Android, and Daemon rollout including Share In, smooth theme switching, system theme unpinning, and macOS icon updates."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2802"
+  },
+  {
     "version": "v26.12.2801",
     "date": "2026-12-28",
     "summary": "Mobile Share In, seamless theme switching, and community polish",
