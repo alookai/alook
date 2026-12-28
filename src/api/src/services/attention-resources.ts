@@ -1,7 +1,7 @@
 import {
   AccountAttentionSnapshotSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityCategoryResourceSchema,
   CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema,
-  communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner,
+  DECISION_CARD_MESSAGE_TYPE, communityChannelResourceFromStorage, communityMessageProfileIds, isServerOwner,
   type AccountAttentionProjection, type AccountAttentionSnapshot, type ActorVisibilityScope,
   type CommunityReadStateSnapshot, type CommunityResourceBundle,
 } from "@alook/shared"
@@ -56,7 +56,7 @@ export async function hydrateAttentionResources(
     profileIds: liveIncluded.profiles.map((row) => row.userId),
     messageIds: liveIncluded.messages.map((row) => row.id),
     questionMessages: liveIncluded.messages
-      .filter((row) => row.type === "question")
+      .filter((row) => row.type === DECISION_CARD_MESSAGE_TYPE)
       .map((row) => ({ id: row.id, channelId: row.channelId })),
     serverIds: liveIncluded.servers.map((row) => row.id),
     includeCategories,

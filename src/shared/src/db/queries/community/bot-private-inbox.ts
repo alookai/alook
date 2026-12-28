@@ -175,8 +175,7 @@ export async function enqueuePrivateInboxEvent(
           )`,
         ),
     )
-  }
-  if (retentionLimit > 0) {
+  } else if (retentionLimit > 0) {
     const isNoiseAuditStatus = input.status === "blocked" || input.status === "ignored"
     const bucketStatusCond = isNoiseAuditStatus
       ? sql`status IN ('blocked', 'ignored')`

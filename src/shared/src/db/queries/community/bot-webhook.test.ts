@@ -771,24 +771,64 @@ describe("community bot private inbox & webhook D1 queries", () => {
     expect(remainingIds).toContain(newest1.delivery.id)
     expect(remainingIds).toContain(newest2.delivery.id)
 
-    // Pending prune uses idx_community_bot_private_inbox_bot_pending without TEMP B-TREE.
+    // Pending prune uses idx_community_bot_private_inbox_bot_pending with 0 TEMP B-TREE / 0 MATERIALIZE.
     const pendingPrunePlan = sqlite.prepare(
       `EXPLAIN QUERY PLAN DELETE FROM community_bot_private_inbox
-       WHERE bot_user_id = (
-         CASE WHEN EXISTS (SELECT 1 FROM community_bot_private_inbox WHERE id = ?) THEN 'bot_1' ELSE NULL END
-       )
-       AND status = 'pending'
-       AND id NOT IN (
-         SELECT id FROM community_bot_private_inbox
-         WHERE bot_user_id = 'bot_1' AND status = 'pending'
-         ORDER BY created_at_ms DESC
-         LIMIT 500
+       WHERE id IN (
+         SELECT id FROM (
+           SELECT id, ROW_NUMBER() OVER (ORDER BY created_at_ms DESC) AS rn
+           FROM community_bot_private_inbox
+           WHERE bot_user_id = CASE WHEN EXISTS (
+               SELECT 1 FROM community_bot_private_inbox WHERE id = ?
+             ) THEN 'bot_1' ELSE NULL END
+             AND status = 'pending'
+         ) WHERE rn > 500
        )`,
     ).all("bpi_probe") as Array<{ detail: string }>
     expect(pendingPrunePlan.every((row) => !row.detail.includes("TEMP B-TREE"))).toBe(true)
+    expect(pendingPrunePlan.every((row) => !row.detail.includes("MATERIALIZE"))).toBe(true)
     expect(
-      pendingPrunePlan.some((row) => row.detail.includes("idx_community_bot_private_inbox_bot_pending")),
-    ).toBe(true)
+      pendingPrunePlan.filter((row) =>
+        row.detail.includes("idx_community_bot_private_inbox_bot_pending"),
+      ),
+    ).toHaveLength(1)
+
+    // P2-4: pending insert with retentionLimit only emits the pending prune (never scans dispatched/failed).
+    const loggedPendingSql: string[] = []
+    const loggedSqlite = createMigratedSqlite()
+    try {
+      const loggedDb = drizzle(loggedSqlite, {
+        schema,
+        logger: { logQuery: (q) => loggedPendingSql.push(q) },
+      }) as unknown as Database
+      loggedSqlite.exec(`
+        INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, discriminator, isBot, ownerUserId)
+        VALUES
+          ('o_p', 'Owner', 'op@test', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '0001', 0, NULL),
+          ('b_p', 'Bot', 'bp@test', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '0002', 1, 'o_p');
+      `)
+      loggedPendingSql.length = 0
+      await enqueuePrivateInboxEvent(loggedDb, {
+        ownerUserId: "o_p",
+        botUserId: "b_p",
+        sourceKind: "webhook",
+        sourceId: "wh_p",
+        eventType: "generic",
+        summary: "pending only",
+        promptText: "p",
+        status: "pending",
+        nowMs: 1_700_000_001_000,
+        retentionLimit: 50,
+      })
+      const deletes = loggedPendingSql.filter((q) =>
+        /^\s*delete\s+from\s+"community_bot_private_inbox"/i.test(q),
+      )
+      expect(deletes).toHaveLength(1)
+      expect(deletes[0]).toContain("status = 'pending'")
+      expect(deletes[0]).not.toContain("NOT IN ('pending', 'blocked', 'ignored')")
+    } finally {
+      loggedSqlite.close()
+    }
   })
 
   it("revokes only target trigger replyRefs via deleteBotImReplyRefsByTrigger using trigger index", async () => {

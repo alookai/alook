@@ -2,7 +2,7 @@ import { buildDecisionCardEmbed, DECISION_CARD_MESSAGE_TYPE } from "@alook/share
 import { queries } from "@alook/shared/db"
 import { describe, expect, it } from "vitest"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
-import { hydrateAttentionResources } from "./attention-resources"
+import { hydrateAttentionResources, readCommunityResourceBundle } from "./attention-resources"
 
 describe("hydrateAttentionResources preloadedAccessMemberships parity", () => {
   it("produces an identical AccountAttentionSnapshot while skipping the redundant community_channel_member read", async () => {
@@ -193,6 +193,46 @@ describe("hydrateAttentionResources preloadedAccessMemberships parity", () => {
       expect(origMsg?.reactions).toHaveLength(1)
       const qMsg = batchedSnap.resources.messages.find((m) => m.id === "m_q")
       expect(qMsg?.embeds?.[0]).toMatchObject({ respondedUserIds: ["u_carol"], viewerDismissed: false })
+
+      // P0-1: when both root message (m_orig with att_orig) and its reply are in messageIds,
+      // attachments on m_orig must never be duplicated.
+      const overlapBundle = await readCommunityResourceBundle(handle.db, "u_alice", {
+        channelIds: ["ch_1"],
+        messageIds: ["m_orig", "m_reply_mention"],
+        prefetchedChannels: result.prefetchedChannels,
+      })
+      const overlapUnbatched = await readCommunityResourceBundle(unbatchedDb, "u_alice", {
+        channelIds: ["ch_1"],
+        messageIds: ["m_orig", "m_reply_mention"],
+        prefetchedChannels: result.prefetchedChannels,
+      })
+      expect(overlapBundle).toEqual(overlapUnbatched)
+      expect(overlapBundle.messages.find((m) => m.id === "m_orig")?.attachments).toHaveLength(1)
+
+      // P1-1: partial prefetchedMessages still hydrates prefetched message's reply target + media.
+      const [prefetchedReply] = await queries.communityMessage.getMessagesByIdsInChannels(
+        handle.db,
+        ["m_reply_mention"],
+        ["ch_1"],
+      )
+      expect(prefetchedReply).toBeDefined()
+      const partialBatched = await readCommunityResourceBundle(handle.db, "u_alice", {
+        channelIds: ["ch_1"],
+        messageIds: ["m_reply_mention", "m_q"],
+        prefetchedChannels: result.prefetchedChannels,
+        prefetchedMessages: [prefetchedReply!],
+      })
+      const partialUnbatched = await readCommunityResourceBundle(unbatchedDb, "u_alice", {
+        channelIds: ["ch_1"],
+        messageIds: ["m_reply_mention", "m_q"],
+        prefetchedChannels: result.prefetchedChannels,
+        prefetchedMessages: [prefetchedReply!],
+      })
+      expect(partialBatched).toEqual(partialUnbatched)
+      const hydratedReply = partialBatched.messages.find((m) => m.id === "m_reply_mention")
+      expect(hydratedReply?.replyTo?.id).toBe("m_orig")
+      expect(partialBatched.messages.find((m) => m.id === "m_orig")?.attachments).toHaveLength(1)
+      expect(partialBatched.messages.find((m) => m.id === "m_orig")?.reactions).toHaveLength(1)
     } finally {
       handle.sqlite.close()
     }

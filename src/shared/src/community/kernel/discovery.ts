@@ -487,9 +487,11 @@ export async function discoverVisibleTopLevelChannelsForUser(
 export async function discoverVisibleChannelIdsForUser(
   db: Database,
   userId: string,
-  opts?: { onlyParticipatingThreads?: boolean; onlyUnread?: boolean },
+  opts?:
+    | { onlyParticipatingThreads?: false }
+    | { onlyParticipatingThreads: true; onlyUnread?: boolean },
 ): Promise<string[]> {
-  if (opts?.onlyUnread && opts.onlyParticipatingThreads) {
+  if (opts?.onlyParticipatingThreads && opts.onlyUnread) {
     const plan = createBatchPlan();
     const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
     const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));

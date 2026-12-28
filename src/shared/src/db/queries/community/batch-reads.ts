@@ -1,8 +1,7 @@
-import { and, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   accountChannelCursor,
-  communityAttachment,
   communityCategory,
   communityChannel,
   communityChannelMember,
@@ -29,7 +28,6 @@ import { CHANNEL_COLUMNS } from "./channel";
 import {
   buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
   extractAuthorProfileRows,
-  listedMessageProjection,
   stripReplyAuthorProfileFields,
   type RawBatchedMessageWithProfileRow,
 } from "./message";
@@ -62,6 +60,8 @@ import {
 } from "../../../lib/community-capabilities";
 import {
   addBundleExtraContextSlots,
+  selectBatchedAttachmentsWhere,
+  selectMessagesInChannelsWhere,
   type BundleQuestionTarget,
 } from "./batch-bundle-context";
 import { createLogger } from "../../../logger";
@@ -79,25 +79,10 @@ function safeParseEmbeds(raw: string | null, messageId: string): unknown | undef
 }
 
 export function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: readonly string[]) {
-  return db
-    .select({
-      ...getTableColumns(communityAttachment),
-      uploaderOwnerUserId: user.ownerUserId,
-      messageId: communityMessageAttachment.messageId,
-      position: communityMessageAttachment.position,
-      targetId: communityMessage.channelId,
-    })
-    .from(communityMessageAttachment)
-    .crossJoin(communityAttachment)
-    .crossJoin(communityMessage)
-    .leftJoin(user, and(eq(user.id, communityAttachment.uploaderId), isNull(user.deletedAt)))
-    .where(
-      and(
-        inArray(communityMessageAttachment.messageId, jsonTextSet(db, uniqueMessageIds)),
-        eq(communityAttachment.id, communityMessageAttachment.attachmentId),
-        eq(communityMessage.id, communityMessageAttachment.messageId),
-      ),
-    );
+  return selectBatchedAttachmentsWhere(
+    db,
+    inArray(communityMessageAttachment.messageId, jsonTextSet(db, uniqueMessageIds)),
+  );
 }
 
 export function sortBatchedAttachments<T extends { position: number; createdAt: string }>(
@@ -113,19 +98,11 @@ export function buildMessagesByIdsInChannelsQuery(
   uniqueIds: readonly string[],
   uniqueChannelIds: readonly string[],
 ) {
-  return db
-    .select({
-      ...listedMessageProjection,
-      discriminator: user.discriminator,
-    })
-    .from(communityMessage)
-    .innerJoin(user, eq(communityMessage.authorId, user.id))
-    .where(
-      and(
-        inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),
-        inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueChannelIds)),
-      ),
-    );
+  return selectMessagesInChannelsWhere(
+    db,
+    inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),
+    inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueChannelIds)),
+  );
 }
 
 export type RawBatchedMessageRow = Awaited<ReturnType<typeof buildMessagesByIdsInChannelsQuery>>[number];
@@ -448,29 +425,40 @@ export async function batchReadResourceBundle(
           source: communityChannelMember.source,
         })
         .from(communityChannelMember)
-        .where(and(
-          eq(communityChannelMember.userId, input.viewerId),
-          sql`${communityChannelMember.relation} IN ('access', 'notify')`,
-          inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueAllowedIds)),
-        )),
+        .where(
+          and(
+            eq(communityChannelMember.userId, input.viewerId),
+            sql`${communityChannelMember.relation} IN ('access', 'notify')`,
+            inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueAllowedIds)),
+          ),
+        ),
     [],
   );
   const categorySlot = plan.addIf(
     uniqueCategoryIds.length > 0,
-    () => db.select().from(communityCategory).where(inArray(communityCategory.id, jsonTextSet(db, uniqueCategoryIds))),
+    () =>
+      db
+        .select()
+        .from(communityCategory)
+        .where(inArray(communityCategory.id, jsonTextSet(db, uniqueCategoryIds))),
     [],
   );
   const dmPeerSlot = plan.addIf(
     uniqueDmIds.length > 0,
     () =>
       db
-        .select({ channelId: communityChannelMember.channelId, userId: communityChannelMember.userId })
+        .select({
+          channelId: communityChannelMember.channelId,
+          userId: communityChannelMember.userId,
+        })
         .from(communityChannelMember)
-        .where(and(
-          inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueDmIds)),
-          eq(communityChannelMember.relation, "access"),
-          ne(communityChannelMember.userId, input.viewerId),
-        )),
+        .where(
+          and(
+            inArray(communityChannelMember.channelId, jsonTextSet(db, uniqueDmIds)),
+            eq(communityChannelMember.relation, "access"),
+            ne(communityChannelMember.userId, input.viewerId),
+          ),
+        ),
     [],
   );
   const profileSlot = plan.addIf(
@@ -514,6 +502,18 @@ export async function batchReadResourceBundle(
       );
   const context = contextSlots?.read(res);
   const { inferred, questionHydration } = extraContextSlots.read(res);
+  const mergedAttachments = inferred?.replyAttachments.length
+    ? (() => {
+        const seenAtt = new Set<string>();
+        const deduped = [...(context?.attachments ?? []), ...inferred.replyAttachments].filter((row) => {
+          const key = `${row.messageId}:${row.id}`;
+          if (seenAtt.has(key)) return false;
+          seenAtt.add(key);
+          return true;
+        });
+        return sortBatchedAttachments(deduped);
+      })()
+    : (context?.attachments ?? []);
 
   return {
     messageRows: mapParsedMessages(res.get(msgSlot)),
@@ -522,9 +522,7 @@ export async function batchReadResourceBundle(
     categories: res.get(categorySlot),
     dmPeerRows: res.get(dmPeerSlot),
     initialProfiles,
-    contextAttachments: inferred?.replyAttachments.length
-      ? sortBatchedAttachments([...(context?.attachments ?? []), ...inferred.replyAttachments])
-      : (context?.attachments ?? []),
+    contextAttachments: mergedAttachments,
     contextReactionsByMessage: inferred
       ? { ...(context?.reactionsByMessage ?? {}), ...inferred.replyReactionsByMessage }
       : (context?.reactionsByMessage ?? {}),
