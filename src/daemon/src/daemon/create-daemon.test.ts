@@ -2623,7 +2623,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     });
   });
 
-  it("settles all accepted resync reads when one usage-window read fails", async () => {
+  it("settles all accepted resync reads and fails open when one usage-window read fails", async () => {
     const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
     const held = holdUsageWindow({ initialHold: false, failFirst: true });
     await withContract({}, "agy", async (ctx) => {
@@ -2635,7 +2635,6 @@ describe("createDaemon — terminal usage shutdown contract", () => {
       await drainEventTasks();
       held.setHold(true);
       const root = resync.mock.calls[0]![0]().activities as Promise<unknown>;
-      const rootFailure = expect(root).rejects.toThrow("usage read failed");
       await held.started;
       const shutdown = ctx.daemon.stop();
       const settled = trackSettled(shutdown);
@@ -2643,7 +2642,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
       await drainEventTasks();
       expect(settled()).toBe(false);
       held.release();
-      await rootFailure;
+      await expect(root).resolves.toEqual([]);
       await shutdown;
       expect(held.getReads()).toBe(2);
     });
