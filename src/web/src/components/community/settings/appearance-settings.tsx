@@ -90,8 +90,8 @@ export function AppearanceSettings() {
   return (
     <div className="flex flex-col gap-5">
       {/* 1. Theme — 3 Mode tiles reusing shared ThemePackSwatch (System 50/50 split | Light | Dark) */}
-      <FieldSet className="min-w-0 gap-2">
-        <FieldLegend variant="label" className="mb-1 text-xs font-normal text-muted-foreground">
+      <FieldSet className="min-w-0 space-y-2">
+        <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
           Theme
         </FieldLegend>
         <div className={styles.modeGrid}>
@@ -134,8 +134,8 @@ export function AppearanceSettings() {
       </FieldSet>
 
       {/* 2. Palette — 6 dual-orb OKLCH cards */}
-      <FieldSet className="min-w-0 gap-2">
-        <FieldLegend variant="label" className="mb-1 text-xs font-normal text-muted-foreground">
+      <FieldSet className="min-w-0 space-y-2">
+        <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
           Palette
         </FieldLegend>
         <div role="radiogroup" aria-label="Color palette" className={styles.paletteGrid}>

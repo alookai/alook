@@ -460,12 +460,12 @@
 }
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]) {
-  background: #070707 !important;
+  background: var(--tn-body) !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
 }
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) :is([data-slot="input"]:not([class~="border-0"]):focus, [data-slot="textarea"]:not([class~="border-0"]):focus, [data-slot="input-otp-slot"][data-active="true"]) {
-  background: #0b0b0f !important;
+  background: var(--tn-body-top) !important;
   box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 55%), 0 0 16px rgb(var(--tn-neon) / 30%) !important;
 }
 
@@ -509,9 +509,12 @@
 .alook-tn [data-slot="tabs-list"] {
   position: relative;
   isolation: isolate;
+}
+
+.alook-tn [data-slot="tabs-list"]:not([data-orientation="vertical"]) {
   border: 0 !important;
   border-radius: 999px;
-  background: #efe7d8 !important;
+  background: var(--muted) !important;
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%);
 }
 
@@ -568,15 +571,13 @@
   box-shadow: none !important;
 }
 
-.alook-tn[data-tn-mode="dark"] [data-slot="tabs-list"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="tabs-list"] {
-  background: #070707 !important;
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="tabs-list"]:not([data-orientation="vertical"]) {
+  background: var(--tn-body) !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%);
 }
 
-.alook-tn[data-tn-mode="dark"] [data-slot="tabs-indicator"],
-[data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="tabs-indicator"] {
-  background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 35%), transparent 65%), #141414;
+:is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="tabs-indicator"] {
+  background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 35%), transparent 65%), var(--tn-plastic);
   box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 45%), 0 0 14px rgb(var(--tn-neon) / 30%);
 }
 

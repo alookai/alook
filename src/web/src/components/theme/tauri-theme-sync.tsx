@@ -35,11 +35,19 @@ export function resetTauriSplashscreenSyncForTest() {
   splashscreenClosed = false;
 }
 
-export async function syncTauriWindowTheme(dark: boolean, background: [number, number, number] | null = null) {
+export async function syncTauriWindowTheme(
+  dark: boolean,
+  background: [number, number, number] | null = null,
+  followSystem = false,
+) {
   const shouldCloseSplashscreen = !splashscreenClosed;
   splashscreenClosed = true;
   try {
-    await tauriInvoke("set_window_theme", { dark, ...(background ? { background } : {}) });
+    await tauriInvoke("set_window_theme", {
+      dark,
+      ...(background ? { background } : {}),
+      followSystem,
+    });
   } finally {
     if (shouldCloseSplashscreen) {
       await tauriInvoke("close_splashscreen").catch(() => {});
@@ -48,7 +56,8 @@ export async function syncTauriWindowTheme(dark: boolean, background: [number, n
 }
 
 export function TauriThemeSync() {
-  const { resolvedTheme } = useTheme();
+  const { theme, resolvedTheme } = useTheme();
+  const followSystem = theme === "system";
 
   useEffect(() => {
     if (!isTauri() || !isDesktop()) return;
@@ -64,10 +73,10 @@ export function TauriThemeSync() {
           ? false
           : resolvedTheme === "dark";
       const background = readTauriWindowBackground();
-      const key = `${dark ? 1 : 0}:${background ? background.join(",") : ""}`;
+      const key = `${followSystem ? 1 : 0}:${dark ? 1 : 0}:${background ? background.join(",") : ""}`;
       if (dedupe && key === lastDeferredKey) return;
       lastDeferredKey = key;
-      void syncTauriWindowTheme(dark, background).catch(() => {});
+      void syncTauriWindowTheme(dark, background, followSystem).catch(() => {});
     };
     const sync = () => {
       if (isThemeViewTransitionActive()) {
@@ -90,7 +99,7 @@ export function TauriThemeSync() {
       window.removeEventListener("alook:theme-color-change", sync);
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, sync);
     };
-  }, [resolvedTheme]);
+  }, [resolvedTheme, followSystem]);
 
   return null;
 }

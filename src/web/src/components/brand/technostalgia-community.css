@@ -249,7 +249,8 @@ body[data-tn-page-mode="dark"] {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .alook-tn [data-slot="badge"][data-machine-runtime]:hover {
+  .alook-tn [data-slot="badge"][data-machine-runtime][data-variant]:hover,
+  :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-slot="badge"][data-machine-runtime][data-variant]:hover {
     background: color-mix(in oklab, var(--tn-text) 7%, var(--card)) !important;
   }
 }
@@ -661,7 +662,7 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"])[data-highlighted],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"])[data-highlighted] {
-  background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), #151515 !important;
+  background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), var(--muted) !important;
   color: #f2f5ff !important;
   box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 35%);
 }
@@ -679,7 +680,7 @@ body[data-tn-page-mode="dark"] {
 
   .alook-tn[data-tn-mode="dark"] :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):hover,
   [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):hover {
-    background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), #151515 !important;
+    background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), var(--muted) !important;
     color: #f2f5ff !important;
     box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 35%);
   }
@@ -809,7 +810,7 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] :is([data-slot="community-user-bar-base"], [data-slot="community-composer-base"]:not([class~="bg-transparent"])),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot="community-user-bar-base"], [data-slot="community-composer-base"]:not([class~="bg-transparent"])) {
-  background: #121212 !important;
+  background: var(--tn-paper-raised) !important;
 }
 
 .alook-tn [data-slot="community-user-bar-base"] .user-bar-running-bots-glow,
@@ -909,7 +910,7 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"], [data-testid="community-server-rail-tasks-popover"]),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-testid="community-server-rail-daemon-update-popover"], [data-testid="community-server-rail-active-sessions-popover"], [data-testid="community-server-rail-tasks-popover"]) {
-  background-color: #0d0d0d !important;
+  background-color: var(--tn-paper-raised) !important;
   background-image: none !important;
   box-shadow: 0 18px 38px -14px rgb(0 0 0 / 0.88), 0 0 0 1px rgb(255 255 255 / 0.08) !important;
 }
@@ -977,7 +978,7 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] [data-testid^="community-reaction-chip-"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-testid^="community-reaction-chip-"] {
-  background: #1a1a1a !important;
+  background: var(--tn-plastic) !important;
 }
 
 .alook-tn[data-tn-mode="dark"] [data-testid^="community-reaction-chip-"][aria-pressed="true"],

@@ -28,7 +28,7 @@ describe("syncTauriWindowTheme", () => {
     await syncTauriWindowTheme(true);
 
     expect(mocks.invoke.mock.calls).toEqual([
-      ["set_window_theme", { dark: true }],
+      ["set_window_theme", { dark: true, followSystem: false }],
       ["close_splashscreen"],
     ]);
   });
@@ -37,12 +37,12 @@ describe("syncTauriWindowTheme", () => {
     mocks.invoke.mockResolvedValue(undefined);
 
     await syncTauriWindowTheme(false, [224, 213, 192]);
-    await syncTauriWindowTheme(true, [13, 13, 13]);
+    await syncTauriWindowTheme(true, [13, 13, 13], true);
 
     expect(mocks.invoke.mock.calls).toEqual([
-      ["set_window_theme", { dark: false, background: [224, 213, 192] }],
+      ["set_window_theme", { dark: false, background: [224, 213, 192], followSystem: false }],
       ["close_splashscreen"],
-      ["set_window_theme", { dark: true, background: [13, 13, 13] }],
+      ["set_window_theme", { dark: true, background: [13, 13, 13], followSystem: true }],
     ]);
   });
 
@@ -53,7 +53,7 @@ describe("syncTauriWindowTheme", () => {
 
     await expect(syncTauriWindowTheme(false)).rejects.toThrow("theme unavailable");
     expect(mocks.invoke.mock.calls).toEqual([
-      ["set_window_theme", { dark: false }],
+      ["set_window_theme", { dark: false, followSystem: false }],
       ["close_splashscreen"],
     ]);
   });
@@ -65,7 +65,7 @@ describe("syncTauriWindowTheme", () => {
 
     await expect(syncTauriWindowTheme(true)).resolves.toBeUndefined();
     expect(mocks.invoke.mock.calls).toEqual([
-      ["set_window_theme", { dark: true }],
+      ["set_window_theme", { dark: true, followSystem: false }],
       ["close_splashscreen"],
     ]);
   });
@@ -78,7 +78,7 @@ describe("syncTauriWindowTheme", () => {
 
     await expect(syncTauriWindowTheme(false)).rejects.toBe(themeError);
     expect(mocks.invoke.mock.calls).toEqual([
-      ["set_window_theme", { dark: false }],
+      ["set_window_theme", { dark: false, followSystem: false }],
       ["close_splashscreen"],
     ]);
   });
