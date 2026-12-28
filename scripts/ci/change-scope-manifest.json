@@ -764,6 +764,13 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/bot-wake-contract.test.ts",
+      "prefixes": [
+        "src/api/src/",
+        "src/ws-do/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/canonical-ref-contract.test.ts",
       "prefixes": [
         "src/shared/",

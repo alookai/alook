@@ -24,6 +24,7 @@ export const WORKERD_RUNTIME_PROJECTS = new Set([
 // timeouts) while contributing 0% coverage.
 export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/actor-egress-contract.test.ts",
+  "scripts/ci/contracts/bot-wake-contract.test.ts",
   "scripts/ci/contracts/cli-cold-start-contract.test.ts",
   "scripts/ci/contracts/community-architecture-contract.test.ts",
   "scripts/ci/contracts/css-testid-prefix-collision-contract.test.ts",
