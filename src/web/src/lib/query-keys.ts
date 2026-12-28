@@ -96,7 +96,7 @@ export const communityKeys = {
   pinnedIdsSeed: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "pinned-ids-seed"] as const,
   serverFollowingBots: (serverId: string) =>
-    [...communityKeys.all, "server", serverId, "following-bots"] as const,
+    [...communityKeys.server(serverId), "following-bots"] as const,
   dmFollowingBots: () =>
     [...communityKeys.all, "dms", "following-bots"] as const,
   threads: (channelId: string) =>
@@ -209,17 +209,70 @@ const reservedServerIdSegments = new Set<string>([
 
 export type CommunityServerDetailQueryKey = ReturnType<typeof communityKeys.server>
 
+const isSegment = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v !== "__none__"
+
 export function isCommunityServerIdSegment(value: unknown): value is string {
-  return typeof value === "string"
-    && value.length > 0
-    && !reservedServerIdSegments.has(value)
+  return typeof value === "string" && value.length > 0 && !reservedServerIdSegments.has(value)
 }
 
 export function isCommunityServerDetailQueryKey(
-  queryKey: readonly unknown[],
-): queryKey is CommunityServerDetailQueryKey {
-  return queryKey.length === 3
-    && queryKey[0] === communityKeys.all[0]
-    && queryKey[1] === communityKeys.servers()[1]
-    && isCommunityServerIdSegment(queryKey[2])
+  key: readonly unknown[],
+): key is CommunityServerDetailQueryKey {
+  return key.length === 3 && key[0] === "community" && key[1] === "servers" && isCommunityServerIdSegment(key[2])
+}
+
+export function isServerScopedKey<S extends string>(
+  key: readonly unknown[],
+  leaf: S,
+  options?: { serverId?: string; allowExtra?: boolean },
+): key is readonly ["community", "servers", string, S, ...unknown[]] {
+  return (options?.allowExtra ? key.length >= 4 : key.length === 4)
+    && key[0] === "community" && key[1] === "servers" && isCommunityServerIdSegment(key[2])
+    && (options?.serverId === undefined || key[2] === options.serverId) && key[3] === leaf
+}
+
+export function isChannelScopedKey<S extends string>(
+  key: readonly unknown[],
+  leaf: S,
+  allowExtra = false,
+): key is readonly ["community", "channel", string, S, ...unknown[]] {
+  return (allowExtra ? key.length >= 4 : key.length === 4)
+    && key[0] === "community" && key[1] === "channel" && isSegment(key[2]) && key[3] === leaf
+}
+
+export function isBotScopedKey<S extends string>(
+  key: readonly unknown[],
+  leaf: S,
+  length = 4,
+): key is readonly ["community", "bot", string, S, ...unknown[]] {
+  return key.length === length && key[0] === "community" && key[1] === "bot" && isSegment(key[2]) && key[3] === leaf
+}
+
+export function isBotNotificationSettingKey(
+  key: readonly unknown[],
+): key is ReturnType<typeof communityKeys.botNotificationSetting> {
+  return isBotScopedKey(key, "notification-settings", 6)
+    && (key[4] === "server" || key[4] === "channel") && isSegment(key[5])
+}
+
+export function isSidebarFollowingBotsKey(key: readonly unknown[]): boolean {
+  return isServerScopedKey(key, "following-bots")
+    || (key.length === 3 && key[0] === "community" && key[1] === "dms" && key[2] === "following-bots")
+}
+
+export function isBotTasksKey(key: readonly unknown[]): key is ReturnType<typeof communityKeys.botTasks> {
+  return key.length === 2 && key[0] === "community" && key[1] === "bot-tasks"
+}
+
+export function isBotTaskDetailKey(key: readonly unknown[]): key is ReturnType<typeof communityKeys.botTaskDetail> {
+  return key.length === 3 && key[0] === "community" && key[1] === "bot-tasks" && isSegment(key[2])
+}
+
+export function isProfileCardKey(
+  key: readonly unknown[],
+  userId?: string,
+): key is readonly ["community", "profile", string, ...unknown[]] {
+  return (key.length === 3 || key.length === 4)
+    && key[0] === "community" && key[1] === "profile" && isSegment(key[2])
+    && (userId === undefined || key[2] === userId)
 }

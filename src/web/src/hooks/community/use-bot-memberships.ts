@@ -9,7 +9,7 @@ import type { ApiRequestOptions } from "@/lib/api/client"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { beginBotDirectoryRead, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import type { BotReadProof } from "@/lib/community/bots/bot-directory-window"
 import { ApiError } from "@/lib/errors"
 import type { Query } from "@tanstack/react-query"
@@ -49,7 +49,9 @@ export function useBotMemberships(botId: string, open: boolean) {
         assert()
       } catch (error) {
         assert()
-        if (error instanceof ApiError && [403, 404].includes(error.status)) await retireBotDirectoryScopes(read.registry, [{ kind: "bot", id: botId }], read.query).catch(cause => console.error("Bot memberships retirement failed", cause))
+        if (error instanceof ApiError && [403, 404].includes(error.status)) {
+          await retireBotCaches(read.registry, [{ kind: "bot", id: botId }], read.query)
+        }
         throw error
       }
       const channelsByServer = new Map<string, BotMembershipChannel[]>()
@@ -91,9 +93,12 @@ export function useBotMemberships(botId: string, open: boolean) {
     },
     onSuccess: async (_, { target, confirmation, view }) => {
       view()
-      if (origin.registry) await retireBotDirectoryScopes(origin.registry, target.kind === "server"
-        ? [{ kind: "bot-server", botId, id: target.id }]
-        : [{ kind: "bot-channel", botId, id: target.resourceId! }], confirmation).catch(error => console.error("Bot membership retirement failed", error))
+      if (origin.registry) {
+        const scope = target.kind === "server"
+          ? { kind: "bot-server" as const, botId, id: target.id }
+          : { kind: "bot-channel" as const, botId, id: target.resourceId! }
+        await retireBotCaches(origin.registry, [scope], confirmation)
+      }
       void client.invalidateQueries({ queryKey }).catch(() => undefined)
       if (target.kind === "server") {
         void client.invalidateQueries(

@@ -25,7 +25,7 @@ import {
   captureBotDirectoryCommand,
   loadBotDirectory,
 } from "@/lib/community/bots/bot-directory-read"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import type { BotReadProof } from "@/lib/community/bots/bot-directory-window"
 import { ApiError } from "@/lib/errors"
 
@@ -171,8 +171,10 @@ export function useSetBotNotificationSetting() {
           },
         )
       } catch (error) {
-        if (error instanceof ApiError && [403, 404].includes(error.status) && origin.registry) await retireBotDirectoryScopes(origin.registry,
-          [{ kind: scope.kind === "server" ? "bot-server" : "bot-channel", botId, id: scope.id }], confirmation).catch(cause => console.error("Notification directory retirement failed", cause))
+        if (error instanceof ApiError && [403, 404].includes(error.status) && origin.registry) {
+          const kind = scope.kind === "server" ? "bot-server" : "bot-channel"
+          await retireBotCaches(origin.registry, [{ kind, botId, id: scope.id }], confirmation)
+        }
         throw error
       }
       assert()

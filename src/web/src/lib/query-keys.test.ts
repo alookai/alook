@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest"
 import {
   communityKeys,
+  isBotNotificationSettingKey,
+  isBotScopedKey,
+  isBotTaskDetailKey,
+  isBotTasksKey,
+  isChannelScopedKey,
   isCommunityServerDetailQueryKey,
   isCommunityServerIdSegment,
+  isProfileCardKey,
+  isServerScopedKey,
+  isSidebarFollowingBotsKey,
 } from "./query-keys"
 
 /**
@@ -44,6 +52,7 @@ describe("communityKeys", () => {
     expect(communityKeys.members("s1")).toEqual([...server, "members"])
     expect(communityKeys.presence("s1")).toEqual([...server, "presence"])
     expect(communityKeys.invites("s1")).toEqual([...server, "invites"])
+    expect(communityKeys.serverFollowingBots("s1")).toEqual([...server, "following-bots"])
     const sidebar = [...server, "forum-sidebar-base"]
     expect(communityKeys.forumSidebarThreads("s1")).toEqual(sidebar)
     expect(communityKeys.forumSidebarRetained("s1", "post_1")).toEqual([
@@ -200,4 +209,41 @@ it("keeps message URL resolution separate from the canonical message query", () 
 it("never treats exact ref query families as server identities", () => {
   expect(isCommunityServerIdSegment(communityKeys.channelRefTargets()[2])).toBe(false)
   expect(isCommunityServerDetailQueryKey(communityKeys.channelRefTargets())).toBe(false)
+})
+
+it("classifies server, channel, bot, following-bots, task, and profile query keys fail-closed", () => {
+  expect(isSidebarFollowingBotsKey(communityKeys.serverFollowingBots("srv_1"))).toBe(true)
+  expect(isSidebarFollowingBotsKey(communityKeys.dmFollowingBots())).toBe(true)
+  expect(isSidebarFollowingBotsKey(communityKeys.serverFollowingBots("__none__"))).toBe(false)
+  expect(isSidebarFollowingBotsKey(["community", "server", "srv_1", "following-bots"])).toBe(false)
+
+  expect(isServerScopedKey(communityKeys.members("srv_1"), "members")).toBe(true)
+  expect(isServerScopedKey(communityKeys.members("srv_1"), "members", { serverId: "srv_2" })).toBe(false)
+  expect(isServerScopedKey([...communityKeys.members("srv_1"), "search", "q"], "members")).toBe(false)
+  expect(
+    isServerScopedKey([...communityKeys.members("srv_1"), "search", "q"], "members", { allowExtra: true }),
+  ).toBe(true)
+  expect(isServerScopedKey(communityKeys.adminChannels("__none__"), "admin-channels")).toBe(false)
+
+  expect(isChannelScopedKey(communityKeys.channelAddableMembers("ch_1"), "addable-members")).toBe(true)
+  expect(isChannelScopedKey(communityKeys.channelMembers("ch_1", "access"), "members")).toBe(false)
+  expect(isChannelScopedKey(communityKeys.channelMembers("ch_1", "access"), "members", true)).toBe(true)
+  expect(isChannelScopedKey(["community", "channel", "__none__", "members"], "members")).toBe(false)
+
+  expect(isBotScopedKey(communityKeys.botMarks("bot_1"), "marks")).toBe(true)
+  expect(isBotScopedKey(communityKeys.botWakeTriggers("bot_1"), "wake-triggers")).toBe(true)
+  expect(isBotScopedKey(["community", "bot", "__none__", "marks"], "marks")).toBe(false)
+  expect(isBotNotificationSettingKey(communityKeys.botNotificationSetting("bot_1", "server", "srv_1"))).toBe(true)
+  expect(isBotNotificationSettingKey(communityKeys.botNotificationSetting("bot_1", "channel", "ch_1"))).toBe(true)
+  expect(isBotNotificationSettingKey(["community", "bot", "bot_1", "notification-settings", "dm", "x"])).toBe(false)
+
+  expect(isBotTasksKey(communityKeys.botTasks())).toBe(true)
+  expect(isBotTasksKey(communityKeys.botTaskDetail("msg_1"))).toBe(false)
+  expect(isBotTaskDetailKey(communityKeys.botTaskDetail("msg_1"))).toBe(true)
+  expect(isBotTaskDetailKey(communityKeys.botTasks())).toBe(false)
+
+  expect(isProfileCardKey(communityKeys.profile("u_1"))).toBe(true)
+  expect(isProfileCardKey(communityKeys.profile("u_1", "srv_1"), "u_1")).toBe(true)
+  expect(isProfileCardKey(communityKeys.profile("u_1", "srv_1"), "u_2")).toBe(false)
+  expect(isProfileCardKey(["community", "profile", "u_1", "srv_1", "extra"])).toBe(false)
 })

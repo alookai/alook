@@ -4,7 +4,7 @@ import type { QueryClient } from "@tanstack/react-query"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { purgeCommunityServer } from "@/lib/community-db/sync"
-import { retireBotServerDirectories } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
   claimOwnerServerDeleteScopeFlush,
   completeOwnerServerDeleteScopeFlush,
@@ -17,7 +17,7 @@ import {
 function evictServerChannelScopesNow(queryClient: QueryClient, serverId: string, deleted: boolean) {
   const registry = getCommunityDbRegistry(queryClient)
   if (registry) {
-    if (deleted) void retireBotServerDirectories(registry, serverId).catch(error => console.error("Bot directory retirement failed", error))
+    if (deleted) void retireBotCaches(registry, { kind: "server", serverId })
     purgeCommunityServer(registry, serverId)
   }
 }

@@ -5,7 +5,6 @@ import {
   FORUM_ARCHIVE_TAG,
   isBotActivityActive,
   type CommunityContract,
-  type CommunityUserCardRead,
   type CommunityWsEvent,
 } from "@alook/shared"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
@@ -17,186 +16,21 @@ import {
 } from "@/lib/community/social/profile-seed"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { projectCommunityMessageCreate } from "@/lib/community/messages/message-wire"
-import { clearTypingIndicator, clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
+import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { communityKeys } from "@/lib/query-keys"
 import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
-import { pruneBotMarksQueries, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import {
+  applyBotVisibilityTransition,
+  pruneBotMarksQueries,
+  retireBotCaches,
+} from "@/lib/community/bots/bot-cache-lifecycle"
 import { readCommunityCollectionRow } from "./write"
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
-
-function resolveChannelServerId(registry: CommunityDbRegistry, channelId: string): string | null | undefined {
-  return registry.collections.channels.get(channelId)?.serverId
-    ?? registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
-}
-
-function maskCachedMemberQueriesForBot(
-  registry: CommunityDbRegistry,
-  queryClient: QueryClient,
-  userId: string,
-  maskToHuman: boolean,
-  serverId?: string,
-): boolean {
-  type MemberEntry = {
-    userId: string
-    isBot?: boolean
-    statusEmoji?: string | null
-    statusText?: string | null
-    addRestrictedReason?: string
-  }
-  const maskList = (list?: MemberEntry[]) =>
-    list?.map((m) => {
-      if (m.userId !== userId) return m
-      const { addRestrictedReason: _stripped, ...rest } = m
-      return { ...rest, isBot: false, statusEmoji: undefined, statusText: undefined }
-    })
-  const matchesTarget = (list?: MemberEntry[]) =>
-    list?.some((m) => m.userId === userId && (maskToHuman || m.isBot !== true)) ?? false
-  let touched = false
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
-    const [, scope, scopeId, leaf] = query.queryKey
-    if (scope === "servers" && leaf === "members") {
-      if (serverId !== undefined && scopeId !== serverId) continue
-      const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
-      if (!data?.pages?.some((p) => matchesTarget(p.members))) continue
-      if (maskToHuman) {
-        queryClient.setQueryData(query.queryKey, {
-          ...data,
-          pages: data.pages.map((p) => ({ ...p, members: maskList(p.members) })),
-        })
-      }
-    } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
-      const data = query.state.data as { serverId?: string | null; members?: MemberEntry[] } | undefined
-      if (
-        serverId !== undefined
-        && (data?.serverId ?? resolveChannelServerId(registry, String(scopeId))) !== serverId
-      ) {
-        continue
-      }
-      if (!data?.members || !matchesTarget(data.members)) continue
-      if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, members: maskList(data.members) })
-    } else {
-      continue
-    }
-    touched = true
-    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: maskToHuman })
-  }
-  if (maskToHuman) {
-    const serverScopes = collectionRows(registry, "serverMemberships")
-      .filter((row) => row.userId === userId && (serverId === undefined || row.serverId === serverId))
-      .map((row) => ({ kind: "server-member" as const, serverId: row.serverId, memberId: row.memberId }))
-    const channelScopes = serverId === undefined
-      ? collectionRows(registry, "channelMemberships")
-          .filter((row) => row.userId === userId)
-          .map((row) => ({
-            kind: "channel-member" as const,
-            channelId: row.channelId,
-            userId: row.userId,
-            relation: row.relation,
-          }))
-      : []
-    const retiredScopes = [...serverScopes, ...channelScopes]
-    if (retiredScopes.length > 0) {
-      void registry.retireAuxiliaryDisk(retiredScopes).catch(
-        (error: unknown) => console.error("Directory cache retirement failed", error),
-      )
-    }
-  }
-  return touched
-}
-
-function evictAndScrubHiddenBotProfileCards(
-  queryClient: QueryClient,
-  userId: string,
-  serverId?: string,
-): void {
-  const queryKey = serverId !== undefined
-    ? communityKeys.profile(userId, serverId)
-    : (["community", "profile", userId] as const)
-  const exact = serverId !== undefined
-  queryClient.removeQueries({ queryKey, exact, type: "inactive" })
-  for (const query of queryClient.getQueryCache().findAll({ queryKey, exact })) {
-    const activeCard = query.state.data as CommunityUserCardRead | undefined
-    if (activeCard?.kind === "bot" && !activeCard.ownedByViewer) {
-      queryClient.setQueryData<CommunityUserCardRead>(query.queryKey, {
-        id: activeCard.id,
-        name: activeCard.name,
-        discriminator: activeCard.discriminator,
-        image: activeCard.image,
-        avatarVersion: activeCard.avatarVersion,
-        aboutMe: "",
-        bannerColor: activeCard.bannerColor,
-        statusEmoji: null,
-        statusText: null,
-        mutualServers: activeCard.mutualServers,
-        kind: "human",
-      })
-    }
-  }
-  void queryClient.invalidateQueries(
-    { queryKey, exact, refetchType: "active" },
-    { cancelRefetch: true },
-  )
-}
-
-function hasCachedBotStateForUser(
-  registry: CommunityDbRegistry,
-  queryClient: QueryClient,
-  userId: string,
-): boolean {
-  for (const users of registry.runtime.ui.get().typingByScope.values()) {
-    if (users.has(userId)) return true
-  }
-  type MemberEntry = { userId: string; isBot?: boolean; addRestrictedReason?: string }
-  const hasBotMember = (list?: MemberEntry[]) =>
-    list?.some((m) => m.userId === userId && (m.isBot === true || Boolean(m.addRestrictedReason))) ?? false
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
-    const [, scope, scopeId, leaf] = query.queryKey
-    if (scope === "profile" && scopeId === userId) {
-      if ((query.state.data as CommunityUserCardRead | undefined)?.kind === "bot") return true
-    } else if (scope === "servers" && leaf === "members") {
-      const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
-      if (data?.pages?.some((p) => hasBotMember(p.members))) return true
-    } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
-      const data = query.state.data as { members?: MemberEntry[] } | undefined
-      if (hasBotMember(data?.members)) return true
-    }
-  }
-  return false
-}
-
-function invalidateHiddenBotServerSurfaces(
-  registry: CommunityDbRegistry,
-  queryClient: QueryClient,
-  userId: string,
-  serverId?: string,
-) {
-  if (serverId === undefined) {
-    clearTypingIndicatorForUser(queryClient, userId)
-  } else {
-    const scopesToClear: string[] = []
-    for (const [scopeKey, users] of registry.runtime.ui.get().typingByScope) {
-      if (!users.has(userId) || !scopeKey.startsWith("ch:")) continue
-      if (resolveChannelServerId(registry, scopeKey.slice(3)) === serverId) {
-        scopesToClear.push(scopeKey)
-      }
-    }
-    for (const scopeKey of scopesToClear) clearTypingIndicator(queryClient, scopeKey, userId)
-  }
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
-    const [, scope, scopeId, leaf] = query.queryKey
-    const isServerBans = scope === "servers" && leaf === "bans"
-      && (serverId === undefined || scopeId === serverId)
-    const isChannelSurface = scope === "channel" && (leaf === "permissions" || leaf === "posters")
-      && (serverId === undefined || resolveChannelServerId(registry, String(scopeId)) === serverId)
-    if (!isServerBans && !isChannelSurface) continue
-    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" })
-  }
-}
 
 function projectProfilePatch(
   registry: CommunityDbRegistry,
@@ -645,7 +479,7 @@ export function projectCommunityWsEventToDb(
       return
     }
     case "community:member.leave": {
-      void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: event.userId, id: event.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
+      void retireBotCaches(registry, [{ kind: "bot-server", botId: event.userId, id: event.serverId }])
       if (event.userId !== registry.accountId) {
         const channels = collectionRows(registry, "channels").filter((row) => row.serverId === event.serverId)
         const scopes = registry.runtime.ws.get().channelAccessScopes
@@ -672,9 +506,11 @@ export function projectCommunityWsEventToDb(
     case "community:member.update": {
       const changeKeys = Object.keys(event.changes)
       if (changeKeys.length === 0 && event.userId) {
-        maskCachedMemberQueriesForBot(registry, queryClient, event.userId, true, event.serverId)
-        invalidateHiddenBotServerSurfaces(registry, queryClient, event.userId, event.serverId)
-        evictAndScrubHiddenBotProfileCards(queryClient, event.userId, event.serverId)
+        applyBotVisibilityTransition(registry, {
+          userId: event.userId,
+          nextKind: "human",
+          serverId: event.serverId,
+        })
         return
       }
       patchRows(
@@ -717,7 +553,6 @@ export function projectCommunityWsEventToDb(
       return
     case "community:profile.update": {
       const existingProfile = readCommunityCollectionRow(registry, "profiles", event.userId)
-      const prevKind = existingProfile?.kind
       const isOwnedByViewer =
         existingProfile?.ownedByViewer === true
         || (
@@ -741,35 +576,12 @@ export function projectCommunityWsEventToDb(
           },
         })
       }
-      const kindFlipped = prevKind !== undefined && prevKind !== event.kind
-      const cachedHideHasBotState =
-        event.kind === "human"
-        && !preserveOwnGlobalBot
-        && !kindFlipped
-        && hasCachedBotStateForUser(registry, queryClient, event.userId)
-      if (preserveOwnGlobalBot || kindFlipped || cachedHideHasBotState || event.kind === "bot") {
-        const touchedMembers = maskCachedMemberQueriesForBot(
-          registry,
-          queryClient,
-          event.userId,
-          event.kind !== "bot",
-        )
-        if (event.kind === "human" && !preserveOwnGlobalBot) {
-          invalidateHiddenBotServerSurfaces(registry, queryClient, event.userId)
-          evictAndScrubHiddenBotProfileCards(queryClient, event.userId)
-          return
-        }
-        const hasMaskedCard = event.kind === "bot" && queryClient
-          .getQueryCache()
-          .findAll({ queryKey: ["community", "profile", event.userId] })
-          .some((q) => (q.state.data as CommunityUserCardRead | undefined)?.kind === "human")
-        if (preserveOwnGlobalBot || kindFlipped || touchedMembers || hasMaskedCard) {
-          void queryClient.invalidateQueries(
-            { queryKey: ["community", "profile", event.userId] },
-            { cancelRefetch: false },
-          )
-        }
-      }
+      applyBotVisibilityTransition(registry, {
+        userId: event.userId,
+        nextKind: event.kind,
+        prevKind: existingProfile?.kind,
+        preserveOwnGlobalBot,
+      })
       return
     }
       default:

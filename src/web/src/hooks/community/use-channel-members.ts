@@ -9,7 +9,7 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQuery, useQueryClient, type Query, type QueryClient, type QueryFunctionContext, type QueryKey, type UseQueryResult } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
 import type { ApiRequestOptions } from "@/lib/api/client"
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isChannelScopedKey } from "@/lib/query-keys"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import {
   MAX_MEMBERS_PAGE_SIZE,
@@ -58,15 +58,8 @@ type AddableMember = Pick<ChannelMember, "userId" | "avatar" | "avatarVersion"> 
   addRestrictedReason?: "owner_not_in_channel"
 }
 
-function isChannelMembersQuery(query: Query) {
-  const key = query.queryKey
-  return key[0] === "community" && key[1] === "channel" && typeof key[2] === "string" && key[3] === "members"
-}
-
-function isChannelAddableMembersQuery(query: Query) {
-  const key = query.queryKey
-  return key[0] === "community" && key[1] === "channel" && typeof key[2] === "string" && key[3] === "addable-members"
-}
+const isChannelMembersQuery = (query: Query) => isChannelScopedKey(query.queryKey, "members", true)
+const isChannelAddableMembersQuery = (query: Query) => isChannelScopedKey(query.queryKey, "addable-members", true)
 
 function channelWindowBelongsToServer(client: QueryClient, query: Query, serverId: string) {
   const data = query.state.data as { serverId?: string | null } | undefined

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
@@ -62,7 +62,9 @@ describe("Bot memberships receipt and confirmation ownership", () => {
       await waitFor(() => expect(deleteCount()).toBe(1))
       expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled()
       const registry = getCommunityDbRegistry(queryClient)!
-      await act(async () => { await retireBotDirectoryScopes(registry, [{ kind: "bot-channel", botId: "bot_1", id: "channel_1" }]) })
+      await act(async () => {
+        await retireBotCaches(registry, [{ kind: "bot-channel", botId: "bot_1", id: "channel_1" }])
+      })
       expect(queryClient.getQueryData(communityKeys.botMemberships("bot_1"))).toBeUndefined()
       act(() => { finish(failed ? new Response("temporary failure", { status: 503 }) : response(null, 204)) })
       if (failed) {

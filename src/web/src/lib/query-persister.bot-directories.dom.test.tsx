@@ -22,7 +22,7 @@ import { ApiError } from "./errors"
 import { communityKeys } from "./query-keys"
 import { isBotDirectoryWindowKey } from "./community/bots/bot-directory-window"
 import { searchCommunityUsers } from "./community/social/user-search"
-import { retireBotDirectoryScopes, retireBotServerDirectories } from "./community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "./community/bots/bot-cache-lifecycle"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "./query-persister"
 
 const api = vi.hoisted(() => vi.fn())
@@ -258,7 +258,9 @@ describe("C real hooks through IDB and fresh community owners", () => {
     const network = backend(false), owner = await seed(), view = mount(owner)
     await loaded(view); await save(owner)
     const captured = dehydrate(owner.client, { shouldDehydrateQuery: shouldDehydrateCommunityQuery })
-    await act(async () => { await retireBotDirectoryScopes(owner.registry, [{ kind: "bot-server", botId: "bot", id: "server" }]) })
+    await act(async () => {
+      await retireBotCaches(owner.registry, [{ kind: "bot-server", botId: "bot", id: "server" }])
+    })
     await owner.writer.persistClient({ timestamp: Date.now() + 10, buster: PERSIST_BUSTER, clientState: captured })
     const stale = await owner.writer.restoreClient()
     expect(stale?.clientState.queries.some(query => query.queryKey[3] === "memberships" || query.queryKey[3] === "notification-settings")).toBe(false)
@@ -277,7 +279,7 @@ describe("C real hooks through IDB and fresh community owners", () => {
     backend(false)
     const owner = await seed(), view = mount(owner)
     await loaded(view)
-    await act(async () => { await retireBotServerDirectories(owner.registry, "server") })
+    await act(async () => { await retireBotCaches(owner.registry, { kind: "server", serverId: "server" }) })
     await act(async () => { await owner.client.refetchQueries({ predicate: query => isBotDirectoryWindowKey(query.queryKey) }) })
     await save(owner)
     const snapshot = await owner.writer.restoreClient()
@@ -362,7 +364,9 @@ describe("C real hooks through IDB and fresh community owners", () => {
     backend(false)
     const owner = await seed(), view = mount(owner)
     await loaded(view); await save(owner)
-    await act(async () => { await retireBotDirectoryScopes(owner.registry, [{ kind: "bot-server", botId: "bot", id: "server" }]) })
+    await act(async () => {
+      await retireBotCaches(owner.registry, [{ kind: "bot-server", botId: "bot", id: "server" }])
+    })
     await act(async () => { await owner.client.refetchQueries({ predicate: query => isBotDirectoryWindowKey(query.queryKey) }) })
     await save(owner)
     expect((await owner.writer.restoreClient())?.clientState.queries.filter(query => isBotDirectoryWindowKey(query.queryKey))).toHaveLength(7)

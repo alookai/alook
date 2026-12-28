@@ -1,5 +1,5 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
-import { pruneBotTasksForRemovedBots } from "@/hooks/community/use-bot-tasks"
+import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"

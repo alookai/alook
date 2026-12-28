@@ -15,7 +15,7 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, canonicalServerRow, folderItemKey, serverMembershipKey, serverMembershipSchema, strippedChannelResourceSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import type { CommunityThreadResources } from "@/lib/community/channels/forum-feed-window"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { type CommunityFreshQueryProof, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, ingestResourceProfiles, isProtectedFromQueryWrite, patchRows, pruneCanonicalTypingMembership, publishConfirmedFields, recordEventPatches, recordEventWrites, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, retireCommunityNotificationScope } from "./sync-retire"
 import { ingestMessages, publishCommunityEmbeddedMessages, validateCommunityMessagePublication } from "./sync-messages"
@@ -432,7 +432,7 @@ export function publishCommunityMemberRemoval(queryClient: QueryClient, memberKe
     const member = collectionRows(registry, "serverMemberships").find(row => row.id === memberKey && row.memberId === memberId)!
     const channelIds = collectChannelScopeIds(queryClient, member.serverId)
     const notifyKeys = new Set(collectionRows(registry, "channelMemberships").filter((row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "notify").map((row) => row.id))
-    void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: member.userId, id: member.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
+    void retireBotCaches(registry, [{ kind: "bot-server", botId: member.userId, id: member.serverId }])
     deleteRows(registry, "serverMemberships", (row) => row.id === memberKey && row.memberId === memberId, [memberKey], [memberKey])
     deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "notify", notifyKeys)
     deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "access")
@@ -842,7 +842,7 @@ export function setCanonicalCommunityChannelMember(queryClient: QueryClient, cha
   const id = channelMembershipKey(channelId, userId, relation)
   const write = () => {
     if (!present) {
-      if (relation === "access") void retireBotDirectoryScopes(registry, [{ kind: "bot-channel", botId: userId, id: channelId }]).catch(error => console.error("Bot directory retirement failed", error))
+      if (relation === "access") void retireBotCaches(registry, [{ kind: "bot-channel", botId: userId, id: channelId }])
       deleteRows(registry, "channelMemberships", (row) => row.id === id, [id], [id])
       if (userId === registry.accountId && relation === "notify") retireCommunityNotificationScope(registry, channelId)
       return true

@@ -1,6 +1,6 @@
 import { verifiedArchivedForumEntry } from "@/lib/community/navigation/conversation-qualification"
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
-import { removeFollowingBotFromCache } from "@/hooks/community/use-channel-following-bots"
+import { pruneSidebarFollowingBots } from "@/lib/community/bots/bot-cache-lifecycle"
 
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -80,22 +80,19 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
   if (event.relation === "access") {
     projection.invalidate("channel-addable-members", { queryKey: communityKeys.channelAddableMembers(event.channelId) })
     if (!event.present) {
-      removeFollowingBotFromCache(queryClient, event.userId, {
+      const childIds = isViewer
+        ? new Set<string>()
+        : collectChannelScopeIds(queryClient, event.serverId, event.channelId)
+      childIds.delete(event.channelId)
+      pruneSidebarFollowingBots(queryClient, {
+        botId: event.userId,
         serverId: event.serverId,
-        channelId: event.channelId,
+        channelIds: [event.channelId, ...childIds],
       })
-      if (!isViewer) {
-        const childIds = collectChannelScopeIds(queryClient, event.serverId, event.channelId)
-        childIds.delete(event.channelId)
-        for (const childId of childIds) {
-          setCanonicalCommunityChannelMember(queryClient, childId, event.userId, "notify", false, { event: true })
-          removeFollowingBotFromCache(queryClient, event.userId, {
-            serverId: event.serverId,
-            channelId: childId,
-          })
-          projection.fence("channel-roster", { queryKey: communityKeys.channelMembers(childId, "notify") })
-          projection.invalidate("thread-participants", { queryKey: communityKeys.threadParticipants(childId) })
-        }
+      for (const childId of childIds) {
+        setCanonicalCommunityChannelMember(queryClient, childId, event.userId, "notify", false, { event: true })
+        projection.fence("channel-roster", { queryKey: communityKeys.channelMembers(childId, "notify") })
+        projection.invalidate("thread-participants", { queryKey: communityKeys.threadParticipants(childId) })
       }
     }
   }
@@ -157,18 +154,12 @@ export function handleChannelPermissionChange(
   })
   if (!isViewer) {
     if (event.permission === "none") {
-      removeFollowingBotFromCache(context.queryClient, event.userId, {
+      const channelIds = collectChannelScopeIds(context.queryClient, event.serverId, event.channelId)
+      pruneSidebarFollowingBots(context.queryClient, {
+        botId: event.userId,
         serverId: event.serverId,
-        channelId: event.channelId,
+        channelIds,
       })
-      const childIds = collectChannelScopeIds(context.queryClient, event.serverId, event.channelId)
-      childIds.delete(event.channelId)
-      for (const childId of childIds) {
-        removeFollowingBotFromCache(context.queryClient, event.userId, {
-          serverId: event.serverId,
-          channelId: childId,
-        })
-      }
     }
     return
   }
@@ -250,7 +241,7 @@ export function handleMemberLeave(
 
     invalidateServersList(projection)
   } else {
-    removeFollowingBotFromCache(queryClient, event.userId, { serverId: event.serverId })
+    pruneSidebarFollowingBots(queryClient, { botId: event.userId, serverId: event.serverId })
     refreshServerReactionDetails(queryClient, event.serverId)
   }
   finishMemberEvent(event, context)

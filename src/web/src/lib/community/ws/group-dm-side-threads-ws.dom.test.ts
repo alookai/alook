@@ -6,9 +6,9 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import { communityKeys } from "@/lib/query-keys"
 import { dispatchCommunityWsEvents } from "./registry"
 import type { CommunityWsDispatchContext } from "./handler-context"
+import { pruneSidebarFollowingBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
   applyBotFollowUpdateToCache,
-  removeFollowingBotFromCache,
   type ChannelFollowingBot,
 } from "@/hooks/community/use-channel-following-bots"
 
@@ -240,7 +240,7 @@ describe("group_dm side threads WS sync, parent->child revocation cascade, and f
     owner.client.setQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots(), {
       channels: { th_gdm_bot: [bot] },
     })
-    removeFollowingBotFromCache(owner.client, "bot_1", { serverId: null })
+    pruneSidebarFollowingBots(owner.client, { botId: "bot_1", serverId: null })
     expect(owner.client.getQueryData<SidebarFollowingBotsResponse>(communityKeys.dmFollowingBots())?.channels.th_gdm_bot).toBeUndefined()
   })
 })

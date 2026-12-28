@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { useBotMemberships } from "./use-bot-memberships"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -130,7 +130,9 @@ describe("owned bot memberships", () => {
     try {
       await waitFor(() => expect(apiFetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(true))
       const registry = getCommunityDbRegistry(view.client)!
-      await act(async () => { await retireBotDirectoryScopes(registry, [{ kind: "bot-channel", botId: "bot_1", id: "channel_1" }]) })
+      await act(async () => {
+        await retireBotCaches(registry, [{ kind: "bot-channel", botId: "bot_1", id: "channel_1" }])
+      })
       await waitFor(() => expect(view.result.current.confirmed).toBe(false))
       act(() => { if (failed) reject(new ApiError("QA temporary failure", 503)); else resolve() })
       await waitFor(() => expect(settled).toBe(true))

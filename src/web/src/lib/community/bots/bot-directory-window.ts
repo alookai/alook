@@ -3,6 +3,7 @@ import { BotAuditEventSchema } from "@alook/shared/schemas"
 import { parseNameAndTag } from "@alook/shared/lib/discriminator"
 import type { CommunityCollectionRows } from "@alook/shared/community-cache"
 import { extractRefServerHandle } from "../messages/channel-ref"
+import { isBotNotificationSettingKey, isBotScopedKey, isServerScopedKey } from "@/lib/query-keys"
 import type { AuditKind } from "../models/audit"
 import { compareAuditEventsNewestFirst } from "../models/audit"
 import { auxiliaryWindowRetiredKeys, auxiliaryWindowScopeKey, MAX_PERSISTED_AUXILIARY_ROWS, type AuxiliaryReadReference } from "../auxiliary-window-contract"
@@ -84,10 +85,12 @@ export type BotDirectoryWindow =
   | { kind: "admin-channels"; serverId: string; data: z.infer<typeof admin> }
 
 export function isBotDirectoryWindowKey(key: readonly unknown[]) {
-  if (key[0] !== "community" || typeof key[2] !== "string" || !key[2]) return false
-  if (key[1] === "servers") return key.length === 4 && key[3] === "admin-channels" && !key[2].startsWith("__")
-  return key[1] === "bot" && (key.length === 4 && ["marks", "audit-log", "audit-preview", "memberships"].includes(key[3] as string)
-    || key.length === 6 && key[3] === "notification-settings" && (key[4] === "server" || key[4] === "channel") && typeof key[5] === "string" && !!key[5])
+  return isServerScopedKey(key, "admin-channels")
+    || isBotNotificationSettingKey(key)
+    || isBotScopedKey(key, "marks")
+    || isBotScopedKey(key, "audit-log")
+    || isBotScopedKey(key, "audit-preview")
+    || isBotScopedKey(key, "memberships")
 }
 
 export function readBotDirectoryWindow(key: readonly unknown[], value: unknown): BotDirectoryWindow | undefined {

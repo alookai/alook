@@ -32,37 +32,10 @@ import {
   cancelBotTaskDetailRefresh,
   fetchBotTaskDetailPage,
 } from "@/lib/community/ws/bot-task-detail-refresh"
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isBotTasksKey } from "@/lib/query-keys"
 import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 const EMPTY_TASKS: readonly BotTask[] = Object.freeze([])
-
-export function pruneBotTasksForRemovedBots(
-  queryClient: QueryClient,
-  removedBotIds: readonly string[],
-): boolean {
-  if (removedBotIds.length === 0) return false
-  const removed = new Set(removedBotIds)
-  const key = communityKeys.botTasks()
-  let changed = false
-  queryClient.setQueryData<BotTasksResponse>(key, (prev) => {
-    if (!prev?.tasks?.length) return prev
-    const nextTasks: BotTask[] = []
-    for (const task of prev.tasks) {
-      const nextParticipants = task.participants.filter((p) => !removed.has(p.botId))
-      if (nextParticipants.length === task.participants.length) {
-        nextTasks.push(task)
-        continue
-      }
-      changed = true
-      if (nextParticipants.length > 0) {
-        nextTasks.push({ ...task, participants: nextParticipants })
-      }
-    }
-    return changed ? { ...prev, tasks: nextTasks } : prev
-  })
-  return changed
-}
 
 export function useBotTasks({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient()
@@ -254,13 +227,7 @@ export function useChannelBotTasksMap(
     (onStoreChange: () => void) => {
       if (!queryClient || !channelId) return NOOP_SUBSCRIBE()
       return queryClient.getQueryCache().subscribe(({ query }) => {
-        if (
-          query.queryKey[0] === "community"
-          && query.queryKey[1] === "bot-tasks"
-          && query.queryKey.length === 2
-        ) {
-          onStoreChange()
-        }
+        if (isBotTasksKey(query.queryKey)) onStoreChange()
       })
     },
     [channelId, queryClient],

@@ -1,14 +1,14 @@
 import type { CommunityApiError } from "@/lib/errors"
 import { getCommunityRuntime, readCurrentCommunityChannelMeta } from "@/stores/community/runtime-owner"
 import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isChannelScopedKey, isServerScopedKey } from "@/lib/query-keys"
 import { pruneChannelRefPointers } from "@/lib/community/messages/channel-ref-pointers"
 import { clearTypingIndicator } from "@/lib/community/messages/typing"
 import { takeMessageIdsForAccessScope } from "./message-access-scope"
 import { clearLastChannel, getLastChannel } from "@/lib/community/navigation/last-channel"
 import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { retireBotChannelDirectories, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { pruneSidebarFollowingBots, retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
 
 function pruneInboxCaches(
@@ -32,39 +32,6 @@ function pruneInboxCaches(
     queryKey: communityKeys.inbox(),
     refetchType: "active",
   })
-}
-
-export function pruneSidebarFollowingBotsCaches(
-  queryClient: QueryClient,
-  channelIds: ReadonlySet<string>,
-  serverId?: string | null,
-) {
-  const keys = serverId
-    ? [communityKeys.serverFollowingBots(serverId)]
-    : serverId === null
-      ? [communityKeys.dmFollowingBots()]
-      : queryClient
-          .getQueryCache()
-          .getAll()
-          .map((q) => q.queryKey)
-          .filter((key) => (
-            key[0] === "community"
-            && ((key[1] === "server" && key[3] === "following-bots")
-              || (key[1] === "dms" && key[2] === "following-bots"))
-          ))
-  for (const key of keys) {
-    const data = queryClient.getQueryData<{ channels?: Record<string, unknown> }>(key)
-    if (!data?.channels) continue
-    let changed = false
-    const nextChannels = { ...data.channels }
-    for (const channelId of channelIds) {
-      if (channelId in nextChannels) {
-        delete nextChannels[channelId]
-        changed = true
-      }
-    }
-    if (changed) queryClient.setQueryData(key, { channels: nextChannels })
-  }
 }
 
 function clearChannelTransientState(
@@ -106,7 +73,7 @@ function clearChannelTransientState(
   }
   pruneInboxCaches(registry.queryClient, channelIds, null)
   if (!options?.skipFollowingBots) {
-    pruneSidebarFollowingBotsCaches(registry.queryClient, channelIds, serverId ?? undefined)
+    pruneSidebarFollowingBots(registry.queryClient, { channelIds, serverId: serverId ?? undefined })
   }
   if (serverId) {
     const remembered = getLastChannel(serverId)
@@ -139,7 +106,10 @@ function clearChannelTransientState(
     if (key[0] !== "community" || key[1] === "db") return false
     if ((key[1] === "channel" || key[1] === "dm") && channelIds.has(String(key[2]))) return true
     if (key[1] === "message-context" && channelIds.has(String(key[3]))) return true
-    if (key[1] === "servers" && (!serverId || key[2] === serverId) && key[3] === "forum-sidebar-retained" && channelIds.has(String(key[4]))) return true
+    if (
+      isServerScopedKey(key, "forum-sidebar-retained", { serverId: serverId ?? undefined, allowExtra: true })
+      && channelIds.has(String(key[4]))
+    ) return true
     const data = query.state.data as { channelId?: unknown; scope?: { channelId?: unknown } } | undefined
     return typeof data?.channelId === "string" && channelIds.has(data.channelId)
       || typeof data?.scope?.channelId === "string" && channelIds.has(data.scope.channelId)
@@ -172,7 +142,7 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
 
 export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: string) {
   if (isProtectedFromQueryWrite(registry, "servers", serverId)) return
-  void retireBotDirectoryScopes(registry, [{ kind: "server-admin", id: serverId }]).catch(error => console.error("Admin directory retirement failed", error))
+  void retireBotCaches(registry, [{ kind: "server-admin", id: serverId }])
   const removedChannelIds = collectChannelScopeIds(registry.queryClient, serverId)
   for (const id of removedChannelIds) registry.runtime.ws.actions.revokeChannelAccess(serverId, id)
   clearChannelTransientState(registry, removedChannelIds, serverId, undefined, { skipFollowingBots: true })
@@ -186,14 +156,6 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
   registry.queryClient.setQueryData<string[]>(communityKeys.servers(), (current) => current?.filter((id) => id !== serverId))
   void registry.queryClient.cancelQueries({ queryKey: communityKeys.server(serverId) }, { revert: false })
   registry.queryClient.removeQueries({ queryKey: communityKeys.server(serverId) })
-  void registry.queryClient.cancelQueries(
-    { queryKey: communityKeys.serverFollowingBots(serverId), exact: true },
-    { revert: false },
-  )
-  registry.queryClient.removeQueries({
-    queryKey: communityKeys.serverFollowingBots(serverId),
-    exact: true,
-  })
   const community = registry.runtime.ui.get()
   if (community.currentServerId === serverId) {
     registry.runtime.ui.actions.setCurrentChannelId(null)
@@ -253,7 +215,8 @@ export function collectChannelScopeIds(
     ThreadPageLike | { pages: ThreadPageLike[] }
   >({
     queryKey: ["community", "channel"],
-    predicate: (query) => query.queryKey[3] === "threads" && (!channelId || query.queryKey[2] === channelId),
+    predicate: (query) =>
+      isChannelScopedKey(query.queryKey, "threads", true) && (!channelId || query.queryKey[2] === channelId),
   })) {
     if (!data) continue
     const pages = "pages" in data ? data.pages : [data]
@@ -271,7 +234,7 @@ export function retireCommunityChannelReading(
   channelId: string,
   options: { reason: "read-denied" | "resource-deleted"; denialCode?: CommunityApiError["code"]; serverId?: string | null; preserveQuery?: Query; queries?: ReadonlySet<Query>; assertView?: () => void; clearTransient?: boolean },
 ) {
-  if (options.reason === "resource-deleted") void retireBotChannelDirectories(registry, channelId).catch(error => console.error("Bot directory retirement failed", error))
+  if (options.reason === "resource-deleted") void retireBotCaches(registry, { kind: "channel", channelId })
   const root = registry.collections.channels.get(channelId)
   const serverId = options.serverId === undefined ? root?.serverId ?? null : options.serverId
   const removed = collectChannelScopeIds(registry.queryClient, serverId, channelId)

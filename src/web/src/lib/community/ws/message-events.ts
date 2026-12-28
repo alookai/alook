@@ -1,4 +1,4 @@
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isBotTaskDetailKey } from "@/lib/query-keys"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 import { invalidateBotSurfaces } from "@/hooks/community/use-bots"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -118,7 +118,8 @@ function pruneDeletedMessageFromOpenBotTaskDetails(
   const prunedTaskIds = new Set<string>()
   type DetailPage = { replies?: Array<{ id: string }> }
   for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
-    if (query.queryKey.length !== 3) continue
+    if (!isBotTaskDetailKey(query.queryKey)) continue
+    const taskId = query.queryKey[2]
     queryClient.setQueryData<{ pages?: DetailPage[]; pageParams?: unknown[] } | undefined>(query.queryKey, (prev) => {
       if (!prev?.pages?.length) return prev
       let changed = false
@@ -127,9 +128,9 @@ function pruneDeletedMessageFromOpenBotTaskDetails(
         changed = true
         return { ...page, replies: page.replies.filter((r) => r.id !== deletedMessageId) }
       })
-      if (changed && typeof query.queryKey[2] === "string") {
-        prunedTaskIds.add(query.queryKey[2])
-        recordDeletedTaskReplyId(queryClient, query.queryKey[2], deletedMessageId)
+      if (changed) {
+        prunedTaskIds.add(taskId)
+        recordDeletedTaskReplyId(queryClient, taskId, deletedMessageId)
       }
       return changed ? { ...prev, pages: nextPages } : prev
     })
@@ -221,7 +222,7 @@ function invalidateOpenChannelBotTaskDetails(
     ? event.replyToId
     : registry?.collections.messages.get(event.messageId)?.replyToId
   for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
-    if (query.queryKey.length !== 3 || query.getObserversCount() === 0) continue
+    if (!isBotTaskDetailKey(query.queryKey) || query.getObserversCount() === 0) continue
     const raw = query.state.data as (CachedTaskDetailPage & { pages?: CachedTaskDetailPage[] }) | undefined
     const pages = raw?.pages?.length ? raw.pages : raw ? [raw] : []
     const detail = pages[0]

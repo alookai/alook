@@ -6,7 +6,7 @@ import type { CommunityProfilePatch } from "../models/people"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { loadAndSeedProfiles } from "../account-cache-lifecycle"
-import { retireBotDirectoryScopes } from "./bot-directory-lifecycle"
+import { retireBotCaches } from "./bot-cache-lifecycle"
 
 export type BotUsageDay = {
   day: string
@@ -101,8 +101,10 @@ export const botsOptions = () => queryOptions({
     )
     if (registry) {
       const present = new Set(data.bots.map(bot => bot.id))
-      await retireBotDirectoryScopes(registry, previous.filter(bot => !present.has(bot.id)).map(bot => ({ kind: "bot", id: bot.id })))
-        .catch(error => console.error("Bot directory retirement failed", error))
+      const dropped = previous
+        .filter((bot) => !present.has(bot.id))
+        .map((bot) => ({ kind: "bot" as const, id: bot.id }))
+      await retireBotCaches(registry, dropped)
     }
     const result = botsResource(data)
     const latest = new Map(client.getQueryData<BotsResourceResponse>(communityKeys.bots())?.bots.map(bot => [bot.id, bot]))

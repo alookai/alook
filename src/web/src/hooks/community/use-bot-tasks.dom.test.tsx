@@ -5,8 +5,8 @@ import type { ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { BotTasksShellSubscription } from "@/hooks/community/focused-tab-subscriptions"
+import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
-  pruneBotTasksForRemovedBots,
   useBotTasks,
   useChannelBotTasksMap,
 } from "@/hooks/community/use-bot-tasks"
