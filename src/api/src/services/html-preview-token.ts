@@ -382,7 +382,7 @@ export async function handleHtmlPreviewHost(
     }
     const response = serveHtmlPreviewSandboxShell(
       { headers: sanitizedHeaders, method: request.method },
-      { frameAncestors: embed.frameAncestors },
+      { frameAncestors: embed.frameAncestors, requestedVersion: url.searchParams.get("v") },
     )
     const headers = new Headers(response.headers)
     headers.delete("set-cookie")

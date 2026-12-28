@@ -101,4 +101,38 @@ describe("HtmlAttachmentPreview IndexedDB source cache", () => {
       persister.stopPersisting()
     }
   })
+
+  it("rejects forbidden 100vh HTML before persisting to IndexedDB", async () => {
+    const persister = createIdbPersister("sandbox-vh-viewer")
+    expect(await persister.isCurrent()).toBe(true)
+    await persister.rememberAccountIdentity(
+      { id: "sandbox-vh-viewer", email: "sandbox-vh-viewer@example.test" },
+      () => {},
+    )
+    const badFile = { ...file, id: "a-vh-1", url: "/api/community/channels/c1/attachments/a-vh-1" }
+    const fetchMock = vi.fn(async () => (
+      new Response("<style>body{height:100vh}</style><p>Bad</p>", { status: 200 })
+    ))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      const owner = createApplicationOwner("sandbox-vh-viewer")
+      const view = render(
+        <ApplicationOwnerProvider owner={owner}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={badFile} />
+          </MessageBlockActionsContext>
+        </ApplicationOwnerProvider>,
+      )
+      await waitFor(() => {
+        expect(view.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+      })
+      expect(readHtmlPreviewMemorySource(owner.queryClient, badFile.id)).toBeUndefined()
+      expect(
+        (await keys(storage.cacheStore)).filter((key) => isHtmlPreviewSourceCacheKey(key, "sandbox-vh-viewer")),
+      ).toHaveLength(0)
+      view.unmount()
+    } finally {
+      persister.stopPersisting()
+    }
+  })
 })

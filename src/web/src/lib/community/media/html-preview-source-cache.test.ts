@@ -39,7 +39,9 @@ afterEach(async () => {
 })
 
 describe("html-preview-source-cache", () => {
-  it("persists HTML sources with owner claims, rejects invalid/oversized/non-channel URLs, and isolates accounts", async () => {
+  it(
+    "persists HTML sources with owner claims, rejects invalid/oversized/100vh/non-channel URLs, and isolates accounts",
+    async () => {
     const client = new QueryClient()
     const html = "<!doctype html><html><body><p>Cached preview</p></body></html>"
     writeHtmlPreviewMemorySource(client, "att-1", html)
@@ -52,6 +54,9 @@ describe("html-preview-source-cache", () => {
     const oversized = "x".repeat(MAX_HTML_PREVIEW_BYTES + 1)
     writeHtmlPreviewMemorySource(client, "att-big", oversized)
     expect(readHtmlPreviewMemorySource(client, "att-big")).toBeUndefined()
+    const forbiddenVh = "<style>body{min-height:100vh}</style><p>bad</p>"
+    writeHtmlPreviewMemorySource(client, "att-vh", forbiddenVh)
+    expect(readHtmlPreviewMemorySource(client, "att-vh")).toBeUndefined()
 
     const url = "/api/community/channels/ch-1/attachments/att-1"
     expect(await captureHtmlPreviewSourceOwner(null, url)).toBeNull()
@@ -64,6 +69,7 @@ describe("html-preview-source-cache", () => {
       await saveHtmlPreviewSource(viewer.owner, "att-1", "/api/community/channels/ch-other/attachments/att-1", html),
     ).toBe(false)
     expect(await saveHtmlPreviewSource(viewer.owner, "att-1", url, oversized)).toBe(false)
+    expect(await saveHtmlPreviewSource(viewer.owner, "att-1", url, forbiddenVh)).toBe(false)
     expect(await saveHtmlPreviewSource(viewer.owner, "att-1", url, html)).toBe(true)
 
     expect(await readHtmlPreviewSource(viewer.owner, "att-1", url)).toBe(html)
@@ -107,7 +113,9 @@ describe("html-preview-source-cache", () => {
     viewer.persister.stopPersisting()
   })
 
-  it("blocks post-logout, post-cache-clear, and post-channel-retire resurrection and warms memory in LRU order", async () => {
+  it(
+    "blocks post-logout, post-cache-clear, and post-channel-retire resurrection and warms memory in LRU order",
+    async () => {
     const urlA = "/api/community/channels/ch-1/attachments/att-a"
     const urlB = "/api/community/channels/ch-2/attachments/att-b"
     const a = await qualifyAccount("account-a", urlA)

@@ -9,11 +9,8 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
 import {
-  captureGenUiSourceOwner,
+  loadGenUiSource,
   readGenUiMemorySource,
-  readGenUiSource,
-  saveGenUiSource,
-  writeGenUiMemorySource,
 } from "@/lib/community/media/genui-source-cache"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { usePreloadWhen } from "@/hooks/use-preload-when"
@@ -97,27 +94,17 @@ export function GenUiAttachmentPreview({
     gcTime: GENUI_SOURCE_GC_TIME_MS,
     retry: false,
     initialData: memorySource,
-    queryFn: async ({ signal }) => {
+    queryFn: ({ signal }) => {
       void lazyGenUiRenderer.preload().catch(() => undefined)
       const token = captureApplicationOwner(owner)
-      assertApplicationOwner(token, signal)
-      const persistedOwner = await captureGenUiSourceOwner(owner.userId, attachment.url)
-      assertApplicationOwner(token, signal)
-      if (persistedOwner) {
-        const persisted = await readGenUiSource(persistedOwner, attachment.id, attachment.url)
-        assertApplicationOwner(token, signal)
-        if (persisted !== null) {
-          writeGenUiMemorySource(owner.queryClient, attachment.id, persisted)
-          return persisted
-        }
-      }
-      const text = await fetchGenUiSource(attachment.url, signal)
-      assertApplicationOwner(token, signal)
-      writeGenUiMemorySource(owner.queryClient, attachment.id, text)
-      if (persistedOwner) {
-        void saveGenUiSource(persistedOwner, attachment.id, attachment.url, text)
-      }
-      return text
+      return loadGenUiSource(
+        owner.queryClient,
+        owner.userId,
+        attachment.id,
+        attachment.url,
+        () => fetchGenUiSource(attachment.url, signal),
+        () => assertApplicationOwner(token, signal),
+      )
     },
   }, owner.queryClient)
 
@@ -152,7 +139,7 @@ export function GenUiAttachmentPreview({
           toggleButtonRef={toggleButtonRef}
           onExpand={() => {
             pendingFocusToggleRef.current = true
-            void lazyGenUiRenderer.preload()
+            void lazyGenUiRenderer.preload().catch(() => undefined)
             setExpandedForKey(replyKey)
           }}
         />

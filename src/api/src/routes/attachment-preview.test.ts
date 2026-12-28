@@ -32,6 +32,7 @@ vi.mock("@alook/shared/db", () =>
 
 import worker from "../index"
 import { app } from "../app"
+import { HTML_PREVIEW_SANDBOX_VERSION } from "@alook/shared/html-preview-rules"
 import { handleHtmlPreviewHost, signHtmlPreviewToken } from "../services/html-preview-token"
 
 const SECRET = "preview-test-secret-at-least-16-chars"
@@ -545,30 +546,32 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
   })
 
   it(
-    "serves immutable GET/HEAD /_sandbox on preview host with CSP parity, Fetch Metadata gate, and zero DB/R2 touches",
+    "serves GET/HEAD /_sandbox with private version-gated Cache-Control, CSP parity, Fetch Metadata, and 0 DB/R2",
     async () => {
-    const blockedDoc = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+    const versionedUrl = `https://preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`
+    const blockedDoc = await fetchIsolated(versionedUrl, {
       headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" },
     })
     expect(blockedDoc.status).toBe(403)
 
-    const blockedHttp = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+    const blockedHttp = await fetchIsolated(versionedUrl, {
       headers: { "X-Forwarded-Proto": "http", ...IFRAME_CROSS_SITE },
     })
     expect(blockedHttp.status).toBe(403)
 
-    const methodNotAllowed = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+    const methodNotAllowed = await fetchIsolated(versionedUrl, {
       method: "POST",
       headers: IFRAME_CROSS_SITE,
     })
     expect(methodNotAllowed.status).toBe(405)
 
-    const res = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+    // Exact ?v= match receives private immutable caching (never public on a Sec-Fetch-*-gated route)
+    const res = await fetchIsolated(versionedUrl, {
       headers: { Cookie: "__Secure-better-auth.session_token=secret", ...IFRAME_CROSS_SITE },
     })
     expect(res.status).toBe(200)
     expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
-    expect(res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable")
+    expect(res.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
     expect(res.headers.get("Referrer-Policy")).toBe("no-referrer")
     expect(res.headers.get("Set-Cookie")).toBeNull()
@@ -581,24 +584,40 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(body).toContain("alook-html-shell-ready")
     expect(body).toContain("body{padding:4px}")
 
-    const headRes = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+    const headRes = await fetchIsolated(versionedUrl, {
       method: "HEAD",
       headers: IFRAME_CROSS_SITE,
     })
     expect(headRes.status).toBe(200)
-    expect(headRes.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable")
+    expect(headRes.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
     expect(await headRes.text()).toBe("")
 
-    const stagingRes = await fetchIsolated("https://staging-preview.alook.page/_sandbox", {
+    // Missing or mismatched ?v= MUST NOT receive immutable or public caching
+    const unversionedRes = await fetchIsolated("https://preview.alook.page/_sandbox", {
       headers: IFRAME_CROSS_SITE,
     })
+    expect(unversionedRes.status).toBe(200)
+    expect(unversionedRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
+
+    const staleVersionRes = await fetchIsolated("https://preview.alook.page/_sandbox?v=stale-version", {
+      headers: IFRAME_CROSS_SITE,
+    })
+    expect(staleVersionRes.status).toBe(200)
+    expect(staleVersionRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
+
+    const stagingRes = await fetchIsolated(
+      `https://staging-preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
+      { headers: IFRAME_CROSS_SITE },
+    )
     expect(stagingRes.status).toBe(200)
+    expect(stagingRes.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
     expect(stagingRes.headers.get("Content-Security-Policy")).toContain("frame-ancestors https://staging.alook.ai")
 
     const loopbackRes = await fetchIsolated("http://preview.alook.page.localhost:3000/_sandbox", {
       headers: IFRAME_CROSS_SITE,
     })
     expect(loopbackRes.status).toBe(200)
+    expect(loopbackRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
     expect(loopbackRes.headers.get("Content-Security-Policy")).toContain(
       "frame-ancestors http://localhost:3000 http://127.0.0.1:3000",
     )

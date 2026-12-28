@@ -1,17 +1,40 @@
 import { contentDisposition } from "./content-disposition"
-import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview"
+import {
+  hasForbiddenHtmlPreviewViewportHeight,
+  HTML_PREVIEW_CSS_SOURCE_RE,
+  HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR,
+  HTML_PREVIEW_VIEWPORT_HEIGHT_RE,
+  HtmlPreviewValidationError,
+  isHtmlPreviewFile,
+  MAX_HTML_PREVIEW_BYTES,
+  readHtmlPreview,
+} from "./html-preview-rules"
 import { HTML_PREVIEW_BASE_CSS } from "./html-preview-base-css"
 import { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
 import { withR2Retry } from "./r2-retry"
 
-export { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
+export {
+  buildHtmlPreviewCsp,
+  HTML_PREVIEW_CSP,
+  HTML_PREVIEW_SANDBOX,
+  HtmlPreviewValidationError,
+  readHtmlPreview,
+}
 
 const MAX_SELECTION_QUOTE_CHARS = 1_000
 const HTML_PREVIEW_CACHE_CONTROL = "private, no-store"
-const HTML_PREVIEW_SANDBOX_CACHE_CONTROL = "public, max-age=31536000, immutable"
+const HTML_PREVIEW_SANDBOX_IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable"
+const HTML_PREVIEW_SANDBOX_REVALIDATE_CACHE_CONTROL = "private, max-age=300, must-revalidate"
 const HTML_PREVIEW_MAX_CACHE_AGE_SEC = 900
-
-export class HtmlPreviewValidationError extends Error {}
+const HTML_PREVIEW_DOCTYPE_RE = /^\s*<!doctype[^>]*>/i
+const HTML_PREVIEW_PREFIX_HEAD = [
+  '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width,initial-scale=1">',
+  `<style>${HTML_PREVIEW_BASE_CSS}</style>`,
+  '<style id="alook-preview-theme"></style>',
+  '<style id="alook-preview-fonts"></style>',
+].join("")
+const HTML_PREVIEW_SCRIPT_CLOSE = "</" + "script>"
 
 export interface HtmlPreviewAttachmentRow {
   filename: string
@@ -23,56 +46,6 @@ export interface HtmlPreviewAttachmentRow {
 export interface HtmlPreviewMediaBucket {
   get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>
 }
-
-export async function readHtmlPreview(
-  body: ReadableStream<Uint8Array>,
-  signal?: AbortSignal,
-): Promise<string> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
-  function decode(value?: Uint8Array, stream = false) {
-    try {
-      return decoder.decode(value, { stream })
-    } catch {
-      throw new HtmlPreviewValidationError("HTML must use UTF-8")
-    }
-  }
-  let size = 0
-  let html = ""
-  let finished = false
-  const abort = () => {
-    void reader.cancel().catch(() => undefined)
-  }
-  signal?.addEventListener("abort", abort, { once: true })
-  try {
-    while (true) {
-      signal?.throwIfAborted()
-      const { done, value } = await reader.read()
-      signal?.throwIfAborted()
-      if (done) {
-        finished = true
-        break
-      }
-      size += value.byteLength
-      if (size > MAX_HTML_PREVIEW_BYTES) {
-        throw new HtmlPreviewValidationError("HTML exceeds the preview limit")
-      }
-      html += decode(value, true)
-    }
-    html += decode()
-    if (!html.trim() || html.includes("\0")) {
-      throw new HtmlPreviewValidationError("Invalid HTML document")
-    }
-    return html
-  } finally {
-    signal?.removeEventListener("abort", abort)
-    if (!finished) await reader.cancel().catch(() => undefined)
-    reader.releaseLock()
-  }
-}
-
-const CSS_SOURCE = /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi
-const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
 
 const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
@@ -563,22 +536,27 @@ function resolveHtmlPreviewCacheControl(cacheMaxAgeSec?: number): string {
   return maxAge > 0 ? `private, max-age=${maxAge}` : HTML_PREVIEW_CACHE_CONTROL
 }
 
+function buildHtmlPreviewPrefix(parentOrigin: string): string {
+  const bootstrap = `(() => {\n  const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};\n${BOOTSTRAP_BODY}`
+  return `${HTML_PREVIEW_PREFIX_HEAD}<script>${bootstrap}${HTML_PREVIEW_SCRIPT_CLOSE}`
+}
+
+function spliceHtmlPreviewPrefix(html: string, prefix: string): string {
+  const doctype = HTML_PREVIEW_DOCTYPE_RE.exec(html)
+  return doctype
+    ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
+    : `<!doctype html>${prefix}${html}`
+}
+
 export function prepareHtmlPreview(
   html: string,
   options?: { parentOrigin?: string },
 ): string {
-  for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
-    if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
-      throw new HtmlPreviewValidationError("Use content height instead of viewport height units")
-    }
+  if (hasForbiddenHtmlPreviewViewportHeight(html)) {
+    throw new HtmlPreviewValidationError(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)
   }
   const parentOrigin = normalizeParentOrigin(options?.parentOrigin)
-  const bootstrap = `(() => {\n  const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};\n${BOOTSTRAP_BODY}`
-  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${HTML_PREVIEW_BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${bootstrap}</script>`
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
-  return doctype
-    ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
-    : `<!doctype html>${prefix}${html}`
+  return spliceHtmlPreviewPrefix(html, buildHtmlPreviewPrefix(parentOrigin))
 }
 
 function serializeForInlineScript(value: unknown): string {
@@ -605,11 +583,12 @@ export function buildHtmlPreviewSandboxShell(options: {
   const ALLOWED_PARENT_ORIGINS = ${serializeForInlineScript(allowedOrigins)};
   const READY_TARGET_ORIGIN = ${serializeForInlineScript(readyTargetOrigin)};
   const MAX_BYTES = ${MAX_HTML_PREVIEW_BYTES};
-  const BASE_CSS = ${serializeForInlineScript(HTML_PREVIEW_BASE_CSS)};
+  const PREFIX_HEAD = ${serializeForInlineScript(HTML_PREVIEW_PREFIX_HEAD)};
   const BOOTSTRAP_BODY = ${serializeForInlineScript(BOOTSTRAP_BODY)};
-  const CSS_SOURCE = new RegExp(${serializeForInlineScript(CSS_SOURCE.source)}, "gi");
-  const VIEWPORT_HEIGHT = new RegExp(${serializeForInlineScript(VIEWPORT_HEIGHT.source)}, "i");
-  const DOCTYPE_RE = /^\\s*<!doctype[^>]*>/i;
+  const CSS_SOURCE = new RegExp(${serializeForInlineScript(HTML_PREVIEW_CSS_SOURCE_RE.source)}, "gi");
+  const VIEWPORT_HEIGHT = new RegExp(${serializeForInlineScript(HTML_PREVIEW_VIEWPORT_HEIGHT_RE.source)}, "i");
+  const VIEWPORT_HEIGHT_ERROR = ${serializeForInlineScript(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)};
+  const DOCTYPE_RE = new RegExp(${serializeForInlineScript(HTML_PREVIEW_DOCTYPE_RE.source)}, "i");
   const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
   let loaded = false;
   function notifyReady() {
@@ -644,17 +623,12 @@ export function buildHtmlPreviewSandboxShell(options: {
     }
     for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
       if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
-        notifyError(event.origin, "Use content height instead of viewport height units");
+        notifyError(event.origin, VIEWPORT_HEIGHT_ERROR);
         return;
       }
     }
     const bootstrap = "(() => {\\n  const PARENT_ORIGIN = " + JSON.stringify(event.origin) + ";\\n" + BOOTSTRAP_BODY;
-    const prefix = '<meta charset="utf-8">'
-      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<style>' + BASE_CSS + '</style>'
-      + '<style id="alook-preview-theme"></style>'
-      + '<style id="alook-preview-fonts"></style>'
-      + '<script>' + bootstrap + '</' + 'script>';
+    const prefix = PREFIX_HEAD + "<script>" + bootstrap + "</" + "script>";
     const doctype = DOCTYPE_RE.exec(html);
     const prepared = doctype
       ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
@@ -672,9 +646,29 @@ export function buildHtmlPreviewSandboxShell(options: {
   ].join("")
 }
 
+function fnv1aHex(seed: number, parts: readonly string[]): string {
+  let hash = seed >>> 0
+  for (const part of parts) {
+    for (let i = 0; i < part.length; i += 1) {
+      hash ^= part.charCodeAt(i)
+      hash = Math.imul(hash, 0x01000193) >>> 0
+    }
+    hash ^= 0xff
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, "0")
+}
+
+export function computeHtmlPreviewSandboxVersion(): string {
+  const inputs = [HTML_PREVIEW_CSP, buildHtmlPreviewSandboxShell({ allowedParentOrigins: [] })]
+  return fnv1aHex(0x811c9dc5, inputs) + fnv1aHex(0x9e3779b1, inputs)
+}
+
+const COMPUTED_HTML_PREVIEW_SANDBOX_VERSION = computeHtmlPreviewSandboxVersion()
+
 export function serveHtmlPreviewSandboxShell(
   req: { headers?: Pick<Headers, "get">; method?: string },
-  options: { frameAncestors: readonly string[] },
+  options: { frameAncestors: readonly string[]; requestedVersion?: string | null },
 ): Response {
   if (isBlockedHtmlPreviewFetchMetadata(req.headers, { allowCrossSite: true })) {
     const blocked = htmlPreviewIframeRequiredResponse({ allowCrossSite: true })
@@ -682,13 +676,16 @@ export function serveHtmlPreviewSandboxShell(
       ? new Response(null, { status: blocked.status, headers: blocked.headers })
       : blocked
   }
+  const cacheControl = options.requestedVersion === COMPUTED_HTML_PREVIEW_SANDBOX_VERSION
+    ? HTML_PREVIEW_SANDBOX_IMMUTABLE_CACHE_CONTROL
+    : HTML_PREVIEW_SANDBOX_REVALIDATE_CACHE_CONTROL
   const html = buildHtmlPreviewSandboxShell({ allowedParentOrigins: options.frameAncestors })
   return new Response(req.method === "HEAD" ? null : html, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": buildHtmlPreviewCsp(options.frameAncestors),
-      "Cache-Control": HTML_PREVIEW_SANDBOX_CACHE_CONTROL,
+      "Cache-Control": cacheControl,
       "Vary": htmlPreviewVaryHeader(true),
       "X-Content-Type-Options": "nosniff",
       "X-DNS-Prefetch-Control": "off",

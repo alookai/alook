@@ -993,7 +993,7 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
 
     const initialSandboxRes = await initialSandboxResPromise
     expect(initialSandboxRes.status()).toBe(200)
-    expect(initialSandboxRes.headers()["cache-control"]).toBe("public, max-age=31536000, immutable")
+    expect(initialSandboxRes.headers()["cache-control"]).toBe("private, max-age=31536000, immutable")
     const initialWireHeaders = await initialSandboxRes.request().allHeaders()
     expect(initialWireHeaders["sec-fetch-dest"]).toBe("iframe")
     expect(initialWireHeaders["sec-fetch-mode"]).toBe("navigate")

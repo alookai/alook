@@ -48,12 +48,16 @@ import {
   invalidateHtmlPreviewSourceMemoryCache,
   warmHtmlPreviewMemorySources,
 } from "@/lib/community/media/html-preview-source-cache"
-import { clearKnownLoadedHtmlPreviewUrls } from "@/lib/community/media/html-preview-policy"
+import {
+  clearHtmlPreviewSandboxUnavailable,
+  clearKnownLoadedHtmlPreviewUrls,
+} from "@/lib/community/media/html-preview-policy"
 import { invalidateGenUiSourceMemoryCache, warmGenUiMemorySources } from "@/lib/community/media/genui-source-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
 
 registerAccountCacheResetHook(clearKnownLoadedImageSources)
 registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)
+registerAccountCacheResetHook(clearHtmlPreviewSandboxUnavailable)
 registerAccountCacheResetHook(invalidateHtmlPreviewSourceMemoryCache)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
 registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
