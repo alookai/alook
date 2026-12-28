@@ -1,10 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared";
-import { AgentAvatar } from "@/components/avatar";
+import {
+  BOT_WEBHOOK_PROVIDER_META,
+  BOT_WEBHOOK_PROVIDERS,
+  type BotWebhookProvider,
+} from "@alook/shared/bot-webhook-meta";
+import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon";
-import { Check, ChevronRight, Copy, Link2, Shield } from "@/components/icons/lucide";
+import { Check, ChevronRight, Copy, Link2, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -116,7 +120,7 @@ export function TriggerSetupDemo({
           <div className="min-w-0 space-y-4 p-4 sm:p-6">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <AgentAvatar name={botName} seed={botName.toLowerCase()} size={24} />
+                <GeneratedAvatar seed={botName.toLowerCase()} size={24} className="shrink-0 rounded-full" />
                 <span className="truncate text-sm font-semibold text-foreground">{botName} · Triggers</span>
               </div>
               <span className="shrink-0 text-xs text-muted-foreground">Choose a source</span>

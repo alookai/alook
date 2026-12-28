@@ -10,6 +10,7 @@ import { isDraftBlogPost, readBlogMetadata, type BlogMetadata } from "../src/lib
 import { stepGuides } from "../../src/lib/step-guides";
 import { assertValidOgPng } from "./stage-blog-output";
 import { validateStepGuide } from "./validate-step-guides";
+import { verifyBlogBuildBudgets } from "./verify-blog-budget";
 
 const origin = "https://alook.ai";
 export type RenderedPost = { metadata: BlogMetadata; html: string };
@@ -166,7 +167,11 @@ export function validateBlogBuild(blogRoot: string): void {
   const redirects = JSON.parse(readFileSync(resolve(blogRoot, "src/lib/blog/redirects.json"), "utf8")) as { source: string; destination: string }[];
   const errors = validateRenderedPosts(posts, (pathname) => { const file = resolve(blogRoot, "public", `.${pathname}`); return existsSync(file) && statSync(file).isFile(); }, imageAssets, Object.fromEntries(redirects.map(({ source, destination }) => [source, destination])));
   if (errors.length) throw new Error(errors.join("\n"));
-  console.log(`Validated exported HTML and OG PNGs for ${posts.length} Blog articles.`);
+  const budgetMeasurements = verifyBlogBuildBudgets(blogRoot);
+  const routesCount = budgetMeasurements.length;
+  console.log(
+    `Validated exported HTML, OG PNGs (${posts.length} Blog articles), and budgets (${routesCount} routes).`,
+  );
 }
 
 /* istanbul ignore if */

@@ -120,3 +120,35 @@
 .storyTyping { display: flex; align-items: center; height: var(--story-accessory-height); padding-inline: var(--community-composer-inline-start) var(--community-composer-inline-end); }
 [data-demo-status="static"] .pointer { visibility: hidden; }
 .storyComposer { position: relative; width: 100%; }
+
+@keyframes triggerStageIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes triggerPulseRight {
+  0% { left: 6%; }
+  80%, 100% { left: 82%; }
+}
+@keyframes triggerPulseLeft {
+  0% { left: 82%; }
+  80%, 100% { left: 6%; }
+}
+@keyframes triggerPulseDown {
+  0% { top: 6%; }
+  80%, 100% { top: 74%; }
+}
+@keyframes triggerPulseUp {
+  0% { top: 74%; }
+  80%, 100% { top: 6%; }
+}
+.triggerPulseRight { left: 6%; }
+.triggerPulseLeft { left: 82%; }
+.triggerPulseDown { top: 6%; }
+.triggerPulseUp { top: 74%; }
+@media (prefers-reduced-motion: no-preference) {
+  .triggerStageEnter { animation: triggerStageIn 180ms ease-out; }
+  .triggerPulseRight { animation: triggerPulseRight 1.75s ease-in-out infinite; }
+  .triggerPulseLeft { animation: triggerPulseLeft 1.75s ease-in-out infinite; }
+  .triggerPulseDown { animation: triggerPulseDown 1.75s ease-in-out infinite; }
+  .triggerPulseUp { animation: triggerPulseUp 1.75s ease-in-out infinite; }
+}

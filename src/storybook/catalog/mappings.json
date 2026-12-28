@@ -5421,6 +5421,36 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/blog/src/components/guides/guide-overlays.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "blog-components--server",
+        "region": "Tutorial and use-case overlays (bot form, invite modal, server creation dialog, mention rows)"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/public-preview/public-preview-cards.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "blog-components--message",
+        "region": "Shared lightweight public preview channel header, message rows, composer, machine/bot cards, and connect frames"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/public-preview/public-preview-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "blog-components--server",
+        "region": "Shared lightweight public 1120x660 scaled preview shell, avatar, online badge, and sheet overlay"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/blog/src/components/guides/message-demo.tsx": {
     "kind": "composition",
     "examples": [

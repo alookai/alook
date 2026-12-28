@@ -2,10 +2,10 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Pause, Play, RotateCcw } from "@/components/icons/lucide";
+import { Pause, Play, RotateCcw } from "lucide-react";
 import { claimGuidePlayback, refreshGuidePlayback, registerGuidePlayback } from "./playback";
 import styles from "./guide.module.css";
-import technostalgia from "@/components/brand/technostalgia-community";
+import technostalgia from "@/components/brand/technostalgia";
 
 type Timeline = { play: () => unknown; pause: () => unknown; restart: () => unknown; kill: () => unknown; progress: { (): number; (value: number, suppressEvents?: boolean): unknown } };
 type SceneModule = { createScene: (root: HTMLElement, complete: () => void) => Timeline };

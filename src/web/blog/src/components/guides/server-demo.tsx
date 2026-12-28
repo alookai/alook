@@ -1,64 +1,135 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { MousePointer2 } from "lucide-react";
-import { LandingShellMotion, PrototypeInviteSurface } from "@/components/home/landing-shell-motion";
-import { sceneSnapshot } from "@/components/home/landing-shell-motion-timeline";
-import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation";
-import { CreateServerDialog } from "@/components/community/settings/create-server-dialog";
-import { ChannelHeader } from "@/components/community/channels/channel-header";
-import { MemberIdentityRow } from "@/components/community/members/member-identity-row";
-import { InviteFriendRow } from "@/components/community/social/invite-dialog";
-import type { Category, NavigationServer } from "@/lib/community/models/navigation";
-import type { DM } from "@/lib/community/models/people";
+import { Copy, MousePointer2 } from "lucide-react";
+import { PublicChannelHeader, PublicComposerPreview } from "@/components/public-preview/public-preview-cards";
+import { PublicAvatar, PublicPreviewShell, PublicUserRow } from "@/components/public-preview/public-preview-shell";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useSceneEvent } from "@/hooks/use-scene-event";
 import { defaultTutorialPair, type TutorialPair } from "@/lib/step-guides";
-import { BotListContent } from "./mock-scenes";
-import { ComposerPreview } from "@/components/community/messages/composer/composer-preview";
 import { DeferredDemo } from "./deferred-demo";
+import { GuideModalFrame } from "./guide-overlays";
+import { BotListContent } from "./mock-scenes";
 import styles from "./guide.module.css";
 
-const ignore = () => {};
-const inviteLink = "https://alook.ai/c/invite/EXAMPLE";
-const dms: DM[] = ["Milo", "Nova"].map((name, index) => ({ id: `tutorial-dm-${name.toLowerCase()}`, userId: `tutorial-${name.toLowerCase()}`, name, discriminator: `100${index + 1}`, avatar: `avatar:beam:${name.toLowerCase()}`, avatarVersion: 0, status: "online", preview: "Available" }));
-const createdServers: NavigationServer[] = [{ id: "gus", name: "Gus", initial: "G", active: false, unread: false, mentions: 0, isOwner: true, icon: null }, { id: "work", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null }];
-const base = sceneSnapshot("provider", 0);
-export function TutorialServerShell({ server = false, activeDm, channels, children }: { server?: boolean; activeDm?: string; channels?: Category[]; children?: ReactNode }) {
-  return <CommunityPreviewNavigation value={true}><LandingShellMotion userAvatar="avatar:beam:tutorial-gus" scene={server ? "server" : "provider"} beat={0} previewServers={server || activeDm ? createdServers : undefined} previewChannels={channels} dms={dms} activeDm={activeDm}>{children}</LandingShellMotion></CommunityPreviewNavigation>;
-}
-function useSceneState<T extends object>(initial: T) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState(initial);
-  useLayoutEffect(() => {
-    const element = ref.current!;
-    const update = (event: Event) => setState((value) => ({ ...value, ...(event as CustomEvent).detail }));
-    element.addEventListener("tutorial-state", update);
-    return () => element.removeEventListener("tutorial-state", update);
-  }, []);
-  return { ref, state };
-}
+const INVITE_LINK = "https://alook.ai/c/invite/EXAMPLE";
+const TUTORIAL_BOTS = [
+  { id: "dm-milo", key: "milo" as const, name: "Milo", discriminator: "1001", avatar: "avatar:beam:milo" },
+  { id: "dm-nova", key: "nova" as const, name: "Nova", discriminator: "1002", avatar: "avatar:beam:nova" },
+] as const;
+
 function CreateServer({ agents }: { agents: TutorialPair }) {
-  const { ref, state } = useSceneState({ name: "" });
-  return <TutorialServerShell><BotListContent count={2} agents={agents} /><div ref={ref} data-server-form><CreateServerDialog onClose={ignore} previewName={state.name} /></div></TutorialServerShell>;
+  const { ref, state } = useSceneEvent("tutorial-state", { name: "" });
+  return (
+    <PublicPreviewShell scene="bots">
+      <BotListContent count={2} agents={agents} />
+      <div ref={ref} data-server-form>
+        <GuideModalFrame title="Create a server" widthClass="max-w-sm">
+          <div className="mt-4 flex flex-col gap-2">
+            <div className="text-xs font-medium text-muted-foreground">Server name</div>
+            <Input readOnly value={state.name} placeholder="My server" data-testid="community-create-server-name" />
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm">Cancel</Button>
+            <Button type="button" size="sm" data-testid="community-create-server-submit">Create</Button>
+          </div>
+        </GuideModalFrame>
+      </div>
+    </PublicPreviewShell>
+  );
 }
+
 function ServerContent({ joined = false }: { joined?: boolean }) {
-  return <><ChannelHeader channel="general" kind="text" rightPanel={joined ? "members" : null} onToggle={ignore} />
-    <div className="flex min-h-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col"><div className="flex-1" /><ComposerPreview /></div>
-      {joined && <aside className="w-60 shrink-0 border-l border-border/50 p-4"><div data-members-result><div className="mb-4 text-xs font-medium text-muted-foreground">Online — 3</div><div className="flex flex-col gap-5"><MemberIdentityRow name="Gus" avatarLabel="Gus" avatarSeed="gus" presence="online" />{dms.map(dm => <MemberIdentityRow key={dm.id} name={dm.name} discriminator={dm.discriminator} avatarLabel={dm.name} avatarSeed={dm.userId} avatarSrc={dm.avatar} presence="online" />)}</div></div></aside>}
-    </div></>;
+  return (
+    <>
+      <PublicChannelHeader channel="general" kind="text" />
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex-1" />
+          <PublicComposerPreview />
+        </div>
+        {joined && (
+          <aside className="w-60 shrink-0 bg-sidebar/60 p-4">
+            <div data-members-result>
+              <div className="mb-4 text-xs font-medium text-muted-foreground">Online — 3</div>
+              <div className="flex flex-col gap-4">
+                <PublicUserRow name="Gus" seed="gus" src="/landing/people/lin.webp" size={32} />
+                {TUTORIAL_BOTS.map((bot) => (
+                  <PublicUserRow
+                    key={bot.id}
+                    name={bot.name}
+                    seed={bot.key}
+                    src={bot.avatar}
+                    subtitle={`#${bot.discriminator}`}
+                    subtitleMono
+                    size={32}
+                  />
+                ))}
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+    </>
+  );
 }
+
 function Invite() {
-  const { ref, state } = useSceneState({ milo: false, nova: false });
-  return <TutorialServerShell server><ServerContent /><div ref={ref} data-invite-form><PrototypeInviteSurface snapshot={{ ...base, inviteOpen: true }} serverName="Studio" inviteLink={inviteLink}>{dms.map((dm, index) => <div key={dm.id} data-invite-recipient={index === 0 ? "milo" : "nova"}><InviteFriendRow friend={{ ...dm, sub: "Your bot" }} tokenReady inviting={false} invited={index === 0 ? state.milo : state.nova} onInvite={ignore} /></div>)}</PrototypeInviteSurface></div></TutorialServerShell>;
+  const { ref, state } = useSceneEvent("tutorial-state", { milo: false, nova: false });
+  return (
+    <PublicPreviewShell scene="server" server>
+      <ServerContent />
+      <div ref={ref} data-invite-form>
+        <GuideModalFrame title="Invite people to Studio" widthClass="max-w-md">
+          <div className="mt-4 flex flex-col gap-2.5">
+            {TUTORIAL_BOTS.map((bot) => {
+              const invited = state[bot.key];
+              return (
+                <div key={bot.id} data-invite-recipient={bot.key} className="flex items-center gap-3 py-1">
+                  <PublicAvatar seed={bot.key} size={32} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-foreground">{bot.name}</div>
+                    <div className="text-xs text-muted-foreground">Your bot</div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={invited ? "secondary" : "default"}
+                    className="h-7 px-3 text-xs"
+                  >
+                    {invited ? "Invited" : "Invite"}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-4 flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <span className="truncate font-mono">{INVITE_LINK}</span>
+            <Copy className="ml-auto size-3.5 shrink-0" />
+          </div>
+        </GuideModalFrame>
+      </div>
+    </PublicPreviewShell>
+  );
 }
+
 export function ServerDemo({ agents = defaultTutorialPair }: { agents?: TutorialPair }) {
-  return <DeferredDemo scene="server" label="Bring them into a server">
-    <div data-demo-frame><TutorialServerShell><BotListContent count={2} agents={agents} /></TutorialServerShell></div>
-    <div data-demo-frame><CreateServer agents={agents} /></div>
-    <div data-demo-frame><TutorialServerShell server><ServerContent /></TutorialServerShell></div>
-    <div data-demo-frame><Invite /></div>
-    <div data-demo-frame><TutorialServerShell server><ServerContent /></TutorialServerShell></div>
-    <div data-demo-frame><TutorialServerShell server><ServerContent joined /></TutorialServerShell></div>
-    <MousePointer2 className={styles.pointer} data-demo-pointer size={30} fill="var(--background)" />
-  </DeferredDemo>;
+  const serverFrame = (joined = false) => (
+    <div data-demo-frame>
+      <PublicPreviewShell scene="server" server><ServerContent joined={joined} /></PublicPreviewShell>
+    </div>
+  );
+  return (
+    <DeferredDemo scene="server" label="Bring them into a server">
+      <div data-demo-frame>
+        <PublicPreviewShell scene="bots"><BotListContent count={2} agents={agents} /></PublicPreviewShell>
+      </div>
+      <div data-demo-frame><CreateServer agents={agents} /></div>
+      {serverFrame()}
+      <div data-demo-frame><Invite /></div>
+      {serverFrame()}
+      {serverFrame(true)}
+      <MousePointer2 className={styles.pointer} data-demo-pointer size={30} fill="var(--background)" />
+    </DeferredDemo>
+  );
 }

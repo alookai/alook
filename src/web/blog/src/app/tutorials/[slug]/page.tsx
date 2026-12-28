@@ -2,11 +2,11 @@ import { tutorialTask, tutorialModel } from "@blog/components/guides/example-dat
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import technostalgia from "@/components/brand/technostalgia";
-import { requiresExplicitModel } from "@alook/shared";
+import { requiresExplicitModel } from "@alook/shared/bot-model";
 import Image from "next/image";
 import { ProviderLogo } from "@/components/brand/provider-logo";
 import { notFound } from "next/navigation";
-import { ArrowRight, ChevronDown, ChevronRight } from "@/components/icons/lucide";
+import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import { getStepGuide, stepGuides, tutorialAgents, type TutorialPair } from "@/lib/step-guides";

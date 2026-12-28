@@ -1,7 +1,7 @@
 "use client"
 
-import type { BotWebhookProvider } from "@alook/shared"
-import { Link2 } from "@/components/icons/lucide"
+import type { BotWebhookProvider } from "@alook/shared/bot-webhook-meta"
+import { Link2 } from "lucide-react"
 import { OpenAILogo } from "@/components/brand/provider-logo"
 import { cn } from "@/lib/utils"
 

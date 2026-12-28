@@ -32,4 +32,4 @@ export function compactRuntimeLabel(runtime: string): string {
   return compactBackendLabels.get(runtime) ?? runtimeLabel(runtime)
 }
 
-export { visibleRuntimes } from "@alook/shared"
+export { visibleRuntimes } from "@alook/shared/machine-options"

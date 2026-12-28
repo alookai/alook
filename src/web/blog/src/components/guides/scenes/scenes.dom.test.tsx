@@ -72,6 +72,28 @@ describe("tutorial action sequences", () => {
       expect(forms[0].querySelector('[data-model-menu] [role="option"]')).toBeNull();
     } finally { timeline.kill(); }
   });
+
+  it("isolates radio names and keeps target avatar stable across two side-by-side BotsDemo instances", async () => {
+    const agents = ["codex", "claude"] as const;
+    render(
+      <div>
+        <BotsDemo runtime={agents[0]} agents={agents} />
+        <BotsDemo runtime={agents[1]} agents={agents} />
+      </div>,
+    );
+    const [firstScene, secondScene] = screen.getAllByTestId("scene");
+    const firstInputs = Array.from(firstScene.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    const secondInputs = Array.from(secondScene.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    expect(firstInputs.map((el) => el.name)).toEqual(["tutorial-runtime-codex", "tutorial-runtime-codex"]);
+    expect(secondInputs.map((el) => el.name)).toEqual(["tutorial-runtime-claude", "tutorial-runtime-claude"]);
+    const secondTimeline = botScene(secondScene, vi.fn());
+    try {
+      await act(async () => { secondTimeline.time(14, false); });
+      expect(secondScene.querySelector('input[value="claude"]')).toBeChecked();
+      expect(firstScene.querySelector('input[value="codex"]')).toBeChecked();
+      expect(secondInputs.map((el) => el.name)).toEqual(["tutorial-runtime-claude", "tutorial-runtime-claude"]);
+    } finally { secondTimeline.kill(); }
+  });
 });
 
 

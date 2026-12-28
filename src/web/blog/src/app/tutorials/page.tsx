@@ -1,4 +1,4 @@
-import { ArrowRight } from "@/components/icons/lucide";
+import { ArrowRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent";
 import technostalgia from "@/components/brand/technostalgia";
 import { ZoneLink } from "@/components/layout/public-layout";
