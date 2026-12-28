@@ -543,4 +543,67 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(isolated500.status).toBe(500)
     expect(isolated500.headers.get("Retry-After")).toBeNull()
   })
+
+  it(
+    "serves immutable GET/HEAD /_sandbox on preview host with CSP parity, Fetch Metadata gate, and zero DB/R2 touches",
+    async () => {
+    const blockedDoc = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+      headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none" },
+    })
+    expect(blockedDoc.status).toBe(403)
+
+    const blockedHttp = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+      headers: { "X-Forwarded-Proto": "http", ...IFRAME_CROSS_SITE },
+    })
+    expect(blockedHttp.status).toBe(403)
+
+    const methodNotAllowed = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+      method: "POST",
+      headers: IFRAME_CROSS_SITE,
+    })
+    expect(methodNotAllowed.status).toBe(405)
+
+    const res = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+      headers: { Cookie: "__Secure-better-auth.session_token=secret", ...IFRAME_CROSS_SITE },
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
+    expect(res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable")
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(res.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(res.headers.get("Set-Cookie")).toBeNull()
+    const csp = res.headers.get("Content-Security-Policy") ?? ""
+    expect(csp).toContain("sandbox allow-scripts;")
+    expect(csp).toContain("default-src 'none';")
+    expect(csp).toContain("connect-src 'none';")
+    expect(csp).toContain("frame-ancestors https://alook.ai")
+    const body = await res.text()
+    expect(body).toContain("alook-html-shell-ready")
+    expect(body).toContain("body{padding:4px}")
+
+    const headRes = await fetchIsolated("https://preview.alook.page/_sandbox?v=1", {
+      method: "HEAD",
+      headers: IFRAME_CROSS_SITE,
+    })
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable")
+    expect(await headRes.text()).toBe("")
+
+    const stagingRes = await fetchIsolated("https://staging-preview.alook.page/_sandbox", {
+      headers: IFRAME_CROSS_SITE,
+    })
+    expect(stagingRes.status).toBe(200)
+    expect(stagingRes.headers.get("Content-Security-Policy")).toContain("frame-ancestors https://staging.alook.ai")
+
+    const loopbackRes = await fetchIsolated("http://preview.alook.page.localhost:3000/_sandbox", {
+      headers: IFRAME_CROSS_SITE,
+    })
+    expect(loopbackRes.status).toBe(200)
+    expect(loopbackRes.headers.get("Content-Security-Policy")).toContain(
+      "frame-ancestors http://localhost:3000 http://127.0.0.1:3000",
+    )
+
+    expect(mocks.getReadableAttachmentById).not.toHaveBeenCalled()
+    expect(mocks.r2Get).not.toHaveBeenCalled()
+  })
 })

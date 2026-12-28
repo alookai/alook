@@ -118,6 +118,12 @@ export function isHtmlPreviewHeightCacheKey(key: IDBValidKey, accountId?: string
   return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
 }
 
+export function isHtmlPreviewSourceCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
+  if (typeof key !== "string") return false
+  const match = /^alook:html-preview-source:v\d+:([^:]+):([^:]*):(.+)$/.exec(key)
+  return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
+}
+
 export function isGenUiSourceCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
   if (typeof key !== "string") return false
   const match = /^alook:genui-source:v\d+:([^:]+):([^:]*):(.+)$/.exec(key)
@@ -203,6 +209,7 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
         && (
           isVideoPreviewCacheKey(cursor.key, userId)
           || isHtmlPreviewHeightCacheKey(cursor.key, userId)
+          || isHtmlPreviewSourceCacheKey(cursor.key, userId)
           || isGenUiSourceCacheKey(cursor.key, userId)
         )
       ) {

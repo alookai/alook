@@ -23,6 +23,8 @@ const MAX_HTML_PREVIEW_HEIGHT = 2000
 const SCROLL_IDLE_HIDE_MS = 800
 const THEME_REVEAL_FALLBACK_MS = 280
 const WARM_LOADING_SPINNER_DELAY_MS = 300
+const SANDBOX_SHELL_TIMEOUT_MS = 3_000
+const SANDBOX_SHELL_POST_LOAD_TIMEOUT_MS = 600
 const TRACK_PADDING_PX = 2
 const MIN_THUMB_HEIGHT_PX = 24
 const OVERFLOW_EPSILON_PX = 1
@@ -542,6 +544,9 @@ export function useHtmlPreviewBridge({
   themeRevisionKey,
   fontSheet,
   warm = false,
+  sandboxMode = false,
+  renderHtml,
+  onSandboxUnavailable,
   recordHeight,
   reportScrollMetrics,
   onReady,
@@ -556,6 +561,9 @@ export function useHtmlPreviewBridge({
   themeRevisionKey?: string
   fontSheet: string | undefined
   warm?: boolean
+  sandboxMode?: boolean
+  renderHtml?: string | null
+  onSandboxUnavailable?: () => void
   recordHeight: (height: number, naturalHeight?: number) => void
   reportScrollMetrics: (metrics: HtmlPreviewScrollMetrics) => void
   onReady?: () => void
@@ -564,7 +572,7 @@ export function useHtmlPreviewBridge({
   onSelectionClear?: (frame: HTMLIFrameElement) => void
 }) {
   const active = mounted && Boolean(frameUrl)
-  const [prevSession, setPrevSession] = useState({ active, frameUrl })
+  const [prevSession, setPrevSession] = useState({ active, frameUrl, sandboxMode })
   const [bridgeState, setBridgeState] = useState<{
     attempt: number
     status: "loading" | "ready" | "error"
@@ -580,8 +588,8 @@ export function useHtmlPreviewBridge({
     warmLoadingElapsed: false,
     frameColorScheme: null,
   }))
-  if (prevSession.active !== active || prevSession.frameUrl !== frameUrl) {
-    setPrevSession({ active, frameUrl })
+  if (prevSession.active !== active || prevSession.frameUrl !== frameUrl || prevSession.sandboxMode !== sandboxMode) {
+    setPrevSession({ active, frameUrl, sandboxMode })
     setBridgeState((prev) => ({
       ...prev,
       status: "loading",
@@ -596,11 +604,17 @@ export function useHtmlPreviewBridge({
   const readyRef = useRef(false)
   const themeAppliedRef = useRef(false)
   const frameListeningRef = useRef(false)
+  const shellReadyRef = useRef(false)
+  const renderHtmlSentRef = useRef(false)
+  const sandboxFallbackTriggeredRef = useRef(false)
+  const shellFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const sentFontSheetRef = useRef<string | undefined>(undefined)
   const warmOnLoadRef = useRef(warmOnLoad)
   const latestRef = useRef({
     resolvedTheme,
     fontSheet,
+    renderHtml,
+    onSandboxUnavailable,
     recordHeight,
     reportScrollMetrics,
     onReady,
@@ -613,6 +627,8 @@ export function useHtmlPreviewBridge({
     latestRef.current = {
       resolvedTheme,
       fontSheet,
+      renderHtml,
+      onSandboxUnavailable,
       recordHeight,
       reportScrollMetrics,
       onReady,
@@ -620,7 +636,42 @@ export function useHtmlPreviewBridge({
       onSelectionChange,
       onSelectionClear,
     }
-  }, [warmOnLoad, resolvedTheme, fontSheet, recordHeight, reportScrollMetrics, onReady, onError, onSelectionChange, onSelectionClear])
+  }, [
+    warmOnLoad,
+    resolvedTheme,
+    fontSheet,
+    renderHtml,
+    onSandboxUnavailable,
+    recordHeight,
+    reportScrollMetrics,
+    onReady,
+    onError,
+    onSelectionChange,
+    onSelectionClear,
+  ])
+
+  const clearShellFallbackTimer = useCallback(() => {
+    if (shellFallbackTimerRef.current !== null) {
+      clearTimeout(shellFallbackTimerRef.current)
+      shellFallbackTimerRef.current = null
+    }
+  }, [])
+
+  const triggerSandboxFallback = useCallback(() => {
+    if (sandboxFallbackTriggeredRef.current || shellReadyRef.current || readyRef.current) return
+    sandboxFallbackTriggeredRef.current = true
+    clearShellFallbackTimer()
+    latestRef.current.onSandboxUnavailable?.()
+  }, [clearShellFallbackTimer])
+
+  const trySendRenderHtml = useCallback(() => {
+    if (!sandboxMode || !shellReadyRef.current || renderHtmlSentRef.current) return
+    const html = latestRef.current.renderHtml
+    const contentWindow = frameRef.current?.contentWindow
+    if (!html || !contentWindow) return
+    renderHtmlSentRef.current = true
+    contentWindow.postMessage({ type: "alook-html-render", html }, "*")
+  }, [frameRef, sandboxMode])
 
   const postTheme = useCallback(() => {
     const contentWindow = frameRef.current?.contentWindow
@@ -655,10 +706,17 @@ export function useHtmlPreviewBridge({
     readyRef.current = false
     themeAppliedRef.current = false
     frameListeningRef.current = false
+    shellReadyRef.current = false
+    renderHtmlSentRef.current = false
+    sandboxFallbackTriggeredRef.current = false
+    clearShellFallbackTimer()
     sentFontSheetRef.current = undefined
     let timedOut = false
     let lastFrame: HTMLIFrameElement | null = frameRef.current
     let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null
+    if (sandboxMode) {
+      shellFallbackTimerRef.current = setTimeout(triggerSandboxFallback, SANDBOX_SHELL_TIMEOUT_MS)
+    }
     let warmSpinnerTimer: ReturnType<typeof setTimeout> | null = warmOnLoadRef.current
       ? setTimeout(() => {
           warmSpinnerTimer = null
@@ -700,6 +758,23 @@ export function useHtmlPreviewBridge({
     const unsubscribeMessage = subscribeHtmlPreviewMessage((event) => {
       if (timedOut || !frameRef.current?.contentWindow || event.source !== frameRef.current.contentWindow) return
       const data = event.data as Record<string, unknown>
+      if (sandboxMode && data.type === "alook-html-shell-ready") {
+        clearShellFallbackTimer()
+        shellReadyRef.current = true
+        trySendRenderHtml()
+        return
+      }
+      if (sandboxMode && data.type === "alook-html-render-error") {
+        timedOut = true
+        clearTimeout(timeout)
+        clearWarmSpinnerTimer()
+        clearRevealFallback()
+        clearShellFallbackTimer()
+        clearHostedSelection()
+        latestRef.current.onError?.()
+        setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
+        return
+      }
       if (data.type === "alook-html-theme-request") {
         frameListeningRef.current = true
         postTheme()
@@ -732,7 +807,9 @@ export function useHtmlPreviewBridge({
       if (data.type === "alook-html-ready") {
         clearTimeout(timeout)
         clearWarmSpinnerTimer()
+        clearShellFallbackTimer()
         readyRef.current = true
+        shellReadyRef.current = true
         frameListeningRef.current = true
         latestRef.current.onReady?.()
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "ready" } : prev))
@@ -791,20 +868,40 @@ export function useHtmlPreviewBridge({
         }
       }
     })
-    const themeFrame = requestAnimationFrame(postTheme)
+    const themeFrame = sandboxMode ? 0 : requestAnimationFrame(postTheme)
     return () => {
       readyRef.current = false
       themeAppliedRef.current = false
       frameListeningRef.current = false
+      shellReadyRef.current = false
+      renderHtmlSentRef.current = false
+      sandboxFallbackTriggeredRef.current = false
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
       clearWarmSpinnerTimer()
       clearRevealFallback()
+      clearShellFallbackTimer()
       clearHostedSelection()
-      cancelAnimationFrame(themeFrame)
+      if (themeFrame) cancelAnimationFrame(themeFrame)
       unsubscribeMessage()
     }
-  }, [active, attempt, frameUrl, frameRef, postTheme])
+  }, [
+    active,
+    attempt,
+    frameUrl,
+    frameRef,
+    postTheme,
+    sandboxMode,
+    clearShellFallbackTimer,
+    triggerSandboxFallback,
+    trySendRenderHtml,
+  ])
+
+  useEffect(() => {
+    if (active && sandboxMode && renderHtml) {
+      trySendRenderHtml()
+    }
+  }, [active, attempt, frameUrl, sandboxMode, renderHtml, trySendRenderHtml])
 
   useEffect(() => {
     if (!active || !frameListeningRef.current) return
@@ -838,10 +935,16 @@ export function useHtmlPreviewBridge({
   }, [active, resolvedTheme, themeRevisionKey, fontSheet, postTheme])
 
   const handleFrameLoad = useCallback(() => {
+    if (sandboxMode && !shellReadyRef.current && !readyRef.current) {
+      frameRef.current?.contentWindow?.postMessage({ type: "alook-html-shell-ping" }, "*")
+      clearShellFallbackTimer()
+      shellFallbackTimerRef.current = setTimeout(triggerSandboxFallback, SANDBOX_SHELL_POST_LOAD_TIMEOUT_MS)
+      return
+    }
     if (!themeAppliedRef.current) {
       postTheme()
     }
-  }, [postTheme])
+  }, [clearShellFallbackTimer, frameRef, postTheme, sandboxMode, triggerSandboxFallback])
 
   const retry = useCallback(() => {
     setBridgeState((prev) => ({

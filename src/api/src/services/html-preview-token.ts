@@ -9,6 +9,7 @@ import { getPrimaryDb } from "./db"
 import {
   htmlPreviewIframeRequiredResponse,
   isBlockedHtmlPreviewFetchMetadata,
+  serveHtmlPreviewSandboxShell,
   serveSandboxedHtmlPreview,
 } from "./html-attachment-preview"
 import type { ApiEnv } from "../types"
@@ -333,7 +334,7 @@ export async function handleHtmlPreviewHost(
   }
 
   if (request.headers.get("x-forwarded-proto") === "http" && !isLoopbackHostname(url.hostname)) {
-    if (url.pathname.startsWith("/_att/")) {
+    if (url.pathname.startsWith("/_att/") || url.pathname === "/_sandbox") {
       return new Response(request.method === "HEAD" ? null : "HTTPS required\n", {
         status: 403,
         headers: {
@@ -370,6 +371,22 @@ export async function handleHtmlPreviewHost(
         "X-Content-Type-Options": "nosniff",
       },
     })
+  }
+
+  if (url.pathname === "/_sandbox") {
+    const sanitizedHeaders = new Headers(request.headers)
+    sanitizedHeaders.delete("cookie")
+    const embed = resolveHtmlPreviewEmbedContext(url)
+    if (!embed) {
+      return plainTextResponse(isHead ? null : "Not found\n", 404)
+    }
+    const response = serveHtmlPreviewSandboxShell(
+      { headers: sanitizedHeaders, method: request.method },
+      { frameAncestors: embed.frameAncestors },
+    )
+    const headers = new Headers(response.headers)
+    headers.delete("set-cookie")
+    return new Response(response.body, { status: response.status, headers })
   }
 
   const match = PREVIEW_TOKEN_PATH_RE.exec(url.pathname)

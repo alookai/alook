@@ -958,15 +958,21 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     expect(uploadRes.status()).toBe(200)
     const { id: attachmentId } = (await uploadRes.json()) as { id: string }
 
-    const previewTokenPath = `/api/community/channels/${channelId}/attachments/${attachmentId}/preview-token`
-    const initialTokenResPromise = page.waitForResponse(
-      (res) => res.request().method() === "POST" && new URL(res.url()).pathname === previewTokenPath,
-      { timeout: 20_000 },
-    )
-    const initialPreviewResPromise = page.waitForResponse(
+    const attachmentPath = `/api/community/channels/${channelId}/attachments/${attachmentId}`
+    const previewTokenPath = `${attachmentPath}/preview-token`
+    let previewTokenCalls = 0
+    let attachmentDownloadCalls = 0
+    const onRequest = (req: import("@playwright/test").Request) => {
+      const pathname = new URL(req.url()).pathname
+      if (req.method() === "POST" && pathname === previewTokenPath) previewTokenCalls += 1
+      if (req.method() === "GET" && pathname === attachmentPath) attachmentDownloadCalls += 1
+    }
+    page.on("request", onRequest)
+
+    const initialSandboxResPromise = page.waitForResponse(
       (res) => {
         const parsed = new URL(res.url())
-        return parsed.hostname === "preview.alook.page.localhost" && parsed.pathname.startsWith("/_att/")
+        return parsed.hostname === "preview.alook.page.localhost" && parsed.pathname === "/_sandbox"
       },
       { timeout: 20_000 },
     )
@@ -985,24 +991,14 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     }))
     expect(postRes.status()).toBe(201)
 
-    const initialTokenRes = await initialTokenResPromise
-    expect(initialTokenRes.status()).toBe(200)
-    const mintedTokenBody = (await initialTokenRes.json()) as { previewUrl: string; origin: string }
-    expect(new URL(mintedTokenBody.previewUrl).hostname).toBe("preview.alook.page.localhost")
-    expect(new URL(mintedTokenBody.previewUrl).origin).not.toBe(new URL(page.url()).origin)
-
-    const initialPreviewRes = await initialPreviewResPromise
-    expect(initialPreviewRes.status()).toBe(200)
-    const initialCacheControl = initialPreviewRes.headers()["cache-control"] ?? ""
-    const initialCacheMatch = /^private, max-age=(\d+)$/.exec(initialCacheControl)
-    expect(initialCacheMatch, `expected bounded private max-age, got ${initialCacheControl}`).not.toBeNull()
-    expect(Number(initialCacheMatch![1])).toBeGreaterThan(0)
-    expect(Number(initialCacheMatch![1])).toBeLessThanOrEqual(900)
-    const initialWireHeaders = await initialPreviewRes.request().allHeaders()
+    const initialSandboxRes = await initialSandboxResPromise
+    expect(initialSandboxRes.status()).toBe(200)
+    expect(initialSandboxRes.headers()["cache-control"]).toBe("public, max-age=31536000, immutable")
+    const initialWireHeaders = await initialSandboxRes.request().allHeaders()
     expect(initialWireHeaders["sec-fetch-dest"]).toBe("iframe")
     expect(initialWireHeaders["sec-fetch-mode"]).toBe("navigate")
     expect(["cross-site", "same-site"]).toContain(initialWireHeaders["sec-fetch-site"])
-    const initialVary = initialPreviewRes.headers()["vary"] ?? ""
+    const initialVary = initialSandboxRes.headers()["vary"] ?? ""
     expect(initialVary).toContain("Sec-Fetch-Dest")
     expect(initialVary).toContain("Sec-Fetch-Mode")
     expect(initialVary).toContain("Sec-Fetch-Site")
@@ -1013,8 +1009,13 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(previewRoot).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
     const iframeEl = page.getByTestId(tid.htmlPreviewFrame(attachmentId))
     const previewSrc = await iframeEl.getAttribute("src")
-    expect(previewSrc).toBe(mintedTokenBody.previewUrl)
+    expect(previewSrc).toBeTruthy()
+    expect(new URL(previewSrc!).hostname).toBe("preview.alook.page.localhost")
+    expect(new URL(previewSrc!).pathname).toBe("/_sandbox")
+    expect(new URL(previewSrc!).origin).not.toBe(new URL(page.url()).origin)
     await expect(iframeEl.contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+    expect(previewTokenCalls).toBe(0)
+    expect(attachmentDownloadCalls).toBe(1)
 
     const blockedPreviewLink = page.locator('[data-message-blocked-link="true"]', { hasText: "Blocked preview link" })
     const blockedSignInLink = page.locator('[data-message-blocked-link="true"]', { hasText: "Blocked sign-in link" })
@@ -1025,25 +1026,68 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await blockedPreviewLink.click()
     expect(new URL(page.url()).pathname).toBe(channelUrl)
 
-    // Retry path: fail one preview response after warm switch, then click Retry and confirm recovery
+    // Warm switch back hits local IDB cache with 0 attachment refetches and 0 /preview-token calls
     await gotoAfterUserWsAuth(page, secondChannelUrl)
     await expect(page.getByTestId(tid.messageScroller)).toContainText("Switch target anchor", { timeout: 15_000 })
+    attachmentDownloadCalls = 0
+    previewTokenCalls = 0
+    await gotoAfterUserWsAuth(page, channelUrl)
+    await expect(page.getByTestId(tid.htmlPreview(attachmentId)))
+      .toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+    await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe"))
+      .toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+    expect(attachmentDownloadCalls).toBe(0)
+    expect(previewTokenCalls).toBe(0)
+    page.off("request", onRequest)
+
+    // Retry path: upload a fresh uncached HTML attachment, fail first fetch, then click Retry and confirm recovery
+    const retryUploadRes = await confirmCommunityFixtureApiResponse(
+      page.request.post(`/api/community/channels/${channelId}/attachments`, {
+        headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+        multipart: {
+          file: {
+            name: "retry-probe.html",
+            mimeType: "text/html",
+            buffer: Buffer.from(previewHtml),
+          },
+        },
+      }),
+    )
+    expect(retryUploadRes.status()).toBe(200)
+    const { id: retryAttachmentId } = (await retryUploadRes.json()) as { id: string }
     let failOnce = true
-    await page.route(`**/preview.alook.page.localhost*/_att/*`, async (route) => {
+    await page.route(`**/api/community/channels/${channelId}/attachments/${retryAttachmentId}`, async (route) => {
       if (failOnce) {
         failOnce = false
-        await route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "storage unavailable" }) })
+        await route.fulfill({
+          status: 502,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "storage unavailable" }),
+        })
         return
       }
       await route.continue()
     })
-    await gotoAfterUserWsAuth(page, channelUrl)
-    const retryButton = page.getByTestId(tid.htmlPreview(attachmentId)).getByRole("button", { name: "Retry", exact: true })
+    const retryPostRes = await confirmCommunityFixtureApiResponse(
+      page.request.post(`/api/community/channels/${channelId}/messages`, {
+        headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+        data: {
+          content: `[alook-html-preview](${retryAttachmentId})`,
+          attachments: [retryAttachmentId],
+        },
+      }),
+    )
+    expect(retryPostRes.status()).toBe(201)
+    const retryButton = page
+      .getByTestId(tid.htmlPreview(retryAttachmentId))
+      .getByRole("button", { name: "Retry", exact: true })
     await expect(retryButton).toBeVisible({ timeout: 20_000 })
     await retryButton.click()
-    await expect(page.getByTestId(tid.htmlPreview(attachmentId))).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
-    await expect(page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame().locator("#probe")).toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
-    await page.unroute(`**/preview.alook.page.localhost*/_att/*`)
+    await expect(page.getByTestId(tid.htmlPreview(retryAttachmentId)))
+      .toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+    await expect(page.getByTestId(tid.htmlPreviewFrame(retryAttachmentId)).contentFrame().locator("#probe"))
+      .toHaveText("Inline Preview Probe Ready", { timeout: 10_000 })
+    await page.unroute(`**/api/community/channels/${channelId}/attachments/${retryAttachmentId}`)
 
     // Upload a GenUI interactive card in the same channel and confirm warm revisit skips network refetch & spinner
     const genUiUploadRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {

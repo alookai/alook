@@ -16,6 +16,7 @@ import {
   writeGenUiMemorySource,
 } from "@/lib/community/media/genui-source-cache"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { usePreloadWhen } from "@/hooks/use-preload-when"
 import type { FileAttachment } from "@/lib/community/models/message"
 import type { DecisionCardSubmitHandler } from "../decision-card"
 import {
@@ -97,7 +98,7 @@ export function GenUiAttachmentPreview({
     retry: false,
     initialData: memorySource,
     queryFn: async ({ signal }) => {
-      void lazyGenUiRenderer.preload()
+      void lazyGenUiRenderer.preload().catch(() => undefined)
       const token = captureApplicationOwner(owner)
       assertApplicationOwner(token, signal)
       const persistedOwner = await captureGenUiSourceOwner(owner.userId, attachment.url)
@@ -119,6 +120,11 @@ export function GenUiAttachmentPreview({
       return text
     },
   }, owner.queryClient)
+
+  const shouldPreloadRenderer = !shareMode && !deferMountToCollapsed && (
+    memorySource !== undefined || inlineSource !== undefined || query.data !== undefined
+  )
+  usePreloadWhen(shouldPreloadRenderer, lazyGenUiRenderer.preload)
 
   if (shareMode) {
     return (

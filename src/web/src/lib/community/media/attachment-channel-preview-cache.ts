@@ -96,6 +96,7 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
   versionPrefix: string
   maxMemoryEntries: number
   maxIdbEntries: number
+  maxTotalBytes?: { limit: number; sizeOf: (value: unknown) => number }
   isCacheKey: (key: IDBValidKey, accountId?: string | null) => boolean
   parseRecord: (
     value: unknown,
@@ -140,7 +141,14 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
         if (!current) return false
         const key = keyFor(owner.id, current.channelId, attachmentId)
         store.put(config.buildRecord(current, current.channelId, value, Date.now()), key)
-        await pruneIdbPrefixCache(store, config.cachePrefix, config.isCacheKey, config.maxIdbEntries, key)
+        await pruneIdbPrefixCache(
+          store,
+          config.cachePrefix,
+          config.isCacheKey,
+          config.maxIdbEntries,
+          key,
+          config.maxTotalBytes,
+        )
         return true
       })
     } catch {

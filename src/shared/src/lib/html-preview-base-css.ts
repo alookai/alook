@@ -13,6 +13,7 @@ const HOST_UNLAYERED_CSS =
 
 const LAYERED_TECHNOSTALGIA_CSS = `@layer alook-base{
 *,*::before,*::after{box-sizing:border-box}
+body{padding:4px}
 img{max-width:100%;height:auto}
 svg{max-width:100%}
 h1,h2,h3,h4{margin:1.15em 0 .45em;font-weight:650;letter-spacing:-.02em;color:var(--foreground)}

@@ -4,11 +4,13 @@ import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { tid } from "@/lib/community/testids"
+import { writeHtmlPreviewMemorySource } from "@/lib/community/media/html-preview-source-cache"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 
 const storageKey = "html-preview-theme-regression"
 const owners: ReturnType<typeof createApplicationOwner>[] = []
 function seedToken(owner: ReturnType<typeof createApplicationOwner>, id: string, url: string) {
+  writeHtmlPreviewMemorySource(owner.queryClient, id, "<!doctype html><html><body><p>Themed</p></body></html>")
   owner.queryClient.setQueryData(
     applicationKey(owner, "html-preview-token", id, url, "", 0),
     {
@@ -46,6 +48,17 @@ it("syncs the loaded iframe scheme and committed CSS tokens through the real the
     expect(frame).toHaveClass("opacity-0")
     expect(frame.style.colorScheme).toBe("light")
     const post = vi.spyOn(frame.contentWindow!, "postMessage")
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "alook-html-shell-ready" },
+        source: frame.contentWindow,
+        origin: "null",
+      }))
+    })
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "alook-html-render", html: expect.stringContaining("Themed") }),
+      "*",
+    )
     fireEvent.load(frame)
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "alook-html-theme", dark: false }), "*")
     act(() => {

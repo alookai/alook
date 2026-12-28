@@ -8,6 +8,7 @@ export { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
 
 const MAX_SELECTION_QUOTE_CHARS = 1_000
 const HTML_PREVIEW_CACHE_CONTROL = "private, no-store"
+const HTML_PREVIEW_SANDBOX_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const HTML_PREVIEW_MAX_CACHE_AGE_SEC = 900
 
 export class HtmlPreviewValidationError extends Error {}
@@ -578,6 +579,122 @@ export function prepareHtmlPreview(
   return doctype
     ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
     : `<!doctype html>${prefix}${html}`
+}
+
+function serializeForInlineScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+}
+
+export function buildHtmlPreviewSandboxShell(options: {
+  allowedParentOrigins: readonly string[]
+}): string {
+  const allowedOrigins = [
+    ...new Set(
+      options.allowedParentOrigins
+        .map((origin) => normalizeParentOrigin(origin))
+        .filter((origin) => origin !== "*"),
+    ),
+  ]
+  const readyTargetOrigin = allowedOrigins.length === 1 ? allowedOrigins[0]! : "*"
+  const shellScript = `(() => {
+  const ALLOWED_PARENT_ORIGINS = ${serializeForInlineScript(allowedOrigins)};
+  const READY_TARGET_ORIGIN = ${serializeForInlineScript(readyTargetOrigin)};
+  const MAX_BYTES = ${MAX_HTML_PREVIEW_BYTES};
+  const BASE_CSS = ${serializeForInlineScript(HTML_PREVIEW_BASE_CSS)};
+  const BOOTSTRAP_BODY = ${serializeForInlineScript(BOOTSTRAP_BODY)};
+  const CSS_SOURCE = new RegExp(${serializeForInlineScript(CSS_SOURCE.source)}, "gi");
+  const VIEWPORT_HEIGHT = new RegExp(${serializeForInlineScript(VIEWPORT_HEIGHT.source)}, "i");
+  const DOCTYPE_RE = /^\\s*<!doctype[^>]*>/i;
+  const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  let loaded = false;
+  function notifyReady() {
+    if (!loaded && window.parent !== window) {
+      window.parent.postMessage({ type: "alook-html-shell-ready" }, READY_TARGET_ORIGIN);
+    }
+  }
+  function notifyError(origin, error) {
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: "alook-html-render-error", error }, origin);
+    }
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent || !ALLOWED_PARENT_ORIGINS.includes(event.origin)) return;
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.type === "alook-html-shell-ping") {
+      notifyReady();
+      return;
+    }
+    if (loaded || data.type !== "alook-html-render") return;
+    loaded = true;
+    const html = data.html;
+    if (typeof html !== "string" || !html.trim() || html.includes("\\0")) {
+      notifyError(event.origin, "Invalid HTML document");
+      return;
+    }
+    const byteLength = encoder ? encoder.encode(html).byteLength : html.length;
+    if (byteLength > MAX_BYTES) {
+      notifyError(event.origin, "HTML exceeds the preview limit");
+      return;
+    }
+    for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
+      if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
+        notifyError(event.origin, "Use content height instead of viewport height units");
+        return;
+      }
+    }
+    const bootstrap = "(() => {\\n  const PARENT_ORIGIN = " + JSON.stringify(event.origin) + ";\\n" + BOOTSTRAP_BODY;
+    const prefix = '<meta charset="utf-8">'
+      + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<style>' + BASE_CSS + '</style>'
+      + '<style id="alook-preview-theme"></style>'
+      + '<style id="alook-preview-fonts"></style>'
+      + '<script>' + bootstrap + '</' + 'script>';
+    const doctype = DOCTYPE_RE.exec(html);
+    const prepared = doctype
+      ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
+      : "<!doctype html>" + prefix + html;
+    document.open();
+    document.write(prepared);
+    document.close();
+  });
+  notifyReady();
+})();`
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<style>html,body{margin:0;background:transparent}</style>",
+    `<script>${shellScript}</script></head><body></body></html>`,
+  ].join("")
+}
+
+export function serveHtmlPreviewSandboxShell(
+  req: { headers?: Pick<Headers, "get">; method?: string },
+  options: { frameAncestors: readonly string[] },
+): Response {
+  if (isBlockedHtmlPreviewFetchMetadata(req.headers, { allowCrossSite: true })) {
+    const blocked = htmlPreviewIframeRequiredResponse({ allowCrossSite: true })
+    return req.method === "HEAD"
+      ? new Response(null, { status: blocked.status, headers: blocked.headers })
+      : blocked
+  }
+  const html = buildHtmlPreviewSandboxShell({ allowedParentOrigins: options.frameAncestors })
+  return new Response(req.method === "HEAD" ? null : html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": buildHtmlPreviewCsp(options.frameAncestors),
+      "Cache-Control": HTML_PREVIEW_SANDBOX_CACHE_CONTROL,
+      "Vary": htmlPreviewVaryHeader(true),
+      "X-Content-Type-Options": "nosniff",
+      "X-DNS-Prefetch-Control": "off",
+      "Referrer-Policy": "no-referrer",
+    },
+  })
 }
 
 const HTML_PREVIEW_VARY = "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site"

@@ -50,6 +50,12 @@ import {
   invalidateHtmlPreviewHeightMemoryCache,
   isHtmlPreviewHeightCacheKey,
 } from "./community/media/html-preview-height-cache"
+import {
+  clearHtmlPreviewSourceChannels,
+  htmlPreviewSourceSizeBytes,
+  invalidateHtmlPreviewSourceMemoryCache,
+  isHtmlPreviewSourceCacheKey,
+} from "./community/media/html-preview-source-cache"
 import { notifyAccountStorageReset } from "./account-storage-reset"
 import {
   clearGenUiSourceChannels,
@@ -558,6 +564,7 @@ export type QualifiedPersister = Persister & { dehydrateCoalesceMs?: number; sto
 function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
   return isVideoPreviewCacheKey(key)
     || isHtmlPreviewHeightCacheKey(key)
+    || isHtmlPreviewSourceCacheKey(key)
     || isGenUiSourceCacheKey(key)
     || typeof key === "string" && /^alook:(?:qc:[^:]+|business:v\d+):[^:]+(?::application)?:client$/.test(key)
 }
@@ -742,6 +749,7 @@ async function retireChannelRows(store: IDBObjectStore, key: string, userId: str
   store.put(fences, channelFenceKey(userId))
   await clearVideoPreviewChannels(store, userId, scopes)
   await clearHtmlPreviewHeightChannels(store, userId, scopes)
+  await clearHtmlPreviewSourceChannels(store, userId, scopes)
   await clearGenUiSourceChannels(store, userId, scopes)
   const decoded = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
   if (decoded) {
@@ -754,6 +762,7 @@ export async function clearPersistedCache(userId: string | null): Promise<void> 
   invalidateColdIdentityHandoff()
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateHtmlPreviewSourceMemoryCache()
   invalidateGenUiSourceMemoryCache()
   notifyAccountStorageReset()
   await cacheTransaction("readwrite", (store) => clearAccountRows(store, userId), { timeoutMs: IDB_RETIRE_TIMEOUT_MS })
@@ -779,6 +788,8 @@ export async function getPersistedCacheSizeBytes(signal?: AbortSignal): Promise<
         total += videoPreviewSizeBytes(cursor.value)
       } else if (isHtmlPreviewHeightCacheKey(cursor.key)) {
         total += htmlPreviewHeightSizeBytes(cursor.value)
+      } else if (isHtmlPreviewSourceCacheKey(cursor.key)) {
+        total += htmlPreviewSourceSizeBytes(cursor.value)
       } else if (isGenUiSourceCacheKey(cursor.key)) {
         total += genUiSourceSizeBytes(cursor.value)
       }
@@ -797,6 +808,7 @@ export async function clearAllPersistedCaches(): Promise<void> {
   invalidateColdIdentityHandoff()
   invalidateVideoMemoryDimensionsCache()
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateHtmlPreviewSourceMemoryCache()
   invalidateGenUiSourceMemoryCache()
   notifyAccountStorageReset()
   await cacheTransaction("readwrite", (store) => new Promise<void>((resolve, reject) => {

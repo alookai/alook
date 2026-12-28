@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MAX_HTML_PREVIEW_BYTES } from "@alook/shared/html-preview-rules"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { webSdk } from "@/lib/alook-sdk"
 import { createEpochScopedLruCache } from "./preview-cache-utils"
@@ -9,6 +10,7 @@ export { HTML_PREVIEW_SANDBOX } from "@alook/shared/html-preview-csp"
 
 export const HTML_PREVIEW_TOKEN_STALE_TIME_MS = 10 * 60_000
 export const HTML_PREVIEW_TOKEN_GC_TIME_MS = 12 * 60_000
+export const HTML_PREVIEW_SOURCE_GC_TIME_MS = 30 * 60_000
 
 const MAX_KNOWN_LOADED_HTML_PREVIEW_URLS = 256
 const knownLoadedPreviewUrls = createEpochScopedLruCache<true>(MAX_KNOWN_LOADED_HTML_PREVIEW_URLS)
@@ -79,6 +81,58 @@ export function resolveHtmlPreviewPreconnectOrigin(hostname?: string): string | 
   if (normalized === "alook.ai") return PRODUCTION_HTML_PREVIEW_ORIGIN
   if (normalized === "staging.alook.ai") return STAGING_HTML_PREVIEW_ORIGIN
   return null
+}
+
+export function resolveHtmlPreviewSandboxOrigin(currentOrigin?: string): string | null {
+  const pageOrigin = currentOrigin ?? (typeof window !== "undefined" ? window.location.origin : "")
+  if (!pageOrigin) return null
+  try {
+    const parsed = new URL(pageOrigin)
+    const host = stripTrailingDots(parsed.hostname)
+    if (parsed.protocol === "https:" && (parsed.port === "" || parsed.port === "443")) {
+      return resolveHtmlPreviewPreconnectOrigin(host)
+    }
+    if (parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) {
+      return `http://preview.alook.page.localhost${parsed.port ? `:${parsed.port}` : ""}`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function buildHtmlPreviewSandboxUrl(
+  attachmentUrl: string,
+  appVersion = "",
+  currentOrigin?: string,
+): string | null {
+  if (!parseHtmlPreviewAttachmentTarget(attachmentUrl)) return null
+  const origin = resolveHtmlPreviewSandboxOrigin(currentOrigin)
+  if (!origin) return null
+  const version = appVersion.slice(0, 64)
+  return version ? `${origin}/_sandbox?v=${encodeURIComponent(version)}` : `${origin}/_sandbox`
+}
+
+export async function fetchHtmlPreviewSource(
+  attachmentUrl: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!parseHtmlPreviewAttachmentTarget(attachmentUrl)) {
+    throw new Error("Unsupported HTML attachment URL")
+  }
+  const res = await fetch(attachmentUrl, { credentials: "include", signal })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch HTML preview (${res.status})`)
+  }
+  const buffer = await res.arrayBuffer()
+  if (buffer.byteLength > MAX_HTML_PREVIEW_BYTES) {
+    throw new Error("HTML exceeds the preview limit")
+  }
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer)
+  if (!text.trim() || text.includes("\0")) {
+    throw new Error("Invalid HTML document")
+  }
+  return text
 }
 
 export function verifyHtmlPreviewUrl(

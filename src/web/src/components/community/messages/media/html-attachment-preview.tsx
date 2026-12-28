@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
-import { useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
@@ -13,9 +13,12 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
 import {
+  buildHtmlPreviewSandboxUrl,
+  fetchHtmlPreviewSource,
   fetchHtmlPreviewToken,
   forgetKnownLoadedHtmlPreviewUrl,
   HTML_PREVIEW_SANDBOX,
+  HTML_PREVIEW_SOURCE_GC_TIME_MS,
   HTML_PREVIEW_TOKEN_GC_TIME_MS,
   HTML_PREVIEW_TOKEN_STALE_TIME_MS,
   isKnownLoadedHtmlPreviewUrl,
@@ -24,6 +27,13 @@ import {
   resolveHtmlPreviewPreconnectOrigin,
   staticFixtureHtmlPreviewUrl,
 } from "@/lib/community/media/html-preview-policy"
+import {
+  captureHtmlPreviewSourceOwner,
+  readHtmlPreviewMemorySource,
+  readHtmlPreviewSource,
+  saveHtmlPreviewSource,
+  writeHtmlPreviewMemorySource,
+} from "@/lib/community/media/html-preview-source-cache"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import {
   useHtmlPreviewBridge,
@@ -50,30 +60,35 @@ const MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT = 80
 const FULLSCREEN_GROWTH_LOOP_WINDOW_MS = 250
 const FULLSCREEN_MAX_CONSECUTIVE_GROWTHS = 4
 
+type PreviewSource = ReturnType<typeof usePreviewSource>
+
 function HtmlPreviewFullscreenFrame({
   name,
-  url,
-  tokenError,
+  source,
   onRetry,
-  resolvedTheme,
-  themeRevisionKey,
-  fontSheet,
 }: {
   name: string
-  url: string | null
-  tokenError: boolean
+  source: PreviewSource
   onRetry: () => void
-  resolvedTheme: string | undefined
-  themeRevisionKey: string
-  fontSheet: string | undefined
 }) {
+  const {
+    url,
+    sandboxMode,
+    renderHtml,
+    warmSource,
+    fallbackToToken,
+    tokenError,
+    resolvedTheme,
+    themeRevisionKey,
+    fontSheet,
+  } = source
   const owner = useApplicationOwner()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [heightEpoch, setHeightEpoch] = useState(0)
   const [heightState, setHeightState] = useState<{ key: string; height: number | null }>({ key: "", height: null })
   const growthGuardRef = useRef({ key: "", width: 0, height: 0, lastGrowAt: 0, streak: 0 })
   const heightKey = `${heightEpoch}:${url ?? ""}`
-  const warm = isKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
+  const warm = warmSource || isKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
   const applyMeasuredHeight = (rawHeight: number, key: string) => {
     const next = Math.max(
       MIN_FULLSCREEN_HTML_PREVIEW_HEIGHT,
@@ -130,6 +145,9 @@ function HtmlPreviewFullscreenFrame({
     themeRevisionKey,
     fontSheet,
     warm,
+    sandboxMode,
+    renderHtml,
+    onSandboxUnavailable: fallbackToToken,
     recordHeight: recordFullscreenHeight,
     reportScrollMetrics: reportFullscreenScroll,
     onReady: () => markKnownLoadedHtmlPreviewUrl(owner.queryClient, url),
@@ -204,6 +222,9 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
   const appVersion = process.env.NEXT_PUBLIC_APP_VERSION ?? ""
   const isStaticFixture = isStaticFixtureHtmlPreviewUrl(attachment.url)
   const staticUrl = isStaticFixture ? staticFixtureHtmlPreviewUrl(attachment.url, appVersion) : null
+  const sandboxUrl = isStaticFixture ? null : buildHtmlPreviewSandboxUrl(attachment.url, appVersion)
+  const [sandboxFallback, setSandboxFallback] = useState(false)
+  const useSandbox = Boolean(sandboxUrl) && !sandboxFallback
   const [tokenAttempt, setTokenAttempt] = useState(initialAttempt)
   const preconnectOrigin = useMemo(
     () => (isStaticFixture ? null : resolveHtmlPreviewPreconnectOrigin()),
@@ -212,9 +233,41 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
   if (mounted && preconnectOrigin) {
     preconnect(preconnectOrigin)
   }
+  const memorySource = !isStaticFixture && useSandbox
+    ? readHtmlPreviewMemorySource(owner.queryClient, id)
+    : undefined
+  const sourceQuery = useQuery({
+    queryKey: applicationKey(owner, "html-preview-source", id, attachment.url),
+    enabled: mounted && useSandbox,
+    staleTime: Infinity,
+    gcTime: HTML_PREVIEW_SOURCE_GC_TIME_MS,
+    retry: false,
+    initialData: memorySource,
+    queryFn: async ({ signal }) => {
+      const token = captureApplicationOwner(owner)
+      assertApplicationOwner(token, signal)
+      const persistedOwner = await captureHtmlPreviewSourceOwner(owner.userId, attachment.url)
+      assertApplicationOwner(token, signal)
+      if (persistedOwner) {
+        const persisted = await readHtmlPreviewSource(persistedOwner, id, attachment.url)
+        assertApplicationOwner(token, signal)
+        if (persisted !== null) {
+          writeHtmlPreviewMemorySource(owner.queryClient, id, persisted)
+          return persisted
+        }
+      }
+      const text = await fetchHtmlPreviewSource(attachment.url, signal)
+      assertApplicationOwner(token, signal)
+      writeHtmlPreviewMemorySource(owner.queryClient, id, text)
+      if (persistedOwner) {
+        void saveHtmlPreviewSource(persistedOwner, id, attachment.url, text)
+      }
+      return text
+    },
+  }, owner.queryClient)
   const tokenQuery = useQuery({
     queryKey: applicationKey(owner, "html-preview-token", id, attachment.url, appVersion, tokenAttempt),
-    enabled: mounted && !isStaticFixture,
+    enabled: mounted && !isStaticFixture && !useSandbox,
     staleTime: HTML_PREVIEW_TOKEN_STALE_TIME_MS,
     gcTime: HTML_PREVIEW_TOKEN_GC_TIME_MS,
     retry: false,
@@ -226,7 +279,8 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
       return result
     },
   }, owner.queryClient)
-  const url = staticUrl ?? tokenQuery.data?.previewUrl ?? null
+  const url = staticUrl ?? (useSandbox ? sandboxUrl : tokenQuery.data?.previewUrl ?? null)
+  const renderHtml = useSandbox ? (sourceQuery.data ?? null) : null
   const fontSheet = useQuery({
     queryKey: applicationKey(owner, "html-preview-fonts", fonts), enabled: mounted && fonts.length > 0,
     staleTime: Infinity, retry: false,
@@ -238,11 +292,19 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
       return css
     },
   }, owner.queryClient).data
+  const fallbackToToken = useCallback(() => {
+    setSandboxFallback(true)
+  }, [])
   const refresh = () => {
-    if (!isStaticFixture) setTokenAttempt(prev => typeof prev === "number" ? prev + 1 : crypto.randomUUID())
+    if (isStaticFixture) return
+    if (useSandbox) {
+      void sourceQuery.refetch()
+      return
+    }
+    setTokenAttempt(prev => typeof prev === "number" ? prev + 1 : crypto.randomUUID())
   }
   const ensureFresh = (inPane: boolean) => {
-    if (!isStaticFixture) {
+    if (!isStaticFixture && !useSandbox) {
       const expiresAtMs = tokenQuery.data?.expiresAt ? Date.parse(tokenQuery.data.expiresAt) : NaN
       if (!Number.isFinite(expiresAtMs) || expiresAtMs - Date.now() < 60_000) {
         const next = inPane || typeof tokenAttempt === "string" ? crypto.randomUUID() : tokenAttempt + 1
@@ -252,13 +314,31 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
     }
     return tokenAttempt
   }
-  return { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, ensureFresh, tokenError: !isStaticFixture && mounted && tokenQuery.isError }
+  const tokenError = !isStaticFixture && mounted && (useSandbox ? sourceQuery.isError : tokenQuery.isError)
+  return {
+    resolvedTheme,
+    themeRevisionKey,
+    fontSheet,
+    url,
+    sandboxMode: useSandbox,
+    renderHtml,
+    warmSource: Boolean(memorySource),
+    fallbackToToken,
+    refresh,
+    ensureFresh,
+    tokenError,
+  }
 }
 
-function HtmlPaneDocument({ attachment, initialAttempt }: { attachment: FileAttachment & { id: string }; initialAttempt: string | number }) {
-  const { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, tokenError } = usePreviewSource(attachment, true, initialAttempt)
-  return <HtmlPreviewFullscreenFrame name={attachment.name} url={url} tokenError={tokenError}
-    onRetry={refresh} resolvedTheme={resolvedTheme} themeRevisionKey={themeRevisionKey} fontSheet={fontSheet} />
+function HtmlPaneDocument({
+  attachment,
+  initialAttempt,
+}: {
+  attachment: FileAttachment & { id: string }
+  initialAttempt: string | number
+}) {
+  const source = usePreviewSource(attachment, true, initialAttempt)
+  return <HtmlPreviewFullscreenFrame name={attachment.name} source={source} onRetry={source.refresh} />
 }
 
 export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachment & { id: string } }) {
@@ -299,8 +379,21 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     handleThumbPointerDown,
   } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
   const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
-  const { resolvedTheme, themeRevisionKey, fontSheet, url, refresh, tokenError, ensureFresh } = usePreviewSource(attachment, mounted)
-  const warm = isKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
+  const source = usePreviewSource(attachment, mounted)
+  const {
+    resolvedTheme,
+    themeRevisionKey,
+    fontSheet,
+    url,
+    sandboxMode,
+    renderHtml,
+    warmSource,
+    fallbackToToken,
+    refresh,
+    tokenError,
+    ensureFresh,
+  } = source
+  const warm = warmSource || isKnownLoadedHtmlPreviewUrl(owner.queryClient, url)
   const {
     attempt,
     status: bridgeStatus,
@@ -318,6 +411,9 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     themeRevisionKey,
     fontSheet,
     warm,
+    sandboxMode,
+    renderHtml,
+    onSandboxUnavailable: fallbackToToken,
     recordHeight,
     reportScrollMetrics,
     onReady: () => markKnownLoadedHtmlPreviewUrl(owner.queryClient, url),
@@ -363,7 +459,10 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       onPointerEnter={handleRootPointerEnter}
       onPointerMove={handleRootPointerMove}
       onPointerLeave={handleRootPointerLeave}
-      className="group/block relative mx-0 my-2 block w-full min-w-0 max-w-full overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground"
+      className={cn(
+        "group/block relative -mx-1 my-2 block w-[calc(100%+0.5rem)] min-w-0 max-w-none",
+        "overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground",
+      )}
       style={!mounted || (!url && !error) ? { height: renderedHeight } : undefined}
     >
       {status === "ready" && (
@@ -470,15 +569,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         blockKind="html"
       >
         {fullscreenOpen && (
-          <HtmlPreviewFullscreenFrame
-            name={attachment.name}
-            url={url}
-            tokenError={tokenError}
-            onRetry={retry}
-            resolvedTheme={resolvedTheme}
-            themeRevisionKey={themeRevisionKey}
-            fontSheet={fontSheet}
-          />
+          <HtmlPreviewFullscreenFrame name={attachment.name} source={source} onRetry={retry} />
         )}
       </MessageBlockFullscreenModal>
     </div>
