@@ -158,6 +158,7 @@ export async function runOfflineMachineAlertProbe({
 
 export async function createLiveActiveSessionsFixture({
   baseUrl,
+  replaceMachineId = null,
   httpClientFactory = url => new HttpClient(url),
   webSocketFactory = (url, opts) => new globalThis.WebSocket(url, opts),
   fetchFn = globalThis.fetch,
@@ -166,7 +167,20 @@ export async function createLiveActiveSessionsFixture({
   const owner = httpClientFactory(baseUrl)
   await owner.auth(OWNER_EMAIL, 'PerfCheck Owner')
 
-  const pair = await owner.req('POST', '/api/community/machines/pair')
+  let pair
+  try {
+    pair = await owner.req('POST', '/api/community/machines/pair')
+  } catch (err) {
+    if (err?.status !== 409) throw err
+    let victimId = replaceMachineId
+    if (!victimId) {
+      const list = await owner.req('GET', '/api/community/machines?view=list').catch(() => ({ machines: [] }))
+      victimId = list?.machines?.[0]?.id ?? null
+    }
+    if (!victimId) throw err
+    await owner.req('DELETE', `/api/community/machines/${encodeURIComponent(victimId)}`, { cascade: true })
+    pair = await owner.req('POST', '/api/community/machines/pair')
+  }
   if (!pair?.tokenId) return null
 
   const activateRes = await fetchFn(`${baseUrl}/api/community/daemon/activate`, {
@@ -210,7 +224,9 @@ export async function createLiveActiveSessionsFixture({
     if (botId) {
       await owner.req('DELETE', `/api/community/bots/${encodeURIComponent(botId)}`).catch(() => {})
     }
-    await owner.req('DELETE', `/api/community/machines/${encodeURIComponent(machineId)}`).catch(() => {})
+    await owner
+      .req('DELETE', `/api/community/machines/${encodeURIComponent(machineId)}`, { cascade: true })
+      .catch(() => {})
   }
 
   try {
@@ -283,6 +299,7 @@ export async function runActiveSessionsPopoverProbe({
   page,
   cdp,
   baseUrl,
+  replaceMachineId = null,
   coveredSurfaces,
   scenarioTraces,
   leakProbes,
@@ -291,7 +308,7 @@ export async function runActiveSessionsPopoverProbe({
   withCdpTraceFn = withAlookCdpTrace,
   sampleCdpMetricsFn = sampleCdpMetrics,
 }) {
-  const fixture = await setupActiveSessionFn({ baseUrl })
+  const fixture = await setupActiveSessionFn({ baseUrl, replaceMachineId })
   if (!fixture) return
 
   const triggerBtn = page.locator('[data-testid="community-server-rail-active-sessions"]').first()

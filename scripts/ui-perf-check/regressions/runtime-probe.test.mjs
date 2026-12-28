@@ -958,6 +958,44 @@ test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, an
   })
   assert.equal(missingBot, null)
   assert.ok(reqLog.includes('DELETE /api/community/machines/m_nobot'))
+
+  // Recovers from 409 MACHINE_LIMIT_REACHED by cascade-deleting the existing machine slot and retrying pair
+  const retryLog = []
+  let pairAttempts = 0
+  const quotaFixture = await createLiveActiveSessionsFixture({
+    baseUrl: 'http://localhost:3000',
+    httpClientFactory: () => ({
+      async auth() { return { user: { id: 'u1' } } },
+      async req(method, path, body) {
+        retryLog.push({ method, path, body })
+        if (path === '/api/community/machines/pair') {
+          pairAttempts += 1
+          if (pairAttempts === 1) {
+            const err = new Error('MACHINE_LIMIT_REACHED')
+            err.status = 409
+            throw err
+          }
+          return { tokenId: 'tok_retry' }
+        }
+        if (path === '/api/community/machines?view=list') {
+          return { machines: [{ id: 'm_old', status: pairAttempts === 1 ? 'offline' : 'online' }] }
+        }
+        if (path === '/api/community/bots') return { bot: { id: 'bot_retry' } }
+        return {}
+      },
+    }),
+    webSocketFactory: () => makeSocket(),
+    fetchFn: async () => ({
+      ok: true,
+      async json() { return { machineId: 'm_old', credential: 'cred_retry' } },
+    }),
+    pollDelayMs: 0,
+  })
+  assert.equal(quotaFixture.botId, 'bot_retry')
+  assert.ok(
+    retryLog.some(r => r.method === 'DELETE' && r.path === '/api/community/machines/m_old' && r.body?.cascade === true),
+  )
+  await quotaFixture.cleanup()
 })
 
 test(

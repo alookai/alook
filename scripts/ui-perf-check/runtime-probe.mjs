@@ -163,6 +163,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
       page,
       cdp,
       baseUrl,
+      replaceMachineId: dataset.offlineMachineId ?? null,
       coveredSurfaces,
       scenarioTraces,
       leakProbes,
