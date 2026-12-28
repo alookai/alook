@@ -1160,11 +1160,13 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
   it("serves warm media-cache hits synchronously and holds blob leases until unmount", async () => {
     const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     const blobUrl = "blob:https://alook.test/cached-warm-1"
-    const resolveObjectUrl = vi.fn(async () => blobUrl)
+    const readCachedObjectUrl = vi.fn(async () => blobUrl)
+    const warmCache = vi.fn()
     const adapter: MediaCacheAdapter = {
       canCacheUrl: (url) => url.startsWith("/api/community/"),
       peekObjectUrl: (url) => (url === "/api/community/channels/ch_1/attachments/a_1" ? blobUrl : null),
-      resolveObjectUrl,
+      readCachedObjectUrl,
+      warmCache,
     }
     const unregister = registerMediaCacheAdapter(adapter)
     expect(getMediaCacheAdapter()).toBe(adapter)
@@ -1178,7 +1180,12 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
       expect(img).toHaveAttribute("src", blobUrl)
       expect(img).toHaveAttribute("loading", "eager")
       expect(view.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
-      expect(resolveObjectUrl).not.toHaveBeenCalled()
+      expect(readCachedObjectUrl).not.toHaveBeenCalled()
+
+      setImageMetrics(img)
+      fireEvent.load(img)
+      await act(async () => { await Promise.resolve() })
+      expect(warmCache).not.toHaveBeenCalled()
 
       // Evicting from the backing pool must wait until the mounted image releases its lease.
       scheduleBlobUrlRevoke(blobUrl)
@@ -1192,17 +1199,19 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
     }
   })
 
-  it("resolves cold cacheable URLs asynchronously, falls back on blob error or null, and avoids leaks", async () => {
+  it("reads IDB first, loads native img on miss then warms cache, and falls back on blob error", async () => {
     const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     const blobUrl = "blob:https://alook.test/cached-async-1"
     let resolvePending!: (url: string | null) => void
-    const resolveObjectUrl = vi.fn(() => new Promise<string | null>((resolve) => {
+    const readCachedObjectUrl = vi.fn(() => new Promise<string | null>((resolve) => {
       resolvePending = resolve
     }))
+    const warmCache = vi.fn()
     const adapter: MediaCacheAdapter = {
       canCacheUrl: (url) => url.startsWith("/api/community/"),
       peekObjectUrl: () => null,
-      resolveObjectUrl,
+      readCachedObjectUrl,
+      warmCache,
     }
 
     const view = render(
@@ -1216,7 +1225,7 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
       ),
     )
     expect(contentImage(view.container).getAttribute("src")).toBeNull()
-    expect(resolveObjectUrl).toHaveBeenCalledTimes(1)
+    expect(readCachedObjectUrl).toHaveBeenCalledTimes(1)
 
     await act(async () => {
       resolvePending(blobUrl)
@@ -1233,27 +1242,51 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
     scheduleBlobUrlRevoke(blobUrl)
     expect(revokeSpy).toHaveBeenCalledWith(blobUrl)
 
-    // Network failure then retry re-invokes the cache adapter cleanly.
-    fireEvent.error(fallbackImg)
+    // Native img load after fallback warms the persistent media cache in the background.
+    setImageMetrics(fallbackImg)
+    fireEvent.load(fallbackImg)
+    await act(async () => { await Promise.resolve() })
+    expect(warmCache).toHaveBeenCalledWith("/api/community/channels/ch_1/attachments/a_2")
+
+    // Cold IDB miss falls back to raw source and retry re-checks IDB cleanly.
+    view.rerender(
+      React.createElement(
+        MediaCacheAdapterContext,
+        { value: adapter },
+        React.createElement(RemoteContentImage, {
+          src: "/api/community/channels/ch_1/attachments/a_3",
+          alt: "Cold miss",
+        }),
+      ),
+    )
+    await act(async () => {
+      resolvePending(null)
+      await Promise.resolve()
+    })
+    const coldImg = contentImage(view.container)
+    expect(coldImg).toHaveAttribute("src", "/api/community/channels/ch_1/attachments/a_3")
+    fireEvent.error(coldImg)
     expect(contentImage(view.container)).toHaveAttribute("data-remote-image-state", "error")
-    resolveObjectUrl.mockRejectedValueOnce(new Error("idb unavailable"))
+    readCachedObjectUrl.mockRejectedValueOnce(new Error("idb unavailable"))
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     await act(async () => { await Promise.resolve() })
-    expect(resolveObjectUrl).toHaveBeenCalledTimes(2)
-    expect(contentImage(view.container)).toHaveAttribute("src", "/api/community/channels/ch_1/attachments/a_2")
+    expect(readCachedObjectUrl).toHaveBeenCalledTimes(3)
+    expect(contentImage(view.container)).toHaveAttribute("src", "/api/community/channels/ch_1/attachments/a_3")
     view.unmount()
   })
 
   it("bypasses non-cacheable URLs and recovers cleanly when Activity hides during async resolve", async () => {
     let warmUrl: string | null = null
     let resolveFirst!: (url: string | null) => void
-    const resolveObjectUrl = vi.fn(() => new Promise<string | null>((resolve) => {
+    const readCachedObjectUrl = vi.fn(() => new Promise<string | null>((resolve) => {
       resolveFirst = resolve
     }))
+    const warmCache = vi.fn()
     const adapter: MediaCacheAdapter = {
       canCacheUrl: (url) => url.startsWith("/api/community/"),
       peekObjectUrl: () => warmUrl,
-      resolveObjectUrl,
+      readCachedObjectUrl,
+      warmCache,
     }
     const unregister = registerMediaCacheAdapter(adapter)
     try {
@@ -1262,7 +1295,7 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
         alt: "Plain",
       }))
       expect(nonCacheable.container.querySelector('img[src="/external-plain.png"]')).toBeTruthy()
-      expect(resolveObjectUrl).not.toHaveBeenCalled()
+      expect(readCachedObjectUrl).not.toHaveBeenCalled()
       nonCacheable.unmount()
 
       const ActivityHost = React.Activity as React.ComponentType<{
@@ -1278,7 +1311,7 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
         }),
       )
       const view = render(tree("visible"))
-      expect(resolveObjectUrl).toHaveBeenCalledTimes(1)
+      expect(readCachedObjectUrl).toHaveBeenCalledTimes(1)
       view.rerender(tree("hidden"))
       await act(async () => {
         resolveFirst("blob:https://alook.test/stale-hidden")

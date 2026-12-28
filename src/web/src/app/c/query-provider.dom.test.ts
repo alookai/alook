@@ -212,6 +212,8 @@ describe("QueryProvider profile account lifecycle", () => {
       expect(adapter?.canCacheUrl("/api/community/channels/ch_1/attachments/att_1")).toBe(true)
       expect(adapter?.canCacheUrl("https://external.example/image.png")).toBe(false)
       expect(adapter?.peekObjectUrl("/api/community/channels/ch_1/attachments/att_1")).toBeNull()
+      expect(await adapter?.readCachedObjectUrl("/api/community/channels/ch_1/attachments/att_1")).toBeNull()
+      adapter?.warmCache("https://external.example/image.png")
     } finally {
       act(() => renderer.unmount())
     }

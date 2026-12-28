@@ -19,7 +19,8 @@ export type RemoteImageStatus = "pending" | "ready" | "error"
 export interface MediaCacheAdapter {
   canCacheUrl: (rawUrl: string) => boolean
   peekObjectUrl: (rawUrl: string) => string | null
-  resolveObjectUrl: (rawUrl: string) => Promise<string | null>
+  readCachedObjectUrl: (rawUrl: string) => Promise<string | null>
+  warmCache: (rawUrl: string) => void
 }
 
 export const MediaCacheAdapterContext = createContext<MediaCacheAdapter | null>(null)
@@ -241,7 +242,7 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
     }
     const token = { source: rawSource, attempt, generation }
     pendingResolve.current = token
-    void adapter.resolveObjectUrl(rawSource).then(
+    void adapter.readCachedObjectUrl(rawSource).then(
       (blobUrl) => {
         if (pendingResolve.current === token) pendingResolve.current = null
         const current = store.get()
@@ -307,8 +308,11 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
       dispatch({ type: "error", attempt, source }, generation)
       return
     }
+    if (adapter && source && current.resolvedSource === source && adapter.canCacheUrl(source)) {
+      adapter.warmCache(source)
+    }
     dispatch({ type: "ready", attempt, image, source }, generation)
-  }, [store, dispatch, matchesSource, source])
+  }, [adapter, store, dispatch, matchesSource, source])
 
   const checkComplete = useCallback((image: HTMLImageElement) => {
     const current = store.get()
@@ -318,8 +322,11 @@ export function useRemoteImageAttempt({ source, retainImage = false }: { source?
       dispatch({ type: "error", attempt: current.attempt, source })
       return
     }
+    if (adapter && source && current.resolvedSource === source && adapter.canCacheUrl(source)) {
+      adapter.warmCache(source)
+    }
     dispatch({ type: "ready", attempt: current.attempt, image, source, synchronous: true })
-  }, [dispatch, matchesSource, source, store])
+  }, [adapter, dispatch, matchesSource, source, store])
 
   const imageRef = useCallback<RefCallback<HTMLImageElement>>((image) => {
     node.current = image

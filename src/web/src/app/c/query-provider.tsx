@@ -227,7 +227,8 @@ function ScopedQueryProvider({
       ? {
           canCacheUrl: (url) => mediaCache.canonicalizeUrl(url) !== null,
           peekObjectUrl: (url) => mediaCache.peekObjectUrl(userId, url),
-          resolveObjectUrl: (url) => mediaCache.resolveObjectUrl(userId, url),
+          readCachedObjectUrl: (url) => mediaCache.readCachedObjectUrl(userId, url),
+          warmCache: (url) => { void mediaCache.warmCache(userId, url) },
         }
       : null
   ), [userId])
