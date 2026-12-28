@@ -2,7 +2,7 @@ import staticContractInput0 from "./shell-frame-overlays.tsx?raw"
 import { createElement } from "react"
 import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, waitFor } from "@/test/react-dom-harness"
+import { act, render, waitFor } from "@/test/react-dom-harness"
 import { desktopOnboardingCompletedKey } from "@/lib/community/desktop-onboarding"
 import { writeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
@@ -351,6 +351,56 @@ describe("ShellFrameOverlays", () => {
     await waitFor(() => {
       expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(1)
     })
+
+    // Switching A -> B (completed) -> A (now completed) clears desktopActivatedFor cleanly
+    newDeskView.rerender(createElement(ShellFrameOverlays, {
+      controller: makeController({ currentUser: { id: "u-desk-done", name: "Done", avatar: "D" } }),
+      breakpoint: "desktop",
+    }))
+    expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+
+    writeNavigationMemory(desktopOnboardingCompletedKey("u-desk-new"), "1")
+    newDeskView.rerender(createElement(ShellFrameOverlays, {
+      controller: makeController({ currentUser: { id: "u-desk-new", name: "Desk", avatar: "D" } }),
+      breakpoint: "desktop",
+    }))
+    expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
     newDeskView.unmount()
+  })
+
+  it("silently suppresses inline fallback UI when DesktopOnboardingPrompt chunk load fails", async () => {
+    vi.resetModules()
+    vi.doMock("./shell-overlays-bundle", () => Promise.reject(new Error("chunk failed")))
+    gateEnv.registry = {
+      accountId: "u-desk-fail",
+      isOnlineAccount: () => true,
+      authenticationBindings: { subscribe: () => ({ unsubscribe: () => {} }) },
+    }
+    gateEnv.tauri = true
+    gateEnv.desktop = true
+
+    const { ShellFrameOverlays: FailingShellFrameOverlays } = await import("./shell-frame-overlays")
+    const view = render(createElement(FailingShellFrameOverlays, {
+      controller: makeController({
+        currentUser: { id: "u-desk-fail", name: "Fail", avatar: "F" },
+        profile: null,
+        preview: null,
+        attachmentPreview: null,
+        forwardedPreview: null,
+        activePage: null,
+        editingProfile: false,
+        pendingAvatarCrop: null,
+      }),
+      breakpoint: "desktop",
+    }))
+
+    await act(async () => {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 20))
+    })
+    expect(view.container.querySelector('[role="alert"]')).toBeNull()
+    expect(view.container.querySelector("button")).toBeNull()
+    expect(view.container.textContent).toBe("")
+    view.unmount()
+    vi.doUnmock("./shell-overlays-bundle")
   })
 })

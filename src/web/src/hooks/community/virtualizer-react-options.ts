@@ -154,7 +154,12 @@ export function scrollCommunityVirtualizerElement<TScrollElement extends Element
   options: { adjustments?: number; behavior?: ScrollBehavior },
   instance: Virtualizer<TScrollElement, TItemElement>,
 ): void {
-  if (offset === 0 && !options.adjustments && (instance.scrollOffset === null || instance.scrollOffset === 0)) {
+  if (
+    offset === 0
+    && !options.adjustments
+    && (instance.scrollOffset === null || instance.scrollOffset === 0)
+    && (instance.scrollElement?.scrollTop ?? 0) === 0
+  ) {
     return
   }
   elementScroll(offset, options, instance)

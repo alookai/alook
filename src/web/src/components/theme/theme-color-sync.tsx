@@ -13,19 +13,17 @@ import {
 
 export { syncThemeColorToVisibleBackground };
 
-function isThemeRelevantHeadNode(node: Node): boolean {
-  if (!(node instanceof Element)) return false
-  const tag = node.tagName
-  if (tag === "META") return node.getAttribute("name")?.toLowerCase() === "theme-color"
-  if (tag === "STYLE") return true
-  if (tag === "LINK") return node.getAttribute("rel")?.toLowerCase() === "stylesheet"
-  return false
-}
-
 function isStylesheetHeadNode(node: Node): boolean {
   if (!(node instanceof Element)) return false
-  if (node.tagName === "STYLE") return true
-  return node.tagName === "LINK" && node.getAttribute("rel")?.toLowerCase() === "stylesheet"
+  return node.tagName === "STYLE"
+    || (node.tagName === "LINK" && node.getAttribute("rel")?.toLowerCase() === "stylesheet")
+}
+
+function isThemeRelevantHeadNode(node: Node): boolean {
+  if (isStylesheetHeadNode(node)) return true
+  return node instanceof Element
+    && node.tagName === "META"
+    && node.getAttribute("name")?.toLowerCase() === "theme-color"
 }
 
 function shouldInvalidateCacheForMutation(record: MutationRecord): boolean {

@@ -334,7 +334,10 @@ function QuickSwitcherPaletteBody({
     () => (effectiveRenderLimit >= flatResults.length ? flatResults : flatResults.slice(0, effectiveRenderLimit)),
     [effectiveRenderLimit, flatResults],
   )
-  const visibleResultsKey = `${visibleResults.length}:${visibleResults[0]?.id ?? ""}:${visibleResults.at(-1)?.id ?? ""}`
+  const visibleResultsKey = useMemo(
+    () => visibleResults.map((item) => item.id).join("\0"),
+    [visibleResults],
+  )
 
   useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResultsKey)
 

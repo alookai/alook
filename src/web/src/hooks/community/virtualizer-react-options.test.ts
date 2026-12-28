@@ -197,26 +197,24 @@ describe("observeCommunityVirtualizerRect", () => {
 
   it("skips no-op initial scrollTo(0) at top and forwards real scrolls in scrollCommunityVirtualizerElement", () => {
     const scrollTo = vi.fn()
-    const scrollEl = { scrollTo } as unknown as HTMLDivElement
-    scrollCommunityVirtualizerElement(0, {}, {
-      scrollElement: scrollEl,
-      scrollOffset: null,
+    const mkInstance = (scrollOffset: number | null, scrollTop = 0) => ({
+      scrollElement: { scrollTo, scrollTop } as unknown as HTMLDivElement,
+      scrollOffset,
       options: { horizontal: false },
-    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>)
+    }) as unknown as Virtualizer<HTMLDivElement, HTMLElement>
+
+    scrollCommunityVirtualizerElement(0, {}, mkInstance(null, 0))
+    scrollCommunityVirtualizerElement(0, {}, mkInstance(0, 0))
     expect(scrollTo).not.toHaveBeenCalled()
 
-    scrollCommunityVirtualizerElement(0, {}, {
-      scrollElement: scrollEl,
-      scrollOffset: 0,
-      options: { horizontal: false },
-    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>)
-    expect(scrollTo).not.toHaveBeenCalled()
+    // Non-zero live DOM scrollTop forces delegation even when cached scrollOffset is still 0.
+    scrollCommunityVirtualizerElement(0, {}, mkInstance(0, 180))
+    expect(scrollTo).toHaveBeenCalledTimes(1)
 
-    scrollCommunityVirtualizerElement(120, {}, {
-      scrollElement: scrollEl,
-      scrollOffset: 0,
-      options: { horizontal: false },
-    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>)
-    expect(scrollTo).toHaveBeenCalledOnce()
+    scrollCommunityVirtualizerElement(0, {}, mkInstance(240, 0))
+    expect(scrollTo).toHaveBeenCalledTimes(2)
+
+    scrollCommunityVirtualizerElement(120, {}, mkInstance(0, 0))
+    expect(scrollTo).toHaveBeenCalledTimes(3)
   })
 })

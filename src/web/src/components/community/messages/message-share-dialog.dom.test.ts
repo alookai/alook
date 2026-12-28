@@ -30,24 +30,10 @@ const sessionMocks = vi.hoisted(() => ({
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
   useCanonicalProfilesByUserId: () => profileState.map,
 }))
-vi.mock("@/lib/community/media/share-image-session", () => {
-  class ShareImageSessionError extends Error {
-    constructor(
-      readonly stage: "source" | "assets" | "fonts" | "freeze" | "rasterize",
-      readonly timedOut = false,
-      cause?: unknown,
-    ) {
-      super(`Share image failed during ${stage}`)
-      this.name = "ShareImageSessionError"
-      this.cause = cause
-    }
-  }
-  class ShareImageSessionBudgetError extends Error {
-    constructor(message: string) {
-      super(message)
-      this.name = "ShareImageSessionBudgetError"
-    }
-  }
+vi.mock("@/lib/community/media/share-image-session", async () => {
+  const { ShareImageSessionBudgetError, ShareImageSessionError } = await import(
+    "@/lib/community/media/share-image-errors"
+  )
   return {
     ShareImageSessionError,
     ShareImageSessionBudgetError,

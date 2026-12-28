@@ -208,6 +208,20 @@ function isChannelLikeKind(kind: QuickSwitcherItemKind): boolean {
   return kind === "channel" || kind === "forum" || kind === "thread"
 }
 
+function scoreWeightedField(
+  text: string | undefined,
+  lower: string,
+  token: string,
+  weight: number,
+  best: number,
+): number {
+  if (!text) return best
+  const raw = scoreLowerField(text, lower, token)
+  if (raw < 0) return best
+  const weighted = raw * weight
+  return weighted > best ? weighted : best
+}
+
 function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery, rawLower: string, isNumericHandle: boolean): number {
   const { tokens, sigil } = parsed
   if (tokens.length === 0) {
@@ -228,48 +242,15 @@ function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery, rawLower: strin
 
   for (let ti = 0; ti < tokens.length; ti++) {
     const token = tokens[ti]!
-    let bestTokenScore = -1
-    let matchedLabel = false
-
     const labelScore = scoreLowerField(item.label, prepared.labelLower, token)
-    if (labelScore >= 0) {
-      bestTokenScore = labelScore
-      matchedLabel = true
-    }
-    if (item.subtitle) {
-      const subScore = scoreLowerField(item.subtitle, prepared.subtitleLower, token)
-      if (subScore >= 0) {
-        const weighted = subScore * 0.65
-        if (weighted > bestTokenScore) {
-          bestTokenScore = weighted
-          matchedLabel = false
-        }
-      }
-    }
-    if (item.parentChannelName) {
-      const parentScore = scoreLowerField(item.parentChannelName, prepared.parentLower, token)
-      if (parentScore >= 0) {
-        const weighted = parentScore * 0.6
-        if (weighted > bestTokenScore) {
-          bestTokenScore = weighted
-          matchedLabel = false
-        }
-      }
-    }
-    if (item.keywords) {
-      const kwScore = scoreLowerField(item.keywords, prepared.keywordsLower, token)
-      if (kwScore >= 0) {
-        const weighted = kwScore * 0.55
-        if (weighted > bestTokenScore) {
-          bestTokenScore = weighted
-          matchedLabel = false
-        }
-      }
-    }
+    let bestTokenScore = labelScore
+    bestTokenScore = scoreWeightedField(item.subtitle, prepared.subtitleLower, token, 0.65, bestTokenScore)
+    bestTokenScore = scoreWeightedField(item.parentChannelName, prepared.parentLower, token, 0.6, bestTokenScore)
+    bestTokenScore = scoreWeightedField(item.keywords, prepared.keywordsLower, token, 0.55, bestTokenScore)
 
     if (bestTokenScore < 0) return -1
     totalScore += bestTokenScore
-    if (matchedLabel) labelTokenHits += 1
+    if (labelScore >= 0 && bestTokenScore === labelScore) labelTokenHits += 1
   }
 
   let score = Math.round(totalScore / tokens.length)

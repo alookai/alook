@@ -187,21 +187,16 @@ const MAX_VERIFIED_FRAME_PAINT_CACHE_SIZE = 32
 let edgeFadePropertyRegistered = false
 let activeViewTransitionToken: number | null = null
 const transitionSettledListeners = new Set<() => void>()
-const themeColorCacheInvalidators = new Set<() => void>()
 const verifiedFramePaintColors = new Map<string, string>()
+let themeColorCacheEpoch = 0
 
-export function onThemeColorCacheInvalidated(listener: () => void): () => void {
-  themeColorCacheInvalidators.add(listener)
-  return () => {
-    themeColorCacheInvalidators.delete(listener)
-  }
+export function getThemeColorCacheEpoch(): number {
+  return themeColorCacheEpoch
 }
 
 export function invalidateThemeColorCache(): void {
+  themeColorCacheEpoch += 1
   verifiedFramePaintColors.clear()
-  for (const listener of themeColorCacheInvalidators) {
-    listener()
-  }
 }
 
 export function isThemeViewTransitionActive(): boolean {

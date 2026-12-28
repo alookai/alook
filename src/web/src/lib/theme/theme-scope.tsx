@@ -29,8 +29,8 @@ import {
   type ThemePackId,
 } from "./registry"
 import {
+  getThemeColorCacheEpoch,
   isThemeViewTransitionActive,
-  onThemeColorCacheInvalidated,
 } from "./registry-core"
 import { useThemePack } from "./theme-context"
 import {
@@ -790,14 +790,14 @@ export { usePortalContainer }
 
 const MAX_VERIFIED_SIDEBAR_SEAM_CACHE_SIZE = 32
 const verifiedSidebarSeamColors = new Map<string, { sidebarBg: string; edgeColor: string }>()
-let sidebarSeamInvalidatorRegistered = false
+let sidebarSeamCacheEpoch = -1
 
-function ensureSidebarSeamInvalidatorRegistered(): void {
-  if (sidebarSeamInvalidatorRegistered) return
-  sidebarSeamInvalidatorRegistered = true
-  onThemeColorCacheInvalidated(() => {
-    verifiedSidebarSeamColors.clear()
-  })
+function setStyleVar(style: CSSStyleDeclaration, name: string, value: string): void {
+  if (value) {
+    if (style.getPropertyValue(name) !== value) style.setProperty(name, value)
+  } else if (style.getPropertyValue(name)) {
+    style.removeProperty(name)
+  }
 }
 
 export function useSyncShellActiveSidebarSeam({
@@ -812,54 +812,42 @@ export function useSyncShellActiveSidebarSeam({
   revisionKey: string
 }) {
   useLayoutEffect(() => {
-    ensureSidebarSeamInvalidatorRegistered()
     const shellRoot = shellRootRef.current
     if (!shellRoot) return
     if (!active) {
-      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")) {
-        shellRoot.style.removeProperty("--shell-active-sidebar-bg")
-      }
-      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")) {
-        shellRoot.style.removeProperty("--shell-active-sidebar-edge")
-      }
+      setStyleVar(shellRoot.style, "--shell-active-sidebar-bg", "")
+      setStyleVar(shellRoot.style, "--shell-active-sidebar-edge", "")
       return
     }
     const surface = surfaceRef.current
     if (!surface) return
-    const cached = isThemeViewTransitionActive()
-      ? verifiedSidebarSeamColors.get(revisionKey)
-      : undefined
-    let sidebarBg = cached?.sidebarBg ?? ""
-    let edgeColor = cached?.edgeColor ?? ""
-    if (!cached) {
+    const epoch = getThemeColorCacheEpoch()
+    if (sidebarSeamCacheEpoch !== epoch) {
+      verifiedSidebarSeamColors.clear()
+      sidebarSeamCacheEpoch = epoch
+    }
+    let entry = isThemeViewTransitionActive() ? verifiedSidebarSeamColors.get(revisionKey) : undefined
+    if (!entry) {
       const computed = getComputedStyle(surface)
-      sidebarBg = computed.getPropertyValue("--sidebar").trim()
-      edgeColor = computed.getPropertyValue("--shell-edge-color").trim()
+      const sidebarBg = computed.getPropertyValue("--sidebar").trim()
+      const edgeColor = computed.getPropertyValue("--shell-edge-color").trim()
         || computed.getPropertyValue("--border").trim()
+      entry = { sidebarBg, edgeColor }
       if (sidebarBg || edgeColor) {
         if (verifiedSidebarSeamColors.size >= MAX_VERIFIED_SIDEBAR_SEAM_CACHE_SIZE) {
           verifiedSidebarSeamColors.clear()
         }
-        verifiedSidebarSeamColors.set(revisionKey, { sidebarBg, edgeColor })
+        verifiedSidebarSeamColors.set(revisionKey, entry)
       }
     }
-    if (sidebarBg) {
-      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-bg") !== sidebarBg) {
-        shellRoot.style.setProperty("--shell-active-sidebar-bg", sidebarBg)
-      }
-    } else if (shellRoot.style.getPropertyValue("--shell-active-sidebar-bg")) {
-      shellRoot.style.removeProperty("--shell-active-sidebar-bg")
-    }
-    if (edgeColor) {
-      if (shellRoot.style.getPropertyValue("--shell-active-sidebar-edge") !== edgeColor) {
-        shellRoot.style.setProperty("--shell-active-sidebar-edge", edgeColor)
-      }
-    } else if (shellRoot.style.getPropertyValue("--shell-active-sidebar-edge")) {
-      shellRoot.style.removeProperty("--shell-active-sidebar-edge")
-    }
-    return () => {
-      shellRoot.style.removeProperty("--shell-active-sidebar-bg")
-      shellRoot.style.removeProperty("--shell-active-sidebar-edge")
-    }
+    setStyleVar(shellRoot.style, "--shell-active-sidebar-bg", entry.sidebarBg)
+    setStyleVar(shellRoot.style, "--shell-active-sidebar-edge", entry.edgeColor)
   }, [active, revisionKey, shellRootRef, surfaceRef])
+
+  useLayoutEffect(() => () => {
+    const shellRoot = shellRootRef.current
+    if (!shellRoot) return
+    shellRoot.style.removeProperty("--shell-active-sidebar-bg")
+    shellRoot.style.removeProperty("--shell-active-sidebar-edge")
+  }, [shellRootRef])
 }

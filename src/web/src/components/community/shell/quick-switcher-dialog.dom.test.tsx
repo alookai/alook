@@ -572,4 +572,40 @@ describe("QuickSwitcherDialog integration", () => {
     expect(input.hasAttribute("autofocus")).toBe(false)
     view.unmount()
   })
+
+  it("repositions the sliding indicator when middle items change with same endpoints and active ID", async () => {
+    const makeItems = (secondId: string): QuickSwitcherItem[] => [
+      { id: "ch:first", kind: "channel", label: "first", href: "/c/channels/s1/first", visitedRank: 0 },
+      { id: secondId, kind: "channel", label: secondId, href: `/c/channels/s1/${secondId}`, visitedRank: 1 },
+      { id: "ch:mid-b", kind: "channel", label: "mid-b", href: "/c/channels/s1/mid-b", visitedRank: 2 },
+      { id: "ch:last", kind: "channel", label: "last", href: "/c/channels/s1/last", visitedRank: 3 },
+    ]
+    let activeTop = 84
+    const view = render(
+      <QuickSwitcherPalette items={makeItems("ch:mid-a")} onSelect={vi.fn()} onClose={vi.fn()} />,
+    )
+    const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    const listbox = screen.getByRole("listbox", { name: "Quick Switcher results" })
+    const indicator = listbox.firstElementChild as HTMLElement
+    const activeOption = document.getElementById("quick-switcher-opt-ch:mid-b")!
+    Object.defineProperty(activeOption, "offsetTop", { configurable: true, get: () => activeTop })
+    Object.defineProperty(activeOption, "offsetHeight", { configurable: true, get: () => 36 })
+
+    fireEvent.keyDown(input, { key: "ArrowDown" })
+    fireEvent.keyDown(input, { key: "ArrowDown" })
+    expect(input).toHaveAttribute("aria-activedescendant", "quick-switcher-opt-ch:mid-b")
+    await waitFor(() => {
+      expect(indicator.style.transform).toBe("translate3d(0, 84px, 0)")
+    })
+
+    // Replace middle item while length (4), endpoints, and active ID (ch:mid-b) stay unchanged.
+    activeTop = 104
+    view.rerender(
+      <QuickSwitcherPalette items={makeItems("ch:mid-x")} onSelect={vi.fn()} onClose={vi.fn()} />,
+    )
+    await waitFor(() => {
+      expect(indicator.style.transform).toBe("translate3d(0, 104px, 0)")
+    })
+    view.unmount()
+  })
 })

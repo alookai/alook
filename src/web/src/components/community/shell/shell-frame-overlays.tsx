@@ -40,6 +40,8 @@ const ShareInTargetPickerDialog = createPreloadableLazy(
 ).Component
 const LazyDesktopOnboardingPrompt = createPreloadableLazy(
   () => import("./shell-overlays-bundle").then((m) => m.DesktopOnboardingPrompt),
+  undefined,
+  { label: "desktop setup", silent: true },
 ).Component
 
 function LazyDesktopOnboardingGate({
@@ -59,6 +61,7 @@ function LazyDesktopOnboardingGate({
 
   const showDesktop = isTauri() && isDesktop() && (!desktopCompleted || desktopActivatedFor === accountId)
   if (showDesktop && desktopActivatedFor !== accountId) setDesktopActivatedFor(accountId)
+  else if (!showDesktop && desktopActivatedFor !== null) setDesktopActivatedFor(null)
 
   if (!showDesktop) return null
   return (

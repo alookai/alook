@@ -605,6 +605,16 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
         <SeamCacheHarness revisionKey="seam:dark" sidebarBg="#0b0907" edgeColor="#1f1b18" />,
       )
       expect(styleSpy).toHaveBeenCalled()
+
+      // Updating revisionKey updates vars in place without redundant removeProperty calls.
+      const removeSpy = vi.spyOn(root.style, "removeProperty")
+      view.rerender(
+        <SeamCacheHarness revisionKey="seam:dark-2" sidebarBg="#0b0907" edgeColor="" />,
+      )
+      expect(removeSpy).toHaveBeenCalledWith("--shell-active-sidebar-edge")
+      expect(removeSpy).not.toHaveBeenCalledWith("--shell-active-sidebar-bg")
+      removeSpy.mockRestore()
+      view.unmount()
     } finally {
       releaseThemeSwitchGuardForTransition(99)
       styleSpy.mockRestore()

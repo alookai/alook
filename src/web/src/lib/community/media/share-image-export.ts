@@ -105,21 +105,8 @@ export async function writeShareCardToClipboard(
   await writePngBlobToWebClipboard(blobOrPromise, assertActive)
 }
 
-type ShareImageSessionErrorLike = Error & {
-  readonly stage: "source" | "assets" | "fonts" | "freeze" | "rasterize"
-  readonly timedOut?: boolean
-  readonly cause?: unknown
-}
-
-function isShareImageSessionError(error: unknown): error is ShareImageSessionErrorLike {
-  if (error instanceof ShareImageSessionError) return true
-  if (!(error instanceof Error) || error.name !== "ShareImageSessionError") return false
-  const stage = (error as { stage?: unknown }).stage
-  return stage === "source" || stage === "assets" || stage === "fonts" || stage === "freeze" || stage === "rasterize"
-}
-
 export function shareCardRenderErrorMessage(error: unknown): string | null {
-  if (!isShareImageSessionError(error)) return null
+  if (!(error instanceof ShareImageSessionError)) return null
   if (
     error.cause instanceof ShareImageSessionBudgetError
     || (
