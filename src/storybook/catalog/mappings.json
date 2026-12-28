@@ -1,4 +1,18 @@
 {
+  "src/web/src/components/community/channels/channel-pinned-bar.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-channel-pinned-bar--desktop-light-collapsed",
+        "region": "Inset floating pinned card strip and aligned popover"
+      },
+      {
+        "story": "web-business-channel-pinned-bar--desktop-dark-expanded",
+        "region": "Dark mode aligned pinned popover"
+      }
+    ],
+    "reason": "The authored story mounts ChannelPinnedBar directly inside a channel surface covering collapsed, expanded, dark, read-only, single-pin, and empty states."
+  },
   "src/web/src/components/community/messages/media/video-attachment-block.tsx": {
     "kind": "composition",
     "examples": [

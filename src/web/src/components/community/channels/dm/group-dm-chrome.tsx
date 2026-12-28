@@ -104,9 +104,9 @@ export function GroupDmSidePanel({
 }) {
   return (
     <CommunityPanel
-      open={group.rightPanel !== null}
+      open={group.rightPanel !== null && group.rightPanel !== "pinned"}
       onOpenChange={(open) => { if (!open) group.setRightPanel(null) }}
-      kind={group.rightPanel}
+      kind={group.rightPanel === "pinned" ? null : group.rightPanel}
       members={group.panelMembers}
       memberScopeId={`group-dm:${dmId}`}
       membersLoading={group.membersLoading}
@@ -123,7 +123,6 @@ export function GroupDmSidePanel({
         onLeave: group.leaveGroup,
         onRemove: group.onRemoveMember,
       }}
-      pinned={[]}
       threads={group.threads}
       threadsLoading={group.threadsLoading}
       threadsKnown={group.threadsKnown}

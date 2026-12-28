@@ -238,11 +238,10 @@ export function ForumChannelSurface({
       )}
 {(
         <CommunityPanel
-          open={rightPanel !== null}
+          open={rightPanel !== null && rightPanel !== "pinned"}
           onOpenChange={(open) => { if (!open) setPanelState({ channelId, panel: null }) }}
-          kind={rightPanel}
+          kind={rightPanel === "pinned" ? null : rightPanel}
           {...memberPanelProps}
-          pinned={[]}
           threads={[]}
           onOpenThread={onOpenPost}
           onOpenProfile={onOpenProfile}

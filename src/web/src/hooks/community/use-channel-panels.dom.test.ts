@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { useForumTags, usePins, useThreads } from "./use-channel-panels"
-import { usePinMessage } from "./mutations/message-memberships"
+import { usePinMessage, useUnpinMessage } from "./mutations/message-memberships"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { ingestMessages } from "@/lib/community-db/sync"
@@ -148,5 +148,144 @@ describe("usePins", () => {
     expect(rendered.result.current.pinnedIds).toEqual(["m1"])
     expect(rendered.result.current.pins.map((row) => row.id)).toEqual(["m1"])
     rendered.unmount()
+  })
+
+  it("prepends newly pinned messages to the front to match descending server pin order", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    ingestMessages(owner.registry, "c_order", [
+      messageResourceFixture({ id: "older_pin", channelId: "c_order", content: "Older pin" }),
+      messageResourceFixture({ id: "newer_pin", channelId: "c_order", content: "Newer pin" }),
+    ])
+    owner.client.setQueryData(communityKeys.pins("c_order"), { pins: [{ id: "older_pin" }], observed: true })
+    let resolvePin!: () => void
+    api.mockReset().mockImplementation((_path: string, options: { method?: string }) => (
+      options.method === "POST"
+        ? new Promise<void>((resolve) => { resolvePin = resolve })
+        : Promise.resolve({ pins: [{ id: "newer_pin" }, { id: "older_pin" }], resources: resourceBundleFixture() })
+    ))
+    const wrapper = ({ children }: PropsWithChildren) => createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+      children,
+    )
+    const rendered = renderHook(() => ({
+      pins: usePins("c_order"),
+      pin: usePinMessage(),
+      unpin: useUnpinMessage(),
+    }), { wrapper })
+    try {
+      expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"])
+      let pending!: Promise<unknown>
+      act(() => {
+        pending = rendered.result.current.pin.mutateAsync({
+          channelId: "c_order",
+          messageId: "newer_pin",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual([
+          "newer_pin",
+          "older_pin",
+        ])
+      })
+      await act(async () => {
+        resolvePin()
+        await pending
+      })
+      expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual([
+        "newer_pin",
+        "older_pin",
+      ])
+
+      let resolveUnpin!: () => void
+      api.mockReset().mockImplementation((_path: string, options: { method?: string }) => (
+        options.method === "DELETE"
+          ? new Promise<void>((resolve) => {
+              resolveUnpin = resolve
+            })
+          : Promise.resolve({ pins: [{ id: "older_pin" }], resources: resourceBundleFixture() })
+      ))
+      let pendingUnpin!: Promise<unknown>
+      act(() => {
+        pendingUnpin = rendered.result.current.unpin.mutateAsync({
+          channelId: "c_order",
+          messageId: "newer_pin",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"])
+      })
+      await act(async () => {
+        resolveUnpin()
+        await pendingUnpin
+      })
+      expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"])
+    } finally {
+      rendered.unmount()
+    }
+  })
+
+  it("applies pending pin and unpin commands onto seeded pinnedIds before /pins hydrates", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    owner.client.setQueryData(communityKeys.pinnedIdsSeed("c_seed_mut"), ["m1", "m2"])
+    let resolvePin!: () => void
+    let resolveUnpin!: () => void
+    api.mockReset().mockImplementation((_path: string, options: { method?: string }) => {
+      if (options.method === "POST") {
+        return new Promise<void>((resolve) => {
+          resolvePin = resolve
+        })
+      }
+      if (options.method === "DELETE") {
+        return new Promise<void>((resolve) => {
+          resolveUnpin = resolve
+        })
+      }
+      return new Promise(() => {})
+    })
+    const wrapper = ({ children }: PropsWithChildren) => createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+      children,
+    )
+    const rendered = renderHook(() => ({
+      pins: usePins("c_seed_mut"),
+      pin: usePinMessage(),
+      unpin: useUnpinMessage(),
+    }), { wrapper })
+    try {
+      expect(rendered.result.current.pins.pinnedIds).toEqual(["m1", "m2"])
+      let pendingPin!: Promise<unknown>
+      act(() => {
+        pendingPin = rendered.result.current.pin.mutateAsync({
+          channelId: "c_seed_mut",
+          messageId: "m3",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pinnedIds).toEqual(["m3", "m1", "m2"])
+      })
+      await act(async () => {
+        resolvePin()
+        await pendingPin
+      })
+
+      let pendingUnpin!: Promise<unknown>
+      act(() => {
+        pendingUnpin = rendered.result.current.unpin.mutateAsync({
+          channelId: "c_seed_mut",
+          messageId: "m1",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pinnedIds).toEqual(["m2"])
+      })
+      await act(async () => {
+        resolveUnpin()
+        await pendingUnpin
+      })
+    } finally {
+      rendered.unmount()
+    }
   })
 })

@@ -32,6 +32,7 @@ export type MessageActions = {
   onQuote: (id: string, quotedText: string) => void
   onQuoteBlock: (id: string, block: BlockQuotePayload) => void
   onPin: (id: string) => void
+  onUnpin: (id: string) => void
   onMark: (id: string) => void
   onCreateThread: (id: string) => Promise<void>
   onCopy: (id: string, selectedText?: string) => void

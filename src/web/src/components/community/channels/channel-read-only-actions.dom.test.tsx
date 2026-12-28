@@ -72,6 +72,7 @@ vi.mock("@/components/community/messages/list/message-channel-controller", () =>
       onQuote: mocks.onQuote,
       onQuoteBlock: mocks.onQuoteBlock,
       onPin: mocks.onPin,
+      onUnpin: vi.fn(),
       onMark: vi.fn(),
       onCreateThread: mocks.onCreateThread,
       onCopy: vi.fn(),

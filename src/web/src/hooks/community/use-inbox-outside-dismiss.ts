@@ -37,7 +37,7 @@ const PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR = [
   "[data-message-touch-menu]",
 ].join(",")
 
-const PORTALED_CHILD_OVERLAY_SELECTOR = [
+export const PORTALED_CHILD_OVERLAY_SELECTOR = [
   PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR,
   "[data-slot='dialog-overlay']",
   "[data-slot='alert-dialog-overlay']",

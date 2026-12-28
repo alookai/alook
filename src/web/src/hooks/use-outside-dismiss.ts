@@ -196,21 +196,37 @@ export function installOutsideDismissGuard(
 
 export function useOutsideDismiss(
   active: boolean,
-  onDismiss: () => void,
+  onDismiss: (reason?: "outside" | "escape") => void,
   isExempt: OutsideDismissExempt,
+  options?: { escape?: boolean; escapeExempt?: () => boolean },
 ) {
+  const escape = options?.escape === true
   const onDismissRef = useRef(onDismiss)
   const isExemptRef = useRef(isExempt)
+  const escapeExemptRef = useRef(options?.escapeExempt)
   useEffect(() => {
     onDismissRef.current = onDismiss
     isExemptRef.current = isExempt
-  }, [onDismiss, isExempt])
+    escapeExemptRef.current = options?.escapeExempt
+  }, [onDismiss, isExempt, options?.escapeExempt])
   useEffect(() => {
     if (!active) return
-    return installOutsideDismissGuard(
+    const stopOutside = installOutsideDismissGuard(
       document,
-      () => onDismissRef.current(),
+      () => onDismissRef.current("outside"),
       (target, event) => isExemptRef.current(target, event),
     )
-  }, [active])
+    if (!escape) return stopOutside
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || escapeExemptRef.current?.()) return
+      event.preventDefault()
+      event.stopPropagation()
+      onDismissRef.current("escape")
+    }
+    document.addEventListener("keydown", onKeyDown, true)
+    return () => {
+      stopOutside()
+      document.removeEventListener("keydown", onKeyDown, true)
+    }
+  }, [active, escape])
 }

@@ -29,6 +29,7 @@ export function ConversationSurface({
   loadingPendingLabel,
   navSeqKey,
   header,
+  topOverlay,
   bodyOverride,
   messageListProps,
   footer,
@@ -45,6 +46,7 @@ export function ConversationSurface({
   loadingPendingLabel?: string
   navSeqKey?: number | string | null
   header: ReactNode
+  topOverlay?: ReactNode
   bodyOverride?: ReactNode
   messageListProps?: Omit<ComponentProps<typeof MessageList>, "channelId">
   footer: ReactNode
@@ -90,6 +92,7 @@ export function ConversationSurface({
           </div>
         )}
         <ConversationFooterSlotProvider reserveAccessorySlot>
+          {topOverlay}
           {(bodyOverride !== undefined || messageListProps) && (
             <div
               data-slot="community-message-list-clip"
