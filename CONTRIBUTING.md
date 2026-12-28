@@ -286,6 +286,7 @@ outside this change.
 | `pnpm test` | Run all tests |
 | `pnpm db:migrate` | Run D1 migrations locally |
 | `pnpm db:reset` | Wipe local D1 and re-migrate |
+| `pnpm bump --notes-file <path>` | Bump unified workspace release version (`YY.M.DDR` in UTC; supports `--dry-run`, `--min-cli`, `--desktop`, `--mobile`) |
 | `pnpm clean` | Remove node_modules, build artifacts, local D1 |
 
 ## Reporting Issues

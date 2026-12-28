@@ -46,16 +46,29 @@ function collectTargetFiles({ updateMinCli, includeDesktop, includeMobile }) {
   return relFiles;
 }
 
+function readExistingReleaseTags() {
+  const output = execFileSync("git", ["tag", "--list", "v*", "daemon-v*"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  return output
+    .split(/\r?\n/)
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
 const changelogPath = join(ROOT, CHANGELOG_RELATIVE_PATH);
 let plan;
 
 try {
   const { pkg: sharedPkg } = readPkg("src/shared");
   const existingChangelogEntries = JSON.parse(readFileSync(changelogPath, "utf8"));
+  const existingReleaseTags = readExistingReleaseTags();
   plan = planBumpRelease({
     argv: process.argv.slice(2),
     currentVersion: sharedPkg.version,
     existingChangelogEntries,
+    existingReleaseTags,
     readFile: (filePath) => readFileSync(resolve(process.cwd(), filePath), "utf8"),
     readStdin: () => readFileSync(0, "utf8"),
   });
