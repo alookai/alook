@@ -81,7 +81,10 @@ describe("clampTimeoutMs and private file O_NOFOLLOW helpers", () => {
       const loopA = join(dir, "loop-a");
       const loopB = join(dir, "loop-b");
       if (trySymlink(loopB, loopA, "dir") && trySymlink(loopA, loopB, "dir")) {
-        expect(readPrivateRegularFile(join(loopA, "x"), 16)).toEqual({ ok: false, reason: "not_regular" });
+        expect(readPrivateRegularFile(join(loopA, "x"), 16)).toEqual({
+          ok: false,
+          reason: isWin ? "not_found" : "not_regular",
+        });
       }
     }
   });
