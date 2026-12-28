@@ -1,6 +1,6 @@
 
 import { createCommunityWsStore } from "./ws"
-import { CHANNEL_TITLE_MAX } from "./ws-store"
+import { CHANNEL_TITLE_MAX, EMPTY_WS_STORE } from "./ws-store"
 const nativeStore = createCommunityWsStore(null)
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -536,6 +536,116 @@ describe("current scoped denial facts",()=>{
       expect(notifications).toBe(2)
     } finally {
       vi.useRealTimers()
+      sub.unsubscribe()
+    }
+  })
+
+  it("enforces atomic offline/idle clears in ws-store transitions and keeps EMPTY_WS_STORE immutable", () => {
+    activate("viewer-atomic")
+    expect(Object.isFrozen(EMPTY_WS_STORE)).toBe(true)
+    expect(Object.isFrozen(EMPTY_WS_STORE.state)).toBe(true)
+    expect(EMPTY_WS_STORE.get()).toBe(EMPTY_WS_STORE.state)
+    expect("setState" in EMPTY_WS_STORE).toBe(false)
+    expect(EMPTY_WS_STORE.get().botRuntimeHydrated).toBe(false)
+    expect(EMPTY_WS_STORE.get().botRuntimeById.size).toBe(0)
+    expect(() => EMPTY_WS_STORE.subscribe().unsubscribe()).not.toThrow()
+
+    nativeStore.actions.setPresence("bot_active", "online")
+    nativeStore.actions.setBotActivity("bot_active", "⚡", "Working")
+    nativeStore.actions.setPresence("bot_clone_busy", "online")
+    nativeStore.actions.setBotActivity("bot_clone_busy", "⚡", "Working")
+    nativeStore.actions.setPresence("bot_drop", "online")
+    nativeStore.actions.setBotActivity("bot_drop", "🛠️", "Cooking")
+    nativeStore.actions.applyBotRuntimeSnapshot([
+      { botId: "bot_active", machineId: "m_1", online: true, state: "working", clones: [] },
+      { botId: "bot_drop", machineId: "m_1", online: true, state: "working", clones: [] },
+    ])
+
+    let notifications = 0
+    const sub = nativeStore.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      // Snapshot atomically marks bot_active idle (activity -> null), keeps bot_clone_busy activity,
+      // and tombstones dropped bot_drop offline + activity null in ONE notification.
+      const dropped = nativeStore.actions.applyBotRuntimeSnapshot([
+        { botId: "bot_active", machineId: "m_1", online: true, state: "idle", clones: [] },
+        {
+          botId: "bot_clone_busy",
+          machineId: "m_1",
+          online: true,
+          state: "idle",
+          clones: [{ id: "c_1", purpose: "Task", status: "working", createdAt: "2026-12-28T00:00:00.000Z" }],
+        },
+      ])
+      expect(dropped).toEqual(["bot_drop"])
+      expect(notifications).toBe(1)
+      expect(nativeStore.get().botActivityById.get("bot_active")).toBeNull()
+      expect(nativeStore.get().botActivityById.get("bot_clone_busy")).toEqual({
+        statusEmoji: "⚡",
+        statusText: "Working",
+      })
+      expect(nativeStore.get().presenceByUserId.get("bot_drop")).toBe("offline")
+      expect(nativeStore.get().botActivityById.get("bot_drop")).toBeNull()
+
+      // Identical snapshot resend is a zero-notification no-op even with active viewer,
+      // yet advances revisions so older in-flight seeds cannot resurrect stale activity.
+      const staleIdleSeed = nativeStore.actions.beginPresenceSnapshot()
+      nativeStore.actions.applyBotRuntimeSnapshot([
+        { botId: "bot_active", machineId: "m_1", online: true, state: "idle", clones: [] },
+        {
+          botId: "bot_clone_busy",
+          machineId: "m_1",
+          online: true,
+          state: "idle",
+          clones: [{ id: "c_1", purpose: "Task", status: "working", createdAt: "2026-12-28T00:00:00.000Z" }],
+        },
+      ])
+      expect(notifications).toBe(1)
+      nativeStore.actions.seedBotActivity(staleIdleSeed, [
+        { userId: "bot_active", statusEmoji: "⚡", statusText: "Working" },
+      ])
+      expect(nativeStore.get().botActivityById.get("bot_active")).toBeNull()
+      expect(notifications).toBe(1)
+
+      // setPresence offline atomically clears tracked active botActivityById synchronously without adding humans.
+      nativeStore.actions.setPresence("bot_clone_busy", "offline")
+      expect(notifications).toBe(2)
+      expect(nativeStore.get().presenceByUserId.get("bot_clone_busy")).toBe("offline")
+      expect(nativeStore.get().botActivityById.get("bot_clone_busy")).toBeNull()
+
+      // Offline repeat when prev === null advances activity revision with zero notifications
+      // so an older in-flight seedBotActivity cannot resurrect a ghost Working status.
+      const staleOfflineSeed = nativeStore.actions.beginPresenceSnapshot()
+      nativeStore.actions.setPresence("bot_clone_busy", "offline")
+      expect(notifications).toBe(2)
+      nativeStore.actions.seedBotActivity(staleOfflineSeed, [
+        { userId: "bot_clone_busy", statusEmoji: "⚡", statusText: "Working" },
+      ])
+      expect(nativeStore.get().botActivityById.get("bot_clone_busy")).toBeNull()
+      expect(notifications).toBe(2)
+
+      // Runtime removal advances livePresenceRevisions even when bot is already offline
+      // so an older in-flight presence seed cannot resurrect a removed bot's online presence.
+      const staleRemovedSeed = nativeStore.actions.beginPresenceSnapshot()
+      nativeStore.actions.applyBotRuntimeUpdate([], ["bot_drop"])
+      expect(notifications).toBe(2)
+      nativeStore.actions.seedPresence(staleRemovedSeed, [["bot_drop", "online"]])
+      nativeStore.actions.seedBotActivity(staleRemovedSeed, [
+        { userId: "bot_drop", statusEmoji: "⚡", statusText: "Working" },
+      ])
+      expect(nativeStore.get().presenceByUserId.get("bot_drop")).toBe("offline")
+      expect(nativeStore.get().botActivityById.get("bot_drop")).toBeNull()
+      expect(notifications).toBe(2)
+
+      nativeStore.actions.setPresence("human_1", "offline")
+      expect(nativeStore.get().botActivityById.has("human_1")).toBe(false)
+
+      // Empty deleteChannelTitles is a strict no-op.
+      const beforeDelete = notifications
+      nativeStore.actions.deleteChannelTitles([])
+      expect(notifications).toBe(beforeDelete)
+    } finally {
       sub.unsubscribe()
     }
   })

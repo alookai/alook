@@ -1,7 +1,7 @@
 "use client"
 
 
-import { isSelfHostedPlan, type BotContextUsage, type OwnedBotRuntimeEntry } from "@alook/shared"
+import { isSelfHostedPlan } from "@alook/shared"
 import { createStore, useSelector, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useMutationState, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -36,15 +36,10 @@ import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useUiHandlers } from "@/stores/community"
 import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 import type { BotListController, BotStatusFilter } from "./bot-list-types"
 import type { UsageWindowDays } from "./bot-token-usage-model"
-
-const emptyBotRuntimeWsStore = createStore({
-  botContextUsageById: new Map<string, BotContextUsage>(),
-  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
-  botRuntimeHydrated: false,
-})
 
 export function useBotListController(): BotListController {
   const client = useQueryClient()
@@ -79,19 +74,10 @@ export function useBotListController(): BotListController {
     void refetchMachines({ cancelRefetch: false })
   }, [refetchMachines])
   const profilesByUserId = useCanonicalProfilesByUserId(bots.map((bot) => bot.id))
-  const communityRegistry = useOptionalCommunityDbRegistry()
-  const botContextUsageById = useSelector(
-    communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
-    (state) => state.botContextUsageById,
-  )
-  const botRuntimeById = useSelector(
-    communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
-    (state) => state.botRuntimeById,
-  )
-  const botRuntimeHydrated = useSelector(
-    communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
-    (state) => state.botRuntimeHydrated,
-  )
+  const ws = useOptionalCommunityDbRegistry()?.runtime.ws
+  const botContextUsageById = useCommunityWsSelector(ws, (state) => state.botContextUsageById)
+  const botRuntimeById = useCommunityWsSelector(ws, (state) => state.botRuntimeById)
+  const botRuntimeHydrated = useCommunityWsSelector(ws, (state) => state.botRuntimeHydrated)
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
   const [editingBotId, setEditingBotId] = useAtom(useCreateAtom<string | null>(null))

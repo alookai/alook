@@ -2,6 +2,7 @@ import type {
   AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation,
   CommunityMessageResource, CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
 } from "@alook/shared"
+import { isBotActivityActive } from "@alook/shared/bot-activity-presets"
 import type { AlookMessagesPage } from "./domains/messages"
 import type {
   AlookStateBot, AlookStateChannelMessages, AlookStateMarkItem, AlookStateServerMember, AlookStateSnapshot,
@@ -195,18 +196,8 @@ const mergeUnread = (s: AlookStateSnapshot, chId: string, srvId: string | null, 
   }
 }
 
-// Mirrors active presets in src/shared/src/community/bot-activity-presets.ts without importing Zod.
-const ACTIVE_BOT_STATUSES = new Set([
-  "🌀\0Waking up", "🌙\0Wrapping up", "⚡\0Working", "🛠️\0Cooking",
-  "🧠\0Thinking", "🔧\0Tinkering", "🚀\0Building", "🔥\0Crafting",
-  "⚡\0Working on it", "🧠\0Thinking hard", "🚀\0On it", "🔥\0In the zone",
-])
-
-const isActiveBotStatus = (emoji: string | null | undefined, text: string | null | undefined): boolean =>
-  typeof emoji === "string" && typeof text === "string" && ACTIVE_BOT_STATUSES.has(`${emoji}\0${text}`)
-
 const clearStaleBotActivityPatch = (bot: AlookStateBot): Partial<AlookStateBot> => (
-  isActiveBotStatus(bot.statusEmoji, bot.statusText)
+  isBotActivityActive(bot.statusEmoji, bot.statusText)
     ? { statusEmoji: null, statusText: null }
     : {}
 )

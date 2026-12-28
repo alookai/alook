@@ -41,6 +41,7 @@ import {
   useServerFollowingBots,
 } from "@/hooks/community/use-channel-following-bots"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
+import { EMPTY_WS_STORE, useCommunityWsSelector } from "@/stores/community/ws-store"
 import { ComposerAccessoryRail } from "@/components/community/messages/composer/composer-accessory-rail"
 
 async function createBotRuntimeFixture(userId = "u_me") {
@@ -1707,4 +1708,23 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
       })
     },
   )
+
+  it("reads frozen EMPTY_WS_STORE safely through useCommunityWsSelector when store is null or disabled", async () => {
+    const { qc, runtime } = await createBotRuntimeFixture()
+    runtime.ws.actions.applyBotRuntimeSnapshot([])
+    expect(runtime.ws.get().botRuntimeHydrated).toBe(true)
+
+    const { result, unmount } = renderHook(() => ({
+      fromNull: useCommunityWsSelector(null, (s) => s.botRuntimeHydrated),
+      disabled: useCommunityWsSelector(runtime.ws, (s) => s.botRuntimeHydrated, { enabled: false }),
+      enabled: useCommunityWsSelector(runtime.ws, (s) => s.botRuntimeHydrated),
+    }))
+
+    expect(Object.isFrozen(EMPTY_WS_STORE)).toBe(true)
+    expect(Object.isFrozen(EMPTY_WS_STORE.state)).toBe(true)
+    expect(result.current).toEqual({ fromNull: false, disabled: false, enabled: true })
+
+    unmount()
+    qc.clear()
+  })
 })

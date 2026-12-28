@@ -38,6 +38,7 @@
     "./db": "./src/db/exports.ts",
     "./db/resilience-testing": "./src/db/resilience-testing.ts",
     "./wake-dispatch": "./src/community/wake-dispatch.ts",
+    "./bot-activity-presets": "./src/community/bot-activity-presets.ts",
     "./bot-private-inbox-dispatch": "./src/community/bot-private-inbox-dispatch.ts",
     "./chat-markdown": "./src/lib/chat-markdown.ts",
     "./chat-syntax": "./src/lib/chat-syntax-plugin.ts",

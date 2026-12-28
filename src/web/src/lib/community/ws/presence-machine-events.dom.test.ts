@@ -380,6 +380,36 @@ describe("useCommunityWs — presence", () => {
     expect(wsState().presenceRevisionsByUserId.has("human_dm_peer")).toBe(true)
   })
 
+  it(
+    "blocks older seedBotActivity after offline update when botActivityById is null without extra broadcasts",
+    async () => {
+    await mountHook()
+    seedProfiles([statusProfile("bot_null_off", "NullOffBot", null, null, { kind: "bot" })])
+    wsActions().setPresence("bot_null_off", "online")
+    wsActions().setBotActivity("bot_null_off", null, null)
+    expect(botActivityOf("bot_null_off")).toBeNull()
+
+    const staleSeedBeforeOffline = wsActions().beginPresenceSnapshot()
+    emitPresenceUpdate("bot_null_off", false)
+    wsActions().seedBotActivity(staleSeedBeforeOffline, [workingStatus("bot_null_off")])
+    expect(botActivityOf("bot_null_off")).toBeNull()
+
+    let notifications = 0
+    const sub = getCapturedRuntime().ws.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      const staleSeedWhileOffline = wsActions().beginPresenceSnapshot()
+      emitPresenceUpdate("bot_null_off", false)
+      expect(notifications).toBe(0)
+      wsActions().seedBotActivity(staleSeedWhileOffline, [workingStatus("bot_null_off")])
+      expect(botActivityOf("bot_null_off")).toBeNull()
+      expect(notifications).toBe(0)
+    } finally {
+      sub.unsubscribe()
+    }
+  })
+
 })
 describe("useCommunityWs — status.update", () => {
   it("does not create a durable status track in Zustand", async () => {

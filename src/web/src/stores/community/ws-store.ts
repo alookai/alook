@@ -1,9 +1,11 @@
 import type { Presence as CommunityPresence } from "@/lib/community/models/people"
+import { isOwnedBotRuntimeOnline, runtimeSuppressesBotActivity } from "@/lib/community/bots/bot-activity-status"
 import {
   isBotActivityActive,
   type BotContextUsage,
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
+import { useSelector } from "@tanstack/react-store"
 import { createStore } from "@tanstack/store"
 import type { CommunityApiError } from "@/lib/errors"
 
@@ -69,10 +71,26 @@ function deleteMapKeys<T>(current: Map<string, T>, keys: Iterable<string>): Map<
   return next
 }
 
+function trimFifoEntries<K>(
+  collection: { size: number; keys(): IterableIterator<K>; delete(k: K): boolean },
+  max: number,
+  trimTo: number,
+): void {
+  if (collection.size <= max) return
+  let excess = collection.size - trimTo
+  for (const oldest of collection.keys()) {
+    collection.delete(oldest)
+    excess -= 1
+    if (excess <= 0) break
+  }
+}
+
 type LiveBotActivity = {
   statusEmoji: string | null
   statusText: string | null
 }
+
+type BotActivityInput = { userId: string; statusEmoji: string | null; statusText: string | null }
 
 type ChannelAccessScope = {
   serverId: string | null
@@ -83,125 +101,42 @@ type ChannelAccessScope = {
   pendingSelfCreateGrantUntil?: number
 }
 
-export type CommunityWsStoreState = {
-  accessEpoch: number
-  serverAccessGenerations: Map<string, number>
-  channelAccessScopes: Map<string, ChannelAccessScope>
-  revokedServerIds: Set<string>
-  beginChannelMembershipChange: (serverId: string | null, channelId: string, options?: { preserveRevocation: boolean }) => number
-  observeChannelScope: (serverId: string | null, channelId: string, parentChannelId?: string | null) => void
-  rememberChannelAccess: (serverId: string | null, channelId: string, parentChannelId?: string | null, options?: { expectGrantEcho?: boolean }) => void
-  grantResourcesAccess: (
-    serverIds: Iterable<string>,
-    channels?: Iterable<{
-      serverId: string | null
-      channelId: string
-      parentChannelId?: string | null
-      expectGrantEcho?: boolean
-    }>,
-  ) => void
-  revokeChannelAccess: (serverId: string | null, channelId: string, denialCode?: CommunityApiError["code"]) => string[]
-  revokeServerAccess: (serverId: string) => void
-  grantServerAccess: (serverId: string) => void
-  isChannelAccessRevoked: (channelId: string, serverId?: string | null, parentChannelId?: string) => boolean
-  accessConnected: boolean
-  disconnectEpoch: number
-  connectionStatus: CommunityWsConnectionStatus
-  reconnectNow: () => void
-  profileViewerId: string | null
-  profileAccountEpoch: number
-  presenceRevision: number
-  presenceByUserId: Map<string, CommunityPresence>
-  presenceRevisionsByUserId: Map<string, number>
-  botActivityById: Map<string, LiveBotActivity | null>
-  botRuntimeById: Map<string, OwnedBotRuntimeEntry>
-  botContextUsageById: Map<string, BotContextUsage>
-  channelTitleById: Map<string, string>
-  botRuntimeHydrated: boolean
-  hasBotTasks: boolean
-  seenMessageIds: Set<string>
-  seenDeliveryOperations: Map<string, DeliveryOperationState>
-
-  activateProfileAccount: (viewerId: string | null) => number
-  beginPresenceSnapshot: () => PresenceRevisionState
-  seedPresence: (
-    snapshot: PresenceRevisionState,
-    patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
-  ) => boolean
-  setPresence: (userId: string, presence: CommunityPresence) => boolean
-  setPresenceBatch: (
-    patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
-  ) => boolean
-  forgetPresence: (userId: string) => void
-  setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => void
-  applyBotRuntimeSnapshot: (
-    bots: readonly OwnedBotRuntimeEntry[],
-  ) => void
-  applyBotRuntimeUpdate: (
-    bots: readonly OwnedBotRuntimeEntry[],
-    removedBotIds?: readonly string[],
-  ) => void
-  applyBotContextUsage: (
-    bots: ReadonlyArray<{ botId: string; contextUsage: BotContextUsage | null }>,
-    snapshot?: boolean,
-  ) => void
-  setChannelTitle: (channelId: string, name: string | null | undefined) => void
-  deleteChannelTitles: (channelIds: Iterable<string>) => void
-  getChannelTitleRevision: (channelId: string) => number
-  setHasBotTasks: (hasBotTasks: boolean) => void
-  applyBotActivitySnapshot: (
-    coveredUserIds: Iterable<string>,
-    entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
-  ) => void
-  seedBotActivity: (
-    snapshot: PresenceRevisionState,
-    entries: ReadonlyArray<{ userId: string; statusEmoji: string | null; statusText: string | null }>,
-  ) => boolean
-  hasSeenMessage: (id: string) => boolean
-  markSeenMessage: (id: string) => void
-  observeDeliveryOperation: (
-    operationId: string,
-    operationDigest: string,
-  ) => DeliveryOperationObservationResult
-  completeDeliveryOperation: (operationId: string, operationDigest: string) => boolean
-  markAccessDisconnected: () => void
-  markAccessConnected: () => void
-  setConnectionStatus: (status: CommunityWsConnectionStatus) => void
-  bindReconnectNow: (reconnectNow: () => void) => void
-  reset: () => void
+type ChannelGrantInput = {
+  serverId: string | null
+  channelId: string
+  parentChannelId?: string | null
+  expectGrantEcho?: boolean
 }
 
-const initialState = (): Pick<
-  CommunityWsStoreState,
-  "profileViewerId" | "profileAccountEpoch" | "presenceRevision"
-  | "presenceByUserId" | "presenceRevisionsByUserId" | "botActivityById" | "botRuntimeById"
-  | "botContextUsageById" | "channelTitleById" | "botRuntimeHydrated" | "hasBotTasks"
-  | "seenMessageIds" | "seenDeliveryOperations"
-  | "accessEpoch" | "accessConnected" | "disconnectEpoch" | "channelAccessScopes" | "revokedServerIds" | "serverAccessGenerations"
-  | "connectionStatus" | "reconnectNow"
-> => ({
-  accessEpoch: 0,
-  serverAccessGenerations: new Map(),
-  channelAccessScopes: new Map(),
-  revokedServerIds: new Set(),
-  accessConnected: false,
+const accountScopedState = () => ({
+  channelAccessScopes: new Map<string, ChannelAccessScope>(),
+  serverAccessGenerations: new Map<string, number>(),
+  revokedServerIds: new Set<string>(),
   disconnectEpoch: 0,
-  connectionStatus: "connected",
-  reconnectNow: NOOP_RECONNECT,
-  profileViewerId: null,
-  profileAccountEpoch: 0,
   presenceRevision: 0,
-  presenceByUserId: new Map(),
-  presenceRevisionsByUserId: new Map(),
-  botActivityById: new Map(),
-  botRuntimeById: new Map(),
-  botContextUsageById: new Map(),
-  channelTitleById: new Map(),
+  botActivityById: new Map<string, LiveBotActivity | null>(),
+  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+  botContextUsageById: new Map<string, BotContextUsage>(),
+  channelTitleById: new Map<string, string>(),
   botRuntimeHydrated: false,
-  hasBotTasks: false,
-  seenMessageIds: new Set(),
-  seenDeliveryOperations: new Map(),
 })
+
+const initialState = () => ({
+  ...accountScopedState(),
+  accessEpoch: 0,
+  accessConnected: false,
+  connectionStatus: "connected" as CommunityWsConnectionStatus,
+  reconnectNow: NOOP_RECONNECT as () => void,
+  profileViewerId: null as string | null,
+  profileAccountEpoch: 0,
+  presenceByUserId: new Map<string, CommunityPresence>(),
+  presenceRevisionsByUserId: new Map<string, number>(),
+  hasBotTasks: false,
+  seenMessageIds: new Set<string>(),
+  seenDeliveryOperations: new Map<string, DeliveryOperationState>(),
+})
+
+export type CommunityWsStoreState = ReturnType<typeof initialState>
 
 export function communityScopeAllowsAccess(
   state: Pick<CommunityWsStoreState, "revokedServerIds" | "channelAccessScopes">,
@@ -236,8 +171,21 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       seenMessageIds: liveSeenMessageIds,
       seenDeliveryOperations: liveSeenDeliveryOperations,
     },
-    ({ setState, get }): Omit<CommunityWsStoreState, keyof ReturnType<typeof initialState>> => {
-  const commitPresenceNow = () => {
+    ({ setState, get }) => {
+  const resetLiveTrackers = () => {
+    presenceFlushEpoch += 1
+    presenceFlushScheduled = false
+    livePresenceRevision = 0
+    livePresenceByUserId = new Map()
+    livePresenceRevisions = new Map()
+    liveBotActivityRevision = 0
+    liveBotActivityRevisions = new Map()
+    liveChannelTitleRevision = 0
+    liveChannelTitleRevisions = new Map()
+    pendingChanged = new Map()
+  }
+
+  const commitStateWithPresence = (extra?: Partial<CommunityWsStoreState>) => {
     presenceFlushScheduled = false
     const committedPresence = new Map(livePresenceByUserId)
     livePresenceByUserId = committedPresence
@@ -245,6 +193,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     pendingChanged = new Map()
     setState((state) => ({
       ...state,
+      ...extra,
       presenceRevision: livePresenceRevision,
       presenceByUserId: committedPresence,
       presenceRevisionsByUserId: livePresenceRevisions,
@@ -258,8 +207,90 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     const scheduledEpoch = presenceFlushEpoch
     queueMicrotask(() => {
       if (scheduledEpoch !== presenceFlushEpoch || !presenceFlushScheduled) return
-      commitPresenceNow()
+      commitStateWithPresence()
     })
+  }
+
+  const isStaleSnapshot = (snapshot: PresenceRevisionState) => {
+    const state = get()
+    return !snapshot.viewerId
+      || snapshot.viewerId !== state.profileViewerId
+      || snapshot.accountEpoch !== state.profileAccountEpoch
+  }
+
+  const writeBotActivityEntries = (
+    current: Map<string, LiveBotActivity | null>,
+    entries: readonly BotActivityInput[],
+    options: { coveredUserIds?: Iterable<string>; guardRevision?: number },
+  ): Map<string, LiveBotActivity | null> | null => {
+    let next: Map<string, LiveBotActivity | null> | null = null
+    const activeIds = options.coveredUserIds ? new Set<string>() : null
+    const nextRevision = liveBotActivityRevision + 1
+    let revisionTouched = false
+    for (const { userId, statusEmoji, statusText } of entries) {
+      if (options.guardRevision !== undefined) {
+        if ((liveBotActivityRevisions.get(userId) ?? 0) > options.guardRevision) continue
+      } else {
+        liveBotActivityRevisions.set(userId, nextRevision)
+        revisionTouched = true
+      }
+      const prev = (next ?? current).get(userId)
+      if (isBotActivityActive(statusEmoji, statusText)) {
+        activeIds?.add(userId)
+        if (prev?.statusEmoji !== statusEmoji || prev.statusText !== statusText) {
+          (next ??= new Map(current)).set(userId, { statusEmoji, statusText })
+        }
+      } else if (prev !== null) {
+        (next ??= new Map(current)).set(userId, null)
+      }
+    }
+    if (options.coveredUserIds) {
+      for (const userId of options.coveredUserIds) {
+        if (activeIds!.has(userId)) continue
+        if ((next ?? current).get(userId) !== null) {
+          (next ??= new Map(current)).set(userId, null)
+        }
+        liveBotActivityRevisions.set(userId, nextRevision)
+        revisionTouched = true
+      }
+    }
+    if (revisionTouched) liveBotActivityRevision = nextRevision
+    return next
+  }
+
+  const applyPresenceEntries = (
+    entries: Iterable<readonly [string, CommunityPresence]>,
+    options: {
+      guardRevision?: number
+      collectOfflineActivity?: ReadonlyMap<string, LiveBotActivity | null>
+    },
+  ) => {
+    const nextRevision = livePresenceRevision + 1
+    let changed = false
+    let revisionTouched = false
+    let offlineActivityIds: string[] | null = null
+    for (const [userId, presence] of entries) {
+      if (
+        options.guardRevision !== undefined
+        && (livePresenceRevisions.get(userId) ?? 0) > options.guardRevision
+      ) {
+        continue
+      }
+      if (livePresenceByUserId.get(userId) !== presence) {
+        livePresenceByUserId.set(userId, presence)
+        pendingChanged.set(userId, presence)
+        changed = true
+      }
+      if (options.guardRevision === undefined) {
+        livePresenceRevisions.set(userId, nextRevision)
+        revisionTouched = true
+        if (presence === "offline" && options.collectOfflineActivity?.has(userId)) {
+          (offlineActivityIds ??= []).push(userId)
+        }
+      }
+    }
+    if (revisionTouched) livePresenceRevision = nextRevision
+    return { changed, offlineActivityIds }
   }
 
   const writePresence = (
@@ -268,337 +299,72 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     guardSnapshot: boolean,
     coalesce: boolean,
   ) => {
+    if (isStaleSnapshot(snapshot)) return false
     const state = get()
-    if (
-      !snapshot.viewerId
-      || snapshot.viewerId !== state.profileViewerId
-      || snapshot.accountEpoch !== state.profileAccountEpoch
-    ) return false
-    const entries = patches instanceof Map ? patches.entries() : patches
-    const nextRevision = livePresenceRevision + 1
-    let presenceTouched = false
-    let revisionTouched = false
-    for (const [userId, presence] of entries) {
-      const previousRevision = livePresenceRevisions.get(userId) ?? 0
-      if (guardSnapshot && previousRevision > snapshot.revision) continue
-      if (livePresenceByUserId.get(userId) !== presence) {
-        livePresenceByUserId.set(userId, presence)
-        pendingChanged.set(userId, presence)
-        presenceTouched = true
-      }
-      if (!guardSnapshot) {
-        livePresenceRevisions.set(userId, nextRevision)
-        revisionTouched = true
-      }
-    }
-    if (revisionTouched) livePresenceRevision = nextRevision
-    if (presenceTouched || revisionTouched) {
-      if (coalesce) schedulePresenceFlush()
-      else commitPresenceNow()
+    const { changed, offlineActivityIds } = applyPresenceEntries(
+      patches instanceof Map ? patches.entries() : patches,
+      guardSnapshot ? { guardRevision: snapshot.revision } : { collectOfflineActivity: state.botActivityById },
+    )
+    const nextBotActivity = offlineActivityIds
+      ? writeBotActivityEntries(state.botActivityById, [], { coveredUserIds: offlineActivityIds })
+      : null
+    if (changed || nextBotActivity) {
+      if (coalesce && !nextBotActivity) schedulePresenceFlush()
+      else commitStateWithPresence(nextBotActivity ? { botActivityById: nextBotActivity } : undefined)
     }
     return true
   }
 
-  return {
-    activateProfileAccount: (viewerId) => {
-      const state = get()
-      if (state.profileViewerId === viewerId) return state.profileAccountEpoch
-      const profileAccountEpoch = state.profileAccountEpoch + 1
-      presenceFlushEpoch += 1
-      presenceFlushScheduled = false
-      livePresenceRevision = 0
-      livePresenceByUserId = new Map()
-      livePresenceRevisions = new Map()
-      liveBotActivityRevision = 0
-      liveBotActivityRevisions = new Map()
-      liveChannelTitleRevision = 0
-      liveChannelTitleRevisions = new Map()
-      pendingChanged = new Map()
-      setState((state) => ({ ...state, ...{
-        profileViewerId: viewerId,
-        profileAccountEpoch,
-        accessEpoch: state.accessEpoch + 1,
-        disconnectEpoch: 0,
-        channelAccessScopes: new Map(),
-        serverAccessGenerations: new Map(),
-        revokedServerIds: new Set(),
-        presenceRevision: 0,
-        presenceByUserId: livePresenceByUserId,
-        presenceRevisionsByUserId: livePresenceRevisions,
-        botActivityById: new Map(),
-        botRuntimeById: new Map(),
-        botContextUsageById: new Map(),
-        channelTitleById: new Map(),
-        botRuntimeHydrated: false,
-      } }))
-      return profileAccountEpoch
-    },
-
-    beginPresenceSnapshot: () => ({
-      viewerId: get().profileViewerId,
-      accountEpoch: get().profileAccountEpoch,
-      revision: livePresenceRevision,
-      botActivityRevision: liveBotActivityRevision,
-    }),
-
-    seedPresence: (snapshot, patches) => writePresence(snapshot, patches, true, false),
-    setPresence: (userId, presence) => writePresence(store.actions.beginPresenceSnapshot(), [[userId, presence]], false, true),
-    setPresenceBatch: (patches) => writePresence(store.actions.beginPresenceSnapshot(), patches, false, false),
-    forgetPresence: (userId) => {
-      livePresenceRevision += 1
-      livePresenceByUserId.delete(userId)
-      pendingChanged.delete(userId)
-      livePresenceRevisions.set(userId, livePresenceRevision)
-      liveBotActivityRevision += 1
-      liveBotActivityRevisions.set(userId, liveBotActivityRevision)
-      const s = get()
-      const botActivityById = deleteMapKeys(s.botActivityById, [userId])
-      const botRuntimeById = deleteMapKeys(s.botRuntimeById, [userId])
-      const botContextUsageById = deleteMapKeys(s.botContextUsageById, [userId])
-      if (botActivityById || botRuntimeById || botContextUsageById) {
-        setState((prev) => ({
-          ...prev,
-          ...(botActivityById && { botActivityById }),
-          ...(botRuntimeById && { botRuntimeById }),
-          ...(botContextUsageById && { botContextUsageById }),
-        }))
-      }
-      commitPresenceNow()
-    },
-
-    setBotActivity: (userId, statusEmoji, statusText) => {
-      store.actions.applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
-    },
-
-    applyBotRuntimeSnapshot: (bots) => {
-      const state = get()
-      const nextBots = replaceMapIfChanged(
-        state.botRuntimeById,
-        bots.map((e) => [e.botId, e]),
-        areBotRuntimeEntriesEqual,
-      )
-      const onlineIds = new Set(bots.filter((e) => e.online).map((e) => e.botId))
-      const botContextUsageById = deleteMapKeys(
-        state.botContextUsageById,
-        [...state.botContextUsageById.keys()].filter((id) => !onlineIds.has(id)),
-      )
-      if (!nextBots.changed && state.botRuntimeHydrated && !botContextUsageById) return
-      setState((prev) => ({
-        ...prev,
-        botRuntimeById: nextBots.map,
-        botRuntimeHydrated: true,
-        ...(botContextUsageById && { botContextUsageById }),
-      }))
-    },
-
-    applyBotRuntimeUpdate: (bots, removedBotIds) => {
-      const state = get()
-      let botRuntimeById = deleteMapKeys(state.botRuntimeById, removedBotIds ?? [])
-      for (const entry of bots) {
-        if (!areBotRuntimeEntriesEqual((botRuntimeById ?? state.botRuntimeById).get(entry.botId), entry)) {
-          (botRuntimeById ??= new Map(state.botRuntimeById)).set(entry.botId, entry)
-        }
-      }
-      const pruneIds = [...(removedBotIds ?? []), ...bots.filter((e) => !e.online).map((e) => e.botId)]
-      const botContextUsageById = deleteMapKeys(state.botContextUsageById, pruneIds)
-      if (botRuntimeById || botContextUsageById) {
-        setState((prev) => ({
-          ...prev,
-          ...(botRuntimeById && { botRuntimeById }),
-          ...(botContextUsageById && { botContextUsageById }),
-        }))
-      }
-    },
-
-    applyBotContextUsage: (bots, snapshot) => {
-      const current = get().botContextUsageById
-      if (snapshot) {
-        const entries = bots.flatMap((b) => (b.contextUsage ? [[b.botId, b.contextUsage] as const] : []))
-        const next = replaceMapIfChanged(current, entries, areBotContextUsagesEqual)
-        if (next.changed) setState((state) => ({ ...state, botContextUsageById: next.map }))
-        return
-      }
-      let next: Map<string, BotContextUsage> | null = null
-      for (const { botId, contextUsage } of bots) {
-        const target = next ?? current
-        if (contextUsage === null) {
-          if (target.has(botId)) (next ??= new Map(current)).delete(botId)
-        } else if (!areBotContextUsagesEqual(target.get(botId), contextUsage)) {
-          (next ??= new Map(current)).set(botId, contextUsage)
-        }
-      }
-      if (next) setState((state) => ({ ...state, botContextUsageById: next }))
-    },
-
-    setChannelTitle: (channelId, name) => {
-      if (!channelId) return
-      liveChannelTitleRevision += 1
-      liveChannelTitleRevisions.set(channelId, liveChannelTitleRevision)
-      const trimmed = typeof name === "string" ? name.trim() : ""
-      const current = get().channelTitleById
-      if (!trimmed) {
-        if (!current.has(channelId)) return
-        const next = new Map(current)
-        next.delete(channelId)
-        setState((state) => ({ ...state, channelTitleById: next }))
-        return
-      }
-      if (current.get(channelId) === trimmed) return
-      const next = new Map(current)
-      next.delete(channelId)
-      next.set(channelId, trimmed)
-      while (next.size > CHANNEL_TITLE_MAX) {
-        const oldest = next.keys().next().value
-        if (oldest === undefined) break
-        next.delete(oldest)
-      }
-      setState((state) => ({ ...state, channelTitleById: next }))
-    },
-
-    deleteChannelTitles: (channelIds) => {
-      let bumped = false
-      for (const id of channelIds) {
-        if (!bumped) {
-          liveChannelTitleRevision += 1
-          bumped = true
-        }
-        liveChannelTitleRevisions.set(id, liveChannelTitleRevision)
-      }
-      const next = deleteMapKeys(get().channelTitleById, channelIds)
-      if (next) setState((state) => ({ ...state, channelTitleById: next }))
-    },
-
-    getChannelTitleRevision: (channelId) => liveChannelTitleRevisions.get(channelId) ?? 0,
-
-    applyBotActivitySnapshot: (coveredUserIds, entries) => {
-      const current = get().botActivityById
-      let next: Map<string, LiveBotActivity | null> | null = null
-      const activeIds = new Set<string>()
-      const nextRevision = liveBotActivityRevision + 1
-      let revisionTouched = false
-      for (const { userId, statusEmoji, statusText } of entries) {
-        liveBotActivityRevisions.set(userId, nextRevision)
-        revisionTouched = true
-        const active = isBotActivityActive(statusEmoji, statusText)
-        const prev = (next ?? current).get(userId)
-        if (active) {
-          activeIds.add(userId)
-          if (prev?.statusEmoji !== statusEmoji || prev.statusText !== statusText) (next ??= new Map(current)).set(userId, { statusEmoji, statusText })
-        } else if (prev !== null) {
-          (next ??= new Map(current)).set(userId, null)
-        }
-      }
-      for (const userId of coveredUserIds) {
-        liveBotActivityRevisions.set(userId, nextRevision)
-        revisionTouched = true
-        if (!activeIds.has(userId) && (next ?? current).get(userId) !== null) (next ??= new Map(current)).set(userId, null)
-      }
-      if (revisionTouched) liveBotActivityRevision = nextRevision
-      if (next) setState((state) => ({ ...state, botActivityById: next! }))
-    },
-
-    seedBotActivity: (snapshot, entries) => {
-      const state = get()
-      if (
-        !snapshot.viewerId
-        || snapshot.viewerId !== state.profileViewerId
-        || snapshot.accountEpoch !== state.profileAccountEpoch
-      ) return false
-      const current = state.botActivityById
-      let next: Map<string, LiveBotActivity | null> | null = null
-      for (const { userId, statusEmoji, statusText } of entries) {
-        if ((liveBotActivityRevisions.get(userId) ?? 0) > snapshot.botActivityRevision) continue
-        const prev = (next ?? current).get(userId)
-        if (isBotActivityActive(statusEmoji, statusText)) {
-          if (prev?.statusEmoji !== statusEmoji || prev.statusText !== statusText) (next ??= new Map(current)).set(userId, { statusEmoji, statusText })
-        } else if (prev !== null) {
-          (next ??= new Map(current)).set(userId, null)
-        }
-      }
-      if (next) setState((s) => ({ ...s, botActivityById: next! }))
-      return true
-    },
-
-  hasSeenMessage: (id) => liveSeenMessageIds.has(id),
-
-  markSeenMessage: (id) => {
-    if (liveSeenMessageIds.has(id)) return
-    liveSeenMessageIds.add(id)
-    if (liveSeenMessageIds.size > SEEN_MESSAGE_MAX) {
-      let excess = liveSeenMessageIds.size - SEEN_MESSAGE_TRIM_TO
-      for (const oldest of liveSeenMessageIds) {
-        liveSeenMessageIds.delete(oldest)
-        excess -= 1
-        if (excess <= 0) break
-      }
+  const applyRuntimeTransition = (
+    bots: readonly OwnedBotRuntimeEntry[],
+    removedIds: readonly string[],
+    nextRuntimeById: Map<string, OwnedBotRuntimeEntry> | null,
+    nextHydrated: boolean,
+    nextContextUsage: Map<string, BotContextUsage> | null,
+  ) => {
+    const state = get()
+    const clearActivityIds: string[] = [...removedIds]
+    const presencePatches: Array<[string, CommunityPresence]> = removedIds.map((id) => [id, "offline"])
+    for (const entry of bots) {
+      presencePatches.push([entry.botId, isOwnedBotRuntimeOnline(entry) ? "online" : "offline"])
+      if (runtimeSuppressesBotActivity(entry)) clearActivityIds.push(entry.botId)
     }
-  },
-
-  observeDeliveryOperation: (operationId, operationDigest) => {
-    const observed = liveSeenDeliveryOperations.get(operationId)
-    if (observed !== undefined) {
-      if (observed.digest !== operationDigest) return "conflict"
-      return observed.completed ? "duplicate" : "retryable"
+    const nextBotActivity = clearActivityIds.length > 0
+      ? writeBotActivityEntries(state.botActivityById, [], { coveredUserIds: clearActivityIds })
+      : null
+    const presenceChanged = Boolean(state.profileViewerId && presencePatches.length > 0)
+      && applyPresenceEntries(presencePatches, {}).changed
+    const hydratedChanged = nextHydrated && !state.botRuntimeHydrated
+    if (!nextRuntimeById && !hydratedChanged && !nextContextUsage && !nextBotActivity && !presenceChanged) return
+    const patch: Partial<CommunityWsStoreState> = {
+      ...(nextRuntimeById && { botRuntimeById: nextRuntimeById }),
+      ...(hydratedChanged && { botRuntimeHydrated: true }),
+      ...(nextContextUsage && { botContextUsageById: nextContextUsage }),
+      ...(nextBotActivity && { botActivityById: nextBotActivity }),
     }
-    liveSeenDeliveryOperations.set(operationId, { digest: operationDigest, completed: false })
-    if (liveSeenDeliveryOperations.size > SEEN_DELIVERY_OPERATION_MAX) {
-      let excess = liveSeenDeliveryOperations.size - SEEN_DELIVERY_OPERATION_TRIM_TO
-      for (const oldestKey of liveSeenDeliveryOperations.keys()) {
-        liveSeenDeliveryOperations.delete(oldestKey)
-        excess -= 1
-        if (excess <= 0) break
-      }
-    }
-    return "new"
-  },
+    if (presenceChanged) commitStateWithPresence(patch)
+    else setState((prev) => ({ ...prev, ...patch }))
+  }
 
-  completeDeliveryOperation: (operationId, operationDigest) => {
-    const observed = liveSeenDeliveryOperations.get(operationId)
-    if (!observed || observed.digest !== operationDigest) return false
-    if (observed.completed) return true
-    liveSeenDeliveryOperations.set(operationId, { ...observed, completed: true })
-    return true
-  },
+  const beginPresenceSnapshot = (): PresenceRevisionState => ({
+    viewerId: get().profileViewerId,
+    accountEpoch: get().profileAccountEpoch,
+    revision: livePresenceRevision,
+    botActivityRevision: liveBotActivityRevision,
+  })
 
-  beginChannelMembershipChange: (serverId, channelId, options) => {
-    const scopes = new Map(get().channelAccessScopes)
-    const previous = scopes.get(channelId)
-    if (
-      !options?.preserveRevocation
-      && typeof previous?.pendingSelfCreateGrantUntil === "number"
-      && Date.now() <= previous.pendingSelfCreateGrantUntil
-      && !previous.revoked
-      && previous.serverId === serverId
-    ) {
-      const { pendingSelfCreateGrantUntil: _consumed, ...rest } = previous
-      scopes.set(channelId, rest)
-      setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
-      return rest.generation
-    }
-    const generation = (previous?.generation ?? 0) + 1
-    const { denialCode, pendingSelfCreateGrantUntil: _drop, ...prior } = previous ?? {}
-    scopes.set(channelId, { ...prior, serverId, revoked: !!options?.preserveRevocation && !!previous?.revoked, generation,
-      ...(options?.preserveRevocation && previous?.revoked && denialCode ? { denialCode } : {}) })
-    setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
-    return generation
-  },
+  const applyBotActivitySnapshot = (
+    coveredUserIds: Iterable<string>,
+    entries: readonly BotActivityInput[],
+  ) => {
+    const next = writeBotActivityEntries(get().botActivityById, entries, { coveredUserIds })
+    if (next) setState((state) => ({ ...state, botActivityById: next }))
+  }
 
-  observeChannelScope: (serverId, channelId, parentChannelId) => {
-    const previous = get().channelAccessScopes.get(channelId)
-    if (previous?.serverId === serverId && (!parentChannelId || previous.parentChannelId === parentChannelId)) return
-    const scopes = new Map(get().channelAccessScopes)
-    scopes.set(channelId, { generation: 0, revoked: false, ...previous, serverId, ...(parentChannelId ? { parentChannelId } : {}) })
-    setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
-  },
-
-  rememberChannelAccess: (serverId, channelId, parentChannelId, options) => {
-    store.actions.grantResourcesAccess(
-      [],
-      [{ serverId, channelId, parentChannelId, expectGrantEcho: options?.expectGrantEcho }],
-    )
-  },
-
-  grantResourcesAccess: (serverIds, channels) => {
+  const grantResourcesAccess = (
+    serverIds: Iterable<string>,
+    channels?: Iterable<ChannelGrantInput>,
+  ) => {
     const current = get()
     let nextRevokedServers: Set<string> | null = null
     if (current.revokedServerIds.size > 0) {
@@ -619,8 +385,9 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
         const parentChannelId = channel.parentChannelId
         let pendingSelfCreateGrantUntil: number | undefined
         if (!previous?.revoked) {
-          if (typeof previous?.pendingSelfCreateGrantUntil === "number" && now <= previous.pendingSelfCreateGrantUntil) {
-            pendingSelfCreateGrantUntil = previous.pendingSelfCreateGrantUntil
+          const prevGrant = previous?.pendingSelfCreateGrantUntil
+          if (typeof prevGrant === "number" && now <= prevGrant) {
+            pendingSelfCreateGrantUntil = prevGrant
           } else if (channel.expectGrantEcho && (previous?.generation ?? 0) === 0) {
             pendingSelfCreateGrantUntil = now + SELF_CREATE_GRANT_TTL_MS
           }
@@ -660,9 +427,229 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       ...(nextRevokedServers ? { revokedServerIds: nextRevokedServers } : {}),
       ...(nextScopes ? { channelAccessScopes: nextScopes } : {}),
     }))
+  }
+
+  return {
+    activateProfileAccount: (viewerId: string | null) => {
+      const state = get()
+      if (state.profileViewerId === viewerId) return state.profileAccountEpoch
+      const profileAccountEpoch = state.profileAccountEpoch + 1
+      resetLiveTrackers()
+      setState((prev) => ({
+        ...prev,
+        ...accountScopedState(),
+        profileViewerId: viewerId,
+        profileAccountEpoch,
+        accessEpoch: prev.accessEpoch + 1,
+        presenceByUserId: livePresenceByUserId,
+        presenceRevisionsByUserId: livePresenceRevisions,
+      }))
+      return profileAccountEpoch
+    },
+
+    beginPresenceSnapshot,
+
+    seedPresence: (
+      snapshot: PresenceRevisionState,
+      patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
+    ) => writePresence(snapshot, patches, true, false),
+    setPresence: (userId: string, presence: CommunityPresence) =>
+      writePresence(beginPresenceSnapshot(), [[userId, presence]], false, true),
+    setPresenceBatch: (
+      patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
+    ) => writePresence(beginPresenceSnapshot(), patches, false, false),
+    forgetPresence: (userId: string) => {
+      livePresenceRevision += 1
+      livePresenceByUserId.delete(userId)
+      pendingChanged.delete(userId)
+      livePresenceRevisions.set(userId, livePresenceRevision)
+      liveBotActivityRevision += 1
+      liveBotActivityRevisions.set(userId, liveBotActivityRevision)
+      const s = get()
+      const botActivityById = deleteMapKeys(s.botActivityById, [userId])
+      const botRuntimeById = deleteMapKeys(s.botRuntimeById, [userId])
+      const botContextUsageById = deleteMapKeys(s.botContextUsageById, [userId])
+      commitStateWithPresence({
+        ...(botActivityById && { botActivityById }),
+        ...(botRuntimeById && { botRuntimeById }),
+        ...(botContextUsageById && { botContextUsageById }),
+      })
+    },
+
+    setBotActivity: (userId: string, statusEmoji: string | null, statusText: string | null) => {
+      applyBotActivitySnapshot([], [{ userId, statusEmoji, statusText }])
+    },
+
+    applyBotRuntimeSnapshot: (bots: readonly OwnedBotRuntimeEntry[]) => {
+      const state = get()
+      const incomingIds = new Set(bots.map((e) => e.botId))
+      const droppedIds = [...state.botRuntimeById.keys()].filter((id) => !incomingIds.has(id))
+      const nextBots = replaceMapIfChanged(
+        state.botRuntimeById,
+        bots.map((e) => [e.botId, e]),
+        areBotRuntimeEntriesEqual,
+      )
+      const onlineIds = new Set(bots.filter(isOwnedBotRuntimeOnline).map((e) => e.botId))
+      const botContextUsageById = deleteMapKeys(
+        state.botContextUsageById,
+        [...state.botContextUsageById.keys()].filter((id) => !onlineIds.has(id)),
+      )
+      applyRuntimeTransition(bots, droppedIds, nextBots.changed ? nextBots.map : null, true, botContextUsageById)
+      return droppedIds
+    },
+
+    applyBotRuntimeUpdate: (bots: readonly OwnedBotRuntimeEntry[], removedBotIds?: readonly string[]) => {
+      const state = get()
+      const removed = removedBotIds ?? []
+      let botRuntimeById = deleteMapKeys(state.botRuntimeById, removed)
+      for (const entry of bots) {
+        if (!areBotRuntimeEntriesEqual((botRuntimeById ?? state.botRuntimeById).get(entry.botId), entry)) {
+          (botRuntimeById ??= new Map(state.botRuntimeById)).set(entry.botId, entry)
+        }
+      }
+      const pruneIds = [...removed, ...bots.filter((e) => !isOwnedBotRuntimeOnline(e)).map((e) => e.botId)]
+      const botContextUsageById = deleteMapKeys(state.botContextUsageById, pruneIds)
+      applyRuntimeTransition(bots, removed, botRuntimeById, false, botContextUsageById)
+    },
+
+    applyBotContextUsage: (
+      bots: ReadonlyArray<{ botId: string; contextUsage: BotContextUsage | null }>,
+      snapshot?: boolean,
+    ) => {
+      const current = get().botContextUsageById
+      if (snapshot) {
+        const entries = bots.flatMap((b) => (b.contextUsage ? [[b.botId, b.contextUsage] as const] : []))
+        const next = replaceMapIfChanged(current, entries, areBotContextUsagesEqual)
+        if (next.changed) setState((state) => ({ ...state, botContextUsageById: next.map }))
+        return
+      }
+      let next: Map<string, BotContextUsage> | null = null
+      for (const { botId, contextUsage } of bots) {
+        const target = next ?? current
+        if (contextUsage === null) {
+          if (target.has(botId)) (next ??= new Map(current)).delete(botId)
+        } else if (!areBotContextUsagesEqual(target.get(botId), contextUsage)) {
+          (next ??= new Map(current)).set(botId, contextUsage)
+        }
+      }
+      if (next) setState((state) => ({ ...state, botContextUsageById: next }))
+    },
+
+    setChannelTitle: (channelId: string, name: string | null | undefined) => {
+      if (!channelId) return
+      liveChannelTitleRevision += 1
+      liveChannelTitleRevisions.set(channelId, liveChannelTitleRevision)
+      const trimmed = typeof name === "string" ? name.trim() : ""
+      const current = get().channelTitleById
+      if (!trimmed) {
+        const next = deleteMapKeys(current, [channelId])
+        if (next) setState((state) => ({ ...state, channelTitleById: next }))
+        return
+      }
+      if (current.get(channelId) === trimmed) return
+      const next = new Map(current)
+      next.delete(channelId)
+      next.set(channelId, trimmed)
+      trimFifoEntries(next, CHANNEL_TITLE_MAX, CHANNEL_TITLE_MAX)
+      setState((state) => ({ ...state, channelTitleById: next }))
+    },
+
+    deleteChannelTitles: (channelIds: Iterable<string>) => {
+      const ids = [...channelIds]
+      if (ids.length === 0) return
+      liveChannelTitleRevision += 1
+      for (const id of ids) liveChannelTitleRevisions.set(id, liveChannelTitleRevision)
+      const next = deleteMapKeys(get().channelTitleById, ids)
+      if (next) setState((state) => ({ ...state, channelTitleById: next }))
+    },
+
+    getChannelTitleRevision: (channelId: string) => liveChannelTitleRevisions.get(channelId) ?? 0,
+
+    applyBotActivitySnapshot,
+
+    seedBotActivity: (snapshot: PresenceRevisionState, entries: readonly BotActivityInput[]) => {
+      if (isStaleSnapshot(snapshot)) return false
+      const next = writeBotActivityEntries(get().botActivityById, entries, {
+        guardRevision: snapshot.botActivityRevision,
+      })
+      if (next) setState((s) => ({ ...s, botActivityById: next }))
+      return true
+    },
+
+  hasSeenMessage: (id: string) => liveSeenMessageIds.has(id),
+
+  markSeenMessage: (id: string) => {
+    if (liveSeenMessageIds.has(id)) return
+    liveSeenMessageIds.add(id)
+    trimFifoEntries(liveSeenMessageIds, SEEN_MESSAGE_MAX, SEEN_MESSAGE_TRIM_TO)
   },
 
-  revokeChannelAccess: (serverId, channelId, denialCode) => {
+  observeDeliveryOperation: (operationId: string, operationDigest: string): DeliveryOperationObservationResult => {
+    const observed = liveSeenDeliveryOperations.get(operationId)
+    if (observed !== undefined) {
+      if (observed.digest !== operationDigest) return "conflict"
+      return observed.completed ? "duplicate" : "retryable"
+    }
+    liveSeenDeliveryOperations.set(operationId, { digest: operationDigest, completed: false })
+    trimFifoEntries(liveSeenDeliveryOperations, SEEN_DELIVERY_OPERATION_MAX, SEEN_DELIVERY_OPERATION_TRIM_TO)
+    return "new"
+  },
+
+  completeDeliveryOperation: (operationId: string, operationDigest: string) => {
+    const observed = liveSeenDeliveryOperations.get(operationId)
+    if (!observed || observed.digest !== operationDigest) return false
+    if (observed.completed) return true
+    liveSeenDeliveryOperations.set(operationId, { ...observed, completed: true })
+    return true
+  },
+
+  beginChannelMembershipChange: (
+    serverId: string | null,
+    channelId: string,
+    options?: { preserveRevocation: boolean },
+  ) => {
+    const scopes = new Map(get().channelAccessScopes)
+    const previous = scopes.get(channelId)
+    if (
+      !options?.preserveRevocation
+      && typeof previous?.pendingSelfCreateGrantUntil === "number"
+      && Date.now() <= previous.pendingSelfCreateGrantUntil
+      && !previous.revoked
+      && previous.serverId === serverId
+    ) {
+      const { pendingSelfCreateGrantUntil: _consumed, ...rest } = previous
+      scopes.set(channelId, rest)
+      setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
+      return rest.generation
+    }
+    const generation = (previous?.generation ?? 0) + 1
+    const { denialCode, pendingSelfCreateGrantUntil: _drop, ...prior } = previous ?? {}
+    scopes.set(channelId, { ...prior, serverId, revoked: !!options?.preserveRevocation && !!previous?.revoked, generation,
+      ...(options?.preserveRevocation && previous?.revoked && denialCode ? { denialCode } : {}) })
+    setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
+    return generation
+  },
+
+  observeChannelScope: (serverId: string | null, channelId: string, parentChannelId?: string | null) => {
+    const previous = get().channelAccessScopes.get(channelId)
+    if (previous?.serverId === serverId && (!parentChannelId || previous.parentChannelId === parentChannelId)) return
+    const scopes = new Map(get().channelAccessScopes)
+    scopes.set(channelId, { generation: 0, revoked: false, ...previous, serverId, ...(parentChannelId ? { parentChannelId } : {}) })
+    setState((state) => ({ ...state, ...{ channelAccessScopes: scopes } }))
+  },
+
+  rememberChannelAccess: (
+    serverId: string | null,
+    channelId: string,
+    parentChannelId?: string | null,
+    options?: { expectGrantEcho?: boolean },
+  ) => {
+    grantResourcesAccess([], [{ serverId, channelId, parentChannelId, expectGrantEcho: options?.expectGrantEcho }])
+  },
+
+  grantResourcesAccess,
+
+  revokeChannelAccess: (serverId: string | null, channelId: string, denialCode?: CommunityApiError["code"]) => {
     const scopes = new Map(get().channelAccessScopes)
     const affected = new Set([channelId])
     for (const [id, scope] of scopes) {
@@ -678,18 +665,18 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     return [...affected]
   },
 
-  revokeServerAccess: (serverId) => {
+  revokeServerAccess: (serverId: string) => {
     const revokedServerIds = new Set(get().revokedServerIds).add(serverId)
     const serverAccessGenerations = new Map(get().serverAccessGenerations)
     serverAccessGenerations.set(serverId, (serverAccessGenerations.get(serverId) ?? 0) + 1)
     setState((state) => ({ ...state, ...{ revokedServerIds, serverAccessGenerations, accessEpoch: get().accessEpoch + 1 } }))
   },
 
-  grantServerAccess: (serverId) => {
-    store.actions.grantResourcesAccess([serverId])
+  grantServerAccess: (serverId: string) => {
+    grantResourcesAccess([serverId])
   },
 
-  isChannelAccessRevoked: (channelId, serverId, parentChannelId) =>
+  isChannelAccessRevoked: (channelId: string, serverId?: string | null, parentChannelId?: string) =>
     !communityScopeAllowsAccess(get(), { channelId, serverId, parentChannelId }),
 
   markAccessDisconnected: () => {
@@ -711,42 +698,57 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
 
   markAccessConnected: () => setState((state) => ({ ...state, ...{ accessConnected: true } })),
 
-  setConnectionStatus: (connectionStatus) => {
+  setConnectionStatus: (connectionStatus: CommunityWsConnectionStatus) => {
     if (get().connectionStatus === connectionStatus) return
     setState((state) => ({ ...state, ...{ connectionStatus } }))
   },
 
-  setHasBotTasks: (hasBotTasks) => {
+  setHasBotTasks: (hasBotTasks: boolean) => {
     if (get().hasBotTasks === hasBotTasks) return
     setState((state) => ({ ...state, hasBotTasks }))
   },
 
-  bindReconnectNow: (reconnectNow) => setState((state) => ({ ...state, ...{ reconnectNow } })),
+  bindReconnectNow: (reconnectNow: () => void) => setState((state) => ({ ...state, ...{ reconnectNow } })),
 
     reset: () => {
-      presenceFlushEpoch += 1
-      presenceFlushScheduled = false
-      livePresenceRevision = 0
-      livePresenceByUserId = new Map()
-      livePresenceRevisions = new Map()
-      liveBotActivityRevision = 0
-      liveBotActivityRevisions = new Map()
-      liveChannelTitleRevision = 0
-      liveChannelTitleRevisions = new Map()
+      resetLiveTrackers()
       liveSeenMessageIds = new Set()
       liveSeenDeliveryOperations = new Map()
-      pendingChanged = new Map()
-      setState((state) => ({ ...state, ...{
+      setState((prev) => ({
+        ...prev,
         ...initialState(),
         presenceByUserId: livePresenceByUserId,
         presenceRevisionsByUserId: livePresenceRevisions,
         seenMessageIds: liveSeenMessageIds,
         seenDeliveryOperations: liveSeenDeliveryOperations,
-        profileAccountEpoch: get().profileAccountEpoch + 1,
-      } }))
+        profileAccountEpoch: prev.profileAccountEpoch + 1,
+      }))
     },
   }
   })
   store.actions.activateProfileAccount(viewerId)
   return store
+}
+
+export type CommunityWsStore = ReturnType<typeof createCommunityWsStore>
+
+const NOOP_SUBSCRIPTION = Object.freeze({ unsubscribe: () => undefined })
+const EMPTY_WS_STATE: CommunityWsStoreState = Object.freeze(initialState())
+
+export const EMPTY_WS_STORE = Object.freeze({
+  state: EMPTY_WS_STATE,
+  get: () => EMPTY_WS_STATE,
+  subscribe: () => NOOP_SUBSCRIPTION,
+})
+
+export function useCommunityWsSelector<T>(
+  wsStore: CommunityWsStore | null | undefined,
+  selector: (state: CommunityWsStoreState) => T,
+  options?: { enabled?: boolean; compare?: (a: T, b: T) => boolean },
+): T {
+  return useSelector<CommunityWsStoreState, T>(
+    options?.enabled === false ? EMPTY_WS_STORE : (wsStore ?? EMPTY_WS_STORE),
+    selector,
+    options?.compare ? { compare: options.compare } : undefined,
+  )
 }

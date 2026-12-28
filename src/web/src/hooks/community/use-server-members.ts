@@ -11,12 +11,13 @@ import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/commu
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { beginCommunityProfileSeed, writeCommunityProfilePatches, communityUserProfilePatch, patchProfilePreservingGlobalBot } from "@/lib/community/social/profile-seed"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection } from "@/lib/community-db/projections"
+import { resolveScopedMemberBotState } from "@/lib/community/bots/bot-activity-status"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { serverMembershipKey } from "@/lib/community-db/schema"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { communityKeys } from "@/lib/query-keys"
 import type { Member } from "@/lib/community/models/people"
-import { parseCommunityServerMembersRead, pickMaskedBotStatus } from "@alook/shared"
+import { parseCommunityServerMembersRead } from "@alook/shared"
 import type { CommunityMemberJoin, CommunityMemberLeave, CommunityMemberUpdate, CommunityRole } from "@alook/shared"
 import type { MemberWindow, MembersWindowCache } from "@/lib/community/directory-window-persistence"
 export type { MemberWindow } from "@/lib/community/directory-window-persistence"
@@ -274,29 +275,13 @@ function useProjectedServerMemberWindow(
       const rawProfile = profiles.get(identity.userId)
       const resourceProfile = profileProjection.resourceProfiles.get(identity.userId)
       const profile = readCommunityProfile(rawProfile, identity.userId)
-      const isServerBot = identity.isBot === true
-      // Never overlay global ws.botActivityById ("⚡ Thinking...") or global
-      // kind="bot" status onto a server member row unless this server explicitly
-      // marks identity.isBot === true, while preserving live human status updates!
-      const isGloballyKnownHiddenBot = !isServerBot && rawProfile?.kind === "bot"
-      const fallbackMasked =
-        isGloballyKnownHiddenBot && identity.statusEmoji === undefined && identity.statusText === undefined
-          ? pickMaskedBotStatus(identity.userId)
-          : null
-      const statusEmoji = isServerBot
-        ? profile.statusEmoji
-        : isGloballyKnownHiddenBot
-          ? (identity.statusEmoji !== undefined ? identity.statusEmoji : (fallbackMasked?.statusEmoji ?? null))
-          : resourceProfile !== undefined
-            ? (resourceProfile.statusEmoji ?? null)
-            : (identity.statusEmoji ?? null)
-      const statusText = isServerBot
-        ? profile.statusText
-        : isGloballyKnownHiddenBot
-          ? (identity.statusText !== undefined ? (identity.statusText ?? "") : (fallbackMasked?.statusText ?? ""))
-          : resourceProfile !== undefined
-            ? (resourceProfile.statusText ?? "")
-            : (identity.statusText ?? "")
+      const scoped = resolveScopedMemberBotState({
+        userId: identity.userId,
+        isScopedBot: identity.isBot === true,
+        liveProfile: rawProfile,
+        resourceProfile,
+        scopedStatus: identity,
+      })
       return [{
         id: identity.id,
         userId: identity.userId,
@@ -307,9 +292,9 @@ function useProjectedServerMemberWindow(
         role: row.role as CommunityRole,
         status: profile.presence,
         sub: "",
-        statusEmoji,
-        statusText,
-        kind: isServerBot ? ("bot" as const) : ("human" as const),
+        statusEmoji: scoped.statusEmoji,
+        statusText: scoped.statusText ?? "",
+        kind: scoped.kind,
       }]
     })
   }, [identities, membershipByUserId, profiles, profileProjection.resourceProfiles])
