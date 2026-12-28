@@ -25,9 +25,9 @@ import { clampTimeoutMs, MAX_TIMEOUT_MS, readBoundedRegularFileUtf8 } from "./se
 const tempDirs: string[] = [];
 const isWin = process.platform === "win32";
 
-function trySymlink(target: string, linkPath: string): boolean {
+function trySymlink(target: string, linkPath: string, type?: "file" | "dir" | "junction"): boolean {
   try {
-    symlinkSync(target, linkPath);
+    symlinkSync(target, linkPath, type);
     return true;
   } catch (err) {
     if (isWin && (err as NodeJS.ErrnoException)?.code === "EPERM") return false;
@@ -47,7 +47,8 @@ describe("clampTimeoutMs and private file O_NOFOLLOW helpers", () => {
     expect(clampTimeoutMs(-50)).toBe(0);
     expect(clampTimeoutMs(0)).toBe(0);
     expect(clampTimeoutMs(Number.NaN)).toBe(0);
-    expect(clampTimeoutMs(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(clampTimeoutMs(Number.NEGATIVE_INFINITY)).toBe(0);
+    expect(clampTimeoutMs(Number.POSITIVE_INFINITY)).toBe(MAX_TIMEOUT_MS);
     expect(clampTimeoutMs(5_000)).toBe(5_000);
     expect(clampTimeoutMs(30 * 86_400_000)).toBe(MAX_TIMEOUT_MS);
   });
@@ -79,7 +80,7 @@ describe("clampTimeoutMs and private file O_NOFOLLOW helpers", () => {
       expect(readBoundedRegularFileUtf8(link, 16)).toBeNull();
       const loopA = join(dir, "loop-a");
       const loopB = join(dir, "loop-b");
-      if (trySymlink(loopB, loopA) && trySymlink(loopA, loopB)) {
+      if (trySymlink(loopB, loopA, "dir") && trySymlink(loopA, loopB, "dir")) {
         expect(readPrivateRegularFile(join(loopA, "x"), 16)).toEqual({ ok: false, reason: "not_regular" });
       }
     }

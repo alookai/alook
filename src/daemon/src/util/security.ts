@@ -22,7 +22,7 @@ export function scrubStrictChildEnv(
 }
 
 export function clampTimeoutMs(delayMs: number): number {
-  if (!Number.isFinite(delayMs) || delayMs <= 0) return 0;
+  if (Number.isNaN(delayMs) || delayMs <= 0) return 0;
   return Math.min(delayMs, MAX_TIMEOUT_MS);
 }
 

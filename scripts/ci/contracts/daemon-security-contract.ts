@@ -478,14 +478,34 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
       break
     }
   }
+  let reassignedAt = Number.POSITIVE_INFINITY
+  walkAst(scope, (n) => {
+    const start = n.getStart(sf)
+    if (
+      start > openCall.end
+      && ts.isBinaryExpression(n)
+      && n.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isIdentifier(unwrap(n.left))
+      && (unwrap(n.left) as ts.Identifier).text === fdVar
+    ) {
+      reassignedAt = Math.min(reassignedAt, start)
+    }
+  })
   const fstatVars = new Map<string, number>()
   const isFileRecvs: Array<{ recv: ts.Expression; pos: number }> = []
   let directOk = false
   walkAst(scope, (n) => {
     if (directOk) return false
-    if (!ts.isCallExpression(n) || n.pos <= openCall.end) return
+    if (!ts.isCallExpression(n)) return
+    const start = n.getStart(sf)
+    if (start <= openCall.end) return
     const name = calleeName(n.expression)
-    if ((name === "fstat" || name === "fstatSync") && n.arguments[0] && nodeMentionsIdent(n.arguments[0], fdVar)) {
+    if (
+      start < reassignedAt
+      && (name === "fstat" || name === "fstatSync")
+      && n.arguments[0]
+      && nodeMentionsIdent(n.arguments[0], fdVar)
+    ) {
       let p: ts.Node = n
       while (p.parent && (ts.isAwaitExpression(p.parent) || ts.isParenthesizedExpression(p.parent))) p = p.parent
       if (
@@ -502,7 +522,7 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
       const stVar = assignedVarName(n)
       if (stVar && !fstatVars.has(stVar)) fstatVars.set(stVar, n.end)
     } else if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "isFile") {
-      isFileRecvs.push({ recv: n.expression.expression, pos: n.pos })
+      isFileRecvs.push({ recv: n.expression.expression, pos: start })
     }
   })
   return directOk || isFileRecvs.some(

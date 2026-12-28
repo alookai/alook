@@ -307,7 +307,10 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         const fd4 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
         if (!fstatSync(fd4).isFile) return null
         fd1 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
-        return [a, fd1, fd2, fd3, fd4]
+        let fd5 = openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        fd5 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!fstatSync(fd5).isFile()) return null
+        return [a, fd1, fd2, fd3, fd4, fd5]
       }
     `
     expect(
@@ -320,6 +323,7 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       { line: 10, rule: "triggers-nofollow-regular-file-io" },
       { line: 12, rule: "triggers-nofollow-regular-file-io" },
       { line: 14, rule: "triggers-nofollow-regular-file-io" },
+      { line: 15, rule: "triggers-nofollow-regular-file-io" },
     ])
 
     const badHelper = `
