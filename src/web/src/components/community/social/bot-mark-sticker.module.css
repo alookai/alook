@@ -105,7 +105,7 @@
 
 .entry {
   min-width: 0;
-  padding: 10px 8px;
+  padding: 12px 8px;
   border-radius: 10px;
 }
 
@@ -121,7 +121,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .noteTime {
@@ -185,7 +185,7 @@
 }
 
 .source {
-  margin-top: 8px;
+  margin-top: 10px;
   padding-left: 10px;
   border-left: 2px solid color-mix(in oklab, var(--log-rule) 85%, transparent);
   color: var(--log-muted);
@@ -195,7 +195,7 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .sourceMeta {
@@ -227,6 +227,7 @@
 .sourceLocation {
   display: flex;
   min-width: 0;
+  margin-left: auto;
   flex-shrink: 1;
   align-items: center;
   gap: 3px;

@@ -207,7 +207,24 @@ describe("MemberList mount-time forced-reflow avoidance", () => {
 
   it("estimateMemberListItemSize avoids Frame-1 overlap for single-line and secondary-text member rows", () => {
     expect(estimateMemberListItemSize(undefined)).toBe(48)
-    expect(estimateMemberListItemSize({ kind: "header", label: "Online", count: 2, key: "header:Online" })).toBe(32)
+    expect(
+      estimateMemberListItemSize({
+        kind: "header",
+        label: "Admin",
+        count: 1,
+        key: "header:Admin",
+        first: true,
+      }),
+    ).toBe(28)
+    expect(
+      estimateMemberListItemSize({
+        kind: "header",
+        label: "Online",
+        count: 2,
+        key: "header:Online",
+        first: false,
+      }),
+    ).toBe(44)
     expect(estimateMemberListItemSize({ kind: "row", key: "row:m1", member: member("m1", "Alex") })).toBe(48)
     expect(
       estimateMemberListItemSize({
@@ -223,5 +240,15 @@ describe("MemberList mount-time forced-reflow avoidance", () => {
         member: { ...member("m3", "Cara"), statusEmoji: "🎯", statusText: "Focusing" },
       }),
     ).toBe(52)
+  })
+
+  it("keeps Technostalgia category-header styling wired to member-list-group-header", () => {
+    const dir = path.dirname(fileURLToPath(import.meta.url))
+    const css = fs.readFileSync(
+      path.resolve(dir, "../../brand/technostalgia-community.css"),
+      "utf8",
+    )
+    const matches = css.match(/\[data-slot="member-list-group-header"\]/g) ?? []
+    expect(matches.length).toBeGreaterThanOrEqual(2)
   })
 })

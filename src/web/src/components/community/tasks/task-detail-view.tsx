@@ -414,30 +414,10 @@ export function TaskDetailView({
     >
       <header
         data-slot="task-detail-header"
-        className="flex shrink-0 flex-col gap-2 border-b border-border/50 px-4 py-4"
+        className="flex shrink-0 flex-col gap-3 border-b border-border/50 px-4 py-4"
       >
-        <div className="flex min-w-0 items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <TaskStatusBadge status={task.status} />
-            {task.status === "blocked" && (
-              <TaskWaitingOn
-                blockers={task.blockedBy}
-                dataSlot="task-detail-waiting-on"
-                avatarSize={16}
-                className="text-xs text-muted-foreground"
-                nameClassName="text-foreground"
-              />
-            )}
-            {task.status === "hold" && (
-              <TaskWaitingOn
-                blockers={task.holdBy}
-                prefix="Held by"
-                dataSlot="task-detail-held-by"
-                avatarSize={16}
-                className="text-xs text-muted-foreground"
-                nameClassName="text-foreground"
-              />
-            )}
+        <div data-slot="task-detail-source" className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 items-center justify-between gap-2">
             <ChannelPill
               state="ready"
               showIcon={pill.showIcon}
@@ -449,36 +429,64 @@ export function TaskDetailView({
             >
               {pill.label}
             </ChannelPill>
+            <time
+              dateTime={task.updatedAt}
+              className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground"
+              suppressHydrationWarning
+            >
+              {formatRelativeTime(task.updatedAt)}
+            </time>
           </div>
-          <time
-            dateTime={task.updatedAt}
-            className="shrink-0 whitespace-nowrap pt-0.5 font-mono text-xs tabular-nums text-muted-foreground"
-            suppressHydrationWarning
-          >
-            {formatRelativeTime(task.updatedAt)}
-          </time>
+
+          <h2 className="wrap-anywhere text-base font-semibold leading-snug tracking-tight text-foreground">
+            <InlineMarkdown text={cleanTitle} />
+          </h2>
         </div>
 
-        <h2 className="wrap-anywhere text-base font-semibold leading-snug tracking-tight text-foreground">
-          <InlineMarkdown text={cleanTitle} />
-        </h2>
-
-        {task.participants.length > 0 && (
-          <div data-slot="task-detail-participants" className="flex flex-wrap items-center gap-2">
-            {task.participants.map((p) => (
-              <span
-                key={p.botId}
-                className="inline-flex items-center gap-1.5 rounded-full bg-muted/60 px-2 py-0.5 text-xs text-foreground/85"
-              >
-                <Avatar label={p.botAvatar || avatarInitial(p.botName)} seed={p.botId} size={18} />
-                <span className="font-medium">{p.botName}</span>
-                {(task.participants.length > 1 || p.status !== task.status) && (
-                  <TaskStatusGlyph status={p.status} size="sm" />
-                )}
-              </span>
-            ))}
-          </div>
-        )}
+        <div
+          data-slot="task-detail-execution"
+          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5"
+        >
+          <TaskStatusBadge status={task.status} />
+          {task.status === "blocked" && (
+            <TaskWaitingOn
+              blockers={task.blockedBy}
+              dataSlot="task-detail-waiting-on"
+              avatarSize={16}
+              className="text-xs text-muted-foreground"
+              nameClassName="text-foreground"
+            />
+          )}
+          {task.status === "hold" && (
+            <TaskWaitingOn
+              blockers={task.holdBy}
+              prefix="Held by"
+              dataSlot="task-detail-held-by"
+              avatarSize={16}
+              className="text-xs text-muted-foreground"
+              nameClassName="text-foreground"
+            />
+          )}
+          {task.participants.length > 0 && (
+            <div data-slot="task-detail-participants" className="flex flex-wrap items-center gap-1.5">
+              {task.participants.map((p) => (
+                <span
+                  key={p.botId}
+                  className={
+                    "inline-flex items-center gap-1.5 rounded-full" +
+                    " bg-muted/60 px-2 py-0.5 text-xs text-foreground/85"
+                  }
+                >
+                  <Avatar label={p.botAvatar || avatarInitial(p.botName)} seed={p.botId} size={18} />
+                  <span className="font-medium">{p.botName}</span>
+                  {(task.participants.length > 1 || p.status !== task.status) && (
+                    <TaskStatusGlyph status={p.status} size="sm" />
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
       </header>
 
       <ScrollAreaRoot className="min-h-0 flex-1">

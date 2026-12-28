@@ -98,13 +98,9 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
     <div className="relative -m-2 mb-0 h-12 shrink-0 overflow-hidden rounded-t-lg">
       <SeededBackdrop seed={seed} />
     </div>
-    <div className="relative -mt-7 mb-2 flex shrink-0 items-end gap-2 px-2">
+    <div className="relative -mt-7 mb-2 flex shrink-0 items-end px-2">
       <div className="shrink-0 rounded-full ring-[5px] ring-popover">
         <ProfileAvatar label={name} seed={seed} src={avatar} size={56} />
-      </div>
-      <div title={runtimeLabel(bot.backendId)} className="flex min-w-0 max-w-32 translate-y-1 items-center gap-2 rounded-full border border-border bg-secondary px-2 py-0.5 text-[0.8125rem] leading-snug text-secondary-foreground shadow-(--e1)">
-        <ProviderLogo provider={bot.backendId} className="size-3.5 shrink-0" />
-        <span className="truncate">{runtimeLabel(bot.backendId)}</span>
       </div>
     </div>
     <div className="mx-1 mb-1 flex min-h-0 flex-1 flex-col rounded-lg bg-card p-3">
@@ -113,7 +109,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         onClick={(event) => onOpenProfile(name, event, discriminator, identity.id)}>{heading}</button>
         : <p title={name} className="flex min-w-0 shrink-0 items-baseline text-lg font-semibold leading-tight tracking-[-0.015em]">{heading}</p>}
       <OverlayScrollArea
-        className="mt-2 flex min-h-0 flex-1 flex-col"
+        className="mt-1.5 flex min-h-0 flex-1 flex-col"
         viewportProps={{ tabIndex: 0, "aria-label": `${name} reason` }}
         viewportClassName="min-h-0 flex-1 overscroll-y-contain rounded-sm pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
@@ -122,9 +118,20 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
       <OverlayScrollArea
         className="mt-3 shrink-0"
         viewportProps={{ tabIndex: 0, "aria-label": `${name} configuration` }}
-        viewportClassName="max-h-12 overscroll-y-contain rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        viewportClassName={
+          "max-h-14 overscroll-y-contain rounded-sm outline-none" +
+          " focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        }
         contentClassName="flex flex-wrap items-start gap-1.5"
       >
+        <Badge
+          variant="secondary"
+          className={badgeClass}
+          title={`Runtime: ${runtimeLabel(bot.backendId)}`}
+        >
+          <ProviderLogo provider={bot.backendId} className="size-3.5 shrink-0" />
+          <span className="truncate">{runtimeLabel(bot.backendId)}</span>
+        </Badge>
         <Badge variant="secondary" className={badgeClass} title={`Machine: ${bot.machineName}`}><Monitor aria-hidden className="shrink-0" /><span className="truncate">{bot.machineName}</span></Badge>
         {bot.model && <Badge variant="secondary" className={badgeClass} title={`Model: ${bot.model}`}><Box aria-hidden className="shrink-0" /><span className="truncate">{bot.model}</span></Badge>}
         {bot.reasoningEffort && <Badge variant="secondary" className={badgeClass} title={`Effort: ${bot.reasoningEffort}`}><Gauge aria-hidden className="shrink-0" /><span className="truncate">{bot.reasoningEffort}</span></Badge>}

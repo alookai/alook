@@ -2455,4 +2455,54 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       overview.unmount()
     },
   )
+
+  it("groups TaskDetailView header into source chunk before unified execution chunk", () => {
+    const blockedTask = makeTask({
+      id: "task-header-chunks",
+      title: "Refine card spacing",
+      status: "blocked",
+      blockedBy: [{ id: "u1", name: "Alex", avatar: "A" }],
+      participants: [
+        {
+          botId: "b1",
+          botName: "Planner",
+          status: "blocked",
+          latestNote: "Waiting",
+          createdAt: "2026-12-22T01:00:00.000Z",
+          updatedAt: "2026-12-22T01:10:00.000Z",
+        },
+      ],
+    })
+    const view = render(<TaskDetailView task={blockedTask} />)
+    const header = view.container.querySelector('[data-slot="task-detail-header"]')!
+    const source = header.querySelector('[data-slot="task-detail-source"]')!
+    const execution = header.querySelector('[data-slot="task-detail-execution"]')!
+    expect(source).not.toBeNull()
+    expect(execution).not.toBeNull()
+    expect(source.compareDocumentPosition(execution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const title = source.querySelector("h2")!
+    const time = source.querySelector("time")!
+    expect(title).toHaveTextContent("Refine card spacing")
+    expect(time.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(source.textContent).toContain("design-review")
+
+    expect(execution).toHaveTextContent("Blocked")
+    expect(execution.querySelector('[data-slot="task-detail-waiting-on"]')).not.toBeNull()
+    expect(execution.querySelector('[data-slot="task-detail-participants"]')).toHaveTextContent("Planner")
+    expect(source.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
+
+    const heldNoParticipants = makeTask({
+      id: "task-header-hold",
+      title: "Paused release",
+      status: "hold",
+      holdBy: [{ id: "u2", name: "Sam", avatar: "S" }],
+      participants: [],
+    })
+    view.rerender(<TaskDetailView task={heldNoParticipants} />)
+    const updatedExecution = view.container.querySelector('[data-slot="task-detail-execution"]')!
+    expect(updatedExecution.querySelector('[data-slot="task-detail-held-by"]')).not.toBeNull()
+    expect(updatedExecution.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
+    view.unmount()
+  })
 })

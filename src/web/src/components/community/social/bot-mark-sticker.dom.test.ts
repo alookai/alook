@@ -201,8 +201,13 @@ describe("BotMarkSticker", () => {
     expect(link).toHaveAttribute("href", "https://example.com/marks")
 
     expect(rows[1]!.querySelector('[data-slot="bot-mark-note-empty"]')).toHaveTextContent("No note yet")
+    expect(rows[1]!.querySelector('[data-slot="bot-mark-note"] time')).toBeNull()
 
-    const location = renderer.container.querySelector('[title="Alook · #planning"]')!
+    const sourceBox = rows[0]!.querySelector('[data-slot="bot-mark-source"]')!
+    const location = sourceBox.querySelector('[title="Alook · #planning"]')!
+    expect(location).not.toBeNull()
+    expect(location.parentElement).toBe(authorLine.parentElement?.parentElement)
+    expect(noteBox.querySelector('[title="Alook · #planning"]')).toBeNull()
     const locationParts = location.querySelectorAll("span")
     expect([...locationParts].map((part) => part.textContent)).toEqual(["Alook", "·", "#planning"])
   })
