@@ -660,15 +660,28 @@ function collectUncoveredCssAnimations(fileLabel: string, cssText: string): {
       .filter((key) => !losingTransitionSet.has(key)),
   )
 
+  const chainsOverlapForReveal = (rev: SelectorChain, hide: SelectorChain): SelectorChain | null => {
+    if (chainSubsumes(rev, hide)) return hide
+    if (chainSubsumes(hide, rev)) return rev
+    const rSub = rev.compounds.at(-1)
+    const hSub = hide.compounds.at(-1)
+    if (!rSub || !hSub) return null
+    const narrowSub = compoundSubsumes(rSub, hSub) ? hSub : compoundSubsumes(hSub, rSub) ? rSub : null
+    if (!narrowSub) return null
+    const sharesAncestor = rev.compounds.slice(0, -1).some((rc) =>
+      hide.compounds.slice(0, -1).some((hc) => compoundSubsumes(rc, hc) || compoundSubsumes(hc, rc)),
+    )
+    if (!sharesAncestor) return null
+    return { compounds: [...hide.compounds.slice(0, -1), narrowSub], combinators: hide.combinators }
+  }
+
   const overriddenReducedRevealSet = new Set<string>()
   for (const reveal of reducedReveals) {
     for (const hide of outerHides) {
       if (!outerHideBeatsReveal(hide, reveal)) continue
       const suppressed = reveal.expandedChains.some((revChain) =>
         hide.expandedChains.some((hideChain) => {
-          const narrower = chainSubsumes(revChain, hideChain)
-            ? hideChain
-            : chainSubsumes(hideChain, revChain) ? revChain : null
+          const narrower = chainsOverlapForReveal(revChain, hideChain)
           if (!narrower) return false
           return !reducedReveals.some(
             (other) =>
@@ -964,7 +977,7 @@ describe("Reduced-motion CSS static contract", () => {
     ).toEqual([
       'blog/src/components/guides/guide.module.css :: '
         + '[data-demo-status="static"] .stage [data-demo-frame]:not(:first-child) '
-        + "overrides reduced-motion .stage [data-demo-frame]",
+        + "overrides reduced-motion .demo .stage [data-demo-frame]",
     ])
 
     const syntheticBad = collectUncoveredCssAnimations("reverse-bad.css", `
