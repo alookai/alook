@@ -97,10 +97,13 @@ describe.each(["community"] as const)("Native %s sign-out facade", (domain) => {
     expect(owner.community.client.getQueryCache().getAll()).toEqual([])
     expect(onSuccess).toHaveBeenCalledOnce()
   })
-  it("queues a durable mobile push unregistration during offline local-only sign-out on mobile Tauri", async () => {
+  it(
+    "queues a durable mobile push unregistration and clears native notifications during local-only sign-out",
+    async () => {
     const previousTauri = (window as unknown as Record<string, unknown>).__TAURI__
     const previousRuntime = (window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__
-    ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+    const invoke = vi.fn(async () => undefined)
+    ;(window as unknown as Record<string, unknown>).__TAURI__ = { core: { invoke } }
     ;(window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = { formFactor: "mobile" }
     window.localStorage.clear()
     try {
@@ -108,6 +111,17 @@ describe.each(["community"] as const)("Native %s sign-out facade", (domain) => {
       await act(async () => { expect(await owner.view.result.current.mutateAsync()).toBe(true) })
       expect(sdk).not.toHaveBeenCalled()
       expect(readPendingMobileSystemNotificationUnregistration()).toMatchObject({ queuedAt: expect.any(Number) })
+      expect(invoke).toHaveBeenCalledWith("mobile_system_notification_clear_viewer", {
+        viewerUserId: "viewer",
+      })
+
+      invoke.mockClear()
+      ;(window as unknown as Record<string, unknown>).__ALOOK_NATIVE_RUNTIME__ = { formFactor: "desktop" }
+      const desktopOwner = await setup(domain, Promise.resolve(), { viewer: undefined })
+      await act(async () => { expect(await desktopOwner.view.result.current.mutateAsync()).toBe(true) })
+      expect(invoke).toHaveBeenCalledWith("desktop_system_notification_clear_viewer", {
+        viewerUserId: "viewer",
+      })
     } finally {
       window.localStorage.clear()
       if (previousTauri === undefined) delete (window as unknown as Record<string, unknown>).__TAURI__

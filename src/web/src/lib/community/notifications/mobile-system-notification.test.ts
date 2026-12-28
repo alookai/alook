@@ -115,7 +115,7 @@ describe("mobile notification native value parsing", () => {
     })).toBeNull()
   })
 
-  it("accepts only the flat allowlisted activation with optional viewer identity and seq", () => {
+  it("accepts only the flat allowlisted activation with optional viewer identity, serverId, and seq", () => {
     const activation = { notificationId, messageId: "message_1", targetId: "channel_1" }
     expect(parseMobileSystemNotificationActivation(activation)).toEqual(activation)
     expect(parseMobileSystemNotificationActivation({ ...activation, seq: 42 })).toEqual({
@@ -133,7 +133,26 @@ describe("mobile notification native value parsing", () => {
       viewerUserId: "viewer_1",
     })
     expect(parseMobileSystemNotificationActivation({ ...activation, viewerUserId: "../viewer" })).toBeNull()
-    expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "server_1" })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      serverId: "server_1",
+      seq: 7,
+      viewerUserId: "viewer_1",
+    })).toEqual({
+      ...activation,
+      serverId: "server_1",
+      seq: 7,
+      viewerUserId: "viewer_1",
+    })
+    expect(parseMobileSystemNotificationActivation({
+      ...activation,
+      serverId: null,
+      seq: null,
+    })).toEqual(activation)
+    expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "../server" })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, serverId: "" })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, serverId: 123 })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, extra: "unexpected" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, messageId: "../message" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, notificationId: "bad" })).toBeNull()
   })
