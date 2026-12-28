@@ -172,7 +172,10 @@ describe("bot-cache-lifecycle SSOT", () => {
       expect(client.getQueryData(s1Card)).toMatchObject({ kind: "human", aboutMe: "", statusEmoji: null })
       expect(client.getQueryData(s2Card)).toMatchObject({ kind: "bot", aboutMe: "secret bio" })
       expect(owner.runtime.ui.get().typingByScope.get("ch:ch_s1")?.has("bot_x")).toBeFalsy()
-      expect(retireSpy).toHaveBeenCalledWith([{ kind: "server-member", serverId: "srv_1", memberId: "m_s1" }])
+      expect(retireSpy).toHaveBeenCalledWith([
+        { kind: "server-member", serverId: "srv_1", memberId: "m_s1" },
+        { kind: "user-visibility", id: "bot_x" },
+      ])
 
       // 2. Global hide with warm prevKind="human" detects cached Group DM + srv_2 bot state and retires channel-member.
       retireSpy.mockClear()
@@ -183,7 +186,41 @@ describe("bot-cache-lifecycle SSOT", () => {
       expect(retireSpy).toHaveBeenCalledWith(expect.arrayContaining([
         { kind: "server-member", serverId: "srv_2", memberId: "m_s2" },
         { kind: "channel-member", channelId: "ch_gdm", userId: "bot_x", relation: "access" },
+        { kind: "user-visibility", id: "bot_x" },
       ]))
+
+      // 2b. R5-P0-2: Cold member list (user absent from serverMemberships) still emits user-visibility retirement
+      // so persisted IDB channel-permissions windows referencing the hidden bot are invalidated.
+      retireSpy.mockClear()
+      applyBotVisibilityTransition(registry, { userId: "bot_cold_idb", nextKind: "human", serverId: "srv_1" })
+      expect(retireSpy).toHaveBeenCalledWith([{ kind: "user-visibility", id: "bot_cold_idb" }])
+
+      // 2c. R5-R2 P1-B: Global hide on cold profile (prevKind === undefined, cold memory cache) still emits
+      // user-visibility disk retirement, while warm prevKind === "human" with loaded channel-permissions scrubs
+      // noAccessUserIds/readOnlyUserIds and retires IDB.
+      retireSpy.mockClear()
+      applyBotVisibilityTransition(registry, { userId: "bot_cold_global", nextKind: "human", prevKind: undefined })
+      expect(retireSpy).toHaveBeenCalledWith([{ kind: "user-visibility", id: "bot_cold_global" }])
+
+      const warmPermKey = communityKeys.channelPermissions("ch_s1")
+      client.setQueryData(warmPermKey, {
+        channelId: "ch_s1",
+        postingPolicy: "everyone",
+        botDefaultPermission: "none",
+        overrides: [],
+        readOnlyUserIds: [],
+        noAccessUserIds: ["bot_warm_perm"],
+      })
+      const warmPermObs = new QueryObserver(client, { queryKey: warmPermKey, staleTime: Infinity, enabled: true })
+      const unsubWarmPerm = warmPermObs.subscribe(() => undefined)
+      try {
+        retireSpy.mockClear()
+        applyBotVisibilityTransition(registry, { userId: "bot_warm_perm", nextKind: "human", prevKind: "human" })
+        expect(client.getQueryData(warmPermKey)).toMatchObject({ noAccessUserIds: [] })
+        expect(retireSpy).toHaveBeenCalledWith([{ kind: "user-visibility", id: "bot_warm_perm" }])
+      } finally {
+        unsubWarmPerm()
+      }
 
       // 3. Unmask (nextKind: "bot") invalidates masked human cards and member lists without scrubbing.
       const invSpy = vi.spyOn(client, "invalidateQueries")

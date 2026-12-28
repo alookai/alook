@@ -151,4 +151,42 @@ describe("canonical disk input precedence", () => {
     expect(registry.collections.messages.get("late")?.content).toBe("Disk")
     delayed.mockRestore()
   })
+
+  it("R5-P0-4: never resurrects stale disk bot status or metadata onto a fresh masked human profile", async () => {
+    const { client, registry } = owner()
+    const profileKey = communityKeys.communityDbCollection("viewer", "profiles")
+    client.setQueryData(profileKey, [
+      { ...profile("bot_x", "BotX", 2), kind: "human" },
+    ])
+    const disk = input({
+      profiles: [{
+        ...profile("bot_x", "BotX", 1),
+        kind: "bot",
+        ownerUserId: "u_bob",
+        ownerHandle: "Bob#0002",
+        ownedByViewer: false,
+        botRuntime: "claude",
+        aboutMe: "secret bot bio",
+        statusEmoji: "⚡",
+        statusText: "Working",
+      }],
+    })
+    await restoreCommunityCollections(registry, disk)
+    const rows = client.getQueryData<Array<Record<string, unknown>>>(profileKey)
+    expect(rows).toEqual([
+      expect.objectContaining({
+        id: "bot_x",
+        name: "BotX",
+        avatarVersion: 2,
+        kind: "human",
+        ownerUserId: null,
+        ownerHandle: null,
+        ownedByViewer: false,
+        botRuntime: null,
+        aboutMe: "",
+        statusEmoji: null,
+        statusText: null,
+      }),
+    ])
+  })
 })

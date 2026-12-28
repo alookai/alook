@@ -199,14 +199,26 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       client.friends.list<CommunityBlockedFriendsRead>("blocked", undefined, { signal }),
       opt(includePresence, () => client.friends.getPresence({ signal })),
     ])
-    const profiles = { ...prev.profiles }
-    for (const r of [acc, pen, blk]) if ("resources" in r) for (const p of r.resources.profiles) profiles[p.id] = p
+    const accepted = acc.stale ? prev.accepted : acc.friends
+    const pending = pen.stale ? prev.pending : pen.pending
+    const blocked = blk.stale ? prev.blocked : blk.blocked
+    const activeUserIds = new Set<string>([
+      ...accepted.map((f) => f.userId),
+      ...pending.map((p) => p.userId),
+      ...blocked.map((b) => b.userId),
+    ])
+    const profiles: Record<string, CommunityResourceProfile> = {}
+    for (const uid of activeUserIds) if (prev.profiles[uid]) profiles[uid] = prev.profiles[uid]!
+    for (const r of [acc, pen, blk]) {
+      if ("resources" in r) {
+        for (const p of r.resources.profiles) {
+          if (activeUserIds.has(p.id)) profiles[p.id] = p
+        }
+      }
+    }
     return {
       presence,
-      friends: {
-        accepted: acc.stale ? prev.accepted : acc.friends, pending: pen.stale ? prev.pending : pen.pending,
-        blocked: blk.stale ? prev.blocked : blk.blocked, profiles,
-      },
+      friends: { accepted, pending, blocked, profiles },
     }
   }
 

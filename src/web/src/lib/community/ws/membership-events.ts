@@ -251,7 +251,12 @@ export function handleMemberUpdate(
   event: CommunityMemberUpdate,
   context: MembershipEventContext,
 ) {
-  const { queryClient } = context
+  const { queryClient, projection } = context
+  if (event.memberId === "" && !event.userId && Object.keys(event.changes).length === 0) {
+    invalidateServerMyPreferences(projection, event.serverId)
+    invalidateChannelAddableMembersForServer(queryClient, event.serverId)
+    return
+  }
   patchMemberWindows(queryClient, event)
   finishMemberEvent(event, context)
 }

@@ -43,6 +43,7 @@ import {
   resolveProfileTarget,
   resolveProfileUserId,
 } from "@/components/community/social/profile-lookup"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { SIGN_OUT_ENTRY_PATH } from "@/lib/sign-out-navigation"
@@ -249,9 +250,18 @@ export function useShellProfileController({
           pending: sendingFriendUserId === profileUserId,
         }
   const canonicalProfile = useCanonicalCommunityProfile(profileUserId)
+  const isBlockedProfile = Boolean(profileUserId && blocked.some((user) => user.userId === profileUserId))
+  const hideNonServerProfile = Boolean(
+    !profileServerId
+    && activeDmId
+    && profileUserId
+    && profileUserId !== currentUser.id
+    && !isFriend
+    && !isViewerOwnedBotProfile(canonicalProfile, currentUser.id),
+  )
   const profileQuery = useQuery({
     queryKey: communityKeys.profile(profileUserId ?? "__none__", profileServerId),
-    enabled: !!profileUserId && profileUserId !== currentUser.id,
+    enabled: !!profileUserId && profileUserId !== currentUser.id && !hideNonServerProfile,
     queryFn: userProfileQueryFn(profileUserId ?? "", profileServerId),
     staleTime: PROFILE_STALE_TIME_MS,
   })
@@ -259,6 +269,21 @@ export function useShellProfileController({
     if (!profileTarget || !profileUserId) return null
     const member = members.find((candidate) => candidate.userId === profileUserId)
     const contextLabel = resolveProfileContextLabel(profileServerId, member)
+    if (hideNonServerProfile) {
+      return {
+        ...profileTarget,
+        data: {
+          userId: profileUserId,
+          contextLabel,
+          scoped: true,
+          mutual: 0,
+          about: "",
+          statusEmoji: null,
+          statusText: null,
+          identity: relationshipKnown || isBlockedProfile ? { kind: "human" } : undefined,
+        },
+      }
+    }
     if (profileServerId && profileUserId !== currentUser.id) {
       const scopedCard = profileQuery.data
       return {
@@ -295,7 +320,18 @@ export function useShellProfileController({
           : canonicalProfile?.kind === "human" || profileUserId === currentUser.id ? { kind: "human" } : undefined,
       },
     }
-  }, [profileTarget, profileServerId, members, profileUserId, profileQuery.data, canonicalProfile, currentUser.id])
+  }, [
+    profileTarget,
+    profileServerId,
+    members,
+    profileUserId,
+    profileQuery.data,
+    canonicalProfile,
+    currentUser.id,
+    hideNonServerProfile,
+    relationshipKnown,
+    isBlockedProfile,
+  ])
   const isOwnedBotProfile = Boolean(
     profileUserId
     && profileUserId !== currentUser.id

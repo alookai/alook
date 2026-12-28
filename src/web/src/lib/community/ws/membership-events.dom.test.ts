@@ -1228,4 +1228,35 @@ describe("membership metadata and access lifetime", () => {
     expect(capturedQueryClient.getQueryState(srv1PrefsKey)?.isInvalidated).toBe(true)
     expect(capturedQueryClient.getQueryState(srv2PrefsKey)?.isInvalidated).toBe(false)
   })
+
+  it(
+    "R5-P1-1: invalidates serverMyPreferences, allServerMyPreferences, and addable on empty member.update sync",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const srv1PrefsKey = communityKeys.serverMyPreferences("srv_1")
+      const srv2PrefsKey = communityKeys.serverMyPreferences("srv_2")
+      const allPrefsKey = communityKeys.allServerMyPreferences()
+      const srv1MembersKey = communityKeys.members("srv_1")
+      const chAddableKey = communityKeys.channelAddableMembers("ch_s1")
+      capturedQueryClient.setQueryData(srv1PrefsKey, { serverId: "srv_1", hideMyBots: false })
+      capturedQueryClient.setQueryData(srv2PrefsKey, { serverId: "srv_2", hideMyBots: false })
+      capturedQueryClient.setQueryData(allPrefsKey, { servers: [] })
+      capturedQueryClient.setQueryData(srv1MembersKey, {
+        pages: [{ members: [{ id: "m_1", userId: "u_1" }], hasMore: false, limit: 50, total: 1, liveRevision: 4 }],
+        pageParams: [null],
+      })
+      capturedQueryClient.setQueryData(chAddableKey, { serverId: "srv_1", members: [] })
+
+      emitMemberUpdate("srv_1", "", {})
+
+      expect(capturedQueryClient.getQueryState(srv1PrefsKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(allPrefsKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(chAddableKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(srv2PrefsKey)?.isInvalidated).toBe(false)
+      expect(
+        capturedQueryClient.getQueryData<{ pages: Array<{ liveRevision: number }> }>(srv1MembersKey)
+          ?.pages[0]?.liveRevision,
+      ).toBe(4)
+    },
+  )
 })

@@ -304,7 +304,6 @@ function scrubSurfaceData(
   kind: SurfaceKind,
   data: unknown,
   userId: string,
-  prevKind: "human" | "bot" | undefined,
 ): unknown {
   if (kind !== "permissions") {
     const prev = data as { bans?: BotFlaggedRow[]; posters?: BotFlaggedRow[] } | undefined
@@ -315,9 +314,9 @@ function scrubSurfaceData(
   if (!prev) return null
   const override = prev.overrides?.find((o) => o.userId === userId)
   const overrides = override?.kind === "bot" ? scrubFlagged(prev.overrides, userId) : null
-  const dropReadOnly = !override && prevKind !== "human" && prev.postingPolicy !== "admins_only"
+  const dropReadOnly = !override && prev.postingPolicy !== "admins_only"
     && prev.botDefaultPermission === "read" && prev.readOnlyUserIds?.includes(userId) === true
-  const dropNoAccess = !override && prevKind !== "human"
+  const dropNoAccess = !override
     && prev.botDefaultPermission === "none" && prev.noAccessUserIds?.includes(userId) === true
   if (!overrides && !dropReadOnly && !dropNoAccess) return null
   return {
@@ -378,17 +377,25 @@ export function applyBotVisibilityTransition(
           ? (key[3] === "permissions" ? "permissions" : "posters")
           : null
       if (surfaceKind) {
-        const scrubbed = scrubSurfaceData(surfaceKind, data, userId, prevKind)
+        const scrubbed = scrubSurfaceData(surfaceKind, data, userId)
         if (scrubbed !== null) hasBotState = true
         surfaceEntries.push({ key, scrubbed })
       }
     }
   }
 
+  const retireDisk = (scopes: AuxiliaryWindowScope[]) => {
+    if (scopes.length > 0) {
+      void registry.retireAuxiliaryDisk(scopes).catch((error: unknown) => {
+        console.error("Directory cache retirement failed", error)
+      })
+    }
+  }
   if (
     scrubFullHide && serverId === undefined && !kindFlipped && !hasBotState
     && ![...registry.runtime.ui.get().typingByScope.values()].some((users) => users.has(userId))
   ) {
+    if (prevKind === undefined) retireDisk([{ kind: "user-visibility", id: userId }])
     return
   }
 
@@ -420,6 +427,7 @@ export function applyBotVisibilityTransition(
     const retired: AuxiliaryWindowScope[] = readCommunityCollectionRows(registry, "serverMemberships")
       .filter((r) => r.userId === userId && (serverId === undefined || r.serverId === serverId))
       .map((r) => ({ kind: "server-member", serverId: r.serverId, memberId: r.memberId }))
+    if (scrubFullHide) retired.push({ kind: "user-visibility", id: userId })
     if (serverId === undefined) {
       for (const r of readCommunityCollectionRows(registry, "channelMemberships")) {
         if (r.userId === userId) {
@@ -427,11 +435,7 @@ export function applyBotVisibilityTransition(
         }
       }
     }
-    if (retired.length > 0) {
-      void registry.retireAuxiliaryDisk(retired).catch((error: unknown) => {
-        console.error("Directory cache retirement failed", error)
-      })
-    }
+    retireDisk(retired)
   }
 
   if (!scrubFullHide) {

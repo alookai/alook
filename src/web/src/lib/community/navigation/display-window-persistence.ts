@@ -90,7 +90,11 @@ export function displayWindowScopeKeys(window: DisplayWindow) {
       ...(window.data.scopeRef ? [{ kind: "channel-resource" as const, id: window.data.scopeRef.channelId },
         ...(window.data.scopeRef.parentChannelId ? [{ kind: "channel-resource" as const, id: window.data.scopeRef.parentChannelId }] : []),
         ...(window.data.scopeRef.serverId ? [{ kind: "server-resource" as const, id: window.data.scopeRef.serverId }] : [])] : [])]
-      : window.kind === "channel-permissions" ? [{ kind: "channel-resource" as const, id: window.channelId }]
+      : window.kind === "channel-permissions" ? [
+        { kind: "channel-resource" as const, id: window.channelId },
+        ...window.data.readOnlyUserIds.map((uid) => ({ kind: "user-visibility" as const, id: uid })),
+        ...window.data.noAccessUserIds.map((uid) => ({ kind: "user-visibility" as const, id: uid })),
+      ]
       : window.kind === "reactions" ? [{ kind: "message" as const, id: window.messageId }, { kind: "reaction-message" as const, id: window.messageId },
         { kind: "channel-resource" as const, id: window.data.scope.channelId },
         ...(window.data.scope.kind === "server" ? [{ kind: "server" as const, id: window.data.scope.serverId }, { kind: "server-resource" as const, id: window.data.scope.serverId }, { kind: "reaction-server" as const, id: window.data.scope.serverId }]
@@ -110,16 +114,27 @@ export function displayWindowComplete(window: DisplayWindow, rows: Rows, viewer:
   if ([...displayWindowScopeKeys(window)].some(key => retired.has(key))) return false
   if (window.kind === "channel-permissions") {
     const channel = rows.channels?.find(row => row.id === window.channelId)
-    return Boolean(
-      channel
-      && !channel.pending
-      && !retired.has(channel.id)
-      && (channel.type === "text" || channel.type === "forum")
-      && channel.serverId
-      && rows.servers?.some(row => row.id === channel.serverId)
-      && rows.serverMemberships?.some(row => row.serverId === channel.serverId && row.userId === viewer && row.viewer)
-      && rows.channelMemberships?.some(row => row.channelId === channel.id && row.userId === viewer && row.relation === "access"),
-    )
+    if (
+      !channel
+      || channel.pending
+      || retired.has(channel.id)
+      || (channel.type !== "text" && channel.type !== "forum")
+      || !channel.serverId
+      || retired.has(auxiliaryWindowScopeKey({ kind: "server", id: channel.serverId }))
+      || !rows.servers?.some(row => row.id === channel.serverId)
+      || !rows.serverMemberships?.some(row => row.serverId === channel.serverId && row.userId === viewer && row.viewer)
+      || !rows.channelMemberships?.some(
+        row => row.channelId === channel.id && row.userId === viewer && row.relation === "access",
+      )
+    ) {
+      return false
+    }
+    const restricted = new Set([...window.data.readOnlyUserIds, ...window.data.noAccessUserIds])
+    return !(rows.serverMemberships ?? []).some((row) => (
+      row.serverId === channel.serverId
+      && restricted.has(row.userId)
+      && retired.has(auxiliaryWindowScopeKey({ kind: "server-member", serverId: row.serverId, memberId: row.memberId }))
+    ))
   }
   if (window.kind !== "reactions") return true
   const { scope, actors } = window.data

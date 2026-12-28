@@ -1362,4 +1362,73 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       client.clear()
     }
   })
+
+  it(
+    "R5-P1-1: reconciles serverMyPreferences and allServerMyPreferences across WS reconnect and foreground resume",
+    async () => {
+      const { reconcileCommunityForeground, reconcileCommunityWsReconnect } = await import("./reconnect")
+      const { communityWsReconnectPolicies } = await import("./registry")
+      const { client, runtime } = await createCommunityQueryOwner("prefs-viewer")
+      runtime.ui.actions.setCurrentServerId("srv_1")
+
+      const srvPrefsKey = communityKeys.serverMyPreferences("srv_1")
+      const allPrefsKey = communityKeys.allServerMyPreferences()
+      const inactiveSrvPrefsKey = communityKeys.serverMyPreferences("srv_inactive")
+      let srvFetches = 0
+      let allFetches = 0
+      const srvObs = new QueryObserver(client, {
+        queryKey: srvPrefsKey,
+        queryFn: async () => {
+          srvFetches += 1
+          return { serverId: "srv_1", hideMyBots: srvFetches > 1 }
+        },
+        staleTime: Infinity,
+      })
+      const allObs = new QueryObserver(client, {
+        queryKey: allPrefsKey,
+        queryFn: async () => {
+          allFetches += 1
+          return { servers: [] }
+        },
+        staleTime: Infinity,
+      })
+      const unsubSrv = srvObs.subscribe(() => undefined)
+      const unsubAll = allObs.subscribe(() => undefined)
+      try {
+        await vi.waitFor(() => {
+          expect(srvObs.getCurrentResult().isSuccess).toBe(true)
+          expect(allObs.getCurrentResult().isSuccess).toBe(true)
+        })
+        client.setQueryData(inactiveSrvPrefsKey, { serverId: "srv_inactive", hideMyBots: false })
+
+        // 1. WS reconnect invalidates active + inactive serverMyPreferences and allServerMyPreferences.
+        await reconcileCommunityWsReconnect(client, 0, {
+          excludePolicies: communityWsReconnectPolicies.filter((p) => p !== "all-cached-servers"),
+        })
+        await vi.waitFor(() => {
+          expect(srvFetches).toBe(2)
+          expect(allFetches).toBe(2)
+        })
+        expect(client.getQueryState(inactiveSrvPrefsKey)?.isInvalidated).toBe(true)
+
+        // 2. Foreground resume refreshes active serverMyPreferences and allServerMyPreferences.
+        await reconcileCommunityForeground(client)
+        await vi.waitFor(() => {
+          expect(srvFetches).toBe(3)
+          expect(allFetches).toBe(3)
+        })
+
+        // 3. R5-R2 P2-1: Immediate WS reconnect within the 3s foreground dedup window reuses
+        // the foreground all-server-my-preferences run without double-fetching.
+        await reconcileCommunityWsReconnect(client, 0, {
+          excludePolicies: communityWsReconnectPolicies.filter((p) => p !== "all-cached-servers"),
+        })
+        expect(allFetches).toBe(3)
+      } finally {
+        unsubSrv()
+        unsubAll()
+        client.clear()
+      }
+    },
+  )
 })

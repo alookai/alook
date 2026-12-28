@@ -1627,6 +1627,7 @@ describe("useCommunityWs — machines", () => {
         expect("addRestrictedReason" in (maskedBotEntry ?? {})).toBe(false)
         expect(retireAuxiliaryDisk).toHaveBeenCalledWith([
           { kind: "server-member", serverId: "srv_p0", memberId: "mem_p0" },
+          { kind: "user-visibility", id: "bot_p0" },
           { kind: "channel-member", channelId: "gdm_p0", userId: "bot_p0", relation: "access" },
         ])
         await vi.waitFor(() => {
