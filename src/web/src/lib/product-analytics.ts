@@ -1,7 +1,14 @@
 "use client"
 
 import { isTauri } from "@alook/shared/mode"
-import { GOOGLE_ADS_SIGNUP_FRAME_ID, clearLandingAttribution, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
+import {
+  GOOGLE_ADS_SIGNUP_FRAME_ID,
+  clearLandingAttribution,
+  googleCommand,
+  isEmbeddedAnalyticsContext,
+  isPublicAnalyticsPath,
+  readAnalyticsConsent,
+} from "@/lib/analytics-consent"
 import { syncFirstHumanMessage } from "@/lib/first-touch-attribution"
 import {
   LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS,
@@ -154,7 +161,7 @@ export async function captureProductAnalytics(
   options?: { googleAdsEnabled?: boolean },
 ): Promise<void> {
   try {
-    if (typeof window === "undefined") return
+    if (typeof window === "undefined" || isEmbeddedAnalyticsContext()) return
     assertCurrent?.()
     mirrorProductEventToWae(input)
     if (window.location.origin !== ANALYTICS_ORIGIN || !allowsProductAnalyticsPlatform() || readAnalyticsConsent() === "denied") return

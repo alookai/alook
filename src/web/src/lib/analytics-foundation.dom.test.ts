@@ -575,4 +575,34 @@ describe("analytics-foundation client SDK", () => {
       ["channel.switch", "channel", "error", "rate_limited"],
     ])
   })
+
+  it("drops WAE events, DAU pings, and skips anon/DAU storage writes in embedded mode", () => {
+    const previousHref = window.location.href
+    const previousWindow = window
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    sessionStorage.clear()
+    localStorage.clear()
+    try {
+      trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: "tools", target: "copy" })
+      trackDailyActivePing("acc_embed_query")
+      flushAnalyticsEvents()
+      expect(sendBeaconMock).not.toHaveBeenCalled()
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem("alook:analytics-anon-id")).toBeNull()
+      expect(localStorage.length).toBe(0)
+
+      window.history.replaceState({}, "", "/tools/codex-config-generator")
+      vi.stubGlobal("window", new Proxy(previousWindow, {
+        get: (target, key) => (key === "top" ? {} : Reflect.get(target, key, target)),
+      }))
+      trackDailyActivePing("acc_embed_iframe")
+      flushAnalyticsEvents()
+      expect(sendBeaconMock).not.toHaveBeenCalled()
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(localStorage.length).toBe(0)
+    } finally {
+      vi.stubGlobal("window", previousWindow)
+      window.history.replaceState({}, "", previousHref)
+    }
+  })
 })

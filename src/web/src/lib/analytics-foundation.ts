@@ -14,7 +14,7 @@ import {
   type NormalizedAnalyticsEvent,
 } from "@alook/shared/analytics"
 import { isMobile, isTauri } from "@alook/shared/mode"
-import { readAnalyticsConsent } from "@/lib/analytics-consent"
+import { isEmbeddedAnalyticsContext, readAnalyticsConsent } from "@/lib/analytics-consent"
 
 const ENDPOINT = "/api/analytics/events"
 const ANON_KEY = "alook:analytics-anon-id"
@@ -201,7 +201,7 @@ function detectClientType(): AnalyticsClientType {
 
 export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
   try {
-    if (typeof window === "undefined") return
+    if (typeof window === "undefined" || isEmbeddedAnalyticsContext()) return
     if (readAnalyticsConsent() === "denied" && !isPrivacyOptOutExempt(event.kind)) return
     const normalized = parseAnalyticsEvent(event, {
       actorId: getAnonActorId(),
@@ -219,7 +219,7 @@ export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
 
 export function trackDailyActivePing(accountId: string, now?: number | Date): void {
   try {
-    if (typeof window === "undefined" || !accountId) return
+    if (typeof window === "undefined" || !accountId || isEmbeddedAnalyticsContext()) return
     lastDauAccountId = accountId
     ensureLifecycle()
     if (readAnalyticsConsent() === "denied") return

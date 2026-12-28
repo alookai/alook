@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@/test/react-dom-harness"
-import { StrictMode } from "react"
+import { StrictMode, useInsertionEffect } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const platform = vi.hoisted(() => ({
@@ -25,7 +26,7 @@ vi.mock("@next/third-parties/google", () => ({
 }))
 
 import { AnalyticsConsent, AnalyticsPreferenceControl } from "./analytics-consent"
-import { bootstrapGoogleAnalytics, startGoogleAds } from "@/lib/analytics-consent"
+import { bootstrapGoogleAnalytics, startGoogleAds, updateGooglePageFields } from "@/lib/analytics-consent"
 import { tid } from "@/lib/community/testids"
 import { GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "@/lib/product-analytics-contract"
 
@@ -59,6 +60,35 @@ function consentCommands() {
   return window.dataLayer!.map(command => Array.from(command as IArguments)).filter(command => command[0] === "consent")
 }
 
+async function withWindowPropOverride<T>(
+  prop: PropertyKey,
+  readValue: () => unknown,
+  run: () => Promise<T> | T,
+): Promise<T> {
+  const previousWindow = window
+  vi.stubGlobal("window", new Proxy(previousWindow, {
+    get: (target, key) => (key === prop ? readValue() : Reflect.get(target, key, target)),
+  }))
+  try {
+    return await run()
+  } finally {
+    vi.stubGlobal("window", previousWindow)
+  }
+}
+
+async function withWindowTopOverride<T>(readTop: () => unknown, run: () => Promise<T> | T): Promise<T> {
+  return withWindowPropOverride("top", readTop, run)
+}
+
+function expectNoEmbeddedTracking(fetcher: ReturnType<typeof vi.fn>) {
+  expect(fetcher).not.toHaveBeenCalled()
+  expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+  expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+  expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
+  expect(document.getElementById("alook-google-ads")).toBeNull()
+  expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
+}
+
 beforeEach(() => {
   Reflect.get(globalThis, "jsdom").reconfigure({ url: "https://alook.ai/" })
   const originalWindow = window
@@ -79,10 +109,14 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })))
 })
 
-afterEach(() => {
+afterEach(async () => {
   document.getElementById("alook-google-ads")?.remove()
   clearCookies()
   vi.unstubAllGlobals()
+  await act(async () => {
+    window.history.replaceState({}, "", "/")
+    await Promise.resolve()
+  })
   delete window.dataLayer
   Reflect.deleteProperty(window, "ga-disable-G-STBCL8F4ZY")
 })
@@ -328,6 +362,277 @@ describe("AnalyticsConsent", () => {
     render(<AnalyticsConsent />)
     expect(sessionStorage.getItem("alook:landing-attribution")).toBeNull()
   })
+
+  it.each([
+    { label: "distinct window.top", url: "/tools/codex-config-generator?embed=1", readTop: () => ({}) },
+    { label: "iframe without ?embed=1", url: "/tools/codex-config-generator", readTop: () => ({}) },
+    {
+      label: "throwing SecurityError on window.top",
+      url: "/tools/codex-config-generator?embed=1",
+      readTop: () => { throw new DOMException("Blocked a frame with origin", "SecurityError") },
+    },
+  ])("skips consent POST and scripts inside $label", async ({ url, readTop }) => {
+    route.pathname = url.split("?", 1)[0]!
+    window.history.replaceState({}, "", url)
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    await withWindowTopOverride(readTop, async () => {
+      const view = render(<StrictMode><AnalyticsConsent /></StrictMode>)
+      try {
+        await act(async () => { await Promise.resolve() })
+        expectNoEmbeddedTracking(fetcher)
+        expect(document.cookie).toBe("")
+        expect(consentCommands().at(-1)?.[2]).toEqual({
+          analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied",
+        })
+      } finally { view.unmount() }
+    })
+  })
+
+  it("reacts to real Next.js pre-commit updateGooglePageFields + pushState/replaceState transitions", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const origPush = window.history.pushState
+    const origReplace = window.history.replaceState
+
+    const view = render(<AnalyticsConsent />)
+    try {
+      await act(async () => { await Promise.resolve() })
+      expectNoEmbeddedTracking(fetcher)
+
+      await act(async () => {
+        updateGooglePageFields("/tools/codex-config-generator")
+        window.history.pushState({}, "", "/tools/codex-config-generator")
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+      expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+      expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
+
+      await act(async () => {
+        updateGooglePageFields("/tools/codex-config-generator?embed=1")
+        window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+        await Promise.resolve()
+      })
+      expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+      expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+      expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
+    } finally { view.unmount() }
+    expect(window.history.pushState).toBe(origPush)
+    expect(window.history.replaceState).toBe(origReplace)
+  })
+
+  it("coalesces pushState/replaceState inside React useInsertionEffect with zero console.error", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    function InsertionHistoryUpdater({ target, mode }: { target: string; mode: "push" | "replace" }) {
+      useInsertionEffect(() => {
+        if (mode === "push") {
+          window.history.pushState({}, "", target)
+          window.history.replaceState({}, "", target)
+        } else {
+          window.history.replaceState({}, "", target)
+        }
+      }, [mode, target])
+      return null
+    }
+
+    const view = render(
+      <>
+        <AnalyticsConsent />
+        <InsertionHistoryUpdater target="/tools/codex-config-generator?embed=1" mode="replace" />
+      </>,
+    )
+    try {
+      await act(async () => { await Promise.resolve() })
+      expectNoEmbeddedTracking(fetcher)
+
+      await act(async () => {
+        view.rerender(
+          <>
+            <AnalyticsConsent />
+            <InsertionHistoryUpdater target="/tools/codex-config-generator" mode="push" />
+          </>,
+        )
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+      expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+
+      await act(async () => {
+        view.rerender(
+          <>
+            <AnalyticsConsent />
+            <InsertionHistoryUpdater target="/tools/codex-config-generator?embed=1" mode="replace" />
+          </>,
+        )
+        await Promise.resolve()
+      })
+      expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      try { view.unmount() } finally { errorSpy.mockRestore() }
+    }
+  })
+
+  it("handles missing or frozen/restricted window.history without crashing while keeping popstate active", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const realHistory = window.history
+
+    await withWindowPropOverride("history", () => undefined, async () => {
+      const view = render(<AnalyticsConsent />)
+      try {
+        expectNoEmbeddedTracking(fetcher)
+        realHistory.replaceState({}, "", "/tools/codex-config-generator")
+        act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
+        await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+        expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+      } finally { view.unmount() }
+    })
+
+    fetcher.mockClear()
+    clearCookies()
+    realHistory.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const restrictedHistory = Object.freeze({
+      pushState: null,
+      replaceState: () => {},
+    })
+    await withWindowPropOverride("history", () => restrictedHistory, async () => {
+      const view = render(<AnalyticsConsent />)
+      try {
+        expectNoEmbeddedTracking(fetcher)
+        realHistory.replaceState({}, "", "/tools/codex-config-generator")
+        act(() => { window.dispatchEvent(new PopStateEvent("popstate")) })
+        await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+        expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+      } finally { view.unmount() }
+    })
+
+    const lockableHistory = {
+      pushState: realHistory.pushState.bind(realHistory),
+      replaceState: realHistory.replaceState.bind(realHistory),
+    }
+    await withWindowPropOverride("history", () => lockableHistory, () => {
+      const view = render(<AnalyticsConsent />)
+      Object.freeze(lockableHistory)
+      expect(() => view.unmount()).not.toThrow()
+    })
+  })
+
+  it("propagates history.pushState SecurityError without firing embed listeners or consent POST", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const throwingHistory = {
+      pushState: vi.fn(() => { throw new DOMException("Security error", "SecurityError") }),
+      replaceState: window.history.replaceState.bind(window.history),
+    }
+    await withWindowPropOverride("history", () => throwingHistory, async () => {
+      const view = render(<AnalyticsConsent />)
+      try {
+        expect(() => window.history.pushState({}, "", "https://evil.example/")).toThrow("Security error")
+        await act(async () => { await Promise.resolve() })
+        expectNoEmbeddedTracking(fetcher)
+      } finally { view.unmount() }
+    })
+  })
+
+  it("keeps unmounted wrapper inert when externally wrapped across StrictMode unmount/remount", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const origPush = window.history.pushState
+    const nextWrapperSpy = vi.fn()
+    let view = render(<AnalyticsConsent />)
+    try {
+      const w1Bound = window.history.pushState.bind(window.history)
+      const next1: typeof window.history.pushState = function nextPush(...args) {
+        nextWrapperSpy()
+        return w1Bound(...args)
+      }
+      window.history.pushState = next1
+      view.unmount()
+      expect(window.history.pushState).toBe(next1)
+
+      window.history.pushState({}, "", "/tools/codex-config-generator?embed=1")
+      expect(nextWrapperSpy).toHaveBeenCalledTimes(1)
+
+      view = render(<StrictMode><AnalyticsConsent /></StrictMode>)
+      await act(async () => {
+        window.history.pushState({}, "", "/tools/codex-config-generator")
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+      expect(nextWrapperSpy).toHaveBeenCalledTimes(2)
+      expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+    } finally {
+      try { view.unmount() } finally { window.history.pushState = origPush }
+    }
+  })
+
+  it("defines GA_DISABLE=true on Native cold-start inside embedded mode", () => {
+    platform.isTauri.mockReturnValue(true)
+    Reflect.deleteProperty(window, "ga-disable-G-STBCL8F4ZY")
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    document.cookie = "alook_analytics_consent=v1.granted; Path=/"
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const view = render(<AnalyticsConsent />)
+    try {
+      expectNoEmbeddedTracking(fetcher)
+    } finally { view.unmount() }
+  })
+
+  it("ignores pre-granted cookies and resume/consent events while embedded", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator?embed=1")
+    document.cookie = "alook_analytics_consent=v1.granted; Path=/"
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    const visibilitySpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    const view = render(<AnalyticsConsent />)
+    try {
+      fireEvent(window, new Event("focus"))
+      fireEvent(window, new Event("pageshow"))
+      fireEvent(document, new Event("visibilitychange"))
+      fireEvent(window, new CustomEvent("alook:analytics-consent-change", { detail: "denied" }))
+      expectNoEmbeddedTracking(fetcher)
+      expect(navigation.reload).not.toHaveBeenCalled()
+    } finally {
+      try { view.unmount() } finally { visibilitySpy.mockRestore() }
+    }
+  })
+
+  it("keeps top-level non-embed /tools/codex-config-generator consent POST and scripts untouched", async () => {
+    route.pathname = "/tools/codex-config-generator"
+    window.history.replaceState({}, "", "/tools/codex-config-generator")
+    const fetcher = vi.fn(successfulFetch("granted"))
+    vi.stubGlobal("fetch", fetcher)
+    render(<StrictMode><AnalyticsConsent /></StrictMode>)
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce())
+    expect(screen.getByTestId("google-tag-manager")).toBeInTheDocument()
+    expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
+    expect(consentCommands().at(-1)?.[2]).toEqual({
+      analytics_storage: "granted", ad_storage: "granted", ad_user_data: "granted", ad_personalization: "denied",
+    })
+  })
+
+  it("renders empty markup during SSR without hydration mismatch", () => {
+    route.pathname = "/tools/codex-config-generator"
+    expect(renderToStaticMarkup(<AnalyticsConsent />)).toBe("")
+  })
 })
 
 it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not load the production GTM container on %s", origin => {
@@ -341,11 +646,19 @@ it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not load th
   } finally { jsdom.reconfigure({ url: "https://alook.ai/" }) }
 })
 
-it("uses the Google command protocol and an empty direct referrer for Native Allow", () => {
+it("uses the Google command protocol and an empty direct referrer for Native Allow", async () => {
   platform.isTauri.mockReturnValue(true)
   document.cookie = "alook_analytics_consent=v1.granted; Path=/"
-  render(<AnalyticsConsent />)
-  const command = window.dataLayer?.find(item => Array.from(item as IArguments)[1] === "page_referrer")
-  expect(Object.prototype.toString.call(command)).toBe("[object Arguments]")
-  expect(Array.from(command as IArguments)).toEqual(["set", "page_referrer", ""])
+  const view = render(<AnalyticsConsent />)
+  try {
+    expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(false)
+    await act(async () => {
+      window.history.replaceState({}, "", "/?embed=1")
+      await Promise.resolve()
+    })
+    expect(Reflect.get(window, "ga-disable-G-STBCL8F4ZY")).toBe(true)
+    const command = window.dataLayer?.find(item => Array.from(item as IArguments)[1] === "page_referrer")
+    expect(Object.prototype.toString.call(command)).toBe("[object Arguments]")
+    expect(Array.from(command as IArguments)).toEqual(["set", "page_referrer", ""])
+  } finally { view.unmount() }
 })
