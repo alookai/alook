@@ -13,7 +13,12 @@ import type { Context } from "hono"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe, buildBotFollowUpdateEvent, type ApiFanoutDeps } from "../../services/fanout"
+import {
+  broadcastToUserSafe,
+  buildBotFollowUpdateEvent,
+  trackLifetime,
+  type ApiFanoutDeps,
+} from "../../services/fanout"
 import {
   listForumTagsForActor,
   listReactionsForActor,
@@ -27,7 +32,6 @@ import {
   makeFanoutDeps,
   parseJsonBody,
   requireBotActor,
-  tryGetExecutionCtx,
 } from "../route-helpers"
 import {
   authorizeBlockedByCandidates,
@@ -57,60 +61,70 @@ type ParsedPropertyValue = {
   holdBy?: unknown
 }
 
+const MARK_OPTIONAL_FIELDS = ["note", "follow", "blocked", "blockedBy", "hold", "holdBy"] as const
+
 function parseProperty(
   raw: unknown,
 ): { ok: true; property: ParsedPropertyValue } | { ok: false; response: Response } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return {
-      ok: false,
-      response: Response.json({ error: "property must be an object" }, { status: 400 }),
-    }
+    return { ok: false, response: Response.json({ error: "property must be an object" }, { status: 400 }) }
   }
   const property = raw as Partial<ParsedPropertyValue>
   if (property.type !== "tag" && property.type !== "emoji" && property.type !== "mark") {
-    return {
-      ok: false,
-      response: Response.json({ error: "unknown property type" }, { status: 400 }),
-    }
+    return { ok: false, response: Response.json({ error: "unknown property type" }, { status: 400 }) }
   }
   const keys = Object.keys(raw)
-  const allowed = property.type === "mark" ? ["type", "value", "note", "follow", "blocked", "blockedBy", "hold", "holdBy"] : ["type", "value"]
+  const allowed: readonly string[] =
+    property.type === "mark" ? ["type", "value", ...MARK_OPTIONAL_FIELDS] : ["type", "value"]
   if (!keys.includes("value") || keys.some((key) => !allowed.includes(key))) {
-    return {
-      ok: false,
-      response: Response.json({ error: "invalid property fields" }, { status: 400 }),
-    }
+    return { ok: false, response: Response.json({ error: "invalid property fields" }, { status: 400 }) }
   }
+  const parsed: ParsedPropertyValue = { type: property.type, value: property.value }
+  for (const field of MARK_OPTIONAL_FIELDS) {
+    if (keys.includes(field)) parsed[field] = property[field]
+  }
+  return { ok: true, property: parsed }
+}
+
+function parseReturnedMarkFields(row: unknown) {
+  const rec = row && typeof row === "object" ? (row as Record<string, unknown>) : null
   return {
-    ok: true,
-    property: {
-      type: property.type,
-      value: property.value,
-      ...(keys.includes("note") ? { note: property.note } : {}),
-      ...(keys.includes("follow") ? { follow: property.follow } : {}),
-      ...(keys.includes("blocked") ? { blocked: property.blocked } : {}),
-      ...(keys.includes("blockedBy") ? { blockedBy: property.blockedBy } : {}),
-      ...(keys.includes("hold") ? { hold: property.hold } : {}),
-      ...(keys.includes("holdBy") ? { holdBy: property.holdBy } : {}),
-    },
+    following: Boolean(rec && "following" in rec && Number(rec.following) !== 0),
+    blocked: Boolean(rec && "blocked" in rec && Number(rec.blocked) !== 0),
+    blockedBy: rec && "blockedBy" in rec ? parseStoredBlockedBy(rec.blockedBy) : [],
+    hold: Boolean(rec && "hold" in rec && Number(rec.hold) !== 0),
+    holdBy: rec && "holdBy" in rec ? parseStoredBlockedBy(rec.holdBy) : [],
+    note: rec && "note" in rec && typeof rec.note === "string" ? rec.note : null,
+    updatedAt: rec && "updatedAt" in rec && typeof rec.updatedAt === "string" ? rec.updatedAt : null,
   }
 }
 
 function extractReturnedMark(row: unknown) {
   if (!row || typeof row !== "object" || !("following" in row) || !("updatedAt" in row)) return null
-  return {
-    following: Number(row.following) !== 0,
-    blocked: "blocked" in row ? Number(row.blocked) !== 0 : false,
-    blockedBy: "blockedBy" in row ? parseStoredBlockedBy(row.blockedBy) : [],
-    hold: "hold" in row ? Number(row.hold) !== 0 : false,
-    holdBy: "holdBy" in row ? parseStoredBlockedBy(row.holdBy) : [],
-    note: "note" in row && typeof row.note === "string" ? row.note : null,
-    updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : null,
+  return parseReturnedMarkFields(row)
+}
+
+function parseOptionalMarkActors(
+  flagActive: boolean,
+  hasField: boolean,
+  rawValue: unknown,
+  field: "blockedBy" | "holdBy",
+  flagName: "blocked" | "hold",
+  hint: string,
+): { ok: true; handles: ParsedBlockedByHandle[] | null } | { ok: false; response: Response } {
+  if (flagActive && !hasField) {
+    return {
+      ok: false,
+      response: Response.json({ error: `${field} is required when ${flagName} is true`, hint }, { status: 400 }),
+    }
   }
+  if (!hasField) return { ok: true, handles: null }
+  const checked = parseBlockedByHandles(rawValue, field)
+  if (!checked.ok) return { ok: false, response: Response.json({ error: checked.error, hint }, { status: 400 }) }
+  return { ok: true, handles: checked.handles }
 }
 
 async function persistAndBroadcastBotTaskUpdate(
-  c: Context<AppEnv>,
   db: Database,
   fanoutDeps: ApiFanoutDeps,
   input: {
@@ -139,11 +153,10 @@ async function persistAndBroadcastBotTaskUpdate(
   // Intentional privacy & fanout boundary: only notify the mutating bot's owner.
   // Collaborating peer owners never receive push WS events for another user's bot
   // (preventing Hide-My-Bots inference on live WS frames); peers see updates on focus/refetch.
-  const wsWork = broadcastToUserSafe(fanoutDeps, input.ownerUserId, {
+  void broadcastToUserSafe(fanoutDeps, input.ownerUserId, {
     type: WS_EVENTS.BOT_TASK_UPDATE, botId: input.botId, channelId: input.channelId,
     messageId: input.messageId, state: input.state, updatedAt: input.at,
-  }).catch(() => undefined)
-  tryGetExecutionCtx(c)?.waitUntil(wsWork)
+  })
 }
 
 function hasExactMutationKeys(raw: unknown): raw is {
@@ -261,7 +274,6 @@ async function resolveMarkFollowScope(
 
 function syncProjectedSideThreadFollow(
   fanoutDeps: ApiFanoutDeps,
-  c: Context<AppEnv>,
   args: {
     botId: string
     ownerUserId: string
@@ -300,12 +312,11 @@ function syncProjectedSideThreadFollow(
       }),
     )
   })().catch(() => undefined)
-  tryGetExecutionCtx(c)?.waitUntil(work)
+  trackLifetime(fanoutDeps, work)
 }
 
 async function syncMarkChannelFollow(
   fanoutDeps: ApiFanoutDeps,
-  c: Context<AppEnv>,
   args: {
     botId: string
     ownerUserId: string
@@ -358,7 +369,7 @@ async function syncMarkChannelFollow(
           }),
         )
       })().catch(() => undefined)
-      tryGetExecutionCtx(c)?.waitUntil(work)
+      trackLifetime(fanoutDeps, work)
     }
     const markRefs: string[] = []
     const blockedRefEntries: Array<{ msgRef: string; blockerIds: string[] }> = []
@@ -550,57 +561,61 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const hasBlocked = Object.hasOwn(parsed.property, "blocked")
     const hasHold = Object.hasOwn(parsed.property, "hold")
     const hasBlockedBy = Object.hasOwn(parsed.property, "blockedBy")
-    if (hasBlockedBy && action !== "set") {
-      return c.json({ error: "blockedBy is only supported when setting a mark" }, 400)
-    }
     const hasHoldBy = Object.hasOwn(parsed.property, "holdBy")
-    if (hasHoldBy && action !== "set") {
-      return c.json({ error: "holdBy is only supported when setting a mark" }, 400)
+    for (const [present, field] of [
+      [hasBlockedBy, "blockedBy"],
+      [hasHoldBy, "holdBy"],
+    ] as const) {
+      if (present && action !== "set") {
+        return c.json({ error: `${field} is only supported when setting a mark` }, 400)
+      }
     }
     if (hasBlocked && parsed.property.blocked === true && hasHold && parsed.property.hold === true) {
       return c.json(
         {
           error: "blocked and hold cannot both be true",
-          hint: 'Use "blocked":true with "blockedBy" when waiting on a reply (reminders stay on), or "hold":true with "holdBy" when explicitly deferred (pauses reminders).',
+          hint:
+            'Use "blocked":true with "blockedBy" when waiting on a reply (reminders stay on), '
+            + 'or "hold":true with "holdBy" when explicitly deferred (pauses reminders).',
         },
         400,
       )
     }
-    if ((hasBlocked && parsed.property.blocked === false && hasBlockedBy) || (hasHold && parsed.property.hold === true && hasBlockedBy)) {
+    if (
+      (hasBlocked && parsed.property.blocked === false && hasBlockedBy)
+      || (hasHold && parsed.property.hold === true && hasBlockedBy)
+    ) {
       return c.json({ error: "blockedBy is only allowed when blocked is true", hint: BLOCKED_BY_HINT }, 400)
     }
-    if ((hasHold && parsed.property.hold === false && hasHoldBy) || (hasBlocked && parsed.property.blocked === true && hasHoldBy)) {
+    if (
+      (hasHold && parsed.property.hold === false && hasHoldBy)
+      || (hasBlocked && parsed.property.blocked === true && hasHoldBy)
+    ) {
       return c.json({ error: "holdBy is only allowed when hold is true", hint: HOLD_BY_HINT }, 400)
     }
     if (hasBlockedBy && hasHoldBy) {
       return c.json({ error: "blockedBy and holdBy cannot both be set", hint: BLOCKED_BY_HINT }, 400)
     }
-    let parsedBlockedBy: ParsedBlockedByHandle[] | null = null
-    if (hasBlocked && parsed.property.blocked === true) {
-      if (!hasBlockedBy) {
-        return c.json({ error: "blockedBy is required when blocked is true", hint: BLOCKED_BY_HINT }, 400)
-      }
-      const checked = parseBlockedByHandles(parsed.property.blockedBy, "blockedBy")
-      if (!checked.ok) return c.json({ error: checked.error, hint: BLOCKED_BY_HINT }, 400)
-      parsedBlockedBy = checked.handles
-    } else if (hasBlockedBy) {
-      const checked = parseBlockedByHandles(parsed.property.blockedBy, "blockedBy")
-      if (!checked.ok) return c.json({ error: checked.error, hint: BLOCKED_BY_HINT }, 400)
-      parsedBlockedBy = checked.handles
-    }
-    let parsedHoldBy: ParsedBlockedByHandle[] | null = null
-    if (hasHold && parsed.property.hold === true) {
-      if (!hasHoldBy) {
-        return c.json({ error: "holdBy is required when hold is true", hint: HOLD_BY_HINT }, 400)
-      }
-      const checked = parseBlockedByHandles(parsed.property.holdBy, "holdBy")
-      if (!checked.ok) return c.json({ error: checked.error, hint: HOLD_BY_HINT }, 400)
-      parsedHoldBy = checked.handles
-    } else if (hasHoldBy) {
-      const checked = parseBlockedByHandles(parsed.property.holdBy, "holdBy")
-      if (!checked.ok) return c.json({ error: checked.error, hint: HOLD_BY_HINT }, 400)
-      parsedHoldBy = checked.handles
-    }
+    const blockedByParsed = parseOptionalMarkActors(
+      hasBlocked && parsed.property.blocked === true,
+      hasBlockedBy,
+      parsed.property.blockedBy,
+      "blockedBy",
+      "blocked",
+      BLOCKED_BY_HINT,
+    )
+    if (!blockedByParsed.ok) return blockedByParsed.response
+    const parsedBlockedBy = blockedByParsed.handles
+    const holdByParsed = parseOptionalMarkActors(
+      hasHold && parsed.property.hold === true,
+      hasHoldBy,
+      parsed.property.holdBy,
+      "holdBy",
+      "hold",
+      HOLD_BY_HINT,
+    )
+    if (!holdByParsed.ok) return holdByParsed.response
+    const parsedHoldBy = holdByParsed.handles
 
     // Legacy `follow` is silently tolerated for N -> N+1 daemon rollout, but bots
     // no longer toggle `follow` directly: 3-state open mark model enforces
@@ -730,32 +745,38 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
 
     const ownerUserId = agentActor.ownerUserId
     const isHumanOrHiddenAuthor = target.authorIsVisibleBot === false
+    const syncFollowFor = (resetBackoff: boolean) =>
+      syncMarkChannelFollow(fanoutDeps, {
+        botId: agentActor.userId,
+        ownerUserId: agentActor.ownerUserId,
+        scope,
+        resetBackoff,
+        loadBotProfile,
+        now,
+        prefetched: batched ?? undefined,
+      })
+    const syncSideThread = (wasFollowingMessage: boolean, isFollowingMessage: boolean) =>
+      syncProjectedSideThreadFollow(fanoutDeps, {
+        botId: agentActor.userId,
+        ownerUserId: agentActor.ownerUserId,
+        parentChannelId: target.channelId,
+        parentChannelType: target.channelType,
+        messageId: target.messageId,
+        wasFollowingMessage,
+        isFollowingMessage,
+        loadBotProfile,
+      })
 
     if (action === "remove") {
-      const finalNote =
-        changedRow && typeof changedRow === "object" && "note" in changedRow && typeof changedRow.note === "string"
-          ? normalizeMarkNote(changedRow.note)
-          : null
-      const prevBlocked = Boolean(
-        changedRow && typeof changedRow === "object" && "blocked" in changedRow && Number(changedRow.blocked) !== 0,
-      )
-      const prevBlockedBy =
-        changedRow && typeof changedRow === "object" && "blockedBy" in changedRow
-          ? parseStoredBlockedBy(changedRow.blockedBy)
-          : []
-      const wasRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+      const removed = parseReturnedMarkFields(changedRow)
+      const finalNote = removed.note !== null ? normalizeMarkNote(removed.note) : null
+      const wasRelevant =
+        isHumanOrHiddenAuthor
+        || Boolean(ownerUserId && removed.blocked && removed.blockedBy.includes(ownerUserId))
       const [follow] = await Promise.all([
-        syncMarkChannelFollow(fanoutDeps, c, {
-          botId: agentActor.userId,
-          ownerUserId: agentActor.ownerUserId,
-          scope,
-          resetBackoff: false,
-          loadBotProfile,
-          now,
-          prefetched: batched ?? undefined,
-        }),
+        syncFollowFor(false),
         changed && ownerUserId && wasRelevant
-          ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
+          ? persistAndBroadcastBotTaskUpdate(db, fanoutDeps, {
               ownerUserId,
               botId: agentActor.userId,
               channelId: target.channelId,
@@ -767,21 +788,7 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             })
           : Promise.resolve(),
       ])
-      syncProjectedSideThreadFollow(fanoutDeps, c, {
-        botId: agentActor.userId,
-        ownerUserId: agentActor.ownerUserId,
-        parentChannelId: target.channelId,
-        parentChannelType: target.channelType,
-        messageId: target.messageId,
-        wasFollowingMessage: Boolean(
-          changedRow
-          && typeof changedRow === "object"
-          && "following" in changedRow
-          && Number(changedRow.following) !== 0,
-        ),
-        isFollowingMessage: false,
-        loadBotProfile,
-      })
+      syncSideThread(removed.following, false)
       return c.json({ type: "mark", value: true, changed, follow })
     }
 
@@ -800,10 +807,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const prevBlockedBy = prevMark?.blockedBy ?? []
     const nextBlocked = returnedMark?.blocked ?? effectiveBlocked ?? prevBlocked
     const nextBlockedBy = nextBlocked ? (returnedMark?.blockedBy ?? resolvedBlockedByIds ?? prevBlockedBy) : []
-    const wasRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
-    const isRelevant = isHumanOrHiddenAuthor || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
+    const wasRelevant =
+      isHumanOrHiddenAuthor || Boolean(ownerUserId && prevBlocked && prevBlockedBy.includes(ownerUserId))
+    const isRelevant =
+      isHumanOrHiddenAuthor || Boolean(ownerUserId && nextBlocked && nextBlockedBy.includes(ownerUserId))
     const appendTaskEventPromise = changed && taskMutation.broadcast && ownerUserId && (wasRelevant || isRelevant)
-      ? persistAndBroadcastBotTaskUpdate(c, db, fanoutDeps, {
+      ? persistAndBroadcastBotTaskUpdate(db, fanoutDeps, {
           ownerUserId,
           botId: agentActor.userId,
           channelId: target.channelId,
@@ -818,21 +827,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     const peersPromise = batched
       ? Promise.resolve(batched.otherBotMarks)
       : queries.communityMessageMark.listOtherBotMarks(db, agentActor.userId, [target.messageId])
-    const syncFollowFor = (markFollowing: boolean) =>
-      syncMarkChannelFollow(fanoutDeps, c, {
-        botId: agentActor.userId,
-        ownerUserId: agentActor.ownerUserId,
-        scope,
-        resetBackoff: markFollowing && (!prevMark || !prevMark.following),
-        loadBotProfile,
-        now,
-        prefetched: batched ?? undefined,
-      })
     const [peers, resolvedMark, follow, hydratedKnownBlockedBy, hydratedKnownHoldBy] = knownMark
       ? await Promise.all([
           peersPromise,
           Promise.resolve(knownMark),
-          syncFollowFor(knownMark.following),
+          syncFollowFor(knownMark.following && !prevMark?.following),
           resolvedBlockedByHandles === undefined && knownMark.blocked && knownMark.blockedBy.length > 0
             ? resolveUserIdsToHandles(db, knownMark.blockedBy)
             : Promise.resolve<string[] | undefined>(undefined),
@@ -847,32 +846,15 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
             queries.communityMessageMark.getMessageMarkWithBlockedByHandles(db, agentActor.userId, target.messageId),
             appendTaskEventPromise,
           ])
-          const syncFollow = await syncFollowFor(Boolean(mark?.following))
+          const syncFollow = await syncFollowFor(Boolean(mark?.following) && !prevMark?.following)
           return [peerMap, mark, syncFollow, mark?.blockedByHandles, mark?.holdByHandles] as const
         })()
-    const following = resolvedMark ? resolvedMark.following : false
-    const blocked = resolvedMark ? Boolean(resolvedMark.blocked) : false
-    const hold = resolvedMark ? Boolean(resolvedMark.hold) : false
-    const blockedByHandles: string[] = !blocked
-      ? []
-      : resolvedBlockedByHandles !== undefined
-        ? resolvedBlockedByHandles
-        : hydratedKnownBlockedBy ?? []
-    const holdByHandles: string[] = !hold
-      ? []
-      : resolvedHoldByHandles !== undefined
-        ? resolvedHoldByHandles
-        : hydratedKnownHoldBy ?? []
-    syncProjectedSideThreadFollow(fanoutDeps, c, {
-      botId: agentActor.userId,
-      ownerUserId: agentActor.ownerUserId,
-      parentChannelId: target.channelId,
-      parentChannelType: target.channelType,
-      messageId: target.messageId,
-      wasFollowingMessage: Boolean(prevMark?.following),
-      isFollowingMessage: following,
-      loadBotProfile,
-    })
+    const following = Boolean(resolvedMark?.following)
+    const blocked = Boolean(resolvedMark?.blocked)
+    const hold = Boolean(resolvedMark?.hold)
+    const blockedByHandles = blocked ? (resolvedBlockedByHandles ?? hydratedKnownBlockedBy ?? []) : []
+    const holdByHandles = hold ? (resolvedHoldByHandles ?? hydratedKnownHoldBy ?? []) : []
+    syncSideThread(Boolean(prevMark?.following), following)
     return c.json({
       type: "mark",
       value: true,
@@ -888,18 +870,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
     })
   }
 
-  const result =
-    action === "set"
-      ? await setReactionForActor(fanoutDeps, {
-          messageId: target.messageId,
-          userId: agentActor.userId,
-          emoji: parsed.property.value,
-        })
-      : await removeReactionForActor(fanoutDeps, {
-          messageId: target.messageId,
-          userId: agentActor.userId,
-          emoji: parsed.property.value,
-        })
+  const mutateReaction = action === "set" ? setReactionForActor : removeReactionForActor
+  const result = await mutateReaction(fanoutDeps, {
+    messageId: target.messageId,
+    userId: agentActor.userId,
+    emoji: parsed.property.value,
+  })
   if (!result.ok) return c.json({ error: result.error }, result.status)
   return c.json({ type: "emoji", value: result.value.emoji, changed: result.value.changed })
 }
@@ -930,25 +906,14 @@ export const messagePropertiesRoutes = new Hono<AppEnv>()
       : undefined
     const resolved = await Promise.all(
       capabilities.map(async (capability) => {
-        if (capability === "tag") {
-          const result = await listForumTagsForActor(db, {
+        if (capability === "tag" || capability === "emoji") {
+          const listForActor = capability === "tag" ? listForumTagsForActor : listReactionsForActor
+          const result = await listForActor(db, {
             messageId: target.messageId,
             userId: actor.userId,
             prefetched,
           })
-          return result.ok
-            ? { ok: true as const, prop: { type: "tag" as const, value: result.value } }
-            : result
-        }
-        if (capability === "emoji") {
-          const result = await listReactionsForActor(db, {
-            messageId: target.messageId,
-            userId: actor.userId,
-            prefetched,
-          })
-          return result.ok
-            ? { ok: true as const, prop: { type: "emoji" as const, value: result.value } }
-            : result
+          return result.ok ? { ok: true as const, prop: { type: capability, value: result.value } } : result
         }
         const [mark, peers] = await Promise.all([
           queries.communityMessageMark.getMessageMarkWithBlockedByHandles(db, actor.userId, target.messageId),
