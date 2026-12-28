@@ -5953,6 +5953,7 @@
         "CartesianChartBody",
         "DashboardBody",
         "DashboardSurfaceState",
+        "DashboardTextBody",
         "Icon",
         "MetricCard",
         "PieDonutChart",
