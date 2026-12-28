@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { buildExecutionPlan, loadScopeManifest, parseNameStatus, queryNativeTasks, stablePlanJson } from "./changed-scopes.mjs"
-import { withLocalCheckSlot } from "./local-resource-guard.mjs"
+import { isLocalGuardActive, resolveLocalCheckSlots, withLocalCheckSlot } from "./local-resource-guard.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
@@ -148,7 +148,15 @@ function spawnCommandAsync(command, args, options) {
 
 export function runLocalChecks(
   plan,
-  { root = ROOT, execute, executeAsync, fast = false, knip = false, changes = [] } = {},
+  {
+    root = ROOT,
+    execute,
+    executeAsync,
+    fast = false,
+    knip = false,
+    changes = [],
+    serialWaves = isLocalGuardActive() && resolveLocalCheckSlots() === 1,
+  } = {},
 ) {
   if (!fast && !plan.full && (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length)) {
     const file = resolve(root, ".ci/local-execution-plan.json")
@@ -166,18 +174,25 @@ export function runLocalChecks(
     return
   }
   const runAsync = executeAsync ?? spawnCommandAsync
+  const checkOutcome = (label, result) => {
+    if (result.error) throw result.error
+    if (result.status !== 0) throw new Error(`${label} failed (${result.signal || result.status})`)
+  }
   return (async () => {
     for (const wave of waves) {
+      if (serialWaves) {
+        for (const [command, ...args] of wave) {
+          checkOutcome(`${command} ${args.join(" ")}`, await runAsync(command, args, spawnOptions))
+        }
+        continue
+      }
       const results = await Promise.all(
         wave.map(async ([command, ...args]) => ({
           label: `${command} ${args.join(" ")}`,
           result: await runAsync(command, args, spawnOptions),
         })),
       )
-      for (const { label, result } of results) {
-        if (result.error) throw result.error
-        if (result.status !== 0) throw new Error(`${label} failed (${result.signal || result.status})`)
-      }
+      for (const { label, result } of results) checkOutcome(label, result)
     }
   })()
 }

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import ts from "typescript"
 import { afterEach, describe, expect, it } from "vitest"
 import { workspacePackageRoots } from "../../workspace-packages.mjs"
+import { WEB_TYPECHECK_SHARDS } from "../runners/run-web-typecheck.mjs"
 import { isValidKnipScript } from "../runners/scope-manifest-validation.mjs"
 
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
@@ -24,6 +25,8 @@ const OXLINT_CONFIG_FLAG_PATTERN = /(?:^|\s)(?:-c|--config)(?:\s+|=)(?:"([^"]+)"
 const TURBO_LINT_TASK_KEY_PATTERN = /^(.+)#(lint(?::.+)?)$/
 const TSC_COMMAND_PATTERN =
   /^(?:(?:pnpm\s+exec|npx)\s+)?(?:[^\s/\\]*[/\\])*tsc(?:\.(?:c|m)?js)?(?=\s|$)/
+const WEB_TYPECHECK_ALL_PATTERN =
+  /^node[ \t]+(?:\.\.\/)*scripts\/ci\/runners\/run-web-typecheck\.mjs[ \t]+--all$/
 const TSC_TOKEN_PATTERN = /(?:^|[\s/\\])tsc(?:\.(?:c|m)?js)?(?=\s|$)/
 const UNSAFE_SHELL_OPERATOR_PATTERN = /[;&|#`\n]|\$\(|^!/
 const TSC_PROJECT_FLAG_PATTERN = /(?:^|\s)(?:-p|--project)(?:\s+|=)(?:"([^"]+)"|'([^']+)'|(\S+))/
@@ -434,6 +437,16 @@ function validateTypecheckTestCoverage(
     const pkgJson = JSON.parse(readFileSync(resolve(pkgDir, "package.json"), "utf8")) as PackageJson
     for (const [scriptName, scriptBody] of Object.entries(pkgJson.scripts ?? {})) {
       if (scriptName !== "typecheck" && !scriptName.startsWith("typecheck:")) continue
+      if (toPosix(relative(root, pkgDir)) === "src/web" && WEB_TYPECHECK_ALL_PATTERN.test(scriptBody.trim())) {
+        const configs = Object.values(WEB_TYPECHECK_SHARDS).map((configArg) => {
+          const configPath = resolve(pkgDir, configArg)
+          const relConfig = toPosix(relative(root, configPath))
+          allTargets.add(relConfig)
+          return { relConfig, configPath, configDir: dirname(configPath) }
+        })
+        if (configs.length > 0) scriptGroups.push({ pkgDir, configs })
+        continue
+      }
       const seenInScript = new Set<string>()
       const configs: ScriptConfig[] = []
       for (const rawSeg of scriptBody.split("&&")) {
@@ -986,6 +999,8 @@ describe("static workspace packages knip coverage contract", () => {
       "bypass-exclude": "knip --exclude files",
       "bypass-fix": "knip --fix",
       "bypass-redirect": "knip > /dev/null",
+      "bypass-guarded-flag": "node ../../scripts/ci/runners/local-resource-guard.mjs --run web:knip -- knip --fix",
+      "bypass-guarded-script": "node ../../scripts/ci/runners/other.mjs --run web:knip -- knip",
     }
     const fixtureFiles: Record<string, string> = {
       "scripts/ci/change-scope-manifest.json": JSON.stringify({

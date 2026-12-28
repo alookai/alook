@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { withLocalCheckSlot } from "./local-resource-guard.mjs"
+import { isLocalGuardActive, resolveLocalCheckSlots, withLocalCheckSlot } from "./local-resource-guard.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
@@ -106,7 +106,23 @@ export function shouldGuardTurboArgs(args = []) {
   return !(tasks.length > 0 && tasks.every((task) => task === "dev" || task.endsWith("#dev")))
 }
 
-export async function runCli(argv = process.argv.slice(2)) {
+export function withLocalTurboConcurrency(
+  args = [],
+  { env = process.env, slots = resolveLocalCheckSlots(env) } = {},
+) {
+  if (!isLocalGuardActive(env) || slots !== 1 || args[0] !== "run" || !shouldGuardTurboArgs(args)) {
+    return args
+  }
+  const separator = args.indexOf("--")
+  const turboPart = separator === -1 ? args : args.slice(0, separator)
+  if (turboPart.some((arg) => arg === "--concurrency" || arg.startsWith("--concurrency="))) return args
+  return separator === -1
+    ? [...args, "--concurrency=2"]
+    : [...turboPart, "--concurrency=2", ...args.slice(separator)]
+}
+
+export async function runCli(argv = process.argv.slice(2), options = {}) {
+  const { execute = executeTurbo, env = process.env, slotDir } = options
   let args = argv
   if (args[0] === "--plan-group") {
     const group = args[1]
@@ -118,9 +134,10 @@ export async function runCli(argv = process.argv.slice(2)) {
     if (!selectedTasks.length) return
     args = ["run", ...selectedTasks, ...stripPlanGroupArgs(extraArgs)]
   }
-  const run = () => executeTurbo(args)
-  const result = shouldGuardTurboArgs(args)
-    ? await withLocalCheckSlot(run, { root: ROOT, label: "run-turbo" })
+  const turboArgs = withLocalTurboConcurrency(args, { env })
+  const run = () => execute(turboArgs)
+  const result = shouldGuardTurboArgs(turboArgs)
+    ? await withLocalCheckSlot(run, { root: ROOT, label: "run-turbo", env, slotDir })
     : run()
   if (result.error) throw result.error
   if (result.signal) process.kill(process.pid, result.signal)

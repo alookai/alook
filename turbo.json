@@ -96,6 +96,7 @@
         "app-store-capture/**",
         "$TURBO_ROOT$/vitest.shared.mts",
         "$TURBO_ROOT$/vitest.config.mts",
+        "$TURBO_ROOT$/scripts/ci/runners/run-web-typecheck.mjs",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,out,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -1011,5 +1012,12 @@
     "CI",
     "NODE_ENV",
     "NODE_OPTIONS"
+  ],
+  "globalPassThroughEnv": [
+    "ALOOK_LOCAL_CHECK_SLOT_HELD",
+    "ALOOK_LOCAL_CHECK_SLOTS",
+    "ALOOK_LOCAL_GUARD_MEMORY",
+    "ALOOK_LOCAL_GUARD_MIN_AVAIL_MB",
+    "ALOOK_LOCAL_GUARD_MAX_SWAP_MB"
   ]
 }
