@@ -200,20 +200,31 @@ describe("verify-community-budget", () => {
       chunks: {
         "community.css": "body{margin:0}",
         "c-shell.js": `function boot(a){return a.A(605205).then(m=>m.CommunityAuthenticatedEntry)} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-vendor.js"].map(b)).then(()=>a(1)))}];`,
-        "w2-vendor.js": "const m = globalThis.mermaidAPI; const k = 'katex-mathml';",
+        "w2-vendor.js":
+          "const m = globalThis.mermaidAPI; const h = 'katex-html'; const e = 'KaTeX parse error';",
       },
     })
     const vendorMetrics = measureCommunityBuildOutput(wave2VendorLeak)
     expect(() => assertCommunityBuildBudget(vendorMetrics)).toThrow(
-      /Forbidden vendor\/server marker "mermaidAPI" leaked into Wave 2 JS chunk w2-vendor\.js[\s\S]*Forbidden vendor\/server marker "katex-mathml" leaked into Wave 2 JS chunk w2-vendor\.js/,
+      new RegExp(
+        [
+          'Forbidden vendor\\/server marker "mermaidAPI" leaked into Wave 2 JS chunk w2-vendor\\.js',
+          'Forbidden vendor\\/server marker "katex-html" leaked into Wave 2 JS chunk w2-vendor\\.js',
+          'Forbidden vendor\\/server marker "KaTeX parse error" leaked into Wave 2 JS chunk w2-vendor\\.js',
+        ].join("[\\s\\S]*"),
+      ),
     )
 
-    // Streamdown remend's benign optionKey:"katex" must not false-positive when katex-mathml is absent
+    // Streamdown core's remend optionKey and table-copy ".katex-mathml" DOM selector must not
+    // false-positive when KaTeX's rendering engine markers are absent.
     const wave2BenignRemend = createMockCommunityNextDir({
       chunks: {
         "community.css": "body{margin:0}",
         "c-shell.js": `function boot(a){return a.A(605205).then(m=>m.CommunityAuthenticatedEntry)} const m=[605205,a=>{a.v(b=>Promise.all(["static/chunks/w2-remend.js"].map(b)).then(()=>a(1)))}];`,
-        "w2-remend.js": `const remend = { optionKey: "katex", name: "inlineKatex" };`,
+        "w2-remend.js": [
+          'const remend = { optionKey: "katex", name: "inlineKatex" };',
+          'const sel = \':scope > .katex-mathml annotation[encoding="application/x-tex"]\';',
+        ].join(" "),
       },
     })
     expect(() => assertCommunityBuildBudget(measureCommunityBuildOutput(wave2BenignRemend))).not.toThrow()

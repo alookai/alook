@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import type { CellValue, DashboardContent, DashboardMetricWidget } from "@alook/shared/dashboard"
 import { AlookDashboardView } from "./alook-dashboard-view"
@@ -45,12 +45,39 @@ const withRows = (rows: CellValue[][]): DashboardContent => ({
   ...FIXTURE, datasets: { metrics: { ...FIXTURE.datasets.metrics!, rows } },
 })
 
+const LAYOUT_DIM_KEYS = ["clientWidth", "clientHeight", "offsetWidth", "offsetHeight"] as const
+
 describe("AlookDashboardView", () => {
+  const savedDescriptors = new Map<
+    (typeof LAYOUT_DIM_KEYS)[number],
+    PropertyDescriptor | undefined
+  >()
+
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn() })
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
       width: 400, height: 240, top: 0, left: 0, bottom: 240, right: 400, x: 0, y: 0, toJSON: () => ({}),
     })
+    for (const key of LAYOUT_DIM_KEYS) {
+      savedDescriptors.set(key, Object.getOwnPropertyDescriptor(HTMLElement.prototype, key))
+      Object.defineProperty(HTMLElement.prototype, key, {
+        configurable: true,
+        get: () => (key.endsWith("Width") ? 400 : 240),
+      })
+    }
+  })
+
+  afterEach(() => {
+    for (const [key, desc] of savedDescriptors) {
+      if (desc) {
+        Object.defineProperty(HTMLElement.prototype, key, desc)
+      } else {
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
+      }
+    }
+    savedDescriptors.clear()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it("renders all widget types, sticky table viewport, filtering, sort, and preserves state on live data updates", () => {
