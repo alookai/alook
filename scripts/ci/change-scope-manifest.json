@@ -844,7 +844,9 @@
     {
       "file": "scripts/ci/contracts/daemon-security-contract.test.ts",
       "prefixes": [
-        "src/daemon/src/"
+        "src/daemon/src/",
+        "src/daemon/agent-driver/src/",
+        "src/daemon/computer-driver/src/"
       ]
     },
     {
@@ -1017,6 +1019,8 @@
     {
       "file": "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
       "prefixes": [
+        "src/daemon/src/credentials/credential-proxy.ts",
+        "src/daemon/src/credentials/proxy-attachment-transport.ts",
         "src/daemon/src/credentials/route-policy.ts",
         "src/daemon/src/credentials/proxy-ack-rewrite.ts",
         "src/daemon/src/pii/proxy.ts",

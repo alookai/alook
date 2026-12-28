@@ -825,18 +825,17 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
     vi.stubEnv("NODE_OPTIONS", "--require=/evil.js");
     try {
       const cmd = process.platform === "win32"
-        ? "echo %ALOOK_INTERNAL_SECRET%|%LD_AUDIT%|%DYLD_LIBRARY_PATH%|%NODE_OPTIONS%"
-        : 'printf "%s|%s|%s|%s" "$ALOOK_INTERNAL_SECRET" "$LD_AUDIT" "$DYLD_LIBRARY_PATH" "$NODE_OPTIONS"';
+        ? "echo %ALOOK_INTERNAL_SECRET%_%LD_AUDIT%_%DYLD_LIBRARY_PATH%_%NODE_OPTIONS%"
+        : 'printf "%s_%s_%s_%s" "$ALOOK_INTERNAL_SECRET" "$LD_AUDIT" "$DYLD_LIBRARY_PATH" "$NODE_OPTIONS"';
       const out = (await executeHostComputerOp("shell", { command: cmd })) as {
         exitCode: number | null;
         stdout: string;
       };
       expect(out.exitCode).toBe(0);
-      if (process.platform !== "win32") {
-        expect(out.stdout).toBe("|||");
-      } else {
-        expect(out.stdout).not.toContain("top-secret");
+      for (const secret of ["top-secret", "/evil-audit.so", "/evil-dyld", "--require=/evil.js"]) {
+        expect(out.stdout).not.toContain(secret);
       }
+      if (process.platform !== "win32") expect(out.stdout).toBe("___");
     } finally {
       vi.unstubAllEnvs();
     }

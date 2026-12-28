@@ -22,6 +22,7 @@ import {
 } from "./account-env.js";
 import { AccountStoreError, DEFAULT_ACCOUNT_ID, MAX_ACCOUNTS, type AccountPool, type AccountStore } from "./account-store.js";
 import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
+import { scrubStrictChildEnv } from "../util/security.js";
 
 const execFileAsync = promisify(execFile);
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -115,7 +116,7 @@ export class AccountLoginManager {
     this.spawn = opts.spawn ?? ((cmd, args, o) =>
       spawnAgentProcess(cmd, args, {
         cwd: o.cwd ?? process.cwd(),
-        env: scrubbedProbeEnv({ CI: o.env.CI }, o.env),
+        env: scrubStrictChildEnv(o.env),
         shell: o.shell,
       }) as unknown as LoginChildProcess);
     this.terminate = async (child) => {

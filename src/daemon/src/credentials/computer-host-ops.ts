@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { scrubStrictChildEnv } from "../util/security.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
@@ -98,7 +97,7 @@ function killShellTree(child: ChildProcess, signal: NodeJS.Signals): void {
         const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
           windowsHide: true,
           stdio: "ignore",
-          env: sanitizeChildEnv(scrubStrictChildEnv(process.env)),
+          env: scrubStrictChildEnv(process.env),
         });
         killer.once("error", () => {
           try { child.kill(signal); } catch {}
@@ -150,7 +149,7 @@ async function execShell(params: Record<string, unknown>, abortSignal?: AbortSig
     const child = spawn(command, {
       shell: true,
       cwd,
-      env: sanitizeChildEnv(scrubStrictChildEnv(process.env)),
+      env: scrubStrictChildEnv(process.env),
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,

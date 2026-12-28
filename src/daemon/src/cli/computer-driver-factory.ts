@@ -8,7 +8,6 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ComputerDriver, ComputerDriverOptions } from "@alook/computer-driver";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
 import { scrubStrictChildEnv } from "../util/security.js";
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -225,7 +224,7 @@ function defaultCopyBundle(srcBundle: string, destApp: string): void {
   execFileSync("/usr/bin/ditto", [srcBundle, destApp], {
     stdio: "ignore",
     timeout: 10_000,
-    env: sanitizeChildEnv(scrubStrictChildEnv(process.env)),
+    env: scrubStrictChildEnv(process.env),
   });
 }
 
@@ -428,8 +427,8 @@ export async function createDaemonComputerDriver(
     ...(assetsDir ? { assetsDir } : {}),
     ...(cacheDir ? { cacheDir } : {}),
     helperPaths,
-    redactEnvPatterns: [/^ALOOK_/i],
     idleTimeoutMs: 120_000,
     ...overrides,
+    redactEnvPatterns: [/^ALOOK_/i, ...(overrides.redactEnvPatterns ?? [])],
   });
 }

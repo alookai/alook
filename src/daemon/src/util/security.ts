@@ -1,5 +1,5 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { readPrivateRegularFile } from "../cli/private-json-file.js";
 
 export const ALOOK_TOKEN_REDACTION_RE = /\b(?:cmk|cmt|crk|vch|aac)_[A-Za-z0-9_-]+\b/g;
 export const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -35,27 +35,6 @@ export function sanitizePathSegment(value: string, label = "path"): string {
 }
 
 export function readBoundedRegularFileUtf8(filePath: string, maxBytes: number): string | null {
-  let fd: number | null = null;
-  try {
-    const lst = lstatSync(filePath);
-    if (!lst.isFile() || lst.size > maxBytes) return null;
-    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > maxBytes) return null;
-    const buf = Buffer.allocUnsafe(maxBytes + 1);
-    let total = 0;
-    while (total <= maxBytes) {
-      const n = readSync(fd, buf, total, buf.length - total, null);
-      if (n <= 0) break;
-      total += n;
-    }
-    if (total > maxBytes) return null;
-    return buf.subarray(0, total).toString("utf8");
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) {
-      try { closeSync(fd); } catch {}
-    }
-  }
+  const res = readPrivateRegularFile(filePath, maxBytes);
+  return res.ok ? res.text : null;
 }

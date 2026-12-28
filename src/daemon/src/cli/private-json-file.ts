@@ -123,18 +123,25 @@ export function readPrivateRegularFile(filePath: string, maxBytes: number): Priv
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return { ok: false, reason: "not_regular" };
     if (st.size > maxBytes) return { ok: false, reason: "too_large" };
-    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    const chunkSize = Math.max(1, Math.min(64 * 1024, maxBytes + 1));
+    const chunks: Buffer[] = [];
     let total = 0;
     while (total <= maxBytes) {
-      const n = fs.readSync(fd, buf, total, buf.length - total, null);
+      const toRead = Math.min(chunkSize, maxBytes + 1 - total);
+      const buf = Buffer.allocUnsafe(toRead);
+      const n = fs.readSync(fd, buf, 0, toRead, null);
       if (n <= 0) break;
+      chunks.push(n === toRead ? buf : buf.subarray(0, n));
       total += n;
     }
     if (total > maxBytes) return { ok: false, reason: "too_large" };
-    return { ok: true, text: buf.subarray(0, total).toString("utf8") };
+    const combined = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+    return { ok: true, text: combined.toString("utf8") };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
-    return { ok: false, reason: code === "ENOENT" ? "not_found" : "io_error" };
+    if (code === "ENOENT") return { ok: false, reason: "not_found" };
+    if (code === "ELOOP") return { ok: false, reason: "not_regular" };
+    return { ok: false, reason: "io_error" };
   } finally {
     if (fd !== null) {
       try {

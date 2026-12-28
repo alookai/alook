@@ -873,6 +873,8 @@ describe("canonical execution plan", () => {
     }
 
     for (const guardedPiiRouteFile of [
+      "src/daemon/src/credentials/credential-proxy.ts",
+      "src/daemon/src/credentials/proxy-attachment-transport.ts",
       "src/daemon/src/credentials/route-policy.ts",
       "src/daemon/src/credentials/proxy-ack-rewrite.ts",
       "src/daemon/src/pii/proxy.ts",
@@ -882,6 +884,18 @@ describe("canonical execution plan", () => {
       expect(piiPlan.full, guardedPiiRouteFile).toBe(false)
       expect(piiPlan.suites.ci_contracts, guardedPiiRouteFile).toContain(
         "scripts/ci/contracts/proxy-route-pii-contract.test.ts",
+      )
+    }
+
+    for (const guardedDaemonSecFile of [
+      "src/daemon/src/triggers/runner.ts",
+      "src/daemon/agent-driver/src/internal/probe.ts",
+      "src/daemon/computer-driver/src/host-process.ts",
+    ]) {
+      const secPlan = plan([guardedDaemonSecFile])
+      expect(secPlan.full, guardedDaemonSecFile).toBe(false)
+      expect(secPlan.suites.ci_contracts, guardedDaemonSecFile).toContain(
+        "scripts/ci/contracts/daemon-security-contract.test.ts",
       )
     }
 

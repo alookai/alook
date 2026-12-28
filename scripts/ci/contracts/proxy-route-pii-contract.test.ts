@@ -3,6 +3,7 @@ import * as http from "node:http"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Readable } from "node:stream"
+import { crc32 } from "node:zlib"
 import ts from "typescript"
 import { afterEach, describe, expect, it } from "vitest"
 import type { InternalRegistration } from "../../../src/daemon/src/credentials/credential-broker"
@@ -373,7 +374,7 @@ function makePngWithTextChunk(secretText: string): Buffer {
   const lenBuf = Buffer.alloc(4)
   lenBuf.writeUInt32BE(payload.byteLength, 0)
   const crcBuf = Buffer.alloc(4)
-  crcBuf.writeUInt32BE(0x12345678, 0)
+  crcBuf.writeUInt32BE(crc32(typeAndData) >>> 0, 0)
   return Buffer.concat([
     CLEAN_PNG_1X1.subarray(0, iendOffset),
     lenBuf,
