@@ -541,10 +541,22 @@ html:not([data-theme-switching="true"]) [data-streamdown="table-wrapper"]>div:fi
   mask-repeat: no-repeat;
 }
 
+[data-slot="message-block-action-bar-header"][data-tone="code"]
+  [data-slot="message-block-action-button"]:focus-visible {
+  background-color: color-mix(in srgb, var(--code-block-fg, #e1e4e8) 12%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-slot="message-block-action-bar-header"][data-tone="code"]
+    [data-slot="message-block-action-button"]:hover {
+    background-color: color-mix(in srgb, var(--code-block-fg, #e1e4e8) 12%, transparent);
+  }
+}
+
 /* ── Streamdown fullscreen views: unified styling ── */
 /* Mermaid fullscreen (portaled to body): unified background */
 .fixed.inset-0.z-50.bg-background\/95.backdrop-blur-sm {
-  background: oklch(0.1 0.01 60 / 95%) !important;
+  background: color-mix(in srgb, var(--background) 95%, transparent) !important;
   backdrop-filter: blur(8px) !important;
 }
 

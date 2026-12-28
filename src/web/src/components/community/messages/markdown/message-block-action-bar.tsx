@@ -103,7 +103,10 @@ export function MessageBlockActionBar({
             "sticky top-0 z-10 flex w-full shrink-0 items-center gap-2",
             hasLeading || isCode ? "min-h-7 justify-between" : "h-6 justify-end",
             isCode
-              ? "border-b border-white/10 bg-(--code-block-bg,#24292e) px-3 text-(--code-block-fg,#e1e4e8)/65"
+              ? [
+                  "border-b border-(--code-block-border,oklch(1_0_0/8%))",
+                  "bg-(--code-block-bg,#24292e) px-3 text-(--code-block-fg,#e1e4e8)/65",
+                ]
               : hasLeading
                 ? "px-0.5 text-muted-foreground"
                 : "text-muted-foreground",
@@ -242,7 +245,10 @@ export function MessageBlockActionButton({
         "inline-flex cursor-pointer items-center justify-center rounded-md bg-transparent transition-colors duration-150 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none [&_svg]:size-3.5",
         placement === "overlay" ? "size-7" : "size-6",
         tone === "code"
-          ? "text-(--code-block-fg,#e1e4e8)/65 hover:bg-white/10 hover:text-(--code-block-fg,#e1e4e8) focus-visible:bg-white/10 focus-visible:text-(--code-block-fg,#e1e4e8)"
+          ? [
+              "text-(--code-block-fg,#e1e4e8)/65",
+              "hover:text-(--code-block-fg,#e1e4e8) focus-visible:text-(--code-block-fg,#e1e4e8)",
+            ]
           : "text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground",
         className,
       )}

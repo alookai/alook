@@ -116,8 +116,6 @@
   --tb-tab-border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --tb-focal-bg: rgb(245 158 11 / 0.085);
   --tb-focal-hover-bg: rgb(245 158 11 / 0.11);
-  --tb-avatar-ring: #0d0d0d;
-  --tb-focal-avatar-ring: #21190c;
 }
 
 .overviewStatusDot {

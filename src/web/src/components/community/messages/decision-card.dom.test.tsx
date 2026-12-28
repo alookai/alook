@@ -600,7 +600,7 @@ describe("DecisionCard", () => {
     const darkActiveTriggerBlock = technostalgiaCss.match(
       /\.alook-tn\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.alook-tn(?::not\(\[data-tn-mode="light"\]\))? \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
     )?.[1] ?? ""
-    expect(darkActiveTriggerBlock).toMatch(/color:\s*#f2f5ff/)
+    expect(darkActiveTriggerBlock).toMatch(/color:\s*var\(--tn-text\)/)
 
     view.unmount()
   })
