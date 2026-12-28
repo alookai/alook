@@ -5792,7 +5792,7 @@ describe("memory size reminder integration", () => {
 
 describe("memory token reminder integration", () => {
   it(
-    "reminds main bot at 200k/300k non-cached tokens (preserving across stop, resetting on commit) and prepends idle clones",
+    "reminds main bot at 200k/400k non-cached tokens (keeps across stop, resets on commit) and prepends idle clones",
     async () => {
       const inboxPullUrls: string[] = [];
       const recordedOpEvents = captureOpTelemetry();
@@ -5832,15 +5832,19 @@ describe("memory token reminder integration", () => {
         await h.endTurn();
         await vi.waitFor(() => expect(h.tokenReminders()).toHaveLength(1));
         expect(h.tokenReminders()[0]!.text).toContain("[Memory Reminder] 200k new tokens in this session.");
-        expect(h.tokenReminders()[0]!.text).toContain("clean up stale, duplicate, or useless entries");
+        expect(h.tokenReminders()[0]!.text).toContain("You MUST re-read `./memory.md` (and matching `experiences/`)");
+        expect(h.tokenReminders()[0]!.text).toContain("Clean up stale, duplicate, or useless entries");
         expect(h.tokenReminders()[0]!.text).not.toContain("alook inbox pull");
         expect(inboxPullUrls).toHaveLength(0);
 
         await h.endTurn();
         await drainEventTasks();
         await emitTokenUsage(h.mainSessions[0]!, { input: 100_000, output: 0, cache: 0 });
+        await drainEventTasks();
+        expect(h.tokenReminders()).toHaveLength(1);
+        await emitTokenUsage(h.mainSessions[0]!, { input: 100_000, output: 0, cache: 0 });
         await vi.waitFor(() => expect(h.tokenReminders()).toHaveLength(2));
-        expect(h.tokenReminders()[1]!.text).toContain("300k new tokens");
+        expect(h.tokenReminders()[1]!.text).toContain("400k new tokens");
 
         const { cloneHandle, createRes, msgRes } = await h.spawnClone("worker", "task 1");
         expect(createRes.status).toBe(200);
@@ -5857,6 +5861,7 @@ describe("memory token reminder integration", () => {
         })).status).toBe(200);
         await vi.waitFor(() => expect(h.cloneDelivered).toHaveLength(2));
         expect(h.cloneDelivered[1]!.text).toContain("[Memory Compliance Reminder] 200k new tokens in this session.");
+        expect(h.cloneDelivered[1]!.text).toContain("You MUST re-read `./memory.md` (and matching `experiences/`)");
         expect(h.cloneDelivered[1]!.text).toContain("Do not edit memory directly");
         expect(h.cloneDelivered[1]!.text).toContain("task 2");
 
@@ -5878,7 +5883,13 @@ describe("memory token reminder integration", () => {
 
         await emitTokenUsage(h.mainSessions[2]!, { input: 100_000, output: 0, cache: 0 });
         await h.endTurn(2);
+        await drainEventTasks();
+        expect(h.tokenReminders()).toHaveLength(3);
+
+        await emitTokenUsage(h.mainSessions[2]!, { input: 100_000, output: 0, cache: 0 });
+        await h.endTurn(2);
         await vi.waitFor(() => expect(h.tokenReminders()).toHaveLength(4));
+        expect(h.tokenReminders()[3]!.text).toContain("400k new tokens");
         h.removeBot();
         await emitTokenUsage(h.mainSessions[2]!, { input: 200_000, output: 0, cache: 0 });
         await drainEventTasks();
@@ -5887,10 +5898,10 @@ describe("memory token reminder integration", () => {
 
         expect(recordedOpEvents.filter((e) => e.name === "daemon.memory_token_reminder")).toEqual([
           opEvent("daemon.memory_token_reminder", "main", "deliver", 200),
-          opEvent("daemon.memory_token_reminder", "main", "deliver", 300),
+          opEvent("daemon.memory_token_reminder", "main", "deliver", 400),
           opEvent("daemon.memory_token_reminder", "clone", "prepend", 200),
           opEvent("daemon.memory_token_reminder", "main", "deliver", 200),
-          opEvent("daemon.memory_token_reminder", "main", "deliver", 300),
+          opEvent("daemon.memory_token_reminder", "main", "deliver", 400),
         ]);
       });
     },
