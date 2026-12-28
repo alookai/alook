@@ -320,10 +320,12 @@ describe("billing and stripe/webhook routes", () => {
     q.communityBot.listBotChannelFollowTargets.mockResolvedValueOnce([
       { channelId: "ch_1", serverId: "srv_hidden" },
     ])
+    q.communityMember.getCoMemberUserIds.mockResolvedValue(["u_hidden_member"])
+    q.communityMember.listMemberUserIds.mockResolvedValue(["u_hidden_member"])
     q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce([])
     q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_friend"])
     q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
-    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce(["u_gdm_peer"])
     q.communityFriendship.listDirectPresencePeersForUsers
       .mockResolvedValueOnce(
         new Map([
@@ -368,7 +370,7 @@ describe("billing and stripe/webhook routes", () => {
     q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce([])
     q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_friend"])
     q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
-    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce(["u_gdm_peer"])
 
     expect(await reconcileBilling({} as never, {} as never, reconcileEnv, "u_owner")).toBe("applied")
 
@@ -381,6 +383,8 @@ describe("billing and stripe/webhook routes", () => {
       "mach_1",
     )
     expect(q.communityMember.getCoMemberUserIds).not.toHaveBeenCalled()
+    expect(q.communityMember.listMemberUserIds).not.toHaveBeenCalled()
+    expect(q.communityDm.listGroupDmPeerUserIds).not.toHaveBeenCalled()
 
     // Deactivated bot: ScopeRoom offline presence + BOT_RUNTIME_UPDATE + BOT_FOLLOW_UPDATE + STATUS_UPDATE
     expect(wsCalls).toContainEqual(

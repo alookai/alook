@@ -492,4 +492,79 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
       sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'gdm1'").all(),
     ).toEqual([])
   })
+
+  it("retries when a concurrent bot following mark is inserted before batch execution", async () => {
+    const store = createMigratedDb()
+    handles.push(store)
+    const { sqlite, db } = store
+    const t1 = "2026-08-24T01:00:00.000Z"
+
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('u_owner', 'o@example.com', 'Owner', '0001', 0, NULL),
+        ('bot_race', 'br@bots.test', 'BotRace', '1009', 1, 'u_owner');
+      INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator)
+      VALUES ('s1', 'srv', '', 'u_owner', '${t1}', '0001');
+      INSERT INTO community_channel (
+        id, server_id, name, type, message_count, last_message_at, created_at
+      ) VALUES ('c1', 's1', 'general', 'text', 1, '${t1}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq)
+      VALUES ('m_race', 'u_owner', 'race msg', 'default', '${t1}', 'c1', 1);
+    `)
+
+    const origBatch = db.batch.bind(db)
+    let batchCalls = 0
+    let stateAfterAttempt1: { deletedAt: string | null; marks: number; follows: number } | null = null
+    const wrappedDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      async batch(stmts: Parameters<typeof origBatch>[0]) {
+        batchCalls += 1
+        if (batchCalls === 1) {
+          sqlite
+            .prepare(`
+              INSERT INTO community_message_mark
+                (id, user_id, channel_id, message_id, following, created_at)
+              VALUES (?, ?, ?, ?, ?, ?)
+            `)
+            .run("mk_race", "bot_race", "c1", "m_race", 1, t1)
+          sqlite
+            .prepare(`
+              INSERT INTO community_bot_channel_follow
+                (bot_id, channel_id, server_id, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?)
+            `)
+            .run("bot_race", "c1", "s1", t1, t1)
+        }
+        const out = await origBatch(stmts)
+        if (batchCalls === 1) {
+          const msg = sqlite
+            .prepare("SELECT deleted_at FROM community_message WHERE id = 'm_race'")
+            .get() as { deleted_at: string | null }
+          const marks = (
+            sqlite
+              .prepare("SELECT COUNT(*) AS n FROM community_message_mark WHERE message_id = 'm_race'")
+              .get() as { n: number }
+          ).n
+          const follows = (
+            sqlite
+              .prepare("SELECT COUNT(*) AS n FROM community_bot_channel_follow WHERE channel_id = 'c1'")
+              .get() as { n: number }
+          ).n
+          stateAfterAttempt1 = { deletedAt: msg.deleted_at, marks, follows }
+        }
+        return out
+      },
+    })
+
+    const res = await softDeleteMessage(wrappedDb as never, { messageId: "m_race", channelId: "c1" })
+    expect(batchCalls).toBe(2)
+    expect(stateAfterAttempt1).toEqual({ deletedAt: null, marks: 1, follows: 1 })
+    expect(res.deleted).toBe(true)
+    expect(res.unfollowedBots).toEqual([{ botId: "bot_race", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'c1'").all(),
+    ).toEqual([])
+    expect(
+      sqlite.prepare("SELECT id FROM community_message_mark WHERE message_id = 'm_race'").all(),
+    ).toEqual([])
+  })
 })
