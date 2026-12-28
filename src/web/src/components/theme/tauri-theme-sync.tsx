@@ -3,11 +3,11 @@
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { isTauri, isDesktop, tauriInvoke } from "@alook/shared/mode";
-import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry-core";
 import {
+  THEME_PACK_CHANGE_EVENT,
   isThemeViewTransitionActive,
   onThemeViewTransitionSettled,
-} from "@/lib/theme/theme-switch-guard";
+} from "@/lib/theme/registry-core";
 
 export function readTauriWindowBackground(
   doc: Document = document,

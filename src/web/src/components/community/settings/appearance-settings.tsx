@@ -22,7 +22,7 @@ import {
   updatePersonalAppearance,
 } from "@/lib/theme/personal-appearance-compiler"
 import type { ThemeMode, ThemePackSwatchSpec } from "@/lib/theme/registry"
-import { syncThemeColorToVisibleBackground } from "@/lib/theme/theme-color-surface"
+import { syncThemeColorToVisibleBackground } from "@/lib/theme/registry-core"
 import {
   readCurrentRootThemeMode,
   resolveEffectiveThemeMode,

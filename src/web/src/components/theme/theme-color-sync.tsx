@@ -3,8 +3,10 @@
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { usePathname } from "next/navigation";
-import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry-core";
-import { syncThemeColorToVisibleBackground } from "@/lib/theme/theme-color-surface";
+import {
+  THEME_PACK_CHANGE_EVENT,
+  syncThemeColorToVisibleBackground,
+} from "@/lib/theme/registry-core";
 
 export { syncThemeColorToVisibleBackground };
 

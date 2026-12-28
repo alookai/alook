@@ -1,8 +1,11 @@
 "use client"
 
 import { flushSync } from "react-dom"
-import { THEME_MODE_ATTR, type ThemeMode } from "./registry-core"
-import { syncThemeColorToVisibleBackground } from "./theme-color-surface"
+import {
+  THEME_MODE_ATTR,
+  syncThemeColorToVisibleBackground,
+  type ThemeMode,
+} from "./registry-core"
 import {
   holdThemeSwitchGuardForTransition,
   releaseThemeSwitchGuardForTransition,
