@@ -1,5 +1,6 @@
 import {
   ATTACHMENT_DISPLAY_MODE_STICKER,
+  MAX_ATTACHMENT_SIZE_BYTES,
   MAX_MEME_SIZE_BYTES,
 } from "@alook/shared/constants/community";
 import type { Command } from "commander";
@@ -18,7 +19,11 @@ import {
 import { registerMessageSendCommand } from "./cli-message-send.js";
 import { ensurePrivateDir } from "./private-json-file.js";
 
-const CLIENT_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+function assertAttachmentSizeWithinLimit(size: number, maxBytes: number): void {
+  if (size > maxBytes) {
+    throw new CliError(`message attachment upload: file too large — ${size} bytes, max ${maxBytes}`);
+  }
+}
 
 function parseMessagePropertyJson(command: string, raw: unknown): unknown {
   if (typeof raw !== "string") throw new CliError(`${command}: --json <json> is required`);
@@ -91,22 +96,24 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
   if (!filePath) throw new CliError("message attachment upload: --file <path> is required");
 
   const fs = await import("fs/promises");
+  const isSticker = opts.sticker === true;
+  const maxBytes = isSticker ? MAX_MEME_SIZE_BYTES : MAX_ATTACHMENT_SIZE_BYTES;
   let bytes: Buffer;
   try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) {
+      throw new CliError("message attachment upload: attachment path must be a regular file");
+    }
+    assertAttachmentSizeWithinLimit(stat.size, maxBytes);
     bytes = await fs.readFile(filePath);
   } catch (err) {
+    if (err instanceof CliError) throw err;
     throw new CliError(`message attachment upload: cannot read file: ${(err as Error).message}`);
   }
-  const isSticker = opts.sticker === true;
-  const maxBytes = isSticker ? MAX_MEME_SIZE_BYTES : CLIENT_MAX_ATTACHMENT_BYTES;
-  if (bytes.byteLength > maxBytes) {
-    throw new CliError(
-      `message attachment upload: file too large — ${bytes.byteLength} bytes, max ${maxBytes}`,
-    );
-  }
+  assertAttachmentSizeWithinLimit(bytes.byteLength, maxBytes);
   const pathMod = await import("path");
   const filename = pathMod.basename(filePath);
-  const rawBytes = new Uint8Array(bytes);
+  let uploadBytes: Uint8Array = new Uint8Array(bytes);
   let contentType = contentTypeFromFilename(filename);
 
   let thumbnail: { data: Uint8Array; filename: string; contentType: string } | undefined;
@@ -114,7 +121,7 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
   let height: number | undefined;
   if (isSticker) {
     const { sniffStickerImage } = await import("@alook/shared/community-meme");
-    const sniffed = sniffStickerImage(rawBytes);
+    const sniffed = sniffStickerImage(uploadBytes);
     if (!sniffed) {
       throw new CliError(
         "message attachment upload: --sticker requires a valid webp, gif, png, or jpeg image",
@@ -124,6 +131,7 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
     width = sniffed.width;
     height = sniffed.height;
   }
+  const isVideo = !isSticker && contentType.startsWith("video/");
   if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(contentType)) {
     try {
       const { prepareCommunityImageUpload } = await import("./image-thumbnail.js");
@@ -144,18 +152,42 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
         );
       }
     }
+  } else if (isVideo) {
+    const { prepareCommunityVideoUpload } = await import("./video-upload.js");
+    const prepared = await prepareCommunityVideoUpload(uploadBytes, contentType, { filePath });
+    uploadBytes = prepared.data;
+    if (prepared.width !== undefined) width = prepared.width;
+    if (prepared.height !== undefined) height = prepared.height;
+    if (prepared.thumbnail) {
+      thumbnail = {
+        data: prepared.thumbnail,
+        filename: "thumbnail.jpg",
+        contentType: "image/jpeg",
+      };
+    }
   }
 
-  const result = await api.attachmentUpload({
+  const sendUpload = (includeThumbnail: boolean) => api.attachmentUpload({
     agentId: agent,
     ...(target !== undefined ? { target } : {}),
-    file: { data: rawBytes, filename, contentType },
-    ...(thumbnail ? { thumbnail } : {}),
+    file: { data: uploadBytes, filename, contentType },
+    ...(includeThumbnail && thumbnail ? { thumbnail } : {}),
     ...(width !== undefined ? { width } : {}),
     ...(height !== undefined ? { height } : {}),
     ...(isSticker ? { displayMode: ATTACHMENT_DISPLAY_MODE_STICKER } : {}),
   });
-  return result;
+
+  try {
+    return await sendUpload(true);
+  } catch (err) {
+    const isThumbReject =
+      (err as { status?: number })?.status === 400
+      && /thumbnail/i.test(err instanceof Error ? err.message : "");
+    if (isVideo && thumbnail && isThumbReject) {
+      return await sendUpload(false);
+    }
+    throw err;
+  }
 }
 
 function assertSafeDownloadSegment(value: string, label: string): string {

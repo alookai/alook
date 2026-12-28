@@ -1,3 +1,4 @@
+import { MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/shared/constants/community";
 import type { Command } from "commander";
 import type { ServerApi } from "../server/contract.js";
 import { normalizeAckBeaconId } from "../credentials/inbox-ack-beacon-store.js";
@@ -146,7 +147,11 @@ export function stripMalformedAlookHeredocTail(input: string): string {
 }
 
 export function contentTypeFromFilename(filename: string): string {
-  const ext = filename.slice(filename.lastIndexOf(".") + 1).toLowerCase();
+  const dot = filename.lastIndexOf(".");
+  if (dot < 0) return "application/octet-stream";
+  const ext = filename.slice(dot + 1).toLowerCase();
+  const media = MEDIA_EXTENSION_CONTENT_TYPES[ext];
+  if (media) return media;
   switch (ext) {
     case "png": return "image/png";
     case "jpg": case "jpeg": return "image/jpeg";

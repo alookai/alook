@@ -8,7 +8,12 @@ export {
   type NonChatSystemMessageType,
 } from "./community/message-types";
 export * from "./community/meme";
-export { relocateMp4MoovToFront, type Mp4FaststartResult } from "./community/mp4-faststart";
+export {
+  extractMp4Dimensions,
+  relocateMp4MoovToFront,
+  type Mp4Dimensions,
+  type Mp4FaststartResult,
+} from "./community/mp4-faststart";
 export { assertNever } from "./lib/assert-never";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export {

@@ -159,7 +159,9 @@ export function useMobileShareInSession({
             thumbnailUrl = URL.createObjectURL(previewSource)
             createdUrls.add(thumbnailUrl)
           } else if (isVideoUploadFile(rawFile)) {
-            const prepared = await prepareCommunityVideo(rawFile, controller.signal)
+            const prepared = await prepareCommunityVideo(rawFile, controller.signal, {
+              surface: "mobile_share_in",
+            })
             if (controller.signal.aborted) return
             if (prepared) {
               effectiveFile = prepared.file

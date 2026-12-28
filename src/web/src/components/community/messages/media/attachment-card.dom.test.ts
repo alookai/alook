@@ -7,6 +7,7 @@ import { resetHoverTooltipWarmupForTests } from "@/hooks/use-hover-tooltip-delay
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { AttachmentCard } from "./attachment-card"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
@@ -226,10 +227,18 @@ describe("AttachmentCard", () => {
     expect(focusableButtons[0]?.getAttribute("aria-label")).toBe("Play video launch.mp4")
   })
 
-  it("measures poster paint duration via PerformanceResourceTiming so offscreen lazy mount time is not inflated", () => {
-    const perfSpy = vi.spyOn(performance, "getEntriesByName").mockReturnValue([
-      { duration: 14, transferSize: 0, decodedBodySize: 8192 } as unknown as PerformanceEntry,
-    ])
+  it("measures poster paint via fresh PerformanceResourceTiming and rejects stale/offscreen noise", () => {
+    let nowMs = 1_000
+    vi.spyOn(analyticsFoundation, "analyticsNowMs").mockImplementation(() => nowMs)
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    const freshEntry = {
+      startTime: 1_002,
+      responseEnd: 1_016,
+      duration: 14,
+      transferSize: 0,
+      decodedBodySize: 8192,
+    } as unknown as PerformanceEntry
+    const perfSpy = vi.spyOn(performance, "getEntriesByName").mockReturnValue([freshEntry])
     const videoFile = attachment({
       name: "cached-poster.mp4",
       url: "/api/community/channels/c1/attachments/v2",
@@ -244,25 +253,205 @@ describe("AttachmentCard", () => {
       renderer = render(React.createElement(AttachmentCard, { attachment: videoFile }))
     })
     const img = renderer!.getByTestId("community-media-block-cached-poster.mp4").querySelector("img")!
-    act(() => { fireEvent.load(img) })
+    act(() => {
+      fireEvent.load(img)
+      fireEvent.load(img)
+    })
+    expect(perfSpy).toHaveBeenCalledTimes(1)
     expect(perfSpy).toHaveBeenCalledWith(videoFile.thumbnailUrl, "resource")
+    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: "video.poster_paint",
+      surface: "server_thumb",
+      target: "warm",
+      outcome: "ok",
+      durationMs: 14,
+    }))
 
-    // Fallback path when PerformanceResourceTiming returns no entries
-    perfSpy.mockReturnValueOnce([])
-    const fallbackFile = attachment({
-      name: "fallback-poster.mp4",
+    // Remount 113s later with stale 59,089ms entry still at .at(-1) must report warm paint, not 59,089ms cold.
+    nowMs = 120_000
+    const staleEntry = {
+      startTime: 1_000,
+      responseEnd: 60_089,
+      duration: 59_089,
+      transferSize: 14_000,
+      decodedBodySize: 14_000,
+    } as unknown as PerformanceEntry
+    perfSpy.mockReturnValue([staleEntry])
+    const remountFile = attachment({
+      name: "remount-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v2b",
+      contentType: "video/mp4",
+      thumbnailUrl: "https://cdn.example/poster-stale.jpg",
+      width: 1280,
+      height: 720,
+    })
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: remountFile }))
+    })
+    nowMs = 120_003
+    const imgStale = renderer!.getByTestId("community-media-block-remount-poster.mp4").querySelector("img")!
+    act(() => { fireEvent.load(imgStale) })
+    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: "video.poster_paint",
+      surface: "server_thumb",
+      target: "warm",
+      outcome: "ok",
+      durationMs: 3,
+    }))
+
+    // Offscreen lazy card scrolled into view 59s after mount measures from intersection, not mount.
+    let ioCallback: IntersectionObserverCallback | null = null
+    vi.stubGlobal("IntersectionObserver", class {
+      readonly root = null
+      readonly rootMargin = "200px"
+      readonly scrollMargin = "0px"
+      readonly thresholds = [0]
+      constructor(cb: IntersectionObserverCallback) { ioCallback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return [] }
+    })
+    nowMs = 200_000
+    perfSpy.mockReturnValue([])
+    const lazyFile = attachment({
+      name: "lazy-poster.mp4",
       url: "/api/community/channels/c1/attachments/v3",
       contentType: "video/mp4",
-      thumbnailUrl: "https://cdn.example/poster-fallback.jpg",
+      thumbnailUrl: "https://cdn.example/poster-lazy.jpg",
       width: 640,
       height: 360,
     })
     act(() => {
-      renderer = render(React.createElement(AttachmentCard, { attachment: fallbackFile }))
+      renderer = render(React.createElement(AttachmentCard, { attachment: lazyFile }))
     })
-    const img2 = renderer!.getByTestId("community-media-block-fallback-poster.mp4").querySelector("img")!
-    act(() => { fireEvent.load(img2) })
-    expect(perfSpy).toHaveBeenCalledWith(fallbackFile.thumbnailUrl, "resource")
+    act(() => {
+      ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    nowMs = 259_000
+    act(() => {
+      ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    nowMs = 259_045
+    const imgLazy = renderer!.getByTestId("community-media-block-lazy-poster.mp4").querySelector("img")!
+    act(() => { fireEvent.load(imgLazy) })
+    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: "video.poster_paint",
+      surface: "server_thumb",
+      target: "cold",
+      outcome: "ok",
+      durationMs: 45,
+    }))
+
+    // Offscreen load without ResourceTiming or intersection skips emitting a fabricated 59s metric.
+    trackSpy.mockClear()
+    nowMs = 300_000
+    const unmeasuredFile = attachment({
+      name: "offscreen-poster.mp4",
+      url: "/api/community/channels/c1/attachments/v3b",
+      contentType: "video/mp4",
+      thumbnailUrl: "https://cdn.example/poster-offscreen.jpg",
+      width: 640,
+      height: 360,
+    })
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: unmeasuredFile }))
+    })
+    act(() => {
+      ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    nowMs = 359_000
+    const imgOffscreen = renderer!.getByTestId("community-media-block-offscreen-poster.mp4").querySelector("img")!
+    act(() => { fireEvent.load(imgOffscreen) })
+    expect(trackSpy).not.toHaveBeenCalled()
+
+    // Offscreen error omits fabricated 59s duration; visible error anchors duration to intersection time.
+    nowMs = 400_000
+    const offscreenErrFile = attachment({
+      name: "offscreen-err.mp4",
+      url: "/api/community/channels/c1/attachments/v3c",
+      contentType: "video/mp4",
+      thumbnailUrl: "https://cdn.example/poster-err-offscreen.jpg",
+      width: 640,
+      height: 360,
+    })
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: offscreenErrFile }))
+    })
+    act(() => {
+      ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    nowMs = 459_000
+    act(() => {
+      fireEvent.error(renderer!.getByTestId("community-media-block-offscreen-err.mp4").querySelector("img")!)
+    })
+    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: "video.poster_paint",
+      surface: "server_thumb",
+      target: "cold",
+      outcome: "error",
+    }))
+    expect((trackSpy.mock.calls.at(-1)![0] as { durationMs?: number }).durationMs).toBeUndefined()
+
+    nowMs = 500_000
+    const visibleErrFile = attachment({
+      name: "visible-err.mp4",
+      url: "/api/community/channels/c1/attachments/v3d",
+      contentType: "video/mp4",
+      thumbnailUrl: "/media/v1/c/c1/a/v3d/thumb/eyJrIjoiYXR0In0.c2ln",
+      width: 640,
+      height: 360,
+    })
+    act(() => {
+      renderer = render(React.createElement(AttachmentCard, { attachment: visibleErrFile }))
+    })
+    nowMs = 510_000
+    act(() => {
+      ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    // Trigger signed-URL -> canonical fallback while already visible so src-change timing resets cleanly.
+    nowMs = 510_050
+    act(() => {
+      fireEvent.error(renderer!.getByTestId("community-media-block-visible-err.mp4").querySelector("img")!)
+    })
+    nowMs = 510_080
+    act(() => {
+      fireEvent.error(renderer!.getByTestId("community-media-block-visible-err.mp4").querySelector("img")!)
+    })
+    expect(trackSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      name: "video.poster_paint",
+      surface: "server_thumb",
+      target: "cold",
+      outcome: "error",
+      durationMs: 30,
+    }))
+
+    // Scrolling offscreen updates live visibility; changing thumbnailUrl measures the new poster cleanly.
+    trackSpy.mockClear()
+    nowMs = 600_000
+    act(() => {
+      ioCallback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    act(() => {
+      renderer!.rerender(React.createElement(AttachmentCard, {
+        attachment: { ...visibleErrFile, thumbnailUrl: "https://cdn.example/poster-new.jpg" },
+      }))
+    })
+    nowMs = 600_005
+    act(() => {
+      ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    nowMs = 600_015
+    act(() => {
+      fireEvent.load(renderer!.getByTestId("community-media-block-visible-err.mp4").querySelector("img")!)
+    })
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      name: "video.poster_paint",
+      surface: "server_thumb",
+      target: "warm",
+      outcome: "ok",
+      durationMs: 10,
+    }))
   })
 
   it("resets poster failure when thumbnailUrl changes and omits broken img from lazy fallback", async () => {

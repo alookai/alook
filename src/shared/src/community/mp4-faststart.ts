@@ -3,6 +3,11 @@ export interface Mp4FaststartResult {
   relocated: boolean
 }
 
+export interface Mp4Dimensions {
+  width: number
+  height: number
+}
+
 interface IsoBox {
   type: string
   offset: number
@@ -14,6 +19,7 @@ interface IsoBox {
 const MAX_TOP_LEVEL_BOXES = 512
 const MAX_TRAVERSAL_BOXES = 8192
 const MAX_TRAVERSAL_DEPTH = 12
+const MAX_VIDEO_DIMENSION_PX = 16_384
 const UINT32_MAX = 0xffffffff
 const UINT64_MAX = 0xffffffffffffffffn
 const TWO_POW_32 = 4294967296
@@ -249,4 +255,109 @@ export function relocateMp4MoovToFront(bytes: Uint8Array): Mp4FaststartResult {
     out.set(bytes.subarray(trailingStart), trailingStart)
   }
   return { bytes: out, relocated: true }
+}
+
+function parseTkhdDimensions(
+  bytes: Uint8Array,
+  view: DataView,
+  payloadStart: number,
+  boxEnd: number,
+): (Mp4Dimensions & { enabled: boolean }) | null {
+  if (payloadStart + 4 > boxEnd) return null
+  const version = bytes[payloadStart]!
+  if (version !== 0 && version !== 1) return null
+  const matrixOffset = payloadStart + (version === 1 ? 52 : 40)
+  const dimsOffset = matrixOffset + 36
+  if (dimsOffset + 8 > boxEnd) return null
+  const rawWidth = Math.round(view.getUint32(dimsOffset, false) / 65536)
+  const rawHeight = Math.round(view.getUint32(dimsOffset + 4, false) / 65536)
+  if (
+    rawWidth < 1
+    || rawHeight < 1
+    || rawWidth > MAX_VIDEO_DIMENSION_PX
+    || rawHeight > MAX_VIDEO_DIMENSION_PX
+  ) {
+    return null
+  }
+  const a = Math.abs(view.getInt32(matrixOffset, false))
+  const b = Math.abs(view.getInt32(matrixOffset + 4, false))
+  const c = Math.abs(view.getInt32(matrixOffset + 12, false))
+  const d = Math.abs(view.getInt32(matrixOffset + 16, false))
+  const rotated90Or270 = a < b && d < c
+  const enabled = (bytes[payloadStart + 3]! & 1) !== 0
+  return rotated90Or270
+    ? { width: rawHeight, height: rawWidth, enabled }
+    : { width: rawWidth, height: rawHeight, enabled }
+}
+
+function isVideoMdia(
+  bytes: Uint8Array,
+  view: DataView,
+  start: number,
+  end: number,
+  budget: { remaining: number },
+): boolean {
+  let pos = start
+  while (pos < end && budget.remaining > 0) {
+    budget.remaining -= 1
+    const box = readBoxHeader(bytes, view, pos, end)
+    if (!box || box.extendsToEof) return false
+    const payloadStart = box.offset + box.headerSize
+    const boxEnd = box.offset + box.size
+    if (box.type === "hdlr") {
+      return payloadStart + 12 <= boxEnd && readFourCc(bytes, payloadStart + 8) === "vide"
+    }
+    pos = boxEnd
+  }
+  return false
+}
+
+/**
+ * Extracts display dimensions from the first video track's `tkhd` atom in an
+ * ISO BMFF (MP4/MOV/M4V) container without external decoders, accounting for
+ * 90°/270° track rotation matrices. Returns `null` for non-MP4 or malformed data.
+ */
+export function extractMp4Dimensions(bytes: Uint8Array): Mp4Dimensions | null {
+  if (bytes.byteLength < 24) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const boxes = parseTopLevelBoxes(bytes, view)
+  if (!boxes || boxes.length < 2 || boxes[0]!.type !== "ftyp") return null
+  const moov = boxes.find((box) => box.type === "moov")
+  if (!moov) return null
+
+  const budget = { remaining: MAX_TRAVERSAL_BOXES }
+  const moovEnd = moov.offset + moov.size
+  let moovPos = moov.offset + moov.headerSize
+  let fallbackDims: Mp4Dimensions | null = null
+  while (moovPos < moovEnd && budget.remaining > 0) {
+    budget.remaining -= 1
+    const box = readBoxHeader(bytes, view, moovPos, moovEnd)
+    if (!box || box.extendsToEof) return null
+    const boxEnd = box.offset + box.size
+    if (box.type === "trak") {
+      let tkhdDims: (Mp4Dimensions & { enabled: boolean }) | null = null
+      let isVideo = false
+      let trakPos = box.offset + box.headerSize
+      while (trakPos < boxEnd && budget.remaining > 0) {
+        budget.remaining -= 1
+        const child = readBoxHeader(bytes, view, trakPos, boxEnd)
+        if (!child || child.extendsToEof) break
+        const childPayload = child.offset + child.headerSize
+        const childEnd = child.offset + child.size
+        if (child.type === "tkhd") {
+          tkhdDims = parseTkhdDimensions(bytes, view, childPayload, childEnd)
+        } else if (child.type === "mdia" && isVideoMdia(bytes, view, childPayload, childEnd, budget)) {
+          isVideo = true
+        }
+        trakPos = childEnd
+      }
+      if (isVideo && tkhdDims) {
+        const dims = { width: tkhdDims.width, height: tkhdDims.height }
+        if (tkhdDims.enabled) return dims
+        fallbackDims ??= dims
+      }
+    }
+    moovPos = boxEnd
+  }
+  return fallbackDims
 }

@@ -3,7 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import { patchMoovChunkOffsets, relocateMp4MoovToFront } from "../../src/community/mp4-faststart"
+import {
+  extractMp4Dimensions,
+  patchMoovChunkOffsets,
+  relocateMp4MoovToFront,
+} from "../../src/community/mp4-faststart"
 
 function concatBytes(...chunks: Uint8Array[]): Uint8Array {
   const total = chunks.reduce((sum, c) => sum + c.byteLength, 0)
@@ -322,6 +326,8 @@ describe("relocateMp4MoovToFront", () => {
 
       const relocated = relocateMp4MoovToFront(srcBytes)
       expect(relocated.relocated).toBe(true)
+      expect(extractMp4Dimensions(srcBytes)).toEqual({ width: 160, height: 120 })
+      expect(extractMp4Dimensions(relocated.bytes)).toEqual({ width: 160, height: 120 })
       const outBoxes = listTopBoxes(relocated.bytes)
       expect(outBoxes.findIndex(b => b.type === "moov")).toBeLessThan(outBoxes.findIndex(b => b.type === "mdat"))
 
@@ -337,5 +343,121 @@ describe("relocateMp4MoovToFront", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+function makeHdlr(handler: string): Uint8Array {
+  const payload = new Uint8Array(16)
+  for (let i = 0; i < 4; i += 1) payload[8 + i] = handler.charCodeAt(i)
+  return makeBox("hdlr", payload)
+}
+
+function makeTkhd(
+  width: number,
+  height: number,
+  opts?: { version?: number; matrix?: [number, number, number, number]; enabled?: boolean },
+): Uint8Array {
+  const version = opts?.version ?? 0
+  const matrixOffset = version === 1 ? 52 : 40
+  const payload = new Uint8Array(matrixOffset + 44)
+  const view = new DataView(payload.buffer)
+  payload[0] = version
+  if (opts?.enabled !== false) payload[3] = 1
+  const [a, b, c, d] = opts?.matrix ?? [0x00010000, 0, 0, 0x00010000]
+  view.setInt32(matrixOffset, a, false)
+  view.setInt32(matrixOffset + 4, b, false)
+  view.setInt32(matrixOffset + 12, c, false)
+  view.setInt32(matrixOffset + 16, d, false)
+  view.setUint32(matrixOffset + 36, Math.round(width * 65536), false)
+  view.setUint32(matrixOffset + 40, Math.round(height * 65536), false)
+  return makeBox("tkhd", payload)
+}
+
+describe("extractMp4Dimensions", () => {
+  it("extracts video track dimensions from v0 and v1 tkhd while skipping audio tracks", () => {
+    const audioTrak = makeBox("trak", concatBytes(makeTkhd(999, 888), makeBox("mdia", makeHdlr("soun"))))
+    const videoTrakV0 = makeBox("trak", concatBytes(makeTkhd(1280, 720), makeBox("mdia", makeHdlr("vide"))))
+    const mp4V0 = concatBytes(makeFtyp(), makeBox("moov", concatBytes(audioTrak, videoTrakV0)))
+    expect(extractMp4Dimensions(mp4V0)).toEqual({ width: 1280, height: 720 })
+
+    const videoTrakV1 = makeBox(
+      "trak",
+      concatBytes(makeTkhd(1920, 1080, { version: 1 }), makeBox("mdia", makeHdlr("vide"))),
+    )
+    const mp4V1 = concatBytes(makeFtyp(), makeBox("moov", videoTrakV1))
+    expect(extractMp4Dimensions(mp4V1)).toEqual({ width: 1920, height: 1080 })
+  })
+
+  it("swaps width and height for exact and near-90-degree rotated tracks and prefers enabled tracks", () => {
+    const rotated = makeBox(
+      "trak",
+      concatBytes(
+        makeTkhd(1920, 1080, { matrix: [12, 0x0000ffff, -0x0000ffff, 12] }),
+        makeBox("mdia", makeHdlr("vide")),
+      ),
+    )
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", rotated))))
+      .toEqual({ width: 1080, height: 1920 })
+
+    const disabledTrak = makeBox(
+      "trak",
+      concatBytes(makeTkhd(640, 360, { enabled: false }), makeBox("mdia", makeHdlr("vide"))),
+    )
+    const enabledTrak = makeBox(
+      "trak",
+      concatBytes(makeTkhd(1920, 1080, { enabled: true }), makeBox("mdia", makeHdlr("vide"))),
+    )
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", concatBytes(disabledTrak, enabledTrak)))))
+      .toEqual({ width: 1920, height: 1080 })
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", disabledTrak))))
+      .toEqual({ width: 640, height: 360 })
+  })
+
+  it("returns null for non-MP4, missing moov, bad dims, unsupported tkhd version, or truncated boxes", () => {
+    expect(extractMp4Dimensions(new Uint8Array(10))).toBeNull()
+    expect(extractMp4Dimensions(concatBytes(makeBox("mdat", new Uint8Array(24)), makeBox("free", new Uint8Array(8)))))
+      .toBeNull()
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("mdat", new Uint8Array(16))))).toBeNull()
+
+    const badVer = makeBox("trak", concatBytes(makeTkhd(640, 480, { version: 2 }), makeBox("mdia", makeHdlr("vide"))))
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", badVer)))).toBeNull()
+
+    const zeroDims = makeBox("trak", concatBytes(makeTkhd(0, 480), makeBox("mdia", makeHdlr("vide"))))
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", zeroDims)))).toBeNull()
+
+    const hugeDims = makeBox("trak", concatBytes(makeTkhd(20000, 1080), makeBox("mdia", makeHdlr("vide"))))
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", hugeDims)))).toBeNull()
+
+    const shortTkhd = makeBox(
+      "trak",
+      concatBytes(makeBox("tkhd", new Uint8Array(2)), makeBox("mdia", makeHdlr("vide"))),
+    )
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", shortTkhd)))).toBeNull()
+
+    const truncTkhd = makeBox(
+      "trak",
+      concatBytes(makeBox("tkhd", new Uint8Array(20)), makeBox("mdia", makeHdlr("vide"))),
+    )
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", truncTkhd)))).toBeNull()
+
+    const noHdlrMdia = makeBox(
+      "trak",
+      concatBytes(makeTkhd(640, 480), makeBox("mdia", makeBox("free", new Uint8Array(4)))),
+    )
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", noHdlrMdia)))).toBeNull()
+
+    const badChildMdia = makeBox(
+      "trak",
+      concatBytes(makeTkhd(640, 480), makeBox("mdia", makeBox("free", new Uint8Array(4), { sizeZero: true }))),
+    )
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", badChildMdia)))).toBeNull()
+
+    const sizeZeroTrak = makeBox("trak", concatBytes(makeTkhd(640, 480), makeBox("mdia", makeHdlr("vide"))), {
+      sizeZero: true,
+    })
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", sizeZeroTrak)))).toBeNull()
+
+    const sizeZeroChild = makeBox("trak", makeBox("tkhd", new Uint8Array(84), { sizeZero: true }))
+    expect(extractMp4Dimensions(concatBytes(makeFtyp(), makeBox("moov", sizeZeroChild)))).toBeNull()
   })
 })

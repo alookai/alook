@@ -749,6 +749,46 @@ describe("video attachment", () => {
     }
   })
 
+  it("anchors client_probe poster_paint duration to probe grant time instead of offscreen mount time", async () => {
+    let nowMs = 1_000
+    vi.spyOn(analyticsFoundation, "analyticsNowMs").mockImplementation(() => nowMs)
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => undefined)
+    let ioCallback: IntersectionObserverCallback | null = null
+    vi.stubGlobal("IntersectionObserver", class {
+      readonly root = null
+      readonly rootMargin = "100px"
+      readonly scrollMargin = "0px"
+      readonly thresholds = [0]
+      constructor(cb: IntersectionObserverCallback) { ioCallback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return [] }
+    })
+
+    const { video } = setup()
+    await act(async () => { await Promise.resolve() })
+    expect(video.preload).toBe("none")
+    // Card sat offscreen for 45 seconds before scrolling into view.
+    nowMs = 46_000
+    act(() => {
+      ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    expect(video.preload).toBe("metadata")
+    nowMs = 46_320
+    metadata(video)
+    fireEvent.seeked(video)
+
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "video.poster_paint",
+      surface: "client_probe",
+      target: "cold",
+      outcome: "ok",
+      durationMs: 320,
+    }))
+  })
+
   it("gates legacy probe via IntersectionObserver until visible", async () => {
     let ioCallback: IntersectionObserverCallback | undefined
     const disconnect = vi.fn()
